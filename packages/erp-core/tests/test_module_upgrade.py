@@ -27,7 +27,11 @@ import pytest_asyncio
 from erp_core.db import close_pool, engine_transaction_for
 from erp_core.metadata import compiler
 from erp_core.metadata.compiler import MetadataCompileError, get_compiled_entity
-from erp_core.metadata.customizations import check_tightening, refresh_orphan_flags
+from erp_core.metadata.customizations import (
+    WORKFLOW_INVALID_EVENT,
+    check_tightening,
+    refresh_orphan_flags,
+)
 from erp_core.metadata.patches import PatchError
 from erp_core.metadata.sync import sync_module_metadata
 from erp_core.modules.migrations import (
@@ -426,6 +430,183 @@ async def test_removal_orphans_and_tenant_keeps_working(
         document = await _compile(admin, tenant_id, user_id, entity_key)
         assert {f.name for f in document.fields} == {"code", "priority", "x_topic"}
         assert set(document.views) == {"form", "list"}
+
+
+async def _store_last(
+    admin: asyncpg.Connection, tenant_id: UUID, kinds: list[str], *, others: list[str]
+) -> None:
+    """Rewrite the tenant's rows of ``kinds`` behind its rows of ``others``.
+
+    A query without an order returns rows as they are stored. A new row may
+    land in a gap further ahead, so copies are added until one lands behind.
+    """
+    rows = await admin.fetch(
+        "SELECT id, ctid, target, kind, payload, is_orphaned FROM meta.customization"
+        " WHERE tenant_id = $1 ORDER BY created_at",
+        tenant_id,
+    )
+    last = max(row["ctid"] for row in rows if row["kind"] in others)
+    discard = []
+    for row in rows:
+        if row["kind"] not in kinds:
+            continue
+        discard.append(row["id"])
+        while True:
+            copy = await admin.fetchrow(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload, is_orphaned)"
+                " VALUES ($1, $2, $3, $4, $5) RETURNING id, ctid",
+                tenant_id,
+                row["target"],
+                row["kind"],
+                row["payload"],
+                row["is_orphaned"],
+            )
+            if copy["ctid"] > last:
+                last = copy["ctid"]
+                break
+            discard.append(copy["id"])
+    await admin.execute("DELETE FROM meta.customization WHERE id = any($1::uuid[])", discard)
+
+
+async def _store_workflows(admin: asyncpg.Connection, state: dict[str, Any], position: str) -> None:
+    """Store each tenant's workflow before or behind the rows it is judged on."""
+    first, last = ["workflow"], ["property_override", "view_patch"]
+    if position == "last":
+        first, last = last, first
+    for tenant_id, _user_id in state["members"]:
+        await _store_last(admin, tenant_id, last, others=first)
+
+
+stored_orders = pytest.mark.parametrize("position", ["first", "last"])
+
+
+async def _workflow_events(admin: asyncpg.Connection, state: dict[str, Any]) -> list[str]:
+    """The reasons of the "workflow invalid" events of both tenants."""
+    rows = await admin.fetch(
+        "SELECT payload FROM events.outbox"
+        " WHERE event_type = $1 AND tenant_id = any($2::uuid[]) ORDER BY id",
+        WORKFLOW_INVALID_EVENT,
+        [tenant_id for tenant_id, _user_id in state["members"]],
+    )
+    return [json.loads(row["payload"])["reason"] for row in rows]
+
+
+async def _drop_title(admin: asyncpg.Connection, state: dict[str, Any]) -> dict[str, Any]:
+    fields = [field for field in V1_FIELDS if field["name"] != "title"]
+    return await _upgrade_to(admin, state, fields, with_kanban=False)
+
+
+@stored_orders
+async def test_a_working_workflow_is_kept_whatever_was_stored_first(
+    admin: asyncpg.Connection,
+    scratch_upgrade: dict[str, Any],
+    _pool_teardown: None,
+    position: str,
+) -> None:
+    """Rows that lost their field are not the workflow's problem (#503)."""
+    await _store_workflows(admin, scratch_upgrade, position)
+    report = await _drop_title(admin, scratch_upgrade)
+    kinds = [row["kind"] for row in report["orphaned"]]
+    assert sorted(kinds) == sorted(["property_override", "property_override", "view_patch"] * 2)
+    assert await _workflow_events(admin, scratch_upgrade) == []
+
+
+@stored_orders
+async def test_a_workflow_that_lost_its_field_says_so_whatever_was_stored_first(
+    admin: asyncpg.Connection,
+    scratch_upgrade: dict[str, Any],
+    _pool_teardown: None,
+    position: str,
+) -> None:
+    await admin.execute(
+        "UPDATE meta.customization"
+        " SET payload = jsonb_set(payload, '{states,0,read_only}', '[\"title\"]')"
+        " WHERE kind = 'workflow' AND tenant_id = any($1::uuid[])",
+        [tenant_id for tenant_id, _user_id in scratch_upgrade["members"]],
+    )
+    await _store_workflows(admin, scratch_upgrade, position)
+    report = await _drop_title(admin, scratch_upgrade)
+    reasons = [row["reason"] for row in report["orphaned"] if row["kind"] == "workflow"]
+    assert len(reasons) == 2
+    for reason in reasons:
+        assert "'title'" in reason
+        assert "property_override" not in reason
+    assert await _workflow_events(admin, scratch_upgrade) == reasons
+
+
+@stored_orders
+async def test_a_revived_patch_that_breaks_the_entity_marks_the_workflow(
+    admin: asyncpg.Connection,
+    scratch_upgrade: dict[str, Any],
+    _pool_teardown: None,
+    position: str,
+) -> None:
+    """The view came back without the element: nothing on the entity compiles."""
+    tenant_id, _user_id = scratch_upgrade["members"][0]
+    await admin.execute(
+        "UPDATE meta.customization SET is_orphaned = true, payload ="
+        """ '{"operations": [{"op": "hide", "ref": "f_gone"}]}'"""
+        " WHERE kind = 'view_patch' AND target = $2 AND tenant_id = $1",
+        tenant_id,
+        f"{scratch_upgrade['entity_key']}.form",
+    )
+    await _store_workflows(admin, scratch_upgrade, position)
+    report = await refresh_orphan_flags(admin)
+    assert [row["kind"] for row in report["revived"]] == ["view_patch"]
+    assert [(row["tenant_id"], row["kind"]) for row in report["orphaned"]] == [
+        (str(tenant_id), "workflow")
+    ]
+    assert "f_gone" in report["orphaned"][0]["reason"]
+
+
+async def test_the_next_upgrade_clears_a_wrong_flag(
+    admin: asyncpg.Connection, scratch_upgrade: dict[str, Any], _pool_teardown: None
+) -> None:
+    """Upgrades before #503 could flag a working workflow; it worked on all the same."""
+    tenant_id, user_id = scratch_upgrade["members"][0]
+    await admin.execute(
+        "UPDATE meta.customization SET is_orphaned = true, orphan_reason = 'by chance',"
+        " orphaned_at = now() WHERE kind = 'workflow' AND tenant_id = $1",
+        tenant_id,
+    )
+    document = await _compile(admin, tenant_id, user_id, scratch_upgrade["entity_key"])
+    assert document.workflow["workflow"] == "approval"
+    assert document.workflow_problem is None
+    report = await refresh_orphan_flags(admin)
+    assert report["orphaned"] == []
+    assert [(row["tenant_id"], row["kind"]) for row in report["revived"]] == [
+        (str(tenant_id), "workflow")
+    ]
+    row = await admin.fetchrow(
+        "SELECT is_orphaned, orphan_reason, orphaned_at FROM meta.customization"
+        " WHERE kind = 'workflow' AND tenant_id = $1",
+        tenant_id,
+    )
+    assert tuple(row) == (False, None, None)
+
+
+async def test_custom_fields_of_one_moment_have_a_fixed_order(
+    admin: asyncpg.Connection, scratch_upgrade: dict[str, Any], _pool_teardown: None
+) -> None:
+    """Rows of one transaction have the same time; where they are stored must not decide."""
+    tenant_id, user_id = scratch_upgrade["members"][0]
+    # Eight, so that they do not fall into place by chance.
+    by_id = [
+        (row_id, f"x_tie{at}") for at, row_id in enumerate(sorted(uuid.uuid4() for _ in range(8)))
+    ]
+    async with admin.transaction():
+        for row_id, name in reversed(by_id):
+            await admin.execute(
+                "INSERT INTO meta.customization (id, tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, $3, 'custom_field', $4::jsonb)",
+                row_id,
+                tenant_id,
+                scratch_upgrade["entity_key"],
+                json.dumps({"name": name, "type": "data", "label": name}),
+            )
+    document = await _compile(admin, tenant_id, user_id, scratch_upgrade["entity_key"])
+    names = [field.name for field in document.fields if field.name.startswith("x_tie")]
+    assert names == [name for _, name in by_id]
 
 
 async def test_name_collision_fails_loud_naming_the_field(
