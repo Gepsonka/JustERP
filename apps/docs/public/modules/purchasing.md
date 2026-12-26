@@ -82,7 +82,8 @@ The value compared with the limit can differ from the grand total:
   rate empty to use the latest Currency Rate from Master data. A rate you enter
   may differ from the latest one by at most 10%; a Tenant Admin can change this
   in Purchasing Settings. If your rate is the lower one, the value goes by the
-  latest rate. An order without any rate cannot be saved.
+  latest rate. A new or changed order without any rate cannot be saved. Only
+  an amendment starts without one if Master data has none.
 - **A rate nobody can check** needs the Director, whatever the amount. This
   happens when Master data has no rate for the currency.
 
