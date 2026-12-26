@@ -345,7 +345,7 @@ describe("<FormView> Discard", () => {
       await user.type(field(label), "{Backspace}");
       expect(unsaved()).not.toBeInTheDocument();
       expect(banner()).toBeInTheDocument();
-      await user.type(field(label), String(result).slice(-1));
+      await user.type(field(label), result.slice(-1));
       expect(field(label)).toHaveValue(result);
 
       expect(await nextWrite(user, backend)).toMatchObject({ version: 1 });

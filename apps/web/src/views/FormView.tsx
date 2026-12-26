@@ -612,6 +612,7 @@ function FormBody({
   const {
     form,
     handleSubmit,
+    reset,
     isDirty,
     isSubmitting,
     errors,
@@ -637,7 +638,6 @@ function FormBody({
     onLifecycleAction,
     onSubmit,
     onReload,
-    onDiscard,
   } = actions;
   // The activity rail shows the document timeline and comment composer
   // (issue 168). The collapsed state persists per user; storage failures
@@ -758,7 +758,10 @@ function FormBody({
         // A running save writes the values anyway: nothing to take back yet.
         disabled={!isDirty || isSubmitting || transitioning}
         onClick={() => {
-          onDiscard();
+          actions.takeHeldUpdate();
+          // No argument: back to what the server last confirmed, which the
+          // form keeps as its defaults. `initial` lags behind a save.
+          reset();
           // Files whose names could not be loaded get another try.
           setHydrateNonce((nonce) => nonce + 1);
         }}

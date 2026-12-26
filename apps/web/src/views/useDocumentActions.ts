@@ -759,11 +759,9 @@ export function useDocumentActions({
     }
   }
 
-  function onDiscard(): void {
+  /** For Discard: the edits are given up, so a held-back update may come in. */
+  function takeHeldUpdate(): void {
     takeHeld.current = true;
-    // No argument: back to what the server last confirmed, which the form
-    // keeps as its defaults.
-    reset();
   }
 
   async function onReload(): Promise<void> {
@@ -813,7 +811,7 @@ export function useDocumentActions({
     saveDocument,
     onSubmit,
     onReload,
-    onDiscard,
+    takeHeldUpdate,
   };
 }
 
