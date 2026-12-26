@@ -27,7 +27,7 @@ import asyncpg
 from erp_core import errors
 from erp_core.services import get_service_registry
 
-from erp_invoicing.documents import INVOICE_SETTINGS
+from erp_invoicing.kinds import INVOICE_SETTINGS
 
 __all__ = [
     "INVOICE_SETTINGS",

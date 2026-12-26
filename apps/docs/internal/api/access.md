@@ -155,7 +155,9 @@ through a share may edit its rows as well: their fields of permission level 0.
 For a role, the grant on the child type decides that: without `write` on it at
 level 0, the rows cannot be edited, added, removed or reordered. Leave the
 `table` field out when saving, or send only the ids of the rows in their order:
-rows sent with their values are refused, even unchanged ones (#452).
+rows sent with their values are refused, even unchanged ones (#452). `null`
+counts as a value: emptying a cell, or putting it back to its default, needs
+the same right as changing it.
 
 Rules set for the child type itself never show a row. They hide more of them
 wherever rows are read under their own type: in lists, searches, totals,

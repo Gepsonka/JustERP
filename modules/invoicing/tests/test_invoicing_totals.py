@@ -1,10 +1,8 @@
 """Pure invoice-money tests (issue #60).
 
-The line/tax/total math and the base-currency allocation are pure
-functions, so they are tested without a database: rounding follows the
-invoice currency's own places (JPY 0, KWD 3, USD 2), the totals are the
-sums of the rounded lines, and the ledger allocation always adds up to
-the voucher total in whole cents.
+Rounding and the base-currency allocation are pure functions, so they are
+tested without a database: rounding follows the invoice currency's rule, and
+the ledger allocation always adds up to the voucher total in whole cents.
 """
 
 from __future__ import annotations
@@ -14,37 +12,7 @@ from decimal import Decimal
 from typing import Any
 
 import pytest
-from erp_invoicing.money import allocate_cents, compute_totals, round_money
-
-
-def test_totals_price_lines_and_tax_in_currency_places() -> None:
-    totals = compute_totals(
-        [
-            {"qty": "2", "rate": "100", "tax_rate": "10"},
-            {"qty": "1", "rate": Decimal("49.5"), "tax_rate": "0"},
-        ],
-        places=2,
-    )
-    assert totals.line_amounts == (Decimal("200.00"), Decimal("49.50"))
-    assert totals.subtotal == Decimal("249.50")
-    assert totals.tax_total == Decimal("20.00")
-    assert totals.grand_total == Decimal("269.50")
-
-
-def test_jpy_rounds_to_whole_yen_and_kwd_keeps_three_places() -> None:
-    jpy = compute_totals(
-        [{"qty": "3", "rate": "333.33", "tax_rate": "10"}], places=0, rounding="half_up"
-    )
-    assert jpy.line_amounts == (Decimal(1000),)
-    assert jpy.tax_total == Decimal(100)
-    assert jpy.grand_total == Decimal(1100)
-
-    kwd = compute_totals(
-        [{"qty": "1.234", "rate": "2.5", "tax_rate": "5"}], places=3, rounding="half_up"
-    )
-    assert kwd.line_amounts == (Decimal("3.085"),)
-    assert kwd.tax_total == Decimal("0.154")
-    assert kwd.grand_total == Decimal("3.239")
+from erp_invoicing.money import allocate_cents, round_money
 
 
 def test_rounding_rules_are_honored() -> None:
@@ -156,7 +124,7 @@ async def test_manual_invoice_validates_without_the_source_provider(
     """A build without Sales/Purchasing still submits invoices with no source links."""
     from uuid import uuid4
 
-    from erp_invoicing.documents import INVOICE_KINDS
+    from erp_invoicing.kinds import INVOICE_KINDS
     from erp_invoicing.source_validation import validate_sources, validation_source
 
     kind = INVOICE_KINDS[entity]

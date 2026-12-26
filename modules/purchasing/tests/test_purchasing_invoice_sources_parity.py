@@ -60,7 +60,9 @@ def test_a_malformed_order_link_is_a_400(module: Any, field: str) -> None:
         "item": uuid4(),
         "qty": "1",
         "rate": None,
+        "discount_percent": None,
         "tax_rate": None,
+        "tax_amount": None,
         "order_line": "not-a-uuid",
     }
     with pytest.raises(errors.ValidationError) as raised:

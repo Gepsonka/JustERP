@@ -44,7 +44,6 @@ from erp_api.resource.attachments import request_attachment_upload
 from erp_api.resource.read import read_document
 from erp_api.resource.write import patch_document
 from erp_api.shares import ShareCreate, create_share, delete_share, list_shares
-from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from pilot_fixture import api_request
 
@@ -301,18 +300,7 @@ async def test_a_write_share_leaves_read_only_tables_closed(world: World) -> Non
     path = f"/api/v1/resource/{LINE}/{row_id}/attachments/uploads"
     file = {"filename": "x.txt", "size": 1, "content_type": "text/plain"}
 
-    async def lock(read_only: bool) -> None:
-        await world.admin.execute(
-            "UPDATE meta.field SET read_only = $1 WHERE entity_key = $2 AND fieldname = 'lines'",
-            read_only,
-            DOC,
-        )
-        # Like a module sync: write models are kept per metadata version.
-        await world.admin.execute("UPDATE meta.metadata_version SET version = version + 1")
-        invalidate_all_cached()
-
-    await lock(True)
-    try:
+    async with world.read_only(DOC, "lines"):
         before = await api_request(app, "POST", path, json=file)
         assert before.status_code == 403, before.text
         given = await api_request(
@@ -330,8 +318,6 @@ async def test_a_write_share_leaves_read_only_tables_closed(world: World) -> Non
             assert row.status_code == 200, row.text
             whole = f"/api/v1/resource/{DOC}/{document_id}/attachments/uploads"
             assert (await api_request(user, "POST", whole, json=file)).status_code == 201
-    finally:
-        await lock(False)
 
 
 def _only(wanted: UUID) -> str:
