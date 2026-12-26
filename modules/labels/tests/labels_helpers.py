@@ -9,9 +9,11 @@ from __future__ import annotations
 
 import io
 import json
+import math
 import os
 import re
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -140,15 +142,24 @@ def _multiply(a: list[float], b: list[float]) -> list[float]:
     ]
 
 
-def pdf_rects(data: bytes, page: int = 0) -> list[tuple[float, float, float, float]]:
-    """The filled rectangles of a page in mm from the top left, labels resolved."""
+_PT = 25.4 / 72
+
+
+def _pdf_marks(data: bytes, page: int) -> Iterator[tuple[str, list[Any], list[float], Any]]:
+    """What a page draws: operator, operands, matrix to mm from the top left, font.
+
+    The labels a page refers to are followed. For text the matrix includes
+    the text position, and the font is its resource and size.
+    """
     reader = PdfReader(io.BytesIO(data))
     sheet = reader.pages[page]
-    page_height = float(sheet.mediabox.height)
-    found: list[tuple[float, float, float, float]] = []
 
-    def walk(content: Any, resources: Any, matrix: list[float]) -> None:
+    def walk(
+        content: Any, resources: Any, matrix: list[float]
+    ) -> Iterator[tuple[str, list[Any], list[float], Any]]:
         stack = [matrix]
+        font: Any = None
+        text = matrix
         for operands, operator in ContentStream(content, reader).operations:
             name = operator.decode()
             if name == "q":
@@ -160,28 +171,61 @@ def pdf_rects(data: bytes, page: int = 0) -> list[tuple[float, float, float, flo
             elif name == "Do":
                 form = resources["/XObject"][operands[0]].get_object()
                 inner = [float(v) for v in form.get("/Matrix", [1, 0, 0, 1, 0, 0])]
-                walk(form, form["/Resources"], _multiply(inner, stack[-1]))
-            elif name == "re":
-                x, y, w, h = (float(v) for v in operands)
-                m = stack[-1]
-                corners = [
-                    (px * m[0] + py * m[2] + m[4], px * m[1] + py * m[3] + m[5])
-                    for px, py in ((x, y), (x + w, y + h))
-                ]
-                left, right = sorted(c[0] for c in corners)
-                low, high = sorted(c[1] for c in corners)
-                scale = 25.4 / 72
-                found.append(
-                    (
-                        left * scale,
-                        (page_height - high) * scale,
-                        (right - left) * scale,
-                        (high - low) * scale,
-                    )
-                )
+                yield from walk(form, form["/Resources"], _multiply(inner, stack[-1]))
+            elif name == "Tm":
+                text = _multiply([float(v) for v in operands], stack[-1])
+            elif name == "Tf":
+                font = (resources["/Font"][operands[0]].get_object(), float(operands[1]))
+            elif name in ("re", "Tj"):
+                yield name, operands, text if name == "Tj" else stack[-1], font
 
-    walk(sheet.get_contents(), sheet["/Resources"], [1, 0, 0, 1, 0, 0])
+    top_left = [_PT, 0, 0, -_PT, 0, float(sheet.mediabox.height) * _PT]
+    yield from walk(sheet.get_contents(), sheet["/Resources"], top_left)
+
+
+def pdf_rects(data: bytes, page: int = 0) -> list[tuple[float, float, float, float]]:
+    """The filled rectangles of a page in mm from the top left, labels resolved."""
+    found = []
+    for name, operands, m, _ in _pdf_marks(data, page):
+        if name != "re":
+            continue
+        x, y, w, h = (float(v) for v in operands)
+        corners = [
+            (px * m[0] + py * m[2] + m[4], px * m[1] + py * m[3] + m[5])
+            for px, py in ((x, y), (x + w, y + h))
+        ]
+        left, right = sorted(c[0] for c in corners)
+        top, bottom = sorted(c[1] for c in corners)
+        found.append((left, top, right - left, bottom - top))
     return found
+
+
+@dataclass(frozen=True)
+class PrintedText:
+    """A text on a page: where its baseline starts, how it looks and reads."""
+
+    x: float
+    y: float
+    #: Size on paper, in points.
+    size: float
+    bold: bool
+    #: Clockwise, 0 for text from left to right.
+    degrees: float
+
+
+def pdf_texts(data: bytes, page: int = 0) -> list[PrintedText]:
+    """The texts of a page in mm from the top left, in the order they are drawn."""
+    return [
+        PrintedText(
+            x=m[4],
+            y=m[5],
+            size=font[1] * math.hypot(m[2], m[3]) / _PT,
+            bold="Bold" in str(font[0]["/BaseFont"]),
+            degrees=math.degrees(math.atan2(m[1], m[0])),
+        )
+        for name, _, m, font in _pdf_marks(data, page)
+        if name == "Tj"
+    ]
 
 
 def draw_rects(

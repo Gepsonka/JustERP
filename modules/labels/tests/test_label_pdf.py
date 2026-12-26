@@ -5,10 +5,20 @@ from __future__ import annotations
 import io
 
 import pytest
-from erp_labels.layout import Label, layout_label
+from erp_labels.layout import Label, Text, layout_label
 from erp_labels.model import Stock
 from erp_labels.pdf import render_pdf
-from labels_helpers import a4_grid, definition, draw_rects, pdf_rects, pdf_text, scan, stock
+from labels_helpers import (
+    PrintedText,
+    a4_grid,
+    definition,
+    draw_rects,
+    pdf_rects,
+    pdf_text,
+    pdf_texts,
+    scan,
+    stock,
+)
 from pypdf import PdfReader
 
 #: A mark in the top left corner shows where a label was placed.
@@ -89,6 +99,59 @@ def test_partly_used_sheet_starts_at_the_free_label(
     if count == 2:
         # The next sheet is a new one and starts at its first label.
         assert places(data, 1) == [(7, 15)]
+
+
+TEXTS = definition(
+    {"id": "a", "type": "text", "text": "Light", "x": 3, "y": 2, "width": 40, "height": 6},
+    {
+        "id": "b",
+        "type": "text",
+        "text": "Strong",
+        "anchor_x": "right",
+        "anchor_y": "bottom",
+        "width": 30,
+        "height": 9,
+        "font_size": 17,
+        "bold": True,
+    },
+)
+
+
+def laid_out(paper: Stock) -> tuple[Label, list[Text]]:
+    label = layout_label(TEXTS, paper, {"a": "Light", "b": "Strong"})
+    texts = [item for group in label.groups for item in group if isinstance(item, Text)]
+    assert [(text.size, text.bold) for text in texts] == [(10, False), (17, True)]
+    return label, texts
+
+
+def near(x: float, y: float, text: Text, degrees: float) -> PrintedText:
+    return PrintedText(
+        x=pytest.approx(x, abs=0.01),
+        y=pytest.approx(y, abs=0.01),
+        size=pytest.approx(text.size, abs=0.01),
+        bold=text.bold,
+        degrees=pytest.approx(degrees, abs=0.1),
+    )
+
+
+def test_text_stands_where_the_layout_put_it() -> None:
+    roll = stock(50, 30)
+    label, texts = laid_out(roll)
+    data = render_pdf([(label, 1)], roll, title="t")
+    assert pdf_texts(data) == [near(text.x, text.baseline, text, 0) for text in texts]
+    # The same on the fifth label of a sheet.
+    sheet = a4_grid()
+    label, texts = laid_out(sheet)
+    data = render_pdf([(label, 1)], sheet, title="t", start=5)
+    assert pdf_texts(data) == [near(73 + text.x, 53 + text.baseline, text, 0) for text in texts]
+
+
+def test_text_turns_with_a_landscape_label() -> None:
+    paper = stock(30, 50, orientation="landscape")
+    label, texts = laid_out(paper)
+    data = render_pdf([(label, 1)], paper, title="t")
+    # The top left corner of the label is the top right one of the paper.
+    assert pdf_texts(data) == [near(30 - text.baseline, text.x, text, 90) for text in texts]
 
 
 def test_text_can_be_copied_with_hungarian_letters() -> None:
