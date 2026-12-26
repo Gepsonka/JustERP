@@ -549,11 +549,7 @@ async def amend_document(
     }
     validated = validate_write_values(entity_key, spec, source)
     # What is empty on the original stays empty: its default does not come back.
-    validated |= {
-        key: None
-        for key in validated
-        if key in current and current[key] is None and key not in spec.attachment_fields
-    }
+    validated |= {key: None for key in validated if key in current and current[key] is None}
     columns, custom = spec.split_storage(validated)
     base_name = str(current["name"])
     amended_name: str | None = None
