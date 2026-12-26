@@ -63,6 +63,9 @@ _ROW_MARKS: Final = frozenset({"parent_id", "parent_field", "idx", "tenant_id"})
 #: client allows or refuses separately.
 _LIFECYCLE_ACTIONS: Final = frozenset({"submit", "cancel", "amend"})
 
+#: The ``docstatus`` of a cancelled document, and of the workflow states for it.
+_CANCELLED: Final = 2
+
 #: Menu entries of documents; settings and module pages have deeper paths.
 _ENTITY_PATH: Final = re.compile(r"/app/([a-z][a-z0-9_]*\.[A-Za-z][A-Za-z0-9_]*)")
 
@@ -261,9 +264,10 @@ async def run_workflow_action(
 async def submit_or_cancel(
     api: ErpApi, entity: str, document_id: UUID, action: str, *, version: int
 ) -> dict[str, Any]:
-    """Submit or cancel a document whose entity has no workflow.
+    """Submit or cancel a document, unless the entity's workflow takes that step.
 
-    A workflow decides who may take these steps, so they go through its actions.
+    A workflow always submits, and cancels if it has a cancelled state: the API
+    refuses the plain action then. Refusing first names the actions to use.
     """
     meta = await _metadata(api, entity)
     if "workflow" not in meta:
@@ -272,15 +276,22 @@ async def submit_or_cancel(
             " Nothing was changed. Tell the user."
         )
     workflow = meta["workflow"]
-    if workflow:
+    if workflow and (action == "submit" or _may_cancel(workflow)):
         steps = ", ".join(
             f"{step['name']!r} (from {step['from']!r})" for step in workflow.get("transitions", [])
         )
         raise ErpApiError(
-            f"{entity} has a workflow, so {action} is not available for it. Nothing was changed."
+            f"{entity} has a workflow that takes this step, so {action} is not available for"
+            " it. Nothing was changed."
             f" Use doc_workflow_action if the user asked for one of its actions: {steps}."
         )
     return await run_action(api, entity, document_id, action, version=version)
+
+
+def _may_cancel(workflow: Mapping[str, Any]) -> bool:
+    """Whether the workflow cancels by itself (so assumed when it lists no states)."""
+    states = workflow.get("states")
+    return not states or any(state.get("docstatus") == _CANCELLED for state in states)
 
 
 async def run_action(

@@ -329,8 +329,8 @@ async def doc_cancel(
 ) -> dict[str, Any]:
     """Cancel a submitted document and reverse its effects. A cancelled document stays cancelled.
 
-    Cancel only when the user asked for it. A type with a workflow is refused; use
-    doc_workflow_action for it.
+    Cancel only when the user asked for it. A type whose workflow has a cancelled state is
+    refused; use doc_workflow_action for it.
     """
     return await documents.submit_or_cancel(_api(tenant_id), entity, id, "cancel", version=version)
 

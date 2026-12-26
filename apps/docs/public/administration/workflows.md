@@ -38,9 +38,47 @@ diagram.
   SLA hours emit a `workflow.sla_breached` event (once per record and
   stage) for automations to consume. No emails are sent by the platform.
 
+## Submitting and cancelling
+
+While a record type has a workflow, its steps are the only way to submit a
+record. Nobody can go around them with the ordinary submit right, an import
+or a bulk change.
+
+- **Submitting.** Give the flow at least one stage with the lifecycle state
+  _submitted_. Without one, records of this type can never be submitted.
+- **Cancelling.** If the flow has a stage with the lifecycle state
+  _cancelled_, only the steps into it cancel a record. Without such a stage,
+  everyone with the cancel right can cancel submitted records.
+- **Records the system posts.** A purchase receipt or a delivery note posts
+  its own stock entry, and closing a fiscal year posts its closing entry. A
+  workflow on stock entries or journal entries does not hold these back. The
+  audit trail records each one with the reason.
+- **Payments.** With a workflow on payment entries, **Register payment** on an
+  invoice, or creating a payment from a bank statement line, is refused. Create the payment entry itself and take it through the
+  workflow.
+
+## Changing a workflow while records exist
+
+Saving a workflow does not change any record:
+
+- A draft that was created before the workflow, or whose stage you removed,
+  counts as being in the first stage. Its approval starts over.
+- A submitted record in the same position stays submitted. It can only be
+  cancelled: by the roles of the flow's cancelling steps if the flow has a
+  cancelled stage, otherwise with the ordinary **Cancel**.
+- If you remove the workflow, the ordinary Submit and Cancel return.
+
+An operator can list the records whose stage does not match their lifecycle
+state. The command changes nothing:
+
+```bash
+erp metadata workflow-states --tenant <slug>
+```
+
 ## Upgrades
 
 When a module upgrade removes a stage your workflow still uses, or a
 field your workflow locks, the customization is flagged orphaned (see
-[Customizing forms](customizing-forms.md)): it keeps working on your
-existing definition until you re-point or reset it.
+[Customizing forms](customizing-forms.md)) and is not applied: the module's
+own flow applies again, or none if the module has no flow. Re-point or reset
+your workflow after such an upgrade.
