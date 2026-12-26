@@ -263,7 +263,7 @@ async def test_a_broken_workflow_keeps_its_field_locks(approvals: dict[str, Any]
 
     status, text = await edit(["widget_name"], widget_name="New")
     assert (status, "read-only in state 'Draft'" in text) == (400, True), text
-    for unreadable in (["widget_name", 7], "widget_name"):
+    for unreadable in (["widget_name", 7], "widget_name", 7):
         assert (await edit(unreadable, status="Active"))[0] == 403
     assert (await edit(["widget_name"], status="Active"))[0] == 200
 
