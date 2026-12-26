@@ -182,7 +182,7 @@ def test_openapi_contract_scope_selection() -> None:
     assert {"api", "openapi-contract"} <= run("apps/api/tests/test_ui_api_contract.py")
     assert "openapi-contract" in run("apps/api/src/erp_api/main.py")
     # Modules mount routes into the snapshot: a route can change it without touching apps/api.
-    for path in ("src/erp_crm/api.py", "module.yaml", "pyproject.toml"):
+    for path in ("src/erp_crm/api.py", "backend/erp_crm/api.py", "module.yaml", "pyproject.toml"):
         assert "openapi-contract" in run(f"modules/crm/{path}"), path
     assert "openapi-contract" not in run("modules/crm/tests/test_crm.py")
 
@@ -278,6 +278,7 @@ def test_business_module_change_skips_platform_scopes() -> None:
     assert {scope for scope in selected if not scope.startswith("module-")} == {
         "db",
         "licenses",
+        "openapi-contract",
         "pilot",
         "upgrade",
     }
@@ -637,6 +638,14 @@ def _commit(root: Path, files: dict[str, str]) -> str:
     _git(root, "add", "-A")
     _git(root, "commit", "-qm", "change")
     return _git(root, "rev-parse", "HEAD")
+
+
+def test_an_empty_base_commit_is_refused(capsys: pytest.CaptureFixture[str]) -> None:
+    # git would read "...HEAD" as no change at all, and nothing would be tested.
+    with pytest.raises(SystemExit) as refused:
+        ci.main(["--base", ""])
+    assert refused.value.code != 0
+    assert "needs a commit" in capsys.readouterr().err
 
 
 def test_changed_files_keeps_a_non_ascii_name(

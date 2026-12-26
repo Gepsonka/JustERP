@@ -377,6 +377,13 @@ def changed_files(base: str, head: str) -> list[str]:
     return [path for path in out.split("\0") if path]
 
 
+def _commit(value: str) -> str:
+    """A commit given on the command line: an empty one would compare HEAD with itself."""
+    if not value:
+        raise argparse.ArgumentTypeError("needs a commit")
+    return value
+
+
 def main(argv: list[str] | None = None) -> int:
     """Print the scope outputs for a change; return the exit code."""
     parser = argparse.ArgumentParser(
@@ -384,7 +391,7 @@ def main(argv: list[str] | None = None) -> int:
     )
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--all", action="store_true", help="select every scope")
-    group.add_argument("--base", help="base commit of the change")
+    group.add_argument("--base", type=_commit, help="base commit of the change")
     group.add_argument("--files", nargs="*", help="changed paths, relative to the repo root")
     parser.add_argument("--head", default="HEAD", help="head commit (with --base)")
     args = parser.parse_args(argv)

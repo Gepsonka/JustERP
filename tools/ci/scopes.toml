@@ -286,6 +286,7 @@ kind = "openapi"
 # Modules mount routes into the snapshot, so their code and manifests count.
 paths = [
   "modules/*/src/**",
+  "modules/*/backend/**",
   "modules/*/module.yaml",
   "modules/*/pyproject.toml",
   "apps/api/openapi/**",
