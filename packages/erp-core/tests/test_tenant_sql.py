@@ -35,6 +35,39 @@ CASES: list[tuple[str, bool]] = [
         False,
     ),
     ("SELECT * FROM sales.order WHERE id = $1", False),
+    # A cast of a custom value, bare and under the tenant (issue #474).
+    ("SELECT 1 FROM s.t WHERE tenant_id = $1 AND (custom ->> 'tier')::int = 3", False),
+    ("SELECT 1 FROM s.t WHERE tenant_id = $1 AND CAST(custom #>> '{tier}' AS numeric) = 3", False),
+    ("SELECT sum((custom -> 'tier')::numeric) FROM s.t WHERE tenant_id = $1", False),
+    (
+        (
+            "SELECT 1 FROM s.t WHERE tenant_id = $1"
+            " AND CASE WHEN tenant_id = $1 THEN (custom ->> 'tier')::int END = 3"
+        ),
+        True,
+    ),
+    (
+        (
+            "SELECT 1 FROM s.t WHERE tenant_id = $1"
+            " AND CASE WHEN custom ? 'tier' THEN (custom ->> 'tier')::int END = 3"
+        ),
+        False,
+    ),
+    (
+        (
+            "SELECT 1 FROM s.t WHERE tenant_id = $1"
+            " AND CASE WHEN tenant_id = $1 THEN 1 ELSE (custom ->> 'tier')::int END = 3"
+        ),
+        False,
+    ),
+    (
+        (
+            "SELECT 1 FROM s.t a JOIN s.u b ON b.tenant_id = a.tenant_id WHERE a.tenant_id = $1"
+            " AND CASE WHEN a.tenant_id = $1 THEN (b.custom ->> 'tier')::int END = 3"
+        ),
+        False,
+    ),
+    ("SELECT 1 FROM s.t WHERE tenant_id = $1 AND (custom ->> 'tier')::text = 'gold'", True),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 AND id = $1", True),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 OR id = $1", False),
     (

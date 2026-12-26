@@ -45,8 +45,11 @@ FIELDS: dict[str, FilterField] = {
 FilterJson = dict[str, Any]
 
 
+TENANT = UUID("0a000000-0000-7000-8000-00000000000a")
+
+
 def render(filter_json: FilterJson) -> tuple[str, dict[str, Any]]:
-    fragment = compile_filter(filter_json, fields=FIELDS)
+    fragment = compile_filter(filter_json, fields=FIELDS, tenant_id=TENANT)
     assert fragment is not None
     return compile_to_sql(fragment)
 
@@ -211,12 +214,29 @@ def test_custom_text_field_extracts_jsonb_key() -> None:
     assert "morning" in params.values()
 
 
-def test_custom_int_field_casts_to_bigint() -> None:
+def test_custom_int_field_casts_to_bigint_in_the_tenants_rows_only() -> None:
     sql, params = render({"field": "custom.priority", "op": ">", "value": "3"})
 
-    assert "CAST" in sql
-    assert "BIGINT" in sql
-    assert list(params.values()) == ["priority", 3]
+    assert "CASE WHEN (tenant_id = $1::UUID) THEN CAST(custom ->> $2::VARCHAR AS BIGINT)" in sql
+    assert list(params.values()) == [TENANT, "priority", 3]
+
+
+def test_a_custom_field_on_a_joined_table_compares_that_tables_tenant() -> None:
+    field = FilterField(
+        name="tier", column="custom", custom_key="tier", fieldtype="int", table_alias="__link0"
+    )
+    fragment = compile_filter(
+        {"field": "tier", "op": "=", "value": 3}, fields={"tier": field}, tenant_id=TENANT
+    )
+    assert fragment is not None
+    sql, _ = compile_to_sql(fragment)
+
+    assert "CASE WHEN (__link0.tenant_id = $1::UUID) THEN CAST(__link0.custom ->> " in sql
+
+
+def test_a_custom_field_is_not_cast_without_a_tenant() -> None:
+    with pytest.raises(ValueError, match="needs the request tenant"):
+        compile_filter({"field": "custom.priority", "op": "=", "value": 3}, fields=FIELDS)
 
 
 def test_int_coercion_rejects_bool_float_and_junk() -> None:
@@ -412,7 +432,7 @@ def _filter_trees() -> st.SearchStrategy[FilterJson]:
 
 @given(filter_json=_filter_trees())
 def test_valid_filters_always_compile(filter_json: FilterJson) -> None:
-    fragment = compile_filter(filter_json, fields=FIELDS)
+    fragment = compile_filter(filter_json, fields=FIELDS, tenant_id=TENANT)
     assert fragment is not None
     sql, _ = compile_to_sql(fragment)
     assert sql

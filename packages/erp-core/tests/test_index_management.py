@@ -13,9 +13,10 @@ a test here that fails when the rule is removed:
 - custom-field indexes: the field must be flagged ``in_filter`` (module
   field or the tenant's customization), the tenant must exist, the table
   must be an active entity table, the per-tenant quota holds, also for
-  simultaneous requests; no other tenant's value is ever cast; a failure
-  leaves nothing behind; the statistics object goes with its last text
-  index; a drop refuses unmanaged names and other tenants' indexes;
+  simultaneous requests; no other tenant's value is ever cast; the filters
+  use the index; a failure or a busy table leaves nothing behind; the
+  statistics object goes with its last index; a drop refuses unmanaged names
+  and other tenants' indexes;
 - the worker's orphan sweep keeps live indexes and drops orphaned ones;
   proposals are written once per pending candidate.
 
@@ -35,8 +36,11 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.filters import FieldType, FilterField, compile_filter, compile_to_sql
+from erp_core.metadata import indexes
 from erp_core.metadata.indexes import (
     IndexManagementError,
+    TableBusyError,
     custom_field_index_name,
     custom_field_stats_name,
     drop_custom_field_index,
@@ -301,7 +305,10 @@ async def test_custom_index_is_partial_registered_and_has_statistics(
     assert name == custom_field_index_name(TABLE, "tier", tenant)
     assert await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant) == name
     definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
-    assert f"tenant_id = '{tenant}'::uuid" in definition
+    # Rows without the field stay out: most entities have it on few rows.
+    assert definition.endswith(
+        f"WHERE ((tenant_id = '{tenant}'::uuid) AND ((custom ->> 'tier'::text) IS NOT NULL))"
+    )
     assert await _has_statistics(conn, custom_field_stats_name(TABLE, "tier"))
     assert await _managed(conn) == [(name, "custom", tenant)]
 
@@ -531,6 +538,41 @@ async def test_another_tenants_values_are_never_cast(
     assert len(await _managed(conn)) == 2
 
 
+@pytest.mark.parametrize("fieldtype", ["data", *sorted(_VALUES)])
+async def test_filters_use_the_index(
+    conn: asyncpg.Connection, tenant: UUID, fieldtype: str
+) -> None:
+    filter_types: dict[str, FieldType] = {
+        "data": "text",
+        "int": "int",
+        "decimal": "decimal",
+        "check": "boolean",
+        "link": "uuid",
+    }
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier", fieldtype)
+    value = _VALUES.get(fieldtype, "gold")
+    await _insert_values(conn, tenant, "tier", value, rows=100)
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
+    field = FilterField(
+        name="tier", column="custom", custom_key="tier", fieldtype=filter_types[fieldtype]
+    )
+    predicate = compile_filter(
+        {"field": "tier", "op": "=", "value": True if fieldtype == "check" else value},
+        fields={"tier": field},
+        tenant_id=tenant,
+    )
+    assert predicate is not None
+    sql, bound = compile_to_sql(predicate)
+    await conn.execute("set enable_seqscan = off")
+    plan = await conn.fetch(
+        f"explain select 1 from tst.{TABLE}"  # noqa: S608 fixed name
+        f" where tenant_id = '{tenant}' and {sql}",
+        *bound.values(),
+    )
+    assert name in "\n".join(row[0] for row in plan)
+
+
 @pytest.mark.parametrize("fieldtype", ["date", "datetime", "time"])
 async def test_types_postgres_cannot_index_are_refused(
     conn: asyncpg.Connection, tenant: UUID, fieldtype: str
@@ -568,42 +610,112 @@ async def test_a_failed_request_leaves_nothing_behind(
     assert await _managed(conn) == [(name, "custom", tenant)]
 
 
-async def test_text_fields_get_row_estimates_from_statistics(
-    conn: asyncpg.Connection, tenant: UUID
+@pytest.mark.parametrize("fieldtype", ["data", "int"])
+async def test_custom_fields_get_row_estimates_from_statistics(
+    conn: asyncpg.Connection, tenant: UUID, fieldtype: str
 ) -> None:
     await _register_entity(conn)
-    await _flag(conn, tenant, "tier")
-    await _insert_values(conn, tenant, "tier", "bronze", rows=1990)
-    await _insert_values(conn, tenant, "tier", "gold", rows=10)
-    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    await _flag(conn, tenant, "tier", fieldtype)
+    await _insert_values(conn, tenant, "tier", "1", rows=1990)
+    await _insert_values(conn, tenant, "tier", "2", rows=10)
+    await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
+    expression = indexes.custom_field_expression("tier", fieldtype, tenant)
 
     async def estimate(value: str) -> int:
         plan = await conn.fetchval(
             f"explain (format json) select 1 from tst.{TABLE}"  # noqa: S608 fixed values
-            f" where tenant_id = '{tenant}' and custom ->> 'tier' = '{value}'"
+            f" where tenant_id = '{tenant}' and {expression} = '{value}'"
         )
         return int(json.loads(plan)[0]["Plan"]["Plan Rows"])
 
     # ANALYZE reads every row of a table this small, so the estimates are exact;
     # without statistics Postgres guesses 0.5% (10 rows) for any value.
-    assert (await estimate("bronze"), await estimate("gold")) == (1990, 10)
-    assert await estimate("absent") == 1
+    assert (await estimate("1"), await estimate("2")) == (1990, 10)
+    assert await estimate("3") == 1
 
 
-async def test_statistics_belong_to_the_text_indexes_only(
+async def test_a_number_has_the_tenants_own_statistics_and_a_text_the_shared_ones(
     conn: asyncpg.Connection, tenant: UUID, neighbour: UUID
 ) -> None:
     await _register_entity(conn)
     await _flag(conn, tenant, "tier", "int")
     await _flag(conn, neighbour, "tier", "data")
-    statistics = custom_field_stats_name(TABLE, "tier")
-    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
-    assert not await _has_statistics(conn, statistics)
+    shared = custom_field_stats_name(TABLE, "tier")
+    own = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
+    assert (await _has_statistics(conn, own), await _has_statistics(conn, shared)) == (True, False)
     await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", neighbour)
-    assert await _has_statistics(conn, statistics)
-    # The index on the number does not use them, so they go with the text's.
+    assert await _has_statistics(conn, shared)
+    # Each goes with its own index.
     await drop_custom_field_index(conn, "tst", TABLE, "tier", neighbour)
-    assert not await _has_statistics(conn, statistics)
+    assert (await _has_statistics(conn, own), await _has_statistics(conn, shared)) == (True, False)
+    await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant)
+    assert await _leftovers(conn) == []
+
+
+async def test_a_busy_table_is_given_up_soon_and_nothing_changes(
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    writer = await asyncpg.connect(_database_url())
+    try:
+        async with writer.transaction():
+            await _insert_values(writer, tenant, "tier", "gold")
+            with pytest.raises(TableBusyError, match=rf"tst\.{TABLE} is in use .* try again"):
+                await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+            assert (await _managed(conn), await _leftovers(conn)) == ([], [])
+        name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+        async with writer.transaction():
+            await _insert_values(writer, tenant, "tier", "gold")
+            with pytest.raises(TableBusyError, match="try again"):
+                await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant)
+            # The worker's sweep leaves an orphan on a busy table to its next run.
+            await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+            assert await drop_orphan_custom_field_indexes(conn) == []
+        assert await _managed(conn) == [(name, "custom", tenant)]
+        assert await drop_orphan_custom_field_indexes(conn) == [name]
+    finally:
+        await writer.close()
+
+
+async def test_a_deadlock_is_reported_as_a_busy_table(
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    execute = asyncpg.Connection.execute
+
+    async def deadlock_at_analyze(self: Any, query: str, *args: Any, **options: Any) -> str:
+        if query.startswith("ANALYZE"):
+            raise asyncpg.DeadlockDetectedError("deadlock detected")
+        return str(await execute(self, query, *args, **options))
+
+    with monkeypatch.context() as patched:
+        patched.setattr(asyncpg.Connection, "execute", deadlock_at_analyze)
+        with pytest.raises(TableBusyError, match="try again"):
+            await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    assert (await _managed(conn), await _leftovers(conn)) == ([], [])
+
+
+async def test_the_registry_stays_writable_while_an_index_is_built(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    field_index = await ensure_field_index(conn, "tst", TABLE, "colour")
+    other = await asyncpg.connect(_database_url())
+    try:
+        async with conn.transaction():
+            await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+            await other.execute("set lock_timeout = '50ms'")
+            changed = await other.execute(
+                "update core.managed_index set created_at = created_at where short_name = $1",
+                field_index,
+            )
+        assert changed == "UPDATE 1"
+    finally:
+        await other.close()
 
 
 async def test_a_failed_drop_keeps_the_index_and_its_registration(

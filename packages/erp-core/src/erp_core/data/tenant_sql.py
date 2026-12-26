@@ -60,6 +60,11 @@ table unless it is listed in :data:`GLOBAL_TABLES` or lives in
 :data:`GLOBAL_SCHEMAS`; unknown names (including dynamic table names) are
 tenant tables, so a typo fails closed. A CTE name is not a table.
 
+A custom field's value may be cast only inside ``CASE WHEN alias.tenant_id = $n
+THEN ... END``, which :mod:`erp_core.custom_values` builds: the same field can
+hold another tenant's text, and a condition beside the cast does not keep
+Postgres from evaluating it for that row (issue #474).
+
 Refused outright: SQL that does not parse and names a tenant table, more than
 one statement, statements ``sqlglot`` only knows as commands (``DO``,
 ``PREPARE``/``EXECUTE``, ``EXPLAIN``, ``LOCK``), ``SELECT ... INTO``, and any
@@ -233,6 +238,14 @@ _DEFAULT_KEY = "tenant_id"
 _PARAM_SPACING = re.compile(r"(?<![\w$])\$(\d+)\b")
 _QUERY_TYPES = (exp.Select, exp.SetOperation, exp.Insert, exp.Update, exp.Delete)
 _BLOCK_TYPES = (exp.Select, exp.Update, exp.Delete)
+
+#: What reads a value out of a JSON column: ``->``, ``->>``, ``#>`` and ``#>>``.
+_JSON_VALUES = (
+    exp.JSONExtract,
+    exp.JSONExtractScalar,
+    exp.JSONBExtract,
+    exp.JSONBExtractScalar,
+)
 
 
 @dataclass(frozen=True)
@@ -426,6 +439,7 @@ class _Checker:
             return
         self._build(statement, cte_names)
         self._report_unregistered(tenant_refs, statement)
+        self._check_custom_casts(statement)
         self._anchor_all()
         self._propagate()
         self._report_unanchored()
@@ -435,6 +449,35 @@ class _Checker:
             self._check_set(update.this, update.expressions)
         for node in calls:
             self._check_function(node)
+
+    # -- custom values -----------------------------------------------------
+
+    def _check_custom_casts(self, statement: exp.Expression) -> None:
+        """Refuse a cast of a custom value that other tenants' rows could reach.
+
+        Only ``CASE WHEN <same table>.tenant_id = $n THEN`` keeps it from them.
+        """
+        for value in statement.find_all(*_JSON_VALUES):
+            source = _unwrap(value.this)
+            if not isinstance(source, exp.Column) or source.name.lower() != "custom":
+                continue
+            cast_to: str | None = None
+            node: exp.Expression = value
+            while (parent := node.parent) is not None and not isinstance(parent, _BLOCK_TYPES):
+                if isinstance(parent, exp.If) and parent.args.get("true") is node:
+                    number = _tenant_parameter(parent.this, source.table)
+                    if number is not None:
+                        self.params.add(number)
+                        cast_to = None
+                        break
+                if isinstance(parent, exp.Cast) and not parent.is_type(*exp.DataType.TEXT_TYPES):
+                    cast_to = parent.args["to"].sql("postgres")
+                node = parent
+            if cast_to is not None:
+                self.violations.append(
+                    f"a custom value is cast to {cast_to} in every tenant's rows:"
+                    " build it with erp_core.custom_values"
+                )
 
     # -- blocks ------------------------------------------------------------
 
@@ -1060,6 +1103,19 @@ def _param_number(node: exp.Expression | None) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _tenant_parameter(condition: exp.Expression, table: str) -> int | None:
+    """``n`` when ``condition`` is ``<table>.tenant_id = $n``."""
+    condition = _unwrap(condition)
+    if not isinstance(condition, exp.EQ):
+        return None
+    owner = _unwrap(condition.this)
+    if not isinstance(owner, exp.Column) or owner.name.lower() != "tenant_id":
+        return None
+    if owner.table.lower() != table.lower():
+        return None
+    return _param_number(_unwrap(condition.expression))
 
 
 def _conjuncts(node: exp.Expression) -> Iterator[exp.Expression]:

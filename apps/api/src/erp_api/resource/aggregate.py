@@ -46,7 +46,9 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_values import custom_value_sql
 from erp_core.engine import EngineHandle
+from erp_core.filters import FieldType
 from erp_core.sdk.query import OTHER_KEY
 
 from erp_api.resource.common import _check_identifier, _offset_placeholders
@@ -75,11 +77,14 @@ _GROUPABLE_TYPES: frozenset[str] = frozenset({"select", "check", "link", "date",
 _NUMERIC_TYPES: frozenset[str] = frozenset({"int", "decimal", "currency", "percent", "quantity"})
 
 
-def _field_expression(*, name: str, storage: str) -> str:
-    """SQL text for one entity field's raw value (identifiers quoted)."""
+def _field_expression(*, name: str, storage: str, fieldtype: FieldType) -> str:
+    """SQL text for one entity field's value (identifiers quoted).
+
+    A custom value has type ``fieldtype``; the statement binds the tenant to ``$1``.
+    """
     if storage == "custom":
         key = _check_identifier("custom key", name)
-        return f"(custom ->> '{key}')"
+        return custom_value_sql(key, fieldtype, tenant="$1")
     column = _check_identifier("column", name)
     return f'"{column}"'
 
@@ -125,8 +130,11 @@ def _resolve_group_field(
                 }
             ],
         )
-    raw = _field_expression(name=group_by, storage=storage)
-    if field_type in ("date", "datetime"):
+    is_date = field_type in ("date", "datetime")
+    raw = _field_expression(
+        name=group_by, storage=storage, fieldtype="datetime" if is_date else "text"
+    )
+    if is_date:
         chosen = bucket or "month"
         if chosen not in _BUCKETS:
             raise errors.ValidationError(
@@ -186,7 +194,7 @@ def _resolve_measure_field(
             f"Invalid field {field!r}: must be a readable numeric field",
             field_errors=[{"field": "field", "message": "must be a readable numeric field"}],
         )
-    return _field_expression(name=field, storage=storage), field_type
+    return _field_expression(name=field, storage=storage, fieldtype="decimal"), field_type
 
 
 def _aggregate_sql(measure: str, value_expr: str | None) -> tuple[str, str, str | None]:

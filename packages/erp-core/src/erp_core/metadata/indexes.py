@@ -25,19 +25,29 @@ list is never dropped.
 from __future__ import annotations
 
 import hashlib
+import logging
 import re
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from typing import Any, Final
 from uuid import UUID
 
+import asyncpg
+
+from erp_core.custom_values import custom_value_sql
 from erp_core.data.writes import NOW, delete, upsert, upsert_many
+from erp_core.filters import FieldType
 from erp_core.kernel.schema.names import bounded_identifier
 from erp_core.kernel.schema.writes import kernel_table
+
+logger = logging.getLogger(__name__)
 
 __all__ = [
     "DEFAULT_CUSTOM_INDEX_QUOTA",
     "INDEXABLE_METADATA_TYPES",
     "PROPOSAL_ROW_THRESHOLD",
     "IndexManagementError",
+    "TableBusyError",
     "custom_field_expression",
     "custom_field_index_name",
     "custom_field_stats_name",
@@ -96,6 +106,10 @@ class IndexManagementError(Exception):
     """An index operation was refused (unknown table, unmanaged name, quota, ...)."""
 
 
+class TableBusyError(IndexManagementError):
+    """The table was in use for too long; the same request can work later."""
+
+
 def validate_identifier(value: str, what: str) -> str:
     """Return ``value`` if it is a safe SQL identifier, else raise ValueError."""
     if not isinstance(value, str) or _IDENTIFIER_RE.match(value) is None:
@@ -131,7 +145,7 @@ def custom_field_index_name(table: str, field: str, tenant_id: UUID) -> str:
 
 
 def custom_field_stats_name(table: str, field: str) -> str:
-    """Name of the statistics object on one custom field's text, shared by all tenants."""
+    """Name of the statistics object on one text field's values, shared by all tenants."""
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
     readable = f"{table}_{field}"[:44]
@@ -173,22 +187,24 @@ _SORTABLE_COLUMN_TYPES: Final[frozenset[str]] = frozenset(
     }
 )
 
-#: Custom-field types indexed as the bare JSONB text extraction.
-_TEXT_TYPES: Final[frozenset[str]] = frozenset(
-    {"data", "text", "long_text", "rich_text", "select", "attachment", "image"}
-)
-
-#: The CAST the filter compiler emits for every other custom field type
-#: Postgres can index. Date, datetime and time are not among them: what a text
+#: The value type of each custom-field type Postgres can index, as the filter
+#: compiler has it. Date, datetime and time are not among them: what a text
 #: means as a date depends on session settings, so Postgres refuses the index.
-_CASTS: Final[dict[str, str]] = {
-    "int": "BIGINT",
-    "decimal": "NUMERIC",
-    "currency": "NUMERIC",
-    "percent": "NUMERIC",
-    "quantity": "NUMERIC",
-    "check": "BOOLEAN",
-    "link": "UUID",
+_CUSTOM_VALUE_TYPES: Final[dict[str, FieldType]] = {
+    "data": "text",
+    "text": "text",
+    "long_text": "text",
+    "rich_text": "text",
+    "select": "text",
+    "attachment": "text",
+    "image": "text",
+    "int": "int",
+    "decimal": "decimal",
+    "currency": "decimal",
+    "percent": "decimal",
+    "quantity": "decimal",
+    "check": "boolean",
+    "link": "uuid",
 }
 
 #: The registry of every engine-managed index. Kernel field indexes are
@@ -200,20 +216,21 @@ MANAGED_INDEX: Final = kernel_table("core.managed_index")
 INDEX_PROPOSAL: Final = kernel_table("core.custom_field_index_proposal")
 
 
-def custom_field_expression(field: str, fieldtype: str) -> str:
-    """The indexed expression for one custom field.
+#: How long a change to a table's indexes waits for the table.
+_LOCK_TIMEOUT: Final = "5s"
 
-    Mirrors the filter compiler (``erp_core.filters._cast_custom_text``)
-    exactly, so the planner can match the index to the query: bare
-    extraction for text-family types, a CAST for the rest.
+
+def custom_field_expression(field: str, fieldtype: str, tenant_id: UUID) -> str:
+    """The indexed expression for one custom field of one tenant.
+
+    The filter compiler uses the same expression, with the tenant as a
+    parameter, so the planner can match the index to the query.
     """
     validate_identifier(field, "custom field")
-    if fieldtype in _TEXT_TYPES:
-        return f"((custom ->> '{field}'))"
-    cast = _CASTS.get(fieldtype)
-    if cast is None:
+    value_type = _CUSTOM_VALUE_TYPES.get(fieldtype)
+    if value_type is None:
         raise IndexManagementError(f"custom field type {fieldtype} is not indexable")
-    return f"(CAST((custom ->> '{field}') AS {cast}))"
+    return custom_value_sql(field, value_type, tenant=tenant_id)
 
 
 def _quoted(name: str) -> str:
@@ -228,6 +245,23 @@ async def _wait_for_other_index_requests(conn: Any) -> None:
     stays possible meanwhile, so a module install does not wait for a build.
     """
     await conn.execute("LOCK TABLE core.managed_index IN SHARE UPDATE EXCLUSIVE MODE")
+
+
+@asynccontextmanager
+async def _all_or_nothing(conn: Any, table: str) -> AsyncIterator[None]:
+    """One transaction for a change to the indexes of ``table`` (``schema.table``)."""
+    try:
+        async with conn.transaction():
+            yield
+    except (asyncpg.LockNotAvailableError, asyncpg.DeadlockDetectedError) as exc:
+        raise TableBusyError(
+            f"table {table} is in use by other transactions; nothing was changed, try again"
+        ) from exc
+
+
+async def _limit_waiting(conn: Any) -> None:
+    """Give up on a busy table soon: every write that comes later waits behind this one."""
+    await conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
 
 
 async def _index_exists(conn: Any, schema: str, name: str) -> bool:
@@ -415,9 +449,10 @@ async def ensure_custom_field_index(
     validate_identifier(field, "custom field")
     if fieldtype not in INDEXABLE_METADATA_TYPES:
         raise ValueError(f"custom field type {fieldtype!r} is not indexable")
-    expression = custom_field_expression(field, fieldtype)
-    async with conn.transaction():
+    expression = custom_field_expression(field, fieldtype, tenant_id)
+    async with _all_or_nothing(conn, f"{schema}.{table}"):
         await _wait_for_other_index_requests(conn)
+        await _limit_waiting(conn)
         return await _ensure_custom_field_index(
             conn, schema, table, field, fieldtype, tenant_id, expression
         )
@@ -469,18 +504,17 @@ async def _ensure_custom_field_index(
         )
     await conn.execute(
         f"CREATE INDEX {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
-        f" ({expression}) WHERE tenant_id = '{tenant_id}'"
-        f" AND (custom ->> '{field}') IS NOT NULL"
+        f" ({expression}) WHERE tenant_id = '{tenant_id}' AND {expression} IS NOT NULL"
     )
-    # Postgres makes no row estimates from a partial index, so text fields get a
-    # statistics object. It covers every tenant's rows, where a cast would meet
-    # values of other types and fail ANALYZE for all: other types get none.
-    stats = custom_field_stats_name(table, field) if fieldtype in _TEXT_TYPES else None
-    if stats is not None:
-        await conn.execute(
-            f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}"
-            f" ON ({expression}) FROM {_quoted(schema)}.{_quoted(table)}"
-        )
+    # Postgres makes no row estimates from a partial index, so the expression gets
+    # a statistics object. One on a text serves every tenant; any other type has
+    # the tenant in its expression, so the object is the tenant's own.
+    is_text = _CUSTOM_VALUE_TYPES[fieldtype] == "text"
+    stats = custom_field_stats_name(table, field) if is_text else name
+    await conn.execute(
+        f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}"
+        f" ON {expression} FROM {_quoted(schema)}.{_quoted(table)}"
+    )
     await upsert(
         conn,
         MANAGED_INDEX,
@@ -508,12 +542,13 @@ async def drop_custom_field_index(
     """Drop one engine-managed per-tenant custom-field index; returns its name.
 
     Refuses a field the registry lists no index of this tenant for. The shared
-    statistics object goes with the last text index of the field.
+    statistics object of a text field goes with its last index.
     """
     validate_identifier(schema, "schema")
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    async with conn.transaction():
+    async with _all_or_nothing(conn, f"{schema}.{table}"):
+        await _limit_waiting(conn)
         row = await _managed_custom(conn, schema, table, field, tenant_id)
         if row is None:
             raise IndexManagementError(
@@ -603,7 +638,7 @@ async def propose_custom_field_indexes(
     """
     if row_threshold < 0:
         raise ValueError("row threshold must be a non-negative integer")
-    rows = await conn.fetch(_CANDIDATES_SQL, row_threshold, sorted(_TEXT_TYPES | _CASTS.keys()))
+    rows = await conn.fetch(_CANDIDATES_SQL, row_threshold, sorted(_CUSTOM_VALUE_TYPES))
     by_tenant: dict[UUID, list[dict[str, Any]]] = {}
     for row in rows:
         by_tenant.setdefault(row["tenant_id"], []).append(
@@ -665,9 +700,13 @@ async def drop_orphan_custom_field_indexes(conn: Any) -> list[str]:
             )
         )
         if not alive:
-            await drop_custom_field_index(
-                conn, row["schema_name"], row["table_name"], row["field_name"], row["tenant_id"]
-            )
+            try:
+                await drop_custom_field_index(
+                    conn, row["schema_name"], row["table_name"], row["field_name"], row["tenant_id"]
+                )
+            except TableBusyError as exc:
+                logger.warning("index %s stays until the next run: %s", row["short_name"], exc)
+                continue
             dropped.append(row["short_name"])
     fields = await conn.fetch(
         "SELECT m.short_name, m.schema_name, m.table_name, m.column_name,"
