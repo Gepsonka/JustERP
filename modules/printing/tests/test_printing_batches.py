@@ -16,6 +16,7 @@ import time
 import uuid
 import zipfile
 from collections.abc import AsyncIterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -35,7 +36,7 @@ from erp_core.testing import (
     delete_identity_user,
 )
 from erp_printing.batches import BATCH_CHUNK_SIZE
-from erp_printing.jobs import render_batch
+from erp_printing.jobs import _notify_batch_done, render_batch
 from erp_worker.runner import HandlerContext
 from fastapi import FastAPI
 
@@ -479,3 +480,27 @@ async def test_worker_batch_pdf_localizes_body_and_first_page_header(
     assert b"2026. jan. 4." in stored
     assert b"301,50" in stored
     assert b"2026. febr. 5." in stored
+
+
+async def test_a_failing_batch_notification_does_not_abort_the_job() -> None:
+    """The finished batch still commits when the notification's query failed (issue #418)."""
+
+    class _FailingNotifications:
+        async def call(self, _feature: str, connection: Any, **_: Any) -> None:
+            await connection.fetchval("SELECT 1 / 0")
+
+    connection = await asyncpg.connect(ADMIN_DSN)
+    claimed = SimpleNamespace(
+        id=uuid.uuid4(),
+        tenant_id=uuid.uuid4(),
+        requested_by=uuid.uuid4(),
+        entity_key="crm.Customer",
+        mode="zip",
+    )
+    try:
+        async with connection.transaction():
+            ctx = SimpleNamespace(connection=connection, features=_FailingNotifications())
+            await _notify_batch_done(ctx, claimed, ok=True, message="done")
+            assert await connection.fetchval("SELECT 1") == 1
+    finally:
+        await connection.close()

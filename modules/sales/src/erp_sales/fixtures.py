@@ -19,7 +19,6 @@ from __future__ import annotations
 from typing import Any, Final
 from uuid import UUID
 
-import asyncpg
 from erp_core.services import get_service_registry
 
 __all__ = ["DEFAULT_FORMATS", "ensure_default_sales_formats"]
@@ -115,22 +114,16 @@ async def ensure_default_sales_formats(connection: Any, *, tenant_id: UUID) -> l
     the tenant). Rows are marked ``is_system``: the API refuses to
     delete them (disable or copy).
     """
-    try:
-        enabled = await connection.fetchval(
-            "SELECT state FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'printing'",
-            tenant_id,
-        )
-    except asyncpg.UndefinedTableError:
-        return []
+    enabled = await connection.fetchval(
+        "SELECT state FROM meta.tenant_module WHERE tenant_id = $1 AND module = 'printing'",
+        tenant_id,
+    )
     if enabled != "enabled":
         return []
     service = get_service_registry().optional(FORMATS_SERVICE)
     if service is None:
         return []
-    try:
-        inserted: list[str] = await service.ensure_defaults(
-            connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS
-        )
-    except asyncpg.UndefinedTableError:
-        return []
+    inserted: list[str] = await service.ensure_defaults(
+        connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS
+    )
     return inserted
