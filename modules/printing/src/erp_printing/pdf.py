@@ -129,7 +129,9 @@ class PageOptions:
         counters = {"{page}": "counter(page)", "{pages}": "counter(pages)"}
         parts = re.split(r"({pages?})", self.page_number_text)
         return " ".join(
-            counters.get(part) or '"' + re.sub(r'["\\<\n]', "", part) + '"' for part in parts if part
+            counters.get(part) or '"' + re.sub(r'["\\<\n]', "", part) + '"'
+            for part in parts
+            if part
         )
 
 

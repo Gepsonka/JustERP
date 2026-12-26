@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import io
 import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from uuid import UUID
 
 import pytest
 from erp_printing.files import batch_pdf_key, batch_zip_key, pdf_key
-from printing_helpers import Shop, work
+from printing_helpers import API, CUSTOMER, Shop, work
 
 pytestmark = pytest.mark.db
 
@@ -65,3 +67,62 @@ async def test_a_combined_pdf_has_the_header_of_its_first_document(shop: Shop) -
     ):
         assert text in pdf
     assert b"Header Barack" not in pdf
+
+
+@asynccontextmanager
+async def _submittable_customers(shop: Shop) -> AsyncIterator[None]:
+    """Customers as a document that has drafts, for as long as the test runs."""
+    change = "UPDATE meta.entity SET is_submittable = $1 WHERE key = $2"
+    await shop.db.execute(change, True, CUSTOMER)
+    try:
+        yield
+    finally:
+        await shop.db.execute(change, False, CUSTOMER)
+
+
+async def _batch_pdf(shop: Shop, ids: list[str]) -> bytes:
+    batch = await shop.render_batch(shop.admin, ids)
+    await work(shop.tenant_id, batch["batch_id"], batch=True)
+    return await shop.printed(batch_pdf_key(shop.tenant_id, UUID(batch["batch_id"])))
+
+
+async def test_only_a_document_that_can_be_submitted_is_a_draft(shop: Shop) -> None:
+    made = await shop.format(is_default=True)
+    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack")]
+    job = await shop.print(shop.admin, made["id"], ids[0])
+    await work(shop.tenant_id, job["job_id"])
+    assert b"DRAFT" not in await shop.printed(pdf_key(shop.tenant_id, UUID(job["job_id"])))
+    body = {"entity": CUSTOMER, "document_id": ids[0]}
+    preview = f"{API}/formats/{made['id']}/preview"
+    page = await shop.call(shop.admin, "POST", preview, status=200, json=body)
+    assert "DRAFT" not in page["html"]
+    assert b"DRAFT" not in await _batch_pdf(shop, ids)
+
+    async with _submittable_customers(shop):
+        page = await shop.call(shop.admin, "POST", preview, status=200, json=body)
+        assert ">DRAFT<" in page["html"]
+        job = await shop.print(shop.admin, made["id"], ids[1])
+        await work(shop.tenant_id, job["job_id"])
+        assert b"DRAFT" in await shop.printed(pdf_key(shop.tenant_id, UUID(job["job_id"])))
+
+
+async def test_a_combined_pdf_marks_only_the_documents_it_is_true_for(shop: Shop) -> None:
+    """A valid document next to a cancelled one must not look cancelled."""
+    await shop.format(is_default=True)
+    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
+    async with _submittable_customers(shop):
+        alike = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
+        # One for all: the watermark of the page itself.
+        assert alike.count(b"DRAFT") == 1
+        async with shop.db.transaction():
+            await shop.db.execute("SET LOCAL session_replication_role = 'replica'")
+            for document_id, status in zip(ids, (1, 2, 0), strict=True):
+                await shop.db.execute(
+                    "UPDATE crm.customer SET docstatus = $1, version = version + 1 WHERE id = $2",
+                    status,
+                    UUID(document_id),
+                )
+        mixed = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
+    marks = [mixed.index(text) for text in (b"Alma", b"CANCELLED", b"Barack", b"DRAFT", b"Citrom")]
+    assert marks == sorted(marks)
+    assert mixed.count(b"CANCELLED") == mixed.count(b"DRAFT") == 1

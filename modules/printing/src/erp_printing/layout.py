@@ -12,7 +12,7 @@ What every template made here keeps to:
   with all its digits, and without a currency when the person may not see which.
 - A value that is missing, empty or hidden from the person who prints takes its
   label with it; a column no line has is left out.
-- Texts come from ``labels`` (:func:`print_labels`), in the language of the
+- Texts come from ``texts`` (:func:`print_texts`), in the language of the
   document.
 """
 
@@ -23,7 +23,7 @@ from typing import Any, Final, Literal, NotRequired, TypedDict
 
 from erp_core.i18n import DEFAULT_LANGUAGE, fallback_chain, load_module_catalog
 
-__all__ = ["DOCUMENT_CSS", "Field", "Layout", "Lines", "Party", "document_template", "print_labels"]
+__all__ = ["DOCUMENT_CSS", "Field", "Layout", "Lines", "Party", "document_template", "print_texts"]
 
 _SHARED: Final = "printing.document."
 
@@ -33,7 +33,7 @@ type Kind = Literal[
 
 
 class Field(TypedDict):
-    """One value: ``label`` is Jinja, such as ``labels.due_date``."""
+    """One value: ``label`` is Jinja, such as ``texts.due_date``."""
 
     label: str
     field: str
@@ -167,7 +167,7 @@ _LETTERHEAD: Final = """\
 SUBHEADING  </div>
 </div>
 {%- if doc.docstatus|default(0) == 2 %}
-<p class="print-notice">{{ labels.cancelled_notice }}</p>
+<p class="print-notice">{{ texts.cancelled_notice }}</p>
 {%- endif %}
 """
 
@@ -175,9 +175,9 @@ _TAXES: Final = """\
 {%- if taxes %}
 <table class="print-lines">
   <thead><tr>
-    <th>{{ labels.tax_rate }}</th>
-    <th class="print-value">{{ labels.taxable_base }}</th>
-    <th class="print-value">{{ labels.tax }}</th>
+    <th>{{ texts.tax_rate }}</th>
+    <th class="print-value">{{ texts.taxable_base }}</th>
+    <th class="print-value">{{ texts.tax }}</th>
   </tr></thead>
   <tbody>
   {%- for tax in taxes %}
@@ -186,7 +186,7 @@ _TAXES: Final = """\
       {%- if tax.exemption_reason|default('') %} \u2013 {{ tax.exemption_reason }}{% endif %}</td>
     <td class="print-value">{{ money(tax.taxable_base|default(none)) }}</td>
     <td class="print-value">
-      {%- if tax.reverse_charge|default(false) %}{{ labels.reverse_charge }}
+      {%- if tax.reverse_charge|default(false) %}{{ texts.reverse_charge }}
       {%- elif tax.reverse_charge is defined %}{{ money(tax.tax_amount|default(none)) }}
       {%- endif %}</td>
   </tr>
@@ -204,7 +204,8 @@ _KINDS: Final[Mapping[str, str]] = {
     "number": "{{{{ {}|format_number(none) }}}}",
     "percent": "{{{{ percent({}) }}}}",
     "exchange_rate": (
-        "1 {{{{ doc.currency_code }}}} = {{{{ {}|format_number(none) }}}} {{{{ doc.base_currency }}}}"
+        "1 {{{{ doc.currency_code }}}} = {{{{ {}|format_number(none) }}}}"
+        " {{{{ doc.base_currency }}}}"
     ),
 }
 #: An exchange rate says something only between two known, different currencies.
@@ -222,7 +223,7 @@ def _written(item: Field, owner: str) -> str:
     if kind == "tax_rate":
         return f"{{{{ tax_rate({owner}) }}}}"
     if kind == "option":
-        return f"{{{{ (labels.options.{item['field']}|default({{}}))[{value}]|default({value}) }}}}"
+        return f"{{{{ (texts.options.{item['field']}|default({{}}))[{value}]|default({value}) }}}}"
     return _KINDS[kind].format(value)
 
 
@@ -265,15 +266,13 @@ def _parties(layout: Layout) -> str:
             f'<p class="print-label">{{{{ {party["label"]} }}}}</p>\n'
             f'<p class="print-name">{_written(name, "doc")}</p>',
         ) + "".join(
-            _only_with_a_value(
-                item, f"<p>{{{{ {item['label']} }}}}: {_written(item, 'doc')}</p>"
-            )
+            _only_with_a_value(item, f"<p>{{{{ {item['label']} }}}}: {_written(item, 'doc')}</p>")
             for item in party.get("fields", ())
         )
     return (
         f'<div class="print-parties">\n<div class="print-half">\n{who}</div>\n'
-        f'<div class="print-half"><table class="print-facts"><tbody>\n{_rows(layout["facts"])}</tbody></table></div>\n'
-        "</div>\n"
+        '<div class="print-half"><table class="print-facts"><tbody>\n'
+        f"{_rows(layout['facts'])}</tbody></table></div>\n</div>\n"
     )
 
 
@@ -290,7 +289,9 @@ def _lines(table: Lines) -> str:
         head.append(f"{{%- if {name} %}}<th{css}>{{{{ {item['label']} }}}}</th>{{% endif %}}\n")
         value = _written(item, "line")
         if item.get("kind") != "tax_rate":
-            value = f"{{% if line.{item['field']}|default('') not in ('', none) %}}{value}{{% endif %}}"
+            value = (
+                f"{{% if line.{item['field']}|default('') not in ('', none) %}}{value}{{% endif %}}"
+            )
         cells.append(f"{{%- if {name} %}}<td{css}>{value}</td>{{% endif %}}\n")
     title = f"<h2>{{{{ {table['title']} }}}}</h2>\n" if "title" in table else ""
     return (
@@ -309,9 +310,9 @@ def document_template(layout: Layout) -> str:
     parts = [_MONEY, _PERCENT]
     if taxes is not None:
         parts += [f"{{%- set taxes = doc.{taxes}|default([]) or [] -%}}\n", _TAX_RATE]
+    accent = "{{ (theme.colors|default({})).primary|default('currentcolor') }}"
     parts += [
-        '<div class="print-document" style="--print-accent:'
-        " {{ (theme.colors|default({})).primary|default('currentcolor') }}\">\n",
+        f'<div class="print-document" style="--print-accent: {accent}">\n',
         _letterhead(layout),
         _parties(layout),
     ]
@@ -338,27 +339,27 @@ def document_template(layout: Layout) -> str:
     return "".join(parts)
 
 
-def print_labels(entity_key: str, language: str | None) -> dict[str, Any]:
-    """The texts a template may print, as ``labels``, in ``language``.
+def print_texts(entity_key: str, language: str | None) -> dict[str, Any]:
+    """The texts a template may print, as ``texts``, in ``language``.
 
     The shared ones are ``printing.document.*`` of this module's catalog; the
-    module of the document adds its own ``<module>.print.*``. ``labels.options``
+    module of the document adds its own ``<module>.print.*``. ``texts.options``
     has the names of the choices of each select field. A text without a
     translation is English.
     """
     module = entity_key.partition(".")[0]
     own, fields = f"{module}.print.", f"{entity_key}.fields."
-    labels: dict[str, Any] = {}
+    texts: dict[str, Any] = {}
     options: dict[str, dict[str, str]] = {}
     for candidate in reversed(fallback_chain(language or DEFAULT_LANGUAGE)):
         for key, text in (load_module_catalog("printing", candidate) or {}).items():
             if key.startswith(_SHARED):
-                labels[key.removeprefix(_SHARED)] = text
+                texts[key.removeprefix(_SHARED)] = text
         for key, text in (load_module_catalog(module, candidate) or {}).items():
             if key.startswith(own):
-                labels[key.removeprefix(own)] = text
+                texts[key.removeprefix(own)] = text
             elif key.startswith(fields):
                 field, found, choice = key.removeprefix(fields).partition(".options.")
                 if found:
                     options.setdefault(field, {})[choice] = text
-    return {**labels, "options": options}
+    return {**texts, "options": options}

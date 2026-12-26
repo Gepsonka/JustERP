@@ -1,7 +1,7 @@
 """The print format payments ships: the payment receipt (issue #526).
 
 Printing makes the page from what is listed here, the same for all modules, and
-keeps the format; without it payments has none. ``labels`` are Printing's texts
+keeps the format; without it payments has none. ``texts`` are Printing's texts
 and this module's ``payments.print.*``.
 """
 
@@ -22,35 +22,35 @@ FORMATS_SERVICE: Final = "printing.formats"
 _PAID_OUT: Final = "doc.payment_type|default('') == 'Pay'"
 
 RECEIPT_LAYOUT: Final[dict[str, Any]] = {
-    "heading": f"labels.payment if {_PAID_OUT} else labels.receipt",
+    "heading": f"texts.payment if {_PAID_OUT} else texts.receipt",
     "party": {
-        "label": f"(labels.paid_to if {_PAID_OUT} else labels.received_from)",
+        "label": f"(texts.paid_to if {_PAID_OUT} else texts.received_from)",
         "field": "party",
     },
     "facts": [
-        {"label": "labels.date", "field": "posting_date", "kind": "date"},
-        {"label": "labels.reference", "field": "reference"},
-        {"label": "labels.exchange_rate", "field": "exchange_rate", "kind": "exchange_rate"},
+        {"label": "texts.date", "field": "posting_date", "kind": "date"},
+        {"label": "texts.reference", "field": "reference"},
+        {"label": "texts.exchange_rate", "field": "exchange_rate", "kind": "exchange_rate"},
     ],
     "lines": {
-        "title": "labels.invoices",
+        "title": "texts.invoices",
         "field": "allocations",
         "columns": [
-            {"label": "labels.invoice", "field": "invoice_name"},
-            {"label": "labels.paid_amount", "field": "allocated_amount", "kind": "money"},
+            {"label": "texts.invoice", "field": "invoice_name"},
+            {"label": "texts.paid_amount", "field": "allocated_amount", "kind": "money"},
         ],
     },
-    "totals": [{"label": "labels.amount", "field": "amount", "kind": "money"}],
+    "totals": [{"label": "texts.amount", "field": "amount", "kind": "money"}],
     "after_totals": [
         {
             # Known once the payment is submitted.
-            "label": "labels.unallocated",
+            "label": "texts.unallocated",
             "field": "unallocated_amount",
             "kind": "money",
             "when": "doc.docstatus|default(0) != 0 and doc.unallocated_amount|float != 0",
         }
     ],
-    "notes": {"label": "labels.notes", "field": "remarks"},
+    "notes": {"label": "texts.notes", "field": "remarks"},
 }
 
 #: The shipped formats, as Printing's service takes them.

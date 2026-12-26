@@ -24,43 +24,43 @@ __all__ = ["DEFAULT_FORMATS", "ensure_default_formats"]
 FORMATS_SERVICE: Final = "printing.formats"
 
 #: What the documents show; Printing makes the page, the same for all modules.
-#: ``labels`` are its texts and this module's ``purchasing.print.*``.
+#: ``texts`` are its texts and this module's ``purchasing.print.*``.
 ORDER_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.purchase_order",
+    "heading": "texts.purchase_order",
     "facts": [
-        {"label": "labels.order_date", "field": "order_date", "kind": "date"},
-        {"label": "labels.required_by", "field": "required_by_date", "kind": "date"},
-        {"label": "labels.status", "field": "status", "kind": "option"},
+        {"label": "texts.order_date", "field": "order_date", "kind": "date"},
+        {"label": "texts.required_by", "field": "required_by_date", "kind": "date"},
+        {"label": "texts.status", "field": "status", "kind": "option"},
     ],
     "lines": {
         "field": "lines",
         "columns": [
-            {"label": "labels.item", "field": "item"},
-            {"label": "labels.quantity", "field": "qty", "kind": "number"},
-            {"label": "labels.unit_price", "field": "rate", "kind": "money"},
-            {"label": "labels.tax_rate", "field": "tax_rate", "kind": "percent"},
-            {"label": "labels.line_amount", "field": "amount", "kind": "money"},
+            {"label": "texts.item", "field": "item"},
+            {"label": "texts.quantity", "field": "qty", "kind": "number"},
+            {"label": "texts.unit_price", "field": "rate", "kind": "money"},
+            {"label": "texts.tax_rate", "field": "tax_rate", "kind": "percent"},
+            {"label": "texts.line_amount", "field": "amount", "kind": "money"},
         ],
     },
     "totals": [
-        {"label": "labels.subtotal", "field": "subtotal", "kind": "money"},
-        {"label": "labels.tax", "field": "tax_total", "kind": "money"},
-        {"label": "labels.grand_total", "field": "grand_total", "kind": "money"},
+        {"label": "texts.subtotal", "field": "subtotal", "kind": "money"},
+        {"label": "texts.tax", "field": "tax_total", "kind": "money"},
+        {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},
     ],
 }
 
 RECEIPT_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.purchase_receipt",
+    "heading": "texts.purchase_receipt",
     "facts": [
-        {"label": "labels.date", "field": "posting_date", "kind": "date"},
-        {"label": "labels.purchase_order", "field": "purchase_order"},
-        {"label": "labels.warehouse", "field": "warehouse"},
+        {"label": "texts.date", "field": "posting_date", "kind": "date"},
+        {"label": "texts.purchase_order", "field": "purchase_order"},
+        {"label": "texts.warehouse", "field": "warehouse"},
     ],
     "lines": {
         "field": "lines",
         "columns": [
-            {"label": "labels.item", "field": "item"},
-            {"label": "labels.quantity", "field": "qty", "kind": "number"},
+            {"label": "texts.item", "field": "item"},
+            {"label": "texts.quantity", "field": "qty", "kind": "number"},
         ],
     },
 }

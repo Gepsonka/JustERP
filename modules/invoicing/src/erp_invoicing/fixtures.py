@@ -1,7 +1,7 @@
 """The print formats invoicing ships (issue #526).
 
 Printing makes the page from what is listed here, the same for all modules, and
-keeps the formats; without it invoicing has none. ``labels`` are Printing's
+keeps the formats; without it invoicing has none. ``texts`` are Printing's
 texts and this module's ``invoicing.print.*``.
 
 Every amount is a stored field. The amount already paid is not one, so an
@@ -23,37 +23,37 @@ __all__ = ["DEFAULT_FORMATS", "FORMATS_SERVICE", "ensure_default_formats"]
 #: Printing's format seeding service (and feature).
 FORMATS_SERVICE: Final = "printing.formats"
 
-_TAX_NUMBER: Final = {"label": "labels.tax_number", "field": "tax_number"}
-_COUNTRY: Final = {"label": "labels.country", "field": "party_country"}
-_DUE_DATE: Final = {"label": "labels.due_date", "field": "due_date", "kind": "date"}
-_SOURCE: Final = {"label": "labels.source_reference", "field": "source_reference"}
+_TAX_NUMBER: Final = {"label": "texts.tax_number", "field": "tax_number"}
+_COUNTRY: Final = {"label": "texts.country", "field": "party_country"}
+_DUE_DATE: Final = {"label": "texts.due_date", "field": "due_date", "kind": "date"}
+_SOURCE: Final = {"label": "texts.source_reference", "field": "source_reference"}
 _EXCHANGE_RATE: Final = {
-    "label": "labels.exchange_rate",
+    "label": "texts.exchange_rate",
     "field": "exchange_rate",
     "kind": "exchange_rate",
 }
-_ITEM: Final = {"label": "labels.item", "field": "item"}
-_QUANTITY: Final = {"label": "labels.quantity", "field": "qty", "kind": "number"}
-_UNIT_PRICE: Final = {"label": "labels.unit_price", "field": "rate", "kind": "money"}
-_LINE_TAX: Final = {"label": "labels.tax_rate", "field": "tax_rate", "kind": "tax_rate"}
-_LINE_AMOUNT: Final = {"label": "labels.line_amount", "field": "amount", "kind": "money"}
-_SUBTOTAL: Final = {"label": "labels.subtotal", "field": "subtotal", "kind": "money"}
-_TAX: Final = {"label": "labels.tax", "field": "tax_total", "kind": "money"}
-_GRAND_TOTAL: Final = {"label": "labels.grand_total", "field": "grand_total", "kind": "money"}
+_ITEM: Final = {"label": "texts.item", "field": "item"}
+_QUANTITY: Final = {"label": "texts.quantity", "field": "qty", "kind": "number"}
+_UNIT_PRICE: Final = {"label": "texts.unit_price", "field": "rate", "kind": "money"}
+_LINE_TAX: Final = {"label": "texts.tax_rate", "field": "tax_rate", "kind": "tax_rate"}
+_LINE_AMOUNT: Final = {"label": "texts.line_amount", "field": "amount", "kind": "money"}
+_SUBTOTAL: Final = {"label": "texts.subtotal", "field": "subtotal", "kind": "money"}
+_TAX: Final = {"label": "texts.tax", "field": "tax_total", "kind": "money"}
+_GRAND_TOTAL: Final = {"label": "texts.grand_total", "field": "grand_total", "kind": "money"}
 #: A draft has nothing due yet and a cancelled invoice nothing any more.
 _STILL_DUE: Final = {
-    "label": "labels.still_due",
+    "label": "texts.still_due",
     "field": "outstanding_amount",
     "kind": "money",
     "when": "doc.docstatus|default(0) == 1",
 }
-_REMARKS: Final = {"label": "labels.notes", "field": "remarks"}
+_REMARKS: Final = {"label": "texts.notes", "field": "remarks"}
 
 SALES_INVOICE_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.sales_invoice",
-    "party": {"label": "labels.customer", "field": "customer", "fields": [_TAX_NUMBER, _COUNTRY]},
+    "heading": "texts.sales_invoice",
+    "party": {"label": "texts.customer", "field": "customer", "fields": [_TAX_NUMBER, _COUNTRY]},
     "facts": [
-        {"label": "labels.issue_date", "field": "posting_date", "kind": "date"},
+        {"label": "texts.issue_date", "field": "posting_date", "kind": "date"},
         _DUE_DATE,
         _SOURCE,
         _EXCHANGE_RATE,
@@ -65,7 +65,7 @@ SALES_INVOICE_LAYOUT: Final[dict[str, Any]] = {
             _QUANTITY,
             _UNIT_PRICE,
             {
-                "label": "labels.discount",
+                "label": "texts.discount",
                 "field": "discount_percent",
                 "kind": "percent",
                 "when": "doc.discount_total|default(0)|float != 0",
@@ -78,7 +78,7 @@ SALES_INVOICE_LAYOUT: Final[dict[str, Any]] = {
     "totals": [
         _SUBTOTAL,
         {
-            "label": "labels.discount",
+            "label": "texts.discount",
             "field": "discount_total",
             "kind": "money",
             "when": "doc.discount_total|float != 0",
@@ -91,15 +91,15 @@ SALES_INVOICE_LAYOUT: Final[dict[str, Any]] = {
 }
 
 PURCHASE_INVOICE_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.purchase_invoice",
-    "subheading": "labels.internal",
-    "party": {"label": "labels.supplier", "field": "supplier", "fields": [_TAX_NUMBER, _COUNTRY]},
+    "heading": "texts.purchase_invoice",
+    "subheading": "texts.internal",
+    "party": {"label": "texts.supplier", "field": "supplier", "fields": [_TAX_NUMBER, _COUNTRY]},
     "facts": [
-        {"label": "labels.posting_date", "field": "posting_date", "kind": "date"},
+        {"label": "texts.posting_date", "field": "posting_date", "kind": "date"},
         _DUE_DATE,
         _SOURCE,
         _EXCHANGE_RATE,
-        {"label": "labels.status", "field": "status", "kind": "option"},
+        {"label": "texts.status", "field": "status", "kind": "option"},
     ],
     "lines": {
         "field": "lines",

@@ -178,6 +178,25 @@ def test_format_number_filter() -> None:
     assert format_number(None) == ""
 
 
+def test_a_stored_number_keeps_every_digit() -> None:
+    """Stored numbers arrive as text; a float would lose or invent digits."""
+    assert format_number("1234567890123456.789", None) == "1,234,567,890,123,456.789"
+    assert format_number("2.500", None) == "2.5"
+    assert format_number("100", None) == "100"
+    assert format_number("0.0035", None, locale="hu") == "0,0035"
+    assert format_number("no number", None) == "no number"
+    assert format_currency("0.0035", "EUR") == "€0.0035"
+    assert format_currency("1.235", "KWD") == "KWD 1.235"
+    assert format_currency("12.5", "JPY") == "¥12.5"
+    assert format_currency("9999999999999999.99", "USD") == "$9,999,999,999,999,999.99"
+    assert format_currency("0.0035", "HUF", locale="hu") == "0,0035\u00a0Ft"
+    assert format_currency("1200.00", "HUF", locale="hu") == "1\u00a0200\u00a0Ft"
+    # What a template calculates is rounded as before.
+    assert format_currency(0.1 + 0.2, "EUR") == "€0.30"
+    assert format_currency(0.1 + 0.2, "EUR", locale="hu") == "0,30\u00a0EUR"
+    assert format_currency("1.239", "EUR", 2) == "€1.24"
+
+
 def test_format_currency_filter() -> None:
     assert format_currency(1234.5, "USD") == "$1,234.50"
     assert format_currency(1234.5, "EUR") == "€1,234.50"

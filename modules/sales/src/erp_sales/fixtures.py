@@ -27,51 +27,51 @@ __all__ = ["DEFAULT_FORMATS", "ensure_default_sales_formats"]
 FORMATS_SERVICE: Final = "printing.formats"
 
 #: What the documents show; Printing makes the page, the same for all modules.
-#: ``labels`` are its texts and this module's ``sales.print.*``.
+#: ``texts`` are its texts and this module's ``sales.print.*``.
 _LINES: Final[dict[str, Any]] = {
     "field": "lines",
     "columns": [
-        {"label": "labels.item", "field": "item"},
-        {"label": "labels.quantity", "field": "qty", "kind": "number"},
-        {"label": "labels.unit_price", "field": "rate", "kind": "money"},
+        {"label": "texts.item", "field": "item"},
+        {"label": "texts.quantity", "field": "qty", "kind": "number"},
+        {"label": "texts.unit_price", "field": "rate", "kind": "money"},
         {
-            "label": "labels.discount",
+            "label": "texts.discount",
             "field": "discount_percent",
             "kind": "percent",
             "when": "doc.discount_total|default(0)|float != 0",
         },
-        {"label": "labels.tax_rate", "field": "tax_rate", "kind": "percent"},
+        {"label": "texts.tax_rate", "field": "tax_rate", "kind": "percent"},
         # The amount of a sales line includes its tax.
-        {"label": "labels.gross_amount", "field": "amount", "kind": "money"},
+        {"label": "texts.gross_amount", "field": "amount", "kind": "money"},
     ],
 }
 _TOTALS: Final[list[dict[str, Any]]] = [
-    {"label": "labels.subtotal", "field": "subtotal", "kind": "money"},
+    {"label": "texts.subtotal", "field": "subtotal", "kind": "money"},
     {
-        "label": "labels.discount",
+        "label": "texts.discount",
         "field": "discount_total",
         "kind": "money",
         "when": "doc.discount_total|float != 0",
     },
-    {"label": "labels.tax", "field": "tax_total", "kind": "money"},
-    {"label": "labels.grand_total", "field": "grand_total", "kind": "money"},
+    {"label": "texts.tax", "field": "tax_total", "kind": "money"},
+    {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},
 ]
-_NOTES: Final = {"label": "labels.notes", "field": "notes"}
-_STATUS: Final = {"label": "labels.status", "field": "status", "kind": "option"}
+_NOTES: Final = {"label": "texts.notes", "field": "notes"}
+_STATUS: Final = {"label": "texts.status", "field": "status", "kind": "option"}
 
 QUOTATION_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.quotation",
-    "facts": [{"label": "labels.valid_until", "field": "valid_until", "kind": "date"}, _STATUS],
+    "heading": "texts.quotation",
+    "facts": [{"label": "texts.valid_until", "field": "valid_until", "kind": "date"}, _STATUS],
     "lines": _LINES,
     "totals": _TOTALS,
     "notes": _NOTES,
 }
 
 ORDER_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.sales_order",
+    "heading": "texts.sales_order",
     "facts": [
-        {"label": "labels.order_date", "field": "order_date", "kind": "date"},
-        {"label": "labels.delivery_date", "field": "delivery_date", "kind": "date"},
+        {"label": "texts.order_date", "field": "order_date", "kind": "date"},
+        {"label": "texts.delivery_date", "field": "delivery_date", "kind": "date"},
         _STATUS,
     ],
     "lines": _LINES,
@@ -80,10 +80,10 @@ ORDER_LAYOUT: Final[dict[str, Any]] = {
 }
 
 DELIVERY_LAYOUT: Final[dict[str, Any]] = {
-    "heading": "labels.delivery_note",
+    "heading": "texts.delivery_note",
     "facts": [
-        {"label": "labels.date", "field": "posting_date", "kind": "date"},
-        {"label": "labels.sales_order", "field": "sales_order"},
+        {"label": "texts.date", "field": "posting_date", "kind": "date"},
+        {"label": "texts.sales_order", "field": "sales_order"},
     ],
     "lines": _LINES,
     "totals": _TOTALS,

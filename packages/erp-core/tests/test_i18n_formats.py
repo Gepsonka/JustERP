@@ -9,8 +9,10 @@ from __future__ import annotations
 
 from datetime import UTC, datetime, time
 
+import pytest
 from erp_core.i18n.formats import (
     RenderContext,
+    decimal_places,
     first_weekday,
     format_currency,
     format_date,
@@ -32,6 +34,22 @@ def test_format_number_groups_per_locale() -> None:
     assert format_number(1234.5, locale="de") == "1.234,5"
     assert format_number(1234.5, locale="ja") == "1,234.5"
     assert format_integer(1234.4, locale="de") == "1.234"
+
+
+def test_text_keeps_every_digit() -> None:
+    """Amounts are text in JSON; as a float a large one loses its cents."""
+    assert format_number("9999999999999999.99", locale="en", decimals=2) == (
+        "9,999,999,999,999,999.99"
+    )
+    assert format_currency("9999999999999999.99", "USD", locale="en") == (
+        "$9,999,999,999,999,999.99"
+    )
+    assert format_currency("0.0035", "USD", locale="en") == "$0.00"
+    assert format_currency("0.0035", "USD", locale="en", exact=True) == "$0.0035"
+    assert format_currency("12.5", "USD", locale="en", exact=True) == "$12.50"
+    with pytest.raises(ValueError, match="must be a number"):
+        format_number("twelve", locale="en")
+    assert [decimal_places(value) for value in ("12.50", "100", 3, 0.25, "NaN")] == [1, 0, 0, 2, 0]
 
 
 def test_format_currency_per_locale() -> None:

@@ -32,7 +32,7 @@ from uuid import UUID
 from erp_core.child_process import ChildCaller
 from erp_core.sdk import Table, audit_table, register_document_rules
 
-from erp_printing.layout import DOCUMENT_CSS, print_labels
+from erp_printing.layout import DOCUMENT_CSS, print_texts
 from erp_printing.pdf import PageOptions
 from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS, render_parts_async
 
@@ -188,7 +188,7 @@ def _watermark_text(format_row: Mapping[str, Any], context: Mapping[str, Any]) -
         show=bool(format_row.get("show_watermark", True)),
         submittable=bool(format_row.get("is_submittable", True)),
     )
-    return str(context["labels"].get(mark.lower(), mark)) if mark else ""
+    return str(context["texts"].get(mark.lower(), mark)) if mark else ""
 
 
 def watermark_on_first_page(format_row: Mapping[str, Any], context: Mapping[str, Any]) -> str:
@@ -343,8 +343,8 @@ def build_template_context(
     the tenant (or company) brand tokens from :func:`load_theme_for_print`
     — letterhead colors should come from ``theme.colors`` so print and
     screen stay consistent (issue #109); ``{}`` when the caller renders
-    without a database (unit previews). ``labels`` are the texts of
-    :func:`~erp_printing.layout.print_labels` in ``language``.
+    without a database (unit previews). ``texts`` are the texts of
+    :func:`~erp_printing.layout.print_texts` in ``language``.
     """
     return {
         "doc": dict(document),
@@ -355,7 +355,7 @@ def build_template_context(
         },
         "tenant": {"id": str(tenant_id), "name": tenant_name},
         "theme": dict(theme) if theme is not None else {},
-        "labels": print_labels(entity_key, language),
+        "texts": print_texts(entity_key, language),
         "document_version": document_version,
         # The render language controls date/number/currency filters in the
         # sandbox (issue #64); ``None`` keeps the historical English/ISO
@@ -547,7 +547,7 @@ async def render_format_page(
         footer_first_html=parts["footer_first_page_html"],
         watermark=_watermark_text(format_row, context) if show_watermark else "",
         options=replace(
-            page_options_from_format(format_row), page_number_text=context["labels"]["page_of"]
+            page_options_from_format(format_row), page_number_text=context["texts"]["page_of"]
         ),
         title=str(format_row.get("title") or ""),
     )
