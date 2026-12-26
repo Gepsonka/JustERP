@@ -288,6 +288,7 @@ create index concurrently if not exists ix_sales_order_t_<tenant>_loyalty_tier
   - `create index concurrently` cannot run inside a transaction, so it never runs in the request. The customization is saved first, then a `long` queue job builds the index on its own connection and records the result. Failed builds leave an `INVALID` index, which the job drops and retries.
   - Every partial index on a shared table adds write cost for **all** tenants, because each insert or update checks every index predicate. Indexed custom fields are capped per tenant and table (default 5, set by the platform admin). Above the cap, the field stays filterable without an index.
   - A GIN index on `custom` (`jsonb_path_ops`) per table is the fallback for equality filters on fields that are not indexed.
+  - Nothing that covers the whole table (statistics, constraints, generated columns, an index without the tenant in its `where`) may cast a custom value: the same field can have another type for another tenant, and one value that does not fit fails the statement for all of them.
 - **Promotion path:** if a custom field becomes universally useful, a module can adopt it as a real column with a data migration that moves values out of JSONB.
 
 ### 6.6 Connection pooling note

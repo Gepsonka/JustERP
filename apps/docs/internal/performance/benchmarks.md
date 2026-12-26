@@ -232,7 +232,8 @@ fields, and restores it afterwards.
 
 The extended statistics fix the estimate miss outright (2,008 → 30,940
 estimated vs 32,073 actual) — that half of the ticket's question is
-settled: keep the statistics, no query rewrite. The partial index does
+settled: keep the statistics, no query rewrite. (Since #474 only text fields
+such as `tier` have them; see [ADR 0006](../adr/0006-index-management.md).) The partial index does
 not change this query's plan: with `ORDER BY modified_at DESC LIMIT 21`
 the default-sort index already avoids the sort, so the planner correctly
 keeps it. The index is picked where the shape benefits — a selective
