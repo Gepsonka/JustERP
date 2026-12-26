@@ -356,6 +356,30 @@ def test_ceiling_rejects_replacing_condition() -> None:
         check_workflow_ceiling(base, tenant, source="t")
 
 
+def test_ceiling_names_every_problem_and_the_condition_to_keep() -> None:
+    """An administrator corrects the copy from the message alone, in one go."""
+    base = normalize_workflow(_base(), source="base")
+    kept = {item["name"]: item["condition"] for item in base["transitions"] if item["condition"]}
+    assert len(kept) == 2
+    payload = _base()
+    for transition in payload["transitions"]:
+        if transition["name"] in kept:
+            transition["condition"] = "doc.grand_total > 1"
+    _state(payload, "Pending Approval")["edit_roles"] = ["Boss"]
+    with pytest.raises(errors.ValidationError) as refused:
+        check_workflow_ceiling(base, normalize_workflow(payload, source="t"), source="t")
+    message = str(refused.value)
+    for name, condition in kept.items():
+        assert f"condition of transition {name!r}: keep {condition!r}" in message
+        assert f"({condition}) and (<your condition>)" in message
+    assert "'Pending Approval' may be edited only by nobody" in message
+    assert [item["field"] for item in refused.value.field_errors] == [
+        "states",
+        "workflow",
+        "workflow",
+    ]
+
+
 def test_ceiling_rejects_dropping_condition() -> None:
     base = normalize_workflow(_base(), source="base")
     payload = _base()
