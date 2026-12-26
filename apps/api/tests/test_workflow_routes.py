@@ -424,10 +424,12 @@ async def test_the_scope_and_lifetime_of_a_declared_move(shop: dict[str, Any]) -
         ):
             with workflow_move(other), pytest.raises(WorkflowMoveError):
                 await update(connection, TABLE, move.document_id, write)
-        # The declared row does not vouch for the others of its statement.
-        both = {"id": In([move.document_id, UUID(two["id"])])}
-        with workflow_move(move), pytest.raises(WorkflowMoveError):
-            await update_where(connection, TABLE, write, both)
+        # The declared row does not vouch for the others, wherever it stands in the statement.
+        both = [move.document_id, UUID(two["id"])]
+        for document_id in both:
+            declared = replace(move, document_id=document_id)
+            with workflow_move(declared), pytest.raises(WorkflowMoveError):
+                await update_where(connection, TABLE, write, {"id": In(both)})
         # The same move, after its block.
         with pytest.raises(WorkflowMoveError):
             await update(connection, TABLE, move.document_id, write)
