@@ -31,6 +31,8 @@ from erp_api.resource.compiled import (
     _readable_names,
     _strip_unreadable,
     entity_table,
+    level0_field_names,
+    shared_document_ids,
 )
 from erp_api.resource.errors import (
     _column_types,
@@ -255,6 +257,7 @@ async def _attach_child_tables(
     if not targets:
         return document
     parent_id = UUID(str(document["id"]))
+    shared = str(parent_id) in await shared_document_ids(engine, entity_key=bundle.entity.key)
     for field_name, child_key in targets.items():
         if field_name not in readable:
             continue
@@ -274,6 +277,8 @@ async def _attach_child_tables(
             spec=child_bundle.spec,
             compiled=child_bundle.entity,
         ) | set(CHILD_LINK_COLUMNS)
+        if shared:  # A share shows the base fields of the rows as well.
+            child_readable |= level0_field_names(child_bundle.entity)
         document[field_name] = [
             _strip_unreadable(_row_to_document(item), readable=child_readable) for item in stored
         ]

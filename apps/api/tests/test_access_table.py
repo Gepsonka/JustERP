@@ -522,6 +522,52 @@ async def test_the_inspector_names_what_decides(world: World) -> None:
     assert layers["user_permissions"] == "neutral"
 
 
+async def test_a_share_shows_what_the_basic_read_right_shows(world: World) -> None:
+    """Permission level 0 of the document and its rows, in every view; nothing above it."""
+    reader, guest = _role("all", "none"), _role("none", "none")
+    shared, row = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="no"))
+    row_audit = {"parent_id": str(shared), "qty": 7, "cost": 3}
+    for table, target, diff in (
+        ("t415m.doc", shared, {"tag": "ok", "secret": "hush"}),
+        ("t415m.line", row, row_audit),
+    ):
+        await world.admin.execute(
+            "INSERT INTO audit.change_log (tenant_id, entity, document_id, action, diff, actor)"
+            " VALUES ($1, $2, $3, 'insert', $4::jsonb, $5)",
+            world.tenant_id,
+            table,
+            target,
+            json.dumps(diff),
+            world.boss,
+        )
+    paths = (
+        f"{DOC}/{shared}",
+        f"{LINE}/{row}",
+        f"{DOC}?limit=5",
+        f"{LINE}?limit=5",
+        f"{LINE}?limit=5&fields=qty,cost",
+        f"{DOC}/{shared}/timeline",
+        f"{LINE}/{row}/timeline",
+    )
+
+    async def views(role: str) -> list[Any]:
+        found = []
+        for path in paths:
+            response = await api_request(world.app(role), "GET", f"/api/v1/resource/{path}")
+            assert response.status_code == 200, (path, response.text)
+            found.append(response.json())
+        return found
+
+    by_role = await views(reader)
+    await world.share(shared, full=False)
+    by_share = await views(guest)
+    assert by_share == by_role
+    assert by_share[0]["lines"][0]["qty"] == 7
+    text = json.dumps(by_share)
+    assert "hush" not in text
+    assert '"cost"' not in text
+
+
 async def test_the_share_right_counts_for_its_own_document(world: World) -> None:
     """Passing on, listing and revoking shares need the right on that very document."""
     role = _role("none", "none")

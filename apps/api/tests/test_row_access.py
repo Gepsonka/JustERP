@@ -633,24 +633,22 @@ async def test_unrestricted_users_see_every_row_and_other_tenants_none(
 async def test_a_share_opens_rows_to_a_user_without_any_role(
     pilot: dict[str, Any], kind: ChildType
 ) -> None:
-    """Outside the roles: the rows of the shared order, and no content its roles hide."""
+    """Outside the roles: the rows of the shared order with item and quantity, no others."""
     case = await _seed(pilot, kind)
     await _share(case, "A")
     guest = case.as_user(case.user, ("Visitor",))
     assert await _list(guest) == {"A"}
     assert await _each(guest, "GET") == {"A"}
+    assert await _search(guest) == {"A"}
     row = (await guest.call("GET", guest.url("A"))).json()
     order = (
         await guest.call("GET", f"/api/v1/resource/{kind.parent}/{case.documents['A']}")
     ).json()
     assert row == order["lines"][0]
-    # Nor can the hidden values be probed through a filter.
-    probe = await guest.call(
-        "GET",
-        f"/api/v1/resource/{kind.child}",
-        params={"filters": json.dumps({"field": "qty", "op": ">", "value": 1})},
-    )
-    assert probe.status_code == 400, probe.text
+    assert (row["item"], row["qty"]) == (pilot["masters"]["item_b"]["id"], "2")
+    # Filters may use what the rows show, and still find no other order's rows.
+    any_quantity = json.dumps({"field": "qty", "op": ">", "value": 1})
+    assert await _list(guest, filters=any_quantity) == {"A"}
 
 
 @CHILD_TYPES

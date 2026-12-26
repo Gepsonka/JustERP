@@ -127,6 +127,8 @@ async def _load_parent_access(
     blocked = await engine.permissions.for_blocked_modules(
         connection, tenant_id=tenant_id, user_id=user_id
     )
+    # Like for a document, only a grant on the type itself opens it by role.
+    granted = any(right in row.rights for row in bundle.for_roles(roles))
     found: list[_ParentAccess] = []
     for parent_key in bundle.parents:
         try:
@@ -144,7 +146,7 @@ async def _load_parent_access(
         role_fields: list[str] = []
         shared: tuple[UUID, ...] = ()
         if parent.entity.module not in blocked:
-            if any(right in row.rights for row in grants.for_roles(roles)):
+            if granted and any(right in row.rights for row in grants.for_roles(roles)):
                 visible = writable_fields if right == "write" else readable_fields
                 role_fields = visible(grants, roles=roles, entity_key=parent_key, fields=levels)
             if not grants.is_child:  # Only documents are shared, never rows.
@@ -169,6 +171,14 @@ async def _load_parent_access(
     return tuple(found)
 
 
+async def shared_parent_ids(engine: EngineHandle, bundle: PermissionBundle) -> set[str]:
+    """Documents shared with the caller whose rows of this child type are open to them."""
+    parents = await _parent_access(
+        engine, bundle, "read", roles=engine.roles, user_id=engine.user_id
+    )
+    return {str(document_id) for access in parents for document_id in access.shared_ids}
+
+
 async def rows_reachable(engine: EngineHandle, bundle: PermissionBundle, right: str) -> bool:
     """Whether the caller holds ``right`` on rows of this child type at all.
 
@@ -179,10 +189,7 @@ async def rows_reachable(engine: EngineHandle, bundle: PermissionBundle, right: 
     parents = await _parent_access(
         engine, bundle, right, roles=engine.roles, user_id=engine.user_id
     )
-    if any(access.shared_ids for access in parents):
-        return True
-    granted = any(right in row.rights for row in bundle.for_roles(engine.roles))
-    return granted and any(access.role_fields for access in parents)
+    return any(access.role_fields or access.share_fields for access in parents)
 
 
 async def row_clause(

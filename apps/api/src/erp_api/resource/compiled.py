@@ -487,8 +487,22 @@ async def share_field_union(
     return set()
 
 
+def _shared_by(spec: WriteSpec) -> str:
+    """The column a share is found by: rows of a child type come with their document."""
+    return "parent_id" if spec.is_child else "id"
+
+
 async def shared_document_ids(engine: EngineHandle, *, entity_key: str) -> set[str]:
-    """Ids of every document shared with the caller on one entity."""
+    """Ids of every document shared with the caller on one entity.
+
+    For a child type these are parent documents: the rows a share opens
+    carry one of them as ``parent_id``.
+    """
+    bundle = await _bundle_for(engine, entity_key)
+    if bundle.is_child:
+        from erp_api.resource.row_access import shared_parent_ids
+
+        return await shared_parent_ids(engine, bundle)
     rows = await engine.permissions.for_document_shares(
         engine.tx.connection,
         tenant_id=engine.tenant_id,

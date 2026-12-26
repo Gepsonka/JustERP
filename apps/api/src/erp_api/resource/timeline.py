@@ -55,6 +55,9 @@ from erp_api.resource.compiled import (
     _read_spec,
     _readable_names,
     _record_clause,
+    _shared_by,
+    level0_field_names,
+    shared_document_ids,
 )
 
 _TIMELINE_LIMIT_DEFAULT = 50
@@ -187,18 +190,23 @@ async def read_timeline(
     # exactly as a read: hidden rows surface as 404, never as an empty list.
     clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     visibility = (
-        f"SELECT 1 FROM {_qualified(bundle)}"
+        f"SELECT {_shared_by(bundle.spec)} FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
     )
     params: list[Any] = [document_id, engine.tenant_id, *extra]
     if clause is not None:
         visibility += f" AND {clause}"
-    if await engine.tx.connection.fetchval(visibility, *params) is None:
+    shared_by = await engine.tx.connection.fetchval(visibility, *params)
+    if shared_by is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
 
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
     )
+    # What a share shows of the document it also shows of its history.
+    shared = str(shared_by) in await shared_document_ids(engine, entity_key=entity_key)
+    if shared:
+        readable |= level0_field_names(bundle.entity)
     labels = {field.name: field.label for field in bundle.entity.fields}
     schema_table = f"{bundle.schema}.{bundle.table}"
     show_system = _ADMIN_ROLE in engine.roles
@@ -270,6 +278,8 @@ async def read_timeline(
             spec=child_bundle.spec,
             compiled=child_bundle.entity,
         ) | set(CHILD_LINK_COLUMNS)
+        if shared:
+            child_readable |= level0_field_names(child_bundle.entity)
         child_labels = {field.name: field.label for field in child_bundle.entity.fields}
         child_rows = await engine.tx.connection.fetch(
             "SELECT id, action, diff::text AS diff, actor, created_at, document_id"
