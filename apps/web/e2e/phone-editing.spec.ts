@@ -114,6 +114,7 @@ test("a turned phone keeps the open row and what is typed", async ({ page }) => 
 test("each fact shows once on a small screen", async ({ page }) => {
   await installOrders(page);
   await signInTo(page, `/app/${ORDER}`);
+  await expect(page.getByRole("link", { name: /ORD-0001/ })).toBeVisible();
   await expect(page.getByRole("link", { name: "New Order" })).toBeVisible();
   await expect(page.getByRole("button", { name: "New", exact: true })).toBeHidden();
 
@@ -172,8 +173,8 @@ test("a dialog taller than the screen scrolls inside it", async ({ page }) => {
   await expect(page.getByTitle("Status: Approved")).toBeVisible();
 });
 
-test("large text at 320 px fits", async ({ page }) => {
-  await installOrders(page);
+test("large text and a long action at 320 px fit", async ({ page }) => {
+  await installOrders(page, "light", { transition: "Zur Überprüfung zurückweisen" });
   await signInTo(page, RECORD);
   await page.setViewportSize({ width: 320, height: 667 });
   await page.addStyleTag({ content: "html { font-size: 200% }" });

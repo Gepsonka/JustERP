@@ -64,7 +64,11 @@ function withTotals(order: Doc): Doc {
 export async function installOrders(
   page: Page,
   scheme: "light" | "dark" = "light",
-  { roles = ["Sales User"], signedIn = false }: { roles?: string[]; signedIn?: boolean } = {},
+  {
+    roles = ["Sales User"],
+    signedIn = false,
+    transition = "Approve",
+  }: { roles?: string[]; signedIn?: boolean; transition?: string } = {},
 ): Promise<OrderBackend> {
   const backend: OrderBackend = {
     orders: orderRecords.map((order) => ({ ...order, workflow_state: "Draft" })),
@@ -90,7 +94,13 @@ export async function installOrders(
     if (path.endsWith(`/${ORDER}/views/form`)) return json(route, 200, orderFormView);
     if (path.includes("/views/")) return json(route, 404, { title: "not found" });
     if (path.endsWith(`/${ITEM}`)) return json(route, 200, itemMeta);
-    return json(route, 200, { ...orderMeta, workflow: WORKFLOW });
+    return json(route, 200, {
+      ...orderMeta,
+      workflow: {
+        ...WORKFLOW,
+        transitions: WORKFLOW.transitions.map((step) => ({ ...step, name: transition })),
+      },
+    });
   });
   await page.route(`**/api/v1/resource/${ITEM}**`, (route) =>
     json(route, 200, { items: itemRecords, next_cursor: null }),
