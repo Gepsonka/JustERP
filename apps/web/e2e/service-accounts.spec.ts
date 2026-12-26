@@ -14,6 +14,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
     label: "Sales orders",
     actions: ["read", "create", "write", "submit"],
     field_levels: [],
+    links: ["test.Customer"],
   },
   {
     entity: "test.Customer",
@@ -21,6 +22,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
     label: "Customers",
     actions: ["read", "create"],
     field_levels: [],
+    links: [],
   },
 ];
 
@@ -69,6 +71,7 @@ async function installBackend(page: Page): Promise<ServiceAccount[]> {
       limits: input.limits ?? [],
       granted_by: "user-1",
       granted_by_name: "Ada Admin",
+      granted_by_left: false,
       not_in_effect: {},
       secrets: [],
       created_at: "2026-03-01T08:00:00Z",
@@ -85,6 +88,8 @@ async function installBackend(page: Page): Promise<ServiceAccount[]> {
       created_at: "2026-03-01T08:00:00Z",
       created_by: "user-1",
       created_by_name: "Ada Admin",
+      created_by_left: false,
+      not_in_effect: {},
       expires_at: null,
       last_used_at: null,
     });
@@ -129,6 +134,7 @@ for (const { device, viewport } of [
       const dialog = page.getByRole("dialog");
       await dialog.getByLabel("Name").fill("Web shop");
       await dialog.getByLabel("Add a record type").selectOption("Sales orders");
+      await dialog.getByRole("button", { name: "Add" }).click();
       await dialog.getByRole("group", { name: "Sales orders" }).getByLabel("Create").click();
       await dialog.getByLabel("Limit to records of").selectOption("Customers");
       await dialog.getByLabel("Record", { exact: true }).fill("Blue");
@@ -144,11 +150,12 @@ for (const { device, viewport } of [
         limits: [{ entity: "test.Customer", values: ["customer-1"] }],
       });
 
-      // The secret is on the screen once, and a click beside it doesn't lose it.
+      // The secret is on the screen once; a click beside it or Escape doesn't lose it.
       await card.getByRole("button", { name: "Issue a secret" }).click();
       const secret = page.getByLabel("Client secret", { exact: true });
       await expect(secret).toHaveValue(SECRET);
       await page.mouse.click(5, 5);
+      await page.keyboard.press("Escape");
       await expect(secret).toHaveValue(SECRET);
       expect(await page.content()).toContain(SECRET);
       await expectNoSidewaysScroll(page);

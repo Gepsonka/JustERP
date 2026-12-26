@@ -20,6 +20,7 @@ import {
 import { Copy, KeyRound } from "lucide-react";
 import { useState, type JSX } from "react";
 import { ErrorAlert } from "./ErrorAlert.js";
+import { isHeldBack, NotInEffect } from "./NotInEffect.js";
 import {
   useIssueServiceAccountSecret,
   useRevokeServiceAccountSecret,
@@ -71,7 +72,7 @@ function CopyField({
   );
 }
 
-/** The one time a secret is on screen. */
+/** The one time a secret is on screen: only its own button closes it. */
 function IssuedSecretDialog({
   issued,
   onClose,
@@ -81,9 +82,9 @@ function IssuedSecretDialog({
 }): JSX.Element {
   const { t } = useI18n();
   return (
-    <Dialog open onOpenChange={(open) => !open && onClose()}>
-      {/* A click beside the dialog must not lose the secret. */}
-      <DialogContent onInteractOutside={(event) => event.preventDefault()}>
+    // Escape and a click beside the dialog must not lose the secret.
+    <Dialog open>
+      <DialogContent closeButton={false}>
         <DialogHeader>
           <DialogTitle>{t("access.service_accounts.issued_title")}</DialogTitle>
           <DialogDescription>{t("access.service_accounts.issued_hint")}</DialogDescription>
@@ -109,7 +110,13 @@ function IssuedSecretDialog({
 }
 
 /** The live secrets of one account: issue, change over, revoke. */
-export function ServiceAccountSecrets({ account }: { account: ServiceAccount }): JSX.Element {
+export function ServiceAccountSecrets({
+  account,
+  labelOf,
+}: {
+  account: ServiceAccount;
+  labelOf: (entity: string) => string;
+}): JSX.Element {
   const { t, language } = useI18n();
   const issue = useIssueServiceAccountSecret(account.id);
   const revoke = useRevokeServiceAccountSecret(account.id);
@@ -118,12 +125,37 @@ export function ServiceAccountSecrets({ account }: { account: ServiceAccount }):
   const error = issue.error ?? revoke.error;
   const overlapId = `overlap-${account.id}`;
 
+  const full = account.secrets.length >= MAX_SECRETS;
+
+  function issuer(secret: ServiceAccountSecret): string {
+    if (secret.created_by === null) return t("access.service_accounts.nobody");
+    const name = secret.created_by_name ?? t("access.service_accounts.unnamed");
+    return secret.created_by_left ? t("access.service_accounts.person_left", { name }) : name;
+  }
+
+  /** Why a program with this secret can't do what the scopes say. */
+  function whyHeldBack(secret: ServiceAccountSecret): string {
+    if (secret.created_by === null) return t("access.service_accounts.secret_deleted");
+    const name = secret.created_by_name ?? t("access.service_accounts.unnamed");
+    return secret.created_by_left
+      ? t("access.service_accounts.secret_left", { name })
+      : t("access.service_accounts.secret_not_in_effect", { name });
+  }
+
+  function whatToDo(secret: ServiceAccountSecret): string {
+    const replaced = account.secrets.some((other) => other !== secret && !isHeldBack(other));
+    if (replaced) return t("access.service_accounts.secret_replaced");
+    return full
+      ? t("access.service_accounts.secret_replace_full")
+      : t("access.service_accounts.secret_replace");
+  }
+
   function facts(secret: ServiceAccountSecret): string {
     const when = (value: string): string => formatDateTime(value, language);
     return [
       t("access.service_accounts.secret_created", {
         when: when(secret.created_at),
-        who: secret.created_by_name ?? t("access.service_accounts.nobody"),
+        who: issuer(secret),
       }),
       secret.last_used_at === null
         ? t("access.service_accounts.secret_unused")
@@ -161,6 +193,17 @@ export function ServiceAccountSecrets({ account }: { account: ServiceAccount }):
               >
                 {t("access.service_accounts.revoke")}
               </Button>
+              {isHeldBack(secret) && (
+                <div className="basis-full">
+                  <NotInEffect
+                    reason={whyHeldBack(secret)}
+                    missing={secret.created_by_left ? undefined : secret.not_in_effect}
+                    labelOf={labelOf}
+                  >
+                    <p>{whatToDo(secret)}</p>
+                  </NotInEffect>
+                </div>
+              )}
             </li>
           ))}
         </ul>
@@ -186,14 +229,14 @@ export function ServiceAccountSecrets({ account }: { account: ServiceAccount }):
         <Button
           type="button"
           size="sm"
-          disabled={issue.isPending || account.secrets.length >= MAX_SECRETS}
+          disabled={issue.isPending || full}
           onClick={() => issue.mutate(overlap)}
         >
           <KeyRound className="size-4" aria-hidden="true" />
           {t("access.service_accounts.issue")}
         </Button>
       </div>
-      {account.secrets.length >= MAX_SECRETS && (
+      {full && (
         <p className="text-xs text-muted-foreground">{t("access.service_accounts.two_secrets")}</p>
       )}
       <ErrorAlert error={error} />

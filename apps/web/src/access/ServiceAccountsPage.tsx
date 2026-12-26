@@ -1,9 +1,4 @@
-import {
-  formatList,
-  useI18n,
-  type ServiceAccount,
-  type ServiceAccountScope,
-} from "@justerp/engine";
+import { useI18n, type ServiceAccount, type ServiceAccountScope } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -14,23 +9,92 @@ import {
   CardTitle,
   ConfirmDialog,
 } from "@justerp/ui";
-import { Bot, Pencil, Plus, Trash2, TriangleAlert } from "lucide-react";
+import { Bot, Pencil, Plus, Trash2 } from "lucide-react";
 import { useState, type JSX } from "react";
 import { ErrorAlert } from "./ErrorAlert.js";
+import { isHeldBack, NotInEffect, useActionNames } from "./NotInEffect.js";
 import { ServiceAccountDialog } from "./ServiceAccountDialog.js";
+import { LimitsSummary } from "./ServiceAccountLimits.js";
 import { ServiceAccountSecrets } from "./ServiceAccountSecrets.js";
 import {
   useDeleteServiceAccount,
   useEnableServiceAccount,
   useServiceAccountRecordTypes,
   useServiceAccounts,
+  useTakeOverServiceAccount,
 } from "./useServiceAccounts.js";
+
+/** Who answers for an account, and how somebody else does when that no longer works. */
+function Answers({
+  account,
+  labelOf,
+  onTakenOver,
+}: {
+  account: ServiceAccount;
+  labelOf: (entity: string) => string;
+  onTakenOver: () => void;
+}): JSX.Element | null {
+  const { t } = useI18n();
+  const takeOver = useTakeOverServiceAccount();
+  const [asking, setAsking] = useState(false);
+  const name = account.granted_by_name ?? t("access.service_accounts.unnamed");
+
+  if (!isHeldBack(account)) {
+    if (account.granted_by === null) return null;
+    return (
+      <p className="text-xs text-muted-foreground">
+        {t("access.service_accounts.answers", {
+          name: account.granted_by_left ? t("access.service_accounts.person_left", { name }) : name,
+        })}
+      </p>
+    );
+  }
+  let reason = t("access.service_accounts.not_in_effect", { name });
+  if (account.granted_by_left) reason = t("access.service_accounts.answers_left", { name });
+  if (account.granted_by === null) reason = t("access.service_accounts.answers_deleted");
+  return (
+    <>
+      <NotInEffect
+        reason={reason}
+        missing={account.granted_by_left ? undefined : account.not_in_effect}
+        labelOf={labelOf}
+      >
+        <Button
+          type="button"
+          variant="outline"
+          size="sm"
+          aria-label={t("access.service_accounts.take_over_label", { name: account.name })}
+          disabled={takeOver.isPending}
+          onClick={() => setAsking(true)}
+        >
+          {t("access.service_accounts.take_over")}
+        </Button>
+        <ErrorAlert error={takeOver.error} />
+      </NotInEffect>
+      <ConfirmDialog
+        open={asking}
+        onOpenChange={setAsking}
+        title={t("access.service_accounts.take_over_title", { name: account.name })}
+        description={[
+          t("access.service_accounts.take_over_description"),
+          ...(account.secrets.some(isHeldBack)
+            ? [t("access.service_accounts.take_over_secrets")]
+            : []),
+        ].join(" ")}
+        confirmLabel={t("access.service_accounts.take_over")}
+        cancelLabel={t("access.common.cancel")}
+        onConfirm={() => takeOver.mutate(account, { onSuccess: onTakenOver })}
+      />
+    </>
+  );
+}
 
 function AccountCard({
   account,
   labelOf,
   open,
   onToggle,
+  onTakenOver,
   onEdit,
   onDelete,
 }: {
@@ -38,23 +102,15 @@ function AccountCard({
   labelOf: (entity: string) => string;
   open: boolean;
   onToggle: () => void;
+  onTakenOver: () => void;
   onEdit: () => void;
   onDelete: () => void;
 }): JSX.Element {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const enable = useEnableServiceAccount();
-  const missing = Object.entries(account.not_in_effect);
+  const named = useActionNames();
+  const heldBackSecrets = account.secrets.filter(isHeldBack).length;
 
-  function named(actions: string[]): string {
-    return formatList(
-      actions.map((action) =>
-        action.startsWith("level ")
-          ? t("access.service_accounts.field_level", { level: action.slice("level ".length) })
-          : t(`access.service_accounts.action_${action}`),
-      ),
-      language,
-    );
-  }
   function summary(scope: ServiceAccountScope): string {
     const levels = scope.field_levels.map((level) => `level ${level}`);
     return `${labelOf(scope.entity)}: ${named([...scope.actions, ...levels])}`;
@@ -66,7 +122,7 @@ function AccountCard({
         {/* On a phone the name has a line of its own. */}
         <div className="flex min-w-0 grow basis-full items-center gap-2 sm:basis-0">
           <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
-          <h2 className="min-w-0 truncate text-sm font-semibold">{account.name}</h2>
+          <h2 className="min-w-0 break-words text-sm font-semibold">{account.name}</h2>
           {!account.enabled && (
             <Badge variant="secondary">{t("access.service_accounts.disabled")}</Badge>
           )}
@@ -118,33 +174,16 @@ function AccountCard({
           ))}
         </ul>
       )}
-      {account.limits.length > 0 && (
-        <p className="text-sm text-muted-foreground">
-          {t("access.service_accounts.limited_to", {
-            types: formatList(
-              account.limits.map((limit) => `${labelOf(limit.entity)} (${limit.values.length})`),
-              language,
-            ),
-          })}
-        </p>
-      )}
-      {missing.length > 0 && (
-        <div className="flex gap-2 rounded-md border border-warning/50 p-2 text-sm">
-          <TriangleAlert className="mt-0.5 size-4 shrink-0 text-warning" aria-hidden="true" />
-          <div>
-            <p>{t("access.service_accounts.not_in_effect")}</p>
-            <ul>
-              {missing.map(([entity, actions]) => (
-                <li key={entity}>
-                  {labelOf(entity)}: {named(actions)}
-                </li>
-              ))}
-            </ul>
-          </div>
-        </div>
+      {account.limits.length > 0 && <LimitsSummary limits={account.limits} labelOf={labelOf} />}
+      <Answers account={account} labelOf={labelOf} onTakenOver={onTakenOver} />
+      {!open && heldBackSecrets > 0 && (
+        <NotInEffect
+          reason={t("access.service_accounts.secrets_not_in_effect", { count: heldBackSecrets })}
+          labelOf={labelOf}
+        />
       )}
       <ErrorAlert error={enable.error} />
-      {open && <ServiceAccountSecrets account={account} />}
+      {open && <ServiceAccountSecrets account={account} labelOf={labelOf} />}
     </section>
   );
 }
@@ -209,6 +248,8 @@ export function ServiceAccountsPage(): JSX.Element {
             labelOf={(entity) => labels.get(entity) ?? entity}
             open={expanded === account.id}
             onToggle={() => setExpanded(expanded === account.id ? null : account.id)}
+            // Its secrets may need a change next.
+            onTakenOver={() => setExpanded(account.id)}
             onEdit={() => setEditing(account)}
             onDelete={() => setDeleting(account)}
           />

@@ -20,10 +20,12 @@ export function RecordPicker({
   const [label, setLabel] = useState<string | null>(value);
   const [options, setOptions] = useState<{ id: string; name: string }[]>([]);
   const [searching, setSearching] = useState(false);
+  const [nothingFound, setNothingFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onSearch(text: string): Promise<void> {
     setQuery(text);
+    setNothingFound(false);
     if (text.trim() === "" || entity === "") {
       setOptions([]);
       return;
@@ -38,6 +40,7 @@ export function RecordPicker({
           name: item.name ?? item.id,
         })),
       );
+      setNothingFound(result.items.length === 0);
     } catch {
       setError(t("access.user_permissions.search_failed"));
       setOptions([]);
@@ -67,6 +70,11 @@ export function RecordPicker({
             {t("access.user_permissions.searching")}
           </p>
         )}
+        {nothingFound && !searching && (
+          <p role="status" className="text-xs text-muted-foreground">
+            {t("access.user_permissions.no_records")}
+          </p>
+        )}
         {error !== null && (
           <p role="alert" className="text-xs text-destructive">
             {error}
@@ -84,7 +92,7 @@ export function RecordPicker({
                 type="button"
                 variant="ghost"
                 size="sm"
-                className="w-full justify-start"
+                className="h-auto w-full justify-start whitespace-normal"
                 onClick={() => {
                   onPick(option.id, option.name);
                   setLabel(option.name);
@@ -93,7 +101,7 @@ export function RecordPicker({
                 }}
                 aria-label={t("access.user_permissions.pick_record", { name: option.name })}
               >
-                <span className="min-w-0 flex-1 truncate text-start">{option.name}</span>
+                <span className="min-w-0 flex-1 break-words text-start">{option.name}</span>
               </Button>
             </li>
           ))}

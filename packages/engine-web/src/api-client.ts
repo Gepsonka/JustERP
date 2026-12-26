@@ -312,6 +312,10 @@ export interface ServiceAccountSecret {
   created_at: string;
   created_by: string | null;
   created_by_name: string | null;
+  /** Whoever issued it is deactivated or deleted. */
+  created_by_left: boolean;
+  /** Like {@link ServiceAccount.not_in_effect}, because of whoever issued the secret. */
+  not_in_effect: Record<string, string[]>;
   expires_at: string | null;
   last_used_at: string | null;
 }
@@ -326,7 +330,9 @@ export interface ServiceAccount {
   limits: ServiceAccountLimit[];
   granted_by: string | null;
   granted_by_name: string | null;
-  /** Per record type, what the scopes name but the account can't do now. */
+  /** Whoever answers for the scopes is deactivated or deleted. */
+  granted_by_left: boolean;
+  /** Per record type, what the scopes name but whoever answers for them may not do. */
   not_in_effect: Record<string, string[]>;
   secrets: ServiceAccountSecret[];
   created_at: string;
@@ -356,6 +362,8 @@ export interface ServiceAccountRecordType {
   label: string;
   actions: string[];
   field_levels: number[];
+  /** Record types it links to: a limit on one of them narrows this type too. */
+  links: string[];
 }
 
 export interface UserPermissionBulkResult {
