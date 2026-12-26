@@ -64,8 +64,8 @@ does not re-value history.
 ## Exchange rates
 
 Foreign invoices use the latest **Master data → Currency Rates** quote
-on or before the posting date, preferring the stored direction and
-falling back to the inverse pair. Add a quote for the posting date
+on or before the posting date, in either direction
+([the exact rule](../modules/masterdata.md#currency-rates)). Add a quote for the posting date
 before submitting a foreign invoice; the invoice refuses at save time
 when there is no quote and no document rate. A negotiated rate can be
 entered on the invoice and wins over the quote (at most six decimals),

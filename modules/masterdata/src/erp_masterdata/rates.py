@@ -9,20 +9,20 @@ automatic rate can never overwrite a person's.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
-from erp_core.naming import allocate_name
-from erp_core.sdk import NOW, Table, update, upsert
+from erp_core.naming import allocate_names
+from erp_core.sdk import Table, upsert_many
 
 if TYPE_CHECKING:
     import asyncpg
 
-__all__ = ["StoredRate", "currency_ids", "remove_rate", "save_rate", "stored_rates"]
+__all__ = ["NewRate", "StoredRate", "currency_ids", "save_rates", "stored_rates"]
 
 CURRENCY_RATE: Final = Table(
     "masterdata.currency_rate",
@@ -39,6 +39,7 @@ CURRENCY_RATE: Final = Table(
         "deleted_at",
     ),
 )
+_PAIR_AND_DAY: Final = ("from_currency", "to_currency", "rate_date")
 
 #: Naming series of ``metadata/entities/currency_rate.yaml``.
 RATE_SERIES: Final = "FX-.YYYY.-.#####"
@@ -55,6 +56,18 @@ class StoredRate:
     rate: Decimal
     source: str | None
     version: int
+
+
+@dataclass(frozen=True, slots=True)
+class NewRate:
+    """A rate to store; ``replaces`` is the row it takes the place of, as read."""
+
+    from_currency: UUID
+    to_currency: UUID
+    rate_date: date
+    rate: Decimal
+    source: str
+    replaces: StoredRate | None = None
 
 
 def _stored(row: Mapping[str, Any]) -> StoredRate:
@@ -80,84 +93,81 @@ async def currency_ids(connection: asyncpg.Connection, *, tenant_id: UUID) -> di
 
 
 async def stored_rates(
-    connection: asyncpg.Connection, *, tenant_id: UUID, currency: UUID, since: date, until: date
+    connection: asyncpg.Connection, *, tenant_id: UUID, to_currency: UUID, since: date, until: date
 ) -> list[StoredRate]:
-    """Live rates into or out of ``currency`` dated ``since`` to ``until``."""
+    """Live rates into ``to_currency`` dated ``since`` to ``until``."""
     rows = await connection.fetch(
         "select id, from_currency, to_currency, rate_date, rate, source, version"
         " from masterdata.currency_rate"
-        " where tenant_id = $1 and (from_currency = $2 or to_currency = $2)"
+        " where tenant_id = $1 and to_currency = $2"
         " and rate_date between $3 and $4 and deleted_at is null",
         tenant_id,
-        currency,
+        to_currency,
         since,
         until,
     )
     return [_stored(row) for row in rows]
 
 
-async def save_rate(
-    connection: asyncpg.Connection,
-    *,
-    tenant_id: UUID,
-    from_currency: UUID,
-    to_currency: UUID,
-    on_date: date,
-    rate: Decimal,
-    source: str,
-    replaces: StoredRate | None = None,
-) -> StoredRate | None:
-    """Store one rate; ``None`` when somebody else got there first.
+async def save_rates(
+    connection: asyncpg.Connection, *, tenant_id: UUID, rates: Sequence[NewRate]
+) -> list[StoredRate]:
+    """Store many rates with a few statements; return those that were stored.
 
-    Without ``replaces`` the pair must have no rate for ``on_date``; with it,
-    that row must still be the version the caller read.
+    A rate is left out when somebody else got there first: without
+    ``replaces`` the pair must have no rate for that day, with it that row must
+    still be the version the caller read, and nobody may be changing it right
+    now. The rows are written without a user, which marks them as automatic for
+    the lookup (:func:`erp_masterdata.money.get_rate`).
     """
-    if replaces is None:
-        name = await allocate_name(connection, tenant_id=tenant_id, series=RATE_SERIES)
-        created = await upsert(
-            connection,
-            CURRENCY_RATE,
-            {
-                "name": name,
-                "from_currency": from_currency,
-                "to_currency": to_currency,
-                "rate_date": on_date,
-                "rate": rate,
-                "source": source,
-            },
-            conflict=["from_currency", "to_currency", "rate_date"],
-            conflict_where={"deleted_at": None},
-            tenant_id=tenant_id,
-        )
-        return _stored(created) if created is not None else None
-    changed = await update(
+    added = [rate for rate in rates if rate.replaces is None]
+    names = await allocate_names(
+        connection, count=len(added), tenant_id=tenant_id, series=RATE_SERIES
+    )
+    stored = await upsert_many(
         connection,
         CURRENCY_RATE,
-        replaces.id,
-        {
-            "rate": rate,
-            "source": source,
-            "modified_by": None,
-        },
-        where={"version": replaces.version, "deleted_at": None},
+        [_row(rate, name) for rate, name in zip(added, names, strict=True)],
+        conflict=_PAIR_AND_DAY,
+        conflict_where={"deleted_at": None},
         tenant_id=tenant_id,
     )
-    return _stored(changed) if changed is not None else None
-
-
-async def remove_rate(
-    connection: asyncpg.Connection, *, tenant_id: UUID, stored: StoredRate
-) -> bool:
-    """Soft-delete one rate; ``False`` when it changed since it was read."""
-    removed = await update(
+    replacing = {rate.replaces.id: rate for rate in rates if rate.replaces is not None}
+    unchanged = await connection.fetch(
+        "select id, name, version from masterdata.currency_rate"
+        " where tenant_id = $1 and id = any($2::uuid[]) and deleted_at is null"
+        " order by id for update skip locked",
+        tenant_id,
+        list(replacing),
+    )
+    # The rows exist and are locked, so every one of these is an update.
+    stored += await upsert_many(
         connection,
         CURRENCY_RATE,
-        stored.id,
-        {
-            "deleted_at": NOW,
-            "modified_by": None,
-        },
-        where={"version": stored.version, "deleted_at": None},
+        [
+            _row(replacing[row["id"]], row["name"])
+            for row in unchanged
+            if _version_read(replacing[row["id"]]) == row["version"]
+        ],
+        conflict=_PAIR_AND_DAY,
+        conflict_where={"deleted_at": None},
+        update=["rate", "source", "modified_by"],
         tenant_id=tenant_id,
     )
-    return removed is not None
+    return [_stored(row) for row in stored]
+
+
+def _version_read(rate: NewRate) -> int | None:
+    return rate.replaces.version if rate.replaces is not None else None
+
+
+def _row(rate: NewRate, name: str) -> dict[str, Any]:
+    return {
+        "name": name,
+        "from_currency": rate.from_currency,
+        "to_currency": rate.to_currency,
+        "rate_date": rate.rate_date,
+        "rate": rate.rate,
+        "source": rate.source,
+        "modified_by": None,
+    }
