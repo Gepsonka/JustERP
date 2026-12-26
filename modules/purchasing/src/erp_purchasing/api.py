@@ -122,6 +122,20 @@ class MakeReceiptResponse(BaseModel):
     order: MadeRef = Field(description="The approved order being received")
 
 
+async def _read_order(engine: EngineHandle, order_id: UUID) -> dict[str, Any]:
+    """The order, approved and one the caller may write; refused otherwise."""
+    order = await read_document(engine, ORDER, order_id)
+    await ensure_document_right(engine, ORDER, "write", order)
+    if int(order.get("docstatus", 0)) != 1 or order.get(
+        "workflow_state"
+    ) not in await approved_states(engine.tx.connection, tenant_id=engine.tenant_id):
+        raise errors.ValidationError(
+            f"{ORDER} {order['name']} is not approved",
+            field_errors=[{"field": "purchase_order", "message": "only approved orders receive"}],
+        )
+    return order
+
+
 @router.post(
     "/orders/{order_id}/make-receipt",
     response_model=MakeReceiptResponse,
@@ -155,17 +169,11 @@ async def make_receipt(
     the submit hook enforces it authoritatively.
     """
     engine = _engine(ctx, tx, registries)
+    # Only an order this caller can receive is locked, and it is read again
+    # once the lock is there (issue #456).
+    await _read_order(engine, order_id)
     drafts = await ReceiptDrafts.load(engine, order_id)
-    order = await read_document(engine, ORDER, order_id)
-    await ensure_document_right(engine, ORDER, "write", order)
-
-    if int(order.get("docstatus", 0)) != 1 or order.get(
-        "workflow_state"
-    ) not in await approved_states(tx.connection, tenant_id=engine.tenant_id):
-        raise errors.ValidationError(
-            f"{ORDER} {order['name']} is not approved",
-            field_errors=[{"field": "purchase_order", "message": "only approved orders receive"}],
-        )
+    order = await _read_order(engine, order_id)
 
     stored = await remaining_for_order(tx.connection, tenant_id=engine.tenant_id, order_id=order_id)
     open_lines: dict[UUID, dict[str, Any]] = {

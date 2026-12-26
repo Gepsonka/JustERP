@@ -36,8 +36,8 @@ class ReceiptDrafts:
     async def load(cls, engine: EngineHandle, order_id: UUID) -> ReceiptDrafts:
         """Lock the order until the transaction ends, then count its drafts.
 
-        Call it before reading the order: what is read afterwards includes
-        whatever the requests before this one did.
+        Check the order before, and read it again after: what is read then
+        includes whatever the requests before this one did.
         """
         connection = engine.tx.connection
         await lock_order(connection, tenant_id=engine.tenant_id, order_id=order_id)
@@ -55,8 +55,15 @@ class ReceiptDrafts:
         )
         by_line: dict[UUID, dict[UUID, Decimal]] = {}
         for row in rows:
-            line_id = UUID(str(row["order_line"]))
-            by_line.setdefault(line_id, {})[row["receipt"]] = to_decimal(row["qty"])
+            try:
+                line_id = UUID(str(row["order_line"]))
+            except ValueError:
+                # The link is free text until the receipt is submitted, which
+                # refuses this one. It holds no line of this order.
+                continue
+            held = by_line.setdefault(line_id, {})
+            # One id can be written in more than one way.
+            held[row["receipt"]] = held.get(row["receipt"], Decimal(0)) + to_decimal(row["qty"])
         return cls(engine, by_line)
 
     def left(self, line_id: UUID, remaining: Decimal) -> Decimal:

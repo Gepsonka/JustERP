@@ -128,8 +128,8 @@ Cancelled. `POST /orders/{id}/make-receipt` (`erp_purchasing.api`)
 gates on the order `read` grant, judges `write` against the loaded
 document (`can(..., doc)`, like the CRM conversion), refuses
 non-approved orders (400) and orders with nothing left (409), and creates
-the draft receipt through the single write path. It takes the order's row
-lock before it reads the order, and what draft receipts hold is not offered
+the draft receipt through the single write path. It checks the order,
+takes its row lock and checks it again, and what draft receipts hold is not offered
 again; refusals name those drafts (`erp_core.competing_drafts`). Submitting
 counts submitted receipts only: goods physically arrive, so a forgotten
 draft must not stop them. The receipt `before_submit`/`on_submit` hooks re-check the

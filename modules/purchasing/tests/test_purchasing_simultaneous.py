@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -139,3 +140,74 @@ async def test_receiving_next_to_submit_cancel_and_amend(
     assert [response.status_code for response in responses] == [201, 201, 200, 200, 200], [
         response.text for response in responses
     ]
+
+
+async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str, link: str) -> None:
+    """A draft receipt written by hand."""
+    typed = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{RECEIPT}",
+        json={
+            "supplier": order["supplier"],
+            "purchase_order": order["id"],
+            "posting_date": "2026-03-06",
+            "warehouse": warehouse,
+            "lines": [{"item": order["lines"][0]["item"], "qty": qty, "purchase_order_line": link}],
+        },
+    )
+    assert typed.status_code == 201, typed.text
+
+
+async def test_a_draft_with_a_broken_link_is_passed_over(
+    purchasing_tenants: dict[str, Any],
+) -> None:
+    """The link is free text until the receipt is submitted."""
+    app = app_for(purchasing_tenants["users"]["manager"], ROLES)
+    order, warehouse = await _order(app)
+    await _typed(app, order, warehouse, "3", "abc")
+    await _typed(app, order, warehouse, "2", order["lines"][0]["id"])
+
+    made = await _receive(app, order, warehouse)
+
+    assert made.status_code == 201, made.text
+    receipt = await api_request(
+        app, "GET", f"/api/v1/resource/{RECEIPT}/{made.json()['receipt']['id']}"
+    )
+    assert [Decimal(line["qty"]) for line in receipt.json()["lines"]] == [8]
+
+
+async def test_the_rest_is_never_negative(purchasing_tenants: dict[str, Any]) -> None:
+    app = app_for(purchasing_tenants["users"]["manager"], ROLES)
+    order, warehouse = await _order(app)
+    await _typed(app, order, warehouse, "15", order["lines"][0]["id"])
+
+    refused = await _receive(app, order, warehouse, "1")
+
+    assert refused.status_code == 400, refused.text
+    assert "left to receive: 0." in refused.json()["detail"]
+
+
+async def test_an_order_cancelled_while_waiting_is_not_received(
+    purchasing_tenants: dict[str, Any],
+) -> None:
+    """The request reads the order again after its turn has come.
+
+    The cancel queues first, so the order is cancelled when the request that
+    found it approved gets the lock.
+    """
+    app = app_for(purchasing_tenants["users"]["manager"], ROLES)
+    order, warehouse = await _order(app)
+
+    async with hold_rows(ADMIN_DSN, HOLD_ORDER, UUID(order["id"])) as queue:
+        cancelled = asyncio.create_task(
+            _transition(app, "purchasing.PurchaseOrder", order["id"], "Cancel", order["version"])
+        )
+        await queue.waiting(1)
+        made = asyncio.create_task(_receive(app, order, warehouse))
+        await queue.waiting(2)
+
+    assert (await asyncio.wait_for(cancelled, timeout=30)).status_code == 200
+    response = await asyncio.wait_for(made, timeout=30)
+    assert response.status_code == 400, response.text
+    assert await _receipts(purchasing_tenants["tenant_id"]) == 0
