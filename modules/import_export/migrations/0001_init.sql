@@ -22,6 +22,7 @@ CREATE TABLE import_export.transfer_job (
     result_name TEXT,
     result_type TEXT,
     result_data BYTEA,
+    shown JSONB DEFAULT '{}' NOT NULL,
     total_rows BIGINT DEFAULT 0 NOT NULL,
     done_rows BIGINT DEFAULT 0 NOT NULL,
     failed_rows BIGINT DEFAULT 0 NOT NULL,
