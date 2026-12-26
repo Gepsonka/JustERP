@@ -163,9 +163,12 @@ class RequestHookContext:
     user_id: UUID | None
     engine: EngineHandle
     document_id: UUID | None = None
-    #: Field names the client sent explicitly on a create (issue #64):
-    #: country-pack defaults may fill omitted fields, never these.
+    #: Field names the new document already has a value for: what the client
+    #: sent on a create (issue #64), or what an amendment copied, tables with
+    #: rows included (issue #436). A default may only fill the others.
     provided_fields: frozenset[str] = frozenset()
+    #: On an amendment, the header of the cancelled original as stored.
+    amended_from: Mapping[str, Any] | None = None
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)

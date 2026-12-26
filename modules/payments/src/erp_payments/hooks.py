@@ -94,14 +94,31 @@ async def _payment_document_id(ctx: Any, doc: Any, tenant_id: UUID, connection: 
     return UUID(str(found))
 
 
+async def _base_currency(ctx: Any) -> str | None:
+    """The base currency a payment submitted now would post in, if knowable."""
+    engine, tenant_id, _ = _request_state(ctx, PAYMENT_ENTRY)
+    service = ctx.services.optional(posting.INVOICE_SERVICE)
+    if service is None:
+        return None
+    base = await service.base_currency(
+        engine.tx.connection, tenant_id=tenant_id, services=ctx.services, features=ctx.features
+    )
+    return str(base)
+
+
 def payment_entry_hooks() -> dict[HookEvent, Hook]:
     """Every lifecycle hook for Payment Entry."""
 
     async def reset_status(doc: Any, ctx: Any) -> None:
-        del ctx
-        if isinstance(doc, dict):
-            doc["status"] = "Draft"
-            doc["unallocated_amount"] = 0
+        if not isinstance(doc, dict):
+            return
+        doc["status"] = "Draft"
+        doc["unallocated_amount"] = 0
+        original = ctx.amended_from
+        if original is not None and original.get("base_currency") != await _base_currency(ctx):
+            # A rate stated against another base currency is no rate in this
+            # one: without it the submit quotes again, or refuses (#436).
+            doc["exchange_rate"] = None
 
     async def guard_status(doc: Any, ctx: Any) -> None:
         """Refuse foreign draft edits and client-driven status changes."""
