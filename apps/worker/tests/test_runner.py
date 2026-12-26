@@ -1193,8 +1193,10 @@ async def test_the_lease_is_renewed_while_a_handler_runs(
     engine_pool: asyncpg.Pool,
     private_queue: str,
     seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
     kind: str,
 ) -> None:
+    """Also after a renewal that failed."""
     tenant_id = seed.new_tenant()
     jobs = JobRegistry()
     handlers = EventHandlerRegistry()
@@ -1213,6 +1215,17 @@ async def test_the_lease_is_renewed_while_a_handler_runs(
         max_attempts=1,
     )
     await job_queue.send(admin, private_queue, body)
+
+    extend, calls = job_queue.extend, 0
+
+    async def fail_the_first_renewal(*args: Any, **kwargs: Any) -> bool:
+        nonlocal calls
+        calls += 1
+        if calls == 2:  # the first call is the check before the start
+            raise OSError("the database is away")
+        return await extend(*args, **kwargs)
+
+    monkeypatch.setattr(job_queue, "extend", fail_the_first_renewal)
 
     async def leased_again() -> bool:
         return [visible for _, visible in await _queued(admin, private_queue)] == [False]
@@ -1295,9 +1308,11 @@ async def test_a_queue_connection_that_never_answers_is_replaced() -> None:
 
     async with asyncpg.create_pool(WORKER_DSN, min_size=1, max_size=1) as pool:
         connection = QueueConnection(await pool.acquire(), pool=pool, step_seconds=1)
-        async with asyncio.timeout(10):
-            assert await connection.run(step) == 2
-        await pool.release(connection.current)
+        try:
+            async with asyncio.timeout(10):
+                assert await connection.run(step) == 2
+        finally:
+            await pool.release(connection.current)
 
     assert len(set(tried)) == 2
 
@@ -1367,8 +1382,10 @@ async def test_a_message_goes_back_uncounted_when_no_connection_is_free(
         busy = await full_pool.acquire()
         await enqueue_job(admin, queue=private_queue, handler="t403.waits", tenant_id=tenant_id)
         async with _consuming(private_queue, full_pool, jobs=jobs) as consumer:
-            await _until(consumer, reported)
-            await full_pool.release(busy)
+            try:
+                await _until(consumer, reported)
+            finally:
+                await full_pool.release(busy)
             await _until(consumer, has_run)
 
     assert await seed.dead_letters(tenant_id) == []

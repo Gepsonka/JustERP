@@ -99,6 +99,7 @@ def test_an_error_raised_while_handling_one_repeats_no_value(
 
     text = error_text(later)
     assert "Jane" not in text
+    assert "jane@" not in text
     assert text.startswith("RuntimeError: import failed: ")
     assert text.endswith(", row 7")
 
