@@ -75,6 +75,22 @@ def test_rules_of_one_entity_alone_are_reported(name: str) -> None:
     assert "ignores the parent" in message
 
 
+@pytest.mark.parametrize(
+    "source",
+    [
+        'SQL = "SELECT qty FROM sales.sales_order_line WHERE tenant_id = $1"\n',
+        'SQL: str = "SELECT qty " "FROM sales.sales_order_line WHERE tenant_id = $1"\n',
+        'T = "sales.sales_order_line"\nSQL = f"SELECT qty FROM {T} WHERE tenant_id = $1"\n',
+        'class Q:\n    LINES = "SELECT qty FROM sales.sales_order_line"\n',
+        'QUERIES = {"a": "SELECT qty FROM sales.sales_order_line"}\n',
+        'if True:\n    SQL = "SELECT qty FROM sales.sales_order_line"\n',
+    ],
+)
+def test_sql_kept_in_a_constant_is_reported(source: str) -> None:
+    (message,) = _messages(source + "async def f(c):\n    return await c.fetch(SQL)\n")
+    assert "sales.sales_order_line" in message
+
+
 def test_other_tables_pass() -> None:
     source = 'async def f(c):\n    return await c.fetch("SELECT 1 FROM sales.sales_order")\n'
     assert _messages(source) == []

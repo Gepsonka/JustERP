@@ -23,6 +23,12 @@ findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/inspector.py"
+scope = "_shares"
+reason = "Looks up which document a row belongs to, for an admin who inspects that row; only the shares of that document are shown."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/inspector.py"
 scope = "_matches"
 reason = "Runs the condition the permission inspector was asked about, the record clause among them, and returns only whether it holds."
 findings = 1
@@ -47,7 +53,7 @@ findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/lifecycle.py"
-scope = "_transition_docstatus"
+scope = "_move_document"
 reason = "Reads back the version of the document the action already loaded and locked; child types are refused at the load."
 findings = 1
 
@@ -79,12 +85,6 @@ findings = 1
 path = "modules/compliance/src/erp_compliance/common.py"
 scope = "fetch_child_rows"
 reason = "Rows of a subject its callers read through the document API first; the export leaves out table fields the document hides."
-findings = 1
-
-[[allow]]
-path = "modules/crm/src/erp_crm/api.py"
-scope = "customer_summary"
-reason = "Counts crm.Customer, which is no child type; its User Permissions are a separate gap of this route."
 findings = 1
 
 [[allow]]
@@ -156,25 +156,25 @@ findings = 1
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.lines"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Reads source lines by id for invoicing's conversions, which read the source through the document API first, and for the checks of any submitted invoice, which take the ids as written and do not ask whether the user may see that source."
 findings = 2
 
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.lines_of"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Only invoicing's conversions call it, for a source the caller read through the document API first."
 findings = 2
 
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.lock_lines"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Locks the source lines a submitted invoice names, so that two invoices cannot bill one quantity; it returns nothing."
 findings = 2
 
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.document_lines_for"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Over-billing checks count what every invoice of an order line took, also through deliveries or receipts the user cannot see."
 findings = 1
 
 [[allow]]
@@ -210,23 +210,23 @@ findings = 2
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.lines"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Reads source lines by id for invoicing's conversions, which read the source through the document API first, and for the checks of any submitted invoice, which take the ids as written and do not ask whether the user may see that source."
 findings = 2
 
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.lines_of"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Only invoicing's conversions call it, for a source the caller read through the document API first."
 findings = 2
 
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.lock_lines"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Locks the source lines a submitted invoice names, so that two invoices cannot bill one quantity; it returns nothing."
 findings = 2
 
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.document_lines_for"
-reason = "Serves invoicing's source checks and conversions, whose callers read the order, delivery or receipt through the document API first."
+reason = "Over-billing checks count what every invoice of an order line took, also through deliveries or receipts the user cannot see."
 findings = 1

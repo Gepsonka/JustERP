@@ -13,7 +13,8 @@ apps and modules and reports what does not:
 - a function that reads a child table without that rule: SQL that names it,
   directly, through a constant or through an attribute that holds its name
   (``kind.line_table``), SQL on any computed table by ``parent_id``, and an
-  ``EntityStore`` for the child type. Such reads are fine in posting,
+  ``EntityStore`` for the child type. SQL kept in a constant of a module or
+  class is reported where it is written, whoever runs it. Such reads are fine in posting,
   validation and conversions, after the document itself was checked, and each
   one says so in ``tools/ci/row_access_allowlist.toml``;
 - a call to ``record_filter`` or ``user_permission_filter``: they know one
@@ -21,9 +22,17 @@ apps and modules and reports what does not:
 - a child type in ``modules/*/metadata/entities`` that no ``table`` field
   holds. Its rows would follow no document, so nobody could read them.
 
-SQL is folded like in the tenant SQL guard. A table name computed at run time
-from anything but those helpers is out of reach: this is a lint, and
-``apps/api/tests/test_row_access.py`` proves the behaviour path by path.
+SQL is folded like in the tenant SQL guard. This is a lint, not a proof, and
+it does not see:
+
+- a table name computed at run time by other means, such as
+  ``FROM {compiled.table}``, unless the SQL also mentions ``parent_id``;
+- a helper imported under another name (``qualified as q``);
+- a second query without the clause in a function that also has a guarded one;
+- a clause that is built and then left out of the SQL.
+
+``apps/api/tests/test_row_access.py`` and ``test_access_table.py`` prove the
+behaviour, path by path.
 
 Run with the project environment::
 
@@ -164,6 +173,34 @@ def _functions(tree: ast.Module) -> Iterator[tuple[str, _Function]]:
     return visit(tree.body, "")
 
 
+def _constant_reads(
+    tree: ast.Module, children: ChildTypes, tables: dict[str, str]
+) -> Iterator[tuple[str, int, set[str]]]:
+    """SQL written outside functions that reads a child table: ``(scope, line, tables)``."""
+
+    def visit(body: list[ast.stmt], prefix: str) -> Iterator[tuple[str, int, set[str]]]:
+        for node in body:
+            if isinstance(node, ast.ClassDef):
+                yield from visit(node.body, f"{prefix}{node.name}.")
+            elif isinstance(node, ast.If | ast.Try | ast.With):
+                yield from visit(
+                    [
+                        child
+                        for child in ast.walk(node)
+                        if isinstance(child, ast.Assign | ast.AnnAssign)
+                    ],
+                    prefix,
+                )
+            elif isinstance(node, ast.Assign | ast.AnnAssign):
+                target = node.targets[0] if isinstance(node, ast.Assign) else node.target
+                name = target.id if isinstance(target, ast.Name) else "<constant>"
+                reads = _sql_reads(node, children, tables)
+                if reads:
+                    yield f"{prefix}{name}", node.lineno, reads
+
+    return visit(tree.body, "")
+
+
 def _constants(tree: ast.Module, values: frozenset[str]) -> dict[str, str]:
     """Names bound to one of ``values`` (child tables or keys) in this file."""
     names: dict[str, str] = {}
@@ -176,11 +213,16 @@ def _constants(tree: ast.Module, values: frozenset[str]) -> dict[str, str]:
     return names
 
 
-def _sql_reads(function: _Function, children: ChildTypes) -> set[str]:
-    """Child tables the function's SQL literals read (a phrase when not named)."""
+def _sql_reads(
+    scope: ast.AST, children: ChildTypes, tables: dict[str, str] | None = None
+) -> set[str]:
+    """Child tables the SQL literals under ``scope`` read (a phrase when not named).
+
+    ``tables`` are names bound to a child table that an f-string may insert.
+    """
     inner: set[int] = set()
     found: set[str] = set()
-    for node in ast.walk(function):
+    for node in ast.walk(scope):
         if id(node) in inner or not isinstance(node, ast.expr) or not is_string_expr(node):
             continue
         parts = list(ast.walk(node))
@@ -201,6 +243,11 @@ def _sql_reads(function: _Function, children: ChildTypes) -> set[str]:
             f"a table held in .{part.attr}"
             for part in parts
             if texts and isinstance(part, ast.Attribute) and part.attr in children.attributes
+        }
+        held |= {
+            tables[part.id]
+            for part in parts
+            if texts and tables and isinstance(part, ast.Name) and part.id in tables
         }
         if not held and any(_COMPUTED_TABLE.search(text) for text in texts):
             held = {"a computed table"}
@@ -234,7 +281,11 @@ def check_source(source: str, path: str, children: ChildTypes) -> list[Finding]:
     functions = list(_functions(tree))
     guarded = {node.name for _, node in functions if _called(node) & ACCESS_CALLS} | ACCESS_CALLS
     tables, keys = _constants(tree, children.tables), _constants(tree, children.keys)
-    findings: list[Finding] = []
+    findings = [
+        Finding(path, scope, line, f"reads rows of {name} without asking about their document")
+        for scope, line, reads in _constant_reads(tree, children, tables)
+        for name in sorted(reads)
+    ]
     for scope, node in functions:
         called = _called(node)
         messages: list[str] = []
