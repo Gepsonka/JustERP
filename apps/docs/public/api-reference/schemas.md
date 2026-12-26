@@ -134,6 +134,8 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 | `tree` | `TreeConfig \| null` |
 | `views` | `object` |
 | `workflow` | `object \| null` |
+| `workflow_offers` | `array[object]` |
+| `workflow_problem` | `string \| null` |
 
 ## `CompiledField`
 
