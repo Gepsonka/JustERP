@@ -108,8 +108,9 @@ env:
 jobs:
   # Boundary guards: besides the tenant SQL guard (#343), this job also hosts
   # the module-boundary checks (#347 and #348: tools/ci/check_module_imports.py
-  # and tools/ci/check_module_sql.py) and the single-write-path guard (#356:
-  # tools/ci/check_raw_writes.py). The job id and name stay as they are so
+  # and tools/ci/check_module_sql.py) the single-write-path guard (#356:
+  # tools/ci/check_raw_writes.py) and the row access guard (#415:
+  # tools/ci/check_row_access.py). The job id and name stay as they are so
   # required-check names do not change.
   tenant-sql:
     if: inputs.python != '[]' || inputs.modules != '[]'
@@ -150,6 +151,12 @@ jobs:
         run: uv run python tools/ci/check_raw_writes.py
       - name: raw write guard self-tests
         run: uv run pytest tools/ci/tests/test_check_raw_writes.py -q
+      # Issue #415: rows of a child table follow the access of their document;
+      # reads that skip that rule (posting, conversions) are allow-listed.
+      - name: child rows follow their document (no read without the record clause)
+        run: uv run python tools/ci/check_row_access.py
+      - name: row access guard self-tests
+        run: uv run pytest tools/ci/tests/test_check_row_access.py -q
       # Issue #362: one database role; which component (engine, worker,
       # platform, CLI) may reach which tables is declared in the data layer
       # (erp_core.data.components) and every component's code stays inside it.
