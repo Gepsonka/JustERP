@@ -29,7 +29,12 @@ from pydantic import BaseModel
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _check_entity_key
-from erp_api.resource.compiled import _bundle_for, _ensure_any_grant
+from erp_api.resource.compiled import (
+    _bundle_for,
+    _ensure_action_allowed,
+    _ensure_any_grant,
+    _read_spec,
+)
 from erp_api.resource.read import read_document
 
 router = APIRouter(
@@ -130,6 +135,8 @@ async def create_share(
         )
     # The sharer can only share a document they can read themselves.
     await read_document(engine, body.entity_key, body.document_id)
+    request, _ = await _read_spec(tx, engine.tenant_id, body.entity_key)
+    await _ensure_action_allowed(engine, grants, request, body.document_id, "share")
     # Grant-above-own guardrail: only rights the sharer holds (via roles)
     # may be granted, unless they are a System Manager.
     if _SYSTEM_MANAGER not in engine.roles:
@@ -209,7 +216,9 @@ async def list_shares(
     engine = _engine(ctx, tx, registries)
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="share")
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right="share", document_id=document_id
+    )
     rows = await tx.connection.fetch(
         "SELECT id, entity_key, document_id, shared_with_user_id,"
         " can_write, can_submit, can_share, created_by, created_at"
@@ -239,7 +248,7 @@ async def delete_share(
     """Revoke one share; needs the ``share`` right on its entity."""
     engine = _engine(ctx, tx, registries)
     row = await tx.connection.fetchrow(
-        "SELECT id, entity_key FROM core.doc_share WHERE id = $1 AND tenant_id = $2",
+        "SELECT id, entity_key, document_id FROM core.doc_share WHERE id = $1 AND tenant_id = $2",
         share_id,
         engine.tenant_id,
     )
@@ -248,6 +257,12 @@ async def delete_share(
     entity_key = str(row["entity_key"])
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="share")
+    await _ensure_any_grant(
+        grants,
+        engine=engine,
+        entity_key=entity_key,
+        right="share",
+        document_id=row["document_id"],
+    )
     await delete(tx.connection, DOC_SHARE, share_id)
     return Response(status_code=204)
