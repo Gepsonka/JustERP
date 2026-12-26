@@ -37,7 +37,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_core.data.writes import upsert
+from erp_core.data.writes import delete, upsert
 from erp_core.filters import FieldType, FilterField, compile_filter, compile_to_sql
 from erp_core.metadata import indexes
 from erp_core.metadata.indexes import (
@@ -1090,3 +1090,105 @@ async def test_an_index_of_another_type_is_replaced(conn: asyncpg.Connection, te
     )
     # The clean-up of the old field's index comes late and leaves the new one.
     assert await drop_custom_field_index_if_unused(conn, "tst", TABLE, "tier", tenant) is None
+
+
+# ---------------------------------------------------------------------------
+# Waiting for a busy table, and two clean-ups at once (issue #505)
+# ---------------------------------------------------------------------------
+@asynccontextmanager
+async def _analyzed() -> AsyncIterator[None]:
+    """Hold the lock on the scratch table that a running ANALYZE has."""
+    other = await asyncpg.connect(_database_url())
+    try:
+        async with other.transaction():
+            await other.execute(f"lock table tst.{TABLE} in share update exclusive mode")
+            yield
+    finally:
+        await other.close()
+
+
+async def test_a_field_index_that_is_there_does_not_wait_for_the_table(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    async with _analyzed():
+        assert await ensure_field_index(conn, "tst", TABLE, "colour") == name
+
+
+async def test_a_field_index_gives_up_on_a_busy_table(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    async with _analyzed(), conn.transaction():
+        with pytest.raises(TableBusyError, match="in use by other transactions"):
+            await ensure_field_index(conn, "tst", TABLE, "colour")
+        # The caller's transaction is usable, and waits as long as it did before.
+        assert await conn.fetchval("show lock_timeout") == "0"
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    async with _analyzed():
+        with pytest.raises(TableBusyError):
+            await drop_field_index(conn, "tst", TABLE, "colour")
+    assert await _managed(conn) == [(name, "field", None)]
+
+
+async def test_a_new_field_index_leaves_the_callers_limit_alone(conn: asyncpg.Connection) -> None:
+    async with conn.transaction():
+        await conn.execute("set local lock_timeout = '7s'")
+        await ensure_field_index(conn, "tst", TABLE, "colour")
+        assert await conn.fetchval("show lock_timeout") == "7s"
+        await drop_field_index(conn, "tst", TABLE, "colour")
+        assert await conn.fetchval("show lock_timeout") == "7s"
+
+
+async def test_the_clean_up_goes_on_after_a_busy_table(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    async with _analyzed():
+        assert name not in await drop_orphan_custom_field_indexes(conn)
+    assert name in await drop_orphan_custom_field_indexes(conn)
+
+
+@pytest.mark.parametrize("kind", ["custom", "field"])
+async def test_two_clean_ups_at_once_both_succeed(
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The second one waited, found the index gone and failed."""
+    if kind == "custom":
+        await _register_entity(conn)
+        await _flag(conn, tenant, "tier")
+        name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+        await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    else:
+        name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    reached, go_on = asyncio.Event(), asyncio.Event()
+
+    async def delete_and_wait(*args: Any, **options: Any) -> Any:
+        row = await delete(*args, **options)
+        monkeypatch.setattr(indexes, "delete", delete)
+        reached.set()
+        await go_on.wait()
+        return row
+
+    monkeypatch.setattr(indexes, "delete", delete_and_wait)
+    second = await asyncpg.connect(_database_url())
+    observer = await asyncpg.connect(_database_url())
+    try:
+        async with asyncio.timeout(60):
+            first_run = asyncio.create_task(drop_orphan_custom_field_indexes(conn))
+            await reached.wait()  # the index is dropped, not yet committed
+            second_run = asyncio.create_task(drop_orphan_custom_field_indexes(second))
+            while not await observer.fetchval(  # noqa: ASYNC110 a waiting backend raises no event
+                "select cardinality(pg_blocking_pids($1)) > 0", second.get_server_pid()
+            ):
+                await asyncio.sleep(0.02)
+            go_on.set()
+            dropped = [*await first_run, *await second_run]
+    finally:
+        go_on.set()
+        await second.close()
+        await observer.close()
+    assert dropped.count(name) == 1
+    assert await _managed(conn) == []

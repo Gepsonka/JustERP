@@ -51,6 +51,7 @@ from erp_core.kernel.meta_changed import publish_meta_changed
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.grid_columns import grid_column_problems
 from erp_core.metadata.indexes import (
+    TableBusyError,
     ensure_field_index,
     field_needs_index,
     release_field_index,
@@ -1255,7 +1256,10 @@ async def _sync_in_transaction(
         )
         changed = True
 
-    await _sync_field_indexes(conn, metadata, existing_fields, deactivated_fields)
+    try:
+        await _sync_field_indexes(conn, metadata, existing_fields, deactivated_fields)
+    except TableBusyError as exc:
+        raise MetadataError(str(exc)) from exc
 
     desired_views = {view.key: view for view in metadata.views}
     new_views: list[dict[str, Any]] = []

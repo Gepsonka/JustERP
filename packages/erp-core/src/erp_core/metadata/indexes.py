@@ -221,6 +221,9 @@ INDEX_PROPOSAL: Final = kernel_table("core.custom_field_index_proposal")
 #: How long a change to a table's indexes waits for the table.
 _LOCK_TIMEOUT: Final = "5s"
 
+#: What Postgres raises when a wait for a table was cut short.
+_GAVE_UP: Final = (asyncpg.LockNotAvailableError, asyncpg.DeadlockDetectedError)
+
 
 def custom_field_expression(field: str, fieldtype: str, tenant_id: UUID) -> str:
     """The indexed expression for one custom field of one tenant.
@@ -267,10 +270,31 @@ async def _all_or_nothing(conn: Any, table: str) -> AsyncIterator[None]:
             await _wait_for_other_index_requests(conn)
             await conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
             yield
-    except (asyncpg.LockNotAvailableError, asyncpg.DeadlockDetectedError) as exc:
-        raise TableBusyError(
-            f"table {table} is in use by other transactions; nothing was changed, try again"
-        ) from exc
+    except _GAVE_UP as exc:
+        raise _table_busy(table) from exc
+
+
+@asynccontextmanager
+async def _short_wait(conn: Any, table: str) -> AsyncIterator[None]:
+    """One change to a field index of ``table`` that gives up on a busy table soon.
+
+    Unlike :func:`_all_or_nothing` it works inside the module sync's transaction,
+    so it puts the limit back that the rest of it had.
+    """
+    try:
+        async with conn.transaction():
+            before = await conn.fetchval("SELECT current_setting('lock_timeout')")
+            await conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+            yield
+            await conn.execute("SELECT set_config('lock_timeout', $1, true)", before)
+    except _GAVE_UP as exc:
+        raise _table_busy(table) from exc
+
+
+def _table_busy(table: str) -> TableBusyError:
+    return TableBusyError(
+        f"table {table} is in use by other transactions; nothing was changed, try again"
+    )
 
 
 async def _gather_statistics(conn: Any, schema: str, table: str, stats: str) -> None:
@@ -361,7 +385,9 @@ async def ensure_field_index(conn: Any, schema: str, table: str, column: str) ->
 
     When the module's migrations already have an index with the same keys,
     that one serves and none is created; one created earlier is dropped.
-    Idempotent. Refuses reserved columns, unknown tables or columns,
+    Idempotent; one that is there takes no lock on the table. A busy table is
+    given up on after :data:`_LOCK_TIMEOUT` (:class:`TableBusyError`), because
+    every write waits meanwhile. Refuses reserved columns, unknown tables or columns,
     non-sortable column types, and a same-named index the registry does not
     list (someone else's index is never adopted).
     """
@@ -385,32 +411,38 @@ async def ensure_field_index(conn: Any, schema: str, table: str, column: str) ->
         raise IndexManagementError(f"column {table}.{column} has non-sortable type {coltype}")
     name = field_index_name(table, column)
     qualified = f"{schema}.{name}"
-    if await _index_exists(conn, schema, name) and await _managed(conn, qualified) is None:
+    present = await _index_exists(conn, schema, name)
+    if present and await _managed(conn, qualified) is None:
         raise IndexManagementError(f"index {qualified} already exists and is not engine-managed")
     equivalent = await _equivalent_index(conn, relation, column, name)
     if equivalent is not None:
         await release_field_index(conn, schema, table, column)
         return equivalent
-    await conn.execute(
-        f"CREATE INDEX IF NOT EXISTS {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
-        f" (tenant_id, {_quoted(column)} ASC NULLS LAST, id ASC)"
-    )
-    await upsert(
-        conn,
-        MANAGED_INDEX,
-        {
-            "index_name": qualified,
-            "short_name": name,
-            "schema_name": schema,
-            "table_name": table,
-            "column_name": column,
-            "kind": "field",
-            "created_at": NOW,
-        },
-        conflict=("index_name",),
-        tenant_in_conflict=False,
-        update=("created_at",),
-    )
+    if present:
+        # CREATE INDEX IF NOT EXISTS would wait for the table all the same, and
+        # every write behind it.
+        return name
+    async with _short_wait(conn, f"{schema}.{table}"):
+        await conn.execute(
+            f"CREATE INDEX IF NOT EXISTS {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
+            f" (tenant_id, {_quoted(column)} ASC NULLS LAST, id ASC)"
+        )
+        await upsert(
+            conn,
+            MANAGED_INDEX,
+            {
+                "index_name": qualified,
+                "short_name": name,
+                "schema_name": schema,
+                "table_name": table,
+                "column_name": column,
+                "kind": "field",
+                "created_at": NOW,
+            },
+            conflict=("index_name",),
+            tenant_in_conflict=False,
+            update=("created_at",),
+        )
     return name
 
 
@@ -423,19 +455,26 @@ async def drop_field_index(conn: Any, schema: str, table: str, column: str) -> s
     validate_identifier(table, "table")
     validate_identifier(column, "column")
     name = field_index_name(table, column)
-    qualified = f"{schema}.{name}"
-    row = await _managed(conn, qualified)
-    if row is None or row["kind"] != "field":
-        raise IndexManagementError(f"index {qualified} is not engine-managed; refusing to drop")
-    await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
-    await delete(conn, MANAGED_INDEX, qualified)
+    if await release_field_index(conn, schema, table, column) is None:
+        raise IndexManagementError(f"index {schema}.{name} is not engine-managed; refusing to drop")
     return name
 
 
-async def release_field_index(conn: Any, schema: str, table: str, column: str) -> None:
-    """Drop the engine's index of a field if there is one; a migration's index stays."""
-    if await _managed(conn, f"{schema}.{field_index_name(table, column)}") is not None:
-        await drop_field_index(conn, schema, table, column)
+async def release_field_index(conn: Any, schema: str, table: str, column: str) -> str | None:
+    """Drop the engine's index of a field if there is one; a migration's index stays.
+
+    Returns the dropped name, or ``None`` if there is none (any more).
+    """
+    name = field_index_name(table, column)
+    qualified = f"{schema}.{name}"
+    row = await _managed(conn, qualified)
+    if row is None or row["kind"] != "field":
+        return None
+    async with _short_wait(conn, f"{schema}.{table}"):
+        await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
+        # Another run can have been faster while this one waited for the table.
+        gone = await delete(conn, MANAGED_INDEX, qualified)
+    return None if gone is None else name
 
 
 async def _custom_field_flagged(
@@ -627,18 +666,26 @@ async def drop_custom_field_index_if_unused(
     validate_identifier(schema, "schema")
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
-    row = await _managed_custom(conn, schema, table, field, tenant_id)
-    if row is None:
+    if await _unused_custom_index(conn, schema, table, field, tenant_id) is None:
         return None
     async with _all_or_nothing(conn, f"{schema}.{table}"):
         # Again, now that no other request changes the indexes: one may have
         # dropped it, or built it anew for a field that was created again.
-        row = await _managed_custom(conn, schema, table, field, tenant_id)
-        if row is None or await _custom_field_flagged(
-            conn, schema, table, field, row["fieldtype"], tenant_id
-        ):
-            return None
-        return await _drop_managed_custom(conn, schema, row, tenant_id)
+        row = await _unused_custom_index(conn, schema, table, field, tenant_id)
+        return None if row is None else await _drop_managed_custom(conn, schema, row, tenant_id)
+
+
+async def _unused_custom_index(
+    conn: Any, schema: str, table: str, field: str, tenant_id: UUID
+) -> Any:
+    """The registry row of a tenant's index that no filter can use, or ``None``."""
+    row = await _managed_custom(conn, schema, table, field, tenant_id)
+    if row is None:
+        return None
+    used = await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM core.tenant WHERE id = $1)", tenant_id
+    ) and await _custom_field_flagged(conn, schema, table, field, row["fieldtype"], tenant_id)
+    return None if used else row
 
 
 #: Flagged custom fields on big active entity tables that have no managed
@@ -746,39 +793,23 @@ async def drop_orphan_custom_field_indexes(conn: Any) -> list[str]:
     Custom-field indexes go when their tenant is deleted, their table is no
     longer an entity table, or the field is no longer flagged ``in_filter``;
     field indexes go when their entity or column field is deactivated.
-    Returns the dropped short names.
+    Returns the dropped short names. Two runs can overlap: an index the other
+    one has dropped is done.
     """
     dropped: list[str] = []
     custom = await conn.fetch(
-        "SELECT m.short_name, m.schema_name, m.table_name, m.field_name, m.fieldtype,"
-        " m.tenant_id, EXISTS (SELECT 1 FROM core.tenant t WHERE t.id = m.tenant_id)"
-        " AS tenant_alive, e.key AS entity_key"
-        " FROM core.managed_index m"
-        " LEFT JOIN meta.entity e ON e.table_name = m.schema_name || '.' || m.table_name"
-        " WHERE m.kind = 'custom' ORDER BY m.index_name"
+        "SELECT short_name, schema_name, table_name, field_name, tenant_id"
+        " FROM core.managed_index WHERE kind = 'custom' ORDER BY index_name"
     )
     for row in custom:
-        alive = (
-            row["tenant_alive"]
-            and row["entity_key"] is not None
-            and await _custom_field_flagged(
-                conn,
-                row["schema_name"],
-                row["table_name"],
-                row["field_name"],
-                row["fieldtype"],
-                row["tenant_id"],
-            )
-        )
-        if not alive:
-            try:
-                await drop_custom_field_index(
-                    conn, row["schema_name"], row["table_name"], row["field_name"], row["tenant_id"]
-                )
-            except TableBusyError as exc:
-                logger.warning("index %s stays until the next run: %s", row["short_name"], exc)
-                continue
-            dropped.append(row["short_name"])
+        location = (row["schema_name"], row["table_name"], row["field_name"], row["tenant_id"])
+        try:
+            name = await drop_custom_field_index_if_unused(conn, *location)
+        except TableBusyError as exc:
+            logger.warning("index %s stays until the next run: %s", row["short_name"], exc)
+            continue
+        if name is not None:
+            dropped.append(name)
     fields = await conn.fetch(
         "SELECT m.short_name, m.schema_name, m.table_name, m.column_name,"
         " EXISTS (SELECT 1 FROM meta.entity e JOIN meta.field f ON f.entity_key = e.key"
@@ -788,9 +819,17 @@ async def drop_orphan_custom_field_indexes(conn: Any) -> list[str]:
         " FROM core.managed_index m WHERE m.kind = 'field' ORDER BY m.index_name"
     )
     for row in fields:
-        if not row["field_alive"]:
-            await drop_field_index(conn, row["schema_name"], row["table_name"], row["column_name"])
-            dropped.append(row["short_name"])
+        if row["field_alive"]:
+            continue
+        try:
+            name = await release_field_index(
+                conn, row["schema_name"], row["table_name"], row["column_name"]
+            )
+        except TableBusyError as exc:
+            logger.warning("index %s stays until the next run: %s", row["short_name"], exc)
+            continue
+        if name is not None:
+            dropped.append(name)
     return dropped
 
 
