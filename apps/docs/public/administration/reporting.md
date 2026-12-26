@@ -41,7 +41,7 @@ Finished exports live in S3-compatible storage under the tenant prefix.
 Without `S3_ENDPOINT_URL`/`S3_BUCKET` the `reporting.export` feature
 reports itself unavailable: exports fail with a clear error instead of
 piling up. Files are deleted after 7 days by a job that runs every ten minutes;
-a deletion the storage refuses is tried again. The run stays in the list as
+a deletion the storage refuses is logged and tried again after the others. The run stays in the list as
 `expired`, without its filters and definition.
 
 Server-side bounds apply to every run: at most 1000 table rows, 50

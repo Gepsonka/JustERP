@@ -35,13 +35,14 @@ class Storage:
     def __init__(self) -> None:
         self.keys: set[str] = set()
         self.broken = False
+        self.locked: set[str] = set()
 
     def delete_objects(self, **request: Any) -> dict[str, Any]:
         keys = {item["Key"] for item in request["Delete"]["Objects"]}
         if self.broken:
-            return {"Errors": [{"Key": key} for key in keys]}
-        self.keys -= keys
-        return {}
+            raise OSError("the storage is away")
+        self.keys -= keys - self.locked
+        return {"Errors": [{"Key": key, "Code": "Denied"} for key in keys & self.locked]}
 
 
 @pytest.fixture
@@ -144,6 +145,42 @@ async def test_expired_files_are_deleted_and_a_failed_deletion_is_repeated(
     storage.keys.add(exports.export_storage_key(member["tenant_id"], old, "csv"))
     await _clean_up(db, member["tenant_id"])
     assert len(storage.keys) == 3
+
+
+async def test_refused_files_do_not_stand_in_the_way_of_others(
+    seed: dict[str, Any],
+    db: asyncpg.Connection,
+    storage: Storage,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """As many refused files as one run takes: the next run gets to the others."""
+    tenant_id: UUID = seed["tenant_a"]["tenant_id"]
+    rows = await db.fetch(
+        "INSERT INTO reporting.report_run (tenant_id, name, entity_key, kind, format, status,"
+        " query_name, expires_at, modified_at)"
+        " SELECT $1, 'RPTR-' || n, $2, 'export', 'csv', 'expired', 'q', now() - interval '1 day',"
+        " now() - interval '1 day' + n * interval '1 second'"
+        " FROM generate_series(1, 305) n RETURNING id, name",
+        tenant_id,
+        WIDGET,
+    )
+    key_of = {
+        int(row["name"].removeprefix("RPTR-")): exports.export_storage_key(
+            tenant_id, row["id"], "csv"
+        )
+        for row in rows
+    }
+    storage.keys = set(key_of.values())
+    storage.locked = {key_of[n] for n in range(1, 300)}
+
+    await _clean_up(db, tenant_id)
+    assert key_of[300] not in storage.keys  # Deleted, although others were refused.
+    assert "refused to delete 299" in caplog.text
+    await _clean_up(db, tenant_id)
+    assert storage.keys == storage.locked
+    storage.locked = set()
+    await _clean_up(db, tenant_id)
+    assert not storage.keys
 
 
 async def test_an_anonymization_takes_every_report_file_of_the_tenant(

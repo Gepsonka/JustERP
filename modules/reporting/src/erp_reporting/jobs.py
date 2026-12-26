@@ -148,9 +148,9 @@ async def delete_expired_files(ctx: Any) -> None:
         return
     # From the id, not from the row: an attempt that broke off after its
     # upload left a file no row points to.
-    keys = [export_storage_key(tenant_id, run_id, suffix) for run_id, suffix in expired]
+    files = {export_storage_key(tenant_id, run_id, suffix): run_id for run_id, suffix in expired}
     try:
-        await asyncio.to_thread(delete_result_files, settings, keys)
+        kept = await asyncio.to_thread(delete_result_files, settings, list(files))
     except Exception:
         # Not marked, so the next run tries again. Raising would also undo
         # what was emptied above.
@@ -161,8 +161,21 @@ async def delete_expired_files(ctx: Any) -> None:
             exc_info=True,
         )
         return
+    if kept:
+        logger.warning(
+            "the storage refused to delete %d expired report file(s) of tenant %s,"
+            " trying again after the others: %s",
+            len(kept),
+            tenant_id,
+            ", ".join(f"{key} ({reason})" for key, reason in list(kept.items())[:5]),
+        )
+        await _service.put_off_files(
+            ctx.connection, [files[key] for key in kept if key in files], tenant_id=tenant_id
+        )
     await _service.mark_files_gone(
-        ctx.connection, [run_id for run_id, _ in expired], tenant_id=tenant_id
+        ctx.connection,
+        [run_id for key, run_id in files.items() if key not in kept],
+        tenant_id=tenant_id,
     )
 
 

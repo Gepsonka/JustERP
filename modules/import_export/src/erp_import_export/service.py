@@ -7,8 +7,8 @@ for an API call. The preview dry-run replays the pre-insert half of
 that lifecycle (field validation, link checks, ``before_validate`` and
 ``validate`` hooks) without writing — naming allocation lives outside
 the request transaction, so a real insert here would burn document
-names. Exports page through :func:`list_documents`, so record rules,
-field permission levels and hidden fields apply exactly like the list.
+names. Exports read the list itself, so record rules, field permission
+levels and hidden fields apply exactly like on the screen.
 Who may do any of it, and who sees a job, is decided in
 :mod:`erp_import_export.access`.
 """
@@ -29,16 +29,13 @@ from erp_core.sdk import (
     patch_document,
     validate_document,
 )
-from erp_core.sdk.files import hold_off_erasure, wait_for_files
+from erp_core.sdk.files import hold_off_erasure, read_at_once, wait_for_files
 
 from erp_import_export import access, limits, parse, tables
 from erp_import_export.mapping import build_values, suggest_mapping
 from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
 
 MODULE: Final = "import_export"
-
-#: Export page size: the list endpoint caps at its own max.
-_EXPORT_PAGE_SIZE = 200
 
 
 # ---------------------------------------------------------------------------
@@ -446,7 +443,7 @@ async def _find_by_key(
 
 
 # ---------------------------------------------------------------------------
-# Export (list-path paging → sanitized file on the job row)
+# Export (list path → sanitized file on the job row)
 # ---------------------------------------------------------------------------
 async def start_export(
     engine: EngineHandle,
@@ -458,7 +455,7 @@ async def start_export(
     file_format: str = "csv",
     limit: int = limits.EXPORT_DEFAULT_ROWS,
 ) -> dict[str, Any]:
-    """Page through the list endpoint and store the sanitized result file."""
+    """Read the list as it is at one moment and store the sanitized result file."""
     if file_format not in ("csv", "xlsx"):
         raise errors.ValidationError(
             f"Invalid format {file_format!r}: expected 'csv' or 'xlsx'",
@@ -492,33 +489,21 @@ async def start_export(
         job_id=UUID(str(job["id"])),
         status="running",
     )
-    rows: list[list[str]] = []
-    # In the file's order. A record that is edited meanwhile can move to a
-    # later page and come again: its first version stays.
-    ids: dict[str, None] = {}
-    cursor: str | None = None
-    truncated = False
     total = 0
     try:
-        while True:
-            page = await list_documents(
-                engine,
-                entity_key,
-                filters=_narrowed(filters, own_only),
-                fields=",".join(header),
-                order_by=order_by,
-                limit=_EXPORT_PAGE_SIZE,
-                cursor=cursor,
-            )
-            items = [item for item in page["items"] if str(item["id"]) not in ids]
-            for item in items[: limit - total]:
-                rows.append([_export_cell(item.get(column)) for column in header])
-                ids[str(item["id"])] = None
-            cursor = page["next_cursor"]
-            truncated = total + len(items) > limit or cursor is not None
-            total = len(rows)
-            if cursor is None or total >= limit:
-                break
+        # In one statement, not in pages: a record that is edited in between
+        # would move to a page already read. It is also the shortest way, and
+        # this transaction keeps old row versions alive as long as it runs.
+        items, truncated = await read_at_once(
+            engine,
+            entity_key,
+            filters=_narrowed(filters, own_only),
+            fields=header,
+            order_by=order_by,
+            limit=limit,
+        )
+        rows = [[_export_cell(item.get(column)) for column in header] for item in items]
+        total = len(rows)
         payload = render_csv(header, rows) if file_format == "csv" else render_xlsx(header, rows)
         if len(payload) > limits.MAX_RESULT_BYTES:
             raise errors.ValidationError(
@@ -547,7 +532,12 @@ async def start_export(
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         result_data=payload,
         shown=await access.shown_by_export(
-            engine, entity_key, fields=header, ids=ids, filters=filters, order_by=order_by
+            engine,
+            entity_key,
+            fields=header,
+            ids=[str(item["id"]) for item in items],
+            filters=filters,
+            order_by=order_by,
         ),
         total_rows=total,
         done_rows=total,

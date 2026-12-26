@@ -156,15 +156,17 @@ def upload_result_bytes(settings: S3Settings, key: str, data: bytes, *, content_
     client.put_object(Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type)
 
 
-def delete_result_files(settings: S3Settings, keys: Sequence[str]) -> None:
-    """Delete report files, up to 1000; a key without one is no error."""
+def delete_result_files(settings: S3Settings, keys: Sequence[str]) -> dict[str, str]:
+    """Delete report files, up to 1000; return the refused keys with the reason.
+
+    A key without a file is no error.
+    """
     client = get_s3_client(settings, timeout_seconds=30.0)
     answer = client.delete_objects(
         Bucket=settings.bucket,
         Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
     )
-    if refused := answer.get("Errors"):
-        raise OSError(f"the storage kept {len(refused)} of {len(keys)} files")
+    return {error["Key"]: str(error.get("Code", "?")) for error in answer.get("Errors", [])}
 
 
 def download_url_for_run(

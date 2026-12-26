@@ -106,6 +106,49 @@ async def test_a_file_is_gone_with_the_records_it_was_searched_by(
     assert await _can_download(app, await _finished_run(linked, app, tenant_id, _order(search)))
 
 
+async def test_more_access_does_not_close_a_file(
+    seed: dict[str, Any], linked: asyncpg.Connection
+) -> None:
+    """One more share, or a rule less, on the type it shows and on the one it is sorted by."""
+    member = seed["tenant_a"]
+    tenant_id: UUID = member["tenant_id"]
+    app = app_for(member)
+    for entity, field in ((WIDGET, "widget_name"), (NODE, "title")):
+        rule = {"field": field, "op": "!=", "value": "Hidden"}
+        await add_record_rule(linked, roles=["Tenant Admin"], filter=rule, entity=entity)
+    run_id = await _finished_run(linked, app, tenant_id, _order({"sort": "node.title"}))
+    assert await _can_download(app, run_id)
+    try:
+        for entity in (WIDGET, NODE):
+            await linked.execute(
+                "INSERT INTO core.doc_share"
+                " (tenant_id, entity_key, document_id, shared_with_user_id)"
+                " VALUES ($1, $2, gen_random_uuid(), $3)",
+                tenant_id,
+                entity,
+                member["user_id"],
+            )
+            assert await _can_download(app, run_id), entity
+        shared_too = await _finished_run(linked, app, tenant_id, _order({"sort": "node.title"}))
+    finally:
+        await linked.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+    assert await _can_download(app, run_id)
+    assert not await _can_download(app, shared_too)
+
+    # A rule more closes it, whether or not it hides anything.
+    await add_record_rule(
+        linked,
+        roles=["Tenant Admin"],
+        filter={"field": "title", "op": "!=", "value": "South"},
+        entity=NODE,
+    )
+    assert not await _can_download(app, run_id)
+    await linked.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+    invalidate_all_cached()
+    assert await _can_download(app, run_id)
+    assert await _can_download(app, shared_too)
+
+
 @pytest.mark.parametrize("name", list(SEARCHES))
 async def test_a_file_is_gone_with_the_field_it_was_searched_by(
     seed: dict[str, Any], linked: asyncpg.Connection, name: str

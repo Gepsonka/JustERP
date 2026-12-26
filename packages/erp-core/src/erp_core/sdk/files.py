@@ -3,7 +3,7 @@
 For modules that write the caller's records into a file (list exports, report
 files). A file is a copy no access rule reaches any more, so it needs the
 ``export`` right (:func:`export_scope`), is judged again when it is fetched
-(:func:`row_rule`), and an anonymization has to find it: whoever writes one
+(:func:`still_sees`), and an anonymization has to find it: whoever writes one
 calls :func:`hold_off_erasure` before reading the records, and whoever erases
 them calls :func:`wait_for_files` before deleting the files.
 Part of the module SDK (:mod:`erp_core.sdk`, since 1.14.0).
@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable, Iterator
+from collections.abc import Iterable, Iterator, Mapping
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import asyncpg
@@ -33,9 +33,11 @@ __all__ = [
     "export_scope",
     "hold_off_erasure",
     "linked_types",
+    "read_at_once",
     "row_rule",
     "safe_cell",
     "searched_fields",
+    "still_sees",
     "wait_for_files",
 ]
 
@@ -47,64 +49,169 @@ async def export_scope(engine: EngineHandle, entity_key: str) -> ExportScope:
     """Which of the records they read the caller may take away (403 for none).
 
     Rows of a child type follow their documents: they may leave as far as the
-    documents may. Rows carry no owner to pick them by, so ``own`` is only
-    answered for them when the caller reads no other documents anyway; who
-    reads more than they may export is refused.
+    documents may. Rows carry no owner to pick them by, so ``own`` on them or
+    on their documents is only answered when the caller reads no other
+    documents anyway; who reads more than they may export is refused.
     """
     bundle = await engine_backend().permission_bundle(engine, entity_key)
     await engine_backend().ensure_any_grant(
         bundle, engine=engine, entity_key=entity_key, right="export"
     )
-    scope: ExportScope = "all" if _on_all(engine, bundle, "export") else "own"
-    if not bundle.is_child:
-        return scope
-    if scope == "own" and _on_all(engine, bundle, "read"):
-        raise forbidden(entity_key, "export")
-    parents = await _parents_scope(engine, entity_key, bundle.parents, seen=frozenset({entity_key}))
-    return "own" if "own" in (scope, parents) else "all"
+    own = not _on_all(engine, bundle, "export")
+    if bundle.is_child:
+        own = await _own_documents_only(engine, bundle, own=own, seen=frozenset({entity_key}))
+    return "own" if own else "all"
 
 
-async def _parents_scope(
-    engine: EngineHandle, entity_key: str, parents: Iterable[str], *, seen: frozenset[str]
-) -> ExportScope:
-    """The narrowest answer among the parent types whose documents the caller reads."""
-    scope: ExportScope = "all"
-    for parent_key in parents:
+async def _own_documents_only(
+    engine: EngineHandle, rows: PermissionBundle, *, own: bool, seen: frozenset[str]
+) -> bool:
+    """Whether the caller's rows may only leave with their own documents.
+
+    ``own`` says so already for the rows themselves. Refuses (403) where the
+    documents they read are not only their own, or may not leave at all.
+    """
+    narrowed = own
+    for parent_key in rows.parents:
         if parent_key in seen:
             continue
         grants = await engine_backend().permission_bundle(engine, parent_key)
         shared = await _reads_shared(engine, parent_key)
         if not shared and not _by_role(engine, grants, "read"):
             continue  # None of its rows are in the caller's lists.
-        if not _on_all(engine, grants, "export"):
-            if not _by_role(engine, grants, "export") or shared or _on_all(engine, grants, "read"):
-                raise forbidden(entity_key, "export")
-            scope = "own"
-        if (
-            grants.is_child
-            and await _parents_scope(engine, entity_key, grants.parents, seen=seen | {parent_key})
-            == "own"
-        ):
-            scope = "own"
-    return scope
+        only_own = own or not _on_all(engine, grants, "export")
+        if only_own and not _by_role(engine, grants, "export"):
+            raise forbidden(rows.entity_key, "export")
+        if grants.is_child:
+            only_own = await _own_documents_only(
+                engine, grants, own=only_own, seen=seen | {parent_key}
+            )
+        elif only_own and (shared or _on_all(engine, grants, "read")):
+            raise forbidden(rows.entity_key, "export")
+        narrowed = narrowed or only_own
+    return narrowed
 
 
-async def row_rule(engine: EngineHandle, entity_key: str) -> str:
-    """The rule by which the caller sees records of this type, as text to compare.
+async def read_at_once(
+    engine: EngineHandle,
+    entity_key: str,
+    *,
+    filters: str | None,
+    fields: Iterable[str],
+    order_by: str | None,
+    limit: int,
+) -> tuple[list[dict[str, Any]], bool]:
+    """The first ``limit`` records of a list for a file, and whether there are more.
 
-    Kept with a file, it tells afterwards whether the caller still sees what
-    they saw then, for records that cannot be asked one by one.
+    All as they are at one moment, because one statement reads them. In pages
+    (:func:`erp_core.sdk.list_documents`) a record that is edited in between can
+    change its place and be missed. The caller sets the ``limit``, which has to
+    fit into memory.
     """
-    read, _ = await engine_backend().read_spec(engine.tx, engine.tenant_id, entity_key)
-    clause, values = await engine_backend().record_clause(
+    return await engine_backend().list_at_once(
         engine,
-        await engine_backend().permission_bundle(engine, entity_key),
-        read.spec,
         entity_key,
-        "read",
-        offset=0,
+        filters=filters,
+        fields=",".join(fields),
+        order_by=order_by,
+        limit=limit,
     )
-    return json.dumps([clause, values], default=str)
+
+
+async def row_rule(engine: EngineHandle, entity_key: str) -> dict[str, Any]:
+    """By which rules and shares the caller sees records of this type, to keep with a file.
+
+    :func:`still_sees` compares it later, for records that cannot be asked one
+    by one.
+    """
+    rule: dict[str, Any] = json.loads(
+        json.dumps(await engine_backend().access_rule(engine, entity_key), default=str)
+    )
+    return rule
+
+
+async def still_sees(engine: EngineHandle, entity_key: str, before: Mapping[str, Any]) -> bool:
+    """Whether the caller sees at least the records they saw by the rule ``before``.
+
+    ``before`` is an earlier :func:`row_rule`. More shares, a rule less or a
+    longer list of allowed values are fine. ``False`` when that cannot be told
+    from the rules. A record that has changed and left an unchanged rule is not
+    noticed.
+    """
+    return _covers(await row_rule(engine, entity_key), before)
+
+
+def _covers(now: Mapping[str, Any], before: Mapping[str, Any]) -> bool:
+    """Whether the rule ``now`` opens every record that the rule ``before`` did."""
+    if ("parents" in now) != ("parents" in before):
+        return False  # The type became one of rows, or the other way round.
+    if "parents" in now:
+        return _covers_rows(now, before)
+    if now["granted"] and now["rule"] is None:
+        return True
+    if not set(before["shared"]) <= set(now["shared"]):
+        return False
+    return not before["granted"] or (now["granted"] and _implies(before["rule"], now["rule"]))
+
+
+def _covers_rows(now: Mapping[str, Any], before: Mapping[str, Any]) -> bool:
+    shares_kept = True
+    for parent_key, old in before["parents"].items():
+        new = now["parents"].get(parent_key)
+        if new is None or not _covers(new["documents"], old["documents"]):
+            return False
+        kept = set(old["shared"]) <= set(new["shared"])
+        by_share = new["shared_fields"] if kept else []
+        if not set(old["fields"]) <= set(new["fields"]):
+            return False
+        if not set(old["shared_fields"]) <= {*new["fields"], *by_share}:
+            return False
+        shares_kept = shares_kept and kept
+    # A share opens the rows of its document whatever their own rule says.
+    return now["own"] is None or (shares_kept and _implies(before["own"], now["own"]))
+
+
+def _implies(given: Any, wanted: Any) -> bool:
+    """Whether every record that passes the filter ``given`` passes ``wanted`` too.
+
+    ``None`` lets everything pass. Answers ``False`` when it cannot tell.
+    """
+    if wanted is None or given == wanted:
+        return True
+    if given is None:
+        return False
+    if parts := _parts(wanted, "and"):
+        return all(_implies(given, part) for part in parts)
+    if parts := _parts(given, "or"):
+        return all(_implies(part, wanted) for part in parts)
+    return (
+        any(_implies(part, wanted) for part in _parts(given, "and"))
+        or any(_implies(given, part) for part in _parts(wanted, "or"))
+        or _allows_more(given, wanted)
+    )
+
+
+def _allows_more(given: Mapping[str, Any], wanted: Mapping[str, Any]) -> bool:
+    """Whether both list the values allowed in one field, and ``wanted`` has them all."""
+    values, still_allowed = _allowed_values(given), _allowed_values(wanted)
+    if values is None or still_allowed is None or given["field"] != wanted["field"]:
+        return False
+    return all(value in still_allowed for value in values)
+
+
+def _parts(node: Any, group: str) -> list[Any]:
+    """The conditions in a group; none for anything else, an empty group included."""
+    parts = node.get(group) if isinstance(node, dict) and len(node) == 1 else None
+    return list(parts) if isinstance(parts, list) else []
+
+
+def _allowed_values(node: Any) -> list[Any] | None:
+    """The values a condition such as ``field in [...]`` lets pass, else ``None``."""
+    if not isinstance(node, dict) or set(node) != {"field", "op", "value"}:
+        return None
+    if node["op"] == "in" and isinstance(node["value"], list):
+        return node["value"]
+    return [node["value"]] if node["op"] == "=" and node["value"] is not None else None
 
 
 def searched_fields(filters: Any, order_by: str | None) -> list[str]:

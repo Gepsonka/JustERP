@@ -117,6 +117,7 @@ With Importing and exporting or Reporting enabled, the run also deletes every
 export, uploaded import file, error report and report file of the tenant, for
 the same reason. Whoever still needs one exports again. The files of a module
 that is switched off stay until it is switched on again, and are deleted then.
+The wizard says so before the start and names such a module there and in the result.
 
 Attachments are deleted only when the scope explicitly asks. Scopes
 must not filter on personal data (the preview refuses personal filter

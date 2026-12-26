@@ -22,7 +22,7 @@ import pytest
 import pytest_asyncio
 import scratch
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.sdk import list_documents
+from erp_core.sdk.files import read_at_once
 from erp_import_export import service
 from fastapi import FastAPI
 from test_import_export_transfer import (
@@ -447,40 +447,120 @@ async def test_the_status_says_whether_the_file_is_available(
     assert not await _available()
 
 
-async def test_a_record_edited_during_the_export_is_in_the_file_once(
+async def test_a_file_shows_the_whole_list_at_one_moment(
     seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    """Sorted by the time of the change, the edited record comes again at the end."""
+    """In pages, a record that is edited in between would move to a page already read."""
     admin = _app_for(seed["tenant_a"])
-    first = await _add_widget(admin, "First")
-    for name in ("Second", "Third"):
-        await _add_widget(admin, name)
-    pages = 0
+    await catalog.execute(
+        "INSERT INTO t99.widget (tenant_id, name, widget_name)"
+        " SELECT $1, 'WDG-' || gen_random_uuid(), 'Widget ' || n FROM generate_series(1, 250) n",
+        seed["tenant_a"]["tenant_id"],
+    )
+    reads = 0
 
-    async def _list_and_edit(*args: Any, **kwargs: Any) -> Any:
-        nonlocal pages
-        page = await list_documents(*args, **kwargs)
-        pages += 1
-        if pages == 1:
-            assert [str(item["id"]) for item in page["items"]] == [first["id"]]
-            edited = await _request(
-                admin,
-                "PATCH",
-                f"{DOCS}/{first['id']}",
-                json={"phone": "1", "version": first["version"]},
-            )
-            assert edited.status_code == 200, edited.text
-        return page
+    async def _read_and_edit(*args: Any, **kwargs: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        found = await read_at_once(*args, **kwargs)
+        await catalog.execute(
+            "UPDATE t99.widget SET modified_at = now() WHERE tenant_id = $1 AND widget_name = $2",
+            seed["tenant_a"]["tenant_id"],
+            "Widget 250",
+        )
+        return found
 
-    monkeypatch.setattr(service, "_EXPORT_PAGE_SIZE", 1)
-    monkeypatch.setattr(service, "list_documents", _list_and_edit)
-    job_id = await _export(admin, columns=["widget_name"], order_by="modified_at")
-    assert pages == 4  # The edited record came again, on a page of its own.
+    monkeypatch.setattr(service, "read_at_once", _read_and_edit)
+    job_id = await _export(admin, columns=["widget_name"])
     names = [row["widget_name"] for row in _cells(await _download(admin, job_id))]
-    assert names == ["First", "Second", "Third"]
+    assert sorted(names) == sorted(f"Widget {n}" for n in range(1, 251))
+    assert reads == 1
     summary = (await _request(admin, "GET", f"{EXPORT}/{job_id}")).json()["summary"]
-    assert (summary["rows"], summary["truncated"]) == (3, False)
+    assert (summary["rows"], summary["truncated"]) == (250, False)
+    some = await _export(admin, columns=["widget_name"], limit=249)
+    summary = (await _request(admin, "GET", f"{EXPORT}/{some}")).json()["summary"]
+    assert (summary["rows"], summary["truncated"]) == (249, True)
+
+
+async def _share(
+    catalog: asyncpg.Connection, member: dict[str, Any], entity: str, document_id: str
+) -> None:
+    await catalog.execute(
+        "INSERT INTO core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+        " VALUES ($1, $2, $3, $4)",
+        member["tenant_id"],
+        entity,
+        UUID(document_id),
+        member["user_id"],
+    )
+
+
+async def test_more_access_does_not_close_a_file(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    """One more share, or a wider rule, on the listed type and on the one it was filtered by."""
+    member = seed["viewer"]
+    tenant_id = member["tenant_id"]
+    admin = _app_for(seed["tenant_a"])
+    manager = _app_for(member, roles=("Sales Manager", "Node Viewer"))
+    await scratch.ensure_node(catalog)
+    try:
+        await scratch.link_widgets(catalog, tenant_id)
+        await _add_rule(
+            catalog,
+            "Sales Manager",
+            ["read"],
+            {"field": "title", "op": "in", "value": ["North"]},
+            entity=scratch.NODE,
+        )
+        await _add_rule(
+            catalog,
+            "Sales Manager",
+            ["read"],
+            {"field": "email", "op": "=", "value": "a@b.example"},
+        )
+        north = await scratch.make_node(catalog, tenant_id, "North")
+        south = await scratch.make_node(catalog, tenant_id, "South")
+        gone = await _add_widget(admin, "Acme", node=north, email="a@b.example")
+        hidden = await _add_widget(admin, "Hidden", node=south, email="c@d.example")
+        job_id = await _export(
+            manager,
+            columns=["widget_name"],
+            filters=json.dumps({"field": "node.title", "op": "=", "value": "North"}),
+        )
+        # Of a deleted record, only the rules tell whether it was open.
+        await _request(admin, "DELETE", f"{DOCS}/{gone['id']}", json={"version": gone["version"]})
+        await catalog.execute("DELETE FROM t99.widget WHERE id = $1", UUID(gone["id"]))
+        assert (await _download(manager, job_id)).status_code == 200
+
+        await _share(catalog, member, scratch.NODE, south)
+        await _share(catalog, member, WIDGET, hidden["id"])
+        assert (await _download(manager, job_id)).status_code == 200
+        shared_too = await _export(
+            manager,
+            columns=["widget_name"],
+            filters=json.dumps({"field": "node.title", "op": "=", "value": "North"}),
+        )
+        for value, status in ((["North", "South"], 200), (["South"], 404), (["North"], 200)):
+            await catalog.execute(
+                "UPDATE meta.record_rule SET filter = $2::jsonb WHERE entity_key = $1",
+                scratch.NODE,
+                json.dumps({"field": "title", "op": "in", "value": value}),
+            )
+            invalidate_all_cached()
+            assert (await _download(manager, job_id)).status_code == status
+        await catalog.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+        assert (await _download(manager, job_id)).status_code == 200
+        assert (await _download(manager, shared_too)).status_code == 404
+    finally:
+        await catalog.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+        await catalog.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        await scratch.unlink_widgets(catalog, tenant_id)
+        await scratch.drop_node(catalog)
+        invalidate_all_cached()
 
 
 async def test_an_import_runs_with_the_rights_of_the_moment(

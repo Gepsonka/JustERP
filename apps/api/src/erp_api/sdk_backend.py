@@ -67,7 +67,7 @@ from erp_api.resource.filters import (
     _resolve_sort,
 )
 from erp_api.resource.links import _validate_link_values
-from erp_api.resource.row_access import sees_every_row
+from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
 
@@ -281,6 +281,33 @@ class ApiEngineBackend(EngineBackend):
             roles=roles,
             user_id=user_id,
         )
+
+    @override
+    async def list_at_once(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        *,
+        filters: str | None,
+        fields: str,
+        order_by: str | None,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        page = await read.list_documents(
+            engine,
+            entity_key,
+            filters=filters,
+            fields=fields,
+            order_by=order_by,
+            limit=limit,
+            cursor=None,
+            max_limit=limit,
+        )
+        return page["items"], page["next_cursor"] is not None
+
+    @override
+    async def access_rule(self, engine: EngineHandle, entity_key: str) -> dict[str, Any]:
+        return await access_rule(engine, entity_key)
 
     @override
     async def sees_every_row(self, engine: EngineHandle, entity_key: str) -> bool:

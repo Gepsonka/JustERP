@@ -311,15 +311,17 @@ caller's screens show them: their language, the tenant's own names).
 
 For a module that writes records into a file somebody downloads later:
 
-| Function                                             | What it does                                                                                                                 |
-| ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `export_scope(engine, entity)`                       | `all` or `own`: which of the records they read the caller may export; 403 for none. Child types take it from their documents |
-| `row_rule(engine, entity)`                           | The rule that limits what the caller sees, as a text to store with the file and compare when it is fetched                   |
-| `searched_fields(filters, order_by)`                 | The fields a list filter and a sort name                                                                                     |
-| `linked_types(engine, entity, paths)`                | The record types that paths such as `link.field` go through; store and compare their rules too                               |
-| `safe_cell(text)`                                    | A quote in front of what a spreadsheet would run as a formula; negative numbers stay numbers                                 |
-| `hold_off_erasure(connection, *, tenant_id, module)` | Call before reading what the file shows: an anonymization waits for the transaction, or the call answers 409 while one runs  |
-| `wait_for_files(connection, *, tenant_id, module)`   | For the feature that deletes the files: waits for the ones being written and stops new ones until the transaction ends       |
+| Function                                                            | What it does                                                                                                                                  |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `export_scope(engine, entity)`                                      | `all` or `own`: which of the records they read the caller may export; 403 for none. Child types take it from their documents                  |
+| `read_at_once(engine, entity, *, filters, fields, order_by, limit)` | The records of a list as they are at one moment, and whether there are more. Pages of `list_documents` can miss one that is edited in between |
+| `row_rule(engine, entity)`                                          | The rules and shares by which the caller sees records, to store with the file                                                                 |
+| `still_sees(engine, entity, before)`                                | Whether the caller sees at least what they saw by an earlier `row_rule`; no when it cannot tell                                               |
+| `searched_fields(filters, order_by)`                                | The fields a list filter and a sort name                                                                                                      |
+| `linked_types(engine, entity, paths)`                               | The record types that paths such as `link.field` go through; store and compare their rules too                                                |
+| `safe_cell(text)`                                                   | A quote in front of what a spreadsheet would run as a formula; negative numbers stay numbers                                                  |
+| `hold_off_erasure(connection, *, tenant_id, module)`                | Call before reading what the file shows: an anonymization waits for the transaction, or the call answers 409 while one runs                   |
+| `wait_for_files(connection, *, tenant_id, module)`                  | For the feature that deletes the files: waits for the ones being written and stops new ones until the transaction ends                        |
 
 Store what the file shows when you write it (types, fields, rule), check it
 again at the download, and offer a feature that deletes the files, for the

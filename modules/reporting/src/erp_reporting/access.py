@@ -20,7 +20,13 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.permissions import forbidden
 from erp_core.sdk import EngineHandle
-from erp_core.sdk.files import export_scope, linked_types, row_rule, searched_fields
+from erp_core.sdk.files import (
+    export_scope,
+    linked_types,
+    row_rule,
+    searched_fields,
+    still_sees,
+)
 from erp_core.sdk.query import sees_every_row
 
 from erp_reporting import builder, query_reports
@@ -93,10 +99,10 @@ async def may_still_see(engine: EngineHandle, run: Mapping[str, Any]) -> bool:
     """Whether the caller may still have the finished file of ``run``.
 
     They must be able to order what the file shows again, and see the rows of
-    every record type it shows or searches by the rule it was written with, or
-    without any rule.
+    every record type it shows or searches at least as far as when it was written.
     The saved report must be open to them too, whatever it shows by now. The
-    records themselves are not compared: a report adds them up and keeps no list.
+    records themselves are not compared: a report adds them up and keeps no list,
+    so one that has changed and left an unchanged rule closes nothing.
     """
     shown = json.loads(run["shown"])
     if not shown:  # Expired and emptied.
@@ -119,9 +125,11 @@ async def may_still_see(engine: EngineHandle, run: Mapping[str, Any]) -> bool:
             probe = {**source.definition, "limit": 1}
             await builder.run_builder(engine, source.entity_key, probe)
         for entity_key in dict.fromkeys([*types, *shown["rules"]]):
-            rule = await row_rule(engine, entity_key)
-            if rule != shown["rules"].get(entity_key) and not await sees_every_row(
-                engine, entity_key
+            before = shown["rules"].get(entity_key)
+            if not (
+                await sees_every_row(engine, entity_key)
+                if before is None
+                else await still_sees(engine, entity_key, before)
             ):
                 return False
     except errors.DomainError:  # The report, a field or a right is gone.

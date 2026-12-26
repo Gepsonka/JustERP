@@ -8,9 +8,14 @@ platform keeps none for these fields (no FTS columns, no stored title or
 activity caches -- versions and the timeline derive from the audit
 trail). Out of scope and listed in the operator docs: notification
 deliveries, print-job snapshots and rendered PDFs, outbox event payloads,
-comment and free-text bodies, earlier exports until retention, transfer
-job payloads, webhook delivery logs, and attachments unless explicitly
-requested.
+comment and free-text bodies, earlier compliance exports until retention,
+webhook delivery logs, and attachments unless explicitly requested.
+
+Copies in files go with the run, all of the tenant's, because a file about
+anything can show the person: list exports, uploads and error reports of
+import_export, and report files of reporting. A module that is switched off
+is not reached. The preview and the result name it (``files_left``), and it
+deletes its files itself when it is switched on again.
 
 Immutability (section 19): submitted documents and ledger entries are
 protected by the kernel's lifecycle write hooks; the anonymization path
@@ -59,8 +64,15 @@ __all__ = [
     "AnonymizationCancelled",
     "build_preview",
     "execute_run",
+    "files_left",
     "placeholder_for",
 ]
+
+#: Modules that keep files of records, with the feature that deletes them.
+_FORGET_FILES: Final = {
+    "import_export": "import_export.forget_files",
+    "reporting": "reporting.forget_files",
+}
 
 #: Fixed marker for text-like personal values (never a hash of the original).
 REDACTED_TEXT: Final = "[redacted]"
@@ -608,6 +620,22 @@ async def describe_record(
     }
 
 
+async def files_left(engine: common.EngineHandle) -> list[str]:
+    """Modules whose files this run can not delete: switched off after having been in use."""
+    off = [
+        module
+        for module, feature in _FORGET_FILES.items()
+        if not await engine.features.available(feature)
+    ]
+    rows = await engine.tx.connection.fetch(
+        "SELECT module FROM meta.tenant_module"
+        " WHERE tenant_id = $1 AND module = ANY($2::text[]) ORDER BY module",
+        engine.tenant_id,
+        off,
+    )
+    return [str(row["module"]) for row in rows]
+
+
 async def _require_confirmed(
     engine: common.EngineHandle,
     confirmed: dict[str, Any] | None,
@@ -754,12 +782,8 @@ async def _erase(
     """Everything a run erases (main transaction); returns the run's result."""
     # Copies of the old values. First, before this run locks any record: they
     # wait for transfers under way, which may need the same records.
-    await engine.features.call(
-        "import_export.forget_files", engine.tx.connection, tenant_id=engine.tenant_id
-    )
-    await engine.features.call(
-        "reporting.forget_files", engine.tx.connection, tenant_id=engine.tenant_id
-    )
+    for feature in _FORGET_FILES.values():
+        await engine.features.call(feature, engine.tx.connection, tenant_id=engine.tenant_id)
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
@@ -781,6 +805,7 @@ async def _erase(
         "total_rows": total_rows,
         "attachments_deleted": deleted,
         "attachments_failed": failed,
+        "files_left": await files_left(engine),
     }
 
 

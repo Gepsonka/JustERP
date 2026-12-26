@@ -24,7 +24,13 @@ from erp_core.sdk import (
     permission_bundle,
     reject_singleton_resource,
 )
-from erp_core.sdk.files import export_scope, linked_types, row_rule, searched_fields
+from erp_core.sdk.files import (
+    export_scope,
+    linked_types,
+    row_rule,
+    searched_fields,
+    still_sees,
+)
 from erp_core.sdk.query import (
     compile_list_filter,
     qualified,
@@ -32,7 +38,6 @@ from erp_core.sdk.query import (
     readable_names,
     record_clause,
     resolve_sort,
-    sees_every_row,
 )
 
 from erp_import_export import tables
@@ -226,7 +231,7 @@ async def may_still_see(
 
 
 async def _may_still_search(
-    engine: EngineHandle, entity_key: str, params: Mapping[str, Any], rules: Mapping[str, str]
+    engine: EngineHandle, entity_key: str, params: Mapping[str, Any], rules: Mapping[str, Any]
 ) -> bool:
     """Whether the caller could still filter and sort the list as the export did.
 
@@ -237,7 +242,7 @@ async def _may_still_search(
     await compile_list_filter(engine, bundle=read, grants=grants, filters=params.get("filters"))
     await resolve_sort(engine, bundle=read, grants=grants, order_by=params.get("order_by"))
     for target, rule in rules.items():
-        if rule != await row_rule(engine, target) and not await sees_every_row(engine, target):
+        if not await still_sees(engine, target, rule):
             return False
     return True
 
@@ -248,8 +253,8 @@ async def _records_open(
     """Whether the caller's rules hide none of the records in an export.
 
     Nothing is left to judge of a record deleted for good, or of a row whose
-    document was deleted. They count as open while the caller's rules are the
-    ones of the file; under other rules, every record must still be there.
+    document was deleted. They count as open while the caller's rules open all
+    that they opened for the file; otherwise every record must still be there.
     """
     bundle = await permission_bundle(engine, entity_key)
     await ensure_any_grant(bundle, engine=engine, entity_key=entity_key, right="read")
@@ -274,8 +279,7 @@ async def _records_open(
         return False
     if found["readable"] == len(ids):
         return True
-    same_rules = shown["rule"] == await row_rule(engine, entity_key)
-    if same_rules or await sees_every_row(engine, entity_key):
+    if await still_sees(engine, entity_key, shown["rule"]):
         return not own_only or bool(shown["own_only"])
     return False
 

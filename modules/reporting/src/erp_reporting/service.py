@@ -500,14 +500,29 @@ async def forget_files(connection: Any, *, tenant_id: UUID) -> None:
 
 
 async def expired_with_file(connection: Any, *, tenant_id: UUID) -> list[tuple[UUID, str]]:
-    """``(id, format)`` of expired runs whose file may still be stored, a few hundred."""
+    """``(id, format)`` of expired runs whose file may still be stored, a few hundred.
+
+    The longest expired first; :func:`put_off_files` moves a run to the end.
+    """
     rows = await connection.fetch(
         "SELECT id, format FROM reporting.report_run"
         " WHERE tenant_id = $1 AND status = 'expired' AND file_gone_at IS NULL"
-        " ORDER BY id LIMIT 300",
+        " ORDER BY modified_at, id LIMIT 300",
         tenant_id,
     )
     return [(UUID(str(row["id"])), str(row["format"])) for row in rows]
+
+
+async def put_off_files(connection: Any, run_ids: Collection[UUID], *, tenant_id: UUID) -> None:
+    """Try these files again after the others, or they would stand in their way."""
+    if run_ids:
+        await update_where(
+            connection,
+            RUN_TABLE,
+            {"modified_at": NOW},
+            {"id": In(list(run_ids))},
+            tenant_id=tenant_id,
+        )
 
 
 async def mark_files_gone(connection: Any, run_ids: Collection[UUID], *, tenant_id: UUID) -> None:

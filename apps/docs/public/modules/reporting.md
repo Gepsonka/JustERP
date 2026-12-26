@@ -66,7 +66,8 @@ download a finished run; everyone else reads the id as not found.
 The file is deleted after 7 days. It also stops being available when the person
 loses a right to something it shows, or to linked records and fields it was filtered or sorted by, when the saved report is deleted or closed
 to them, and when a person is anonymized (every report file of the tenant goes
-then). Run the export again to get what you may see now. PDF export is rejected when
+then). More access doesn't close it, and neither does a record that changed so
+that a rule now hides it from the person: the file keeps no list of its records. Run the export again to get what you may see now. PDF export is rejected when
 enqueued in this slice (wiring it to the printing module is a
 follow-up).
 

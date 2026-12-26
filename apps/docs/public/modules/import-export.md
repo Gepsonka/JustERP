@@ -33,14 +33,17 @@ name, run it, or download its file or error report. For everybody else the job d
 fetched: if you lost the export right, or may no longer see a column or a
 record in the file, or what it was filtered or sorted by, the download answers `404`, and the dialog offers **Export
 again** to get what you may see now. A record deleted since does not close the
-file.
+file, and neither does more access, such as a record somebody shares with you.
+What does not count is a linked record that was only used to filter or sort and
+has since changed so that a rule hides it from you.
 
 ## Exporting a list
 
 Open any list and click **Export**. The dialog shows the columns on
 screen (tick to include or drop each one), the output format (`csv` or
 `xlsx`) and the filters currently applied — the export always uses the
-list's current filters and ordering, so what you see is what you get. Keep at
+list's current filters and ordering, so what you see is what you get. The file
+shows the list as it was at one moment, also when others edit records meanwhile. Keep at
 least one column ticked: a file without columns is refused.
 
 Click **Export**, wait for the progress to finish, then **Download file**.

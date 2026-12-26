@@ -24,7 +24,7 @@ from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
 from erp_core import errors, sdk
-from erp_core.modules.features import FeaturesView
+from erp_core.modules.features import FeaturesView, invalidate_feature_cache
 from erp_core.sdk import TenantConnection, audit_scrub, delete_where, insert, update, update_where
 from erp_core.tables import CHANGE_LOG
 
@@ -734,14 +734,41 @@ async def test_files_that_can_show_the_person_go_with_the_run(seed: dict[str, An
         scope = {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
         _, run = await _preview(app, scope)
         assert await _files() == ("done", b"file@example.com", "done")
+        assert run["files_left"] == []
         executed = await _execute(app, run["id"], run["confirmation"])
         assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["files_left"] == []
         assert await _files() == ("expired", None, "expired")
     finally:
         await admin.execute(
             "DELETE FROM import_export.transfer_job WHERE tenant_id = $1", tenant_id
         )
         await admin.execute("DELETE FROM reporting.report_run WHERE tenant_id = $1", tenant_id)
+        await admin.close()
+
+
+async def test_a_run_names_the_modules_whose_files_it_does_not_reach(seed: dict[str, Any]) -> None:
+    """Import and export was in use and is off now; Reporting was never on."""
+    admin = await _admin()
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    try:
+        await _enable(admin, tenant_id, "import_export")
+        await admin.execute(
+            "UPDATE meta.tenant_module SET state = 'disabled'"
+            " WHERE tenant_id = $1 AND module = 'import_export'",
+            tenant_id,
+        )
+        invalidate_feature_cache()
+        person_id = await _insert_person(admin, tenant_id, "PRS-FO", "off@example.com", "+32")
+        app = app_for(seed["tenant_a"], FakeS3())
+        scope = {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        _, run = await _preview(app, scope)
+        assert run["files_left"] == ["import_export"]
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["files_left"] == ["import_export"]
+    finally:
+        invalidate_feature_cache()
         await admin.close()
 
 

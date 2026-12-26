@@ -62,6 +62,8 @@ OWNER_ROLE = "Row Owner 415"
 EXPORT_ROLE = "Row Exporter 492"
 #: Exports its own documents, but by its grant on them every row.
 ROWS_ROLE = "Row Lines 512"
+#: Exports only its own rows, of documents it exports all of.
+OWN_ROWS_ROLE = "Row Own Lines 512"
 RULES = ("user_permission", "record_rule", "owner_rule", "share")
 
 
@@ -240,7 +242,7 @@ async def pilot() -> AsyncIterator[dict[str, Any]]:
         finally:
             await admin.execute(
                 "DELETE FROM meta.permission WHERE role = ANY($1)",
-                [OWNER_ROLE, EXPORT_ROLE, ROWS_ROLE],
+                [OWNER_ROLE, EXPORT_ROLE, ROWS_ROLE, OWN_ROWS_ROLE],
             )
             for table in (
                 "core.user_permission",
@@ -667,6 +669,37 @@ async def test_an_export_right_on_own_documents_does_not_open_the_rows_of_others
     await _share(case, "B")
     assert await _list(own) == {"A", "B"}
     assert await _export(own) == set()
+
+
+@CHILD_TYPES
+@pytest.mark.parametrize("reads_own", [True, False], ids=["read own", "read all"])
+async def test_an_export_right_on_own_rows_ends_at_own_documents(
+    pilot: dict[str, Any], kind: ChildType, reads_own: bool
+) -> None:
+    """The documents are open to them, so they read rows of others: no file of any kind."""
+    case = await _seed(pilot, kind)
+    await _own(case, "A")
+    module = kind.child.split(".")[0]
+    for entity, rights, own in (
+        (kind.parent, ("can_read", "can_export"), False),
+        (kind.child, ("can_read",), reads_own),
+        (kind.child, ("can_export",), True),
+    ):
+        await case.admin.execute(
+            f"INSERT INTO meta.permission (entity_key, role, permlevel, if_owner, module,"
+            f" {', '.join(rights)}) VALUES ($1, $2, 0, $4, $3, {', '.join('TRUE' for _ in rights)})"
+            f" ON CONFLICT (module, entity_key, role, permlevel, if_owner)"
+            f" DO UPDATE SET {', '.join(f'{right} = TRUE' for right in rights)}",
+            entity,
+            OWN_ROWS_ROLE,
+            module,
+            own,
+        )
+    _forget_catalog()
+    person = case.as_user(case.user, (OWN_ROWS_ROLE,))
+    assert await _list(person) == {"A", "B"}
+    assert await _export(person) == set()
+    assert not await _orders_a_report_file(person)
 
 
 async def _orders_a_report_file(case: Case) -> bool:
