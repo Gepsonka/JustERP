@@ -1411,7 +1411,7 @@ async def test_a_handler_left_behind_during_a_query_is_reported_as_timed_out(
     assert letter["last_error"] == "timed out after 0.2s and ignored its cancellation"
     # Postgres would otherwise finish the statement first, and keep its locks.
     async with asyncio.timeout(10):
-        while await admin.fetchval(
+        while await admin.fetchval(  # noqa: ASYNC110 state of Postgres, no event to wait for
             "SELECT count(*) FROM pg_stat_activity WHERE query = $1 AND state = 'active'", statement
         ):
             await asyncio.sleep(0.02)
