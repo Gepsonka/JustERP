@@ -1311,6 +1311,7 @@ JSON filters, compiled to parameterized SQL. Field names are **whitelisted from 
 - **Operators:** `=`, `!=`, `<`, `<=`, `>`, `>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of` (tree entities).
 - **Dot paths** follow link fields (one or two levels) with automatic joins.
 - **Pagination:** keyset cursors on `(sort_field, id)` for large lists; offset allowed for small ones.
+- **Order:** by last change, newest first, unless `order_by` names a field. Rows without a value come last in both directions, ties are ordered by `id`. Every entity's default list reads its rows in that order from an index, whatever the size of the tenant (ADR 0006).
 
 ---
 

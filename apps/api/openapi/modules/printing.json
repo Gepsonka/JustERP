@@ -145,9 +145,9 @@
   },
   "info": {
     "title": "JustERP printing API",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "x-module": "printing",
-    "x-module-version": "0.1.0"
+    "x-module-version": "0.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -200,7 +200,7 @@
     },
     "/api/v1/m/printing/batches/{batch_id}": {
       "get": {
-        "description": "Batch progress with a presigned download when done (own jobs, admins all).",
+        "description": "Batch progress with a presigned download when done (own jobs, admins all).\n\nA finished batch is found only by who may still read and print all of it.",
         "operationId": "printing_get_batch",
         "parameters": [
           {
@@ -505,7 +505,7 @@
         ]
       },
       "patch": {
-        "description": "Patch a format; template edits bump ``template_version`` (render pins it).",
+        "description": "Patch a format; what changes the print becomes a new version (renders pin it).",
         "operationId": "printing_update_format",
         "parameters": [
           {
@@ -682,7 +682,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/render": {
       "post": {
-        "description": "Enqueue a PDF render (idempotent per document, format and versions).\n\nRequires ``read`` and ``print`` on the document's entity: ownership\nand record rules apply, and another tenant's document reads as 404.\nThe permission-filtered snapshot is pinned on the job row, so the\nworker renders exactly what the caller saw. A live job for the same\n(document, format, document version, template version) is returned\ninstead of rendering twice. Queuing writes the print log (``pdf``).",
+        "description": "Enqueue a PDF render (idempotent per document, format and versions).\n\nRequires ``read`` and ``print`` on the document's entity: ownership\nand record rules apply, and another tenant's document reads as 404.\nWhat the caller may see of the document waits apart from the job until\nthe worker made the file, then it is deleted; the job keeps no values.\nThe caller's own live job for the same document, format, versions and\nreadable fields is returned instead of rendering twice; one that waited\ntoo long is given up first. Queuing writes the print log (``pdf``).",
         "operationId": "printing_render_document",
         "parameters": [
           {
@@ -741,7 +741,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/restore": {
       "post": {
-        "description": "Copy an old version into the format as a new version (history kept).",
+        "description": "Copy an old version into the format as a new version (history kept).\n\nEverything a version holds comes back, the title too: when another format\nof the entity has that title by now, the answer is a 409.",
         "operationId": "printing_restore_version",
         "parameters": [
           {
@@ -853,7 +853,7 @@
     },
     "/api/v1/m/printing/jobs/{job_id}": {
       "get": {
-        "description": "Job status with a presigned download when done (own jobs, admins all).",
+        "description": "Job status with a presigned download when done (own jobs, admins all).\n\nA finished job is found only by who may still read and print what the\nfile shows.",
         "operationId": "printing_get_job",
         "parameters": [
           {

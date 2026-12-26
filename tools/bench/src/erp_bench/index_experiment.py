@@ -47,11 +47,9 @@ def _custom_params() -> dict[str, Any]:
 
 
 async def _explain(admin: asyncpg.Connection, tenant_id: uuid.UUID, params: dict[str, Any]) -> str:
-    from erp_bench.bench import _mirror_sql
+    from erp_bench.bench import explain_list
 
-    sql, values = _mirror_sql("list_filter_custom", params)
-    rows = await admin.fetch(f"EXPLAIN (ANALYZE, BUFFERS) {sql}", str(tenant_id), *values)
-    return "\n".join(str(row[0]) for row in rows)
+    return await explain_list(admin, tenant_id, params)
 
 
 async def run(config: BenchConfig) -> dict[str, Any]:

@@ -160,7 +160,7 @@ describe("<FormView>", () => {
     renderForm("rec-1");
     expect(await screen.findByLabelText(/Customer name/)).toBeInTheDocument();
     expect(await screen.findByText("Acme")).toBeInTheDocument();
-    expect(await screen.findByLabelText("Loading activity")).toBeInTheDocument();
+    expect(await screen.findByLabelText("Loading activity…")).toBeInTheDocument();
   });
 
   it("titles a new form and an existing record", async () => {

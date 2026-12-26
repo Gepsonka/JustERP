@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { rotateToLandscape, usePhoneViewport } from "../../tests/viewport.js";
 import { registerDefaultWidgets } from "./defaults.js";
 import { HideFieldLabels } from "./field.js";
-import { clearLinkLabelCache } from "./LinkWidget.js";
+import { clearLinkLabelCache } from "./link-labels.js";
 import { TableWidget, type TableWidgetExtra } from "./TableWidget.js";
 
 type Row = Record<string, unknown>;
@@ -81,6 +81,18 @@ describe("TableWidget on a phone", () => {
     expect(cards()[0]).toHaveTextContent("Amount $19.90");
     expect(cards()[0]).not.toHaveTextContent("Discount");
     expect(cards()[1]).toHaveTextContent("Discount 10%");
+  });
+
+  it("describes a row by the columns the view chose", async () => {
+    const viewColumns = ["qty", "amount"].map((field) => ({ column: { id: `c_${field}`, field } }));
+    const user = userEvent.setup();
+    render(<Harness initial={[NUT]} viewColumns={viewColumns} />);
+
+    expect(cards()[0]).toHaveTextContent("Amount $5.00");
+    expect(cards()[0]).not.toHaveTextContent("Discount");
+    // The sheet still has every column.
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    expect(await screen.findByRole("textbox", { name: /Discount/ })).toHaveValue("10%");
   });
 
   it("edits a row in a sheet with labelled fields, the row's title first", async () => {
@@ -392,7 +404,7 @@ describe("TableWidget on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "88" }]);
     // Closed, the table follows the width again.
-    expect(await screen.findByRole("table", { name: "Lines" })).toBeInTheDocument();
+    expect(await screen.findByRole("grid", { name: "Lines" })).toBeInTheDocument();
   });
 
   it("leaves no empty row behind when the phone is turned right after Add row", async () => {

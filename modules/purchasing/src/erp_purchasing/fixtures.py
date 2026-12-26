@@ -1,12 +1,11 @@
 """Default print formats shipped as purchasing module data (issue #49).
 
 ``ensure_default_formats`` is idempotent: it inserts the module formats
-a tenant does not already have (matched by ``(entity_key, title)``) and
-never touches tenant rows — edited copies and disables survive
-upgrades. The rows are written by the printing module's
-``printing.formats`` service: marked ``is_system`` and named
-``SYS-<entity>-<title>``, so the print editor treats them like any
-shipped default. Without the service, or with its table missing (module
+a tenant does not already have (matched by their ``key``, which never
+changes) and never touches tenant rows — new titles, edits and disables
+survive upgrades. The rows are written by the printing module's
+``printing.formats`` service and marked ``is_system``, so the print editor
+treats them like any shipped default. Without the service, or with its table missing (module
 not installed), seeding reads as skip — purchasing degrades through
 ``uses``, never as a failure.
 """
@@ -71,22 +70,24 @@ DEFAULT_RECEIPT_FOOTER: Final[str] = (
     """<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"""
 )
 
-#: ``(entity_key, title, template, header, footer)`` module defaults.
-DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
-    (
-        "purchasing.PurchaseOrder",
-        "Standard Purchase Order",
-        DEFAULT_ORDER_TEMPLATE,
-        DEFAULT_ORDER_HEADER,
-        DEFAULT_ORDER_FOOTER,
-    ),
-    (
-        "purchasing.PurchaseReceipt",
-        "Standard Purchase Receipt",
-        DEFAULT_RECEIPT_TEMPLATE,
-        DEFAULT_RECEIPT_HEADER,
-        DEFAULT_RECEIPT_FOOTER,
-    ),
+#: The shipped formats, as Printing's service takes them.
+DEFAULT_FORMATS: Final[tuple[dict[str, str], ...]] = (
+    {
+        "key": "purchasing.purchase_order.standard",
+        "entity_key": "purchasing.PurchaseOrder",
+        "title": "Standard Purchase Order",
+        "template": DEFAULT_ORDER_TEMPLATE,
+        "header_html": DEFAULT_ORDER_HEADER,
+        "footer_html": DEFAULT_ORDER_FOOTER,
+    },
+    {
+        "key": "purchasing.purchase_receipt.standard",
+        "entity_key": "purchasing.PurchaseReceipt",
+        "title": "Standard Purchase Receipt",
+        "template": DEFAULT_RECEIPT_TEMPLATE,
+        "header_html": DEFAULT_RECEIPT_HEADER,
+        "footer_html": DEFAULT_RECEIPT_FOOTER,
+    },
 )
 
 

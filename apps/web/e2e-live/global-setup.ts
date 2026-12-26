@@ -79,8 +79,8 @@ async function globalSetup(): Promise<void> {
     users: summary.users,
     customer_id: summary.customer_id,
     supplier_id: summary.supplier_id,
-    item_a_id: summary.item_a_id,
-    item_b_id: summary.item_b_id,
+    item_a_name: summary.item_a_name,
+    item_b_name: summary.item_b_name,
     warehouse_id: summary.warehouse_id,
   };
   writeFileSync(outFile, JSON.stringify(forSpecs, null, 2) + "\n");

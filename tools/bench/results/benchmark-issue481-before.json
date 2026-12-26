@@ -1,0 +1,199 @@
+{
+  "method": "FastAPI app in-process with RequestContext stubbed (as in apps/api/tests/test_resource.py), requests via httpx ASGITransport. Rate limiting disabled (flood protection, not the measured path). Measures the full engine path minus TCP and JWT verification.",
+  "entity": "crm.Customer",
+  "config": {
+    "seed": 42,
+    "total_rows": 1000000,
+    "tenants": [
+      {
+        "slug": "bench-01",
+        "share": 0.4,
+        "rows": 400000
+      },
+      {
+        "slug": "bench-02",
+        "share": 0.25,
+        "rows": 250000
+      },
+      {
+        "slug": "bench-03",
+        "share": 0.15,
+        "rows": 150000
+      },
+      {
+        "slug": "bench-04",
+        "share": 0.12,
+        "rows": 120000
+      },
+      {
+        "slug": "bench-05",
+        "share": 0.08,
+        "rows": 80000
+      }
+    ],
+    "list_iterations": 200,
+    "save_iterations": 100,
+    "deep_pages": [
+      100,
+      100
+    ],
+    "concurrency": {
+      "levels": [
+        1,
+        8,
+        32
+      ],
+      "requests_per_client": 25
+    },
+    "repeat": 1
+  },
+  "machine": {
+    "system": "Darwin 25.6.0 arm64",
+    "python": "3.12.15",
+    "cpu_count": 10,
+    "memory_total": "33554432 kB",
+    "postgres": "PostgreSQL 17.12 (Debian 17.12-1.pgdg12+1) on aarch64-unknown-linux-gnu, compiled by gcc (Debian 12.2.0-14+deb12u1) 12.2.0, 64-bit",
+    "postgres_settings": {
+      "shared_buffers": "128MB",
+      "max_connections": "100",
+      "effective_cache_size": "4GB"
+    },
+    "engine_pool": "min 1 / max 10 (erp_core.db.get_pool)",
+    "naming_pool": "min 1 / max 4 (erp_core.db.get_naming_pool)"
+  },
+  "scenarios": {
+    "list_first_default": {
+      "count": 200,
+      "min_ms": 75.73262485675514,
+      "mean_ms": 88.88244896545075,
+      "p50_ms": 84.70239548478276,
+      "p95_ms": 107.36690851626908,
+      "p99_ms": 150.36916622659186,
+      "max_ms": 166.51116590946913
+    },
+    "list_first_name_sort": {
+      "count": 200,
+      "min_ms": 8.968082955107093,
+      "mean_ms": 17.680896050296724,
+      "p50_ms": 14.835562440566719,
+      "p95_ms": 33.56034364551299,
+      "p99_ms": 53.4847720363177,
+      "max_ms": 87.64520892873406
+    },
+    "list_first_email_sort": {
+      "count": 200,
+      "min_ms": 8.849874837324023,
+      "mean_ms": 15.326870825374499,
+      "p50_ms": 13.660187600180507,
+      "p95_ms": 25.708368350751694,
+      "p99_ms": 41.653307769447565,
+      "max_ms": 62.94095912016928
+    },
+    "list_first_status_sort": {
+      "count": 200,
+      "min_ms": 8.304875111207366,
+      "mean_ms": 16.36854226468131,
+      "p50_ms": 14.391854405403137,
+      "p95_ms": 27.86272107623517,
+      "p99_ms": 42.22882323199877,
+      "max_ms": 61.69687490910292
+    },
+    "list_filter_status": {
+      "count": 200,
+      "min_ms": 72.99404195509851,
+      "mean_ms": 97.01874607126229,
+      "p50_ms": 89.57839640788734,
+      "p95_ms": 138.4318080265075,
+      "p99_ms": 166.83598096715227,
+      "max_ms": 285.7691671233624
+    },
+    "list_filter_like": {
+      "count": 200,
+      "min_ms": 7.9772500321269035,
+      "mean_ms": 12.873787503922358,
+      "p50_ms": 10.927770985290408,
+      "p95_ms": 23.486316646449243,
+      "p99_ms": 29.17283626506103,
+      "max_ms": 34.92508386261761
+    },
+    "list_filter_custom": {
+      "count": 200,
+      "min_ms": 39.26233388483524,
+      "mean_ms": 47.922789689619094,
+      "p50_ms": 45.832312549464405,
+      "p95_ms": 58.10638723196462,
+      "p99_ms": 67.36174283782017,
+      "max_ms": 124.81450010091066
+    },
+    "list_deep_page": {
+      "count": 20,
+      "min_ms": 72.37929198890924,
+      "mean_ms": 80.2972104283981,
+      "p50_ms": 80.1984790014103,
+      "p95_ms": 86.78211852675305,
+      "p99_ms": 98.13515734625979,
+      "max_ms": 100.9734170511365
+    },
+    "save_create": {
+      "count": 100,
+      "min_ms": 14.596540946513414,
+      "mean_ms": 21.040445000398904,
+      "p50_ms": 19.143125042319298,
+      "p95_ms": 29.91980412043631,
+      "p99_ms": 43.63695551175636,
+      "max_ms": 67.45858420617878
+    },
+    "save_update": {
+      "count": 100,
+      "min_ms": 14.53449996188283,
+      "mean_ms": 20.72589159477502,
+      "p50_ms": 19.255395978689194,
+      "p95_ms": 27.83023332012817,
+      "p99_ms": 35.22362645249815,
+      "max_ms": 37.665790878236294
+    }
+  },
+  "concurrency": {
+    "clients_1": {
+      "count": 25,
+      "min_ms": 77.03770790249109,
+      "mean_ms": 81.97688498534262,
+      "p50_ms": 80.77695919200778,
+      "p95_ms": 92.09368345327674,
+      "p99_ms": 97.09997007623313,
+      "max_ms": 98.32475008442998,
+      "throughput_rps": 12.2,
+      "wall_s": 2.05
+    },
+    "clients_8": {
+      "count": 200,
+      "min_ms": 95.28533299453557,
+      "mean_ms": 312.193980042357,
+      "p50_ms": 305.1586670335382,
+      "p95_ms": 474.25443131942296,
+      "p99_ms": 514.0986840287222,
+      "max_ms": 544.4714999757707,
+      "throughput_rps": 24.8,
+      "wall_s": 8.06
+    },
+    "clients_32": {
+      "count": 800,
+      "min_ms": 252.684541977942,
+      "mean_ms": 1151.5692476788536,
+      "p50_ms": 1146.429666201584,
+      "p95_ms": 1520.8417246001766,
+      "p99_ms": 1702.8063210169782,
+      "max_ms": 1939.7763339802623,
+      "throughput_rps": 27.3,
+      "wall_s": 29.33
+    }
+  },
+  "explains": {
+    "list_filter_status": "Limit  (cost=33461.22..33463.67 rows=21 width=393) (actual time=66.622..70.160 rows=21 loops=1)\n  Buffers: shared hit=15112 read=8978\n  ->  Gather Merge  (cost=33461.22..52598.93 rows=164026 width=393) (actual time=66.621..70.157 rows=21 loops=1)\n        Workers Planned: 2\n        Workers Launched: 2\n        Buffers: shared hit=15112 read=8978\n        ->  Sort  (cost=32461.20..32666.23 rows=82013 width=393) (actual time=65.034..65.037 rows=21 loops=3)\n              Sort Key: modified_at DESC NULLS LAST, id\n              Sort Method: top-N heapsort  Memory: 36kB\n              Buffers: shared hit=15112 read=8978\n              Worker 0:  Sort Method: top-N heapsort  Memory: 33kB\n              Worker 1:  Sort Method: top-N heapsort  Memory: 34kB\n              ->  Parallel Seq Scan on customer  (cost=0.00..30250.00 rows=82013 width=393) (actual time=5.795..49.682 rows=66811 loops=3)\n                    Filter: ((deleted_at IS NULL) AND (tenant_id = 'e32618f3-1eaa-593a-aec1-bd00cb8d2764'::uuid) AND (status = 'Active'::text))\n                    Rows Removed by Filter: 266556\n                    Buffers: shared hit=15022 read=8978\nPlanning:\n  Buffers: shared hit=307 read=36\nPlanning Time: 1.035 ms\nExecution Time: 70.199 ms",
+    "slowest_scenario": "list_filter_status"
+  },
+  "save_cleanup": {
+    "created": 100,
+    "leftover": 0
+  }
+}
