@@ -56,8 +56,9 @@ def events() -> Iterator[list[sdk.WriteEvent]]:
 def test_sdk_version_announces_the_write_api() -> None:
     # 1.1.0 the write API, 1.2.0 document rules, 1.3.0 the audit helpers,
     # 1.4.0 the job queue send and the publishing transaction, 1.5.0 the
-    # member addresses (the only sign-in data modules read).
-    assert sdk.SDK_VERSION == "1.5.0"
+    # member addresses (the only sign-in data modules read), 1.6.0
+    # ``skip_workflow`` on submit and cancel.
+    assert sdk.SDK_VERSION == "1.6.0"
     assert sdk.member_emails is directory.member_emails
     assert sdk.queue_send is job_queue.send
     assert sdk.QueueError is job_queue.QueueError

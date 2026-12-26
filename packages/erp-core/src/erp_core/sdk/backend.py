@@ -189,13 +189,25 @@ class DocumentBackend(Protocol):
         ...
 
     async def submit_document(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_id: UUID,
+        body: dict[str, Any],
+        *,
+        skip_workflow: str | None = None,
     ) -> dict[str, Any]:
         """Submit a draft (``docstatus`` 0 to 1); ``body["version"]`` locks."""
         ...
 
     async def cancel_document(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_id: UUID,
+        body: dict[str, Any],
+        *,
+        skip_workflow: str | None = None,
     ) -> dict[str, Any]:
         """Cancel a submitted document (``docstatus`` 1 to 2)."""
         ...

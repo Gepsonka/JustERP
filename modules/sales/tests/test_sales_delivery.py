@@ -8,6 +8,7 @@ live delivery notes — all through the real API with ledger assertions.
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -589,3 +590,58 @@ class _Recording:
             return result
 
         return recorded
+
+
+async def test_deliveries_post_stock_under_a_stock_entry_workflow(
+    sales_tenants: dict[str, Any],
+) -> None:
+    """The note's own entry is the system's to submit and cancel, on record (issue #410)."""
+    tenant_id = sales_tenants["tenant_id"]
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    item = await _seed_item(app, "FLOW-001")
+    warehouse = await _seed_warehouse(app, "Flow store")
+    await _receipt(app, item["id"], warehouse["id"], "5")
+    order = await _order_for(app, customer["id"], item["id"], "5")
+    workflow = {
+        "workflow": "Stock approval",
+        "states": [
+            {"name": "New", "docstatus": 0},
+            {"name": "Posted", "docstatus": 1},
+            {"name": "Reversed", "docstatus": 2},
+        ],
+        "transitions": [
+            {"name": "Post", "from": "New", "to": "Posted", "roles": ["Boss"]},
+            {"name": "Reverse", "from": "Posted", "to": "Reversed", "roles": ["Boss"]},
+        ],
+    }
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'workflow', $3::jsonb)",
+            tenant_id,
+            ENTRY,
+            json.dumps(workflow),
+        )
+        note = await api_request(
+            app, "POST", MAKE_DELIVERY.format(id=order["id"]), json={"warehouse": warehouse["id"]}
+        )
+        shipped = await _submit(app, DELIVERY, note.json()["id"], version=note.json()["version"])
+        assert shipped.status_code == 200, shipped.text
+        assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == 0
+        cancelled = await _cancel(app, DELIVERY, shipped.json()["id"], shipped.json()["version"])
+        assert cancelled.status_code == 200, cancelled.text
+        assert await _bin_qty(tenant_id, warehouse["id"], item["id"]) == 5
+        rows = await admin.fetch(
+            "SELECT diff->>'reason' AS reason FROM audit.change_log WHERE tenant_id = $1"
+            " AND action = 'workflow_skip' ORDER BY created_at",
+            tenant_id,
+        )
+        assert [row["reason"] for row in rows] == [
+            "stock entry posted by a submitted delivery note",
+            "stock entry reversed by a cancelled delivery note",
+        ]
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
+        await admin.close()

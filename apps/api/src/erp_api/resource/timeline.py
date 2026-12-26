@@ -68,6 +68,10 @@ _SYSTEM_COLUMNS = frozenset({"tenant_id", "modified_at", "modified_by", "version
 
 _ADMIN_ROLE = "Tenant Admin"
 
+#: Audit rows about how a write was allowed, not what it changed: a hook's
+#: escalation, and a system submit or cancel past the approval workflow (#410).
+_SYSTEM_ACTIONS = frozenset({"sudo", "workflow_skip"})
+
 
 def _encode_timeline_cursor(at: datetime, row_id: UUID) -> str:
     payload = json.dumps({"at": at.isoformat(), "id": str(row_id)}).encode()
@@ -90,7 +94,7 @@ def _derive_kind(action: str, diff: dict[str, Any]) -> str:
         return "created"
     if action == "delete":
         return "deleted"
-    if action == "sudo":
+    if action in _SYSTEM_ACTIONS:
         return "system"
     transition = diff.get("docstatus")
     if isinstance(transition, dict):
@@ -237,7 +241,7 @@ async def read_timeline(
 
     items: list[dict[str, Any]] = []
     for row in parent_rows:
-        if row["action"] == "sudo" and not show_system:
+        if row["action"] in _SYSTEM_ACTIONS and not show_system:
             continue
         diff = json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
         kind = _derive_kind(row["action"], diff)
@@ -245,7 +249,7 @@ async def read_timeline(
             kind = "amended"
         changes = (
             []
-            if row["action"] == "sudo"
+            if row["action"] in _SYSTEM_ACTIONS
             else _change_entries(row["action"], diff, readable=readable, labels=labels)
         )
         if row["action"] == "update" and not changes:
@@ -297,12 +301,12 @@ async def read_timeline(
             created_at = row["created_at"]
             if since is not None and not ((created_at, row["id"]) < (since[0], since[1])):
                 continue
-            if row["action"] == "sudo" and not show_system:
+            if row["action"] in _SYSTEM_ACTIONS and not show_system:
                 continue
             diff = json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
             changes = (
                 []
-                if row["action"] == "sudo"
+                if row["action"] in _SYSTEM_ACTIONS
                 else [
                     change
                     for change in _change_entries(

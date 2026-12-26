@@ -52,8 +52,10 @@ export type {
 export { shouldShowField } from "./depends.js";
 export {
   availableTransitions,
+  cancelsByTransition,
   canEditInState,
   lockedFieldsForState,
+  placeInWorkflow,
   satisfiesCondition,
   stateStyleTone,
   workflowStateDef,

@@ -256,6 +256,12 @@ reason = "Operator CLI on the owner connection: lists tenants with counts."
 findings = 3
 
 [[allow]]
+path = "tools/erp-cli/src/erp_cli/workflow_states.py"
+scope = "find_disagreements"
+reason = "Operator CLI on the owner connection: lists the tenants to check, or one by its slug."
+findings = 1
+
+[[allow]]
 path = "tools/erp-cli/src/erp_cli/tenant.py"
 scope = "_show_flow"
 reason = "Operator CLI on the owner connection: one tenant's registry row by slug."

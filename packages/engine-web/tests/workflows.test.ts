@@ -1,13 +1,15 @@
 import { describe, expect, it } from "vitest";
-import type { WorkflowDefinition } from "./types.js";
+import type { WorkflowDefinition } from "../src/types.js";
 import {
   availableTransitions,
+  cancelsByTransition,
   canEditInState,
   lockedFieldsForState,
+  placeInWorkflow,
   satisfiesCondition,
   stateStyleTone,
   workflowStateDef,
-} from "./workflows.js";
+} from "../src/workflows.js";
 
 const WORKFLOW: WorkflowDefinition = {
   workflow: "PO Approval",
@@ -51,34 +53,55 @@ describe("workflow helpers", () => {
   });
 
   it("filters transitions by state, roles and conditions", () => {
-    expect(
-      availableTransitions(WORKFLOW, "Draft", { total: 50 }, ["Purchase User"]).map(
-        (item) => item.name,
-      ),
-    ).toEqual(["Submit for Approval"]);
-    expect(availableTransitions(WORKFLOW, "Draft", { total: 50 }, ["Visitor"])).toEqual([]);
-    expect(
-      availableTransitions(WORKFLOW, "Pending Approval", { total: 50 }, ["Purchase Manager"]).map(
-        (item) => item.name,
-      ),
-    ).toEqual(["Approve", "Reject"]);
-    expect(
-      availableTransitions(WORKFLOW, "Pending Approval", { total: 500 }, ["Purchase Manager"]).map(
-        (item) => item.name,
-      ),
-    ).toEqual(["Reject"]);
+    const open = (workflow_state: string, total: number, role: string) =>
+      availableTransitions(WORKFLOW, { workflow_state, total }, [role]).map((item) => item.name);
+    expect(open("Draft", 50, "Purchase User")).toEqual(["Submit for Approval"]);
+    expect(open("Draft", 50, "Visitor")).toEqual([]);
+    expect(open("Pending Approval", 50, "Purchase Manager")).toEqual(["Approve", "Reject"]);
+    expect(open("Pending Approval", 500, "Purchase Manager")).toEqual(["Reject"]);
+  });
+
+  it("places a document by its state and docstatus", () => {
+    expect(placeInWorkflow(WORKFLOW, 0, "Pending Approval")).toBe("Pending Approval");
+    expect(placeInWorkflow(WORKFLOW, 1, "Approved")).toBe("Approved");
+    // A draft in an unknown or submitted state starts over.
+    expect(placeInWorkflow(WORKFLOW, 0, null)).toBe("Draft");
+    expect(placeInWorkflow(WORKFLOW, 0, "Gone")).toBe("Draft");
+    expect(placeInWorkflow(WORKFLOW, 0, "Approved")).toBe("Draft");
+    expect(placeInWorkflow(WORKFLOW, 1, "Draft")).toBeNull();
+    expect(placeInWorkflow(WORKFLOW, 2, null)).toBeNull();
+  });
+
+  it("offers only the cancel to a submitted document without a place", () => {
+    const cancelling: WorkflowDefinition = {
+      ...WORKFLOW,
+      states: [...WORKFLOW.states, { name: "Cancelled", docstatus: 2 }],
+      transitions: [
+        ...WORKFLOW.transitions,
+        { name: "Cancel", from: "Approved", to: "Cancelled", roles: ["Purchase Manager"] },
+      ],
+    };
+    const stray = { docstatus: 1, workflow_state: "Draft" };
+    const roles = ["Purchase User", "Purchase Manager"];
+    expect(availableTransitions(cancelling, stray, roles).map((item) => item.name)).toEqual([
+      "Cancel",
+    ]);
+    expect(availableTransitions(WORKFLOW, stray, roles)).toEqual([]);
+    // A cancelled one has nowhere to go.
+    const cancelled = { docstatus: 2, workflow_state: "Approved" };
+    expect(availableTransitions(cancelling, cancelled, roles)).toEqual([]);
+    expect(cancelsByTransition(cancelling)).toBe(true);
+    expect(cancelsByTransition(WORKFLOW)).toBe(false);
   });
 
   it("defaults a missing state to the initial state", () => {
     expect(
-      availableTransitions(WORKFLOW, null, { total: 1 }, ["Purchase User"]).map(
-        (item) => item.name,
-      ),
+      availableTransitions(WORKFLOW, { total: 1 }, ["Purchase User"]).map((item) => item.name),
     ).toEqual(["Submit for Approval"]);
   });
 
   it("returns no transitions without a workflow", () => {
-    expect(availableTransitions(null, "Draft", {}, ["Purchase User"])).toEqual([]);
+    expect(availableTransitions(null, {}, ["Purchase User"])).toEqual([]);
   });
 
   it("checks edit rights per state", () => {
