@@ -9,6 +9,7 @@ import {
   lockedFieldsForState,
   newIdempotencyKey,
   resourceKeys,
+  settingsKeys,
   useI18n,
   useSessionStore,
   useUiStore,
@@ -619,6 +620,10 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
+      if (settingsMode) {
+        // What a field says about the saved settings follows them.
+        void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
+      }
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {

@@ -34,6 +34,7 @@ import jsonschema
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.registration import Module
+from erp_core.sdk import EngineRegistries, get_engine_registries
 from erp_core.sdk.http import require_rate_limit
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -218,6 +219,9 @@ async def apply_config(
     request: Request,
     ctx: CurrentContext,
     tx: TransactionContext,
+    # An apply writes like the resource API: the modules' write guards and the
+    # services they ask must be registered, even on the first request (#443).
+    _registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
     force: Annotated[bool, Query(description="Overwrite conflicted items")] = False,
     prune: Annotated[bool, Query(description="Delete items absent in the document")] = False,
 ) -> JSONResponse:
