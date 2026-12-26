@@ -22,8 +22,14 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_api.resource.attachments import attachment_store
-from erp_core.db import close_pool
+from erp_core import errors
+from erp_core.controllers import ControllerRegistry
+from erp_core.db import close_pool, engine_transaction_for
+from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.registries import EngineRegistries
+from erp_core.sdk import EngineHandle, ensure_document_right
+from erp_core.services import get_service_registry
 from erp_core.storage import S3Settings
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
@@ -39,6 +45,8 @@ GRANTS: tuple[Grant, ...] = ("none", "all", "own")
 SHARES: tuple[Share, ...] = ("no", "read", "full")
 ON_OFF = (False, True)
 ADMIN = "Tenant Admin"
+#: Reads documents, but holds nothing on the type of their rows.
+DOCS_ONLY = "T415 documents only"
 
 _FIELDS: dict[str, list[dict[str, Any]]] = {
     PARTY: [{"name": "title", "type": "data"}],
@@ -136,6 +144,7 @@ async def _build(admin: asyncpg.Connection) -> None:
     for entity in _FIELDS:
         await _grant(admin, entity, ADMIN, "read", "write", "submit", "delete", "share")
         await _grant(admin, entity, ADMIN, "read", "write", level=1)
+    await _grant(admin, DOC, DOCS_ONLY, "read")
     for read, act in itertools.product(GRANTS, GRANTS):
         role = _role(read, act)
         for entity in (DOC, LINE):
@@ -566,6 +575,52 @@ async def test_a_share_shows_what_the_basic_read_right_shows(world: World) -> No
     text = json.dumps(by_share)
     assert "hush" not in text
     assert '"cost"' not in text
+
+
+async def test_rows_need_a_grant_on_their_own_type_or_a_share(world: World) -> None:
+    """Without one, a share of one document opens its rows and not those of all the others."""
+    _, other_row = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="no"))
+    assert await world.listed(DOCS_ONLY, LINE) == set()
+    _, row = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="read"))
+    assert await world.listed(DOCS_ONLY, LINE) == {row}
+    assert other_row != row
+
+
+async def test_modules_ask_the_same_question(world: World) -> None:
+    """``sdk.ensure_document_right``, which the flow actions of the modules use."""
+    wrong: list[str] = []
+    for act, mine, permitted, share in itertools.product(GRANTS, ON_OFF, ON_OFF, SHARES):
+        role = _role("all", act)
+        await world.configure(rule=False, permission=True, role=role)
+        doc = Traits(mine, True, permitted, share)
+        document_id, _ = await world.add(doc)
+        expected = _acts(
+            doc, read="all", act=act, rule=False, permission=True, shareable=True
+        ) and (share == "full" or act == "all" or mine)
+        async with engine_transaction_for(
+            user_id=str(world.user), tenant_id=str(world.tenant_id), principal_type="user"
+        ) as tx:
+            engine = EngineHandle(
+                tx=tx,
+                registries=EngineRegistries(
+                    controllers=ControllerRegistry(),
+                    hooks=HookRegistry(),
+                    services=get_service_registry(),
+                ),
+                tenant_id=world.tenant_id,
+                user_id=world.user,
+                roles=(role,),
+            )
+            stored = {"id": str(document_id), "owner_id": str(world.user if mine else world.boss)}
+            try:
+                await ensure_document_right(engine, DOC, "write", stored)
+            except errors.PermissionDenied:
+                allowed = False
+            else:
+                allowed = True
+        if allowed != expected:
+            wrong.append(f"{doc} act={act}: {allowed}")
+    assert not wrong, "\n".join(wrong)
 
 
 async def test_the_share_right_counts_for_its_own_document(world: World) -> None:
