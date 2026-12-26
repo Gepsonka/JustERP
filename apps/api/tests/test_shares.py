@@ -366,7 +366,7 @@ async def test_share_needs_share_right_and_grant_above_own_denied(
 
 
 async def test_other_tenant_cannot_share_or_see(share_seed: dict[str, Any]) -> None:
-    """Tenant B can neither share A's document nor list A's shares."""
+    """Tenant B can neither share A's document nor ask who it is shared with."""
     admin_app = _app_for(share_seed["member"], ("Tenant Admin",))
     outsider_app = _app_for(share_seed["outsider"], ("Tenant Admin",))
     doc = await _seed_doc(admin_app)
@@ -389,5 +389,4 @@ async def test_other_tenant_cannot_share_or_see(share_seed: dict[str, Any]) -> N
         "/api/v1/shares",
         params={"entity_key": DOC, "document_id": doc["id"]},
     )
-    assert shares.status_code == 200, shares.text
-    assert shares.json() == []
+    assert shares.status_code == 404, shares.text

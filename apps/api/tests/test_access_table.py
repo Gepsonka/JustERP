@@ -14,7 +14,7 @@ import itertools
 import json
 import uuid
 from collections.abc import AsyncIterator
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Literal
 from uuid import UUID
 
@@ -40,10 +40,19 @@ pytestmark = pytest.mark.db
 PARTY, DOC, LINE = "t415m.Party", "t415m.Doc", "t415m.Line"
 
 type Grant = Literal["none", "all", "own"]
-type Share = Literal["no", "read", "full"]
+type Share = Literal["no", "read", "pass", "full"]
+type Rule = Literal["no", "read", "write", "both"]
 GRANTS: tuple[Grant, ...] = ("none", "all", "own")
 SHARES: tuple[Share, ...] = ("no", "read", "full")
 ON_OFF = (False, True)
+#: Which rights the record rule narrows, and whether a User Permission applies as well.
+NARROWED: tuple[tuple[Rule, bool], ...] = (
+    ("no", False),
+    ("no", True),
+    ("read", False),
+    ("write", False),
+    ("both", True),
+)
 ADMIN = "Tenant Admin"
 #: Reads documents, but holds nothing on the type of their rows.
 DOCS_ONLY = "T415 documents only"
@@ -66,6 +75,15 @@ _COLUMNS = {
     PARTY: "ADD COLUMN title text",
     DOC: "ADD COLUMN tag text, ADD COLUMN note text, ADD COLUMN secret text, ADD COLUMN party uuid",
     LINE: "ADD COLUMN qty integer, ADD COLUMN cost integer",
+}
+
+
+#: What a share carries besides reading.
+_CARRIED: dict[Share, tuple[str, ...]] = {
+    "no": (),
+    "read": (),
+    "pass": ("share",),
+    "full": ("write", "submit", "share"),
 }
 
 
@@ -96,13 +114,23 @@ def _reads(doc: Traits, *, grant: Grant, rule: bool, permission: bool) -> bool:
 
 
 def _acts(
-    doc: Traits, *, read: Grant, act: Grant, rule: bool, permission: bool, shareable: bool
+    doc: Traits, *, read: Grant, act: Grant, rule: Rule, permission: bool, right: str
 ) -> bool:
     """The share carries the right, or the role has it on a document the role can read."""
-    if shareable and doc.share == "full":
+    if right in _CARRIED[doc.share]:
         return True
-    alone = Traits(doc.mine, doc.rule_ok, doc.permitted, "no")
-    return act != "none" and _reads(alone, grant=read, rule=rule, permission=permission)
+    if right == "write" and rule in ("write", "both") and not doc.rule_ok:
+        return False
+    alone = replace(doc, share="no")
+    return act != "none" and _reads(
+        alone, grant=read, rule=rule in ("read", "both"), permission=permission
+    )
+
+
+def _holds(doc: Traits, *, act: Grant, right: str, **circumstances: Any) -> bool:
+    """``_acts`` where an owner-only grant counts for own documents only."""
+    owned = act != "own" or doc.mine or right in _CARRIED[doc.share]
+    return owned and _acts(doc, act=act, right=right, **circumstances)
 
 
 async def _drop(admin: asyncpg.Connection) -> None:
@@ -148,7 +176,8 @@ async def _build(admin: asyncpg.Connection) -> None:
     for read, act in itertools.product(GRANTS, GRANTS):
         role = _role(read, act)
         for entity in (DOC, LINE):
-            for grant, rights in ((read, ("read",)), (act, ("write", "submit", "delete"))):
+            changes = ("write", "submit", "delete", "share", "print")
+            for grant, rights in ((read, ("read",)), (act, changes)):
                 if grant != "none":
                     await _grant(admin, entity, role, *rights, own=grant == "own")
 
@@ -223,27 +252,27 @@ class World:
             self.boss if doc.mine else self.user,
         )
         if doc.share != "no":
-            await self.share(document_id, full=doc.share == "full")
+            await self.share(document_id, doc.share)
         return document_id, row_id
 
-    async def share(self, document_id: UUID, *, full: bool) -> None:
+    async def share(self, document_id: UUID, share: Share) -> None:
+        carried = _CARRIED[share]
         await self.admin.execute(
             "INSERT INTO core.doc_share (tenant_id, entity_key, document_id,"
             " shared_with_user_id, can_write, can_submit, can_share)"
-            " VALUES ($1, $2, $3, $4, $5, $5, $5)",
+            " VALUES ($1, $2, $3, $4, $5, $6, $7)",
             self.tenant_id,
             DOC,
             document_id,
             self.user,
-            full,
+            *(right in carried for right in ("write", "submit", "share")),
         )
 
     async def configure(
         self,
         *,
-        rule: bool,
+        rule: Rule,
         permission: bool,
-        apply_to: tuple[str, ...] = ("read", "write"),
         role: str | None = None,
     ) -> None:
         """Switch the record rule and the User Permission; store ``role`` for the inspector."""
@@ -253,7 +282,7 @@ class World:
         await self.admin.execute(
             "DELETE FROM core.user_permission WHERE tenant_id = $1", self.tenant_id
         )
-        if rule:
+        if rule != "no":
             # No roles: it applies to everybody, users without a grant included.
             await self.admin.execute(
                 "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
@@ -264,7 +293,7 @@ class World:
                     {
                         "entity": DOC,
                         "roles": [],
-                        "apply_to": list(apply_to),
+                        "apply_to": ["read", "write"] if rule == "both" else [rule],
                         "filter": {"field": "tag", "op": "=", "value": "ok"},
                     }
                 ),
@@ -388,7 +417,7 @@ async def test_reading_documents_and_their_rows(world: World, grant: Grant) -> N
             doc = Traits(mine, rule_ok, permitted, share)
             made[doc] = await world.add(doc)
         for rule, permission in itertools.product(ON_OFF, ON_OFF):
-            await world.configure(rule=rule, permission=permission)
+            await world.configure(rule="both" if rule else "no", permission=permission)
             documents = await world.listed(_role(grant, "none"), DOC)
             rows = await world.listed(_role(grant, "none"), LINE)
             for doc, (document_id, row_id) in made.items():
@@ -420,21 +449,14 @@ async def test_changing_a_document(world: World, read: Grant, right: str) -> Non
     """Edit, submit and delete, and what the inspector says about them beforehand."""
     wrong: list[str] = []
     acts: tuple[Grant, ...] = ("none", "all")
-    for act, rule, permission in itertools.product(acts, ON_OFF, ON_OFF):
+    for act, (rule, permission) in itertools.product(acts, NARROWED):
         role = _role(read, act)
         await world.configure(rule=rule, permission=permission, role=role)
         app = world.app(role)
         for mine, fits, share in itertools.product(ON_OFF, ON_OFF, SHARES):
             doc = Traits(mine, fits, fits, share)
             document_id, _ = await world.add(doc)
-            expected = _acts(
-                doc,
-                read=read,
-                act=act,
-                rule=rule,
-                permission=permission,
-                shareable=right != "delete",
-            )
+            expected = _acts(doc, read=read, act=act, rule=rule, permission=permission, right=right)
             said = await world.inspected(DOC, document_id, right)
             status = await _run(world, app, right, document_id)
             case = f"{doc} act={act} rule={rule} permission={permission}"
@@ -442,26 +464,28 @@ async def test_changing_a_document(world: World, read: Grant, right: str) -> Non
                 wrong.append(f"{case}: answered {status}")
             if said != expected:
                 wrong.append(f"{case}: the inspector said {said}")
-            visible = _reads(doc, grant=read, rule=rule, permission=permission)
+            visible = _reads(doc, grant=read, rule=rule in ("read", "both"), permission=permission)
             if status == 404 and visible:
                 wrong.append(f"{case}: 404 for a visible document")
     assert not wrong, "\n".join(wrong)
 
 
 @pytest.mark.parametrize("act", GRANTS)
-async def test_writing_to_a_document_and_to_its_row(world: World, act: Grant) -> None:
-    """Files on a document and on its row need the same, owner-only grants included."""
+@pytest.mark.parametrize("read", GRANTS)
+async def test_files_of_a_document_and_of_its_row(world: World, read: Grant, act: Grant) -> None:
+    """Uploads need a visible document that may be written, owner-only grants included."""
     wrong: list[str] = []
-    role = _role("all", act)
+    role = _role(read, act)
     body = {"filename": "x.txt", "size": 1, "content_type": "text/plain"}
-    for rule, permission in itertools.product(ON_OFF, ON_OFF):
+    for rule, permission in NARROWED:
         await world.configure(rule=rule, permission=permission, role=role)
         app = world.app(role)
         for mine, fits, share in itertools.product(ON_OFF, ON_OFF, SHARES):
             doc = Traits(mine, fits, fits, share)
-            expected = _acts(
-                doc, read="all", act=act, rule=rule, permission=permission, shareable=True
-            ) and (share == "full" or act == "all" or mine)
+            visible = _reads(doc, grant=read, rule=rule in ("read", "both"), permission=permission)
+            expected = _holds(
+                doc, read=read, act=act, rule=rule, permission=permission, right="write"
+            )
             for entity, target in zip((DOC, LINE), await world.add(doc), strict=True):
                 said = await world.inspected(entity, target, "write")
                 response = await api_request(
@@ -470,19 +494,147 @@ async def test_writing_to_a_document_and_to_its_row(world: World, act: Grant) ->
                     f"/api/v1/resource/{entity}/{target}/attachments/uploads",
                     json=body,
                 )
-                assert response.status_code in (201, 403, 404), response.text
-                if {said, response.status_code == 201} != {expected}:
+                status = response.status_code
+                assert status in (201, 403, 404), response.text
+                if {said, status == 201} != {expected} or (status == 404 and visible):
                     wrong.append(
                         f"{entity} {doc} rule={rule} permission={permission}:"
-                        f" {response.status_code}, inspector {said}"
+                        f" {status}, inspector {said}"
                     )
     assert not wrong, "\n".join(wrong)
+
+
+async def test_removing_files_asks_the_same(world: World) -> None:
+    """A read rule hides the document, so its files are out of reach as well."""
+    role = _role("all", "all")
+    await world.configure(rule="read", permission=False, role=role)
+    cases: tuple[tuple[bool, Share, int], ...] = (
+        (True, "no", 204),
+        (False, "no", 404),
+        (False, "read", 403),
+        (False, "full", 204),
+    )
+    for rule_ok, share, expected in cases:
+        doc = Traits(mine=False, rule_ok=rule_ok, permitted=True, share=share)
+        for entity, target in zip((DOC, LINE), await world.add(doc), strict=True):
+            file_id = await world.admin.fetchval(
+                "INSERT INTO core.attachment (tenant_id, parent_entity, parent_id, filename,"
+                " content_type, size_bytes, storage_key, status, uploaded_by, attached_at)"
+                " VALUES ($1, $2, $3, 'a', 'text/plain', 1, $4, 'attached', $5, now())"
+                " RETURNING id",
+                world.tenant_id,
+                entity,
+                target,
+                uuid.uuid4().hex,
+                world.boss,
+            )
+            answer = await api_request(
+                world.app(role), "DELETE", f"/api/v1/resource/{entity}/attachments/{file_id}"
+            )
+            assert answer.status_code == expected, (entity, doc, answer.text)
+
+
+@pytest.mark.parametrize("act", GRANTS)
+@pytest.mark.parametrize("read", GRANTS)
+async def test_passing_a_document_on(world: World, read: Grant, act: Grant) -> None:
+    """Shares are listed, added and revoked with ``share`` on it; no right grows on the way."""
+    wrong: list[str] = []
+    role = _role(read, act)
+    app = world.app(role)
+    all_shares: tuple[Share, ...] = ("no", "read", "pass", "full")
+    for (rule, permission), mine, fits, share in itertools.product(
+        NARROWED, ON_OFF, ON_OFF, all_shares
+    ):
+        if (mine, fits) == (False, False) and share == "no":
+            await world.configure(rule=rule, permission=permission)
+        doc = Traits(mine, fits, fits, share)
+        document_id, _ = await world.add(doc)
+        visible = _reads(doc, grant=read, rule=rule in ("read", "both"), permission=permission)
+        held = {
+            right: _holds(doc, read=read, act=act, rule=rule, permission=permission, right=right)
+            for right in ("write", "submit", "share")
+        }
+        named = {"entity_key": DOC, "document_id": str(document_id)}
+        case = f"{doc} rule={rule} permission={permission}"
+        listed = await api_request(app, "GET", "/api/v1/shares", params=named)
+        if (listed.status_code == 200) != held["share"]:
+            wrong.append(f"{case}: listing answered {listed.status_code}")
+        if listed.status_code == 404 and visible:
+            wrong.append(f"{case}: 404 for a visible document")
+        for right in ("read", "write", "submit", "share"):
+            flags = {} if right == "read" else {f"can_{right}": True}
+            given = await api_request(
+                app,
+                "POST",
+                "/api/v1/shares",
+                json={**named, "shared_with_user_id": str(world.boss), **flags},
+            )
+            if (given.status_code == 201) != (held["share"] and held.get(right, True)):
+                wrong.append(f"{case}: giving {right} answered {given.status_code}")
+            await world.admin.execute(
+                "DELETE FROM core.doc_share WHERE document_id = $1 AND shared_with_user_id = $2",
+                document_id,
+                world.boss,
+            )
+        share_id = await world.admin.fetchval(
+            "INSERT INTO core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+            " VALUES ($1, $2, $3, $4) RETURNING id",
+            world.tenant_id,
+            DOC,
+            document_id,
+            world.boss,
+        )
+        revoked = await api_request(app, "DELETE", f"/api/v1/shares/{share_id}")
+        if (revoked.status_code == 204) != held["share"]:
+            wrong.append(f"{case}: revoking answered {revoked.status_code}")
+        if not visible:
+            assert str(document_id) not in revoked.text
+    assert not wrong, "\n".join(wrong)
+
+
+async def test_a_write_share_covers_the_rows(world: World) -> None:
+    """Their base fields can be edited, added to and removed; higher levels stay out of reach."""
+    document_id, row_id = await world.add(
+        Traits(mine=False, rule_ok=True, permitted=True, share="full")
+    )
+    app = world.app(_role("none", "none"))
+    path = f"/api/v1/resource/{DOC}/{document_id}"
+
+    async def save(**changes: Any) -> Any:
+        current = (await api_request(app, "GET", path)).json()
+        return await api_request(
+            app, "PATCH", path, json={"version": current["version"], **changes}
+        )
+
+    lines = (await api_request(app, "GET", path)).json()["lines"]
+    same = await save(lines=lines)
+    assert same.status_code == 200, same.text
+    edited = await save(lines=[{**lines[0], "qty": 8}, {"qty": 1}])
+    assert edited.status_code == 200, edited.text
+    assert [line["qty"] for line in edited.json()["lines"]] == [8, 1]
+    refused = await save(lines=[{**lines[0], "cost": 1}])
+    assert refused.status_code == 400, refused.text
+    cost = await world.admin.fetchval("SELECT cost FROM t415m.line WHERE id = $1", row_id)
+    assert cost == 3
+
+
+async def test_deleting_a_cancelled_document_shows_only_readable_fields(world: World) -> None:
+    role = _role("all", "all")
+    document_id, _ = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="no"))
+    await world.admin.execute("UPDATE t415m.doc SET docstatus = 2 WHERE id = $1", document_id)
+    gone = await api_request(
+        world.app(role), "DELETE", f"/api/v1/resource/{DOC}/{document_id}", json={"version": 1}
+    )
+    assert gone.status_code == 200, gone.text
+    assert gone.json()["deleted_at"]
+    assert gone.json()["tag"] == "ok"
+    assert "secret" not in gone.json()
 
 
 async def test_a_record_rule_for_write_alone_limits_edits(world: World) -> None:
     """The document stays readable; changing it is refused, by the inspector as well."""
     role = _role("all", "all")
-    await world.configure(rule=True, permission=False, apply_to=("write",), role=role)
+    await world.configure(rule="write", permission=False, role=role)
     fits, _ = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="no"))
     off, _ = await world.add(Traits(mine=False, rule_ok=False, permitted=True, share="no"))
     assert await world.listed(role, DOC) == {fits, off}
@@ -496,19 +648,21 @@ async def test_a_record_rule_for_write_alone_limits_edits(world: World) -> None:
 async def test_the_inspector_names_what_decides(world: World) -> None:
     """The layers explain a narrowed role and the share that opens the document anyway."""
     role = _role("all", "all")
-    await world.configure(rule=False, permission=True, role=role)
+    await world.configure(rule="no", permission=True, role=role)
     hidden, _ = await world.add(Traits(mine=False, rule_ok=True, permitted=False, share="no"))
-    shared, _ = await world.add(Traits(mine=False, rule_ok=True, permitted=False, share="read"))
+    shared, row = await world.add(Traits(mine=False, rule_ok=True, permitted=False, share="read"))
     free, _ = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="no"))
 
-    async def effects(document_id: UUID, right: str) -> tuple[bool, dict[str, str]]:
+    async def effects(
+        document_id: UUID, right: str, entity: str = DOC
+    ) -> tuple[bool, dict[str, str]]:
         response = await api_request(
             world.app(ADMIN, world.boss),
             "GET",
             "/api/v1/permissions/inspect",
             params={
                 "user_id": str(world.user),
-                "entity_key": DOC,
+                "entity_key": entity,
                 "right": right,
                 "document_id": str(document_id),
             },
@@ -526,6 +680,19 @@ async def test_the_inspector_names_what_decides(world: World) -> None:
     allowed, layers = await effects(shared, "submit")
     assert not allowed
     assert (layers["shares"], layers["user_permissions"]) == ("neutral", "deny")
+    # Printing shows what is read already: the right on the type is enough.
+    allowed, layers = await effects(shared, "print")
+    assert allowed
+    # A row is explained by the share of its document.
+    await world.configure(rule="no", permission=True, role=_role("none", "none"))
+    allowed, layers = await effects(row, "read", LINE)
+    assert allowed
+    assert (layers["role_rights"], layers["shares"], layers["permlevel"]) == (
+        "deny",
+        "allow",
+        "allow",
+    )
+    await world.configure(rule="no", permission=True, role=role)
     allowed, layers = await effects(free, "submit")
     assert allowed
     assert layers["user_permissions"] == "neutral"
@@ -568,7 +735,7 @@ async def test_a_share_shows_what_the_basic_read_right_shows(world: World) -> No
         return found
 
     by_role = await views(reader)
-    await world.share(shared, full=False)
+    await world.share(shared, "read")
     by_share = await views(guest)
     assert by_share == by_role
     assert by_share[0]["lines"][0]["qty"] == 7
@@ -591,12 +758,10 @@ async def test_modules_ask_the_same_question(world: World) -> None:
     wrong: list[str] = []
     for act, mine, permitted, share in itertools.product(GRANTS, ON_OFF, ON_OFF, SHARES):
         role = _role("all", act)
-        await world.configure(rule=False, permission=True, role=role)
+        await world.configure(rule="no", permission=True, role=role)
         doc = Traits(mine, True, permitted, share)
         document_id, _ = await world.add(doc)
-        expected = _acts(
-            doc, read="all", act=act, rule=False, permission=True, shareable=True
-        ) and (share == "full" or act == "all" or mine)
+        expected = _holds(doc, read="all", act=act, rule="no", permission=True, right="write")
         async with engine_transaction_for(
             user_id=str(world.user), tenant_id=str(world.tenant_id), principal_type="user"
         ) as tx:

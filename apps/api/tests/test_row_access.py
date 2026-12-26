@@ -721,7 +721,7 @@ async def _delete_files(case: Case) -> set[str]:
         response = await case.call(
             "DELETE", f"/api/v1/resource/{case.kind.child}/attachments/{file_id}"
         )
-        assert response.status_code in (204, 404), response.text
+        assert response.status_code in (204, 403, 404), response.text
         if response.status_code == 204:
             seen.add(mark)
     return seen
@@ -736,6 +736,35 @@ async def test_a_read_share_never_lets_a_row_change(pilot: dict[str, Any], kind:
     await _share(case, "B")
     _expect(await _seen(case), {"A", "B"})
     assert await _each(case, "POST", "/attachments/uploads", json=_UPLOAD) == {"A"}
+
+
+async def test_a_write_share_lets_a_guest_edit_the_rows(pilot: dict[str, Any]) -> None:
+    """Rows go back as they were read, though the item they name is not open to the guest.
+
+    Sales orders only: a purchase order's workflow lets named roles edit it.
+    """
+    kind = SALES
+    case = await _seed(pilot, kind)
+    await _share(case, "A", can_write=True)
+    guest = case.as_user(case.user, ("Visitor",))
+    path = f"/api/v1/resource/{kind.parent}/{case.documents['A']}"
+
+    async def save(**changes: Any) -> httpx.Response:
+        order = (await guest.call("GET", path)).json()
+        lines = [{**order["lines"][0], **changes}]
+        return await guest.call("PATCH", path, json={"version": order["version"], "lines": lines})
+
+    same = await save()
+    assert same.status_code == 200, same.text
+    edited = await save(qty="4")
+    assert edited.status_code == 200, edited.text
+    assert (edited.json()["lines"][0]["id"], edited.json()["lines"][0]["qty"]) == (
+        case.rows["A"],
+        "4",
+    )
+    # A new link still needs a target the guest may read.
+    other_item = await save(item=pilot["masters"]["item_a"]["id"])
+    assert other_item.status_code == 400, other_item.text
 
 
 @CHILD_TYPES
