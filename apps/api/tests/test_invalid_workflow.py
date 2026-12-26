@@ -247,6 +247,27 @@ async def test_a_workflow_without_readable_states_blocks_too(
     assert (await _create_widget(boss))["workflow_state"] is None
 
 
+async def test_a_broken_workflow_keeps_its_field_locks(approvals: dict[str, Any]) -> None:
+    """The locks that can still be read hold; one that cannot closes the state."""
+    boss = _boss(approvals)
+    draft = await _create_widget(boss, status="Active")
+    broken = _own_workflow(read_only=["widget_name"], edit_roles=None)
+    broken["transitions"][1]["name"] = "submit"
+    path = f"{RESOURCE}/{draft['id']}"
+
+    async def edit(locks: Any, **values: str) -> tuple[int, str]:
+        broken["states"][0]["read_only"] = locks
+        await _store_workflow(approvals, broken)
+        answer = await _request(boss, "PATCH", path, json={"version": 1, **values})
+        return answer.status_code, answer.text
+
+    status, text = await edit(["widget_name"], widget_name="New")
+    assert (status, "read-only in state 'Draft'" in text) == (400, True), text
+    for unreadable in (["widget_name", 7], "widget_name"):
+        assert (await edit(unreadable, status="Active"))[0] == 403
+    assert (await edit(["widget_name"], status="Active"))[0] == 200
+
+
 REVISE = {"name": "Revise", "from": "Rejected", "to": "Draft", "roles": ["Purchase User"]}
 
 
@@ -316,6 +337,39 @@ async def test_a_new_module_step_is_offered_and_work_goes_on(approvals: dict[str
     assert (await _request(boss, "GET", META)).json()["workflow_offers"] == []
 
 
+async def test_only_the_steps_of_this_upgrade_are_announced(approvals: dict[str, Any]) -> None:
+    """A step the tenant left out on purpose is offered, not announced again."""
+    await _own_copy(approvals)
+    withdraw = {**REVISE, "name": "Withdraw", "from": "Pending Approval"}
+    announced = await _upgrade_module(
+        approvals, _module_version(REVISE), _module_version(REVISE, withdraw)
+    )
+    assert announced == [["Withdraw: Pending Approval → Draft"]]
+    meta = (await _request(_boss(approvals), "GET", META)).json()
+    assert [step["name"] for step in meta["workflow_offers"]] == ["Revise", "Withdraw"]
+
+
+async def test_the_problem_is_told_in_the_readers_language(approvals: dict[str, Any]) -> None:
+    boss = _boss(approvals)
+    draft = await _create_widget(boss, status="Active")
+    await _drop_field(approvals)
+    in_hungarian = {"headers": {"Accept-Language": "hu"}}
+    problem = f"a(z) „Draft” állapot ismeretlen mezőt zárol: {FIELD}"
+    assert (await _request(boss, "GET", META, **in_hungarian)).json()["workflow_problem"] == problem
+    designer = await _request(boss, "GET", f"{META}/workflow", **in_hungarian)
+    assert designer.json()["orphan_reason"] == problem
+    [listed] = (await _request(boss, "GET", f"{META}/orphans", **in_hungarian)).json()
+    assert listed["orphan_reason"] == problem
+    refused = await _request(
+        boss,
+        "POST",
+        f"{RESOURCE}/{draft['id']}/actions/submit",
+        json={"version": 1},
+        **in_hungarian,
+    )
+    assert problem in refused.json()["detail"]
+
+
 async def test_a_copy_looser_than_the_new_module_version_blocks(
     approvals: dict[str, Any],
 ) -> None:
@@ -356,6 +410,8 @@ async def test_administrators_see_and_fix_it(approvals: dict[str, Any]) -> None:
     [told] = [json.loads(row["payload"]) for row in payloads]
     assert told["entity"] == WIDGET
     assert FIELD in told["reason"]
+    [message] = told["problem"]["messages"]
+    assert message["args"]["field"] == FIELD
 
     fixed = await _request(boss, "PUT", f"{META}/workflow", json=_own_workflow(read_only=[]))
     assert fixed.status_code == 200, fixed.text
@@ -372,6 +428,24 @@ async def test_a_field_the_workflow_locks_cannot_be_deleted(approvals: dict[str,
     assert (await _request(boss, "GET", f"{META}/workflow")).json()["orphan_reason"] is None
     await _request(boss, "PUT", f"{META}/workflow", json=_own_workflow(read_only=[]))
     deleted = await _request(boss, "DELETE", f"{META}/custom-fields/{FIELD}")
+    assert deleted.status_code == 204, deleted.text
+
+
+async def test_a_broken_workflow_does_not_keep_other_fields_from_being_deleted(
+    approvals: dict[str, Any],
+) -> None:
+    boss = _boss(approvals)
+    field = {"name": "x_other", "type": "data", "label": "Other"}
+    assert (await _request(boss, "POST", f"{META}/custom-fields", json=field)).is_success
+    async with _admin() as admin:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1 AND payload->>'name' = $2",
+            approvals["tenant_id"],
+            FIELD,
+        )
+    invalidate_all_cached()
+    assert (await _request(boss, "GET", META)).json()["workflow_problem"] is not None
+    deleted = await _request(boss, "DELETE", f"{META}/custom-fields/x_other")
     assert deleted.status_code == 204, deleted.text
 
 

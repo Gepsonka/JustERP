@@ -10,12 +10,14 @@ Tenant Admin gets one in-app message.
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from typing import Any
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
-from erp_core.i18n import kernel_translate
+from erp_core.i18n import LocalizedText, Message, kernel_translate
+from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_entity, resolve_label
 from erp_core.metadata.customizations import WORKFLOW_INVALID_EVENT, WORKFLOW_STEPS_EVENT
 
 from erp_notifications.service import CHANNEL_IN_APP, notify
@@ -35,11 +37,15 @@ async def warn_invalid_workflow(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         ctx,
         title="workflow.invalid.title",
         message="error.code.workflow_invalid",
-        args={
-            "entity": str(event.payload.get("entity")),
-            "problem": str(event.payload.get("reason")),
-        },
+        entity=str(event.payload["entity"]),
+        args={"problem": _problem(event.payload["problem"])},
     )
+
+
+def _problem(payload: Mapping[str, Any]) -> LocalizedText:
+    """What is wrong, as the event carries it."""
+    messages = [Message(item["key"], item["args"]) for item in payload["messages"]]
+    return LocalizedText(payload["source"], messages)
 
 
 @on_event(WORKFLOW_STEPS_EVENT, registry=handlers)
@@ -49,15 +55,13 @@ async def announce_workflow_steps(event: WorkerEvent, ctx: Any) -> dict[str, Any
         ctx,
         title="workflow.offers.title",
         message="workflow.offers.message",
-        args={
-            "entity": str(event.payload.get("entity")),
-            "steps": ", ".join(str(step) for step in event.payload.get("steps") or []),
-        },
+        entity=str(event.payload["entity"]),
+        args={"steps": LocalizedText(", ".join(event.payload["steps"]))},
     )
 
 
 async def _tell_administrators(
-    ctx: Any, *, title: str, message: str, args: dict[str, Any]
+    ctx: Any, *, title: str, message: str, entity: str, args: Mapping[str, LocalizedText]
 ) -> dict[str, Any]:
     """One in-app message to every Tenant Admin, in the company's language."""
     tenant_id = UUID(str(ctx.tenant_id))
@@ -67,14 +71,16 @@ async def _tell_administrators(
         )
         or "en"
     )
+    texts = {name: value.text(language) for name, value in args.items()}
+    texts["entity"] = await _entity_label(ctx.connection, entity, language)
     try:
         result = await notify(
             ctx.connection,
             tenant_id=tenant_id,
             template="admin_warning",
             context={
-                "title": kernel_translate(title, language=language, args=args),
-                "message": kernel_translate(message, language=language, args=args),
+                "title": kernel_translate(title, language=language, args=texts),
+                "message": kernel_translate(message, language=language, args=texts),
             },
             role="Tenant Admin",
             channels=[CHANNEL_IN_APP],
@@ -84,3 +90,14 @@ async def _tell_administrators(
         logger.warning("nobody told about a workflow of tenant %s: %s", tenant_id, exc)
         return {"notified": 0}
     return {"notified": len(result.ids)}
+
+
+async def _entity_label(connection: Any, entity: str, language: str) -> str:
+    """What the company's screens call the entity."""
+    stored = await connection.fetchval("SELECT label FROM meta.entity WHERE key = $1", entity)
+    return resolve_label(
+        label_path_for_entity(entity),
+        str(stored or entity),
+        language=language,
+        catalogs=label_catalogs(entity, language),
+    )

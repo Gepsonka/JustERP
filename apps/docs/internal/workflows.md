@@ -187,17 +187,19 @@ a field it locks, or made the module workflow, its ceiling, stricter. It then
 fails closed (#424):
 
 - `_compile_workflow` keeps the workflow and sets
-  `CompiledEntity.workflow_problem`. The rest of the entity compiles.
+  `CompiledEntity.workflow_problem`, a `LocalizedText`: catalog messages
+  (`workflow.problem.*`) that the API and the notification put into the
+  reader's language. The rest of the entity compiles.
 - Submit, cancel and every transition answer `400` with code
   `workflow_invalid`, the problem, and who can fix it. The kernel's write hook
   treats the entity as one with a workflow, so raw writes are refused too.
   Only `skip_workflow` still works: those documents never take the workflow.
 - Edits follow the `edit_roles` and `read_only` of the stored states. If the
   definition cannot even be normalized, `salvage_workflow` reads what it can;
-  an unreadable edit rule locks the state.
+  a state whose roles or field locks are unreadable is locked for everyone.
 - `erp modules upgrade` prints `APPROVALS BLOCKED`, flags the row and emits
   `core.workflow_invalid` once. The notifications module turns that into an
-  in-app message to every Tenant Admin. `GET .../workflow` and
+  in-app message to every Tenant Admin, in the company's language. `GET .../workflow` and
   `GET .../orphans` report the problem without waiting for the flag.
 - Deleting a custom field that a state locks is refused.
 - A configuration file with a workflow that is invalid in the target tenant

@@ -16,12 +16,16 @@ import importlib.resources
 import importlib.util
 import json
 import threading
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final
 
 from erp_core.i18n import messageformat as _messageformat
 from erp_core.i18n.registry import DEFAULT_LANGUAGE, fallback_chain
 
 __all__ = [
+    "LocalizedText",
+    "Message",
     "available_catalogs",
     "catalog_keys",
     "installed_module_namespaces",
@@ -229,3 +233,36 @@ def translate(
     if dot and is_module_namespace(namespace):
         return module_translate(namespace, key, language=language, args=args, default=default)
     return kernel_translate(key, language=language, args=args, default=default)
+
+
+@dataclass(frozen=True)
+class Message:
+    """A catalog message with its arguments, not yet in any language."""
+
+    key: str
+    args: Mapping[str, str]
+
+    def text(self, language: str = DEFAULT_LANGUAGE) -> str:
+        """The message in ``language``."""
+        return translate(self.key, language=language, args=dict(self.args))
+
+
+@dataclass(frozen=True)
+class LocalizedText:
+    """Text whose reader, and so whose language, is known only when it is shown.
+
+    ``messages`` are rendered one after the other. Without any, ``source``
+    (English) is all there is. ``str()`` is the English text.
+    """
+
+    source: str = ""
+    messages: Sequence[Message] = ()
+
+    def text(self, language: str = DEFAULT_LANGUAGE) -> str:
+        """The text in ``language``."""
+        if not self.messages:
+            return self.source
+        return "; ".join(message.text(language) for message in self.messages)
+
+    def __str__(self) -> str:
+        return self.text()

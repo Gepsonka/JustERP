@@ -10,11 +10,12 @@ and identifiers stay English.
 
 from __future__ import annotations
 
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import kernel_translate, template_for, translate
+from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.i18n import LocalizedText, kernel_translate, template_for, translate
 from erp_core.i18n.catalog import is_module_namespace
 from erp_core.i18n.messageformat import MessageFormatError, analyze_message
 from erp_core.i18n.metadata_labels import merge_overrides
@@ -27,8 +28,11 @@ from erp_core.i18n.registry import (
     negotiate_language,
     parse_accept_language,
 )
+from fastapi import Depends, Request
 
 __all__ = [
+    "CallerLanguage",
+    "caller_language",
     "error_template_key",
     "fetch_string_overrides",
     "fetch_tenant_language",
@@ -165,7 +169,10 @@ def _entry_params(entry: dict[str, str]) -> dict[str, Any]:
 def localize_detail(exc: BaseException, *, language: str) -> str:
     """Localized detail for a coded error, else the English source text."""
     code = getattr(exc, "code", None)
-    params = dict(getattr(exc, "params", None) or {})
+    params = {
+        name: value.text(language) if isinstance(value, LocalizedText) else value
+        for name, value in (getattr(exc, "params", None) or {}).items()
+    }
     if not code:
         return str(exc)
     template_key = error_template_key(code)
@@ -226,6 +233,24 @@ async def resolve_request_language(
     allowed = allowed_languages(configured)
     preferences = [user_language or "", default or "", *parse_accept_language(accept_language)]
     return negotiate_language(preferences, allowed=allowed)
+
+
+async def caller_language(request: Request, ctx: CurrentContext, tx: TransactionContext) -> str:
+    """The language to answer the caller in (:func:`resolve_request_language`)."""
+    try:
+        user = UUID(ctx.user_id)
+    except ValueError:
+        user = None
+    return await resolve_request_language(
+        tx.connection,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=user,
+        accept_language=request.headers.get("accept-language"),
+    )
+
+
+#: Dependency form of :func:`caller_language`.
+CallerLanguage = Annotated[str, Depends(caller_language)]
 
 
 async def fetch_string_overrides(

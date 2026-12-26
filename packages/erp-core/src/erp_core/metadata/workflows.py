@@ -19,14 +19,16 @@ from __future__ import annotations
 import re
 from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from datetime import date
-from typing import Any, Final
+from typing import Any, Final, NamedTuple
 
 from erp_core import errors
+from erp_core.i18n.catalog import LocalizedText, Message
 
 __all__ = [
     "ALLOWED_DOCSTATUS_MOVES",
     "RESERVED_EVENT_NAMES",
     "RESERVED_TRANSITION_NAMES",
+    "InvalidWorkflow",
     "cancels_by_transition",
     "check_skip_reason",
     "check_tenant_workflow",
@@ -60,8 +62,26 @@ ALLOWED_DOCSTATUS_MOVES: Final = frozenset({(0, 0), (0, 1), (1, 1), (1, 2)})
 #: (``POST .../actions/{action}``): a transition of that name could never run.
 RESERVED_TRANSITION_NAMES: Final = frozenset({"submit", "cancel", "amend"})
 
-#: What is wrong with a tenant's workflow: the field to mark, and the message.
-type Problem = tuple[str, str]
+
+class Problem(NamedTuple):
+    """One thing that is wrong with a workflow, and the field to mark for it."""
+
+    field: str
+    message: Message
+
+
+class InvalidWorkflow(errors.ValidationError):
+    """A workflow refused for ``problems``, which a reader's language can show."""
+
+    def __init__(self, problems: Sequence[Problem], *, source: str) -> None:
+        self.problem = LocalizedText(messages=[found.message for found in problems])
+        super().__init__(
+            f"{source}: {self.problem}",
+            field_errors=[
+                {"field": found.field, "message": found.message.text()} for found in problems
+            ],
+        )
+
 
 _STYLE_TOKENS: Final = frozenset({"neutral", "info", "success", "warning", "danger"})
 
@@ -565,7 +585,7 @@ def check_tenant_workflow(
     problems = [] if base is None else list(_ceiling_problems(base, workflow))
     unknown = unknown_locked_field(workflow, field_names)
     if unknown is not None:
-        problems.append(("states", unknown))
+        problems.append(Problem("states", unknown))
     _refuse_problems(problems, source=source)
     if submittable:
         require_submitted_state(workflow, source=source)
@@ -578,20 +598,25 @@ def require_submitted_state(workflow: Mapping[str, Any], *, source: str) -> None
     Its transitions are the only way to submit, so drafts would stay drafts.
     """
     if first_state_with(workflow, 1) is None:
-        raise _fail(
-            source,
-            "documents of this type are submitted, but no state is a submitted one"
-            " (docstatus 1): add one with a transition into it",
-            field_name="states",
-        )
+        missing = _problem("workflow.problem.no_submitted_state", field="states")
+        raise InvalidWorkflow([missing], source=source)
 
 
-def unknown_locked_field(workflow: Mapping[str, Any], field_names: Collection[str]) -> str | None:
+def _problem(key: str, *, field: str = "workflow", **args: str) -> Problem:
+    return Problem(field, Message(key, args))
+
+
+def unknown_locked_field(
+    workflow: Mapping[str, Any], field_names: Collection[str]
+) -> Message | None:
     """What to say about the first ``read_only`` entry that is no field of the entity."""
     for state in workflow["states"]:
         for field_name in state["read_only"]:
             if field_name not in field_names:
-                return f"state {state['name']!r} locks unknown field {field_name!r}"
+                return Message(
+                    "workflow.problem.unknown_field",
+                    {"state": str(state["name"]), "field": str(field_name)},
+                )
     return None
 
 
@@ -600,8 +625,8 @@ def salvage_workflow(payload: Any, *, name: str) -> dict[str, Any]:
 
     The entity's documents cannot move while its workflow is invalid, but
     drafts stay editable, so the states' edit rules must still hold: a draft
-    waiting for approval must not open up. An edit rule that cannot be read
-    locks the state. The transitions are kept for the designer only.
+    waiting for approval must not open up. A state whose roles or locked fields
+    cannot be read is locked: nobody edits. The transitions are kept for the designer only.
     """
     data = payload if isinstance(payload, Mapping) else {}
     states = [
@@ -609,7 +634,7 @@ def salvage_workflow(payload: Any, *, name: str) -> dict[str, Any]:
             "name": raw["name"],
             "docstatus": raw.get("docstatus") if raw.get("docstatus") in (1, 2) else 0,
             "style": "neutral",
-            "edit_roles": None if raw.get("edit_roles") is None else _strings(raw["edit_roles"]),
+            "edit_roles": _salvaged_roles(raw),
             "read_only": _strings(raw.get("read_only")),
             "sla_hours": None,
             "notify_roles": [],
@@ -641,6 +666,14 @@ def salvage_workflow(payload: Any, *, name: str) -> dict[str, Any]:
     return salvaged
 
 
+def _salvaged_roles(state: Mapping[str, Any]) -> list[str] | None:
+    """Who may still edit in a state of a workflow that no longer validates."""
+    locks, roles = state.get("read_only"), state.get("edit_roles")
+    if locks is not None and (not isinstance(locks, list) or len(_strings(locks)) < len(locks)):
+        return []
+    return None if roles is None else _strings(roles)
+
+
 def _mappings(value: Any) -> list[Mapping[str, Any]]:
     return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
 
@@ -649,13 +682,13 @@ def _strings(value: Any) -> list[str]:
     return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
 
 
-def invalid_workflow_refusal(entity_key: str, problem: str) -> errors.ValidationError:
+def invalid_workflow_refusal(entity_key: str, problem: LocalizedText) -> errors.ValidationError:
     """The refusal of every move while the entity's own workflow is invalid (#424)."""
     return errors.ValidationError(
         f"{entity_key} documents cannot be submitted, cancelled or moved: their approval"
         f" workflow is invalid ({problem}). A Tenant Admin can fix or reset it in the"
         " workflow designer.",
-        field_errors=[{"field": "action", "message": problem}],
+        field_errors=[{"field": "action", "message": str(problem)}],
         code="workflow_invalid",
         params={"entity": entity_key, "problem": problem},
     )
@@ -696,10 +729,7 @@ def _refuse_problems(problems: Iterable[Problem], *, source: str) -> None:
     """Raise one error for all ``problems``; none passes."""
     found = list(problems)
     if found:
-        raise errors.ValidationError(
-            f"{source}: {'; '.join(detail for _, detail in found)}",
-            field_errors=[{"field": field, "message": detail} for field, detail in found],
-        )
+        raise InvalidWorkflow(found, source=source)
 
 
 def _ceiling_problems(base: Mapping[str, Any], tenant: Mapping[str, Any]) -> Iterator[Problem]:
@@ -715,10 +745,10 @@ def _ceiling_problems(base: Mapping[str, Any], tenant: Mapping[str, Any]) -> Ite
         state["name"]: state for state in tenant.get("states", []) if isinstance(state, Mapping)
     }
     if cancels_by_transition(base) and not cancels_by_transition(tenant):
-        yield "workflow", "tenant workflow may not leave out the module's cancelled state"
+        yield _problem("workflow.problem.no_cancelled_state")
     start, own_start = _first_state(base), _first_state(tenant)
     if own_start in base_states and own_start != start:
-        yield "workflow", f"documents must start in the module state {start!r}"
+        yield _problem("workflow.problem.start_state", state=start)
     for state_name, base_state in base_states.items():
         if state_name not in tenant_states:
             continue
@@ -726,10 +756,7 @@ def _ceiling_problems(base: Mapping[str, Any], tenant: Mapping[str, Any]) -> Ite
         assert isinstance(base_state, Mapping)
         assert isinstance(tenant_state, Mapping)
         if tenant_state.get("docstatus", 0) != base_state.get("docstatus", 0):
-            yield (
-                "workflow",
-                f"tenant workflow may not change docstatus of module state {state_name!r}",
-            )
+            yield _problem("workflow.problem.docstatus_changed", state=state_name)
         yield from _edit_rights_problems(base_state, tenant_state)
     base_by_key = {
         (item["from"], item["name"]): item for item in base_transitions if isinstance(item, Mapping)
@@ -746,38 +773,19 @@ def _ceiling_problems(base: Mapping[str, Any], tenant: Mapping[str, Any]) -> Ite
             continue
         assert isinstance(tenant_item, Mapping)
         if tenant_item.get("to") != base_item.get("to"):
-            action_name = base_item["name"]
-            yield (
-                "workflow",
-                f"tenant workflow may not retarget module transition {action_name!r}",
-            )
+            yield _problem("workflow.problem.step_retargeted", step=base_item["name"])
         base_roles = set(base_item.get("roles") or [])
         tenant_roles = set(tenant_item.get("roles") or [])
         if not tenant_roles:
-            action_name = base_item["name"]
-            yield (
-                "workflow",
-                (
-                    f"tenant workflow may not leave module transition {action_name!r} "
-                    "with no roles (narrow, never empty)"
-                ),
-            )
+            yield _problem("workflow.problem.step_without_roles", step=base_item["name"])
         if not tenant_roles.issubset(base_roles):
-            action_name = base_item["name"]
-            added = sorted(tenant_roles - base_roles)
-            yield (
-                "workflow",
-                (
-                    f"tenant workflow may not add {added!r} to module transition"
-                    f" {action_name!r} (roles may only narrow, never widen)"
-                ),
+            yield _problem(
+                "workflow.problem.roles_added",
+                step=base_item["name"],
+                roles=", ".join(sorted(tenant_roles - base_roles)),
             )
         if base_item.get("require_comment") and not tenant_item.get("require_comment"):
-            action_name = base_item["name"]
-            yield (
-                "workflow",
-                f"tenant workflow may not drop require_comment of transition {action_name!r}",
-            )
+            yield _problem("workflow.problem.comment_dropped", step=base_item["name"])
         yield from _condition_ceiling_problems(base_item, tenant_item)
     yield from _side_states_problems(base, tenant, base_by_key, tenant_by_key)
 
@@ -791,19 +799,20 @@ def _edit_rights_problems(limit: Mapping[str, Any], state: Mapping[str, Any]) ->
     """``state`` lets no role edit, and no field change, that ``limit`` does not."""
     allowed, roles = limit.get("edit_roles"), state.get("edit_roles")
     if allowed is not None and (roles is None or not set(roles) <= set(allowed)):
-        who = ", ".join(allowed) or "nobody"
-        yield (
-            "states",
-            (
-                f"state {state['name']!r} may be edited only by {who}, as {limit['name']!r} in the"
-                " module's workflow"
-            ),
+        yield _problem(
+            "workflow.problem.edit_roles_added" if allowed else "workflow.problem.edit_opened",
+            field="states",
+            state=state["name"],
+            module_state=limit["name"],
+            roles=", ".join(allowed),
         )
     unlocked = sorted(set(limit.get("read_only") or []) - set(state.get("read_only") or []))
     if unlocked:
-        yield (
-            "states",
-            f"state {state['name']!r} must keep the module's lock on {', '.join(unlocked)}",
+        yield _problem(
+            "workflow.problem.lock_dropped",
+            field="states",
+            state=state["name"],
+            fields=", ".join(unlocked),
         )
 
 
@@ -840,15 +849,8 @@ def _condition_ceiling_problems(
     if not base_condition:
         return
     base_text = str(base_condition).strip()
-    allowed = f"keep {base_text!r}, or tighten it: '({base_text}) and (<your condition>)'"
     if not isinstance(tenant_condition, str) or not tenant_condition.strip():
-        yield (
-            "workflow",
-            (
-                f"tenant workflow may not remove the condition of transition {action_name!r}:"
-                f" {allowed}"
-            ),
-        )
+        yield _problem("workflow.problem.condition_removed", step=action_name, condition=base_text)
         return
     tenant_text = tenant_condition.strip()
     if tenant_text == base_text:
@@ -860,18 +862,11 @@ def _condition_ceiling_problems(
             try:
                 parse(extra)
             except ExpressionSyntaxError as exc:
-                yield (
-                    "workflow",
-                    (
-                        f"tenant workflow adds an invalid condition clause to transition"
-                        f" {action_name!r}: {exc}"
-                    ),
+                yield _problem(
+                    "workflow.problem.condition_invalid", step=action_name, detail=str(exc)
                 )
             return
-    yield (
-        "workflow",
-        f"tenant workflow may not replace the condition of transition {action_name!r}: {allowed}",
-    )
+    yield _problem("workflow.problem.condition_replaced", step=action_name, condition=base_text)
 
 
 def _side_states_problems(
@@ -920,13 +915,11 @@ def _side_states_problems(
         from_module = from_name in module_states
         to_module = to_name in module_states
         if from_module and to_module:
-            yield (
-                "workflow",
-                (
-                    f"tenant workflow may not add transition {item['name']!r} from"
-                    f" {from_name!r} to {to_name!r}: new paths between module states"
-                    " bypass the module's approvals (add a side state instead)"
-                ),
+            yield _problem(
+                "workflow.problem.path_added",
+                step=item["name"],
+                from_state=from_name,
+                to_state=to_name,
             )
         if not from_module and not to_module:
             union(from_name, to_name)
@@ -945,27 +938,22 @@ def _side_states_problems(
             if to_name in members and from_name in module_states:
                 incident.add(from_name)
         if len(incident) != 1:
-            names = sorted(members)
-            yield (
-                "workflow",
-                (
-                    f"tenant state(s) {names!r} must attach to exactly one module state"
-                    f" (touches {sorted(incident) or 'none'}): side states may only loop"
-                    " through their own module state"
-                ),
+            yield _problem(
+                "workflow.problem.side_state_hosts",
+                states=", ".join(sorted(members)),
+                hosts=", ".join(sorted(incident)) or "-",
             )
             continue
         host = next(iter(incident))
         host_docstatus = module_states[host].get("docstatus", 0)
         if _first_state(tenant) in members and host != _first_state(base):
-            yield "workflow", f"documents must start in the module state {_first_state(base)!r}"
+            yield _problem("workflow.problem.start_state", state=_first_state(base))
         for name in sorted(members):
             if tenant_states[name].get("docstatus", 0) != host_docstatus:
-                yield (
-                    "workflow",
-                    (
-                        f"tenant state {name!r} must share the docstatus of its module"
-                        f" state {host!r} ({host_docstatus})"
-                    ),
+                yield _problem(
+                    "workflow.problem.side_state_docstatus",
+                    state=name,
+                    module_state=host,
+                    docstatus=str(host_docstatus),
                 )
             yield from _edit_rights_problems(module_states[host], tenant_states[name])

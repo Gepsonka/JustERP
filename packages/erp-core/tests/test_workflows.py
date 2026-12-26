@@ -211,7 +211,7 @@ def test_a_copy_without_the_cancelled_state_is_looser() -> None:
 
 @pytest.mark.parametrize("roles", [None, ["Purchase User"]])
 def test_a_state_may_not_open_to_more_editors(roles: list[str] | None) -> None:
-    with pytest.raises(errors.ValidationError, match="edited only by nobody"):
+    with pytest.raises(errors.ValidationError, match="nobody may edit in state 'Pending Approval'"):
         _ceiling(lambda payload: _state(payload, "Pending Approval").update(edit_roles=roles))
 
 
@@ -244,7 +244,7 @@ def _hold(payload: dict[str, Any], **state: Any) -> None:
 
 def test_a_side_state_is_no_way_around_the_edit_rights() -> None:
     _ceiling(lambda payload: _hold(payload, edit_roles=[]))
-    with pytest.raises(errors.ValidationError, match="'On Hold' may be edited only by nobody"):
+    with pytest.raises(errors.ValidationError, match="nobody may edit in state 'On Hold'"):
         _ceiling(_hold)
 
 
@@ -371,8 +371,8 @@ def test_ceiling_names_every_problem_and_the_condition_to_keep() -> None:
     message = str(refused.value)
     for name, condition in kept.items():
         assert f"condition of transition {name!r}: keep {condition!r}" in message
-        assert f"({condition}) and (<your condition>)" in message
-    assert "'Pending Approval' may be edited only by nobody" in message
+        assert f"({condition}) and (…)" in message
+    assert "nobody may edit in state 'Pending Approval'" in message
     assert [item["field"] for item in refused.value.field_errors] == [
         "states",
         "workflow",

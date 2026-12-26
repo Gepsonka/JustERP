@@ -38,6 +38,7 @@ from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
 from erp_api.companies import created_by
+from erp_api.i18n import CallerLanguage
 from erp_api.models import STANDARD_COLUMNS
 from erp_api.ratelimit import require_rate_limit
 
@@ -843,7 +844,7 @@ def _override_to_response(
     )
 
 
-def _orphan_state(row: Any, document: CompiledEntity) -> dict[str, Any]:
+def _orphan_state(row: Any, document: CompiledEntity, language: str) -> dict[str, Any]:
     """``orphaned`` and ``orphan_reason`` of one customization row.
 
     The compiler decides for a workflow, on every read; the flag that an
@@ -851,7 +852,8 @@ def _orphan_state(row: Any, document: CompiledEntity) -> dict[str, Any]:
     """
     if str(row["kind"]) == _WORKFLOW_KIND:
         problem = document.workflow_problem
-        return {"orphaned": problem is not None, "orphan_reason": problem}
+        reason = problem.text(language) if problem is not None else None
+        return {"orphaned": problem is not None, "orphan_reason": reason}
     return {"orphaned": bool(row["is_orphaned"]), "orphan_reason": row["orphan_reason"]}
 
 
@@ -865,7 +867,11 @@ def _orphan_state(row: Any, document: CompiledEntity) -> dict[str, Any]:
     },
 )
 async def list_customizations(
-    entity: str, ctx: CurrentContext, tx: TransactionContext, kind: str | None = None
+    entity: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    language: CallerLanguage,
+    kind: str | None = None,
 ) -> list[CustomizationItem]:
     """Return this tenant's customization rows in entity scope (any kind)."""
     document = await _compiled_for_customization(entity, ctx, tx)
@@ -897,7 +903,7 @@ async def list_customizations(
                 kind=str(row["kind"]),
                 target=str(row["target"]),
                 payload=payload if payload is not None else {},
-                **_orphan_state(row, document),
+                **_orphan_state(row, document, language),
             )
         )
     return items
@@ -1268,7 +1274,7 @@ async def preview_customization(
     },
 )
 async def list_orphans(
-    entity: str, ctx: CurrentContext, tx: TransactionContext
+    entity: str, ctx: CurrentContext, tx: TransactionContext, language: CallerLanguage
 ) -> list[CustomizationItem]:
     """Return rows that no longer apply so an admin can fix, discard or re-point them.
 
@@ -1287,7 +1293,7 @@ async def list_orphans(
     )
     items: list[CustomizationItem] = []
     for row in rows:
-        state = _orphan_state(row, document)
+        state = _orphan_state(row, document, language)
         if not state["orphaned"]:
             continue
         payload = _coerce_payload(row["payload"])
@@ -1635,7 +1641,7 @@ def _check_workflow_candidate(
 
 
 async def _workflow_response(
-    entity: str, ctx: CurrentContext, tx: TransactionContext
+    entity: str, ctx: CurrentContext, tx: TransactionContext, language: str
 ) -> WorkflowResponse:
     """Build the effective-workflow response (base plus tenant override)."""
     document = await _compiled_for_customization(entity, ctx, tx)
@@ -1648,13 +1654,14 @@ async def _workflow_response(
         ctx.tenant_id,
     )
     effective = document.workflow if isinstance(document.workflow, dict) else None
+    problem = document.workflow_problem
     return WorkflowResponse(
         entity=entity,
         workflow=dict(effective) if effective else None,
         base=base,
         customized=customized,
-        orphaned=document.workflow_problem is not None,
-        orphan_reason=document.workflow_problem,
+        orphaned=problem is not None,
+        orphan_reason=problem.text(language) if problem is not None else None,
     )
 
 
@@ -1668,12 +1675,12 @@ async def _workflow_response(
     },
 )
 async def get_workflow(
-    entity: str, ctx: CurrentContext, tx: TransactionContext
+    entity: str, ctx: CurrentContext, tx: TransactionContext, language: CallerLanguage
 ) -> WorkflowResponse:
     """Return the module workflow plus the tenant's override (if any)."""
     await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
-    return await _workflow_response(entity, ctx, tx)
+    return await _workflow_response(entity, ctx, tx, language)
 
 
 @router.put(
@@ -1687,7 +1694,11 @@ async def get_workflow(
     },
 )
 async def put_workflow(
-    entity: str, body: WorkflowPutRequest, ctx: CurrentContext, tx: TransactionContext
+    entity: str,
+    body: WorkflowPutRequest,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    language: CallerLanguage,
 ) -> WorkflowResponse:
     """Validate (shape, ceiling, preview) then upsert the single workflow row."""
     await _require_admin(entity, ctx, tx)
@@ -1738,7 +1749,7 @@ async def put_workflow(
             {"payload": json.dumps(stored), "updated_at": NOW, **_LIVE_AGAIN},
         )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return await _workflow_response(entity, ctx, tx)
+    return await _workflow_response(entity, ctx, tx, language)
 
 
 @router.delete(

@@ -27,11 +27,12 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
 from erp_core.data.writes import NOW, Coalesce, update
+from erp_core.i18n.catalog import LocalizedText
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
@@ -653,7 +654,9 @@ async def load_patch_fields(connection: Any) -> dict[str, dict[str, set[str]]]:
     return fields
 
 
-async def _workflow_problem(connection: Any, *, tenant_id: Any, entity_key: str) -> str | None:
+async def _workflow_problem(
+    connection: Any, *, tenant_id: Any, entity_key: str
+) -> LocalizedText | None:
     """What the compiler finds wrong with the tenant's workflow for one entity."""
     from erp_core.db import EngineTransaction
     from erp_core.metadata.compiler import get_compiled_entity
@@ -791,14 +794,16 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
             active_fields=fields,
             active_views=active_views,
         )
+        problem: LocalizedText | None = None
         if reason is None and kind == "workflow" and entity_key is not None:
             try:
-                reason = await _workflow_problem(
+                problem = await _workflow_problem(
                     connection, tenant_id=row["tenant_id"], entity_key=entity_key
                 )
             except errors.ValidationError as exc:
                 # Another layer broke the whole entity: nothing on it works.
-                reason = str(exc)
+                problem = LocalizedText(str(exc))
+            reason = str(problem) if problem is not None else None
         # Unknown kinds can never apply: the registry rejects them at write
         # time, so a stored one is an orphan by definition.
         if reason is None and kind not in CUSTOMIZATION_KINDS:
@@ -824,12 +829,12 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
                 tenant_id=row["tenant_id"],
             )
             orphaned.append({**entry, "reason": reason})
-            if kind == "workflow" and entity_key is not None:
+            if problem is not None and entity_key is not None:
                 await emit_event(
                     connection,
                     tenant_id=row["tenant_id"],
                     event_type=WORKFLOW_INVALID_EVENT,
-                    payload={"entity": entity_key, "reason": reason},
+                    payload={"entity": entity_key, "reason": reason, "problem": asdict(problem)},
                 )
         elif reason is None and flagged:
             await update(

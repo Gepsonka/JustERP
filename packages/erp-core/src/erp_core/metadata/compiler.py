@@ -64,15 +64,18 @@ import re
 import threading
 from collections import OrderedDict
 from collections.abc import Mapping, Sequence
-from typing import Any, Final
+from typing import Annotated, Any, Final
 from uuid import UUID
 
 import asyncpg
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, WithJsonSchema
+from pydantic.types import GetPydanticSchema
+from pydantic_core import core_schema
 
 from erp_core import errors
 from erp_core.data.checked import CheckedConnection
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
+from erp_core.i18n.catalog import LocalizedText
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.metadata.customizations import (
@@ -324,6 +327,21 @@ class TreeConfig(BaseModel):
     max_depth: int = 32
 
 
+#: Text for a reader whose language the API knows; clients get a string.
+_ServedText = Annotated[
+    LocalizedText,
+    GetPydanticSchema(
+        lambda _source, _handler: core_schema.is_instance_schema(
+            LocalizedText,
+            serialization=core_schema.plain_serializer_function_ser_schema(
+                str, return_schema=core_schema.str_schema()
+            ),
+        )
+    ),
+    WithJsonSchema({"type": "string"}),
+]
+
+
 class CompiledEntity(BaseModel):
     """The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5)."""
 
@@ -350,7 +368,8 @@ class CompiledEntity(BaseModel):
     #: entity's documents then cannot be submitted, cancelled or moved until
     #: an administrator fixes it; ``workflow`` holds what is still readable,
     #: whose per-state edit rules keep applying (#424).
-    workflow_problem: str | None = None
+    #: Served as text; the API puts it into the reader's language.
+    workflow_problem: _ServedText | None = None
     #: Steps of the module's workflow that the tenant's own copy lacks, such
     #: as those a newer module version added. They change nothing until an
     #: administrator takes them over in the designer.
@@ -1407,7 +1426,7 @@ def _compile_workflow(
     entity_key: str,
     field_names: set[str],
     submittable: bool,
-) -> tuple[dict[str, Any] | None, str | None, list[dict[str, Any]]]:
+) -> tuple[dict[str, Any] | None, LocalizedText | None, list[dict[str, Any]]]:
     """The effective workflow, what is wrong with it, and the module steps it lacks.
 
     The module row (``meta.workflow``) is validated like any module YAML and
@@ -1418,6 +1437,7 @@ def _compile_workflow(
     move of its documents is refused until an administrator fixes it.
     """
     from erp_core.metadata.workflows import (
+        InvalidWorkflow,
         check_tenant_workflow,
         normalize_workflow,
         offered_steps,
@@ -1438,9 +1458,9 @@ def _compile_workflow(
     overrides = [item for item in customizations if item.get("kind") == _WORKFLOW_KIND]
     if not overrides:
         if base is not None:
-            problem = unknown_locked_field(base, field_names)
-            if problem is not None:
-                raise MetadataCompileError(problem, entity_key=entity_key, layer="workflow")
+            unknown = unknown_locked_field(base, field_names)
+            if unknown is not None:
+                raise MetadataCompileError(unknown.text(), entity_key=entity_key, layer="workflow")
         return base, None, []
     payload = _coerce_json(overrides[-1].get("payload")) or {}
     problem = None
@@ -1454,7 +1474,7 @@ def _compile_workflow(
             source=f"the tenant's workflow on {entity_key!r}",
         )
     except errors.ValidationError as exc:
-        problem = str(exc)
+        problem = exc.problem if isinstance(exc, InvalidWorkflow) else LocalizedText(str(exc))
         try:
             effective = normalize_workflow(payload, source=entity_key)
         except errors.ValidationError:
