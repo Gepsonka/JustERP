@@ -49,7 +49,12 @@ from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
-from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
+from erp_core.metadata.indexes import (
+    ensure_field_index,
+    field_needs_index,
+    has_link_index,
+    release_field_index,
+)
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
 
@@ -454,8 +459,8 @@ def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source
         )
 
 
-#: Columns the posting service manages on every ledger table (migration
-#: 0048 adds them): entity metadata must not declare fields under these names.
+#: Columns the posting service manages on every ledger table (generated from
+#: the ``ledger`` block): entity metadata must not declare fields under these names.
 _LEDGER_RESERVED_FIELDS: Final = frozenset(
     {"source_entity", "source_id", "reversal_of", "is_reversal"}
 )
@@ -1106,7 +1111,8 @@ async def _sync_field_indexes(
     named in the entity's ``search_fields``) with a sortable type, ensure
     the ``(tenant_id, column, id)`` index exists; module migrations run
     before the sync, so the columns are present. For freshly deactivated
-    column fields that used to be indexed, drop the engine-managed index.
+    column fields that used to be indexed, drop the engine-managed index. A
+    link whose foreign key has the same index in the migrations gets none here.
     Both helpers are idempotent and validate identifiers server-side.
     """
     tables = {entity.key: entity.table_name.split(".") for entity in metadata.entities}
@@ -1137,7 +1143,7 @@ async def _sync_field_indexes(
             in_filter=bool(record["in_filter"]),
             in_search=False,
         ):
-            await drop_field_index(conn, location[0], location[1], fieldname)
+            await release_field_index(conn, location[0], location[1], fieldname)
 
 
 def _desired_tree(definition: str | None) -> tuple[str, int] | None:
@@ -1180,7 +1186,8 @@ async def _sync_tree_standards(
 
     The engine's DDL path for tree entities: after module migrations add
     the parent column, the sync installs the ``(tenant_id, parent)`` index
-    (or drops it when an entity stops declaring ``tree``); the tree rule
+    unless the parent's foreign key brought one (or drops it when an entity
+    stops declaring ``tree``); the tree rule
     itself is a kernel write hook, reloaded from the catalog after the
     sync. Helpers are idempotent and validate
     identifiers server-side. Tables that do not exist yet (metadata-only
@@ -1205,6 +1212,8 @@ async def _sync_tree_standards(
         if exists is None:
             continue
         parent, max_depth = desired
+        if await has_link_index(conn, schema, table, parent):
+            continue  # the parent link's foreign key already has the access path
         await conn.execute(
             "select core.apply_tree_standards($1, $2, $3, $4)",
             schema,

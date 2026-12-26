@@ -24,6 +24,7 @@ __all__ = [
     "LinkKind",
     "check_child_table",
     "check_module_links",
+    "check_not_child",
     "child_tables",
     "classify_link",
     "stored_links",
@@ -69,11 +70,22 @@ def classify_link(manifest: ModuleManifest, target: str, *, source: str) -> Link
     )
 
 
+def check_not_child(source: str, target: str, definition: Mapping[str, Any] | None) -> None:
+    """Refuse a link to a child row: the engine rejects every write of one."""
+    if definition is not None and definition.get("is_child", False):
+        raise SchemaError(
+            f"{source}: links to {target!r}, a child table, whose rows are reached only"
+            " through their parent. Store the row's id instead: 'type: data' with"
+            " 'column: {type: uuid}'"
+        )
+
+
 def stored_links(definition: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
-    """``(field, target)`` of every link field that is a real column."""
-    for field in definition.get("fields", []):
-        if field.get("type") == "link" and is_stored(field):
-            yield str(field["name"]), str(field.get("target") or "")
+    """``(column, target)`` of every link that is a real column of the entity or table."""
+    for part in ("fields", "internal_columns", "columns"):
+        for column in definition.get(part, []):
+            if column.get("type") == "link" and is_stored(column):
+                yield str(column["name"]), str(column.get("target") or "")
 
 
 def child_tables(definition: Mapping[str, Any]) -> Iterable[tuple[str, str]]:
@@ -101,13 +113,14 @@ def check_module_links(
 ) -> None:
     """Refuse a module whose entities link to undeclared modules.
 
-    ``definitions`` maps entity keys to entity YAML; other modules' entities
-    in it are ignored.
+    ``definitions`` maps entity keys to entity YAML, and ``schema.table`` to the
+    declaration of a table without an entity; other modules' are ignored.
     """
     for key, definition in definitions.items():
         if key.partition(".")[0] != manifest.name:
             continue
         for field, target in stored_links(definition):
             classify_link(manifest, target, source=f"{key}.{field}")
+            check_not_child(f"{key}.{field}", target, definitions.get(target))
         for field, target in child_tables(definition):
             check_child_table(key, field, target)

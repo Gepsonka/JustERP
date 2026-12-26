@@ -95,6 +95,7 @@ NOTIFICATION: Final = Table(
         "link_entity",
         "link_id",
         "read_at",
+        "created_at",
     ),
 )
 NOTIFICATION_EMAIL: Final = Table(
@@ -110,6 +111,7 @@ NOTIFICATION_EMAIL: Final = Table(
         "attempts",
         "last_error",
         "next_attempt_at",
+        "created_at",
         "updated_at",
     ),
 )
@@ -429,6 +431,7 @@ async def notify(
                 "body_html": body_html,
                 "link_entity": entity,
                 "link_id": parsed_link_id,
+                "created_at": NOW,
             }
             for recipient in members
         ],
@@ -464,6 +467,8 @@ async def notify(
                         "status": "dead",
                         "attempts": 0,
                         "last_error": "no email address for this user",
+                        "created_at": NOW,
+                        "updated_at": NOW,
                     },
                     tenant_id=tenant_id,
                 )
@@ -482,6 +487,8 @@ async def notify(
                     "body_text": body_text,
                     "body_html": body_html,
                     "status": "queued",
+                    "created_at": NOW,
+                    "updated_at": NOW,
                 },
                 tenant_id=tenant_id,
             )

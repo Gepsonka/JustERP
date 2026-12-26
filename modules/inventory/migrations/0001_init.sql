@@ -1,139 +1,271 @@
--- Inventory module storage (issue #50, ARCHITECTURE.md §6, §20).
+-- inventory: init
 --
--- Strict absence: everything the optional `inventory` module needs lives
--- here in its own migration under schema `inventory` — never in the
--- platform migrations. Item, Warehouse, StockEntry (+ its child
--- StockEntryLine) are ordinary metadata-driven entities. The stock
--- ledger is the append-only `stock_ledger_entry` table wired through
--- `core.apply_ledger_standards` (tenant_id column, engine
--- grants, audit trigger and posting-link columns; the kernel's ledger
--- rule, a kernel write hook, refuses UPDATE and DELETE), with the
--- generated `stock_ledger_entry_balance` cache exposed as the read-only
--- `inventory.Bin` entity. `inventory.reorder_state` is engine-internal
--- (no metadata entity, like the webhook secrets): the reorder job tracks
--- open below-reorder breaches there so each breach emits exactly one
--- event until the balance recovers.
---
--- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, grants and the audit trigger stay consistent.
+-- Generated from modules/inventory/metadata by `erp db revision inventory`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-create schema if not exists inventory;
+SET LOCAL lock_timeout = '5s';
 
--- Item: the business key is the code (unique per tenant; soft-deleted
--- rows stay out so re-adding a removed code never conflicts). `uom` is
--- a plain text code — never a link: masterdata is an optional `uses`
--- feature, not a dependency (§9.12). Balances are quantities in the
--- stock UOM; the submit path validates the code against
--- `masterdata.Uom` only when that module is enabled.
-select core.create_entity_table('inventory', 'item', false);
+CREATE SCHEMA IF NOT EXISTS inventory;
 
-alter table inventory.item
-  add column item_code text not null,
-  add column item_name text not null,
-  add column description text,
-  add column uom text,
-  add column is_stock_item boolean not null default true,
-  add column reorder_level numeric,
-  add column reorder_qty numeric,
-  add column disabled boolean not null default false;
-
-create unique index if not exists uq_item_tenant_id_code
-  on inventory.item (tenant_id, item_code)
-  where deleted_at is null;
-
--- Warehouse: the business key is the name (unique per tenant).
--- `parent_warehouse` builds a tree (cycles refused by the write path),
--- `company` optionally links the kernel's `core.company`.
-select core.create_entity_table('inventory', 'warehouse', false);
-
-alter table inventory.warehouse
-  add column warehouse_name text not null,
-  add column parent_warehouse uuid,
-  add column company uuid,
-  add column disabled boolean not null default false;
-
-create unique index if not exists uq_warehouse_tenant_id_name
-  on inventory.warehouse (tenant_id, warehouse_name)
-  where deleted_at is null;
-
-create index if not exists ix_warehouse_parent
-  on inventory.warehouse (tenant_id, parent_warehouse);
-
--- Stock Entry: the submittable document. The type and posting date are
--- required; line rules (receipt needs a target, issue a source,
--- transfer both and different) are enforced by the submit path, which
--- posts the ledger entries in the same transaction.
-select core.create_entity_table('inventory', 'stock_entry', false);
-
-alter table inventory.stock_entry
-  add column entry_type text not null
-    constraint ck_stock_entry_type
-    check (entry_type in ('Receipt', 'Issue', 'Transfer')),
-  add column posting_date date not null,
-  add column remarks text;
-
--- Stock Entry lines: a child table (`is_child`), written only through
--- the parent's `lines` field and frozen once submitted by the child
--- lifecycle guard. Quantities are strictly positive stock movements in
--- the item's stock UOM.
-select core.create_entity_table('inventory', 'stock_entry_line', true);
-
-alter table inventory.stock_entry_line
-  add column item uuid not null,
-  add column qty numeric not null
-    constraint ck_stock_entry_line_qty_positive check (qty > 0),
-  add column source_warehouse uuid,
-  add column target_warehouse uuid;
-
-create index if not exists ix_stock_entry_line_item
-  on inventory.stock_entry_line (tenant_id, item);
-
--- Stock ledger entries: the append-only ledger. Dimensions are
--- (warehouse, item), the amount is qty; negative balances are refused
--- by the posting service (`allow_negative: false`). No direct writes:
--- the service is the only write path, cancellations append reversals.
-select core.create_entity_table('inventory', 'stock_ledger_entry', false);
-
-alter table inventory.stock_ledger_entry
-  add column warehouse uuid not null,
-  add column item uuid not null,
-  add column qty numeric not null;
-
-select core.apply_ledger_standards('inventory', 'stock_ledger_entry');
-
-create index if not exists ix_stock_ledger_entry_dims
-  on inventory.stock_ledger_entry (tenant_id, warehouse, item);
-
--- Bin: the generated balance cache of the stock ledger, exposed as the
--- read-only `inventory.Bin` entity. An ordinary entity table (no ledger
--- trigger: the posting service and the rebuild job write it) with one
--- row per (warehouse, item) combination.
-select core.create_entity_table('inventory', 'stock_ledger_entry_balance', false);
-
-alter table inventory.stock_ledger_entry_balance
-  add column warehouse uuid not null,
-  add column item uuid not null,
-  add column qty numeric not null default 0;
-
-create unique index if not exists uq_stock_ledger_entry_balance_dims
-  on inventory.stock_ledger_entry_balance (tenant_id, warehouse, item);
-
--- Reorder state: one row per open below-reorder breach. Engine-internal
--- (no metadata entity): the generic read API never sees it. The
--- reorder job inserts on breach (emitting
--- `inventory.stock.below_reorder` once through the outbox) and deletes
--- on recovery, so the next breach emits again.
-create table if not exists inventory.reorder_state (
-  tenant_id uuid not null,
-  item_id uuid not null,
-  warehouse_id uuid not null,
-  bin_qty numeric not null,
-  reorder_level numeric not null,
-  detected_at timestamptz not null default now(),
-  constraint pk_reorder_state primary key (tenant_id, item_id, warehouse_id)
+CREATE TABLE inventory.item (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    item_code TEXT NOT NULL,
+    item_name TEXT NOT NULL,
+    description TEXT,
+    uom TEXT,
+    is_stock_item BOOLEAN DEFAULT TRUE NOT NULL,
+    reorder_level NUMERIC,
+    reorder_qty NUMERIC,
+    disabled BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT item_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_item_reorder_level_finite CHECK (reorder_level > '-Infinity' AND reorder_level < 'Infinity'),
+    CONSTRAINT ck_item_reorder_qty_finite CHECK (reorder_qty > '-Infinity' AND reorder_qty < 'Infinity'),
+    CONSTRAINT item_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT item_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT item_tenant_id_name_key UNIQUE (tenant_id, name)
 );
 
-revoke all on inventory.reorder_state from public;
+CREATE TABLE inventory.reorder_state (
+    tenant_id UUID NOT NULL,
+    item_id UUID NOT NULL,
+    warehouse_id UUID NOT NULL,
+    bin_qty NUMERIC NOT NULL,
+    reorder_level NUMERIC NOT NULL,
+    detected_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT reorder_state_pkey PRIMARY KEY (tenant_id, item_id, warehouse_id),
+    CONSTRAINT ck_reorder_state_bin_qty_finite CHECK (bin_qty > '-Infinity' AND bin_qty < 'Infinity'),
+    CONSTRAINT ck_reorder_state_reorder_level_finite CHECK (reorder_level > '-Infinity' AND reorder_level < 'Infinity')
+);
 
-create index if not exists ix_reorder_state_tenant
-  on inventory.reorder_state (tenant_id);
+CREATE TABLE inventory.stock_entry (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    entry_type TEXT NOT NULL,
+    posting_date DATE NOT NULL,
+    remarks TEXT,
+    CONSTRAINT stock_entry_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_stock_entry_entry_type CHECK (entry_type IN ('Receipt', 'Issue', 'Transfer')),
+    CONSTRAINT stock_entry_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT stock_entry_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT stock_entry_tenant_id_name_key UNIQUE (tenant_id, name)
+);
+
+CREATE TABLE inventory.stock_entry_line (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    parent_id UUID NOT NULL,
+    parent_field TEXT NOT NULL,
+    idx INTEGER DEFAULT 0 NOT NULL,
+    item UUID NOT NULL,
+    qty NUMERIC NOT NULL,
+    source_warehouse UUID,
+    target_warehouse UUID,
+    CONSTRAINT stock_entry_line_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_stock_entry_line_qty_finite CHECK (qty > '-Infinity' AND qty < 'Infinity'),
+    CONSTRAINT ck_stock_entry_line_qty_positive CHECK (qty > 0),
+    CONSTRAINT stock_entry_line_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT stock_entry_line_docstatus_check CHECK (docstatus IN (0, 1, 2))
+);
+
+CREATE TABLE inventory.stock_ledger_entry (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    warehouse UUID NOT NULL,
+    item UUID NOT NULL,
+    qty NUMERIC NOT NULL,
+    source_entity TEXT,
+    source_id UUID,
+    reversal_of UUID,
+    is_reversal BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT stock_ledger_entry_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_stock_ledger_entry_qty_finite CHECK (qty > '-Infinity' AND qty < 'Infinity'),
+    CONSTRAINT stock_ledger_entry_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT stock_ledger_entry_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT stock_ledger_entry_tenant_id_name_key UNIQUE (tenant_id, name)
+);
+
+CREATE TABLE inventory.stock_ledger_entry_balance (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    warehouse UUID NOT NULL,
+    item UUID NOT NULL,
+    qty NUMERIC DEFAULT 0 NOT NULL,
+    CONSTRAINT stock_ledger_entry_balance_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_stock_ledger_entry_balance_qty_finite CHECK (qty > '-Infinity' AND qty < 'Infinity'),
+    CONSTRAINT stock_ledger_entry_balance_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT stock_ledger_entry_balance_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT stock_ledger_entry_balance_tenant_id_name_key UNIQUE (tenant_id, name)
+);
+
+CREATE TABLE inventory.warehouse (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    warehouse_name TEXT NOT NULL,
+    parent_warehouse UUID,
+    company UUID,
+    disabled BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT warehouse_pkey PRIMARY KEY (id),
+    CONSTRAINT warehouse_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT warehouse_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT warehouse_tenant_id_name_key UNIQUE (tenant_id, name)
+);
+
+CREATE INDEX ix_item_tenant_id ON inventory.item (tenant_id);
+
+CREATE UNIQUE INDEX ix_item_tenant_id_id ON inventory.item (tenant_id, id);
+
+CREATE INDEX ix_item_tenant_id_modified ON inventory.item (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_item_tenant_id_item_code ON inventory.item (tenant_id, item_code) WHERE deleted_at IS NULL;
+
+CREATE INDEX ix_reorder_state_warehouse_id_fk ON inventory.reorder_state (tenant_id, warehouse_id);
+
+CREATE INDEX ix_stock_entry_tenant_id ON inventory.stock_entry (tenant_id);
+
+CREATE UNIQUE INDEX ix_stock_entry_tenant_id_id ON inventory.stock_entry (tenant_id, id);
+
+CREATE INDEX ix_stock_entry_tenant_id_modified ON inventory.stock_entry (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_stock_entry_line_item_fk ON inventory.stock_entry_line (tenant_id, item, id);
+
+CREATE INDEX ix_stock_entry_line_parent ON inventory.stock_entry_line (parent_id, parent_field, idx);
+
+CREATE INDEX ix_stock_entry_line_source_warehouse_fk ON inventory.stock_entry_line (tenant_id, source_warehouse, id);
+
+CREATE INDEX ix_stock_entry_line_target_warehouse_fk ON inventory.stock_entry_line (tenant_id, target_warehouse, id);
+
+CREATE INDEX ix_stock_entry_line_tenant_id ON inventory.stock_entry_line (tenant_id);
+
+CREATE UNIQUE INDEX ix_stock_entry_line_tenant_id_id ON inventory.stock_entry_line (tenant_id, id);
+
+CREATE INDEX ix_stock_entry_line_tenant_id_modified ON inventory.stock_entry_line (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_stock_ledger_entry_dims ON inventory.stock_ledger_entry (tenant_id, warehouse, item);
+
+CREATE INDEX ix_stock_ledger_entry_item_fk ON inventory.stock_ledger_entry (tenant_id, item, id);
+
+CREATE INDEX ix_stock_ledger_entry_reversal_of_fk ON inventory.stock_ledger_entry (tenant_id, reversal_of, id);
+
+CREATE INDEX ix_stock_ledger_entry_source ON inventory.stock_ledger_entry (tenant_id, source_entity, source_id);
+
+CREATE INDEX ix_stock_ledger_entry_tenant_id ON inventory.stock_ledger_entry (tenant_id);
+
+CREATE UNIQUE INDEX ix_stock_ledger_entry_tenant_id_id ON inventory.stock_ledger_entry (tenant_id, id);
+
+CREATE INDEX ix_stock_ledger_entry_tenant_id_modified ON inventory.stock_ledger_entry (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_stock_ledger_entry_balance_item_fk ON inventory.stock_ledger_entry_balance (tenant_id, item, id);
+
+CREATE INDEX ix_stock_ledger_entry_balance_tenant_id ON inventory.stock_ledger_entry_balance (tenant_id);
+
+CREATE UNIQUE INDEX ix_stock_ledger_entry_balance_tenant_id_id ON inventory.stock_ledger_entry_balance (tenant_id, id);
+
+CREATE INDEX ix_stock_ledger_entry_balance_tenant_id_modified ON inventory.stock_ledger_entry_balance (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_stock_ledger_entry_balance_dims ON inventory.stock_ledger_entry_balance (tenant_id, warehouse, item);
+
+CREATE INDEX ix_warehouse_company_fk ON inventory.warehouse (tenant_id, company, id);
+
+CREATE INDEX ix_warehouse_parent_warehouse_fk ON inventory.warehouse (tenant_id, parent_warehouse, id);
+
+CREATE INDEX ix_warehouse_tenant_id ON inventory.warehouse (tenant_id);
+
+CREATE UNIQUE INDEX ix_warehouse_tenant_id_id ON inventory.warehouse (tenant_id, id);
+
+CREATE INDEX ix_warehouse_tenant_id_modified ON inventory.warehouse (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_warehouse_tenant_id_warehouse_name ON inventory.warehouse (tenant_id, warehouse_name) WHERE deleted_at IS NULL;
+
+ALTER TABLE inventory.reorder_state ADD CONSTRAINT fk_reorder_state_item_id FOREIGN KEY(tenant_id, item_id) REFERENCES inventory.item (tenant_id, id) ON DELETE CASCADE;
+
+ALTER TABLE inventory.reorder_state ADD CONSTRAINT fk_reorder_state_warehouse_id FOREIGN KEY(tenant_id, warehouse_id) REFERENCES inventory.warehouse (tenant_id, id) ON DELETE CASCADE;
+
+ALTER TABLE inventory.stock_entry_line ADD CONSTRAINT fk_stock_entry_line_item FOREIGN KEY(tenant_id, item) REFERENCES inventory.item (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_entry_line ADD CONSTRAINT fk_stock_entry_line_parent_id FOREIGN KEY(tenant_id, parent_id) REFERENCES inventory.stock_entry (tenant_id, id) ON DELETE CASCADE;
+
+ALTER TABLE inventory.stock_entry_line ADD CONSTRAINT fk_stock_entry_line_source_warehouse FOREIGN KEY(tenant_id, source_warehouse) REFERENCES inventory.warehouse (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_entry_line ADD CONSTRAINT fk_stock_entry_line_target_warehouse FOREIGN KEY(tenant_id, target_warehouse) REFERENCES inventory.warehouse (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_ledger_entry ADD CONSTRAINT fk_stock_ledger_entry_item FOREIGN KEY(tenant_id, item) REFERENCES inventory.item (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_ledger_entry ADD CONSTRAINT fk_stock_ledger_entry_reversal_of FOREIGN KEY(tenant_id, reversal_of) REFERENCES inventory.stock_ledger_entry (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_ledger_entry ADD CONSTRAINT fk_stock_ledger_entry_warehouse FOREIGN KEY(tenant_id, warehouse) REFERENCES inventory.warehouse (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_ledger_entry_balance ADD CONSTRAINT fk_stock_ledger_entry_balance_item FOREIGN KEY(tenant_id, item) REFERENCES inventory.item (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.stock_ledger_entry_balance ADD CONSTRAINT fk_stock_ledger_entry_balance_warehouse FOREIGN KEY(tenant_id, warehouse) REFERENCES inventory.warehouse (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.warehouse ADD CONSTRAINT fk_warehouse_company FOREIGN KEY(tenant_id, company) REFERENCES core.company (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE inventory.warehouse ADD CONSTRAINT fk_warehouse_parent_warehouse FOREIGN KEY(tenant_id, parent_warehouse) REFERENCES inventory.warehouse (tenant_id, id) ON DELETE RESTRICT;

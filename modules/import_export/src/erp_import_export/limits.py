@@ -11,6 +11,7 @@ stay bounded in memory and time.
 from __future__ import annotations
 
 import os
+from datetime import UTC, datetime, timedelta
 
 
 def _int_env(name: str, default: int) -> int:
@@ -64,3 +65,8 @@ ERROR_REPORT_MAX_ROWS: int = _int_env("TRANSFER_ERROR_REPORT_MAX_ROWS", 1_000)
 
 #: Days until a finished job (and its stored files) expires.
 RESULT_TTL_DAYS: int = _int_env("TRANSFER_RESULT_TTL_DAYS", 7)
+
+
+def result_expiry() -> datetime:
+    """When a job written now, and the files on its row, may be deleted."""
+    return datetime.now(UTC) + timedelta(days=RESULT_TTL_DAYS)

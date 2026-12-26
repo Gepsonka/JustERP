@@ -208,7 +208,7 @@ class InvoiceService:
             rows = await connection.fetch(
                 f"SELECT * FROM {INVOICE_TABLES[entity]}"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL"
-                " ORDER BY id FOR UPDATE",
+                " ORDER BY id FOR NO KEY UPDATE",
                 tenant_id,
                 ids,
             )

@@ -1,0 +1,26 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+table: printing.print_log
+description: Who printed or emailed which document; the printing API shows it to Tenant Admins
+document: true
+columns:
+  - { name: entity_key, type: data, required: true }
+  - { name: document_id, type: uuid } # any entity: `entity_key` names it
+  - { name: format_id, type: uuid } # no link: the log outlives the format
+  - { name: format_version, type: int, default: 1 }
+  - name: output_kind
+    type: select
+    options: { choices: [pdf, html, email] }
+    default: pdf
+  - { name: requested_by, type: uuid }
+checks:
+  - name: ck_print_log_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_print_log_format_version
+    expression: format_version >= 1
+indexes:
+  - name: ix_print_log_tenant_entity
+    columns: [entity_key]
+    where: deleted_at IS NULL
+  - name: ix_print_log_tenant_requested
+    columns: [requested_by]
+    where: deleted_at IS NULL

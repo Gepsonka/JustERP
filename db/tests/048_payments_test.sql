@@ -40,12 +40,6 @@ select has_index('payments', 'bank_statement', 'uq_bank_statement_source',
 select has_index('payments', 'bank_statement_line', 'uq_bank_statement_line_fingerprint',
   'statement lines are fingerprinted');
 
-select has_function('payments', 'is_finite_amount', '{numeric}',
-  'money finiteness predicate exists');
-select ok(
-  not has_function_privilege('public', 'payments.is_finite_amount(numeric)', 'execute'),
-  'public cannot execute the money predicate');
-
 select hasnt_trigger('payments', 'payment_entry', 'lifecycle_immutable',
   'no lifecycle trigger on payment entries: a kernel write hook (#358)');
 select hasnt_trigger('payments', 'payment_allocation', 'child_lifecycle_immutable',
@@ -59,9 +53,9 @@ select ok(
 select ok(
   not exists (
     select 1 from pg_proc p join pg_namespace n on n.oid = p.pronamespace
-    where n.nspname = 'payments' and p.prorettype = 'trigger'::regtype
+    where n.nspname = 'payments'
   ),
-  'no payments trigger functions');
+  'no payments functions');
 select has_column('payments', 'payment_settings', 'exchange_gain_loss_account',
   'payment settings hold the realized FX account');
 select has_column('payments', 'payment_allocation', 'invoice_base_amount',
@@ -115,6 +109,11 @@ insert into invoicing.sales_invoice
     '22222222-2222-2222-2222-222222222222',
     '22222222-2222-2222-2222-222222222222');
 
+-- What the payment and the statement line link to.
+insert into accounting.account
+  (id, tenant_id, name, account_code, account_name, root_type)
+  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e202',
+    '11111111-1111-1111-1111-111111111111', 'ACC-48', 'T48', 'Bank', 'Asset');
 insert into payments.payment_entry
   (id, tenant_id, name, payment_type, party, posting_date, payment_account,
    amount, currency_code, owner_id, created_by, modified_by)
@@ -149,6 +148,11 @@ insert into payments.bank_account
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111',
     '11111111-1111-1111-1111-111111111111');
+insert into payments.bank_statement
+  (id, tenant_id, name, bank_account, statement_date, imported_at)
+  values ('e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e401',
+    '11111111-1111-1111-1111-111111111111', 'BST-48',
+    'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e201', '2026-02-28', now());
 insert into payments.bank_statement_line
   (id, tenant_id, name, bank_account, statement, line_date, description,
    amount, currency_code, status, payment_entry, matched_amount, fingerprint,
@@ -166,6 +170,16 @@ select lives_ok(
      set payment_entry = null, status = 'Unmatched', matched_amount = 0
      where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e301'$$,
   'un-matching clears the locked line');
+
+-- A payment rate is a positive number, not NaN or Infinity.
+select throws_ok(
+  $$update payments.payment_entry set exchange_rate = 'NaN'
+     where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101'$$,
+  '23514'::char(5), null::text, 'a NaN payment rate is refused');
+select throws_ok(
+  $$update payments.payment_entry set exchange_rate = 'Infinity'
+     where id = 'e0e0e0e0-e0e0-e0e0-e0e0-e0e0e0e0e101'$$,
+  '23514'::char(5), null::text, 'an infinite payment rate is refused');
 
 create role erp_pgtap_t48 nologin; -- rolled back with the test
 grant usage on schema extensions to erp_pgtap_t48; -- pgTAP functions

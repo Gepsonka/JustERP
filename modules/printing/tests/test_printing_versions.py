@@ -279,8 +279,9 @@ async def test_deleting_a_format_audits_its_cascaded_versions(member: dict[str, 
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         await admin.execute(
-            "INSERT INTO printing.print_batch (tenant_id, name, format_id, entity_key)"
-            " VALUES ($1, 'PB-357', $2, $3)",
+            "INSERT INTO printing.print_batch"
+            " (tenant_id, name, format_id, entity_key, document_ids)"
+            " VALUES ($1, 'PB-357', $2, $3, '{}')",
             tenant_id,
             format_id,
             CUSTOMER,

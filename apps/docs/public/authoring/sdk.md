@@ -403,8 +403,8 @@ kernel audits through an after-write hook, so `insert_many`, `update_where`,
 entity tables. Since SDK 1.3.0:
 
 - `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
-  table that is not an entity (a history or log table created with
-  `core.create_entity_table` but no metadata). Call it at import time, next
+  table that is not an entity (a history or log table declared in
+  `metadata/tables`). Call it at import time, next
   to the table's declaration. `redact` leaves columns out of the diffs; it
   is fixed by the first registration, and a later call asking for another
   redaction is refused.

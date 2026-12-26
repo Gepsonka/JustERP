@@ -77,3 +77,12 @@ fields:
     default: false
     in_list_view: true
     in_filter: true
+
+  # Another module may fall back to a seeded account (payments uses the
+  # seeded Exchange Gain/Loss account). The code alone is no proof: a tenant
+  # may create its own account with the same code.
+  - name: is_system
+    type: check
+    label: Seeded
+    read_only: true
+    description: True for the accounts this module seeds on install

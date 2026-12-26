@@ -27,14 +27,17 @@ fields:
     type: long_text
     label: Template (Jinja HTML)
     required: true
+    column: { default: "" }
 
   - name: header_html
     type: long_text
     label: Header HTML
+    column: { default: "" }
 
   - name: footer_html
     type: long_text
     label: Footer HTML
+    column: { default: "" }
 
   - name: paper_size
     type: select
@@ -60,10 +63,12 @@ fields:
   - name: header_first_page_html
     type: long_text
     label: First-page header HTML
+    column: { default: "" }
 
   - name: footer_first_page_html
     type: long_text
     label: First-page footer HTML
+    column: { default: "" }
 
   - name: show_watermark
     type: check
@@ -122,3 +127,45 @@ fields:
     label: Template version
     default: 1
     read_only: true
+
+checks:
+  - name: ck_print_format_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_print_format_title_length
+    expression: char_length(title) BETWEEN 1 AND 200
+  - name: ck_print_format_template_size
+    expression: octet_length(template) <= 500000
+  - name: ck_print_format_header_size
+    expression: octet_length(header_html) <= 100000
+  - name: ck_print_format_footer_size
+    expression: octet_length(footer_html) <= 100000
+  - name: ck_print_format_first_page_size
+    expression: |
+      octet_length(header_first_page_html) <= 100000
+      AND octet_length(footer_first_page_html) <= 100000
+  - name: ck_print_format_custom_dims
+    expression: |
+      paper_size <> 'Custom'
+      OR (
+        custom_width_mm IS NOT NULL
+        AND custom_height_mm IS NOT NULL
+        AND custom_width_mm BETWEEN 50 AND 2000
+        AND custom_height_mm BETWEEN 50 AND 2000
+      )
+  - name: ck_print_format_margin_top
+    expression: margin_top_mm BETWEEN 0 AND 100
+  - name: ck_print_format_margin_bottom
+    expression: margin_bottom_mm BETWEEN 0 AND 100
+  - name: ck_print_format_margin_left
+    expression: margin_left_mm BETWEEN 0 AND 100
+  - name: ck_print_format_margin_right
+    expression: margin_right_mm BETWEEN 0 AND 100
+  - name: ck_print_format_template_version
+    expression: template_version >= 1
+
+indexes:
+  # One title per entity: a copy needs its own.
+  - name: uq_print_format_tenant_entity_title
+    columns: [entity_key, title]
+    unique: true
+    where: deleted_at IS NULL

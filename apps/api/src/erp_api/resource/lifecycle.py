@@ -176,6 +176,7 @@ async def _lock_version_for_action(
     document_id: UUID,
     *,
     expected: int,
+    for_delete: bool = False,
 ) -> None:
     """Lock the row and enforce the caller's optimistic lock (issue #274).
 
@@ -189,13 +190,19 @@ async def _lock_version_for_action(
     Deleting a draft and amending take it too, before they touch another
     row (#404): else a submit in between has the child guard answer 400
     for the delete, and a delete in between is amended all the same.
+
+    The lock is the one the write itself takes: ``FOR UPDATE`` only to
+    delete the row (``for_delete``), else ``FOR NO KEY UPDATE``. That lets
+    foreign keys check the row: someone deleting a warehouse this document
+    links to must not wait here while the document's posting waits for the
+    warehouse.
     """
-    row = await engine.tx.connection.fetchrow(
+    row_query = (
         f"SELECT version, name FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
-        document_id,
-        engine.tenant_id,
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
     )
+    query = f"{row_query} FOR UPDATE" if for_delete else f"{row_query} FOR NO KEY UPDATE"
+    row = await engine.tx.connection.fetchrow(query, document_id, engine.tenant_id)
     if row is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     _reject_outdated_version(entity_key, row, expected)
@@ -509,11 +516,13 @@ async def delete_document(
         )
     if status == 0:
         # Lock first: the child guard refuses once the draft is submitted.
-        await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
-        for child_key in bundle.spec.child_targets.values():
-            child_bundle = await _child_request(engine, child_key)
-            await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)
+        await _lock_version_for_action(
+            engine, bundle, entity_key, document_id, expected=expected, for_delete=True
+        )
         try:
+            for child_key in bundle.spec.child_targets.values():
+                child_bundle = await _child_request(engine, child_key)
+                await _delete_child_rows(engine, bundle=child_bundle, parent_id=document_id)
             deleted = await delete(
                 engine.tx.connection,
                 entity_table(bundle),
@@ -521,7 +530,8 @@ async def delete_document(
                 where={"version": expected, "deleted_at": None},
             )
         except (asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError) as exc:
-            # A link with `on_delete: restrict` (the default) still points here.
+            # A link with `on_delete: restrict` (the default) still points here,
+            # or a hand-written key at one of the child rows.
             raise errors.ConflictError(
                 f"{entity_key} {current['name']} cannot be deleted: other records still link to it"
             ) from exc

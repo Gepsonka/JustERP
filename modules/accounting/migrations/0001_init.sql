@@ -1,266 +1,329 @@
--- Accounting module storage (issue #59, ARCHITECTURE.md §6, §20).
+-- accounting: init
 --
--- Strict absence: everything the optional `accounting` module needs lives
--- here in its own migration under schema `accounting` — never in the
--- platform migrations. Account is the first real tree entity (guarded by
--- the kernel's tree rule, a kernel write hook, from the `tree` block).
--- JournalEntry (+ child JournalEntryLine) is the submittable manual
--- voucher. The general ledger is the append-only `gl_entry` table wired
--- through `core.apply_ledger_standards` (tenant_id column,
--- engine grants, audit trigger and posting-link columns; the kernel's
--- ledger rule, a kernel write hook, refuses UPDATE and DELETE), with the
--- generated `gl_entry_balance` cache exposed as the
--- read-only `accounting.AccountBalance` entity. FiscalYear and
--- FiscalPeriod carry the open/closed state that the posting guards read.
---
--- Forward-only: created through `core.create_entity_table` so standard
--- columns, indexes, grants and the audit trigger stay consistent.
--- Single final shape (the module is unreleased): money is finite and
--- bounded. The business rules (reversal links, period, year and
--- currency posting guards, account/period/year delete and reshape
--- guards) are module write hooks, not SQL (`erp_accounting.guards`).
+-- Generated from modules/accounting/metadata by `erp db revision accounting`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-create schema if not exists accounting;
+SET LOCAL lock_timeout = '5s';
 
--- Finiteness predicate for every money column below. NaN and infinities
--- defeat every comparison they touch (`NaN = NaN`, `NaN > 0` in
--- Postgres): without this, a NaN debit/credit pair calls an unbalanced
--- voucher balanced. IMMUTABLE so CHECK constraints may use it.
-create or replace function accounting.is_finite_amount(value numeric)
-returns boolean language sql immutable as $$
-  select value <> 'NaN'::numeric
-    and value < 'Infinity'::numeric
-    and value > '-Infinity'::numeric
-$$;
+CREATE SCHEMA IF NOT EXISTS accounting;
 
-revoke all on function accounting.is_finite_amount(numeric)
-  from public;
+CREATE TABLE accounting.account (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    account_code TEXT NOT NULL,
+    account_name TEXT NOT NULL,
+    root_type TEXT NOT NULL,
+    account_type TEXT DEFAULT 'none' NOT NULL,
+    parent_account UUID,
+    is_group BOOLEAN DEFAULT FALSE NOT NULL,
+    currency TEXT,
+    disabled BOOLEAN DEFAULT FALSE NOT NULL,
+    is_system BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT account_pkey PRIMARY KEY (id),
+    CONSTRAINT account_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT account_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT account_tenant_id_name_key UNIQUE (tenant_id, name),
+    CONSTRAINT ck_account_account_type CHECK (account_type IN ('receivable', 'payable', 'bank', 'cash', 'stock', 'tax', 'depreciation', 'fixed_asset', 'none')),
+    CONSTRAINT ck_account_root_type CHECK (root_type IN ('Asset', 'Liability', 'Equity', 'Income', 'Expense'))
+);
 
--- CHECK constraints evaluate as the calling role, so the engine needs
--- execute rights.
+CREATE TABLE accounting.fiscal_period (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    fiscal_year UUID NOT NULL,
+    period_name TEXT NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    is_closed BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT fiscal_period_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_fiscal_period_range CHECK (end_date >= start_date),
+    CONSTRAINT fiscal_period_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT fiscal_period_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT fiscal_period_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
--- Account: the chart of accounts. The business key is the code (unique
--- per tenant; soft-deleted rows stay out so re-adding a removed code
--- never conflicts). `parent_account` builds the tree (cycles, foreign
--- parents and depth beyond 10 are refused by the kernel's tree rule, a
--- kernel write hook registered from the `tree` block — no module SQL
--- needed; parents must additionally be groups, enforced below).
--- `currency` is a plain ISO code — never a link: masterdata is an
--- optional `uses` feature, not a dependency (§9.12). The submit path
--- validates the code against `masterdata.Currency` only when that
--- module is enabled.
-select core.create_entity_table('accounting', 'account', false);
+CREATE TABLE accounting.fiscal_year (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    year_name TEXT NOT NULL,
+    start_date DATE NOT NULL,
+    end_date DATE NOT NULL,
+    is_closed BOOLEAN DEFAULT FALSE NOT NULL,
+    closed_by TEXT,
+    closed_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT fiscal_year_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_fiscal_year_range CHECK (end_date >= start_date),
+    CONSTRAINT fiscal_year_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT fiscal_year_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT fiscal_year_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-alter table accounting.account
-  add column account_code text not null,
-  add column account_name text not null,
-  add column root_type text not null
-    constraint ck_account_root_type
-    check (root_type in ('Asset', 'Liability', 'Equity', 'Income', 'Expense')),
-  add column account_type text not null default 'none'
-    constraint ck_account_type
-    check (account_type in
-      ('receivable', 'payable', 'bank', 'cash', 'stock', 'tax',
-       'depreciation', 'fixed_asset', 'none')),
-  add column parent_account uuid,
-  add column is_group boolean not null default false,
-  add column currency text,
-  add column disabled boolean not null default false;
+CREATE TABLE accounting.gl_entry (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    account UUID NOT NULL,
+    posting_date DATE NOT NULL,
+    debit NUMERIC NOT NULL,
+    credit NUMERIC NOT NULL,
+    transaction_currency TEXT,
+    transaction_amount NUMERIC,
+    exchange_rate NUMERIC,
+    party_type TEXT,
+    party TEXT,
+    fiscal_year UUID,
+    remarks TEXT,
+    source_entity TEXT,
+    source_id UUID,
+    reversal_of UUID,
+    is_reversal BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT gl_entry_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_gl_entry_amounts_bounds CHECK (abs(debit) < 10000000000000000
+AND abs(credit) < 10000000000000000
+AND debit = round(debit, 4)
+AND credit = round(credit, 4)
+AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
+AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)),
+    CONSTRAINT ck_gl_entry_credit_finite CHECK (credit > '-Infinity' AND credit < 'Infinity'),
+    CONSTRAINT ck_gl_entry_debit_finite CHECK (debit > '-Infinity' AND debit < 'Infinity'),
+    CONSTRAINT ck_gl_entry_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity'),
+    CONSTRAINT ck_gl_entry_rate_positive CHECK (exchange_rate IS NULL OR exchange_rate > 0),
+    CONSTRAINT ck_gl_entry_reversal_link CHECK (NOT is_reversal OR reversal_of IS NOT NULL),
+    CONSTRAINT ck_gl_entry_sides CHECK ((NOT is_reversal AND ((debit > 0 AND credit = 0) OR (credit > 0 AND debit = 0)))
+OR (is_reversal AND ((debit < 0 AND credit = 0) OR (credit < 0 AND debit = 0)))),
+    CONSTRAINT ck_gl_entry_transaction_amount_finite CHECK (transaction_amount > '-Infinity' AND transaction_amount < 'Infinity'),
+    CONSTRAINT ck_gl_entry_txn_amount_non_negative CHECK (transaction_amount IS NULL OR transaction_amount >= 0),
+    CONSTRAINT gl_entry_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT gl_entry_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT gl_entry_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-create unique index if not exists uq_account_tenant_id_code
-  on accounting.account (tenant_id, account_code)
-  where deleted_at is null;
+CREATE TABLE accounting.gl_entry_balance (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    account UUID NOT NULL,
+    debit NUMERIC DEFAULT 0 NOT NULL,
+    credit NUMERIC DEFAULT 0 NOT NULL,
+    CONSTRAINT gl_entry_balance_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_gl_entry_balance_credit_finite CHECK (credit > '-Infinity' AND credit < 'Infinity'),
+    CONSTRAINT ck_gl_entry_balance_debit_finite CHECK (debit > '-Infinity' AND debit < 'Infinity'),
+    CONSTRAINT gl_entry_balance_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT gl_entry_balance_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT gl_entry_balance_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-create index if not exists ix_account_parent
-  on accounting.account (tenant_id, parent_account);
+CREATE TABLE accounting.journal_entry (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    posting_date DATE NOT NULL,
+    fiscal_year UUID,
+    remarks TEXT,
+    is_closing_entry BOOLEAN DEFAULT FALSE NOT NULL,
+    CONSTRAINT journal_entry_pkey PRIMARY KEY (id),
+    CONSTRAINT journal_entry_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT journal_entry_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT journal_entry_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
--- Fiscal year: one accounting year. The name is the business key
--- (unique per tenant). Overlaps are refused by the module's write hook
--- (an exclusion constraint would need the btree_gist extension, which
--- an optional module must not require), serialized on the tenant row,
--- so the rule holds for every writer, even from concurrent transactions.
--- The hook also refuses years longer than 18 months; the range CHECK
--- covers end < start.
-select core.create_entity_table('accounting', 'fiscal_year', false);
+CREATE TABLE accounting.journal_entry_line (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    parent_id UUID NOT NULL,
+    parent_field TEXT NOT NULL,
+    idx INTEGER DEFAULT 0 NOT NULL,
+    account UUID NOT NULL,
+    debit NUMERIC DEFAULT 0 NOT NULL,
+    credit NUMERIC DEFAULT 0 NOT NULL,
+    transaction_currency TEXT,
+    transaction_amount NUMERIC,
+    exchange_rate NUMERIC,
+    party_type TEXT,
+    party TEXT,
+    remarks TEXT,
+    CONSTRAINT journal_entry_line_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_journal_entry_line_amounts_bounds CHECK (abs(debit) < 10000000000000000
+AND abs(credit) < 10000000000000000
+AND debit = round(debit, 4)
+AND credit = round(credit, 4)
+AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
+AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)),
+    CONSTRAINT ck_journal_entry_line_credit_finite CHECK (credit > '-Infinity' AND credit < 'Infinity'),
+    CONSTRAINT ck_journal_entry_line_credit_non_negative CHECK (credit >= 0),
+    CONSTRAINT ck_journal_entry_line_debit_finite CHECK (debit > '-Infinity' AND debit < 'Infinity'),
+    CONSTRAINT ck_journal_entry_line_debit_non_negative CHECK (debit >= 0),
+    CONSTRAINT ck_journal_entry_line_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity'),
+    CONSTRAINT ck_journal_entry_line_rate_positive CHECK (exchange_rate IS NULL OR exchange_rate > 0),
+    CONSTRAINT ck_journal_entry_line_transaction_amount_finite CHECK (transaction_amount > '-Infinity' AND transaction_amount < 'Infinity'),
+    CONSTRAINT ck_journal_entry_line_txn_amount_non_negative CHECK (transaction_amount IS NULL OR transaction_amount >= 0),
+    CONSTRAINT journal_entry_line_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT journal_entry_line_docstatus_check CHECK (docstatus IN (0, 1, 2))
+);
 
-alter table accounting.fiscal_year
-  add column year_name text not null,
-  add column start_date date not null,
-  add column end_date date not null
-    constraint ck_fiscal_year_range check (end_date >= start_date),
-  add column is_closed boolean not null default false,
-  add column closed_by text,
-  add column closed_at timestamptz;
+CREATE INDEX ix_account_parent_account_fk ON accounting.account (tenant_id, parent_account, id);
 
-create unique index if not exists uq_fiscal_year_tenant_id_name
-  on accounting.fiscal_year (tenant_id, year_name)
-  where deleted_at is null;
+CREATE INDEX ix_account_tenant_id ON accounting.account (tenant_id);
 
--- Fiscal period: one month of a fiscal year. Periods are generated by
--- the module route (no generic create/delete grants; `is_closed` is
--- read-only in metadata); each carries its own open/closed state.
--- Closing order (every earlier period of the tenant closed first) is
--- enforced by the close path, with the posting guard refusing postings into
--- closed periods. Periods of one tenant never overlap and always sit
--- inside their fiscal year (the module's date write hook).
-select core.create_entity_table('accounting', 'fiscal_period', false);
+CREATE UNIQUE INDEX ix_account_tenant_id_id ON accounting.account (tenant_id, id);
 
-alter table accounting.fiscal_period
-  add column fiscal_year uuid not null,
-  add column period_name text not null,
-  add column start_date date not null,
-  add column end_date date not null
-    constraint ck_fiscal_period_range check (end_date >= start_date),
-  add column is_closed boolean not null default false;
+CREATE INDEX ix_account_tenant_id_modified ON accounting.account (tenant_id, modified_at DESC, id);
 
-create unique index if not exists uq_fiscal_period_year_name
-  on accounting.fiscal_period (tenant_id, fiscal_year, period_name)
-  where deleted_at is null;
+CREATE UNIQUE INDEX uq_account_tenant_id_account_code ON accounting.account (tenant_id, account_code) WHERE deleted_at IS NULL;
 
-create index if not exists ix_fiscal_period_dates
-  on accounting.fiscal_period (tenant_id, start_date, end_date);
+CREATE INDEX ix_fiscal_period_dates ON accounting.fiscal_period (tenant_id, start_date, end_date);
 
--- Journal entry: the submittable manual voucher. The posting date is
--- required; balance (total debits = total credits), line caps and the
--- per-line account rules are enforced by the submit path, which posts
--- the ledger entries in the same transaction. `is_closing_entry` marks
--- the system-generated year-end closing journal (read-only in metadata,
--- set only by the close path, never by tenants).
-select core.create_entity_table('accounting', 'journal_entry', false);
+CREATE INDEX ix_fiscal_period_fiscal_year_fk ON accounting.fiscal_period (tenant_id, fiscal_year, id);
 
-alter table accounting.journal_entry
-  add column posting_date date not null,
-  add column fiscal_year uuid,
-  add column remarks text,
-  add column is_closing_entry boolean not null default false;
+CREATE INDEX ix_fiscal_period_tenant_id ON accounting.fiscal_period (tenant_id);
 
-create index if not exists ix_journal_entry_posting_date
-  on accounting.journal_entry (tenant_id, posting_date);
+CREATE UNIQUE INDEX ix_fiscal_period_tenant_id_id ON accounting.fiscal_period (tenant_id, id);
 
--- Journal entry lines: a child table (`is_child`), written only through
--- the parent's `lines` field and frozen once submitted by the child
--- lifecycle guard. Amounts are base-currency numerics, never floats:
--- finite, below 1e16, at most 4 decimal places (the submit path holds
--- the tighter per-currency scale).
-select core.create_entity_table('accounting', 'journal_entry_line', true);
+CREATE INDEX ix_fiscal_period_tenant_id_modified ON accounting.fiscal_period (tenant_id, modified_at DESC, id);
 
-alter table accounting.journal_entry_line
-  add column account uuid not null,
-  add column debit numeric not null default 0
-    constraint ck_journal_entry_line_debit_non_negative check (debit >= 0),
-  add column credit numeric not null default 0
-    constraint ck_journal_entry_line_credit_non_negative check (credit >= 0),
-  add column transaction_currency text,
-  add column transaction_amount numeric
-    constraint ck_journal_entry_line_txn_amount_non_negative
-    check (transaction_amount is null or transaction_amount >= 0),
-  add column exchange_rate numeric
-    constraint ck_journal_entry_line_rate_positive
-    check (exchange_rate is null or exchange_rate > 0),
-  add column party_type text,
-  add column party text,
-  add column remarks text,
-  add constraint ck_journal_entry_line_amounts_finite
-    check (
-      accounting.is_finite_amount(debit)
-      and accounting.is_finite_amount(credit)
-      and (transaction_amount is null or accounting.is_finite_amount(transaction_amount))
-      and (exchange_rate is null or accounting.is_finite_amount(exchange_rate))
-    ),
-  add constraint ck_journal_entry_line_amounts_bounds
-    check (
-      abs(debit) < 10000000000000000
-      and abs(credit) < 10000000000000000
-      and debit = round(debit, 4)
-      and credit = round(credit, 4)
-      and (transaction_amount is null or abs(transaction_amount) < 10000000000000000)
-      and (exchange_rate is null or abs(exchange_rate) < 10000000000000000)
-    );
+CREATE UNIQUE INDEX uq_fiscal_period_year_name ON accounting.fiscal_period (tenant_id, fiscal_year, period_name) WHERE deleted_at IS NULL;
 
-create index if not exists ix_journal_entry_line_account
-  on accounting.journal_entry_line (tenant_id, account);
+CREATE INDEX ix_fiscal_year_tenant_id ON accounting.fiscal_year (tenant_id);
 
--- General ledger entries: the append-only ledger. The dimension is the
--- account, the amounts are base-currency debit and credit. Original rows
--- (`is_reversal = false`, the only shape `post_entries` writes) are
--- positive and one-sided; reversal rows (`is_reversal = true`, the only
--- shape `reverse_entries` writes) are negative and one-sided and must
--- link the entry they cancel (`reversal_of`, verified by the posting
--- guard). No direct writes: the posting service is the only write path.
--- Balance across a voucher (sum(debit) = sum(credit) per voucher,
--- including partially posted vouchers) is enforced by the module's
--- `gl_voucher_balanced` write hook — unbalanced postings never land.
-select core.create_entity_table('accounting', 'gl_entry', false);
+CREATE UNIQUE INDEX ix_fiscal_year_tenant_id_id ON accounting.fiscal_year (tenant_id, id);
 
-alter table accounting.gl_entry
-  add column account uuid not null,
-  add column posting_date date not null,
-  add column debit numeric not null,
-  add column credit numeric not null,
-  add column transaction_currency text,
-  add column transaction_amount numeric
-    constraint ck_gl_entry_txn_amount_non_negative
-    check (transaction_amount is null or transaction_amount >= 0),
-  add column exchange_rate numeric
-    constraint ck_gl_entry_rate_positive
-    check (exchange_rate is null or exchange_rate > 0),
-  add column party_type text,
-  add column party text,
-  add column remarks text,
-  add column fiscal_year uuid,
-  add constraint ck_gl_entry_amounts_finite
-    check (
-      accounting.is_finite_amount(debit)
-      and accounting.is_finite_amount(credit)
-      and (transaction_amount is null or accounting.is_finite_amount(transaction_amount))
-      and (exchange_rate is null or accounting.is_finite_amount(exchange_rate))
-    ),
-  add constraint ck_gl_entry_amounts_bounds
-    check (
-      abs(debit) < 10000000000000000
-      and abs(credit) < 10000000000000000
-      and debit = round(debit, 4)
-      and credit = round(credit, 4)
-      and (transaction_amount is null or abs(transaction_amount) < 10000000000000000)
-      and (exchange_rate is null or abs(exchange_rate) < 10000000000000000)
-    );
+CREATE INDEX ix_fiscal_year_tenant_id_modified ON accounting.fiscal_year (tenant_id, modified_at DESC, id);
 
-select core.apply_ledger_standards('accounting', 'gl_entry');
+CREATE UNIQUE INDEX uq_fiscal_year_tenant_id_year_name ON accounting.fiscal_year (tenant_id, year_name) WHERE deleted_at IS NULL;
 
--- Leg shape and reversal linkage (after the ledger standards add
--- `is_reversal` and `reversal_of`).
-alter table accounting.gl_entry
-  add constraint ck_gl_entry_sides
-    check (
-      (not is_reversal and ((debit > 0 and credit = 0) or (credit > 0 and debit = 0)))
-      or (is_reversal and ((debit < 0 and credit = 0) or (credit < 0 and debit = 0)))
-    ),
-  add constraint ck_gl_entry_reversal_link
-    check ((not is_reversal) or (reversal_of is not null));
+CREATE INDEX ix_gl_entry_account_fk ON accounting.gl_entry (tenant_id, account, id);
 
-create index if not exists ix_gl_entry_dims
-  on accounting.gl_entry (tenant_id, account);
+CREATE INDEX ix_gl_entry_fiscal_year_fk ON accounting.gl_entry (tenant_id, fiscal_year, id);
 
-create index if not exists ix_gl_entry_posting_date
-  on accounting.gl_entry (tenant_id, posting_date);
+CREATE INDEX ix_gl_entry_posting_date ON accounting.gl_entry (tenant_id, posting_date);
 
--- Account balance: the generated balance cache of the general ledger,
--- exposed as the read-only `accounting.AccountBalance` entity. An
--- ordinary entity table (no ledger entity: the posting service and the
--- rebuild job write it) with one row per account summing debit and
--- credit; the net balance is debit minus credit.
-select core.create_entity_table('accounting', 'gl_entry_balance', false);
+CREATE INDEX ix_gl_entry_reversal_of_fk ON accounting.gl_entry (tenant_id, reversal_of, id);
 
-alter table accounting.gl_entry_balance
-  add column account uuid not null,
-  add column debit numeric not null default 0,
-  add column credit numeric not null default 0;
+CREATE INDEX ix_gl_entry_source ON accounting.gl_entry (tenant_id, source_entity, source_id);
 
-create unique index if not exists uq_gl_entry_balance_dims
-  on accounting.gl_entry_balance (tenant_id, account);
+CREATE INDEX ix_gl_entry_tenant_id ON accounting.gl_entry (tenant_id);
 
--- The table guards (balanced vouchers, posting guards, account, period
--- and fiscal-year guards) are not database triggers: they run as the
--- module's after-write hooks in the writer's transaction
--- (`erp_accounting.guards`, issue #359; Postgres is plain storage, epic
--- #364).
+CREATE UNIQUE INDEX ix_gl_entry_tenant_id_id ON accounting.gl_entry (tenant_id, id);
+
+CREATE INDEX ix_gl_entry_tenant_id_modified ON accounting.gl_entry (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_gl_entry_balance_tenant_id ON accounting.gl_entry_balance (tenant_id);
+
+CREATE UNIQUE INDEX ix_gl_entry_balance_tenant_id_id ON accounting.gl_entry_balance (tenant_id, id);
+
+CREATE INDEX ix_gl_entry_balance_tenant_id_modified ON accounting.gl_entry_balance (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_gl_entry_balance_dims ON accounting.gl_entry_balance (tenant_id, account);
+
+CREATE INDEX ix_journal_entry_fiscal_year_fk ON accounting.journal_entry (tenant_id, fiscal_year, id);
+
+CREATE INDEX ix_journal_entry_posting_date ON accounting.journal_entry (tenant_id, posting_date);
+
+CREATE INDEX ix_journal_entry_tenant_id ON accounting.journal_entry (tenant_id);
+
+CREATE UNIQUE INDEX ix_journal_entry_tenant_id_id ON accounting.journal_entry (tenant_id, id);
+
+CREATE INDEX ix_journal_entry_tenant_id_modified ON accounting.journal_entry (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_journal_entry_line_account_fk ON accounting.journal_entry_line (tenant_id, account, id);
+
+CREATE INDEX ix_journal_entry_line_parent ON accounting.journal_entry_line (parent_id, parent_field, idx);
+
+CREATE INDEX ix_journal_entry_line_tenant_id ON accounting.journal_entry_line (tenant_id);
+
+CREATE UNIQUE INDEX ix_journal_entry_line_tenant_id_id ON accounting.journal_entry_line (tenant_id, id);
+
+CREATE INDEX ix_journal_entry_line_tenant_id_modified ON accounting.journal_entry_line (tenant_id, modified_at DESC, id);
+
+ALTER TABLE accounting.account ADD CONSTRAINT fk_account_parent_account FOREIGN KEY(tenant_id, parent_account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.fiscal_period ADD CONSTRAINT fk_fiscal_period_fiscal_year FOREIGN KEY(tenant_id, fiscal_year) REFERENCES accounting.fiscal_year (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.gl_entry ADD CONSTRAINT fk_gl_entry_account FOREIGN KEY(tenant_id, account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.gl_entry ADD CONSTRAINT fk_gl_entry_fiscal_year FOREIGN KEY(tenant_id, fiscal_year) REFERENCES accounting.fiscal_year (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.gl_entry ADD CONSTRAINT fk_gl_entry_reversal_of FOREIGN KEY(tenant_id, reversal_of) REFERENCES accounting.gl_entry (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.gl_entry_balance ADD CONSTRAINT fk_gl_entry_balance_account FOREIGN KEY(tenant_id, account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.journal_entry ADD CONSTRAINT fk_journal_entry_fiscal_year FOREIGN KEY(tenant_id, fiscal_year) REFERENCES accounting.fiscal_year (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.journal_entry_line ADD CONSTRAINT fk_journal_entry_line_account FOREIGN KEY(tenant_id, account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE accounting.journal_entry_line ADD CONSTRAINT fk_journal_entry_line_parent_id FOREIGN KEY(tenant_id, parent_id) REFERENCES accounting.journal_entry (tenant_id, id) ON DELETE CASCADE;

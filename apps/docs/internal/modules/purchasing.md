@@ -21,12 +21,11 @@ changes must keep.
   plus the `is_child` `PurchaseOrderLine` (written only through the
   parent's `lines` field), `PurchaseReceipt` (submittable) plus the
   `is_child` `PurchaseReceiptLine`. Money columns are plain numerics
-  with no metadata defaults (migration `0002` relaxed them to
-  nullable): the write path would otherwise store explicit NULLs or
+  with no defaults: the write path would otherwise store explicit NULLs or
   trip Pydantic serializer warnings on integer defaults, and the order
   hooks fill every one of them in the same transaction. There is no
   stored `received_qty`: the kernel's child lifecycle rule freezes order
-  lines once the order submits (migration `0003` dropped the column),
+  lines once the order submits,
   so received quantities are the live aggregate over submitted receipts
   (see `remaining_for_order`).
 - `metadata/workflows/purchase_order_approval.yaml` — the `ARCHITECTURE.md`
@@ -51,17 +50,10 @@ changes must keep.
 - `metadata/views/` — list plus form for every entity; kanban for
   Purchase Order grouped by `workflow_state`. Element ids are stable:
   new fields only append new ids, never rename.
-- `migrations/` — `0001_init.sql` (the five entity tables through
-  `core.create_entity_table`, the supplier-name unique index, the
-  status/positive-qty/tax-range checks), `0002_nullable_money.sql`
-  (server-filled numerics go nullable), `0003_drop_received_qty.sql`
-  (received tracking moves to the submitted-receipt aggregate). New
-  tables are never touched by platform migrations.
-- `demo/` — suppliers plus one draft order shell. The loader inserts
-  parent rows only with no link resolution, so the order carries no
-  supplier or lines (its `supplier` column is nullable at the database
-  level, required in metadata): open it, pick a supplier, add lines,
-  then submit for approval.
+- `migrations/` — `0001_init.sql`, generated from the entity metadata by
+  `erp db revision`.
+- `demo/` — suppliers, then one draft order for one of them. The loader inserts
+  no child rows, so its lines are added in the app.
 - `src/erp_purchasing/` — `totals.py` (pure Decimal money: per-line
   net, header slices, approval cents, plus the currency rounder that
   degrades to 2-decimal half-up without masterdata), `hooks.py` (thin

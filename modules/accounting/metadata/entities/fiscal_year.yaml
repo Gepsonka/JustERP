@@ -54,3 +54,7 @@ fields:
     type: datetime
     label: Closed at
     read_only: true
+
+checks:
+  - name: ck_fiscal_year_range
+    expression: end_date >= start_date

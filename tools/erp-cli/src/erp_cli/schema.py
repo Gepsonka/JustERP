@@ -49,30 +49,12 @@ from erp_cli.drift import (
 
 __all__ = ["HAND_WRITTEN_MODULES", "check", "revision"]
 
-#: Modules whose migrations are still hand-written SQL over
+#: Modules whose migrations are hand-written SQL over
 #: ``core.create_entity_table``: their schema is not compared, only their
-#: links, and what they change outside their own schema, are checked. Part 2
-#: of issue #365 converts them and removes this set. Until then only a new
-#: module with a ``ledger`` entity may join it: ledger tables are not
-#: generated yet.
-HAND_WRITTEN_MODULES: Final = frozenset(
-    {
-        "accounting",
-        "compliance",
-        "config_as_code",
-        "import_export",
-        "inventory",
-        "masterdata",
-        "notifications",
-        "payments",
-        "printing",
-        "purchasing",
-        "reporting",
-        "sales",
-        "tax_hu",
-        "webhooks",
-    }
-)
+#: links, and what they change outside their own schema, are checked. Every
+#: module is generated now; part 3 of issue #365 removes this set and the code
+#: behind it, together with the function.
+HAND_WRITTEN_MODULES: Final[frozenset[str]] = frozenset()
 
 #: The shell's exit code for a process ended by SIGTERM.
 _TERMINATED: Final = 143
@@ -152,7 +134,7 @@ async def _write_revision(
         expected = await expected_schema(connection, manifests[module], catalog)
         difference = diff_snapshots(actual, expected)
         unpatched = await missing_patch_columns(connection, root, module, catalog)
-        if files and not difference:
+        if not difference and (files or not expected.tables):
             return _Revision(None, [], unpatched)
         generated = await generate_migration(
             scratch_url, metadata, actual=actual, expected=expected
@@ -225,7 +207,7 @@ def _run[T](work: Coroutine[Any, Any, T]) -> T:
         return run_with_cleanup(work)
     except (SchemaError, MetadataError, PlatformMigrationError, MigrationError) as exc:
         raise _fail(str(exc)) from exc
-    except (OSError, asyncpg.PostgresError) as exc:
+    except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError) as exc:
         raise _fail(f"cannot build the scratch database: {exc}") from exc
     except asyncio.CancelledError:
         raise typer.Exit(_TERMINATED) from None
@@ -234,6 +216,30 @@ def _run[T](work: Coroutine[Any, Any, T]) -> T:
 def _echo_lines(lines: Iterable[str]) -> None:
     for line in lines:
         typer.echo(f"  {line}", err=True)
+
+
+def _report_revision(root: Path, module: str, result: _Revision) -> None:
+    """Print what was written and what is left for a person."""
+    if result.path is not None:
+        typer.echo(f"wrote {result.path.relative_to(root)}: review it, then commit it")
+        if result.remaining:
+            typer.echo("finish it by hand; still different ('-' database, '+' metadata):", err=True)
+    elif _is_never_generated(result.remaining) and result.remaining:
+        typer.echo(
+            f"wrote nothing: module {module} differs only in what is never generated. Take it"
+            " out of the migrations, or drop it in one written by hand (--empty):",
+            err=True,
+        )
+    elif result.remaining:
+        typer.echo(
+            f"wrote nothing: the generator sees no change in module {module}, but Postgres"
+            " prints a difference. Write the step by hand (--empty):",
+            err=True,
+        )
+    elif not result.missing_patch_columns:
+        typer.echo(f"module {module}: the migrations already match the metadata")
+    _echo_lines(result.remaining)
+    _echo_missing_patch_columns(module, result.missing_patch_columns)
 
 
 def revision(
@@ -257,7 +263,7 @@ def revision(
         raise typer.BadParameter(f"unknown module: {module!r}")
     if module in HAND_WRITTEN_MODULES:
         raise typer.BadParameter(
-            f"module {module!r} still has hand-written migrations (issue #365, part 2)"
+            f"module {module!r} still has hand-written migrations (issue #365)"
         )
     directory = root / "modules" / module / "migrations"
     files = migration_files(directory)
@@ -273,26 +279,7 @@ def revision(
     result = _run(
         _write_revision(resolve_database_url(database_url), root, manifests, module, slug)
     )
-    if result.path is not None:
-        typer.echo(f"wrote {result.path.relative_to(root)}: review it, then commit it")
-        if result.remaining:
-            typer.echo("finish it by hand; still different ('-' database, '+' metadata):", err=True)
-    elif _is_never_generated(result.remaining) and result.remaining:
-        typer.echo(
-            f"wrote nothing: module {module} differs only in what is never generated. Take it"
-            " out of the migrations, or drop it in one written by hand (--empty):",
-            err=True,
-        )
-    elif result.remaining:
-        typer.echo(
-            f"wrote nothing: the generator sees no change in module {module}, but Postgres"
-            " prints a difference. Write the step by hand (--empty):",
-            err=True,
-        )
-    else:
-        typer.echo(f"module {module}: the migrations already match the metadata")
-    _echo_lines(result.remaining)
-    _echo_missing_patch_columns(module, result.missing_patch_columns)
+    _report_revision(root, module, result)
     if result.remaining or result.missing_patch_columns:
         raise typer.Exit(1)
 
@@ -330,7 +317,7 @@ def check(
     skipped = [name for name in order if drift[name].own is None]
     typer.echo(f"migrations match the metadata: {', '.join(compared) or 'nothing compared'}")
     if skipped:
-        typer.echo(f"hand-written, not compared (issue #365, part 2): {', '.join(skipped)}")
+        typer.echo(f"hand-written, not compared (issue #365): {', '.join(skipped)}")
 
 
 def _report(module: str, drift: ModuleDrift) -> bool:

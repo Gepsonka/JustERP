@@ -19,6 +19,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_purchasing.hooks import lock_order
 from purchasing_helpers import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db
@@ -839,3 +840,23 @@ async def test_invoice_sources_service_reads_orders_receipts_and_links(
         assert locked == [0, 0]
     finally:
         await admin.close()
+
+
+async def test_the_order_lock_does_not_wait_for_a_new_receipts_foreign_key(
+    purchasing_tenants: dict[str, Any],
+) -> None:
+    """Submitting a receipt goes on while another one is being drafted for the order."""
+    app = app_for(purchasing_tenants["users"]["admin"], ("Tenant Admin",))
+    order = await _seed_order(app, await _seed_masters(app))
+    order_id = UUID(order["id"])
+    other, conn = await asyncpg.connect(ADMIN_DSN), await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with other.transaction(), conn.transaction():
+            await other.fetch(
+                "SELECT 1 FROM purchasing.purchase_order WHERE id = $1 FOR KEY SHARE", order_id
+            )
+            await conn.execute("SET LOCAL lock_timeout = '2s'")
+            await lock_order(conn, tenant_id=purchasing_tenants["tenant_id"], order_id=order_id)
+    finally:
+        await other.close()
+        await conn.close()
