@@ -324,6 +324,22 @@ describe("a save that waits, and a form that changes meanwhile", () => {
     expect(quantity(2)).toHaveValue("10");
   });
 
+  it("Discard shows what a colleague saved meanwhile", async () => {
+    openOrder();
+    const user = userEvent.setup();
+    await typeItem(user, 1, "nut");
+    await click(user, "Save");
+    stored = { ...stored, reference: "Theirs", version: 2 };
+    await refetch();
+    expect(screen.getByLabelText("Reference")).toHaveValue("Spring");
+    await click(user, "Discard");
+    await waitFor(() => expect(screen.getByLabelText("Reference")).toHaveValue("Theirs"));
+    expect(screen.queryByText("This record was changed by someone else.")).not.toBeInTheDocument();
+    answer();
+    await serverIsIdle();
+    expect(calls).toEqual([]);
+  });
+
   it("leaving calls it off", async () => {
     const leave = openOrder();
     const user = userEvent.setup();

@@ -564,6 +564,18 @@ describe("links of the form's header, and phones", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("a tap beside a phone's search sheet keeps the name", async () => {
+    onPhone();
+    const { user, search, onChange } = setupField();
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.type(screen.getByRole("combobox", { name: "Search Customer" }), "bolt");
+    const beside = screen.getByRole("dialog").previousElementSibling;
+    if (beside === null) throw new Error("the sheet has nothing behind it");
+    await user.click(beside);
+    await search.answer();
+    expect(onChange).toHaveBeenCalledExactlyOnceWith("i-bolt");
+  });
+
   it("a phone's row keeps the typed name when its sheet is closed at once", async () => {
     onPhone();
     const { user, search, latest } = setupGrid([]);
