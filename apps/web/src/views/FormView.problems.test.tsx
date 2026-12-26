@@ -5,6 +5,7 @@ import {
   type EntityMeta,
   type WorkflowDefinition,
 } from "@justerp/engine";
+import { notifyManager } from "@tanstack/react-query";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -70,7 +71,11 @@ function openOrder(
 /** A colleague saves; the live hint makes this page refetch. */
 async function colleagueSaves(change: Doc): Promise<void> {
   stored = { ...stored, ...change, version: Number(stored.version) + 1 };
-  await act(() => queryClient.invalidateQueries());
+  await act(async () => {
+    await queryClient.invalidateQueries();
+    // The components hear about the answer in the client's next turn.
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
 }
 
 async function openRow(user: UserEvent, row: number): Promise<HTMLElement> {
@@ -151,6 +156,8 @@ describe("live updates while a row is open", () => {
     const sheet = await openRow(user, 1);
 
     await colleagueSaves({ lines: [LINES[1], { ...LINES[0], qty: "5" }] });
+    // The rows behind the sheet stay as they are, in number and in order.
+    expect(sheet).toHaveTextContent("Lines: row 1 of 2");
     expect(within(sheet).getByRole("textbox", { name: /Quantity/ })).toHaveValue("4");
 
     await user.click(within(sheet).getByRole("button", { name: "Done" }));
@@ -343,24 +350,42 @@ describe("problems inside a row", () => {
   });
 });
 
-describe("a form nobody touched", () => {
-  it("does not count as changed because of read-only or computed fields", async () => {
+describe("a form without changes", () => {
+  it("does not count as changed when a new one shows read-only fields", async () => {
+    const meta: EntityMeta = {
+      ...orderMeta,
+      fields: orderMeta.fields.map((field) =>
+        field.name === "tax_total" ? { ...field, read_only: true } : field,
+      ),
+    };
+    server.use(...fakeBackend(ORDER, { meta, formView: orderFormView, records: [] }));
+    renderWithProviders(<FormView entity={ORDER} documentId={null} />);
+    expect(await screen.findByRole("textbox", { name: "Tax total" })).toBeDisabled();
+    // Typing and taking it back makes the form compare itself with its start.
+    const user = userEvent.setup();
+    const total = screen.getByRole("textbox", { name: "Grand total" });
+    await user.type(total, "5");
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.clear(total);
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("is clean again after an edit was taken back, with a computed field on it", async () => {
     openOrder({
       meta: {
         ...orderMeta,
-        fields: [
-          ...orderMeta.fields.map((field) =>
-            field.name === "tax_total" ? { ...field, read_only: true } : field,
-          ),
-          { name: "margin", type: "computed", label: "Margin" },
-        ],
+        fields: [...orderMeta.fields, { name: "margin", type: "computed", label: "Margin" }],
       },
       formView: {
         ...orderFormView,
         layout: [...orderFormView.layout, { field: { id: "f_margin", field: "margin" } }],
       },
     });
-    expect(await screen.findByText("Margin")).toBeInTheDocument();
+    const user = userEvent.setup();
+    const total = await screen.findByRole("textbox", { name: "Tax total" });
+    await user.type(total, "5");
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.type(total, "{Backspace}");
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
   });
 });

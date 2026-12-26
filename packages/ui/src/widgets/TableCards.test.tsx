@@ -264,10 +264,11 @@ describe("TableWidget on a phone", () => {
 
   describe("with a widget that writes on blur", () => {
     /** A third-party widget may work this way: two writes before the next render. */
-    function LateWidget({ def, onChange, formValues }: WidgetProps): JSX.Element {
+    function LateWidget({ def, onChange, formValues, readOnly }: WidgetProps): JSX.Element {
       return (
         <input
           aria-label={def.name}
+          readOnly={readOnly}
           data-currency={formValues?.currency_code}
           onBlur={(event) => {
             onChange(event.target.value);
@@ -299,6 +300,17 @@ describe("TableWidget on a phone", () => {
       await user.keyboard("{Escape}");
 
       expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "3" }]);
+    });
+
+    it("tells the widget that its column is read-only", async () => {
+      const user = userEvent.setup();
+      const def: FieldDef = {
+        ...LINES,
+        options: { fields: [{ name: "qty", type: "quantity", read_only: true }] },
+      };
+      render(<TableWidget def={def} value={[BOLT]} onChange={vi.fn()} />);
+      await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+      expect(await screen.findByRole("textbox", { name: "qty" })).toHaveAttribute("readonly");
     });
 
     it("keeps both values when two are written before the next render", async () => {

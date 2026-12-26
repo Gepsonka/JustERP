@@ -14,6 +14,8 @@ import { MemoryRouter } from "react-router-dom";
 export interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper"> {
   route?: string;
   language?: string;
+  /** False leaves the session store empty, like a fresh page load. */
+  signedIn?: boolean;
   /** Pass one to refetch from the test, like a live update does. */
   queryClient?: QueryClient;
 }
@@ -48,17 +50,20 @@ export function renderWithProviders(
   {
     route = "/",
     language = "en",
+    signedIn = true,
     queryClient = testQueryClient(),
     ...options
   }: RenderWithProvidersOptions = {},
 ): ReturnType<typeof render> {
   registerDefaultWidgets(frontendRegistry);
-  useSessionStore.getState().setSession({
-    tenantId: "tenant-1",
-    userId: "user-1",
-    email: "test@example.com",
-    accessToken: "test-token",
-  });
+  if (signedIn) {
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+    });
+  }
   function Wrapper({ children }: { children: ReactNode }): JSX.Element {
     return (
       <QueryClientProvider client={queryClient}>

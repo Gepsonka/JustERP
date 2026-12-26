@@ -41,8 +41,8 @@ export function documentValues(meta: EntityMeta, doc: Document): Record<string, 
     // Read-only fields still render (totals, a server-computed tax
     // breakdown): they belong in the form state, while submitPayload keeps
     // them out of the wire body. Computed fields have no storage, but the
-    // form knows them: leaving the key out would make it count as changed as
-    // soon as such a field appears.
+    // form knows them: without the key it would count as changed forever
+    // after the first edit, also one that was taken back.
     if (field.type === "computed") {
       values[field.name] = undefined;
       continue;

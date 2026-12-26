@@ -244,7 +244,12 @@ describe("the end of a session", () => {
 
   it("clears what an expired session left on the device", async () => {
     storeTraces();
-    renderAppRoutes("/login");
+    renderWithProviders(
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>,
+      { route: "/login", signedIn: false },
+    );
     await waitFor(() => expect(traces()).toEqual([]));
   });
 
