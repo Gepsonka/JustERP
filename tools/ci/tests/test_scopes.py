@@ -419,6 +419,7 @@ PLATFORM_DB_TESTS = {
     "apps/worker/tests",
     "apps/mcp/tests",
     "tools/erp-cli/tests",
+    "tools/bench/tests",
 }
 MODULE_DB_TESTS = {s.tests for s in SCOPES.values() if s.kind == "module" and s.tests}
 
