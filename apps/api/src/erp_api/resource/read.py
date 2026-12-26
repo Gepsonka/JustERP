@@ -440,7 +440,8 @@ async def list_documents(
                     f' OR ({third} = ${value_pos} AND "id" > ${id_pos}))'
                 )
         else:
-            params.append(cursor_value)
+            if cursor_value is not None:  # Postgres refuses a parameter no condition uses
+                params.append(cursor_value)
             value_pos = len(params)
             params.append(cursor_id)
             id_pos = len(params)
