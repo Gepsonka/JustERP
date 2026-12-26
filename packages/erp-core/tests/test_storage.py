@@ -127,10 +127,10 @@ def test_threads_that_ask_first_get_one_client(monkeypatch: pytest.MonkeyPatch) 
     built: list[object] = []
     start = threading.Barrier(8)
 
-    def build(settings: storage.S3Settings) -> object:
+    def build(settings: storage.S3Settings) -> tuple[object, bool]:
         time.sleep(0.05)
         built.append(object())
-        return built[-1]
+        return built[-1], True
 
     def ask() -> object:
         start.wait(timeout=5)
@@ -145,9 +145,9 @@ def test_threads_that_ask_first_get_one_client(monkeypatch: pytest.MonkeyPatch) 
 
 @pytest.mark.usefixtures("no_clients")
 def test_s3_client_keeps_a_connection_for_every_thread_that_uses_it() -> None:
-    # asyncio's default executor (``to_thread``) plus the event loop's thread.
-    threads = min(32, (os.cpu_count() or 1) + 4) + 1
-    assert storage.get_s3_client(_SETTINGS).meta.config.max_pool_connections >= threads
+    # The most asyncio's default executor (``to_thread``) has, whatever this
+    # machine's CPU count, plus the event loop's thread.
+    assert storage.get_s3_client(_SETTINGS).meta.config.max_pool_connections >= 32 + 1
 
 
 @pytest.mark.usefixtures("no_clients")
@@ -157,3 +157,24 @@ def test_credentials_stay_out_of_reprs() -> None:
         assert "http://s3.test:9000" in text
         assert "the-access-key" not in text
         assert "the-secret-key" not in text
+
+
+@pytest.mark.usefixtures("no_clients")
+def test_a_client_without_credentials_is_not_kept(monkeypatch: pytest.MonkeyPatch) -> None:
+    # No keys in the settings leaves boto3 its own chain; empty it.
+    for name in ("AWS_ACCESS_KEY_ID", "AWS_SECRET_ACCESS_KEY", "AWS_SESSION_TOKEN", "AWS_PROFILE"):
+        monkeypatch.delenv(name, raising=False)
+    for name in ("AWS_SHARED_CREDENTIALS_FILE", "AWS_CONFIG_FILE", "BOTO_CONFIG"):
+        monkeypatch.setenv(name, os.devnull)
+    for name in ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "AWS_CONTAINER_CREDENTIALS_FULL_URI"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("AWS_EC2_METADATA_DISABLED", "true")
+    settings = replace(_SETTINGS, access_key="", secret_key="")
+
+    without = storage.get_s3_client(settings)
+    monkeypatch.setenv("AWS_ACCESS_KEY_ID", "appeared-later")
+    monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "appeared-later")
+    client = storage.get_s3_client(settings)
+    assert client is not without
+    assert "appeared-later" in storage.presigned_get_url(client, "justerp", "t/t1/E/d1/f.pdf")
+    assert storage.get_s3_client(settings) is client

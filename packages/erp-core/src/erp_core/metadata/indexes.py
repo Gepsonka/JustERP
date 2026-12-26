@@ -497,8 +497,12 @@ async def drop_custom_field_index(
     await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
     await delete(conn, MANAGED_INDEX, qualified, tenant_id=tenant_id)
     stats = row["stats_name"]
+    # A statistics name is unique per schema only, like the object itself.
     if stats is not None and not await conn.fetchval(
-        "SELECT EXISTS (SELECT 1 FROM core.managed_index WHERE stats_name = $1)", stats
+        "SELECT EXISTS (SELECT 1 FROM core.managed_index"
+        " WHERE stats_name = $1 AND schema_name = $2)",
+        stats,
+        schema,
     ):
         await conn.execute(f"DROP STATISTICS IF EXISTS {_quoted(schema)}.{_quoted(stats)}")
     return name

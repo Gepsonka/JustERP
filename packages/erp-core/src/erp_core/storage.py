@@ -81,18 +81,23 @@ def get_s3_client(settings: S3Settings) -> Any:
 
     boto3 clients are safe to share between threads; sessions and the making
     of a client are not, hence the lock.
+
+    A client that found no credentials is not kept: botocore looks them up
+    once, so a later request has to build another.
     """
     client = _clients.get(settings)
     if client is None:
         with _clients_lock:
             client = _clients.get(settings)
             if client is None:
-                client = _clients[settings] = _new_s3_client(settings)
+                client, has_credentials = _new_s3_client(settings)
+                if has_credentials:
+                    _clients[settings] = client
     return client
 
 
-def _new_s3_client(settings: S3Settings) -> Any:
-    """Build a boto3 S3 client pinned to our endpoint/credentials (import is lazy)."""
+def _new_s3_client(settings: S3Settings) -> tuple[Any, bool]:
+    """A client pinned to our endpoint/credentials, and whether it has any (import is lazy)."""
     import boto3
     from botocore.config import Config
 
@@ -101,11 +106,14 @@ def _new_s3_client(settings: S3Settings) -> Any:
         aws_secret_access_key=settings.secret_key,
         region_name=settings.region,
     )
-    return session.client(
+    # Asked before the client is made, which then uses the same answer.
+    has_credentials = session.get_credentials() is not None
+    client = session.client(
         "s3",
         endpoint_url=settings.endpoint_url,
         config=Config(max_pool_connections=_MAX_POOL_CONNECTIONS),
     )
+    return client, has_credentials
 
 
 def _check_segment(name: str, value: str) -> str:

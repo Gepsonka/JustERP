@@ -98,8 +98,7 @@ created on the request path: index builds take locks and blow up tail
 latency if done inline.
 
 - Naming: `<readable>_<digest>_<tenant32>`, for example
-  `customer_cf_tier_0f3c9a1b2d_a1b2c3d4e5f67890abcdef1234567890` (the digest
-  is made up here). `<tenant32>` is the whole tenant id: ids are time-ordered,
+  `customer_cf_tier_210f549772_a1b2c3d4e5f67890abcdef1234567890`. `<tenant32>` is the whole tenant id: ids are time-ordered,
   so a shortened one is the same for tenants created close together (#455).
   `<readable>` is `<table>_cf_<field>` cut to 19 characters, and `<digest>`
   (10 hex digits of SHA-256) tells apart table and field pairs that read the

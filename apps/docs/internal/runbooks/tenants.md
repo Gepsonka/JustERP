@@ -96,8 +96,7 @@ INSERT INTO core.custom_field_index_quota (tenant_id, max_indexes)
 Creating and dropping go through `erp_core.metadata.indexes` (formerly
 SQL functions; issue #362), on a plain `DATABASE_URL` connection, acting
 as the platform component. Creating fails when the field is not flagged
-`in_filter`, the tenant is unknown, the quota is hit, or the name would
-exceed 63 bytes:
+`in_filter`, the tenant is unknown, or the quota is hit:
 
 ```python
 import asyncio, os

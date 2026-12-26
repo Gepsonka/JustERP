@@ -397,6 +397,65 @@ async def test_tenants_with_ids_that_start_alike_get_their_own_indexes(
             await conn.execute("delete from core.tenant where id = $1", tenant_id)
 
 
+async def test_the_same_field_on_two_tables_and_schemas_is_indexed_apart(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    # The twin has the table name of the first, so its index and statistics
+    # names too; the other table shares the schema.
+    places = [("tst", TABLE), ("tst", f"{TABLE}_other"), (f"{TABLE}_twin", TABLE)]
+    entities = [ENTITY, f"{ENTITY}Other", f"{ENTITY}Twin"]
+    await conn.execute(f"create schema if not exists {TABLE}_twin")
+    try:
+        for (schema, table), entity in zip(places, entities, strict=True):
+            await create_entity_table(conn, schema, table)
+            await conn.execute(
+                "insert into meta.entity (key, module, table_name, label)"
+                " values ($1, 'tst', $2, 'Mgidx') on conflict (key) do nothing",
+                entity,
+                f"{schema}.{table}",
+            )
+            await conn.execute(
+                "insert into meta.customization (tenant_id, target, kind, payload)"
+                " values ($1, $2, 'custom_field',"
+                ' \'{"name": "tier", "type": "data", "in_filter": true}\')',
+                tenant,
+                entity,
+            )
+        names = [
+            await ensure_custom_field_index(conn, schema, table, "tier", "data", tenant)
+            for schema, table in places
+        ]
+
+        async def built() -> list[tuple[bool, bool]]:
+            """Whether each place has its index and its statistics."""
+            return [
+                (
+                    await conn.fetchval("select to_regclass($1) is not null", f"{schema}.{name}"),
+                    await conn.fetchval(
+                        "select exists (select 1 from pg_statistic_ext"
+                        " where stxnamespace = to_regnamespace($1) and stxname = $2)",
+                        schema,
+                        custom_field_stats_name(table, "tier"),
+                    ),
+                )
+                for (schema, table), name in zip(places, names, strict=True)
+            ]
+
+        assert await built() == [(True, True)] * 3
+        for dropped, (schema, table) in enumerate(places):
+            assert (
+                await drop_custom_field_index(conn, schema, table, "tier", tenant) == names[dropped]
+            )
+            assert await built() == [(False, False)] * (dropped + 1) + [(True, True)] * (
+                2 - dropped
+            )
+    finally:
+        await conn.execute("delete from core.managed_index where tenant_id = $1", tenant)
+        await conn.execute("delete from meta.entity where key = any($1::text[])", entities[1:])
+        await conn.execute(f"drop table if exists tst.{TABLE}_other cascade")
+        await conn.execute(f"drop schema if exists {TABLE}_twin cascade")
+
+
 # ---------------------------------------------------------------------------
 # Worker maintenance: orphan sweep and proposals
 # ---------------------------------------------------------------------------
