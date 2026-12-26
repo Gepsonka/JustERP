@@ -522,6 +522,11 @@ async def test_the_first_and_last_day_group_with_the_other_dates(
         last, first = [(starts[bucket], 3)], [("0001-01-01", 2)]
     assert groups[: len(first)] == first
     assert groups[-1 - len(last) : -1] == last
+    # The summary of the list groups with the same code.
+    params = {"group_by": "day", "bucket": bucket, "limit": "50"}
+    card = await _call(world["app"], "GET", f"/api/v1/resource/{VISIT}/aggregate", params=params)
+    assert card.status_code == 200, card.text
+    assert [(group["key"], group["value"]) for group in card.json()["groups"]] == groups
 
 
 # ---------------------------------------------------------------------------
