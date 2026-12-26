@@ -277,9 +277,9 @@ export function useDocumentActions({
   // content without moving `version`, e.g. a receipt completing its order
   // through raw SQL). A dirty form is never reset silently: foreign server
   // state raises the changed-on-server banner and keeps the user's edits,
-  // with Reload (via `onReload`/`adoptSaved`) or Discard as the way back. Echoes of
-  // our own saves, transitions and Reloads (content matches the baseline
-  // `adoptSaved` recorded) only sync the version tracking and leave the
+  // with Reload (via `onReload`/`adoptSaved`) or Discard as the way back.
+  // Echoes of our own saves, transitions and Reloads (content matches the
+  // baseline `adoptSaved` recorded) only sync the version tracking and leave the
   // form alone. Only a clean form adopts foreign state silently, like the
   // old version-keyed remount did — while action state (announcement,
   // retry) survives. The query keeps the document reference on deep-equal
