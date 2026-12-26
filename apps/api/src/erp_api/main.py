@@ -42,6 +42,7 @@ from erp_api.i18n import (
 from erp_api.inspector import router as inspector_router
 from erp_api.internal import InternalListener, start_internal_listener
 from erp_api.languages import router as languages_router
+from erp_api.logs import configure_api_logging, log_unhandled
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
 from erp_api.modules import router as modules_router
@@ -78,7 +79,9 @@ logger = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Bind the internal listener, warm up the engine pool, listen for invalidation."""
-    # First, so a taken port fails the startup before anything else runs.
+    # Here and not at import: only a process that serves the app owns its log.
+    configure_api_logging()
+    # Before the rest, so a taken port fails the startup before anything else runs.
     internal = await _start_internal_listener(app.state.engine_internal)
     app.state.internal_listener = internal
     try:
@@ -531,7 +534,7 @@ def create_app(
 
     @app.exception_handler(Exception)
     async def unhandled_handler(request: Request, exc: Exception) -> JSONResponse:
-        logger.error("unhandled exception", exc_info=exc)
+        log_unhandled(logger, exc)
         language = _handler_language(request)
         return problem_response(
             500,
