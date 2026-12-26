@@ -24,6 +24,7 @@ from erp_printing.pdf import (
     get_pdf_renderer,
     pdf_backend_available,
 )
+from printing_helpers import PNG, needs_weasyprint
 
 HTML = "<html><body><h1>Acme Corp</h1><p>Total $1,234.50</p></body></html>"
 
@@ -209,16 +210,6 @@ def test_weasyprint_sends_zero_requests_for_hostile_urls() -> None:
 # The real typesetter. CI has Pango, so there these tests must not skip.
 # ---------------------------------------------------------------------------
 
-_needs_weasyprint = pytest.mark.skipif(
-    not pdf_backend_available("weasyprint") and not os.environ.get("CI"),
-    reason="WeasyPrint/Pango is unavailable here",
-)
-#: A real 1x1 PNG; `_PIXEL` only looks like one.
-_PNG = (
-    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m"
-    "P8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
-)
-
 
 def _svg(body: str) -> str:
     """An embedded SVG image with ``body``, as an ``<img>`` tag."""
@@ -233,29 +224,29 @@ def _images_in(html: str) -> int:
     return WeasyPrintPdfRenderer().render_pdf(html, PageOptions()).count(b"/Subtype /Image")
 
 
-@_needs_weasyprint
+@needs_weasyprint
 def test_an_embedded_image_is_printed() -> None:
     """The way logos are printed: ``theme.logo`` and pasted ones (WeasyPrint 70)."""
     assert _images_in("<p>no image</p>") == 0
-    assert _images_in(f'<img src="data:image/png;base64,{_PNG}">') >= 1
+    assert _images_in(f'<img src="data:image/png;base64,{PNG}">') >= 1
 
 
-@_needs_weasyprint
+@needs_weasyprint
 def test_a_broken_image_leaves_the_rest_of_the_print() -> None:
     assert _images_in('<img src="data:image/png;base64,AAAA"><p>text</p>') == 0
 
 
-@_needs_weasyprint
+@needs_weasyprint
 def test_an_embedded_svg_cannot_fetch_anything(tmp_path: Path) -> None:
     import threading
     from http.server import BaseHTTPRequestHandler, HTTPServer
 
     # An SVG does resolve its references, so what follows proves something.
-    embedded = f"data:image/png;base64,{_PNG}"
+    embedded = f"data:image/png;base64,{PNG}"
     assert _images_in(_svg(f'<image href="{embedded}" width="9" height="9"/>')) >= 1
 
     secret = tmp_path / "secret.png"
-    secret.write_bytes(_base64.b64decode(_PNG))
+    secret.write_bytes(_base64.b64decode(PNG))
     hits: list[str] = []
 
     class Redirecting(BaseHTTPRequestHandler):
@@ -287,7 +278,7 @@ def test_an_embedded_svg_cannot_fetch_anything(tmp_path: Path) -> None:
     assert hits == []
 
 
-@_needs_weasyprint
+@needs_weasyprint
 def test_the_typesetter_logs_nothing_of_the_document(caplog: pytest.LogCaptureFixture) -> None:
     """It would quote CSS and URLs it does not understand."""
     with caplog.at_level(logging.DEBUG):
@@ -297,7 +288,7 @@ def test_the_typesetter_logs_nothing_of_the_document(caplog: pytest.LogCaptureFi
     assert "S292YWNz" not in caplog.text
 
 
-@_needs_weasyprint
+@needs_weasyprint
 def test_a_layout_error_does_not_look_like_a_missing_backend(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

@@ -22,6 +22,9 @@ a tenant template can never make the worker fetch ``http(s)``/``file``/
 contents at worst). Logos arrive as ``data:`` URIs pasted into the
 template — never as URLs resolved at render time.
 
+The worker never calls a backend itself: a layout can be too heavy, so
+:func:`erp_printing.rendering.render_pdfs` runs it in a child process.
+
 :func:`get_pdf_renderer` picks the backend from ``PRINTING_PDF_BACKEND``
 (``weasyprint`` by default, ``test-double`` for tests and dev machines
 without Pango). Integration tests that need a real typeset PDF skip with
@@ -50,6 +53,7 @@ __all__ = [
     "data_image",
     "get_pdf_renderer",
     "pdf_backend_available",
+    "pdf_backend_name",
 ]
 
 
@@ -294,6 +298,11 @@ class WeasyPrintPdfRenderer:
         return bytes(HTML(string=html, base_url=None, url_fetcher=fetcher).write_pdf())
 
 
+def pdf_backend_name() -> str:
+    """The configured backend, which may be one that does not exist."""
+    return (os.environ.get("PRINTING_PDF_BACKEND") or "weasyprint").strip().lower()
+
+
 def get_pdf_renderer(backend: str | None = None) -> PdfRenderer:
     """Pick the PDF backend (``PRINTING_PDF_BACKEND`` or ``backend``).
 
@@ -301,7 +310,7 @@ def get_pdf_renderer(backend: str | None = None) -> PdfRenderer:
     actionable message when Pango is missing; ``test-double`` always
     works and is deterministic, for tests and Pango-less machines.
     """
-    name = (backend or os.environ.get("PRINTING_PDF_BACKEND") or "weasyprint").strip().lower()
+    name = backend.strip().lower() if backend else pdf_backend_name()
     if name in ("test-double", "testdouble", "test_double", "stub", "dummy"):
         return TestDoublePdfRenderer()
     if name == "weasyprint":

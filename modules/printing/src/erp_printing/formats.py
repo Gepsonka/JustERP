@@ -18,6 +18,7 @@ from uuid import UUID, uuid4
 
 import asyncpg
 from erp_core import errors
+from erp_core.child_process import ChildBusyError
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import (
     NOW,
@@ -29,15 +30,19 @@ from erp_core.sdk import (
     write_hooks,
 )
 
-from erp_printing.sandbox import PrintTemplateError, validate_templates_async
-from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION
+from erp_printing.rendering import stopped_problem
+from erp_printing.sandbox import (
+    PrintTemplateError,
+    TemplateStoppedError,
+    validate_templates_async,
+)
+from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION, TEMPLATE_PARTS
 
 __all__ = [
     "ONE_DEFAULT",
     "ORIENTATIONS",
     "PAPER_SIZES",
     "PRINT_FORMAT_KEY",
-    "TEMPLATE_PARTS",
     "VERSIONED",
     "check_format",
     "check_format_document",
@@ -53,13 +58,6 @@ ONE_DEFAULT: Final = "uq_print_format_one_default"
 PAPER_SIZES: Final = ("A3", "A4", "A5", "Letter", "Legal", "Custom")
 ORIENTATIONS: Final = ("portrait", "landscape")
 
-TEMPLATE_PARTS: Final = (
-    "template",
-    "header_html",
-    "footer_html",
-    "header_first_page_html",
-    "footer_first_page_html",
-)
 #: Everything that decides what a print looks like. A change to one of them is
 #: a new version, a version holds all of them, and restoring one sets them all.
 VERSIONED: Final = (
@@ -110,6 +108,8 @@ async def check_format(values: Mapping[str, Any]) -> None:
     templates = [str(values[part]) for part in TEMPLATE_PARTS if values.get(part)]
     try:
         await validate_templates_async(*templates)
+    except (TemplateStoppedError, ChildBusyError) as exc:
+        raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
         raise errors.ValidationError(f"invalid template: {exc}") from exc
 

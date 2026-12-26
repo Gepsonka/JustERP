@@ -30,16 +30,18 @@ from uuid import UUID
 from erp_core.sdk import Table, audit_table, register_document_rules
 
 from erp_printing.pdf import PageOptions
-from erp_printing.sandbox import render_html_async
+from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS, render_parts_async
 
 __all__ = [
     "MAX_SNAPSHOT_BYTES",
     "RENDER_EVENT_TYPE",
+    "TEMPLATE_PARTS",
     "build_template_context",
     "emit_render_requested",
     "load_format_for_render",
     "load_theme_for_print",
     "page_options_from_format",
+    "render_format_page",
     "render_job_html",
     "resolve_print_language",
     "snapshot_company_id",
@@ -135,6 +137,15 @@ register_document_rules(PRINT_LOG, lifecycle=True, version=True)
 # entities: audit them explicitly, as every entity table is.
 audit_table(PRINT_FORMAT_VERSION)
 audit_table(PRINT_LOG)
+
+#: The columns of a format that hold a template.
+TEMPLATE_PARTS: Final = (
+    "template",
+    "header_html",
+    "footer_html",
+    "header_first_page_html",
+    "footer_first_page_html",
+)
 
 #: Snapshots are pinned document JSON; cap them so one render request
 #: cannot bloat the database.
@@ -458,6 +469,43 @@ async def resolve_print_language(
     return None if language.split("-", 1)[0].lower() == "en" else language
 
 
+async def render_format_page(
+    format_row: Mapping[str, Any],
+    context: Mapping[str, Any],
+    *,
+    timeout: float = RENDER_TIMEOUT_SECONDS,
+    body: str | None = None,
+) -> str:
+    """The full HTML page of a format for one document.
+
+    ``context`` comes from :func:`build_template_context`. A ``body`` that is
+    rendered already, such as that of many documents, replaces the template of
+    the format; header, footer and watermark are those of ``context``.
+    """
+    parts = {part: str(format_row.get(part) or "") for part in TEMPLATE_PARTS}
+    if body is not None:
+        parts["template"] = ""
+    filled = [part for part, source in parts.items() if source]
+    if filled:
+        # Together: starting a process for each part would take most of the time.
+        rendered = await render_parts_async(
+            [parts[part] for part in filled], context, timeout=timeout
+        )
+        parts.update(zip(filled, rendered, strict=True))
+    return wrap_document_html(
+        parts["template"] if body is None else body,
+        header_html=parts["header_html"],
+        footer_html=parts["footer_html"],
+        header_first_html=parts["header_first_page_html"],
+        footer_first_html=parts["footer_first_page_html"],
+        watermark=watermark_for_snapshot(
+            context["doc"], show=bool(format_row.get("show_watermark", True))
+        ),
+        options=page_options_from_format(format_row),
+        title=str(format_row.get("title") or ""),
+    )
+
+
 async def render_job_html(
     format_row: Mapping[str, Any],
     snapshot: Mapping[str, Any],
@@ -465,7 +513,7 @@ async def render_job_html(
     tenant_id: UUID,
     tenant_name: str,
     document_version: int = 1,
-    timeout: float | None = None,
+    timeout: float = RENDER_TIMEOUT_SECONDS,
     theme: Mapping[str, Any] | None,
     language: str | None = None,
 ) -> str:
@@ -476,8 +524,6 @@ async def render_job_html(
     batches); unit previews pass ``None`` and ``theme`` renders as
     ``{}``.
     """
-    from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS
-
     context = build_template_context(
         snapshot,
         format_title=str(format_row.get("title") or ""),
@@ -489,39 +535,7 @@ async def render_job_html(
         theme=theme,
         language=language,
     )
-    kwargs: dict[str, Any] = {}
-    if timeout is not None:
-        kwargs["timeout"] = timeout
-    else:
-        kwargs["timeout"] = RENDER_TIMEOUT_SECONDS
-    body = await render_html_async(str(format_row.get("template") or ""), context, **kwargs)
-    header_source = str(format_row.get("header_html") or "")
-    footer_source = str(format_row.get("footer_html") or "")
-    header_first_source = str(format_row.get("header_first_page_html") or "")
-    footer_first_source = str(format_row.get("footer_first_page_html") or "")
-    header = await render_html_async(header_source, context, **kwargs) if header_source else ""
-    footer = await render_html_async(footer_source, context, **kwargs) if footer_source else ""
-    header_first = (
-        await render_html_async(header_first_source, context, **kwargs)
-        if header_first_source
-        else ""
-    )
-    footer_first = (
-        await render_html_async(footer_first_source, context, **kwargs)
-        if footer_first_source
-        else ""
-    )
-    watermark = watermark_for_snapshot(snapshot, show=bool(format_row.get("show_watermark", True)))
-    return wrap_document_html(
-        body,
-        header_html=header,
-        footer_html=footer,
-        header_first_html=header_first,
-        footer_first_html=footer_first,
-        watermark=watermark,
-        options=page_options_from_format(format_row),
-        title=str(format_row.get("title") or ""),
-    )
+    return await render_format_page(format_row, context, timeout=timeout)
 
 
 async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUID) -> UUID:

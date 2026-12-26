@@ -8,11 +8,13 @@ import uuid
 from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Any
+from pathlib import Path
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
 import httpx
+import pytest
 from erp_core.db import get_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
@@ -20,15 +22,30 @@ from erp_core.jobs import RetryPolicy
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import get_s3_client, s3_settings_from_env
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
+from erp_printing import rendering
 from erp_printing.jobs import render_batch, render_pdf
+from erp_printing.pdf import pdf_backend_available
 from erp_worker.runner import run_event_handler
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 API = "/api/v1/m/printing"
 CUSTOMER = "crm.Customer"
+_MISBEHAVING: Final = Path(__file__).with_name("misbehaving_pdf_child.py")
 #: Nothing listens there: the storage cannot be reached.
 DEAD_STORAGE = "http://127.0.0.1:9"
+
+
+#: The real typesetter. CI has Pango, so there these tests must not skip.
+needs_weasyprint = pytest.mark.skipif(
+    not pdf_backend_available("weasyprint") and not os.environ.get("CI"),
+    reason="WeasyPrint/Pango is unavailable here",
+)
+#: A real image of one pixel.
+PNG: Final = (
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42m"
+    "P8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="
+)
 
 
 @dataclass(frozen=True)
@@ -138,6 +155,15 @@ class Shop:
             )
             parts.extend(str(row["row"]) for row in rows)
         return "\n".join(parts)
+
+
+def misbehave(monkeypatch: pytest.MonkeyPatch, how: str) -> None:
+    """From now on the typesetter ``loops``, ``hoards``, ``crashes`` or ``refuses``.
+
+    Ask for the print before: without a known backend the API refuses it.
+    """
+    monkeypatch.setattr(rendering, "_PDF_CHILD", _MISBEHAVING)
+    monkeypatch.setenv("PRINTING_PDF_BACKEND", how)
 
 
 @asynccontextmanager

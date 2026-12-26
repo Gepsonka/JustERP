@@ -500,6 +500,24 @@ second and fails. So:
 - A thread started with `asyncio.to_thread` always runs to its end, unnoticed,
   and holds one of the few threads the worker shares. Give the calls in it
   timeouts of their own.
+- For heavy computing that nobody can put a bound on, use a child process:
+  `erp_core.child_process.run_child` really stops it at a time or memory limit.
+  [Printing](../modules/printing.md#limits) makes its PDFs that way.
+
+### Come back later
+
+When something is in the way for a while, such as a lock that a long run holds,
+the attempt has not failed. Say so:
+
+```python
+from erp_core.events import TryLaterError
+
+raise TryLaterError(15)  # seconds
+```
+
+The transaction is rolled back and the message comes back after that time,
+without counting an attempt. That goes on for as long as you raise it, so give
+the work an end of its own, such as a time after which it is given up.
 
 ### Error texts
 

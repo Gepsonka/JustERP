@@ -27,6 +27,8 @@ Every print ends, one way or the other:
 | ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                                                                    |
 | The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                                                              |
+| The print needs too much memory             | The document, or the batch, is too large or its images are. Print fewer documents at once, or simplify the format.                                                   |
+| The program that makes the PDF stopped      | It crashed on this document. Try again; if it happens again, simplify the format.                                                                                    |
 | PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                                                             |
 | The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes.                                              |
 | The print waited too long or was stopped    | No worker took it for 30 minutes, or the worker died: check that the worker runs. Or a person was anonymized meanwhile, or the module was switched off. Print again. |
@@ -82,7 +84,10 @@ members can read and, with read access to the record, print.
   columns — as a table with repeating headers. Large lists are bounded
   (500 rows): beyond that, narrow the filters and print again.
 - **Batches** print many selected documents at once: one combined PDF,
-  or one PDF per document packed as a ZIP. Batches run as worker jobs
+  or one PDF per document packed as a ZIP. A PDF in the ZIP looks like the
+  print of that document alone, in the same language and with its own header and
+  footer; a combined PDF has the header and footer of its first document. Batches
+  run as worker jobs
   with progress (`done` of `total`); the button polls the status and
   downloads the finished file. 500 documents queue immediately and
   render in chunks without blocking the page.
@@ -192,12 +197,21 @@ is the whole mechanism.
   Python package: `erp build` installs both for selected
   modules only (`system_dependencies: {debian: [libpango-...]}` plus the
   pinned `weasyprint` requirement). A machine without Pango degrades
-  `printing.render` to unavailable with a clear reason (the API answers
-  `503` naming the missing library) instead of failing; set
+  `printing.render` to unavailable (the API answers `503` and names the missing
+  library in `details.reason`) instead of failing; set
   `PRINTING_PDF_BACKEND=test-double` for development without Pango.
-- Every render runs in a killable child process with CPU, memory, and
-  output caps (10 s wall clock, 1 MiB output). A runaway template is
-  killed and reported — it cannot slow the API or the worker.
+- Every print is made in a process of its own, which is stopped when it goes
+  too far, so one heavy document cannot stop the others:
+
+  | Step                        | Time                                            | Memory  | Result               |
+  | --------------------------- | ----------------------------------------------- | ------- | -------------------- |
+  | Fill in the template        | 10 seconds                                      | 512 MiB | 1 million characters |
+  | Make the PDF                | 2.5 minutes for a print, 13 minutes for a batch | 2 GiB   | 200 MB               |
+  | Clean the HTML of a preview | 10 seconds                                      | 512 MiB | 20 MB                |
+
+- Two of these processes run at once in each worker and each API container;
+  further prints wait. Give a container that limits its memory room for two: a
+  normal document takes about 200 MiB, a batch of 500 invoices over 1 GiB.
 
 ## For module authors
 

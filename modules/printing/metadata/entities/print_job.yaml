@@ -56,7 +56,7 @@ fields:
   - name: error
     type: select
     label: Error
-    options: { choices: [template_error, too_heavy, unavailable, no_file, expired] }
+    options: { choices: [template_error, too_heavy, out_of_memory, crashed, unavailable, no_file, expired] }
     read_only: true
     permlevel: 1
 

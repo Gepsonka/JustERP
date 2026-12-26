@@ -12,7 +12,10 @@ never renders twice.
 **Every print ends** (issue #461):
 
 - what can never succeed (a template that does not fit the document, no PDF
-  backend, a print that takes too long) fails at once;
+  backend, a layout that takes too long, too much memory or crashes the
+  typesetter) fails at once;
+- a print that would wait for an anonymization goes back to the queue, and
+  that is no attempt;
 - anything else, such as storage that does not answer, is raised: the runner
   rolls the claim back to ``queued`` and tries again. The last attempt fails
   the print instead;
@@ -32,14 +35,15 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-from collections.abc import Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.child_process import ChildError
 from erp_core.data import Table
 from erp_core.error_text import error_text, error_traceback
-from erp_core.events import WorkerEvent, on_event
+from erp_core.events import TryLaterError, WorkerEvent, on_event
 from erp_core.i18n import module_translate
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.modules.features import invalidate_feature_cache
@@ -60,10 +64,11 @@ from erp_printing.files import (
     store_file,
 )
 from erp_printing.formats import load_version
-from erp_printing.pdf import PageOptions, PdfUnavailableError, get_pdf_renderer
+from erp_printing.pdf import PageOptions, PdfUnavailableError, pdf_backend_name
 from erp_printing.prints import (
     PRINT_BATCH,
     PRINT_JOB,
+    AnonymizingError,
     FailureReason,
     PrintStoppedError,
     claim_print,
@@ -74,16 +79,16 @@ from erp_printing.prints import (
     mark_files_gone,
     take_input,
 )
-from erp_printing.sandbox import PrintTemplateError, render_html_async
+from erp_printing.rendering import PdfLayoutError, render_pdfs, stop_reason
+from erp_printing.sandbox import PrintTemplateError, TemplateStoppedError, render_html_async
 from erp_printing.service import (
     RENDER_EVENT_TYPE,
     build_template_context,
     page_options_from_format,
+    render_format_page,
     render_job_html,
     resolve_print_language,
     theme_for_snapshot,
-    watermark_for_snapshot,
-    wrap_document_html,
     wrap_list_html,
 )
 
@@ -103,6 +108,8 @@ _BATCH_SECONDS: Final = 800.0
 _STORE_SECONDS: Final = SILENCE_SECONDS
 _PRINT_ATTEMPTS: Final = 3
 _BATCH_ATTEMPTS: Final = 2
+#: An anonymization usually ends sooner than this.
+_ANONYMIZING_SECONDS: Final = 15.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -113,6 +120,8 @@ class _Claimed:
     tenant_id: UUID
     row: Mapping[str, Any]
     content: Any
+    #: How long one attempt may take.
+    seconds: float
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,10 +130,6 @@ class _Finished:
 
     values: dict[str, Any]
     renderer: str
-
-
-class _PdfError(Exception):
-    """The PDF backend cannot lay out this HTML."""
 
 
 type _Produce = Callable[[Any, _Claimed], Awaitable[_Finished]]
@@ -137,28 +142,29 @@ async def render_pdf(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         job_id = UUID(str(event.payload.get("job_id")))
     except (ValueError, AttributeError) as exc:
         raise RuntimeError(f"render event carries no job_id: {exc}") from exc
-    claimed = await _claim(ctx, PRINT_JOB, job_id)
+    claimed = await _claim(ctx, PRINT_JOB, job_id, seconds=_PRINT_SECONDS)
     if claimed is None:
         return {"skipped": "already_claimed"}
     last = event.attempts + 1 >= _PRINT_ATTEMPTS
-    outcome = await _finish(
-        ctx, PRINT_JOB, claimed, _render_claimed, seconds=_PRINT_SECONDS, last=last
-    )
+    outcome = await _finish(ctx, PRINT_JOB, claimed, _render_claimed, last=last)
     return {"job_id": str(job_id), **outcome}
 
 
-async def _claim(ctx: Any, table: Table, print_id: UUID) -> _Claimed | None:
+async def _claim(ctx: Any, table: Table, print_id: UUID, *, seconds: float) -> _Claimed | None:
     tenant_id = UUID(str(ctx.tenant_id))
-    taken = await claim_print(ctx.connection, table, print_id=print_id, tenant_id=tenant_id)
+    try:
+        taken = await claim_print(ctx.connection, table, print_id=print_id, tenant_id=tenant_id)
+    except AnonymizingError as exc:
+        raise TryLaterError(_ANONYMIZING_SECONDS) from exc
     if taken is None:
         logger.info("print %s for tenant %s already claimed or finished", print_id, tenant_id)
         return None
     row, content = taken
-    return _Claimed(id=print_id, tenant_id=tenant_id, row=row, content=content)
+    return _Claimed(print_id, tenant_id, row, content, seconds)
 
 
 async def _finish(
-    ctx: Any, table: Table, claimed: _Claimed, produce: _Produce, *, seconds: float, last: bool
+    ctx: Any, table: Table, claimed: _Claimed, produce: _Produce, *, last: bool
 ) -> dict[str, Any]:
     """Make the file of a claimed print and end the print, one way or the other.
 
@@ -170,21 +176,28 @@ async def _finish(
             raise PrintStoppedError
         # A savepoint: a database error must not stop the failure from being
         # written down.
-        async with asyncio.timeout(seconds), ctx.connection.transaction():
+        async with asyncio.timeout(claimed.seconds), ctx.connection.transaction():
             finished = await produce(ctx, claimed)
     except PrintStoppedError:
         reason = "expired"
         logger.info("print %s was stopped", claimed.id)
+    except AnonymizingError as exc:
+        raise TryLaterError(_ANONYMIZING_SECONDS) from exc
     except TimeoutError:
         reason = "too_heavy"
-        logger.warning("print %s took longer than %d s", claimed.id, seconds)
+        logger.warning("print %s took longer than %d s", claimed.id, claimed.seconds)
+    except (ChildError, TemplateStoppedError) as exc:
+        reason = stop_reason(exc)
+        logger.warning("print %s was stopped: %s (%s)", claimed.id, reason, exc)
     except PdfUnavailableError as exc:
         reason = "unavailable"
         logger.warning("print %s: %s", claimed.id, exc)
-    except (PrintTemplateError, _PdfError) as exc:
+    except PdfLayoutError as exc:
         reason = "template_error"
-        cause = exc.__cause__ if isinstance(exc, _PdfError) else exc
-        logger.warning("print %s cannot be rendered: %s", claimed.id, type(cause).__name__)
+        logger.warning("print %s cannot be laid out: %s", claimed.id, exc)
+    except PrintTemplateError as exc:
+        reason = "template_error"
+        logger.warning("print %s cannot be rendered: %s", claimed.id, type(exc).__name__)
     except Exception as exc:
         if not last:
             raise
@@ -207,17 +220,6 @@ async def _finish(
         ctx.connection, table, print_id=claimed.id, tenant_id=claimed.tenant_id, values=values
     )
     return values
-
-
-async def _to_pdf(html: str, options: PageOptions) -> bytes:
-    """Typeset off the event loop, so the worker keeps its heartbeat and its timeouts."""
-    renderer = get_pdf_renderer()
-    try:
-        return await asyncio.to_thread(renderer.render_pdf, html, options)
-    except (PdfUnavailableError, PrintTemplateError):
-        raise
-    except Exception as exc:
-        raise _PdfError from exc
 
 
 async def _store(ctx: Any, claimed: _Claimed, key: str, data: bytes, *, content_type: str) -> None:
@@ -257,10 +259,10 @@ async def _render_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
             ctx.connection, tenant_id=tenant_id, document=snapshot
         ),
     )
-    pdf = await _to_pdf(html, page_options_from_format(format_row))
+    [pdf] = await render_pdfs([html], page_options_from_format(format_row), seconds=claimed.seconds)
     key = pdf_key(tenant_id, claimed.id)
     await _store(ctx, claimed, key, pdf, content_type="application/pdf")
-    return _Finished({"pdf_key": key, "pdf_size": len(pdf)}, get_pdf_renderer().name)
+    return _Finished({"pdf_key": key, "pdf_size": len(pdf)}, pdf_backend_name())
 
 
 async def _tenant_name(connection: Any, tenant_id: UUID) -> str:
@@ -288,12 +290,12 @@ async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         batch_id = UUID(str(event.payload.get("batch_id")))
     except (ValueError, AttributeError) as exc:
         raise RuntimeError(f"batch event carries no batch_id: {exc}") from exc
-    claimed = await _claim(ctx, PRINT_BATCH, batch_id)
+    claimed = await _claim(ctx, PRINT_BATCH, batch_id, seconds=_BATCH_SECONDS)
     if claimed is None:
         return {"skipped": "already_claimed"}
     last = event.attempts + 1 >= _BATCH_ATTEMPTS
     produce = _render_list_claimed if claimed.row["mode"] == "list" else _render_batch_claimed
-    outcome = await _finish(ctx, PRINT_BATCH, claimed, produce, seconds=_BATCH_SECONDS, last=last)
+    outcome = await _finish(ctx, PRINT_BATCH, claimed, produce, last=last)
     ok = outcome["status"] == "done"
     key = "printing.batch.ready" if ok else f"printing.jobs.error.{outcome['error']}"
     message = module_translate("printing", key, language="en", args={"count": claimed.row["total"]})
@@ -304,7 +306,7 @@ async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
 def _stored_batch(key: str, data: bytes, mime: str, total: int) -> _Finished:
     return _Finished(
         {"result_key": key, "result_size": len(data), "result_mime": mime, "done_count": total},
-        get_pdf_renderer().name,
+        pdf_backend_name(),
     )
 
 
@@ -320,7 +322,8 @@ async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         await update_batch_progress(
             ctx.connection, batch_id=claimed.id, tenant_id=tenant_id, done_count=done
         )
-    pdf = await _to_pdf(wrap_list_html(rows, columns, title=title), PageOptions())
+    page = wrap_list_html(rows, columns, title=title)
+    [pdf] = await render_pdfs([page], PageOptions(), seconds=claimed.seconds)
     key = batch_pdf_key(tenant_id, claimed.id)
     await _store(ctx, claimed, key, pdf, content_type="application/pdf")
     return _stored_batch(key, pdf, "application/pdf", len(rows))
@@ -329,7 +332,6 @@ async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
 async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     tenant_id = claimed.tenant_id
     snapshots: list[dict[str, Any]] = claimed.content["rows"]
-    total = len(snapshots)
     format_row = await load_version(
         ctx.connection,
         tenant_id=tenant_id,
@@ -337,138 +339,92 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         version=claimed.row["format_version"],
     )
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
-    options = page_options_from_format(format_row)
-    theme_cache: dict[str, dict[str, Any]] = {}
-    if claimed.row["mode"] == "combined":
-        bodies: list[str] = []
-        for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
-            chunk = snapshots[start : start + BATCH_CHUNK_SIZE]
-            for snapshot in chunk:
-                bodies.append(
-                    await _render_body(
-                        format_row,
-                        snapshot,
-                        tenant_id,
-                        tenant_name,
-                        theme=await theme_for_snapshot(
-                            ctx.connection, tenant_id, snapshot, theme_cache
-                        ),
-                        language=await resolve_print_language(
-                            ctx.connection, tenant_id=tenant_id, document=snapshot
-                        ),
-                    )
-                )
-            await update_batch_progress(
-                ctx.connection,
-                batch_id=claimed.id,
-                tenant_id=tenant_id,
-                done_count=min(start + BATCH_CHUNK_SIZE, total),
-            )
-        combined = '<div style="break-after: page;"></div>'.join(bodies) or "<p>No documents</p>"
-        header_first = str(format_row.get("header_first_page_html") or "")
-        footer_first = str(format_row.get("footer_first_page_html") or "")
-        # First-page variants render against the first snapshot for context.
-        first_ctx_doc = snapshots[0] if snapshots else {}
-        first_context = build_template_context(
-            first_ctx_doc,
+    themes: dict[str, dict[str, Any]] = {}
+
+    async def context_of(snapshot: Mapping[str, Any]) -> dict[str, Any]:
+        """What a single print of the document would show."""
+        return build_template_context(
+            snapshot,
             format_title=str(format_row.get("title") or ""),
             entity_key=str(format_row["entity_key"]),
             template_version=int(format_row.get("template_version") or 1),
             tenant_id=tenant_id,
             tenant_name=tenant_name,
-            theme=await theme_for_snapshot(ctx.connection, tenant_id, first_ctx_doc, theme_cache),
+            document_version=int(snapshot.get("version") or 1),
+            theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, themes),
             language=await resolve_print_language(
-                ctx.connection, tenant_id=tenant_id, document=first_ctx_doc
+                ctx.connection, tenant_id=tenant_id, document=snapshot
             ),
         )
-        header_html = str(format_row.get("header_html") or "")
-        footer_html = str(format_row.get("footer_html") or "")
-        header = await render_html_async(header_html, first_context) if header_html else ""
-        footer = await render_html_async(footer_html, first_context) if footer_html else ""
-        header_first_html = (
-            await render_html_async(header_first, first_context) if header_first else ""
-        )
-        footer_first_html = (
-            await render_html_async(footer_first, first_context) if footer_first else ""
-        )
-        watermark = watermark_for_snapshot(
-            first_ctx_doc, show=bool(format_row.get("show_watermark", True))
-        )
-        html = wrap_document_html(
-            combined,
-            header_html=header,
-            footer_html=footer,
-            header_first_html=header_first_html,
-            footer_first_html=footer_first_html,
-            watermark=watermark,
-            options=options,
-            title=str(format_row.get("title") or ""),
-        )
-        pdf = await _to_pdf(html, options)
-        key = batch_pdf_key(tenant_id, claimed.id)
-        await _store(ctx, claimed, key, pdf, content_type="application/pdf")
-        return _stored_batch(key, pdf, "application/pdf", total)
-    # mode == "zip": one PDF per document, packed as a ZIP.
+
+    produce = _combined if claimed.row["mode"] == "combined" else _zipped
+    return await produce(ctx, claimed, format_row, snapshots, context_of)
+
+
+type _ContextOf = Callable[[Mapping[str, Any]], Awaitable[dict[str, Any]]]
+
+
+async def _combined(
+    ctx: Any,
+    claimed: _Claimed,
+    format_row: Mapping[str, Any],
+    snapshots: Sequence[Mapping[str, Any]],
+    context_of: _ContextOf,
+) -> _Finished:
+    """One PDF; its header, footer and watermark are those of the first document."""
+    bodies: list[str] = []
+    async for _start, chunk in _chunks(ctx, claimed, snapshots):
+        for snapshot in chunk:
+            template = str(format_row.get("template") or "")
+            bodies.append(await render_html_async(template, await context_of(snapshot)))
+    page = await render_format_page(
+        format_row,
+        await context_of(snapshots[0] if snapshots else {}),
+        body='<div style="break-after: page;"></div>'.join(bodies) or "<p>No documents</p>",
+    )
+    [pdf] = await render_pdfs([page], page_options_from_format(format_row), seconds=claimed.seconds)
+    key = batch_pdf_key(claimed.tenant_id, claimed.id)
+    await _store(ctx, claimed, key, pdf, content_type="application/pdf")
+    return _stored_batch(key, pdf, "application/pdf", len(snapshots))
+
+
+async def _zipped(
+    ctx: Any,
+    claimed: _Claimed,
+    format_row: Mapping[str, Any],
+    snapshots: Sequence[Mapping[str, Any]],
+    context_of: _ContextOf,
+) -> _Finished:
+    """One PDF per document, each as a single print makes it, packed as a ZIP."""
+    options = page_options_from_format(format_row)
     named: list[tuple[str, bytes]] = []
-    for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
-        chunk = snapshots[start : start + BATCH_CHUNK_SIZE]
-        for index, snapshot in enumerate(chunk, start=start):
-            body = await _render_body(
-                format_row,
-                snapshot,
-                tenant_id,
-                tenant_name,
-                theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, theme_cache),
-            )
-            page = wrap_document_html(
-                body,
-                header_html="",
-                footer_html="",
-                watermark=watermark_for_snapshot(
-                    snapshot, show=bool(format_row.get("show_watermark", True))
-                ),
-                options=options,
-                title=str(format_row.get("title") or ""),
-            )
-            pdf = await _to_pdf(page, options)
-            label = (
-                str(snapshot.get("name") or f"doc-{index + 1}").replace("/", "-")[:60]
-                or f"doc-{index + 1}"
-            )
-            named.append((f"{index + 1:04d}-{label}.pdf", pdf))
+    async for start, chunk in _chunks(ctx, claimed, snapshots):
+        pages = [
+            await render_format_page(format_row, await context_of(snapshot)) for snapshot in chunk
+        ]
+        pdfs = await render_pdfs(pages, options, seconds=claimed.seconds)
+        for number, (snapshot, pdf) in enumerate(zip(chunk, pdfs, strict=True), start=start + 1):
+            label = str(snapshot.get("name") or f"doc-{number}").replace("/", "-")[:60]
+            named.append((f"{number:04d}-{label}.pdf", pdf))
+    data = build_zip_bytes(named)
+    key = batch_zip_key(claimed.tenant_id, claimed.id)
+    await _store(ctx, claimed, key, data, content_type="application/zip")
+    return _stored_batch(key, data, "application/zip", len(snapshots))
+
+
+async def _chunks[T](
+    ctx: Any, claimed: _Claimed, items: Sequence[T]
+) -> AsyncIterator[tuple[int, Sequence[T]]]:
+    """The items in chunks, each with its start; counts one as done when the next is asked for."""
+    for start in range(0, len(items), BATCH_CHUNK_SIZE):
+        chunk = items[start : start + BATCH_CHUNK_SIZE]
+        yield start, chunk
         await update_batch_progress(
             ctx.connection,
             batch_id=claimed.id,
-            tenant_id=tenant_id,
-            done_count=min(start + BATCH_CHUNK_SIZE, total),
+            tenant_id=claimed.tenant_id,
+            done_count=start + len(chunk),
         )
-    data = build_zip_bytes(named)
-    key = batch_zip_key(tenant_id, claimed.id)
-    await _store(ctx, claimed, key, data, content_type="application/zip")
-    return _stored_batch(key, data, "application/zip", total)
-
-
-async def _render_body(
-    format_row: Any,
-    snapshot: dict[str, Any],
-    tenant_id: UUID,
-    tenant_name: str,
-    *,
-    theme: Mapping[str, Any] | None,
-    language: str | None = None,
-) -> str:
-    context = build_template_context(
-        snapshot,
-        format_title=str(format_row.get("title") or ""),
-        entity_key=str(format_row.get("entity_key") or ""),
-        template_version=int(format_row.get("template_version") or 1),
-        tenant_id=tenant_id,
-        tenant_name=tenant_name,
-        document_version=int(snapshot.get("version") or 1),
-        theme=theme,
-        language=language,
-    )
-    return await render_html_async(str(format_row.get("template") or ""), context)
 
 
 async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, ok: bool, message: str) -> None:

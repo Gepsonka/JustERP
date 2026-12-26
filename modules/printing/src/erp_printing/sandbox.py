@@ -8,19 +8,13 @@ grow without bound.
 
 Two layers, both mandatory:
 
-1. **A killable child process** (:func:`render_html`,
-   :func:`render_html_async`, :func:`validate_templates`,
+1. **A killable child process** (:func:`render_parts_async`,
    :func:`validate_templates_async`). Every compile and render runs in
-   ``sys.executable -I <_render_child.py>`` with JSON over stdio, Linux
-   resource limits (CPU, address space, file size), and a wall-clock
-   timeout that kills the whole process group. The child imports nothing
-   but the standard library, jinja2, and the sibling ``sandbox.py``
-   (loaded by path, so the ``erp_printing`` package — the API, the
-   engine, settings — never loads in here). No DB, no network, no
-   engine, no settings. A killed, OOM-killed, or crashed render
-   surfaces as :class:`TemplateRenderError` and leaves no process or
-   thread behind. Never render on the API event loop: the async entry
-   point awaits the child without blocking it.
+   ``_render_child.py`` through :mod:`erp_core.child_process`: with a time
+   and a memory limit, killed as a group when it passes one or when the
+   caller is cancelled, and without files, network, environment, engine or
+   settings. A killed or crashed render surfaces as
+   :class:`TemplateStoppedError` and leaves no process or thread behind.
 2. **In-process guards** inside the child (defence in depth), in
    :class:`_HardenedEnvironment`: constant folding disabled
    (``optimized=False`` — ``9**(9**9)`` must not evaluate at compile
@@ -35,29 +29,33 @@ All failures surface as :class:`PrintTemplateError` subclasses, so
 callers (the API preview, the worker job) handle one hierarchy.
 
 ``sandbox.py`` itself must stay free of relative imports and of the
-printing/engine stack: the render child loads this file by path. The only
-``erp_*`` import is the pure ``erp_core.i18n.formats`` CLDR helper (Babel,
-no database/engine), so print output uses the same money/date rules as the
-UI instead of a second copy.
+printing/engine stack: the render child loads this file without its package.
+The only ``erp_*`` imports are ``erp_core.child_process`` (standard library
+only) and the pure ``erp_core.i18n.formats`` CLDR helper (Babel, no
+database/engine), so print output uses the same money/date rules as the UI
+instead of a second copy.
 """
 
 from __future__ import annotations
 
 import asyncio
-import contextlib
 import functools
 import json
-import os
 import re
-import signal
-import subprocess
-import sys
-import threading
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, Final
 
+from erp_core.child_process import (
+    ChildError,
+    ChildLimits,
+    ChildOutOfMemoryError,
+    ChildTooSlowError,
+    live_children,
+    run_child,
+)
 from erp_core.i18n.formats import (
     format_currency as _kernel_currency,
 )
@@ -101,6 +99,7 @@ __all__ = [
     "PrintTemplateError",
     "TemplateRenderError",
     "TemplateSecurityError",
+    "TemplateStoppedError",
     "TemplateSyntaxError",
     "barcode_svg",
     "build_environment",
@@ -112,6 +111,7 @@ __all__ = [
     "qrcode_svg",
     "render_html",
     "render_html_async",
+    "render_parts_async",
     "validate_templates",
     "validate_templates_async",
 ]
@@ -141,6 +141,14 @@ class TemplateRenderError(PrintTemplateError):
     the size cap, and renders past the time/CPU/memory budget all land
     here. Killed renders name the budget, never leak a process.
     """
+
+
+class TemplateStoppedError(TemplateRenderError):
+    """The render was killed at a limit, or its process crashed (``cause``)."""
+
+    def __init__(self, message: str, cause: ChildError) -> None:
+        super().__init__(message)
+        self.cause = cause
 
 
 #: Templates are stored with a matching database check constraint; the
@@ -860,11 +868,8 @@ def _render_in_process(
         raise
     except PrintTemplateError:
         raise
-    except MemoryError as exc:
-        # str(MemoryError()) is empty: say what happened instead.
-        raise TemplateRenderError(
-            "template render ran out of memory (output or data too large)"
-        ) from exc
+    except MemoryError:
+        raise  # not the template's text is at fault, but the limit: see serve()
     except Exception as exc:
         raise TemplateRenderError(f"template failed to render: {exc}") from exc
     if len(rendered) > max_output:
@@ -884,239 +889,75 @@ def _validate_in_process(templates: list[str]) -> None:
             raise TemplateSyntaxError(f"template {index + 1}: {exc}") from exc
 
 
-#: Render child script, next to this file. The parent spawns
-#: ``sys.executable -I <script>``: ``-I`` ignores user site and
-#: environment, and the child loads ``sandbox.py`` by path so the
-#: ``erp_printing`` package (API, engine, settings) never loads in it.
-_CHILD_SCRIPT: Final[str] = os.path.join(
-    os.path.dirname(os.path.abspath(__file__)), "_render_child.py"
-)
+#: Next to this file. It loads this module without the ``erp_printing`` package,
+#: and with it without the API, the engine and settings.
+_CHILD_SCRIPT: Final = Path(__file__).with_name("_render_child.py")
 
-#: Pids of live render children (test hook: suites assert this is empty
-#: after every bomb, proving no orphaned process remains).
-_ACTIVE_CHILDREN: Final[set[int]] = set()
-_CHILD_LOCK: Final[threading.Lock] = threading.Lock()
+#: Pids of live children (test hook: suites assert this is empty after every
+#: bomb, proving no orphaned process remains).
+_ACTIVE_CHILDREN: Final = live_children
 
-#: Stdout bytes past ``max_output`` plus this slack are rejected even if
-#: the child misbehaves (its own cap fires first; this is the backstop).
-_CHILD_OUTPUT_SLACK: Final[int] = 65_536
-
-#: Largest stdin request the child accepts (template + snapshot + slack).
-_CHILD_REQUEST_CAP: Final[int] = 2_000_000
-
-#: Child address-space ceiling: Python + Jinja plus legitimate renders
-#: fit comfortably; memory bombs die with ``MemoryError`` instead.
+#: Python and Jinja plus legitimate renders fit comfortably.
 _CHILD_MEMORY_BYTES: Final[int] = 512 * 1024 * 1024
+#: UTF-8 and the escapes of JSON make a character this long at most.
+_BYTES_PER_CHARACTER: Final = 6
 
 
-def _child_payload(
-    mode: str,
+async def _run_child(
+    templates: Sequence[str],
+    context: Mapping[str, Any] | None,
     *,
-    template: str = "",
-    templates: list[str] | None = None,
-    context: Mapping[str, Any] | None = None,
+    timeout: float,
     max_output: int = MAX_RENDER_OUTPUT,
-    cpu_seconds: int,
-) -> bytes:
-    payload: dict[str, Any] = {
-        "mode": mode,
-        "template": template,
-        "templates": templates if templates is not None else [],
-        "context": dict(context) if context is not None else {},
+) -> list[str]:
+    """Render ``templates`` in one child, or only compile them without a ``context``."""
+    asked = {
+        "templates": list(templates),
+        "context": None if context is None else dict(context),
         "max_output": max_output,
-        "cpu_seconds": cpu_seconds,
-        "memory_bytes": _CHILD_MEMORY_BYTES,
     }
-    return json.dumps(payload).encode("utf-8")
-
-
-def _budget_exceeded_message(returncode: int | None, stderr_tail: str) -> str:
-    base = (
-        "template render exceeded its CPU or memory budget and was stopped"
-        " (no output was produced and no process remains)"
+    limits = ChildLimits(
+        seconds=timeout,
+        memory_bytes=_CHILD_MEMORY_BYTES,
+        answer_bytes=(max_output * len(templates) + 1000) * _BYTES_PER_CHARACTER,
     )
-    if stderr_tail:
-        return f"{base}: {stderr_tail}"
-    if returncode is not None:
-        return f"{base} (exit {returncode})"
-    return base
-
-
-# Exit codes of a child the kernel stopped for its budget (CPU rlimit, the
-# parent's kill, an allocation abort). Windows has no SIGXCPU/SIGKILL.
-_BUDGET_SIGNAL_EXITS = frozenset(
-    -number
-    for number in (getattr(signal, name, None) for name in ("SIGXCPU", "SIGKILL", "SIGABRT"))
-    if number is not None
-)
-
-
-def _decode_child_result(
-    proc: Any,
-    stdout: bytes,
-    stderr: bytes,
-    *,
-    max_output: int,
-) -> str | None:
-    """Turn child stdio into HTML (``None``) or raise the mapped error."""
-    returncode = proc.returncode
-    if returncode != 0:
-        tail = stderr.decode("utf-8", errors="replace")[-300:].strip()
-        if returncode in _BUDGET_SIGNAL_EXITS:
-            raise TemplateRenderError(_budget_exceeded_message(returncode, tail))
-        raise TemplateRenderError(
-            f"render worker failed (exit {returncode})"
-            + (f": {tail}" if tail else "")
-            + " (no output was produced and no process remains)"
-        )
-    if len(stdout) > max_output + _CHILD_OUTPUT_SLACK:
-        raise TemplateRenderError(
-            f"render worker returned {len(stdout)} bytes (at most {max_output})"
-        )
     try:
-        response = json.loads(stdout.decode("utf-8"))
-    except (ValueError, UnicodeDecodeError) as exc:
-        raise TemplateRenderError(f"render worker returned malformed output: {exc}") from exc
-    if not isinstance(response, dict) or "ok" not in response:
-        raise TemplateRenderError("render worker returned malformed output")
-    if response["ok"]:
-        html = response.get("html", "")
-        if not isinstance(html, str) or len(html) > max_output:
-            raise TemplateRenderError(
-                f"rendered output exceeds {max_output} characters (at most {max_output})"
-            )
-        return html
-    kind = response.get("kind", "render")
-    message = str(response.get("error", "template failed to render"))
-    if kind == "syntax":
-        raise TemplateSyntaxError(message)
-    if kind == "security":
-        raise TemplateSecurityError(message)
-    raise TemplateRenderError(message)
+        answer = json.loads(await run_child(_CHILD_SCRIPT, json.dumps(asked).encode(), limits))
+    except ChildTooSlowError as exc:
+        text = f"template render exceeded {timeout:g}s and its process was killed"
+        raise TemplateStoppedError(text, exc) from exc
+    except ChildOutOfMemoryError as exc:
+        text = "template render ran out of memory (output or data too large)"
+        raise TemplateStoppedError(text, exc) from exc
+    except ChildError as exc:
+        raise TemplateStoppedError("template render stopped unexpectedly", exc) from exc
+    if "error" in answer:
+        raise _ERRORS[answer["kind"]](answer["error"])
+    parts: list[str] = answer["parts"]
+    return parts
 
 
-def _kill_process_group(proc: Any) -> None:
-    """SIGKILL the child's process group (best effort: it may be gone).
-
-    Windows has no process groups or SIGKILL: the child is terminated on its
-    own there (it renders in-process and starts no children of its own).
-    """
-    with contextlib.suppress(ProcessLookupError, PermissionError, OSError):
-        if proc.returncode is None and proc.pid is not None:
-            if hasattr(os, "killpg"):
-                os.killpg(proc.pid, signal.SIGKILL)
-            else:
-                proc.kill()
+_ERRORS: Final[dict[str, type[PrintTemplateError]]] = {
+    "syntax": TemplateSyntaxError,
+    "security": TemplateSecurityError,
+    "render": TemplateRenderError,
+}
 
 
-def _track_child(pid: int | None) -> None:
-    if pid is not None:
-        with _CHILD_LOCK:
-            _ACTIVE_CHILDREN.add(pid)
-
-
-def _untrack_child(pid: int | None) -> None:
-    if pid is not None:
-        with _CHILD_LOCK:
-            _ACTIVE_CHILDREN.discard(pid)
-
-
-def _spawn_child() -> Any:
-    """Start the render child in its own process group (killed as one)."""
-    return subprocess.Popen(  # noqa: S603 fixed argv built from trusted settings, no shell
-        [sys.executable, "-I", _CHILD_SCRIPT],
-        stdin=subprocess.PIPE,
-        stdout=subprocess.PIPE,
-        stderr=subprocess.PIPE,
-        start_new_session=True,
-    )
-
-
-async def _run_child_async(payload: bytes, *, timeout: float, max_output: int) -> str | None:
-    """Run one child request; kill its group past ``timeout`` (never threads)."""
-    proc = await asyncio.create_subprocess_exec(
-        sys.executable,
-        "-I",
-        _CHILD_SCRIPT,
-        stdin=asyncio.subprocess.PIPE,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-        start_new_session=True,
-    )
-    _track_child(proc.pid)
-    try:
-        try:
-            stdout, stderr = await asyncio.wait_for(proc.communicate(payload), timeout=timeout)
-        except TimeoutError as exc:
-            _kill_process_group(proc)
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.shield(proc.wait())
-            raise TemplateRenderError(
-                f"template render exceeded {timeout:g}s and its process was killed"
-                " (no output was produced and no thread or process remains;"
-                " check for runaway loops)"
-            ) from exc
-        return _decode_child_result(proc, stdout, stderr, max_output=max_output)
-    finally:
-        if proc.returncode is None:
-            _kill_process_group(proc)
-            with contextlib.suppress(asyncio.CancelledError):
-                await asyncio.shield(proc.wait())
-        _untrack_child(proc.pid)
-
-
-def _run_child_sync(payload: bytes, *, timeout: float, max_output: int) -> str | None:
-    """Blocking child request (scripts and tests; never the event loop)."""
-    proc = _spawn_child()
-    _track_child(proc.pid)
-    try:
-        try:
-            stdout, stderr = proc.communicate(payload, timeout=timeout)
-        except subprocess.TimeoutExpired as exc:
-            _kill_process_group(proc)
-            proc.wait()
-            raise TemplateRenderError(
-                f"template render exceeded {timeout:g}s and its process was killed"
-                " (no output was produced and no thread or process remains;"
-                " check for runaway loops)"
-            ) from exc
-        return _decode_child_result(proc, stdout, stderr, max_output=max_output)
-    finally:
-        if proc.returncode is None:
-            _kill_process_group(proc)
-            proc.wait()
-        _untrack_child(proc.pid)
-
-
-def _cpu_budget(timeout: float) -> int:
-    """CPU seconds for the child: the wall timeout plus kill margin."""
-    return max(15, int(timeout) + 10)
-
-
-def render_html(
-    source: str,
+async def render_parts_async(
+    sources: Sequence[str],
     context: Mapping[str, Any],
     *,
-    max_output: int = MAX_RENDER_OUTPUT,
     timeout: float = RENDER_TIMEOUT_SECONDS,
-) -> str:
-    """Render ``source`` with ``context`` in a killable child (blocking).
+    max_output: int = MAX_RENDER_OUTPUT,
+) -> list[str]:
+    """Render several templates with the same ``context``, in one child process.
 
-    Do not call from a running event loop — use :func:`render_html_async`
-    there. Everything the old threaded version bounded still holds
-    (filters, globals, attribute access, includes, output cap), and
-    runaway CPU or memory dies with the child instead of the process.
+    The entry point for the API and the worker. ``timeout`` is for all of them,
+    ``max_output`` for each. The event loop is never blocked, and no thread or
+    process keeps running afterwards, also when the caller is cancelled.
     """
-    payload = _child_payload(
-        "render",
-        template=source,
-        context=context,
-        max_output=max_output,
-        cpu_seconds=_cpu_budget(timeout),
-    )
-    result = _run_child_sync(payload, timeout=timeout, max_output=max_output)
-    assert result is not None
-    return result
+    return await _run_child(sources, context, timeout=timeout, max_output=max_output)
 
 
 async def render_html_async(
@@ -1126,46 +967,34 @@ async def render_html_async(
     timeout: float = RENDER_TIMEOUT_SECONDS,
     max_output: int = MAX_RENDER_OUTPUT,
 ) -> str:
-    """Render in a killable child process (the entry point for API/worker).
-
-    The child compiles and renders with resource limits; past ``timeout``
-    the whole process group is killed and :class:`TemplateRenderError` is
-    raised. The event loop is never blocked and no thread keeps running.
-    """
-    payload = _child_payload(
-        "render",
-        template=source,
-        context=context,
-        max_output=max_output,
-        cpu_seconds=_cpu_budget(timeout),
-    )
-    result = await _run_child_async(payload, timeout=timeout, max_output=max_output)
-    assert result is not None
-    return result
+    """:func:`render_parts_async` for one template."""
+    [html] = await render_parts_async([source], context, timeout=timeout, max_output=max_output)
+    return html
 
 
-def validate_templates(*templates: str) -> None:
-    """Compile-check templates in the child (blocking; save-time checks).
+def render_html(
+    source: str,
+    context: Mapping[str, Any],
+    *,
+    max_output: int = MAX_RENDER_OUTPUT,
+    timeout: float = RENDER_TIMEOUT_SECONDS,
+) -> str:
+    """:func:`render_html_async` for scripts and tests without an event loop."""
+    return asyncio.run(render_html_async(source, context, max_output=max_output, timeout=timeout))
+
+
+async def validate_templates_async(*templates: str) -> None:
+    """Compile-check templates in the child (save-time checks for the API).
 
     Raises the template error for the first bad template. Bombs pass
     compilation (nothing evaluates at compile time) and fail at render.
     """
-    payload = _child_payload(
-        "validate",
-        templates=list(templates),
-        cpu_seconds=_cpu_budget(RENDER_TIMEOUT_SECONDS),
-    )
-    _run_child_sync(payload, timeout=RENDER_TIMEOUT_SECONDS, max_output=MAX_RENDER_OUTPUT)
+    await _run_child(templates, None, timeout=RENDER_TIMEOUT_SECONDS)
 
 
-async def validate_templates_async(*templates: str) -> None:
-    """Compile-check templates in the child (save-time checks for the API)."""
-    payload = _child_payload(
-        "validate",
-        templates=list(templates),
-        cpu_seconds=_cpu_budget(RENDER_TIMEOUT_SECONDS),
-    )
-    await _run_child_async(payload, timeout=RENDER_TIMEOUT_SECONDS, max_output=MAX_RENDER_OUTPUT)
+def validate_templates(*templates: str) -> None:
+    """:func:`validate_templates_async` for scripts and tests without an event loop."""
+    asyncio.run(validate_templates_async(*templates))
 
 
 def describe_value(value: Any) -> str:
