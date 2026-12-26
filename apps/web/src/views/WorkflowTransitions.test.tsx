@@ -68,9 +68,9 @@ function signInAs(role: string): void {
   });
 }
 
-function useBackend(state = "Draft", meta: EntityMeta = META) {
+function useBackend(state = "Draft", meta: EntityMeta = META, docstatus = 0) {
   const records = customerRecords.map((record, index) =>
-    index === 0 ? { ...record, workflow_state: state, version: 3 } : record,
+    index === 0 ? { ...record, workflow_state: state, docstatus, version: 3 } : record,
   );
   server.use(
     // Live-record overrides first: msw matches in order, and the fake
@@ -197,4 +197,21 @@ describe("<FormView> workflow transitions", () => {
     }
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
+
+  it.each([null, "state 'Draft' locks unknown field 'x_gone'"])(
+    "cancels an approved document only under a valid workflow (%s)",
+    async (problem) => {
+      useBackend("Approved", { ...META, is_submittable: true, workflow_problem: problem }, 1);
+      renderForm("rec-1");
+      signInAs("Sales Manager");
+
+      expect(await screen.findByText("Approved")).toBeInTheDocument();
+      if (problem === null) {
+        expect(await screen.findByRole("button", { name: "Cancel" })).toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("alert")).toHaveTextContent(problem);
+        expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+      }
+    },
+  );
 });

@@ -320,6 +320,8 @@ describe("ReconciliationPage", () => {
     );
     expect(bodies).toContainEqual({ party: "ACME" });
     await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
+    // Submitted at once: nothing waits.
+    expect(screen.queryByText(/waits for its approval/)).not.toBeInTheDocument();
   });
 
   it("says that a payment under an approval workflow waits as a draft", async () => {

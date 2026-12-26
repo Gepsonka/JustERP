@@ -1337,6 +1337,13 @@ async def test_statement_import_writes_its_lines_in_one_statement(
         registration.remove()
 
 
+PAYMENT_WORKFLOW = {
+    "workflow": "Payment approval",
+    "states": [{"name": "New", "docstatus": 0}, {"name": "Posted", "docstatus": 1}],
+    "transitions": [{"name": "Post", "from": "New", "to": "Posted", "roles": ["Tenant Admin"]}],
+}
+
+
 async def test_a_payment_from_a_line_waits_for_its_approval_workflow(
     payments_tenants: dict[str, Any],
 ) -> None:
@@ -1349,18 +1356,13 @@ async def test_a_payment_from_a_line_waits_for_its_approval_workflow(
     await _import(app, bank["id"])
     listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
     line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
-    workflow = {
-        "workflow": "Payment approval",
-        "states": [{"name": "New", "docstatus": 0}, {"name": "Posted", "docstatus": 1}],
-        "transitions": [{"name": "Post", "from": "New", "to": "Posted", "roles": ["Tenant Admin"]}],
-    }
     admin = await connect_admin()
     try:
         await admin.execute(
             "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
             " VALUES ($1, 'payments.PaymentEntry', 'workflow', $2::jsonb)",
             tenant_id,
-            json.dumps(workflow),
+            json.dumps(PAYMENT_WORKFLOW),
         )
         path = f"/api/v1/payments/statement-lines/{line['id']}"
         made = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
@@ -1412,6 +1414,50 @@ async def test_a_payment_from_a_line_waits_for_its_approval_workflow(
         assert matched.json()["line"]["status"] == "Matched", matched.text
     finally:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
+        await admin.close()
+
+
+async def test_two_clicks_at_once_make_one_payment(payments_tenants: dict[str, Any]) -> None:
+    """Under an approval workflow only the line's lock stands between them (#424)."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    await _import(app, bank["id"])
+    listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
+    line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 'payments.PaymentEntry', 'workflow', $2::jsonb)",
+            tenants["tenant_id"],
+            json.dumps(PAYMENT_WORKFLOW),
+        )
+        async with admin.transaction():
+            await admin.fetchrow(
+                "SELECT id FROM payments.bank_statement_line WHERE id = $1 FOR NO KEY UPDATE",
+                UUID(line["id"]),
+            )
+            clicks = [
+                asyncio.create_task(
+                    api_request(
+                        app,
+                        "POST",
+                        f"/api/v1/payments/statement-lines/{line['id']}/create-payment",
+                        json={"party": "ACME"},
+                    )
+                )
+                for _ in range(2)
+            ]
+            done, _ = await asyncio.wait(clicks, timeout=1)
+            assert not done, "both wait for the line"
+        answers = await asyncio.wait_for(asyncio.gather(*clicks), timeout=30)
+        assert sorted(answer.status_code for answer in answers) == [200, 409]
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", tenants["tenant_id"]
+        )
         await admin.close()
 
 
