@@ -89,6 +89,66 @@ other defaults for that entity, so one rule per record type stays the
 default. `POST bulk` upserts the same restriction for many users and
 reports `{created, updated}`.
 
+## Which documents a user reaches
+
+Four things decide: the **role grant** for the right (none, all documents,
+or own documents only), **record rules**, **User Permissions** and
+**shares**. The rule in one sentence: _a role grant opens documents, record
+rules and User Permissions narrow it, and a share opens its one document
+besides._ So nothing but a grant or a share ever opens a document, and a
+share never takes one away. A module profile that blocks the entity's module
+refuses everything first.
+
+Reading (`_record_clause` in `erp_api/resource/compiled.py`, appended to every
+query):
+
+| Role grant for `read`       | Nothing narrows it     | Record rules and/or User Permissions apply    |
+| --------------------------- | ---------------------- | --------------------------------------------- |
+| None, nothing shared        | nothing (`403`)        | nothing (`403`)                               |
+| None, some documents shared | the shared documents   | the shared documents                          |
+| All documents               | every document         | documents that match **all** of them          |
+| All, some shared            | every document         | matching documents **or** shared ones         |
+| Own documents only          | own documents          | own documents that match all of them          |
+| Own only, some shared       | own **or** shared ones | own and matching documents **or** shared ones |
+
+A record rule without roles applies to everybody, but like any rule it only
+narrows a grant. A document outside the result is a `404`.
+
+Every other right is judged on a document the user can read
+(`action_allowed`, called by edits, submit, cancel, amend, delete, workflow
+transitions, `POST /shares` and the SDK's `ensure_document_right`):
+
+| The user sees the document through | They may use the right when                                                            |
+| ---------------------------------- | -------------------------------------------------------------------------------------- |
+| their role                         | a role grants the right (for `write`, record rules set for `write` must match as well) |
+| a share only                       | the share carries it: `write`, `submit` or `share`                                     |
+| both                               | either of the two holds                                                                |
+
+- A share cannot carry `cancel`, `delete` or `amend`. Those need the role, on
+  a document the role itself lets the user read.
+- Otherwise the answer is a `403`. A read share therefore never turns into an
+  edit or a submit, whatever the user may do with other documents.
+- **Owner-only grants for `write`** are judged by uploads and removals of
+  files, the flow actions (`make-order`, `make-delivery`, `make-invoice`,
+  ...) and hooks of some modules. The generic `PATCH` and the actions take
+  them owner-blind: who may read a document and holds an owner-only `write`
+  grant can edit it. The permission inspector shows the owner-only rule.
+
+**Rows of a child table** follow their document in all of this, and need a
+visible `table` field; see `ARCHITECTURE.md` §15.3. Rules set for the child
+type itself can hide more rows, never show any.
+
+**What a share shows:** the document as a role with the basic right would see
+it, that is all fields of permission level 0, in its rows too. Higher levels
+stay hidden.
+
+The permission inspector gives the same verdicts. `record_rules` and
+`user_permissions` say `deny` when they exclude the document in question,
+`shares` says `allow` when a share carries the right, and that outweighs them.
+
+`apps/api/tests/test_access_table.py` builds every combination and compares
+documents, rows and the inspector with these tables.
+
 ## Tests and contract
 
 `apps/api/tests/test_access.py` covers CRUD, the ceiling, the
