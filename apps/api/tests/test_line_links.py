@@ -126,16 +126,27 @@ async def test_every_wrong_row_is_named(order_seed: dict[str, Any], link: Link) 
     ]
 
 
-async def test_a_deleted_line_is_no_line(order_seed: dict[str, Any], link: Link) -> None:
-    """Rows are deleted softly, so the line is still in the table."""
+@pytest.mark.parametrize("deleted", ["line", "document", "marked line"])
+async def test_a_deleted_line_is_no_line(
+    order_seed: dict[str, Any], link: Link, deleted: str
+) -> None:
     await link(CHILD)
     app = _app_for(order_seed["member"])
     first = (await _save(app, _copy())).json()
-    path = f"/api/v1/resource/{PARENT}/{first['id']}"
-    deleted = await _request(app, "PATCH", path, json={"version": first["version"], "lines": []})
-    assert deleted.status_code == 200, deleted.text
-
     line = first["lines"][0]["id"]
+    path = f"/api/v1/resource/{PARENT}/{first['id']}"
+    if deleted == "line":
+        change = {"version": first["version"], "lines": []}
+        gone = await _request(app, "PATCH", path, json=change)
+        assert gone.status_code == 200, gone.text
+    elif deleted == "document":
+        gone = await _request(app, "DELETE", path, json={"version": first["version"]})
+        assert gone.status_code == 204, gone.text
+    else:
+        admin = await asyncpg.connect(ADMIN_DSN)
+        await admin.execute("UPDATE t24.order_line SET deleted_at = now() WHERE id = $1", line)
+        await admin.close()
+
     assert _problems(await _save(app, _copy(line))) == COPIED
     assert _problems(await _save(app, _copy(line, source=first["id"]))) == COPIED
 
