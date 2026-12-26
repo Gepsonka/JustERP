@@ -40,7 +40,7 @@ import asyncpg
 import typer
 from erp_core.data import Table, insert
 from erp_core.data.publish import publishing_transaction
-from erp_core.db import resolve_database_url
+from erp_core.db import CheckedConnection, resolve_database_url
 from erp_core.identity import IDENTITY_DATABASE_SUFFIX, identity_database_url
 
 from erp_cli.common import repo_root
@@ -376,7 +376,9 @@ def require_local_database(database_url: str) -> str:
 async def reset_database(database_url: str) -> None:
     """Drop and recreate the local database ``database_url`` names (roles stay)."""
     database = require_local_database(database_url)
-    maintenance = await asyncpg.connect(with_database(database_url, "postgres"))
+    maintenance = await asyncpg.connect(
+        with_database(database_url, "postgres"), connection_class=CheckedConnection
+    )
     try:
         await maintenance.execute(f'drop database if exists "{database}" with (force)')
         await maintenance.execute(f'create database "{database}"')
@@ -398,13 +400,15 @@ async def ensure_database(database_url: str) -> bool:
     if not _SAFE_DATABASE_RE.match(database):
         raise PlatformMigrationError(f"refusing to create database {database!r}: not a plain name")
     try:
-        existing = await asyncpg.connect(database_url)
+        existing = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     except asyncpg.InvalidCatalogNameError:
         pass
     else:
         await existing.close()
         return False
-    maintenance = await asyncpg.connect(with_database(database_url, "postgres"))
+    maintenance = await asyncpg.connect(
+        with_database(database_url, "postgres"), connection_class=CheckedConnection
+    )
     try:
         await maintenance.execute(f'create database "{database}"')
     finally:
@@ -437,7 +441,7 @@ class _ServerFacts:
 async def _server_facts(database_url: str) -> _ServerFacts | None:
     """The facts of the database ``database_url`` names; ``None`` when it does not exist."""
     try:
-        conn = await asyncpg.connect(database_url)
+        conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     except asyncpg.InvalidCatalogNameError:
         return None
     try:
@@ -500,7 +504,7 @@ def _migrations_dir(value: str) -> Path:
 
 
 async def _migrate(database_url: str, migrations_dir: Path) -> PlatformMigrationResult:
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         return await apply_platform_migrations(conn, migrations_dir, progress=typer.echo)
     finally:
@@ -576,7 +580,7 @@ def status(
     url = resolve_database_url(database_url)
 
     async def _read() -> dict[str, tuple[str, str]]:
-        conn = await asyncpg.connect(url)
+        conn = await asyncpg.connect(url, connection_class=CheckedConnection)
         try:
             return await read_applied(conn)
         finally:
@@ -705,7 +709,7 @@ def _ensure_image(image: str) -> None:
 
 
 async def _install_pgtap(database_url: str) -> None:
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         await conn.execute(
             "create schema if not exists extensions;"

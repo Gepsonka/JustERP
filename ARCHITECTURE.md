@@ -1228,10 +1228,21 @@ See Section 14.
 13. Controller     after_insert
 14. Audit          The audit hook records the change (same transaction)
 15. Outbox         Insert event 'sales.SalesOrder.created' (same transaction)
-16. Commit         COMMIT (all or nothing)
-17. After commit   Run registered after_commit callbacks (cache busts, realtime hints)
-18. Respond        Serialize with read permissions applied; return 201 + document
+16. Serialize      Build the response body with read permissions applied
+17. Commit         COMMIT (all or nothing), then send the recorded messages
+18. After commit   Release the connection; run registered after_commit callbacks
+19. Respond        Send 201 + document
 ```
+
+**The response starts only after the commit.** Every endpoint takes the request transaction as `erp_core.deps.TransactionContext`, which declares it with FastAPI's `scope="function"`: it ends when the endpoint returns. FastAPI's default scope would commit after the response was sent, so a failed commit would be reported as success (issue #409).
+
+- **A failed commit is the request's error:** `500` problem+json without details, or the retryable `409` for a deadlock or serialization failure. An `Idempotency-Key` is stored in the same transaction, so a rolled-back save leaves no stored success and the same key can be retried. If the connection drops while the commit runs, the client gets a `500` although the save may have gone through; only a retry with the same key tells.
+- **A swallowed database error fails the commit.** Postgres answers the `COMMIT` of an aborted transaction with `ROLLBACK`, not with an error. Every connection the product opens is a `CheckedConnection`, which raises `TransactionRolledBackError` then: the request answers `500`, the job is retried, the CLI command fails. Code that expects a statement to fail runs it in a savepoint (`async with connection.transaction():`).
+- **After the commit nothing fails the request:** errors from publishing, from releasing the connection and from callbacks are logged. The client waits for them, so callbacks must be short; longer work goes to the queue.
+- **A client that disconnects does not stop its request:** it still commits or rolls back as a whole. A cancelled task (server shutdown) rolls back before the commit; once the `COMMIT` is running, it finishes and publishes first. The same holds for `publishing_transaction` (platform API, module lifecycle, CLI) and for worker jobs, whose message is then archived so the job does not run again.
+- **Work outside the database that follows a commit** uses `settled_transaction`: it asks Postgres what became of a commit whose connection broke. Tenant creation deletes the new sign-in account only when the tenant is certainly not there.
+- **A streamed body or background task cannot use the request transaction,** which has ended by then. An endpoint either reads what it needs before it returns, or streams without `TransactionContext` and opens a short transaction of its own first, like the realtime stream (§17.3).
+- **Guards,** run for every Python or module change (the `tenant-sql` CI job): `apps/api/tests/test_dependency_scope.py` walks every route of the app with all modules installed. It fails on a `yield` dependency without `scope="function"` and on an endpoint that takes the transaction and streams or uses a background task. `packages/erp-core/tests/test_connection_class.py` fails on a connection that does not check its commits.
 
 ### Update: optimistic locking
 
@@ -1347,11 +1358,58 @@ Modules expose routers (10.6) for inbound webhooks (payment providers, e-commerc
 
 ### 13.6 MCP server (Model Context Protocol)
 
-`apps/mcp` exposes the ERP to AI agents (coding assistants, support copilots) as versioned
-tools over stdio (`erp-mcp` console script, FastMCP). Agents get structure (metadata, manifests,
-install status, health) instead of raw SQL or file reads.
+`apps/mcp` exposes the ERP to AI agents (coding assistants, copilots) as tools over stdio
+(`erp-mcp` console script, FastMCP). Agents get structured tools instead of raw SQL or file reads.
 
-v0 tool catalog (read-only; writes stay on the single write path, §11):
+**Document tools** work with a tenant's business documents. They only call the generic API (§12)
+over HTTP with the caller's own token, never the database: there is no second write path, so
+permissions, record rules, workflows, versions and hooks apply exactly as for a person.
+
+| Tool                       | API call                                               | Annotation  |
+| -------------------------- | ------------------------------------------------------ | ----------- |
+| `doc_describe`             | `GET meta/navigation`, or `GET meta/{entity}`          | read-only   |
+| `doc_list`                 | `GET resource/{entity}`, or its `/search`              | read-only   |
+| `doc_get`                  | `GET resource/{entity}/{id}`                           | read-only   |
+| `doc_create`               | `POST resource/{entity}` with an `Idempotency-Key`     | additive    |
+| `doc_update`               | `PATCH resource/{entity}/{id}`                         | destructive |
+| `doc_submit`, `doc_cancel` | `POST .../actions/submit`, `.../actions/cancel`        | destructive |
+| `doc_workflow_action`      | `POST .../actions/{transition}` (§16, transition name) | destructive |
+
+- **Why this set.** One generic tool per kind of step, for every entity, instead of tools per
+  entity. Submit, cancel and workflow actions are separate because clients allow or ask per
+  tool: a person can let an agent draft freely and still confirm every submit.
+  `doc_workflow_action` refuses `submit`, `cancel` and `amend` for the same reason.
+- **Tenancy.** Every document tool takes an explicit `tenant_id` (no ambient tenant, §5). It must
+  equal the token's `tenant_id` claim; a mismatch is refused before anything is sent.
+- **Token.** Read from `ERP_API_TOKEN` or the file named by `ERP_API_TOKEN_FILE` (read again for
+  every call, so it can be renewed while the server runs), never a tool argument, never in
+  output, errors or logs. It is an access token of the auth sidecar (§15.1). Today that means a
+  user's token: a person's, or that of a separate user created for the agent.
+  Service accounts cannot be used yet (#412): nothing creates them, they have no client-secret sign-in,
+  and the API authorises documents by role while their tokens carry only scopes.
+- **Connection.** `ERP_API_URL` (no default for these tools) and `ERP_API_TIMEOUT_SECONDS`
+  (default 30). Plain `http` is refused for any host but the local machine unless
+  `ERP_API_ALLOW_HTTP=true`. Redirects are never followed. Proxy variables are ignored for the
+  local machine and followed otherwise; over `https` a proxy only sees the encrypted connection.
+- **Workflows.** `doc_submit` and `doc_cancel` refuse an entity with a workflow before changing
+  anything and name its actions: the workflow decides who may take those steps.
+- **What limits an agent.** Its user's rights and the client's confirmation per tool. A custom
+  role has no rights (tenant rules only tighten module grants, §15.2), so today no single user can
+  be allowed to create but not submit an entity whose shipped roles grant both. Taking `submit`
+  away in the permission matrix works, but for everyone with the role. Per user, the only limits are
+  the choice among shipped roles, module profiles and User Permissions. A User Permission does not
+  yet hide the table rows of the documents it hides (#415), and it does not restrict entities
+  without a link to the restricted one.
+- **Retries.** `doc_create` requires an `idempotency_key` chosen by the agent, so a repeated call
+  returns the first document. Actions send a key derived from the request, which is safe because
+  an action moves the version. An update is guarded by its `version` alone.
+- **Lists and documents** are bounded (50 documents a page, 40,000 characters), carry the `version` the next
+  change needs, and name what was left out;
+  engine columns of table rows are dropped. Errors name the fields and the next step.
+- **Untrusted text.** Documents hold text written by others. Tool descriptions and the server's
+  instructions tell the agent to treat it as data; rights, not instructions, are the safeguard.
+
+**Developer tools** are read-only and describe the checkout and the installation, not a tenant:
 
 | Tool                                    | Input               | Source                                    |
 | --------------------------------------- | ------------------- | ----------------------------------------- |
@@ -1361,11 +1419,8 @@ v0 tool catalog (read-only; writes stay on the single write path, §11):
 | `get_install_status`                    | `module`            | `meta.module_migrations` (`DATABASE_URL`) |
 | `api_health`                            | —                   | `GET {ERP_API_URL}/health`                |
 
-Rules: every data tool takes an explicit `tenant_id` (no ambient tenant, §5); no tool executes
-DDL or raw SQL; doc-level tools (`doc_get/list/create/submit`) arrive with the generic API (§12)
-and call it over HTTP with a JWT from the auth sidecar (the user's session, or a tenant-bound service account, §15.1), never the database directly.
-Client config points at the stdio command with `ERP_REPO_ROOT` / `DATABASE_URL` / `ERP_API_URL`
-env. Streamable HTTP (behind auth) is a later phase; stdio keeps v0 local-only by construction.
+No tool executes DDL or raw SQL. Streamable HTTP (behind auth) is a later phase; stdio keeps the
+server local-only by construction.
 
 ---
 

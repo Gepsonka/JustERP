@@ -30,7 +30,7 @@ import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.platform import require_platform_admin, set_auth_user_creator
-from erp_core.db import close_pool
+from erp_core.db import CheckedConnection, close_pool
 from erp_core.deps import RequestContext, configure_verifier, get_request_context
 from erp_core.testing import create_identity_user, delete_identity_user, record_published
 from fastapi import FastAPI
@@ -375,6 +375,54 @@ async def test_platform_create_and_get_tenant(platform_env: dict[str, Any]) -> N
         json={"slug": slug, "admin_email": "other@example.com"},
     )
     assert conflict.status_code == 409
+
+
+@pytest.mark.parametrize(
+    ("commit", "status", "account_deleted"),
+    [("lost after", 201, False), ("lost before", 500, True), ("unknown", 500, False)],
+)
+async def test_platform_create_tenant_with_a_broken_commit(
+    platform_env: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    commit: str,
+    status: int,
+    *,
+    account_deleted: bool,
+) -> None:
+    """The admin's sign-in account goes only when the tenant is certainly not there (#409)."""
+    slug = f"broken-{uuid.uuid4().hex[:8]}"
+    platform_env["tenants"].append(slug)
+    deleted: list[str] = []
+    execute = CheckedConnection.execute
+
+    async def _broken(self: CheckedConnection, query: str, *args: Any, **options: Any) -> str:
+        if query != "COMMIT;":
+            return await execute(self, query, *args, **options)
+        if commit == "lost before":
+            self.terminate()
+        else:
+            await execute(self, query)
+        raise asyncpg.ConnectionDoesNotExistError("connection was closed")
+
+    async def _unknown(*_: object) -> None:
+        return None
+
+    async def _delete(user_id: str) -> None:
+        deleted.append(user_id)
+
+    monkeypatch.setattr(CheckedConnection, "execute", _broken)
+    monkeypatch.setattr("erp_api.platform._delete_auth_user", _delete)
+    if commit == "unknown":
+        monkeypatch.setattr("erp_core.db._was_committed", _unknown)
+    transport = httpx.ASGITransport(app=_platform_app(), raise_app_exceptions=False)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.post(
+            "/api/v1/platform/tenants",
+            json={"slug": slug, "admin_email": f"{slug}@example.com", "modules": []},
+        )
+    assert response.status_code == status, response.text
+    assert ("admin_password_once" in response.json()) is (status == 201)
+    assert bool(deleted) is account_deleted
 
 
 async def test_platform_create_tenant_validates_input(platform_env: dict[str, Any]) -> None:

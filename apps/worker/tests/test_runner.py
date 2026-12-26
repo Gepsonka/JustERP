@@ -26,7 +26,8 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core import queue as job_queue
-from erp_core.data import Component, acting_as
+from erp_core.data import NOW, Component, Table, acting_as, insert
+from erp_core.db import CheckedConnection
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_worker.runner import (
@@ -79,7 +80,13 @@ async def worker() -> AsyncIterator[asyncpg.Connection]:
 
 @pytest_asyncio.fixture
 async def engine_pool() -> AsyncIterator[asyncpg.Pool]:
-    pool = await asyncpg.create_pool(ENGINE_DSN, min_size=1, max_size=5, statement_cache_size=0)
+    pool = await asyncpg.create_pool(
+        ENGINE_DSN,
+        min_size=1,
+        max_size=5,
+        statement_cache_size=0,
+        connection_class=CheckedConnection,
+    )
     try:
         yield pool
     finally:
@@ -592,6 +599,38 @@ async def test_job_exhaustion_files_dead_letter(
     assert "ValueError: bad input" in dead[0]["last_error"]
 
 
+@pytest.mark.parametrize("with_event_id", [True, False])
+async def test_a_job_that_swallows_a_database_error_is_retried(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+    *,
+    with_event_id: bool,
+) -> None:
+    """Postgres answers its commit with a rollback, not with an error (issue #418)."""
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+
+    @job(name="t418.swallow", retries=1, base_delay_seconds=0.0, registry=jobs)
+    async def swallow(ctx: HandlerContext) -> None:
+        with contextlib.suppress(asyncpg.DivisionByZeroError):
+            await ctx.connection.fetchval("SELECT 1 / 0")
+
+    msg_id = await enqueue_job(
+        worker,
+        queue="default",
+        handler="t418.swallow",
+        tenant_id=tenant_id,
+        event_id=uuid.uuid4() if with_event_id else None,
+    )
+    body = (await _only_msg(seed, "default"))[1]
+    await _process_msg(worker, engine_pool, "default", msg_id, body, EventHandlerRegistry(), jobs)
+
+    # Without an event id nothing after the handler touches the database, so
+    # only the check of the commit itself notices.
+    assert [each["attempts"] for each in await seed.table_bodies("default")] == [1]
+
+
 async def test_unknown_job_is_archived(
     worker: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
@@ -993,3 +1032,63 @@ async def test_a_failed_release_does_not_stop_the_consumer_from_stopping_cleanly
     # Left to its lease, as before there was a release.
     ((left, visible),) = await _queued(admin, private_queue)
     assert (left["payload"]["kwargs"]["tag"], visible) == ("second", False)
+
+
+async def test_a_job_whose_commit_outlasts_the_shutdown_is_archived(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without an event id nothing else would keep the job from running again."""
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    committing, proceed = asyncio.Event(), asyncio.Event()
+    commit = asyncpg.transaction.Transaction.commit
+
+    async def slow_commit(transaction: asyncpg.transaction.Transaction) -> None:
+        committing.set()
+        await proceed.wait()
+        await commit(transaction)
+
+    monkeypatch.setattr(asyncpg.transaction.Transaction, "commit", slow_commit)
+
+    @job(name="t409.once", registry=jobs)
+    async def once(ctx: HandlerContext) -> None:
+        await insert(
+            ctx.connection,
+            Table("events.schedule_state", columns=("last_enqueued_at",), key=("schedule",)),
+            {"schedule": "t409", "last_enqueued_at": NOW},
+            tenant_id=ctx.tenant_id,
+        )
+
+    for _ in range(2):
+        await enqueue_job(admin, queue=private_queue, handler="t409.once", tenant_id=tenant_id)
+    consumer = asyncio.create_task(
+        consume_queue(
+            engine_pool,
+            engine_pool,
+            queue=private_queue,
+            handlers=EventHandlerRegistry(),
+            jobs=jobs,
+            stop_event=asyncio.Event(),
+        )
+    )
+    async with asyncio.timeout(10):
+        await committing.wait()
+    consumer.cancel()
+    await asyncio.wait({consumer}, timeout=0.1)
+    assert not consumer.done()
+    proceed.set()
+    with pytest.raises(asyncio.CancelledError):
+        async with asyncio.timeout(10):
+            await consumer
+
+    saved = await admin.fetchval(
+        "SELECT count(*) FROM events.schedule_state WHERE tenant_id = $1", tenant_id
+    )
+    assert saved == 1
+    # The committed job is gone; the one behind it never started and is free.
+    [(_, visible)] = await _queued(admin, private_queue)
+    assert visible

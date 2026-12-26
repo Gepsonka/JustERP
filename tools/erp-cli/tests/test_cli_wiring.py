@@ -4,11 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 from pathlib import Path
+from uuid import uuid4
 
 import pytest
 import typer
+from erp_cli import tenant
 from erp_cli.cli import app
 from erp_cli.tenant import _enable_plan
+from erp_core.db import CommitOutcomeUnknownError
 from erp_core.modules.manifest import ModuleManifest
 from typer.testing import CliRunner
 
@@ -169,6 +172,40 @@ def test_tenant_create_rejects_bad_slug(
     result = runner.invoke(app, ["tenant", "create", "X", "--admin-email", "a@example.com"])
     assert result.exit_code != 0
     assert "invalid tenant slug" in clean(result.output)
+
+
+@pytest.mark.parametrize(
+    ("failure", "account_deleted"),
+    [(CommitOutcomeUnknownError("lost"), False), (RuntimeError("refused"), True)],
+)
+def test_tenant_create_keeps_the_account_of_a_tenant_that_may_exist(
+    runner: CliRunner,
+    monkeypatch: pytest.MonkeyPatch,
+    failure: Exception,
+    *,
+    account_deleted: bool,
+) -> None:
+    async def _preflight(*_: object) -> tuple[None, str, set[str]]:
+        return None, "", {"crm"}
+
+    async def _rows(*_: object) -> None:
+        raise failure
+
+    deleted: list[str] = []
+    user_id = str(uuid4())
+    monkeypatch.setattr(tenant, "_create_preflight", _preflight)
+    monkeypatch.setattr(tenant, "_enable_plan", lambda *_: ["crm"])
+    monkeypatch.setattr(tenant, "_auth_settings", lambda *_: ("http://127.0.0.1:1", "key"))
+    monkeypatch.setattr(tenant, "_create_auth_user", lambda *_: user_id)
+    monkeypatch.setattr(tenant, "_create_tenant_rows", _rows)
+    monkeypatch.setattr(tenant, "_delete_auth_user", lambda _url, _key, user: deleted.append(user))
+    result = runner.invoke(
+        app,
+        ["tenant", "create", "demo", "--admin-email", "a@example.com"],
+        env={"DATABASE_URL": "postgresql://unused"},
+    )
+    assert result.exit_code != 0
+    assert deleted == ([user_id] if account_deleted else [])
 
 
 def test_tenant_create_refuses_remote(

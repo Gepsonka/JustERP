@@ -349,6 +349,57 @@ async def test_lifecycle_state_guards(members: dict[str, Any]) -> None:
     ).status_code == 404
 
 
+async def _act(app: FastAPI, doc_id: str, action: str, version: int) -> httpx.Response:
+    """One lifecycle action, ``delete`` included, at ``version``."""
+    url = f"/api/v1/resource/{WIDGET}/{doc_id}"
+    if action == "delete":
+        return await _request(app, "DELETE", url, json={"version": version})
+    return await _request(app, "POST", f"{url}/actions/{action}", json={"version": version})
+
+
+async def test_outdated_version_conflicts_before_the_docstatus(members: dict[str, Any]) -> None:
+    """The loser of a race hears 409, not that its action is invalid (#404).
+
+    Each action the docstatus rules out is sent with a version the document
+    has left (409), then with the current one (400). Without the action's
+    right, both are 403.
+    """
+    app = _app_for(members["users"]["admin"], ("Tenant Admin",))
+    seller = _app_for(members["users"]["seller"], ("Sales User",))
+    visitor = _app_for(members["users"]["visitor"], ("Visitor",))
+    doc = await _create_widget(app)
+    patched = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{WIDGET}/{doc['id']}",
+        json={"version": doc["version"], "phone": "+31-20-1234567"},
+    )
+    assert patched.status_code == 200, patched.text
+    version = patched.json()["version"]
+
+    for move, ruled_out in (
+        (None, ("cancel", "amend")),
+        ("submit", ("submit", "amend", "delete")),
+        ("cancel", ("submit", "cancel")),
+    ):
+        if move is not None:
+            moved = await _act(app, doc["id"], move, version)
+            assert moved.status_code == 200, moved.text
+            version = moved.json()["version"]
+        for action in ruled_out:
+            late = await _act(app, doc["id"], action, version - 1)
+            assert late.status_code == 409, (action, late.text)
+            assert late.json()["details"]["current_version"] == version, action
+            invalid = await _act(app, doc["id"], action, version)
+            assert invalid.status_code == 400, (action, invalid.text)
+            # Sales User reads the widget and may amend, nothing else here.
+            outsiders = (visitor,) if action == "amend" else (visitor, seller)
+            for outsider in outsiders:
+                for sent in (version - 1, version):
+                    refused = await _act(outsider, doc["id"], action, sent)
+                    assert refused.status_code == 403, (action, refused.text)
+
+
 async def test_delete_rules(members: dict[str, Any]) -> None:
     """Drafts delete outright; submitted need cancel first; cancelled soft-delete."""
     app = _app_for(members["users"]["admin"], ("Tenant Admin",))

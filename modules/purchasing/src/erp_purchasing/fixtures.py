@@ -102,9 +102,11 @@ async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[st
     if service is None:
         return []
     try:
-        inserted: list[str] = await service.ensure_defaults(
-            connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS
-        )
+        # A savepoint: this runs inside the enable transaction.
+        async with connection.transaction():
+            inserted: list[str] = await service.ensure_defaults(
+                connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS
+            )
     except asyncpg.UndefinedTableError:
         return []
     return inserted

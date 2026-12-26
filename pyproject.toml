@@ -141,9 +141,11 @@ python_version = "3.12"
 # The services only ship in Linux containers: check against the Linux stubs
 # on every machine (os.geteuid, signal.SIGKILL, resource.setrlimit, ...).
 platform = "linux"
-# Tests import the CI helpers (upgrade_from_ref, upgrade_snapshot) as
-# top-level modules, the same way pytest's sys.path insert does.
-mypy_path = ["tools/ci"]
+# Tests import helpers of other suites as top-level modules, the same way
+# pytest's sys.path insert does: the CI helpers (upgrade_from_ref,
+# upgrade_snapshot), and for the MCP server's live tests the API's live server
+# and pilot tenant and the kernel's token helpers.
+mypy_path = ["tools/ci", "apps/api/tests", "packages/erp-core/tests"]
 strict = true
 warn_return_any = true
 warn_unused_ignores = true

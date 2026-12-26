@@ -50,11 +50,13 @@ only lists operations the caller's roles allow.
 List, bulk and aggregate endpoints accept a `filters` query parameter
 with a JSON expression. Operators: `=`, `!=`, `<`, `<=`, `>`, `>=`,
 `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`,
-`ancestor_of`. Combinators: `and`, `or`, `not`. Field references may use
-dotted paths for child tables.
+`ancestor_of`. A condition names a `field`, an `op` and a `value`;
+conditions combine with `and` and `or` (there is no `not`). A dotted field
+follows links to the linked document, up to two levels, for example
+`customer.territory`. `like` is case-sensitive, and `%` stands for any text.
 
 ```text
-GET /api/v1/resource/crm.Customer?filters={"and":[{"status":{"=":"Active"}},{"created_at":{">=":"2026-01-01"}}]}
+GET /api/v1/resource/crm.Customer?filters={"and":[{"field":"status","op":"=","value":"Active"},{"field":"created_at","op":">=","value":"2026-01-01"}]}
 ```
 
 Unknown fields, unknown operators and type mismatches are `400` with a
@@ -89,12 +91,15 @@ need one.
 
 Every write of an existing document requires its current `version`.
 `PATCH`, `DELETE`, lifecycle actions and settings writes compare the
-supplied version and answer `409` with the fresh document when it is
-stale — re-read, re-apply, retry. `PATCH` also accepts `If-Match` as an
-alias for the body `version` (see
-[API conventions](conventions.md#conditional-requests)). Submitted
-documents are read-only except for fields flagged `allow_on_submit`;
-attempting anything else is `400` (or `409` on a version clash after amend).
+supplied version and answer `409` when it is stale, with the document's
+`current_version` in `details` — re-read, re-apply, retry. `PATCH` also
+accepts `If-Match` as an alias for the body `version` (see
+[API conventions](conventions.md#conditional-requests)). Lifecycle
+actions and workflow transitions compare the version before they look at
+the document's state: if someone else moved the document first, you get
+`409`, not a `400` about the new state. Submitted documents are read-only
+except for fields flagged `allow_on_submit`; attempting anything else is
+`400` (or `409` on a version clash after amend).
 
 ## Errors
 
@@ -102,15 +107,15 @@ Every error is `application/problem+json` with a stable `type`
 discriminator — the full table lives in
 [API conventions](conventions.md#errors):
 
-| Status | `type`             | Meaning                                                                             |
-| ------ | ------------------ | ----------------------------------------------------------------------------------- |
-| `400`  | `validation_error` | Bad input; `errors` names the fields                                                |
-| `401`  | `unauthorized`     | Missing/invalid/expired token or revoked membership                                 |
-| `403`  | `forbidden`        | Authenticated but not allowed                                                       |
-| `404`  | `not_found`        | Unknown entity, document or route                                                   |
-| `409`  | `conflict`         | Stale version, name clash, or state violation; `details` carries the fresh document |
-| `422`  | `validation_error` | Request-shape error (see the reference schemas)                                     |
-| `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                         |
+| Status | `type`             | Meaning                                                                                               |
+| ------ | ------------------ | ----------------------------------------------------------------------------------------------------- |
+| `400`  | `validation_error` | Bad input; `errors` names the fields                                                                  |
+| `401`  | `unauthorized`     | Missing/invalid/expired token or revoked membership                                                   |
+| `403`  | `forbidden`        | Authenticated but not allowed                                                                         |
+| `404`  | `not_found`        | Unknown entity, document or route                                                                     |
+| `409`  | `conflict`         | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
+| `422`  | `validation_error` | Request-shape error (see the reference schemas)                                                       |
+| `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                                           |
 
 ## Bulk
 

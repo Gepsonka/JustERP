@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -46,7 +47,8 @@ def test_leaf_change_runs_only_that_scope() -> None:
     # API changes also run the db job (it runs pytest -m db for the API),
     # the bench scope (its unit tests import erp_api), the api-reference
     # scope (its drift test regenerates the OpenAPI reference from the API),
-    # and the openapi-contract scope (its snapshot covers the API routes).
+    # the openapi-contract scope (its snapshot covers the API routes), and
+    # the MCP server (its live tests use the API's test helpers).
     assert run("apps/api/src/erp_api/main.py") == {
         "api",
         "api-reference",
@@ -54,6 +56,7 @@ def test_leaf_change_runs_only_that_scope() -> None:
         "e2e",
         "db",
         "licenses",
+        "mcp",
         "openapi-contract",
         "pilot",
     }
@@ -98,6 +101,11 @@ def test_migrations_and_modules_run_db() -> None:
     assert "mcp" in run("modules/crm/metadata/entities/customer.yaml")
 
 
+def test_the_mcp_server_runs_db() -> None:
+    # Its document tools are tested against the real API and database.
+    assert {"mcp", "db"} <= run("apps/mcp/src/erp_mcp/api.py")
+
+
 def test_ci_changes_run_everything() -> None:
     assert run(".github/workflows/ci.yml") == set(SCOPES)
 
@@ -134,6 +142,7 @@ def test_docs_only_change_runs_only_the_docs_check() -> None:
         "docs",
         "licenses",
         "lint",
+        "mcp",
         "openapi-contract",
         "pilot",
     }
@@ -393,3 +402,16 @@ def test_lint_scope_selection() -> None:
     assert "lint" not in run("apps/api/src/erp_api/main.py")
     assert ci.outputs(run(".sqlfluff"), SCOPES)["lint"] == "true"
     assert ci.outputs(run("apps/api/src/erp_api/main.py"), SCOPES)["lint"] == "false"
+
+
+def test_the_commit_guards_run_for_every_module_change() -> None:
+    """A module endpoint alone can answer before its commit (issue #409)."""
+    selected = run("modules/sales/src/erp_sales/api.py")
+    assert "api" not in selected  # so the api suite would not catch it
+    assert json.loads(ci.outputs(selected, SCOPES)["modules"])
+
+    job = (ci.ROOT / ".github/workflows/tests.yml").read_text().split("\n  tenant-sql:\n")[1]
+    job = re.split(r"\n  \w[\w-]*:\n", job)[0]
+    assert "if: inputs.python != '[]' || inputs.modules != '[]'" in job
+    assert "apps/api/tests/test_dependency_scope.py" in job
+    assert "packages/erp-core/tests/test_connection_class.py" in job

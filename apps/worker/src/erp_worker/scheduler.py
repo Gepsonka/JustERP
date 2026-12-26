@@ -24,7 +24,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core.data import Table, upsert
-from erp_core.db import DEFAULT_DATABASE_URL
+from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection
 from erp_core.jobs import ScheduleRegistry, cron_next_after
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -169,6 +169,7 @@ async def run_forever_scheduler(
         min_size=1,
         max_size=resolved.pool_max_size,
         statement_cache_size=0,
+        connection_class=CheckedConnection,
     )
     try:
         logger.info(
