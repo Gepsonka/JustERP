@@ -110,7 +110,11 @@ async def _delete_tenant(admin: asyncpg.Connection, tenant_id: UUID, users: list
         for table in tables:
             # The names come from the catalog, quoted by format('%I').
             query = f"DELETE FROM {table['name']} WHERE tenant_id = $1"  # noqa: S608
-            await admin.execute(query, tenant_id)
+            try:
+                async with admin.transaction():
+                    await admin.execute(query, tenant_id)
+            except asyncpg.UndefinedTableError:
+                pass  # a parallel test dropped its own scratch table
         await admin.execute('DELETE FROM core."user" WHERE id = ANY($1)', users)
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for user_id in users:
