@@ -31,6 +31,7 @@ from compliance_testkit import (
     storage_key_for,
 )
 from erp_core.kernel.audit import audited_tables, unaudit_table
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.sdk import Table, TenantConnection, audit_table, insert
 
 pytestmark = pytest.mark.db
@@ -747,6 +748,40 @@ async def test_subject_export_skips_unreadable_links(seed: dict[str, Any]) -> No
         assert payload["document"]["id"] == str(person_id)
         assert payload.get("linked", {}) == {}
         assert str(note_id) not in downloaded.text
+    finally:
+        await admin.close()
+
+
+async def test_subject_export_leaves_out_rows_of_a_hidden_table(seed: dict[str, Any]) -> None:
+    """A table field above the caller's permission level hides its rows (issue #415)."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-HT", "ht@example.com", "+31-6-880"
+        )
+        await _insert_line(admin, tenant_a["tenant_id"], person_id, "line H", "111-22-3333")
+        await admin.execute(
+            "UPDATE meta.field SET permlevel = 5"
+            " WHERE entity_key = 't71.Person' AND fieldtype = 'table'"
+        )
+        invalidate_all_cached()
+        app = app_for(tenant_a, FakeS3())
+        base = "/api/v1/compliance/exports"
+        created = await request(
+            app,
+            "POST",
+            base,
+            json={"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)},
+        )
+        assert created.status_code == 201, created.text
+        export = base + "/" + created.json()["id"]
+        ran = await request(app, "POST", export + "/run")
+        assert ran.status_code == 200, ran.text
+        downloaded = await request(app, "GET", export + "/download")
+        assert downloaded.status_code == 200, downloaded.text
+        assert json.loads(downloaded.content.decode())["children"] == {}
+        assert "111-22-3333" not in downloaded.text
     finally:
         await admin.close()
 
