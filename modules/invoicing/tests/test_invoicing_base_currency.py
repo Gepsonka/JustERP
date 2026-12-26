@@ -29,6 +29,7 @@ from erp_core.modules.lifecycle import apply_enable_plan
 from erp_core.registries import build_engine_registries
 from erp_core.services import get_service_registry
 from erp_core.testing import clear_module_enabled_cache
+from erp_invoicing import ledger_currency
 from erp_invoicing import module as invoicing_module
 from invoicing_helpers import (
     admin_dsn,
@@ -490,6 +491,46 @@ async def test_change_waits_for_a_running_first_posting(
     with pytest.raises(errors.ValidationError):
         await task
     assert await _stored(tenant_id) == "USD"
+
+
+async def test_a_row_created_during_a_change_is_locked_before_the_ledger_is_read(
+    invoicing_tenants: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The change found no row, then another transaction created it and posted.
+
+    With a currency stored, the posting only share-locks the row, so nothing
+    but the guard's own lock makes the change wait before it reads the ledger.
+    """
+    tenant_id = invoicing_tenants["tenant_id"]
+    ensure_row = ledger_currency._ensure_row
+    posting = await asyncpg.connect(admin_dsn())
+    running = posting.transaction()
+    posted = asyncio.Event()
+
+    async def ensure_after_a_posting_started(connection: Any, *, tenant_id: UUID) -> None:
+        monkeypatch.setattr(ledger_currency, "_ensure_row", ensure_row)
+        async with _transaction() as other:
+            await _write_base(other, tenant_id, "HUF")
+        await running.start()
+        await _post_voucher(posting, invoicing_tenants)
+        posted.set()
+        await ensure_row(connection, tenant_id=tenant_id)
+
+    async def change() -> None:
+        async with _transaction() as connection:
+            await _write_base(connection, tenant_id, "EUR")
+
+    monkeypatch.setattr(ledger_currency, "_ensure_row", ensure_after_a_posting_started)
+    try:
+        task = asyncio.create_task(change())
+        await asyncio.wait_for(posted.wait(), timeout=30)
+        assert not await _settled(task)
+        await running.commit()
+        with pytest.raises(errors.ValidationError):
+            await task
+    finally:
+        await posting.close()
+    assert await _stored(tenant_id) == "HUF"
 
 
 @pytest.mark.parametrize("stored", ["", "HUF"], ids=["blank", "chosen"])
