@@ -3,7 +3,7 @@
 ``router`` holds the module's custom endpoints; the API mounts it under
 ``/api/v1/m/purchasing`` plus the stable ``api_prefix``
 (``/api/v1/purchasing``) with the router-level auth, tenant, rate-limit
-and enablement guard, so the route below only declares its own grant
+and enablement guard, so each route below only declares its own grant
 (``ARCHITECTURE.md`` §9.11, §10.6).
 
 ``POST /orders/{id}/make-receipt`` drafts a Purchase Receipt for the
@@ -14,6 +14,9 @@ The quantities only move when the receipt submits — the submit hook
 re-checks the remainder authoritatively — so a draft never promises
 stock, and a fully received order answers 409 instead of drafting an
 empty receipt.
+
+``GET /orders/{id}/related`` sums up the supplier's other recent orders,
+for whoever approves this one.
 """
 
 from __future__ import annotations
