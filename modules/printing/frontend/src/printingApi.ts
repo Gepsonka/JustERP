@@ -65,14 +65,25 @@ export interface PrintFormatPatch {
   disabled?: boolean;
 }
 
+/** Everything a version holds; restoring it brings all of this back. */
 export interface FormatVersion {
   version: number;
   title: string;
   template: string;
   header_html: string;
   footer_html: string;
+  header_first_page_html: string;
+  footer_first_page_html: string;
   paper_size: string;
   orientation: string;
+  margin_top_mm: number;
+  margin_bottom_mm: number;
+  margin_left_mm: number;
+  margin_right_mm: number;
+  custom_width_mm: number | null;
+  custom_height_mm: number | null;
+  show_page_numbers: boolean;
+  show_watermark: boolean;
   created_at: string | null;
 }
 
@@ -94,6 +105,7 @@ export interface PrintBatch {
   mode: string;
   total: number;
   done: number;
+  /** Why it failed: `template_error`, `too_heavy`, `unavailable`, `no_file` or `expired`. */
   error: string | null;
   download_url: string | null;
   result_size: number | null;
@@ -119,6 +131,7 @@ export interface PrintJob {
   format_id: string;
   format_version: number;
   document_version: number;
+  /** Why it failed: `template_error`, `too_heavy`, `unavailable`, `no_file` or `expired`. */
   error: string | null;
   download_url: string | null;
   pdf_size: number | null;
