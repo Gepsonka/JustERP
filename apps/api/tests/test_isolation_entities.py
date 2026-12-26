@@ -221,7 +221,12 @@ async def _draft_row(
     )
     for column in columns:
         column_name = str(column["column_name"])
-        related = [str(c["def"]) for c in checks if column_name in str(c["def"])]
+        # Whole names outside texts: neither a CHECK on ``rate_type`` nor the
+        # option 'Cross rate' says anything about ``rate``.
+        named = re.compile(rf"\b{re.escape(column_name)}\b")
+        related = [
+            str(c["def"]) for c in checks if named.search(re.sub(r"'[^']*'", "", str(c["def"])))
+        ]
         draft.names.append(column_name)
         draft.values.append(_value_for(str(column["data_type"]), related, marker))
     return draft

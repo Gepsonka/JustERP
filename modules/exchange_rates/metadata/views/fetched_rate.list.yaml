@@ -1,0 +1,19 @@
+# FetchedRate list view (ARCHITECTURE.md §7.4).
+view: FetchedRate.list
+entity: exchange_rates.FetchedRate
+type: list
+layout:
+  - table:
+      id: tbl_fetched_rate
+      default_sort_field: rate_date
+      default_sort_direction: desc
+    children:
+      - column: { id: c_from_currency, field: from_currency }
+      - column: { id: c_to_currency, field: to_currency }
+      - column: { id: c_rate_date, field: rate_date }
+      - column: { id: c_rate, field: rate }
+      - column: { id: c_provider, field: provider }
+      - column: { id: c_method, field: method }
+      - column: { id: c_published, field: published }
+      - column: { id: c_fetched_at, field: fetched_at }
+      - column: { id: c_replaced_by_person, field: replaced_by_person }

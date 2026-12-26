@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import asyncio
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -29,10 +30,21 @@ from erp_core.modules.features import (
     set_feature_registry,
 )
 from erp_core.modules.manifest import ModuleManifest, load_manifest
-from erp_core.modules.registration import ModuleEntry, RegistrationResult, register_modules
+from erp_core.modules.registration import (
+    Module,
+    ModuleEntry,
+    RegistrationResult,
+    register_modules,
+)
 from erp_core.services import ServiceRegistry, set_service_registry
 
-__all__ = ["EngineRegistries", "build_engine_registries", "get_engine_registries"]
+__all__ = [
+    "EngineRegistries",
+    "build_engine_registries",
+    "get_engine_registries",
+    "module_entries",
+    "publish_registries",
+]
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,25 +88,11 @@ async def build_engine_registries(
     (``STRICT_GLOBAL_DECORATORS``, off by default).
     """
     if entries is None:
-        discovered = discover_modules()
-        repo_manifests = _load_runtime_manifests()
-        entries = {
-            name: ModuleEntry(
-                manifest=repo_manifests.get(name, ModuleManifest(name=name, version="0")),
-                module=module,
-            )
-            for name, module in discovered.items()
-        }
+        entries = module_entries(discover_modules())
     result: RegistrationResult = await register_modules(
         entries, strict_global_decorators=strict_global_decorators
     )
-    manifests = {name: entry.manifest for name, entry in entries.items()}
-    # Process singletons behind ``ctx.features`` / ``ctx.services`` outside
-    # request code (worker handlers, controller helpers): the registries
-    # built here are the deployment's own, not a test double.
-    set_feature_registry(result.features)
-    set_feature_manifests(manifests)
-    set_service_registry(result.services)
+    publish_registries(result)
     return EngineRegistries(
         controllers=result.controllers,
         hooks=result.hooks,
@@ -102,8 +100,37 @@ async def build_engine_registries(
         dependencies={name: tuple(deps) for name, deps in result.dependencies.items()},
         services=result.services,
         features=result.features,
-        manifests=manifests,
+        manifests=dict(result.manifests),
     )
+
+
+def module_entries(modules: Mapping[str, Module]) -> dict[str, ModuleEntry]:
+    """Pair discovered modules with their manifests, as every process must.
+
+    The manifest carries the dependencies (hooks on another module's entity
+    need them) and the declared features; a module whose manifest is not
+    shipped gets a blank one.
+    """
+    manifests = _load_runtime_manifests()
+    return {
+        name: ModuleEntry(
+            manifest=manifests.get(name, ModuleManifest(name=name, version="0")),
+            module=module,
+        )
+        for name, module in modules.items()
+    }
+
+
+def publish_registries(result: RegistrationResult) -> None:
+    """Make ``result`` what ``ctx.features`` and ``ctx.services`` read in this process.
+
+    Request code gets its registries passed in; worker jobs, event handlers and
+    controller helpers use these. The API and the worker each call it once at
+    startup.
+    """
+    set_feature_registry(result.features)
+    set_feature_manifests(result.manifests)
+    set_service_registry(result.services)
 
 
 def _load_runtime_manifests() -> dict[str, ModuleManifest]:

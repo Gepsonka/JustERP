@@ -1,0 +1,24 @@
+# RateSettings form view (ARCHITECTURE.md §7.4).
+view: RateSettings.form
+entity: exchange_rates.RateSettings
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_company, field: company }
+          - field: { id: f_enabled, field: enabled }
+          - field: { id: f_provider, field: provider }
+          - field: { id: f_rate_type, field: rate_type }
+          - field: { id: f_base_currency, field: base_currency }
+      - section: { id: sec_state, label: Current state, columns: 2 }
+        children:
+          - field: { id: f_status, field: status }
+          - field: { id: f_problem, field: problem }
+          - field: { id: f_affected_currencies, field: affected_currencies }
+          - field: { id: f_latest_rate_date, field: latest_rate_date }
+          - field: { id: f_expected_rate_date, field: expected_rate_date }
+          - field: { id: f_stored_currency, field: stored_currency }
+          - field: { id: f_checked_at, field: checked_at }
+          - field: { id: f_unquoted_currencies, field: unquoted_currencies }

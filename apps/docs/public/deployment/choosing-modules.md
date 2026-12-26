@@ -7,7 +7,8 @@ A distribution is the set of modules built into one deployment
 (ARCHITECTURE.md §9.13). Named distributions live in
 `distributions/<name>.yaml` and are selected with `--distribution`:
 `minimal` (the kernel only), `standard` (the kernel plus the first-party
-optional modules every business deployment wants: master data, webhooks,
+optional modules every business deployment wants: master data, exchange
+rates, webhooks,
 import/export and configuration as code — notifications joins it as it is
 extracted into a module), `crm` (`standard` plus CRM), and `accounting`
 (the kernel plus reference data and accounting: masterdata, the chart

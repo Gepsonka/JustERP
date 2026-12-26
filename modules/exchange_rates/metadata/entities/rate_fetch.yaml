@@ -1,0 +1,173 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# The log of fetches. The schedule keeps one row per company and publication
+# day (`attempts` counts the tries); a person who creates a row asks for a
+# fetch now, and the worker fills in the rest. `depends_on` keeps those fields
+# off the form until there is something to show.
+entity: RateFetch
+module: exchange_rates
+table: exchange_rates.rate_fetch
+label: Rate Fetch
+submittable: false
+naming:
+  series: FXF-.YYYY.-.#####
+title_field: name
+fields:
+  - name: company
+    type: link
+    target: core.Company
+    label: Company
+    required: true
+    on_delete: cascade
+    in_list_view: true
+    in_filter: true
+
+  - name: accept_changes
+    type: check
+    label: Accept large changes
+    default: false
+    options:
+      {
+        help: "Store rates that were held back because they moved more than 20 percent. Compare them with the website of the bank first",
+      }
+
+  - name: started_by
+    type: select
+    label: Started by
+    options: { choices: [Person, Schedule] }
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+    in_filter: true
+    column: { default: Person, nullable: false }
+
+  - name: status
+    type: select
+    label: Status
+    options: { choices: [Queued, Succeeded, Incomplete, Not published, Failed] }
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+    in_filter: true
+    column: { default: Queued, nullable: false }
+
+  - name: provider
+    type: select
+    label: Provider
+    options: { choices: [ECB, MNB] }
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+    in_filter: true
+
+  - name: rate_type
+    type: select
+    label: Rate type
+    options: { choices: [Mid] }
+    read_only: true
+    depends_on: doc.status
+
+  - name: expected_date
+    type: date
+    label: Rates expected for
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+
+  - name: latest_date
+    type: date
+    label: Latest rates received
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+
+  - name: attempts
+    type: int
+    label: Attempts
+    read_only: true
+    depends_on: doc.status
+    column: { default: 0 }
+
+  - name: finished_at
+    type: datetime
+    label: Finished
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+
+  - name: next_attempt_at
+    type: datetime
+    label: Next attempt
+    read_only: true
+    depends_on: doc.status
+
+  - name: problem
+    type: select
+    label: Problem
+    options:
+      choices:
+        - Not published yet
+        - Some rates missing
+        - Implausible change
+        - Bank unreachable
+        - Bank refused
+        - Unexpected answer
+        - Currency not offered
+        - No company currency
+        - Conflicting settings
+        - Rates being changed
+        - Internal error
+    read_only: true
+    depends_on: doc.status
+    in_list_view: true
+
+  - name: details
+    type: long_text
+    label: Technical details
+    read_only: true
+    depends_on: doc.status
+
+  - name: rates_added
+    type: int
+    label: Rates added
+    read_only: true
+    depends_on: doc.status
+    column: { default: 0 }
+
+  - name: rates_corrected
+    type: int
+    label: Rates corrected
+    read_only: true
+    depends_on: doc.status
+    column: { default: 0 }
+
+  - name: rates_unchanged
+    type: int
+    label: Rates unchanged
+    read_only: true
+    depends_on: doc.status
+    column: { default: 0 }
+
+  - name: rates_kept
+    type: int
+    label: Your own rates kept
+    read_only: true
+    depends_on: doc.status
+    column: { default: 0 }
+
+  - name: affected_currencies
+    type: long_text
+    label: Currencies concerned
+    read_only: true
+    depends_on: doc.status
+
+  - name: unquoted_currencies
+    type: long_text
+    label: Active currencies without a rate
+    read_only: true
+    depends_on: doc.status
+
+indexes:
+  - name: uq_rate_fetch_schedule_day
+    columns: [company, expected_date]
+    unique: true
+    where: started_by = 'Schedule' AND deleted_at IS NULL

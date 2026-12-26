@@ -16,8 +16,8 @@ from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
 from erp_core.metadata.compiler import start_meta_invalidation_listener
 from erp_core.modules.discovery import discover_modules
-from erp_core.modules.manifest import ModuleManifest
-from erp_core.modules.registration import ModuleEntry, register_modules
+from erp_core.modules.registration import register_modules
+from erp_core.registries import module_entries, publish_registries
 from erp_core.sdk.backend import engine_backend
 
 import erp_worker.attachments  # registers the attachment cleanup schedule
@@ -73,14 +73,7 @@ async def run(shutdown: Shutdown | None = None) -> None:
     # (issue #357), before any write.
     register_kernel_guards()
     register_kernel_audit()
-    discovered = discover_modules()
-    entries = {
-        name: ModuleEntry(
-            manifest=ModuleManifest(name=name, version="0"),
-            module=module,
-        )
-        for name, module in discovered.items()
-    }
+    entries = module_entries(discover_modules())
     # The audit maintenance job lives in the worker (no tenant module owns
     # it): its @scheduled registration already sits in the default
     # registries, so compose the modules onto those instead of fresh ones.
@@ -89,6 +82,8 @@ async def run(shutdown: Shutdown | None = None) -> None:
         job_registry=get_jobs(),
         schedule_registry=get_schedules(),
     )
+    # Before the first job: it asks for other modules' features and services.
+    publish_registries(result)
     dispatcher_settings = DispatcherSettings()
     runner_settings = RunnerSettings()
     scheduler_settings = SchedulerSettings()
