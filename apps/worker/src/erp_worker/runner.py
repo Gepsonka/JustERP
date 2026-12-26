@@ -26,7 +26,8 @@ archived and re-sent with ``delay_seconds``. Exhausted messages land in
 
 A ``CancelledError`` means two things. The worker cancels a consumer when it
 shuts down (``Task.cancelling()`` is then set): the attempt is undone and the
-message stays queued. Raised with nobody asking, it is an ordinary failed
+message stays queued. A job whose commit had already begun and went through is
+archived first, so it does not run again. Raised with nobody asking, it is an ordinary failed
 attempt, so it cannot end a queue's consumer.
 """
 
@@ -50,7 +51,12 @@ if TYPE_CHECKING:
 import asyncpg
 from erp_core import queue as job_queue
 from erp_core.data import NOW, Table, insert, update, upsert
-from erp_core.db import DEFAULT_DATABASE_URL, engine_transaction_for_job
+from erp_core.db import (
+    DEFAULT_DATABASE_URL,
+    CheckedConnection,
+    EngineTransaction,
+    engine_transaction_for_job,
+)
 from erp_core.events import EventHandlerRegistry, WorkerEvent
 from erp_core.jobs import (
     JobRegistry,
@@ -369,6 +375,7 @@ async def run_job_handler(
         ctx = HandlerContext(tenant_id=tenant_id, event_id=event_id, connection=connection)
         await _run_handler(fn(ctx, *args, **kwargs), timeout_seconds)
 
+    tx: EngineTransaction | None = None
     try:
         async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
             if event_id is not None:
@@ -396,6 +403,10 @@ async def run_job_handler(
         return _retry_or_dead(policy, attempts_made + 1, f"timed out after {timeout_seconds}s")
     except (Exception, asyncio.CancelledError) as exc:
         if isinstance(exc, asyncio.CancelledError) and _cancel_requested():
+            if tx is not None and tx.committed:
+                # Shutdown came during the commit, which went through: the
+                # caller archives the message, or the job would run again.
+                return HandlerOutcome(disposition="ok")
             raise
         logger.warning(
             "job %s failed for tenant %s: %s: %s", handler_name, tenant_id, type(exc).__name__, exc
@@ -580,6 +591,7 @@ async def _process_job_message(
             or f"job {handler_name} exhausted {policy.max_attempts} attempts",
         )
     await job_queue.archive(worker_connection, queue, queue_msg_id)
+    _raise_if_cancelled()  # a commit that outlasted the shutdown's cancellation
 
 
 async def consume_queue(
@@ -709,7 +721,11 @@ async def run_forever_runner(
     # Handler transactions get their own pool, so a busy queue's consumers
     # never starve the jobs of a connection (one role, two pools).
     engine_pool = await asyncpg.create_pool(
-        dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
+        dsn,
+        min_size=1,
+        max_size=resolved.pool_max_size,
+        statement_cache_size=0,
+        connection_class=CheckedConnection,
     )
     queue_pools: dict[str, asyncpg.Pool] = {}
     try:
@@ -719,7 +735,11 @@ async def run_forever_runner(
             await ensure_catalog_hooks(connection)
         for queue in resolved.queues:
             queue_pools[queue] = await asyncpg.create_pool(
-                dsn, min_size=1, max_size=resolved.pool_max_size, statement_cache_size=0
+                dsn,
+                min_size=1,
+                max_size=resolved.pool_max_size,
+                statement_cache_size=0,
+                connection_class=CheckedConnection,
             )
         logger.info("job runner started", extra={"queues": resolved.queues})
         async with asyncio.TaskGroup() as group:

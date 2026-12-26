@@ -1597,14 +1597,11 @@ def _workflow_module_base(
 
 async def _fetch_module_workflow(entity: str, tx: TransactionContext) -> dict[str, Any] | None:
     """Return the module's normalized workflow for one entity (or None)."""
-    try:
-        row = await tx.connection.fetchrow(
-            "select entity_key, module, name, definition from meta.workflow"
-            " where entity_key = $1 and is_active",
-            entity,
-        )
-    except Exception:
-        return None
+    row = await tx.connection.fetchrow(
+        "select entity_key, module, name, definition from meta.workflow"
+        " where entity_key = $1 and is_active",
+        entity,
+    )
     base = _workflow_module_base(row)
     if base is None:
         return None

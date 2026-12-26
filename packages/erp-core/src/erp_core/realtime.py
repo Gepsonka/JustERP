@@ -17,6 +17,8 @@ from typing import Any, Final
 
 import asyncpg
 
+from erp_core.data.checked import CheckedConnection
+
 __all__ = [
     "LISTENER_BACKOFF_INITIAL",
     "LISTENER_BACKOFF_MAX",
@@ -73,6 +75,7 @@ async def supervise_channel_listener(  # noqa: C901 reconnect state machine; bac
                         url,
                         timeout=5,
                         server_settings={"application_name": application_name},
+                        connection_class=CheckedConnection,
                     )
                 except Exception:
                     logger.warning(

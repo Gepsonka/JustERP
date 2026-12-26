@@ -154,7 +154,7 @@ class ImportResponse(BaseModel):
     line_count: int
 
 
-async def _submit_unless_approved(engine: EngineHandle, created: dict[str, Any]) -> dict[str, Any]:
+async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict[str, Any]:
     """Submit the payment this request created, or leave the draft to its approval.
 
     A new document has a workflow state exactly when payment entries have an
@@ -262,7 +262,7 @@ async def register_payment(
             }
         ]
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    payment = await _submit_unless_approved(engine, created)
+    payment = await _submit_payment(engine, created)
     refreshed = await read_document(engine, invoice_entity, invoice_id)
     return {"payment": payment, "invoice": refreshed}
 
@@ -469,7 +469,7 @@ async def create_payment_from_line(
     }
     await _refuse_second_draft(engine, values)
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    payment = await _submit_unless_approved(engine, created)
+    payment = await _submit_payment(engine, created)
     if payment["docstatus"] != 1:
         return {"payment": payment, "line": dict(line)}
     matched = await matching.match_statement_line(

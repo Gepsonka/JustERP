@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import asyncpg
+from erp_core.db import CheckedConnection
 
 
 async def get_install_status(database_url: str, module: str) -> list[str]:
     """Return applied migration filenames for a module (empty if never installed)."""
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         table_exists = await conn.fetchval(
             """

@@ -17,7 +17,7 @@ from pathlib import Path
 
 import asyncpg
 import typer
-from erp_core.db import resolve_database_url
+from erp_core.db import CheckedConnection, resolve_database_url
 from erp_core.metadata.sync import MetadataError, SyncResult
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import MigrationChecksumError
@@ -69,7 +69,7 @@ async def _ensure_many(
     """
     from erp_core.platform.modules import PlatformModuleError, ensure_modules
 
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         try:
             shared, warnings = await ensure_modules(conn, names, root / "modules")
@@ -212,7 +212,7 @@ def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) ->
 
 async def _fetch_versions(database_url: str, names: list[str]) -> dict[str, str | None]:
     """Installed versions before an upgrade (None when never installed)."""
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         rows = await conn.fetch(
             "select name, version from meta.installed_module where name = any($1)",
@@ -248,7 +248,7 @@ async def _run_upgrade_hooks(
     instances = _module_instances()
     if instances:
         await register_module_services()
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         failures: list[str] = []
         for name in ordered:
@@ -377,7 +377,7 @@ def list_modules(
 async def _fetch_lists(
     database_url: str,
 ) -> tuple[dict[str, tuple[str, str]], dict[str, int]]:
-    conn = await asyncpg.connect(database_url)
+    conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         return await _fetch_installed(conn)
     finally:
@@ -571,7 +571,7 @@ def publish_frontend(
         raise typer.BadParameter(f"frontend bundle for {name!r} is invalid: {exc}") from exc
 
     async def _record() -> None:
-        conn = await asyncpg.connect(url)
+        conn = await asyncpg.connect(url, connection_class=CheckedConnection)
         try:
             await upsert_bundle_row(conn, manifest)
         finally:
