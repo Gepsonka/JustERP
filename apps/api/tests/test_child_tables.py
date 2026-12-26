@@ -12,10 +12,11 @@ the query builder (filter/order/fields over the link columns).
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from typing import Any
 from uuid import UUID
 
@@ -24,6 +25,8 @@ import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.resource import lifecycle
+from erp_core.data import insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -232,6 +235,30 @@ async def _create_order(app: FastAPI, **extra: Any) -> dict[str, Any]:
     assert created.status_code == 201, created.text
     document: dict[str, Any] = created.json()
     return document
+
+
+async def _move(app: FastAPI, document: dict[str, Any], action: str) -> dict[str, Any]:
+    """Run one lifecycle action on ``document`` and return the result."""
+    url = f"/api/v1/resource/{PARENT}/{document['id']}/actions/{action}"
+    moved = await _request(app, "POST", url, json={"version": document["version"]})
+    assert moved.status_code == 200, moved.text
+    result: dict[str, Any] = moved.json()
+    return result
+
+
+def _win_after_load(
+    monkeypatch: pytest.MonkeyPatch, action: str, winner: Callable[[], Awaitable[None]]
+) -> None:
+    """Run ``winner`` between the load and the writes of the next ``action``."""
+    original = lifecycle._load_for_action
+
+    async def racing(*args: Any, **kwargs: Any) -> Any:
+        result = await original(*args, **kwargs)
+        if kwargs["action"] == action:
+            await winner()
+        return result
+
+    monkeypatch.setattr(lifecycle, "_load_for_action", racing)
 
 
 async def test_parent_children_round_trip_with_ordering(
@@ -544,3 +571,96 @@ async def test_hard_delete_removes_child_rows(order_seed: dict[str, Any]) -> Non
 
     listed = await _request(app, "GET", f"/api/v1/resource/{CHILD}")
     assert listed.json()["items"] == []
+
+
+async def test_delete_losing_to_a_submit_is_409(
+    order_seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A submit between a delete's load and its child deletes wins (#404)."""
+    app = _app_for(order_seed["member"])
+    document = await _create_order(app)
+    url = f"/api/v1/resource/{PARENT}/{document['id']}"
+
+    async def submit() -> None:
+        await _move(app, document, "submit")
+
+    _win_after_load(monkeypatch, "delete", submit)
+    response = await _request(app, "DELETE", url, json={"version": document["version"]})
+
+    assert response.status_code == 409, response.text
+    assert response.json()["details"]["current_version"] == document["version"] + 1
+    reread = await _request(app, "GET", url)
+    assert reread.json()["docstatus"] == 1, reread.text
+    assert len(reread.json()["lines"]) == len(document["lines"]), reread.text
+
+
+async def test_amend_losing_to_a_delete_creates_nothing(
+    order_seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A source deleted between an amend's load and its copy is not amended."""
+    app = _app_for(order_seed["member"])
+    document = await _create_order(app)
+    cancelled = await _move(app, await _move(app, document, "submit"), "cancel")
+    url = f"/api/v1/resource/{PARENT}/{document['id']}"
+
+    async def delete() -> None:
+        deleted = await _request(app, "DELETE", url, json={"version": cancelled["version"]})
+        assert deleted.status_code == 200, deleted.text
+
+    _win_after_load(monkeypatch, "amend", delete)
+    response = await _request(
+        app, "POST", f"{url}/actions/amend", json={"version": cancelled["version"]}
+    )
+
+    assert response.status_code == 404, response.text
+    listed = await _request(app, "GET", f"/api/v1/resource/{PARENT}")
+    assert listed.json()["items"] == [], listed.text
+
+
+async def _until_queued_or_done(admin: asyncpg.Connection, request: asyncio.Task[Any]) -> None:
+    """Wait until ``request`` queues on a database lock, or ends without one."""
+    waiting = (
+        "SELECT count(*) FROM pg_stat_activity"
+        " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+    )
+    async with asyncio.timeout(10):
+        # Polled: a backend queuing on a lock raises no event to await.
+        while not request.done() and not await admin.fetchval(waiting):  # noqa: ASYNC110
+            await asyncio.sleep(0.02)
+
+
+async def test_a_second_amend_waits_for_the_first(
+    order_seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two amends at once queue on the source: ``NAME-1``, then ``NAME-2``."""
+    app = _app_for(order_seed["member"])
+    document = await _create_order(app)
+    cancelled = await _move(app, await _move(app, document, "submit"), "cancel")
+    amend_url = f"/api/v1/resource/{PARENT}/{document['id']}/actions/amend"
+    second: asyncio.Task[httpx.Response] | None = None
+    admin = await asyncpg.connect(ADMIN_DSN)
+
+    async def holding(*args: Any) -> Any:
+        """Start the second amend once the first has picked its name."""
+        nonlocal second
+        if second is None:
+            second = asyncio.create_task(
+                _request(app, "POST", amend_url, json={"version": cancelled["version"]})
+            )
+            await _until_queued_or_done(admin, second)
+        return await insert(*args)
+
+    monkeypatch.setattr(lifecycle, "insert", holding)
+    try:
+        first = await _request(app, "POST", amend_url, json={"version": cancelled["version"]})
+        assert second is not None
+        later = await second
+    finally:
+        await admin.close()
+
+    assert first.status_code == 200, first.text
+    assert later.status_code == 200, later.text
+    assert [first.json()["name"], later.json()["name"]] == [
+        f"{document['name']}-1",
+        f"{document['name']}-2",
+    ]

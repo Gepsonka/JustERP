@@ -40,15 +40,23 @@ moves on tenant workflow writes with no metadata-version bump.
 
 `POST .../actions/{action}` resolves `submit`/`cancel`/`amend` as before;
 any other action looks up a workflow transition by name. The handler
-checks the `write` grant (owner-blind) plus row visibility, state match,
-role intersection (403), condition (400), optimistic lock (409),
-`require_comment` (400, stored through the comments), then UPDATEs
+checks, in this order, the `write` grant (owner-blind) plus row
+visibility, role intersection (403), optimistic lock (409), state match
+(400), condition (400) and `require_comment` (400, stored through the
+comments), then UPDATEs
 `docstatus` + `workflow_state` (+1 version) and emits
 `{entity}.workflow.transition`, `{entity}.workflow.{state}`, plus
 `{entity}.submitted`/`cancelled` and `on_success` when they apply.
 Docstatus moves dispatch `before_submit`/`on_submit` (0→1) or
 `before_cancel`/`on_cancel` (1→2) through the same code path as
 submit/cancel.
+
+The order matters (#404). Roles come first, so a caller who may not take
+the transition learns neither the state nor the version. The version
+comes before the state: the loser of a race may load the document the
+winner already moved on, and must get the `409` with `current_version`,
+not a `400` about the new state. A missing or malformed `version` is not
+an outdated one; it is reported after the state check.
 
 `workflow_state` is engine-managed: create, PATCH and import reject it
 explicitly (the write model would also refuse the unknown field), and new
