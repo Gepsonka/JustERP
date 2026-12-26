@@ -277,9 +277,11 @@ async def _config_as_code_payload(
     if not await engine.features.available("config.export"):
         return False, None, "config_as_code is not enabled for the tenant (skipped)"
     try:
-        payload_config: Any = await engine.features.call(
-            "config.export", engine.tx.connection, tenant_id=tenant_id
-        )
+        # A savepoint: a query that fails in the provider must not lose the export.
+        async with engine.tx.connection.transaction():
+            payload_config: Any = await engine.features.call(
+                "config.export", engine.tx.connection, tenant_id=tenant_id
+            )
     except Exception as exc:
         return False, None, "config export failed and was skipped: " + str(exc)
     if is_skipped(payload_config):

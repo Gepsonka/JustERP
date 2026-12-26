@@ -16,6 +16,7 @@ import json
 import uuid
 import zipfile
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -30,6 +31,7 @@ from compliance_testkit import (
     request,
     storage_key_for,
 )
+from erp_compliance.service import _config_as_code_payload
 from erp_core.kernel.audit import audited_tables, unaudit_table
 from erp_core.sdk import Table, TenantConnection, audit_table, insert
 
@@ -503,8 +505,10 @@ async def test_atomic_one_time_download(seed: dict[str, Any]) -> None:
         # Row level: three racing claims admit exactly one winner.
         job2 = await admin.fetchrow(
             "INSERT INTO compliance.export_job"
-            " (tenant_id, kind, status, requested_by, expires_at, max_downloads)"
-            " VALUES ($1, 'full', 'done', $2, now() + interval '1 hour', 1) RETURNING id",
+            " (tenant_id, kind, status, requested_by, expires_at, max_downloads,"
+            "  created_at, updated_at)"
+            " VALUES ($1, 'full', 'done', $2, now() + interval '1 hour', 1, now(), now())"
+            " RETURNING id",
             tenant_a["tenant_id"],
             tenant_a["user_id"],
         )
@@ -705,6 +709,30 @@ async def test_export_with_config_as_code_embeds_config(seed: dict[str, Any]) ->
         assert "meta/config-as-code.json" in zf.namelist()
     finally:
         await admin.close()
+
+
+async def test_a_failing_config_export_does_not_abort_the_export() -> None:
+    """The archive is still saved when the provider's query failed (issue #418)."""
+
+    class _FailingExport:
+        async def available(self, _feature: str) -> bool:
+            return True
+
+        async def call(self, _feature: str, connection: Any, **_: Any) -> None:
+            await connection.fetchval("SELECT 1 / 0")
+
+    connection = await _admin()
+    try:
+        async with connection.transaction():
+            engine: Any = SimpleNamespace(
+                features=_FailingExport(), tx=SimpleNamespace(connection=connection)
+            )
+            included, _, reason = await _config_as_code_payload(engine, uuid.uuid4())
+            assert not included
+            assert "failed and was skipped" in reason
+            assert await connection.fetchval("SELECT 1") == 1
+    finally:
+        await connection.close()
 
 
 async def test_subject_export_skips_unreadable_links(seed: dict[str, Any]) -> None:

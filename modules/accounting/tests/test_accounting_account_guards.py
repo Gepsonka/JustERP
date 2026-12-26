@@ -65,14 +65,13 @@ async def test_posted_accounts_keep_shape_and_history(
     )
     await _post(app, cash, income)
 
-    # The account guard write hook refuses the delete: the generic 400
-    # (issue #359), and the rows survive.
+    # The entries and the child account link to them: the rows survive.
     for target in (cash["id"], group["id"]):
         deleted = await api_request(
             app, "DELETE", f"/api/v1/resource/{ACCOUNT}/{target}", json={"version": 1}
         )
-        assert deleted.status_code == 400, deleted.text
-        assert deleted.json()["errors"][0]["code"] == "invalid"
+        assert deleted.status_code == 409, deleted.text
+        assert "other records still link to it" in deleted.json()["detail"]
         survived = await api_request(app, "GET", f"/api/v1/resource/{ACCOUNT}/{target}")
         assert survived.status_code == 200, survived.text
 

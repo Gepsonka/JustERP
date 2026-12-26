@@ -44,7 +44,9 @@ def test_the_three_tables_ask_for_the_rules() -> None:
 
 
 async def test_a_content_change_moves_the_batch_version(conn: sdk.TenantConnection) -> None:
-    batch = await sdk.insert(conn, PRINT_BATCH, {"name": "B-358", "entity_key": "x.Doc"})
+    batch = await sdk.insert(
+        conn, PRINT_BATCH, {"name": "B-358", "entity_key": "x.Doc", "document_ids": []}
+    )
     changed = await sdk.update(conn, PRINT_BATCH, batch["id"], {"error": "boom"})
     assert changed is not None
     assert changed["version"] == batch["version"] + 1

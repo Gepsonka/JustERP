@@ -34,7 +34,7 @@ from erp_core.modules.features import (
 )
 from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
 from erp_core.modules.resolver import resolve, resolve_auto_install
-from erp_core.schema import SchemaError, check_module_links
+from erp_core.schema import SchemaError, check_module_links, load_module_tables
 from packaging.requirements import Requirement
 from packaging.specifiers import SpecifierSet
 from packaging.version import Version
@@ -55,6 +55,7 @@ from erp_cli.common import repo_root as default_repo_root
 
 DEPLOY_SCHEMA_FILENAME = "justerp.deploy.schema.json"
 PATCH_SCHEMA_FILENAME = "patch.schema.json"
+TABLE_SCHEMA_FILENAME = "table.schema.json"
 LOCK_FILENAME = "justerp.lock"
 SOURCE_KINDS = ("builtin", "path", "git", "package")
 
@@ -1230,6 +1231,13 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
                 )
             entities[key] = entity_file
             definitions[key] = data
+        # Outside a checkout there is no schema to read the declarations with.
+        table_schema = find_schema(source_dir, TABLE_SCHEMA_FILENAME)
+        if table_schema is not None:
+            try:
+                definitions |= load_module_tables(name, source_dir, schemas_dir=table_schema.parent)
+            except SchemaError as exc:
+                raise BuildError(f"distribution build failed: {exc}") from exc
         for view_file in sorted((source_dir / "metadata" / "views").glob("*.yaml")):
             data = _read_yaml_mapping(view_file, what="View metadata")
             view = data.get("view")

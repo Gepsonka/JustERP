@@ -71,6 +71,7 @@ import asyncpg
 from pydantic import BaseModel, ConfigDict, Field
 
 from erp_core import errors
+from erp_core.data.checked import CheckedConnection
 from erp_core.db import EngineConnection, EngineSettings, EngineTransaction
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
@@ -1570,33 +1571,19 @@ async def _fetch_customization_rows(
     tenant_id: UUID,
     entity_key: str,
 ) -> list[dict[str, Any]]:
-    """Read one entity's customization rows, tolerating a missing orphan patch.
-
-    The ``is_orphaned`` / ``orphan_reason`` columns arrive with migration
-    ``0022``; a database that has not applied it yet still serves rows
-    without the flags instead of failing every metadata read.
-    """
+    """Read one entity's customization rows."""
     # View-targeted rows (``view_patch`` on ``"<entity>.<view>"``) belong to
     # this entity too (longest-prefix rule, like the ``meta_changed``
     # trigger in migration ``0021``); an exact match alone would silently
     # drop every view patch stored against its view key.
-    try:
-        records = await connection.fetch(
-            "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
-            " from meta.customization"
-            " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
-            " order by created_at",
-            entity_key,
-            tenant_id,
-        )
-    except asyncpg.UndefinedColumnError:
-        records = await connection.fetch(
-            "select id, target, kind, payload, updated_at from meta.customization"
-            " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
-            " order by created_at",
-            entity_key,
-            tenant_id,
-        )
+    records = await connection.fetch(
+        "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
+        " from meta.customization"
+        " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
+        " order by created_at",
+        entity_key,
+        tenant_id,
+    )
     return [_row_dict(row) for row in records]
 
 
@@ -1715,14 +1702,11 @@ async def get_compiled_entity(
         entity_patches=patch_rows,
         customizations=customization_rows,
     )
-    try:
-        workflow_row = await connection.fetchrow(
-            "select entity_key, module, name, definition, is_active from meta.workflow"
-            " where entity_key = $1 and is_active",
-            entity_key,
-        )
-    except asyncpg.UndefinedTableError:
-        workflow_row = None
+    workflow_row = await connection.fetchrow(
+        "select entity_key, module, name, definition, is_active from meta.workflow"
+        " where entity_key = $1 and is_active",
+        entity_key,
+    )
     document = compile_entity_document(
         entity=_row_dict(entity_row),
         fields=field_rows,
@@ -1895,7 +1879,10 @@ async def start_meta_invalidation_listener(
         url = EngineSettings().database_url.get_secret_value()
     try:
         connection = await asyncpg.connect(
-            url, timeout=5, server_settings={"application_name": "justerp-meta-listener"}
+            url,
+            timeout=5,
+            server_settings={"application_name": "justerp-meta-listener"},
+            connection_class=CheckedConnection,
         )
     except Exception:
         logger.warning(

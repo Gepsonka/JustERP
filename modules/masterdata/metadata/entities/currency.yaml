@@ -49,3 +49,9 @@ fields:
     default: true
     in_list_view: true
     in_filter: true
+
+checks:
+  - name: ck_currency_decimal_places
+    expression: decimal_places BETWEEN 0 AND 6
+  - name: ck_currency_code_format # ISO 4217
+    expression: code ~ '^[A-Z]{3}$'

@@ -21,7 +21,7 @@ import sys
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Coroutine
+from collections.abc import Coroutine, Mapping
 from pathlib import Path
 from typing import Any
 from uuid import UUID, uuid4
@@ -33,12 +33,18 @@ from erp_core import naming
 from erp_core.data import Table, insert, insert_many
 from erp_core.data.connection import TenantConnection
 from erp_core.data.publish import publishing_transaction
-from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.db import (
+    CheckedConnection,
+    CommitOutcomeUnknownError,
+    EngineTransaction,
+    resolve_database_url,
+    settled_transaction,
+)
 from erp_core.identity import use_sidecar
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import list_tenant_users
-from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.manifest import ModuleManifest
@@ -253,17 +259,13 @@ def _quote_ident(name: str, what: str) -> str:
     return f'"{name}"'
 
 
-async def _naming_series(
-    engine_conn: asyncpg.Connection,
-    tenant_id: UUID,
-    entity_key: str,
-    file_name: str,
-) -> str | None:
-    """Naming series for ``entity_key`` from its compiled document (as the API reads it).
+async def _compiled_demo_entity(
+    engine_conn: asyncpg.Connection, tenant_id: UUID, entity_key: str, file_name: str
+) -> CompiledEntity:
+    """The compiled ``entity_key``, as the API reads it.
 
-    Returns None for entities without a naming series (the loader then falls
-    back to a generated unique name). Wraps compiler lookup failures as
-    ``BadParameter`` so stale demo files fail with a usable message.
+    Wraps compiler lookup failures as ``BadParameter`` so stale demo files
+    fail with a usable message.
     """
     try:
         compiled, _ = await get_compiled_entity(
@@ -273,10 +275,73 @@ async def _naming_series(
         raise typer.BadParameter(
             f"demo {file_name}: cannot compile entity {entity_key!r} ({exc})"
         ) from exc
+    return compiled
+
+
+def _naming_series(compiled: CompiledEntity) -> str | None:
+    """The entity's naming series; without one the loader generates a unique name."""
     naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
-    if not isinstance(naming_rule, str) or not naming_rule:
-        return None
-    return naming_rule
+    return naming_rule if isinstance(naming_rule, str) and naming_rule else None
+
+
+async def _resolve_demo_links(
+    engine_conn: asyncpg.Connection,
+    tenant_id: UUID,
+    compiled: CompiledEntity,
+    row: Mapping[str, object],
+    file_name: str,
+) -> dict[str, object]:
+    """``row`` with every link value, the linked record's title, replaced by its id."""
+    links = {field.name: field.target for field in compiled.fields if field.type == "link"}
+    resolved = dict(row)
+    for name, title in row.items():
+        target_key = links.get(name)
+        if target_key is None or title is None:
+            continue
+        target = await _compiled_demo_entity(engine_conn, tenant_id, target_key, file_name)
+        table = ".".join(_quote_ident(part, "table") for part in target.table.split("."))
+        column = _quote_ident(target.title_field or "name", "column")
+        ids = await engine_conn.fetch(
+            f"select id from {table} where tenant_id = $1 and {column} = $2"
+            " and deleted_at is null limit 2",
+            tenant_id,
+            str(title),
+        )
+        if len(ids) != 1:
+            found = "no" if not ids else "more than one"
+            raise typer.BadParameter(
+                f"demo {file_name}: {name}: {found} {target_key} is titled {title!r}"
+                " (files load in name order, modules in dependency order)"
+            )
+        resolved[name] = ids[0]["id"]
+    return resolved
+
+
+async def _demo_row(
+    engine_conn: asyncpg.Connection,
+    tenant_id: UUID,
+    user_id: UUID,
+    compiled: CompiledEntity,
+    row: object,
+    where: str,
+) -> dict[str, object]:
+    """One demo row with its allocated name, resolved links and owner."""
+    if not isinstance(row, dict):
+        raise typer.BadParameter(f"demo {where} must be a mapping")
+    if "name" in row:
+        raise typer.BadParameter(
+            f"demo {where} must not carry an explicit"
+            " 'name' (allocated from the entity naming series)"
+        )
+    for column in row:
+        _quote_ident(str(column), "column")
+    series = _naming_series(compiled)
+    if series is not None:
+        name = await naming.allocate_name(engine_conn, tenant_id=tenant_id, series=series)
+    else:
+        name = f"SAMPLE-{uuid4().hex[:12].upper()}"
+    values = await _resolve_demo_links(engine_conn, tenant_id, compiled, row, where)
+    return {"name": name, **values, "owner_id": user_id, "created_by": user_id}
 
 
 async def _load_sample_data(
@@ -293,7 +358,8 @@ async def _load_sample_data(
     naming series inside this transaction, so the tenant counter advances
     and the next API-created document continues the sequence. Entities
     without a naming series fall back to a generated unique name. Demo rows
-    must not carry an explicit ``name``.
+    must not carry an explicit ``name``. A link names its record by title;
+    the record must be in an earlier file or module.
 
     Returns (rows loaded, files loaded). Guarded by
     ``meta.tenant_sample_seed``: each tenant loads sample data at most once.
@@ -341,34 +407,20 @@ async def _load_sample_data(
                     schema, table_name = table.split(".", 1)
                     _quote_ident(schema, "schema")
                     _quote_ident(table_name, "table")
-                    series = await _naming_series(engine_conn, tenant_id, entity_key, path.name)
-                    pending: list[dict[str, object]] = []
-                    for index, row in enumerate(rows):
-                        if not isinstance(row, dict):
-                            raise typer.BadParameter(
-                                f"demo {path.name}: rows[{index}] must be a mapping"
-                            )
-                        if "name" in row:
-                            raise typer.BadParameter(
-                                f"demo {path.name}: rows[{index}] must not carry an explicit"
-                                " 'name' (allocated from the entity naming series)"
-                            )
-                        if series is not None:
-                            allocated = await naming.allocate_name(
-                                engine_conn, tenant_id=tenant_id, series=series
-                            )
-                        else:
-                            allocated = f"SAMPLE-{uuid4().hex[:12].upper()}"
-                        for column in row:
-                            _quote_ident(str(column), "column")
-                        pending.append(
-                            {
-                                "name": allocated,
-                                **row,
-                                "owner_id": user_id,
-                                "created_by": user_id,
-                            }
+                    compiled = await _compiled_demo_entity(
+                        engine_conn, tenant_id, entity_key, path.name
+                    )
+                    pending = [
+                        await _demo_row(
+                            engine_conn,
+                            tenant_id,
+                            user_id,
+                            compiled,
+                            row,
+                            f"{path.name}: rows[{index}]",
                         )
+                        for index, row in enumerate(rows)
+                    ]
                     demo_columns = {str(column) for values in pending for column in values}
                     await insert_many(
                         engine_conn,
@@ -450,6 +502,12 @@ def create(
                 _create_tenant_rows(url, slug, name or slug, admin_email, user_uuid, plan),
             )
         )
+    except CommitOutcomeUnknownError as exc:
+        # The tenant may exist: deleting its admin's account would lock it out.
+        raise typer.BadParameter(
+            f"{exc}; the sign-in account {auth_user_id} was kept. Run the command again:"
+            " it says whether the tenant exists. If it does not, delete that account first."
+        ) from exc
     except Exception:
         _delete_auth_user(api_url, api_key, auth_user_id)
         raise
@@ -483,7 +541,7 @@ async def _with_sidecar[T](base_url: str, key: str, work: Coroutine[Any, Any, T]
 
 async def _create_preflight(url: str, slug: str) -> tuple[UUID | None, str, set[str]]:
     """Idempotency check plus installed-module set in one connection."""
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -502,9 +560,9 @@ async def _create_tenant_rows(
     plan: list[str],
 ) -> UUID:
     """Insert tenant, Tenant Admin role, user row, membership and modules atomically."""
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
-        async with publishing_transaction(conn):
+        async with settled_transaction(conn, url):
             tenant = await insert(conn, TENANT, {"name": display_name, "slug": slug})
             tenant_id = UUID(str(tenant["id"]))
             role = await insert(
@@ -537,7 +595,7 @@ async def _load_sample(
     plan: list[str],
     root: Path,
 ) -> tuple[int, list[str]]:
-    conn = await asyncpg.connect(engine_url)
+    conn = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         return await _load_sample_data(conn, tenant_id, user_id, plan, root)
     finally:
@@ -584,7 +642,7 @@ async def _enabled_names(conn: asyncpg.Connection, tenant_id: UUID) -> set[str]:
 async def _enable_flow(
     url: str, slug: str, requested: list[str], *, preview: bool = False
 ) -> tuple[list[str], list[str]]:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -636,7 +694,7 @@ def disable(
 
 
 async def _disable_flow(url: str, slug: str, module: str, *, preview: bool, force: bool) -> None:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant_id = await _fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -689,7 +747,7 @@ def list_tenants(
 
 
 async def _list_flow(url: str) -> list[asyncpg.Record]:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         rows = await conn.fetch(
             "select t.slug, t.name, t.status,"
@@ -718,7 +776,7 @@ def show(
 
 
 async def _show_flow(url: str, slug: str) -> None:
-    conn = await asyncpg.connect(url)
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenant = await conn.fetchrow(
             "select id, name, status from core.tenant where slug = $1", slug

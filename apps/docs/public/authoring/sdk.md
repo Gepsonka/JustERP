@@ -172,6 +172,26 @@ async def read_check(
     return await read_document(_engine(ctx, tx, registries), QUALITY_CHECK, check_id)
 ```
 
+The transaction commits when your endpoint returns, before the response
+starts: if the commit fails, the client gets an error and never a success.
+
+- Take the transaction only as `TransactionContext`. A plain
+  `Depends(get_request_transaction)` opens a second transaction, which
+  commits after the response.
+- Declare your own `yield` dependencies with
+  `Depends(..., scope="function")`, so they finish before the response too.
+- Read everything the response needs before you return. A
+  `StreamingResponse` body and a FastAPI background task run after the
+  transaction has closed, so they cannot use `tx`. Enqueue a job instead of
+  a background task.
+- When you expect a statement to fail and want to carry on, run it in a
+  savepoint: `async with tx.connection.transaction():` inside the `try`.
+  Without one the error aborts the whole transaction, and the request
+  answers 500 even if you caught it. The same applies to jobs.
+- Callbacks registered with `tx.on_commit(...)` run after the commit and
+  before the response. An error in one is logged and does not fail the
+  request. Keep them short and use a job for anything longer.
+
 `engine.tx.connection` is the tenant-scoped connection
 ([tenant scoping](./index.md#tenant-scoping-required)), `engine.features`
 the [feature view](./features.md) and `engine.services` the service
@@ -380,8 +400,8 @@ kernel audits through an after-write hook, so `insert_many`, `update_where`,
 entity tables. Since SDK 1.3.0:
 
 - `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
-  table that is not an entity (a history or log table created with
-  `core.create_entity_table` but no metadata). Call it at import time, next
+  table that is not an entity (a history or log table declared in
+  `metadata/tables`). Call it at import time, next
   to the table's declaration. `redact` leaves columns out of the diffs; it
   is fixed by the first registration, and a later call asking for another
   redaction is refused.

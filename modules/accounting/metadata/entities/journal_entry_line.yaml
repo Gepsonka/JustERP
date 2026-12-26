@@ -50,3 +50,22 @@ fields:
   - name: remarks
     type: text
     label: Remarks
+
+checks:
+  - name: ck_journal_entry_line_debit_non_negative
+    expression: debit >= 0
+  - name: ck_journal_entry_line_credit_non_negative
+    expression: credit >= 0
+  - name: ck_journal_entry_line_txn_amount_non_negative
+    expression: transaction_amount IS NULL OR transaction_amount >= 0
+  - name: ck_journal_entry_line_rate_positive
+    expression: exchange_rate IS NULL OR exchange_rate > 0
+  # At most four decimals here; the submit path holds the currency's own scale.
+  - name: ck_journal_entry_line_amounts_bounds
+    expression: |
+      abs(debit) < 10000000000000000
+      AND abs(credit) < 10000000000000000
+      AND debit = round(debit, 4)
+      AND credit = round(credit, 4)
+      AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
+      AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)

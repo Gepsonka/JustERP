@@ -56,6 +56,13 @@ duration of the build, which is fine for small tables; the tenants runbook
 covers adding indexes online (`CREATE INDEX CONCURRENTLY` by hand in
 `psql`) for large tenants.
 
+> **Update (issue #365, [ADR 0013](0013-generated-module-schemas.md)).** The
+> functions named above are Python now (`erp_core.metadata.indexes`), and a
+> module's default indexes are part of its generated migrations. A link with a
+> foreign key already has the index `(tenant_id, <link>, id)` from its
+> migrations. The metadata sync looks for an index with exactly those keys and
+> then creates none, so one index serves the foreign key, the filter and paging.
+
 ### 2. Sorting by a column without a matching index: allowed
 
 Alternatives considered: (a) a 400 that lists the indexed sort fields, (b)

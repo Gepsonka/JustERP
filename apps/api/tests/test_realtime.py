@@ -31,7 +31,8 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
-from live_server import dispatch_until_drained, live_server, next_data_payload, next_line
+from erp_worker.dispatcher import dispatch_batch
+from live_server import live_server, next_data_payload, next_line
 from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -417,9 +418,7 @@ async def test_stream_hint_reaches_subscriber_after_commit(
         assert await next_line(lines) == ": connected"
         # The real path: move the committed outbox row; its
         # pg_notify travels over the replica's LISTEN connection.
-        # (The commit lands just after the 200, so drain with a deadline
-        # instead of dispatching once and racing it.)
-        dispatched = await dispatch_until_drained(worker, tenant_id)
+        dispatched = await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
         assert len(dispatched) == 1
         hint = await next_data_payload(lines)
     assert hint == {
@@ -457,7 +456,7 @@ async def test_stream_hint_versions_match_record_versions(
             )
             assert created.status_code == 201, created.text
             assert created.json()["version"] == 1
-            moved = await dispatch_until_drained(worker, tenant_id, min_rows=1)
+            moved = await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
             assert len(moved) == 1
             assert await next_data_payload(lines) == {
                 "entity": WIDGET,
@@ -471,7 +470,7 @@ async def test_stream_hint_versions_match_record_versions(
             )
             assert patched.status_code == 200, patched.text
             assert patched.json()["version"] == 2
-            moved = await dispatch_until_drained(worker, tenant_id, min_rows=1)
+            moved = await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
             assert len(moved) == 1
             assert await next_data_payload(lines) == {
                 "entity": WIDGET,
@@ -489,7 +488,7 @@ async def test_stream_hint_versions_match_record_versions(
             assert transitioned.status_code == 200, transitioned.text
             assert transitioned.json()["version"] == 3
             assert transitioned.json()["workflow_state"] == "Review"
-            moved_rows = await dispatch_until_drained(worker, tenant_id, min_rows=2)
+            moved_rows = await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
             assert len(moved_rows) == 2
             assert await next_data_payload(lines) == {
                 "entity": WIDGET,
@@ -532,7 +531,7 @@ async def test_stream_hint_versions_after_submit_cancel_and_delete(
             assert await next_line(lines) == ": connected"
 
             async def _dispatch_and_read() -> dict[str, Any]:
-                await dispatch_until_drained(worker, tenant_id)
+                await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id])
                 return await next_data_payload(lines)
 
             created = await client.post(
@@ -635,7 +634,7 @@ async def test_stream_never_sends_other_tenant_hints(
             # instead of a timed read: cancelling httpx's pending
             # next-line poll would break the stream, while anything queued
             # here surfaces as the next payload and fails the id assert.
-            moved = await dispatch_until_drained(worker, foreign_id, min_rows=1)
+            moved = await dispatch_batch(worker, batch_size=100, tenant_ids=[foreign_id])
             assert len(moved) == 1
             await asyncio.sleep(1.0)
             # ...while the tenant's own hints still arrive afterwards.

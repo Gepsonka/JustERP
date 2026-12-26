@@ -20,21 +20,24 @@ from erp_api.main import create_app
 from erp_api.realtime import hub
 from erp_api.settings import ApiSettings
 from erp_core.deps import RequestContext, get_request_context
-from erp_worker.dispatcher import dispatch_batch
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 
 @asynccontextmanager
 async def live_server(
     ctx: RequestContext | None = None,
     settings: ApiSettings | None = None,
+    router: APIRouter | None = None,
 ) -> AsyncIterator[str]:
     """Serve the app on ``127.0.0.1:<ephemeral>``; yield its base URL.
 
     ``ctx`` (when given) stubs the bearer-token context for every request,
     exactly like the ``dependency_overrides`` the non-streaming tests use.
+    ``router`` adds a test's own endpoints.
     """
     app: FastAPI = create_app(settings) if settings is not None else create_app()
+    if router is not None:
+        app.include_router(router)
     if ctx is not None:
 
         def _override() -> RequestContext:
@@ -58,45 +61,6 @@ async def live_server(
     finally:
         server.should_exit = True
         await asyncio.wait_for(task, timeout=15)
-
-
-async def dispatch_until_drained(
-    worker: Any,
-    tenant_id: Any,
-    *,
-    min_rows: int = 1,
-    timeout: float = 15.0,  # noqa: ASYNC109 test deadline forwarded to asyncio.wait_for
-) -> list[Any]:
-    """Dispatch until the tenant's outbox is empty (deadline-guarded).
-
-    FastAPI closes the request's yield dependencies after the response is
-    sent, so the outbox row of an HTTP write commits a moment after the
-    client sees its 200. Call this (instead of a single ``dispatch_batch``)
-    after every write: it waits for at least ``min_rows`` pending rows to
-    become visible, then keeps dispatching until none remain.
-    """
-    loop = asyncio.get_running_loop()
-    deadline = loop.time() + timeout
-
-    async def _pending() -> int:
-        count: Any = await worker.fetchval(
-            "SELECT count(*) FROM events.outbox WHERE tenant_id = $1 AND dispatched_at IS NULL",
-            tenant_id,
-        )
-        return int(count)
-
-    while await _pending() < min_rows:
-        if loop.time() > deadline:
-            raise TimeoutError(f"no outbox rows appeared for {tenant_id} within {timeout}s")
-        await asyncio.sleep(0.05)
-    moved: list[Any] = []
-    while True:
-        moved.extend(await dispatch_batch(worker, batch_size=100, tenant_ids=[tenant_id]))
-        if await _pending() == 0:
-            return moved
-        if loop.time() > deadline:
-            raise TimeoutError(f"outbox for {tenant_id} did not drain within {timeout}s")
-        await asyncio.sleep(0.05)
 
 
 async def next_line(lines: AsyncIterator[str], timeout: float = 10.0) -> str:  # noqa: ASYNC109 test deadline forwarded to asyncio.wait_for

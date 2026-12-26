@@ -45,10 +45,9 @@ generated migration (`erp db revision`,
 `(tenant_id)`, `ux_<table>_singleton_tenant`, so at most one live document
 exists per tenant.
 
-The kernel and the modules whose migrations are still hand-written (issue #365,
-part 2) get the same index from the platform helper of migration `0023`,
-`core.make_singleton(schema, table)`, called after
-`core.create_entity_table`.
+The kernel's own singletons (issue #365, part 3) get the same index from the
+platform helper of migration `0023`, `core.make_singleton(schema, table)`, called
+after `core.create_entity_table`.
 
 ## Endpoints
 

@@ -234,12 +234,14 @@ erp db check                            # CI: metadata and migrations must agree
 ```
 
 - **Every entity table** gets the standard columns (6.2), `unique (tenant_id, name)` (parents only), a unique `(tenant_id, id)` index and the default access paths. Child tables add the parent linkage and a foreign key to their parent with `ON DELETE CASCADE`.
-- **Fields** give the column type (7.2), `NOT NULL` (`required`, or a default), `DEFAULT`, a `CHECK` for `options.choices` and a tenant-scoped unique index for `unique`. A field's `column` block states where the database differs from the form; the entity's `checks` and `indexes` hold the rest.
-- **Links** follow the dependency between the modules (9.12): the module itself, the kernel and `depends` get a composite foreign key `(tenant_id, <field>)` with an explicit `on_delete` (`restrict` by default), `uses` gets none, and anything else fails the build.
+- **Fields** give the column type (7.2), `NOT NULL` (`required`, or a default), `DEFAULT`, a `CHECK` for `options.choices` and a tenant-scoped unique index for `unique`. Every `numeric` column refuses NaN and Infinity. A field's `column` block states where the database differs from the form; the entity's `checks` and `indexes` hold the rest.
+- **Columns no user sees** are listed under the entity's `internal_columns`; **tables without an entity** (job records, logs, secrets) are declared in `metadata/tables/*.yaml`. Both use one column grammar (`schemas/table.schema.json`).
+- **Ledgers** (Section 20): the `ledger` block generates the posting-link columns and the `<table>_balance` cache.
+- **Links** follow the dependency between the modules (9.12): the module itself, the kernel and `depends` get a composite foreign key `(tenant_id, <field>)` with an explicit `on_delete` (`restrict` by default) and an index `(tenant_id, <field>, id)` that also serves filters and paging (or a declared one that starts with the field), `uses` gets none, and anything else fails the build.
 - **The drift check** builds both sides, the migrated schema and the compiled one, on a scratch database and compares what Postgres prints for every column, constraint and index, so CHECK and default changes count. Database objects the metadata does not know (functions, triggers, policies, extra columns) fail it too, and so does a module that changes anything outside its own schema except the columns its patches add.
 - **Custom fields** stay in the `custom` JSONB column (6.5): tenants never change the DDL.
 
-Until part 2 of issue #365, the kernel and the modules listed in `HAND_WRITTEN_MODULES` (`erp_cli.schema`) still use hand-written SQL over the helper `core.create_entity_table`; `crm` and `invoicing` are generated.
+Every module is generated. Until part 3 of issue #365 the kernel's own tables and the `notes` example still use hand-written SQL over the helper `core.create_entity_table`.
 
 ### 6.4 Tenant isolation in the engine
 
@@ -549,6 +551,7 @@ modules/inventory/
       services.py                   # public Python API other modules may call
   metadata/
     entities/*.yaml
+    tables/*.yaml                   # tables without an entity: job records, logs, secrets
     views/*.yaml
     workflows/*.yaml
     reports/*.yaml
@@ -1228,10 +1231,21 @@ See Section 14.
 13. Controller     after_insert
 14. Audit          The audit hook records the change (same transaction)
 15. Outbox         Insert event 'sales.SalesOrder.created' (same transaction)
-16. Commit         COMMIT (all or nothing)
-17. After commit   Run registered after_commit callbacks (cache busts, realtime hints)
-18. Respond        Serialize with read permissions applied; return 201 + document
+16. Serialize      Build the response body with read permissions applied
+17. Commit         COMMIT (all or nothing), then send the recorded messages
+18. After commit   Release the connection; run registered after_commit callbacks
+19. Respond        Send 201 + document
 ```
+
+**The response starts only after the commit.** Every endpoint takes the request transaction as `erp_core.deps.TransactionContext`, which declares it with FastAPI's `scope="function"`: it ends when the endpoint returns. FastAPI's default scope would commit after the response was sent, so a failed commit would be reported as success (issue #409).
+
+- **A failed commit is the request's error:** `500` problem+json without details, or the retryable `409` for a deadlock or serialization failure. An `Idempotency-Key` is stored in the same transaction, so a rolled-back save leaves no stored success and the same key can be retried. If the connection drops while the commit runs, the client gets a `500` although the save may have gone through; only a retry with the same key tells.
+- **A swallowed database error fails the commit.** Postgres answers the `COMMIT` of an aborted transaction with `ROLLBACK`, not with an error. Every connection the product opens is a `CheckedConnection`, which raises `TransactionRolledBackError` then: the request answers `500`, the job is retried, the CLI command fails. Code that expects a statement to fail runs it in a savepoint (`async with connection.transaction():`).
+- **After the commit nothing fails the request:** errors from publishing, from releasing the connection and from callbacks are logged. The client waits for them, so callbacks must be short; longer work goes to the queue.
+- **A client that disconnects does not stop its request:** it still commits or rolls back as a whole. A cancelled task (server shutdown) rolls back before the commit; once the `COMMIT` is running, it finishes and publishes first. The same holds for `publishing_transaction` (platform API, module lifecycle, CLI) and for worker jobs, whose message is then archived so the job does not run again.
+- **Work outside the database that follows a commit** uses `settled_transaction`: it asks Postgres what became of a commit whose connection broke. Tenant creation deletes the new sign-in account only when the tenant is certainly not there.
+- **A streamed body or background task cannot use the request transaction,** which has ended by then. An endpoint either reads what it needs before it returns, or streams without `TransactionContext` and opens a short transaction of its own first, like the realtime stream (§17.3).
+- **Guards,** run for every Python or module change (the `tenant-sql` CI job): `apps/api/tests/test_dependency_scope.py` walks every route of the app with all modules installed. It fails on a `yield` dependency without `scope="function"` and on an endpoint that takes the transaction and streams or uses a background task. `packages/erp-core/tests/test_connection_class.py` fails on a connection that does not check its commits.
 
 ### Update: optimistic locking
 

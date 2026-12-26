@@ -1,0 +1,38 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+table: printing.print_format_version
+description: An unchangeable copy of a print format per save, which jobs pin; the format shows it
+document: true
+columns:
+  - name: format_id
+    type: link
+    target: printing.PrintFormat
+    required: true
+    on_delete: cascade
+  - { name: version_number, type: int, default: 1 }
+  - { name: entity_key, type: data, required: true }
+  - { name: title, type: data, required: true }
+  - { name: template, type: long_text, default: "" }
+  - { name: header_html, type: long_text, default: "" }
+  - { name: footer_html, type: long_text, default: "" }
+  - { name: header_first_page_html, type: long_text, default: "" }
+  - { name: footer_first_page_html, type: long_text, default: "" }
+  - { name: paper_size, type: data, default: A4 }
+  - { name: orientation, type: data, default: portrait }
+  - { name: show_page_numbers, type: check, default: true }
+  - { name: show_watermark, type: check, default: true }
+checks:
+  - name: ck_print_format_version_number
+    expression: version_number >= 1
+  - name: ck_print_format_version_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_print_format_version_title_length
+    expression: char_length(title) BETWEEN 1 AND 200
+  - name: ck_print_format_version_template_size
+    expression: octet_length(template) <= 500000
+indexes:
+  - name: uq_print_format_version_format_version
+    columns: [format_id, version_number]
+    unique: true
+    where: deleted_at IS NULL
+  - name: ix_print_format_version_lookup
+    columns: [format_id, version_number]

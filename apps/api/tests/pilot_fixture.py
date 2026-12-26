@@ -374,63 +374,31 @@ async def seed_pilot_masters(admin_app: FastAPI, run_id: str) -> dict[str, dict[
 async def cleanup_pilot_tenant(
     admin: asyncpg.Connection, tenant_id: UUID, user_ids: list[UUID]
 ) -> None:
-    """Delete everything a pilot test seeded for one tenant.
-
-    Submitted sales/purchasing documents and their lines stay (the
-    lifecycle guards freeze them, like submitted stock entries), and
-    ledger rows stay (the kernel's ledger rule refuses DELETE by design).
-    Everything left is tenant-scoped and the tenant itself is deleted,
-    so nothing leaks across tests.
-    """
-    for parent, line in (
-        ("delivery_note", "delivery_note_line"),
-        ("sales_order", "sales_order_line"),
+    """Delete everything a pilot test seeded, linking rows before what they link to."""
+    for table in (
+        "sales.delivery_note_line",
+        "sales.delivery_note",
+        "sales.sales_order_line",
+        "sales.sales_order",
+        "sales.quotation_line",
+        "sales.quotation",
+        "sales.item_price",
+        "purchasing.purchase_receipt_line",
+        "purchasing.purchase_receipt",
+        "purchasing.purchase_order_line",
+        "purchasing.purchase_order",
+        "purchasing.supplier",
+        "inventory.stock_ledger_entry",
+        "inventory.stock_ledger_entry_balance",
+        "inventory.reorder_state",
+        "inventory.stock_entry_line",
+        "inventory.stock_entry",
+        "inventory.item",
+        "inventory.warehouse",
+        "crm.contact",
+        "crm.customer",
     ):
-        await admin.execute(
-            f"DELETE FROM sales.{line} l USING sales.{parent} e"
-            " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-            tenant_id,
-        )
-        await admin.execute(
-            f"DELETE FROM sales.{parent} WHERE tenant_id = $1 AND docstatus = 0",
-            tenant_id,
-        )
-    await admin.execute("DELETE FROM sales.quotation_line WHERE tenant_id = $1", tenant_id)
-    await admin.execute("DELETE FROM sales.quotation WHERE tenant_id = $1", tenant_id)
-    await admin.execute("DELETE FROM sales.item_price WHERE tenant_id = $1", tenant_id)
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_receipt_line l USING purchasing.purchase_receipt e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_receipt WHERE tenant_id = $1 AND docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_order_line l USING purchasing.purchase_order e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM purchasing.purchase_order WHERE tenant_id = $1 AND docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute("DELETE FROM purchasing.supplier WHERE tenant_id = $1", tenant_id)
-    await admin.execute(
-        "DELETE FROM inventory.stock_entry_line l USING inventory.stock_entry e"
-        " WHERE l.tenant_id = $1 AND l.parent_id = e.id AND e.docstatus = 0",
-        tenant_id,
-    )
-    await admin.execute(
-        "DELETE FROM inventory.stock_entry WHERE tenant_id = $1 AND docstatus = 0",
-        tenant_id,
-    )
-    for table in ("item", "warehouse"):
-        await admin.execute(f"DELETE FROM inventory.{table} WHERE tenant_id = $1", tenant_id)
-    await admin.execute("DELETE FROM inventory.reorder_state WHERE tenant_id = $1", tenant_id)
-    for table in ("contact", "customer"):
-        await admin.execute(f"DELETE FROM crm.{table} WHERE tenant_id = $1", tenant_id)
+        await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM core.naming_counter WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)

@@ -31,6 +31,7 @@ import asyncpg
 import yaml
 from jsonschema.validators import validator_for
 
+from erp_core.data.checked import CheckedConnection
 from erp_core.data.publish import publishing_transaction
 from erp_core.data.writes import (
     NOW,
@@ -48,7 +49,12 @@ from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
-from erp_core.metadata.indexes import drop_field_index, ensure_field_index, field_needs_index
+from erp_core.metadata.indexes import (
+    ensure_field_index,
+    field_needs_index,
+    has_link_index,
+    release_field_index,
+)
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import RIGHTS
 
@@ -453,8 +459,8 @@ def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source
         )
 
 
-#: Columns the posting service manages on every ledger table (migration
-#: 0048 adds them): entity metadata must not declare fields under these names.
+#: Columns the posting service manages on every ledger table (generated from
+#: the ``ledger`` block): entity metadata must not declare fields under these names.
 _LEDGER_RESERVED_FIELDS: Final = frozenset(
     {"source_entity", "source_id", "reversal_of", "is_reversal"}
 )
@@ -1105,7 +1111,8 @@ async def _sync_field_indexes(
     named in the entity's ``search_fields``) with a sortable type, ensure
     the ``(tenant_id, column, id)`` index exists; module migrations run
     before the sync, so the columns are present. For freshly deactivated
-    column fields that used to be indexed, drop the engine-managed index.
+    column fields that used to be indexed, drop the engine-managed index. A
+    link whose foreign key has the same index in the migrations gets none here.
     Both helpers are idempotent and validate identifiers server-side.
     """
     tables = {entity.key: entity.table_name.split(".") for entity in metadata.entities}
@@ -1136,7 +1143,7 @@ async def _sync_field_indexes(
             in_filter=bool(record["in_filter"]),
             in_search=False,
         ):
-            await drop_field_index(conn, location[0], location[1], fieldname)
+            await release_field_index(conn, location[0], location[1], fieldname)
 
 
 def _desired_tree(definition: str | None) -> tuple[str, int] | None:
@@ -1179,7 +1186,8 @@ async def _sync_tree_standards(
 
     The engine's DDL path for tree entities: after module migrations add
     the parent column, the sync installs the ``(tenant_id, parent)`` index
-    (or drops it when an entity stops declaring ``tree``); the tree rule
+    unless the parent's foreign key brought one (or drops it when an entity
+    stops declaring ``tree``); the tree rule
     itself is a kernel write hook, reloaded from the catalog after the
     sync. Helpers are idempotent and validate
     identifiers server-side. Tables that do not exist yet (metadata-only
@@ -1204,6 +1212,8 @@ async def _sync_tree_standards(
         if exists is None:
             continue
         parent, max_depth = desired
+        if await has_link_index(conn, schema, table, parent):
+            continue  # the parent link's foreign key already has the access path
         await conn.execute(
             "select core.apply_tree_standards($1, $2, $3, $4)",
             schema,
@@ -1255,19 +1265,14 @@ async def _sync_in_transaction(
             metadata.module,
         )
     }
-    try:
-        existing_workflows = {
-            record["entity_key"]: record
-            for record in await conn.fetch(
-                "select entity_key, module, name, definition, is_active"
-                " from meta.workflow where module = $1",
-                metadata.module,
-            )
-        }
-        has_workflow_table = True
-    except asyncpg.UndefinedTableError:
-        existing_workflows = {}
-        has_workflow_table = False
+    existing_workflows = {
+        record["entity_key"]: record
+        for record in await conn.fetch(
+            "select entity_key, module, name, definition, is_active"
+            " from meta.workflow where module = $1",
+            metadata.module,
+        )
+    }
 
     changed = False
 
@@ -1433,49 +1438,48 @@ async def _sync_in_transaction(
 
     desired_workflows = {wflow.entity_key: wflow for wflow in metadata.workflows}
     deactivated_workflows: list[str] = []
-    if has_workflow_table:
-        new_workflows: list[dict[str, Any]] = []
-        for wflow in metadata.workflows:
-            record = existing_workflows.get(wflow.entity_key)
-            workflow_values = {
-                "module": wflow.module,
-                "name": wflow.name,
-                "definition": wflow.definition,
-                "is_active": True,
-            }
-            if record is None:
-                new_workflows.append({"entity_key": wflow.entity_key, **workflow_values})
-            else:
-                same = (
-                    record["module"] == wflow.module
-                    and record["name"] == wflow.name
-                    and _db_json(record["definition"]) == wflow.definition
-                    and bool(record["is_active"])
-                )
-                if not same:
-                    await update(
-                        conn,
-                        WORKFLOW,
-                        wflow.entity_key,
-                        {**workflow_values, "updated_at": NOW},
-                    )
-                    changed = True
-        if new_workflows:
-            await insert_many(conn, WORKFLOW, new_workflows)
-            changed = True
-        deactivated_workflows = [
-            key
-            for key, record in existing_workflows.items()
-            if key not in desired_workflows and bool(record["is_active"])
-        ]
-        if deactivated_workflows:
-            await update_where(
-                conn,
-                WORKFLOW,
-                {"is_active": False, "updated_at": NOW},
-                {"entity_key": In(deactivated_workflows)},
+    new_workflows: list[dict[str, Any]] = []
+    for wflow in metadata.workflows:
+        record = existing_workflows.get(wflow.entity_key)
+        workflow_values = {
+            "module": wflow.module,
+            "name": wflow.name,
+            "definition": wflow.definition,
+            "is_active": True,
+        }
+        if record is None:
+            new_workflows.append({"entity_key": wflow.entity_key, **workflow_values})
+        else:
+            same = (
+                record["module"] == wflow.module
+                and record["name"] == wflow.name
+                and _db_json(record["definition"]) == wflow.definition
+                and bool(record["is_active"])
             )
-            changed = True
+            if not same:
+                await update(
+                    conn,
+                    WORKFLOW,
+                    wflow.entity_key,
+                    {**workflow_values, "updated_at": NOW},
+                )
+                changed = True
+    if new_workflows:
+        await insert_many(conn, WORKFLOW, new_workflows)
+        changed = True
+    deactivated_workflows = [
+        key
+        for key, record in existing_workflows.items()
+        if key not in desired_workflows and bool(record["is_active"])
+    ]
+    if deactivated_workflows:
+        await update_where(
+            conn,
+            WORKFLOW,
+            {"is_active": False, "updated_at": NOW},
+            {"entity_key": In(deactivated_workflows)},
+        )
+        changed = True
 
     permission_count, deactivated_permissions, permissions_changed = await _sync_permissions(
         conn, metadata
@@ -1556,7 +1560,7 @@ async def sync_module_metadata(
     url = database_url or os.environ.get("DATABASE_URL", "")
     if not url:
         raise MetadataError("set DATABASE_URL or pass database_url / conn")
-    owned = await asyncpg.connect(url)
+    owned = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         async with publishing_transaction(owned):
             return await _sync_in_transaction(owned, metadata)

@@ -19,6 +19,7 @@ from typing import Any, Final
 
 import asyncpg
 import yaml
+from erp_core.db import CheckedConnection
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import (
     apply_module_migrations,
@@ -97,7 +98,7 @@ async def migrated_scratch(
 ) -> AsyncIterator[tuple[str, asyncpg.Connection]]:
     """A throwaway database on the same server, holding the platform schema."""
     async with _scratch_database(database_url) as scratch_url:
-        connection = await asyncpg.connect(scratch_url)
+        connection = await asyncpg.connect(scratch_url, connection_class=CheckedConnection)
         try:
             await apply_platform_migrations(connection, root / "db" / "migrations")
             await ensure_migrations_table(connection)
@@ -130,7 +131,7 @@ async def _scratch_database(database_url: str) -> AsyncIterator[str]:
 
 
 async def _execute(database_url: str, statement: str) -> None:
-    connection = await asyncpg.connect(database_url)
+    connection = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         await connection.execute(statement)
     finally:
@@ -159,11 +160,12 @@ async def expected_schema(
         for statement in schema_ddl(compile_module_schema(manifest, catalog)):
             try:
                 await connection.execute(statement)
-            except asyncpg.PostgresError as exc:
+            except (asyncpg.SyntaxOrAccessError, asyncpg.DataError) as exc:
                 raise _metadata_mistake(exc, statement, manifest.name, catalog) from exc
         return await read_schema(connection, manifest.name)
     finally:
-        await transaction.rollback()
+        if not connection.is_closed():  # lost: its own error says so
+            await transaction.rollback()
 
 
 _STATEMENT_TABLE: Final = re.compile(
@@ -185,7 +187,12 @@ def _metadata_mistake(
             # The last constraint that starts before the error holds it.
             before = statement[: int(exc.position)]
             where += re.findall(r"\bCONSTRAINT (\S+)", before)[-1:]
-    return SchemaError(f"{', '.join(where)}: {exc.message}")
+    hint = ""
+    reference = re.search(r" REFERENCES \"?([a-z0-9_]+)", statement)
+    if reference and isinstance(exc, asyncpg.UndefinedTableError):
+        # The other module's metadata has the table, its migrations do not.
+        hint = f". Run `erp db revision {reference[1]}` first"
+    return SchemaError(f"{', '.join(where)}: {exc.message}{hint}")
 
 
 async def missing_patch_columns(

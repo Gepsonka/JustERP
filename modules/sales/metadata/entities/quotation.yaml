@@ -1,7 +1,5 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
-# Quotation: the opening offer to a customer (issue #48). Tenant-scoped
-# like every sales entity; the audit trigger and tenant key come from
-# `core.create_entity_table` via the module migration. Quotations are not
+# Quotation: the opening offer to a customer (issue #48). Quotations are not
 # submittable: the quote moves Draft -> Sent -> Accepted (or Expired /
 # Lost) through the writable `status` field, and an Accepted quotation
 # converts to a Sales Order through `POST /api/v1/sales/quotations/{id}/make-order`.

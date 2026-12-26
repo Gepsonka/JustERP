@@ -18,12 +18,23 @@ fields:
     type: data
     label: Title
     required: true
+    unique: true
     in_list_view: true
     in_filter: true
   - name: layout
     type: json
     label: Layout
     required: true
+    column: { default: { widgets: [] } }
   - name: allowed_roles
     type: json
     label: Allowed roles
+    column: { default: [] }
+
+checks:
+  - name: ck_dashboard_title_length
+    expression: char_length(title) BETWEEN 1 AND 200
+  - name: ck_dashboard_layout_object
+    expression: jsonb_typeof(layout) = 'object'
+  - name: ck_dashboard_allowed_roles_array
+    expression: jsonb_typeof(allowed_roles) = 'array'

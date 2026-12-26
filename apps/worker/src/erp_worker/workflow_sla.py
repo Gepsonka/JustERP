@@ -76,16 +76,13 @@ async def _effective_workflows(
     )
     tables = {str(row["key"]): str(row["table_name"]) for row in rows}
     module_workflows: dict[str, dict[str, Any]] = {}
-    try:
-        for row in await connection.fetch(
-            "SELECT entity_key, definition FROM meta.workflow WHERE is_active"
-        ):
-            raw = row["definition"]
-            definition = json.loads(raw) if isinstance(raw, str) else raw
-            if isinstance(definition, dict):
-                module_workflows[str(row["entity_key"])] = definition
-    except asyncpg.UndefinedTableError:
-        return []
+    for row in await connection.fetch(
+        "SELECT entity_key, definition FROM meta.workflow WHERE is_active"
+    ):
+        raw = row["definition"]
+        definition = json.loads(raw) if isinstance(raw, str) else raw
+        if isinstance(definition, dict):
+            module_workflows[str(row["entity_key"])] = definition
     tenant_workflows: dict[str, dict[str, Any]] = {}
     for row in await connection.fetch(
         "SELECT target, payload FROM meta.customization"
@@ -126,15 +123,18 @@ async def check_workflow_sla(
         for state in sla_states:
             deadline = moment - timedelta(hours=state["sla_hours"])
             try:
-                overdue = await connection.fetch(
-                    f'SELECT id FROM "{schema}"."{table}"'
-                    " WHERE tenant_id = $1 AND workflow_state = $2"
-                    " AND modified_at < $3 AND deleted_at IS NULL"
-                    " LIMIT 200",
-                    tenant_id,
-                    state["name"],
-                    deadline,
-                )
+                # A savepoint: a table that cannot be scanned must not cost
+                # the breaches of the other entities.
+                async with connection.transaction():
+                    overdue = await connection.fetch(
+                        f'SELECT id FROM "{schema}"."{table}"'
+                        " WHERE tenant_id = $1 AND workflow_state = $2"
+                        " AND modified_at < $3 AND deleted_at IS NULL"
+                        " LIMIT 200",
+                        tenant_id,
+                        state["name"],
+                        deadline,
+                    )
             except asyncpg.PostgresError as exc:
                 logger.warning("workflow SLA: cannot scan %s: %s", entity_key, exc)
                 continue

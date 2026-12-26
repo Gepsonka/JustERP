@@ -264,7 +264,34 @@ async def test_matched_statement_lines_are_locked(payments_tenants: dict[str, An
     await transaction.start()
     try:
         line_id, payment_id = uuid.uuid4(), uuid.uuid4()
+        bank_id, statement_id = uuid.uuid4(), uuid.uuid4()
         # Seeded with plain SQL: the lock guards updates and deletes only.
+        account = UUID(str(payments_tenants["accounts"]["6700"]))
+        await stored.execute(
+            "INSERT INTO payments.bank_account (id, tenant_id, name, bank_name, account)"
+            " VALUES ($1, $2, 'BANK-GUARD', 'Guard Bank', $3)",
+            bank_id,
+            tenant_id,
+            account,
+        )
+        await stored.execute(
+            "INSERT INTO payments.bank_statement"
+            " (id, tenant_id, name, bank_account, statement_date, imported_at)"
+            " VALUES ($1, $2, 'BST-GUARD', $3, $4, now())",
+            statement_id,
+            tenant_id,
+            bank_id,
+            date(2026, 2, 28),
+        )
+        await stored.execute(
+            "INSERT INTO payments.payment_entry"
+            " (id, tenant_id, name, party, posting_date, payment_account, amount)"
+            " VALUES ($1, $2, 'PAY-GUARD', 'Acme', $3, $4, 100)",
+            payment_id,
+            tenant_id,
+            date(2026, 2, 10),
+            account,
+        )
         await stored.execute(
             "INSERT INTO payments.bank_statement_line"
             " (id, tenant_id, name, bank_account, statement, line_date, description,"
@@ -273,8 +300,8 @@ async def test_matched_statement_lines_are_locked(payments_tenants: dict[str, An
             line_id,
             tenant_id,
             f"BSL-GUARD-{line_id.hex[:8]}",
-            uuid.uuid4(),
-            uuid.uuid4(),
+            bank_id,
+            statement_id,
             date(2026, 2, 10),
             line_id.hex,
             payment_id,
@@ -331,3 +358,34 @@ async def test_matched_statement_lines_are_locked(payments_tenants: dict[str, An
     finally:
         await transaction.rollback()
         await stored.close()
+
+
+async def test_an_allocation_does_not_wait_for_another_ones_foreign_key(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """Two allocations written at once must not deadlock on their payment.
+
+    The foreign key of the other, still open, allocation holds ``KEY SHARE``
+    on the payment. A ``FOR UPDATE`` in the guard would wait for it, and the
+    other's guard for this one.
+    """
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    invoice = await submitted_invoice(app, SALES, amount="100")
+    payment = await create_payment(
+        app, payment_account=tenants["accounts"]["6700"], amount="100", allocations=[]
+    )
+    payment_id = UUID(payment["id"])
+    owner = tenants["users"]["admin"]["user_id"]
+    other, conn = await connect_admin(), await connect_admin()
+    try:
+        async with other.transaction(), conn.transaction():
+            await other.fetch(
+                "SELECT 1 FROM payments.payment_entry WHERE id = $1 FOR KEY SHARE", payment_id
+            )
+            await conn.execute("SET LOCAL lock_timeout = '2s'")
+            row = _allocation_row(payment_id, invoice, "60", owner, idx=1)
+            assert await insert(conn, ALLOCATION_ROWS, row, tenant_id=tenants["tenant_id"])
+    finally:
+        await other.close()
+        await conn.close()

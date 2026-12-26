@@ -95,3 +95,28 @@ fields:
   - name: remarks
     type: text
     label: Remarks
+
+checks:
+  - name: ck_gl_entry_txn_amount_non_negative
+    expression: transaction_amount IS NULL OR transaction_amount >= 0
+  - name: ck_gl_entry_rate_positive
+    expression: exchange_rate IS NULL OR exchange_rate > 0
+  - name: ck_gl_entry_amounts_bounds
+    expression: |
+      abs(debit) < 10000000000000000
+      AND abs(credit) < 10000000000000000
+      AND debit = round(debit, 4)
+      AND credit = round(credit, 4)
+      AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
+      AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)
+  # Entries are positive and one-sided, reversals negative and one-sided.
+  - name: ck_gl_entry_sides
+    expression: |
+      (NOT is_reversal AND ((debit > 0 AND credit = 0) OR (credit > 0 AND debit = 0)))
+      OR (is_reversal AND ((debit < 0 AND credit = 0) OR (credit < 0 AND debit = 0)))
+  - name: ck_gl_entry_reversal_link
+    expression: NOT is_reversal OR reversal_of IS NOT NULL
+
+indexes:
+  - name: ix_gl_entry_posting_date
+    columns: [posting_date]

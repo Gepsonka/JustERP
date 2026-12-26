@@ -333,7 +333,7 @@ async def post_gl_voucher(
                 for line in parsed
             ],
         )
-    except (asyncpg.RaiseError, asyncpg.CheckViolationError) as exc:
+    except rules.POSTING_DB_ERRORS as exc:
         raise rules.map_db_error(exc, voucher="GL voucher") from exc
 
 
@@ -724,7 +724,7 @@ async def close_fiscal_year(
     year = await read_document(engine, FISCAL_YEAR, year_id)
     locked = await connection.fetchrow(
         "SELECT is_closed FROM accounting.fiscal_year"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
         year_id,
         tenant_id,
     )
@@ -856,7 +856,7 @@ async def reopen_fiscal_year(
     await read_document(engine, FISCAL_YEAR, year_id)
     locked = await connection.fetchrow(
         "SELECT is_closed FROM accounting.fiscal_year"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
         year_id,
         tenant_id,
     )

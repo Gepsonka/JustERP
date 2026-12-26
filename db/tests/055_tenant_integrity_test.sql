@@ -17,12 +17,12 @@ select is(
        ('core.invitation', 'fk_invitation_role_profile_id'),
        ('core.invitation', 'fk_invitation_module_profile_id'),
        ('core.tenant_asset', 'fk_tenant_asset_company_id'),
-       ('compliance.anonymization_log', 'fk_anonymization_log_run'),
-       ('notifications.notification_email', 'fk_notification_email_notification'),
+       ('compliance.anonymization_log', 'fk_anonymization_log_run_id'),
+       ('notifications.notification_email', 'fk_notification_email_notification_id'),
        ('printing.print_job', 'fk_print_job_format_id'),
        ('printing.print_format_version', 'fk_print_format_version_format_id'),
        ('reporting.report_run', 'fk_report_run_report_id'),
-       ('webhooks.webhook_secret', 'fk_webhook_secret_subscription')) v(tbl, con)
+       ('webhooks.webhook_secret', 'fk_webhook_secret_subscription_id')) v(tbl, con)
      join pg_constraint c on c.conrelid = v.tbl::regclass and c.conname = v.con
     where c.contype = 'f'
       and pg_get_constraintdef(c.oid) like 'FOREIGN KEY (tenant_id, %'),

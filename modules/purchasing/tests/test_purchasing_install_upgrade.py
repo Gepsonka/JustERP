@@ -193,3 +193,25 @@ async def test_upgrade_reruns_cleanly_with_data(install_tenant: dict[str, Any]) 
         assert order["status"] == "Draft"
     finally:
         await admin.close()
+
+
+async def test_missing_printing_tables_do_not_abort_the_enable(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Printing is in the build but not in the database (issue #418)."""
+    from erp_purchasing import fixtures
+
+    class _NotInstalled:
+        async def ensure_defaults(self, connection: Any, **_: Any) -> list[str]:
+            await connection.fetch("SELECT 1 FROM printing.t418_missing")
+            return []
+
+    services = SimpleNamespace(optional=lambda _name: _NotInstalled())
+    monkeypatch.setattr(fixtures, "get_service_registry", lambda: services)
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with connection.transaction():
+            assert await fixtures.ensure_default_formats(connection, tenant_id=uuid.uuid4()) == []
+            assert await connection.fetchval("SELECT 1") == 1
+    finally:
+        await connection.close()

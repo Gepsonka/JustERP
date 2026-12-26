@@ -1,5 +1,6 @@
 import importlib.util
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -526,3 +527,16 @@ def test_main_prints_the_shard_matrix(capsys: pytest.CaptureFixture[str]) -> Non
     assert [s["args"] for s in json.loads(lines["db_shards"])] == ["apps/mcp/tests"]
     assert ci.main(["--files", "README.md"]) == 0
     assert "db_shards=[]" in capsys.readouterr().out
+
+
+def test_the_commit_guards_run_for_every_module_change() -> None:
+    """A module endpoint alone can answer before its commit (issue #409)."""
+    selected = run("modules/sales/src/erp_sales/api.py")
+    assert "api" not in selected  # so the api suite would not catch it
+    assert json.loads(ci.outputs(selected, SCOPES)["modules"])
+
+    job = (ci.ROOT / ".github/workflows/tests.yml").read_text().split("\n  tenant-sql:\n")[1]
+    job = re.split(r"\n  \w[\w-]*:\n", job)[0]
+    assert "if: inputs.python != '[]' || inputs.modules != '[]'" in job
+    assert "apps/api/tests/test_dependency_scope.py" in job
+    assert "packages/erp-core/tests/test_connection_class.py" in job

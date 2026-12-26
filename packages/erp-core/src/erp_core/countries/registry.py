@@ -15,7 +15,6 @@ import re
 from typing import Any, Final
 from uuid import UUID
 
-import asyncpg
 from babel import Locale
 from babel.core import UnknownLocaleError
 
@@ -94,20 +93,14 @@ async def first_company_locale(
     """First live company's ``(country, language)`` for a tenant.
 
     One query shared by the country catalog, document defaults and print
-    language resolution. A missing table (scratch/older DB) degrades to
-    ``(None, None)``; other database errors propagate instead of poisoning
-    the surrounding transaction silently.
+    language resolution; ``(None, None)`` without a company.
     """
-    try:
-        row = await connection.fetchrow(
-            "SELECT country, language FROM core.company"
-            " WHERE tenant_id = $1 AND deleted_at IS NULL"
-            " ORDER BY created_at, id LIMIT 1",
-            tenant_id,
-        )
-    except asyncpg.UndefinedTableError:
-        logger.warning("core.company is missing; no company locale for tenant %s", tenant_id)
-        return None, None
+    row = await connection.fetchrow(
+        "SELECT country, language FROM core.company"
+        " WHERE tenant_id = $1 AND deleted_at IS NULL"
+        " ORDER BY created_at, id LIMIT 1",
+        tenant_id,
+    )
     if row is None:
         return None, None
     country = normalize_country_code(str(row["country"])) if row["country"] else None
