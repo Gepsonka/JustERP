@@ -1,0 +1,170 @@
+/**
+ * Sign-in for service accounts: a secret becomes a short-lived token with the
+ * engine's claims; every refusal looks the same and attempts are limited.
+ */
+import { createHash } from "node:crypto";
+import { createLocalJWKSet, jwtVerify, type JSONWebKeySet } from "jose";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ClaimsUnavailableError, engineServiceAccounts } from "../src/auth.ts";
+import type { ServiceAccountResolver } from "../src/service-account.ts";
+import { INTERNAL_SECRET, memoryAuth, PUBLIC_URL, publicCall, testSettings } from "./helpers.ts";
+
+const ACCOUNT = "6f1c2a4e-8b3d-4c5e-9f60-1a2b3c4d5e6f";
+const IDENTITY = "aa1c2a4e-8b3d-4c5e-9f60-1a2b3c4d5e6f";
+const SECRET = "jerp_sa_the-right-secret";
+const CLAIMS = {
+  tenant_id: "0b9d6f3a-4c2e-4a51-8e7f-2d3c4b5a6e7f",
+  principal_type: "service",
+  secret_id: "bb1c2a4e-8b3d-4c5e-9f60-1a2b3c4d5e6f",
+  platform_admin: false,
+};
+const PATH = "/service-account/token";
+
+function sha256(text: string): string {
+  return createHash("sha256").update(text).digest("hex");
+}
+
+/** An engine that knows one account and one secret. */
+const engine: ServiceAccountResolver = async (accountId, secretHash) =>
+  accountId === ACCOUNT && secretHash === sha256(SECRET)
+    ? { subject: IDENTITY, claims: CLAIMS }
+    : null;
+
+function target(serviceAccounts: ServiceAccountResolver = engine, limit = "30") {
+  return memoryAuth({
+    serviceAccounts,
+    settings: testSettings({ AUTH_SERVICE_TOKEN_RATE_LIMIT: limit }),
+  });
+}
+
+afterEach(() => {
+  vi.restoreAllMocks();
+});
+
+describe("POST /auth/service-account/token", () => {
+  it("answers the right secret with a token of 15 minutes", async () => {
+    const { auth, settings } = target();
+    const response = await publicCall(auth, PATH, {
+      body: { client_id: ACCOUNT, client_secret: SECRET },
+    });
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toBe("no-store");
+    expect(response.headers.getSetCookie()).toEqual([]);
+    const body = (await response.json()) as Record<string, unknown>;
+    expect(body).toMatchObject({ token_type: "Bearer", expires_in: 900 });
+
+    const jwks = (await (await publicCall(auth, "/jwks")).json()) as JSONWebKeySet;
+    const { payload } = await jwtVerify(String(body.access_token), createLocalJWKSet(jwks), {
+      issuer: settings.jwtIssuer,
+      audience: settings.jwtAudience,
+    });
+    expect(payload).toMatchObject({ ...CLAIMS, sub: IDENTITY });
+    expect((payload.exp ?? 0) - (payload.iat ?? 0)).toBe(900);
+    expect(payload).not.toHaveProperty("roles");
+    expect(payload).not.toHaveProperty("email");
+  });
+
+  it("takes a form as well, like other OAuth clients send it", async () => {
+    const { auth } = target();
+    const response = await auth.handler(
+      new Request(`${PUBLIC_URL}/auth${PATH}`, {
+        method: "POST",
+        body: new URLSearchParams({
+          grant_type: "client_credentials",
+          client_id: ACCOUNT,
+          client_secret: SECRET,
+        }),
+      }),
+    );
+    expect(response.status).toBe(200);
+  });
+
+  it("refuses everything else with the same answer", async () => {
+    const attempts: unknown[] = [
+      { client_id: ACCOUNT, client_secret: "wrong" },
+      { client_id: IDENTITY, client_secret: SECRET },
+      { client_id: "not-an-id", client_secret: SECRET },
+      { client_id: ACCOUNT },
+      { client_id: ACCOUNT, client_secret: "x".repeat(5000) },
+      { client_id: { not: "text" }, client_secret: SECRET },
+    ];
+    const answers = await Promise.all(
+      attempts.map(async (body) => {
+        const response = await publicCall(target().auth, PATH, { body });
+        return { status: response.status, text: await response.text() };
+      }),
+    );
+    expect(answers[0]?.status).toBe(401);
+    expect(JSON.parse(answers[0]?.text ?? "")).toMatchObject({ error: "invalid_client" });
+    for (const answer of answers) expect(answer).toEqual(answers[0]);
+  });
+
+  it("limits the attempts per client address", async () => {
+    const { auth } = target(engine, "2");
+    const statuses: number[] = [];
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      const response = await publicCall(auth, PATH, {
+        body: { client_id: ACCOUNT, client_secret: "wrong" },
+      });
+      statuses.push(response.status);
+    }
+    expect(statuses).toEqual([401, 401, 429]);
+  });
+
+  it("says 503 when the engine is away, and logs no secret", async () => {
+    const lines: unknown[] = [];
+    for (const level of ["log", "info", "warn", "error"] as const) {
+      vi.spyOn(console, level).mockImplementation((...args: unknown[]) => {
+        lines.push(...args);
+      });
+    }
+    const { auth } = target(async () => {
+      throw new ClaimsUnavailableError("engine unreachable");
+    });
+    const response = await publicCall(auth, PATH, {
+      body: { client_id: ACCOUNT, client_secret: SECRET },
+    });
+    expect(response.status).toBe(503);
+    const logged = JSON.stringify(lines.map(String)) + (await response.text());
+    expect(logged).toContain("engine unreachable");
+    expect(logged).not.toContain(SECRET);
+    expect(logged).not.toContain(sha256(SECRET));
+  });
+});
+
+describe("engineServiceAccounts", () => {
+  function answering(status: number, body: unknown) {
+    const calls: { url: string; init: RequestInit | undefined }[] = [];
+    const impl = (async (input: string | URL | Request, init?: RequestInit) => {
+      calls.push({ url: input instanceof Request ? input.url : input.toString(), init });
+      return new Response(JSON.stringify(body), { status });
+    }) as typeof fetch;
+    return { calls, ask: engineServiceAccounts("http://engine:8003/", INTERNAL_SECRET, impl) };
+  }
+
+  it("sends the hash with the internal secret", async () => {
+    const { calls, ask } = answering(200, { sub: IDENTITY, claims: CLAIMS });
+    expect(await ask(ACCOUNT, sha256(SECRET))).toEqual({ subject: IDENTITY, claims: CLAIMS });
+    expect(calls[0]?.url).toBe("http://engine:8003/internal/v1/service-account-claims");
+    const headers = new Headers(calls[0]?.init?.headers);
+    expect(headers.get("authorization")).toBe(`Bearer ${INTERNAL_SECRET}`);
+    expect(calls[0]?.init?.body).toBe(
+      JSON.stringify({ account_id: ACCOUNT, secret_hash: sha256(SECRET) }),
+    );
+  });
+
+  it.each([404, 422])("reads %i as an unknown pair", async (status) => {
+    expect(await answering(status, {}).ask(ACCOUNT, "x")).toBeNull();
+  });
+
+  it.each([
+    ["an engine error", 500, {}],
+    ["no subject", 200, { claims: CLAIMS }],
+    ["a person's claims", 200, { sub: IDENTITY, claims: { ...CLAIMS, principal_type: "user" } }],
+    ["roles", 200, { sub: IDENTITY, claims: { ...CLAIMS, roles: ["Tenant Admin"] } }],
+    ["a platform admin", 200, { sub: IDENTITY, claims: { ...CLAIMS, platform_admin: true } }],
+    ["no secret id", 200, { sub: IDENTITY, claims: { ...CLAIMS, secret_id: "x" } }],
+  ])("throws on %s instead of signing it", async (_what, status, body) => {
+    await expect(answering(status, body).ask(ACCOUNT, "x")).rejects.toThrow(ClaimsUnavailableError);
+  });
+});

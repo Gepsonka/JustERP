@@ -58,6 +58,8 @@ export interface AuthSettings {
   requireEmailVerification: boolean;
   /** Password sign-in attempts per client address and minute. */
   signInRateLimit: number;
+  /** Service account token requests per client address and minute. */
+  serviceTokenRateLimit: number;
   /** SMTP relay for invitation, verification and recovery mail; null disables mail. */
   smtp: SmtpSettings | null;
 }
@@ -68,6 +70,8 @@ export const DEFAULT_INTERNAL_PORT = 8002;
 export const DEFAULT_HOST = "127.0.0.1";
 export const DEFAULT_BASE_PATH = "/auth";
 export const DEFAULT_SIGN_IN_RATE_LIMIT = 10;
+/** Several programs often share one address, and each asks again every 15 minutes. */
+export const DEFAULT_SERVICE_TOKEN_RATE_LIMIT = 30;
 /** The engine API's internal listener in local development (`ENGINE_INTERNAL_PORT`). */
 export const DEFAULT_ENGINE_INTERNAL_URL = "http://127.0.0.1:8003";
 
@@ -185,6 +189,11 @@ export function loadSettings(env: Env = process.env): AuthSettings {
     signupEnabled: flag(env, "AUTH_SIGNUP_ENABLED", false),
     requireEmailVerification: flag(env, "AUTH_REQUIRE_EMAIL_VERIFICATION", true),
     signInRateLimit: integer(env, "AUTH_SIGN_IN_RATE_LIMIT", DEFAULT_SIGN_IN_RATE_LIMIT),
+    serviceTokenRateLimit: integer(
+      env,
+      "AUTH_SERVICE_TOKEN_RATE_LIMIT",
+      DEFAULT_SERVICE_TOKEN_RATE_LIMIT,
+    ),
     smtp: smtpSettings(env),
   };
 }

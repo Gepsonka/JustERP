@@ -9,7 +9,7 @@
  * internal API (`ENGINE_INTERNAL_URL`).
  */
 import pg from "pg";
-import { createAuth, engineClaims } from "./auth.ts";
+import { createAuth, engineClaims, engineServiceAccounts } from "./auth.ts";
 import { loadSettings } from "./config.ts";
 import { createMailer } from "./mailer.ts";
 import { IDENTITY_SCHEMA } from "./schema.ts";
@@ -30,7 +30,8 @@ pool.on("error", (error) => {
 });
 const mailer = createMailer(settings.smtp);
 const claims = engineClaims(settings.engineInternalUrl, settings.internalSecret);
-const auth = createAuth(settings, { database: pool, claims, mailer });
+const serviceAccounts = engineServiceAccounts(settings.engineInternalUrl, settings.internalSecret);
+const auth = createAuth(settings, { database: pool, claims, serviceAccounts, mailer });
 
 const deps = {
   auth,
