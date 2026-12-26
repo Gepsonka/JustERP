@@ -30,6 +30,11 @@ paths = [
 # Module frontends run their tests in the shared `justerp-jsdom` Vitest environment.
 paths = ["tools/vitest-env/**"]
 
+[module_paths]
+# Files outside a module that its own checks cover. The labels module draws the labels every
+# module ships and compares them with its golden files.
+labels = ["modules/*/metadata/labels/**"]
+
 # --- Python packages and apps -------------------------------------------------------------
 
 [scopes.erp-core]

@@ -8,6 +8,7 @@ import {
   stateStyleTone,
   useI18n,
   useWidget,
+  useUnsavedChanges,
   type AttachmentItem,
   type Document,
   type EntityMeta,
@@ -77,7 +78,6 @@ import { ShareDialog } from "../access/ShareDialog.js";
 import { useShareRight } from "../access/useAccess.js";
 import { getApi } from "../app/api.js";
 import { reportError } from "../app/reportError.js";
-import { useUnsavedChanges } from "../app/unsavedChanges.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   useDocument,

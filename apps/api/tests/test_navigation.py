@@ -301,6 +301,29 @@ async def test_automatic_module_rows_use_the_module_section_and_label_catalogs(
     assert by_path[f"/app/{WIDGET}"]["label"] == "Localized widget"
 
 
+async def test_own_page_replaces_the_automatic_row_of_its_entity(
+    members: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from erp_api import navigation as nav
+    from erp_core.modules.manifest import ModuleManifest, NavigationEntry
+
+    async def paths(user: str, role: str, **entry: str) -> list[str]:
+        fake = ModuleManifest(
+            name="t99",
+            version="1.0.0",
+            navigation=(NavigationEntry(label="Board", path="/t99/board", **entry),),
+        )
+        monkeypatch.setattr(nav, "_manifest_for", lambda name: fake if name == "t99" else None)
+        body = (await _get(_app_for(members["users"][user], (role,)))).json()
+        return [item["path"] for item in body["navigation"] if "t99" in item["path"]]
+
+    assert await paths("seller", "Sales User") == ["/t99/board", f"/app/{WIDGET}"]
+    assert await paths("seller", "Sales User", entity=WIDGET) == ["/t99/board"]
+    # The page needs the same right as the list it replaces.
+    assert await paths("visitor", "Visitor") == ["/t99/board"]
+    assert await paths("visitor", "Visitor", entity=WIDGET) == []
+
+
 def test_every_emitted_navigation_section_has_a_hungarian_label() -> None:
     from pathlib import Path
 
