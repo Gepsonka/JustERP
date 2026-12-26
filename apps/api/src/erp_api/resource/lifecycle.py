@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from contextlib import nullcontext
+from typing import Any, NoReturn
 from uuid import UUID
 
 import asyncpg
@@ -16,6 +17,7 @@ from erp_core.kernel._workflow_moves import WorkflowMove, workflow_move
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.workflows import (
     cancels_by_transition,
+    check_skip_reason,
     evaluate_transition_condition,
     find_available_transitions,
     first_state_with,
@@ -222,8 +224,9 @@ async def _move_document(
     The only code that moves a document: submit, cancel and every workflow
     transition end here, so ``docstatus`` and ``workflow_state`` are always
     written together, under the declaration the kernel's workflow rule asks
-    for (:mod:`erp_core.kernel._workflow_moves`). Returns the hook context,
-    for the outbox, and the new version.
+    for (:mod:`erp_core.kernel._workflow_moves`). An entity loaded without a
+    workflow declares nothing: if one was activated since, the kernel refuses
+    the write. Returns the hook context, for the outbox, and the new version.
     """
     doc: dict[str, Any] = {"docstatus": docstatus, "workflow_state": state}
     ctx = RequestHookContext(
@@ -247,18 +250,18 @@ async def _move_document(
     # guard the write on the post-hook version, not the entry one. A stale
     # caller still fails fast at the entry check above, and a concurrent
     # commit in between still misses below and 409s (issue #274, round 5).
-    current = (
+    version_sql = (
         f"SELECT version FROM {_qualified(bundle)}"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
     )
-    guarded = await engine.tx.connection.fetchval(current, document_id, engine.tenant_id)
+    guarded = await engine.tx.connection.fetchval(version_sql, document_id, engine.tenant_id)
     if guarded is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
     move = WorkflowMove(engine.tenant_id, entity_key, document_id, docstatus, state)
     try:
-        with workflow_move(move):
+        with workflow_move(move) if bundle.entity.workflow else nullcontext():
             updated = await update(
                 engine.tx.connection,
                 entity_table(bundle),
@@ -275,7 +278,7 @@ async def _move_document(
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
     if updated is None:
-        reread = await engine.tx.connection.fetchval(current, document_id, engine.tenant_id)
+        reread = await engine.tx.connection.fetchval(version_sql, document_id, engine.tenant_id)
         if reread is None:
             raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
         conflict = errors.ConflictError(
@@ -283,8 +286,6 @@ async def _move_document(
         )
         conflict.details["current_version"] = int(reread)
         raise conflict
-    if ctx.document_id is None:
-        ctx.document_id = document_id
     return ctx, int(updated["version"])
 
 
@@ -358,11 +359,6 @@ async def _run_plain_action(
     return await read_document(engine, entity_key, document_id)
 
 
-def _check_skip_reason(skip_workflow: str | None) -> None:
-    if skip_workflow is not None and not skip_workflow.strip():
-        raise ValueError("skip_workflow needs a non-blank reason: the audit trail records it")
-
-
 def _refuse_invalid_workflow(bundle: CompiledRequest, entity_key: str) -> None:
     """No document moves while the tenant's own workflow is invalid (#424).
 
@@ -375,11 +371,10 @@ def _refuse_invalid_workflow(bundle: CompiledRequest, entity_key: str) -> None:
 
 async def _refuse_outside_workflow(
     engine: EngineHandle, bundle: CompiledRequest, entity_key: str, current: dict[str, Any]
-) -> None:
+) -> NoReturn:
     """Raise the 400 that names the workflow actions the caller can take now.
 
-    Called after the rights and the version (#404), and before the state:
-    the actions it lists are the answer whatever state the document is in.
+    Called after the rights and the version (#404).
     """
     workflow = _workflow_of(bundle, entity_key=entity_key)
     try:
@@ -388,7 +383,7 @@ async def _refuse_outside_workflow(
             grants,
             engine=engine,
             entity_key=entity_key,
-            right=_WORKFLOW_RIGHTS[0],
+            right=_TRANSITION_RIGHT,
             document_id=current["id"],
         )
         available = find_available_transitions(
@@ -415,7 +410,7 @@ async def submit_document(
     submit instead. ``skip_workflow`` is the SDK's option for system code
     (:func:`erp_core.sdk.submit_document`); no route passes it.
     """
-    _check_skip_reason(skip_workflow)
+    check_skip_reason(skip_workflow)
     expected = _require_action_version(body, entity_key=entity_key, action="submit")
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_ACTION_RIGHTS["submit"], action="submit"
@@ -426,14 +421,14 @@ async def submit_document(
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
     _reject_outdated_version(entity_key, current, expected)
-    if bundle.entity.workflow and skip_workflow is None:
-        _refuse_invalid_workflow(bundle, entity_key)
-        await _refuse_outside_workflow(engine, bundle, entity_key, current)
     if int(current["docstatus"]) != 0:
         raise errors.ValidationError(
             f"{entity_key} {current['name']} is already submitted or cancelled",
             field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
         )
+    if bundle.entity.workflow and skip_workflow is None:
+        _refuse_invalid_workflow(bundle, entity_key)
+        await _refuse_outside_workflow(engine, bundle, entity_key, current)
     return await _run_plain_action(
         engine,
         bundle,
@@ -461,7 +456,7 @@ async def cancel_document(
     state; a workflow without one leaves the cancel to the ``cancel`` right.
     ``skip_workflow`` as in :func:`submit_document`.
     """
-    _check_skip_reason(skip_workflow)
+    check_skip_reason(skip_workflow)
     expected = _require_action_version(body, entity_key=entity_key, action="cancel")
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_ACTION_RIGHTS["cancel"], action="cancel"
@@ -761,7 +756,8 @@ async def delete_document(
 #: Rights a workflow transition needs on top of its listed roles: the
 #: caller must hold ``write`` (owner-blind) like a PATCH, and the row
 #: must stay visible under ``read`` (foreign rows read as 404).
-_WORKFLOW_RIGHTS: tuple[str, ...] = ("write", "read")
+_TRANSITION_RIGHT = "write"
+_WORKFLOW_RIGHTS: tuple[str, ...] = (_TRANSITION_RIGHT, "read")
 
 
 def _workflow_of(bundle: CompiledRequest, *, entity_key: str) -> dict[str, Any]:

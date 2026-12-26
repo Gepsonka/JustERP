@@ -70,7 +70,7 @@ def workflow_move(move: WorkflowMove) -> Iterator[None]:
         _declared.reset(token)
 
 
-def _place(row: Mapping[str, Any]) -> tuple[int, Any]:
+def _lifecycle_state(row: Mapping[str, Any]) -> tuple[int, Any]:
     return int(row.get("docstatus") or 0), row.get("workflow_state")
 
 
@@ -87,7 +87,7 @@ async def check_workflow_moves(
     moved = [
         (old, new)
         for old, new in rows
-        if _place(new) != ((0, None) if old is None else _place(old))
+        if _lifecycle_state(new) != ((0, None) if old is None else _lifecycle_state(old))
     ]
     initial: dict[UUID, tuple[bool, str | None]] = {}
     for old, new in moved:
@@ -95,10 +95,10 @@ async def check_workflow_moves(
         if tenant_id not in initial:
             initial[tenant_id] = await _initial_state(event, tenant_id, entity_key)
         has_workflow, start = initial[tenant_id]
-        if not has_workflow or (old is None and _place(new) == (0, start)):
+        if not has_workflow or (old is None and _lifecycle_state(new) == (0, start)):
             continue
         if old is not None:
-            docstatus, state = _place(new)
+            docstatus, state = _lifecycle_state(new)
             move = WorkflowMove(tenant_id, entity_key, UUID(str(old["id"])), docstatus, state)
             if _declared.get() == move:
                 continue

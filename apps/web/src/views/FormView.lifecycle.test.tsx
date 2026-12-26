@@ -958,6 +958,33 @@ describe("<FormView> lifecycle with workflow", () => {
     expect(screen.queryAllByRole("button", { name: "Cancel" })).toHaveLength(kind.plain ? 1 : 0);
   });
 
+  it("shows a draft in a removed state as being in the initial state", async () => {
+    const base = WORKFLOW_META.workflow;
+    if (base == null) throw new Error("the fixture has a workflow");
+    // Nobody edits the first state, so the lock shows which state applies.
+    const states = base.states.map((state) =>
+      state.name === base.initial_state ? { ...state, edit_roles: [] } : state,
+    );
+    useOrderBackend(freshState(0, { workflow_state: "Gone" }), {
+      meta: { ...WORKFLOW_META, workflow: { ...base, states } },
+    });
+    renderForm("rec-1");
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+      roles: ["Sales User"],
+    });
+
+    expect(await screen.findByRole("button", { name: "Send for Approval" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
+      "title",
+      "Read-only in Draft.",
+    );
+    expect(screen.queryByText("Gone")).not.toBeInTheDocument();
+  });
+
   it("shows the transitions instead of Submit and reloads on conflict", async () => {
     const state = freshState(0, { workflow_state: "Draft" });
     state.failNextAction = {

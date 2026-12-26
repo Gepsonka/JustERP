@@ -149,6 +149,12 @@ def test_available_transitions_filter_roles_and_conditions() -> None:
         roles=["Director"],
     )
     assert [t["name"] for t in big] == ["Approve (Director)", "Reject"]
+    above = find_available_transitions(
+        workflow,
+        doc={"grand_total": 250_000, "workflow_state": "Pending Approval"},
+        roles=["Purchase Manager"],
+    )
+    assert [t["name"] for t in above] == ["Reject"]
 
 
 def test_condition_evaluation_uses_doc_user_today() -> None:
@@ -428,3 +434,11 @@ def test_first_state_with_takes_the_listed_order() -> None:
         "Approved",
         "Cancelled",
     ]
+
+
+def test_rejects_a_slash_in_a_transition_name() -> None:
+    """The name is one segment of the action's URL, so it could never run (issue #410)."""
+    payload = _base()
+    payload["transitions"][0]["name"] = "Check/Post"
+    with pytest.raises(errors.ValidationError, match="must not contain '/'"):
+        normalize_workflow(payload, source="test")

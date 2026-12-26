@@ -370,7 +370,10 @@ async def test_register_payment_does_not_pass_an_approval_workflow(
             },
         )
         assert response.status_code == 400, response.text
-        assert "workflow_actions" in response.json()["details"]
+        # The new entry is rolled back: the answer must not name it or its actions.
+        assert "Create a payment entry" in response.json()["detail"]
+        assert "PAY" not in response.json()["detail"]
+        assert not response.json().get("details")
         left = await admin.fetchval(
             "SELECT count(*) FROM payments.payment_entry WHERE tenant_id = $1", tenant_id
         )

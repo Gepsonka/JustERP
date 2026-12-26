@@ -54,7 +54,7 @@ or a bulk change.
   workflow on stock entries or journal entries does not hold these back. The
   audit trail records each one with the reason.
 - **Payments.** With a workflow on payment entries, **Register payment** on an
-  invoice is refused. Create the payment entry itself and take it through the
+  invoice, or creating a payment from a bank statement line, is refused. Create the payment entry itself and take it through the
   workflow.
 
 ## Changing a workflow while records exist
@@ -64,7 +64,8 @@ Saving a workflow does not change any record:
 - A draft that was created before the workflow, or whose stage you removed,
   counts as being in the first stage. Its approval starts over.
 - A submitted record in the same position stays submitted. It can only be
-  cancelled, by the roles of the flow's cancelling steps.
+  cancelled: by the roles of the flow's cancelling steps if the flow has a
+  cancelled stage, otherwise with the ordinary **Cancel**.
 - If you remove the workflow, the ordinary Submit and Cancel return.
 
 An operator can list the records whose stage does not match their lifecycle

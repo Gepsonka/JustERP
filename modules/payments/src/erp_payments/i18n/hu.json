@@ -138,6 +138,7 @@
   "payments.PaymentEntry.views.form.sec_allocations.label": "Hozzárendelések",
   "payments.PaymentEntry.views.form.sec_notes.label": "Megjegyzések",
   "payments.nav.payments.reconciliation": "Bankegyeztetés",
+  "payments.error.approval_workflow": "A kifizetések jóváhagyási folyamaton mennek keresztül, ezért ez a kifizetés nem rögzíthető egy lépésben. Semmi sem lett mentve. Hozzon létre egy fizetési tételt, és vigye végig a folyamatán.",
   "payments.error.line_already_matched": "Érvénytelen egyeztetés: a kivonatsor már egyeztetve van.",
   "payments.error.payment_not_submitted": "Érvénytelen egyeztetés: a fizetés nincs benyújtva.",
   "payments.error.direction_mismatch": "Érvénytelen egyeztetés: a befizetés beérkező (Receive), a kifizetés kimenő (Pay) fizetéshez tartozik.",

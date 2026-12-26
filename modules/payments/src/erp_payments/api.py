@@ -154,6 +154,29 @@ class ImportResponse(BaseModel):
     line_count: int
 
 
+async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict[str, Any]:
+    """Submit the payment this request created.
+
+    Under an approval workflow the engine refuses, and the whole request
+    rolls back. Its message names the new entry, which is then gone, so the
+    caller gets one that says what to do instead.
+    """
+    try:
+        return await submit_document(
+            engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
+        )
+    except errors.ValidationError as exc:
+        if "workflow_actions" not in exc.details:
+            raise
+        raise errors.ValidationError(
+            "Payments go through an approval workflow, so this payment cannot be recorded in"
+            " one step. Nothing was saved. Create a payment entry and take it through its"
+            " workflow.",
+            field_errors=[{"field": "payment_entry", "message": "needs its approval workflow"}],
+            code="payments.error.approval_workflow",
+        ) from exc
+
+
 @router.post(
     "/invoices/{invoice_entity}/{invoice_id}/register-payment",
     summary="Record and submit a payment against an invoice",
@@ -219,9 +242,7 @@ async def register_payment(
             }
         ]
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    submitted = await submit_document(
-        engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
-    )
+    submitted = await _submit_payment(engine, created)
     refreshed = await read_document(engine, invoice_entity, invoice_id)
     return {"payment": submitted, "invoice": refreshed}
 
@@ -422,9 +443,7 @@ async def create_payment_from_line(
         "reference": line["reference"] or str(line["description"]),
     }
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    submitted = await submit_document(
-        engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
-    )
+    submitted = await _submit_payment(engine, created)
     matched = await matching.match_statement_line(
         tx.connection,
         tenant_id=engine.tenant_id,

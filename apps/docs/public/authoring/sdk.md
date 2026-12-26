@@ -219,8 +219,13 @@ await sdk.submit_document(
 The document takes the workflow's first submitted (or cancelled) state, and
 the audit trail records the reason under the action `workflow_skip`. The
 caller still needs the `submit` or `cancel` right. Without a workflow the
-option does nothing. CI refuses a reason that is not a literal, so that
-nothing a user sends can skip a workflow.
+option does nothing.
+
+A blank reason is refused, but the engine cannot tell where a reason comes
+from. Keeping user input out is up to your module: write the option and its
+reason out in the call, and never spread a request into the arguments of
+these two functions. JustERP's own CI checks this for the modules in its
+repository, not for yours.
 
 ### Permissions and validation (`erp_core.sdk`)
 

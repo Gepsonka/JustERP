@@ -20,6 +20,7 @@ from erp_core import errors
 from erp_core.db import EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.metadata.patches import PatchError
+from erp_core.metadata.workflows import cancels_by_transition
 from erp_core.schema import quote_identifier
 
 __all__ = ["Disagreement", "find_disagreements", "workflow_states"]
@@ -30,6 +31,8 @@ _EFFECT = {
     1: "only the workflow's cancelling actions are open",
     2: "read-only; an amendment starts the workflow from the beginning",
 }
+#: A submitted document whose workflow has no cancelled state.
+_PLAIN_CANCEL = "only the plain cancel is open, with the cancel right"
 
 
 @dataclass(frozen=True, slots=True)
@@ -42,13 +45,17 @@ class Disagreement:
     name: str
     docstatus: int
     workflow_state: str | None
+    #: Whether the workflow has cancelling transitions of its own.
+    workflow_cancels: bool
 
     def render(self) -> str:
         """One report line."""
         state = "no state" if self.workflow_state is None else f"state {self.workflow_state!r}"
+        plain = self.docstatus == 1 and not self.workflow_cancels
+        effect = _PLAIN_CANCEL if plain else _EFFECT[self.docstatus]
         return (
             f"{self.tenant}: {self.entity} {self.name} ({self.document_id}):"
-            f" docstatus {self.docstatus} with {state}; {_EFFECT[self.docstatus]}"
+            f" docstatus {self.docstatus} with {state}; {effect}"
         )
 
 
@@ -58,7 +65,11 @@ def workflow_states(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
 ) -> None:
-    """List documents whose docstatus and workflow state disagree (read-only)."""
+    """List documents whose docstatus and workflow state disagree (read-only).
+
+    Exits with 0 when every document agrees, 1 when some disagree or an
+    entity's metadata does not compile, and 2 for an unknown tenant.
+    """
     url = resolve_database_url(database_url)
     try:
         found, broken = asyncio.run(find_disagreements(url, tenant or None))
@@ -69,8 +80,11 @@ def workflow_states(
         typer.echo(f"FAIL {line}")
     for item in found:
         typer.echo(item.render())
-    if found or broken:
+    if found:
         typer.echo(f"{len(found)} document(s) disagree with their workflow")
+    if broken:
+        typer.echo(f"{len(broken)} entity definition(s) do not compile and were not checked")
+    if found or broken:
         raise typer.Exit(code=1)
     typer.echo("every document agrees with its workflow")
 
@@ -147,7 +161,13 @@ async def _check_entity(
     )
     return [
         Disagreement(
-            slug, entity.key, row["id"], str(row["name"]), row["docstatus"], row["workflow_state"]
+            tenant=slug,
+            entity=entity.key,
+            document_id=row["id"],
+            name=str(row["name"]),
+            docstatus=row["docstatus"],
+            workflow_state=row["workflow_state"],
+            workflow_cancels=cancels_by_transition(workflow),
         )
         for row in rows
     ]

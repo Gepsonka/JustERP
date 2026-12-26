@@ -18,12 +18,29 @@ def _targets(source: str, *, tests: bool = False) -> list[str]:
     return [finding.target for finding in guard.check_source(source, "m.py", tests=tests)]
 
 
-@pytest.mark.parametrize("value", ["body.get('why')", "reason", "f'{reason}'", "''", "None"])
+@pytest.mark.parametrize(
+    "value", ["body.get('why')", "reason", "f'{reason}'", "''", "'  '", "None"]
+)
 def test_the_workflow_option_takes_a_literal_reason_only(value: str) -> None:
     source = f"submit_document(engine, KEY, id, body, skip_workflow={value})"
     assert _targets(source) == ["skip_workflow"]
     assert _targets(source, tests=True) == []
     assert _targets("submit_document(engine, KEY, id, body, skip_workflow='why')") == []
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "submit_document(engine, KEY, id, body, **options)",
+        "sdk.cancel_document(engine, KEY, id, body, **{'skip_workflow': why})",
+        "from erp_core.sdk import submit_document as post\npost(engine, KEY, id, body, **options)",
+    ],
+)
+def test_the_calls_that_take_the_option_take_no_spread(source: str) -> None:
+    (target,) = _targets(source)
+    assert target.endswith("(**...)")
+    assert _targets(source, tests=True) == []
+    assert _targets("create_document(engine, KEY, **options)") == []
 
 
 def test_repository_passes_the_guard() -> None:

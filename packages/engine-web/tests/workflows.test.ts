@@ -87,6 +87,9 @@ describe("workflow helpers", () => {
       "Cancel",
     ]);
     expect(availableTransitions(WORKFLOW, stray, roles)).toEqual([]);
+    // A cancelled one has nowhere to go.
+    const cancelled = { docstatus: 2, workflow_state: "Approved" };
+    expect(availableTransitions(cancelling, cancelled, roles)).toEqual([]);
     expect(cancelsByTransition(cancelling)).toBe(true);
     expect(cancelsByTransition(WORKFLOW)).toBe(false);
   });
