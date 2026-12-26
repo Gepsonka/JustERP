@@ -22,7 +22,7 @@ export function DataWidget(props: WidgetProps): JSX.Element {
           disabled={locked}
           readOnly={props.readOnly}
           className={errorClass(error)}
-          onChange={(event) => onChange(event.target.value)}
+          onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}
         />
       )}
     </FieldShell>

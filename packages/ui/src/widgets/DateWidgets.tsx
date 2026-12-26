@@ -1,11 +1,12 @@
 import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import { CalendarIcon } from "lucide-react";
-import { type JSX, useState } from "react";
+import { type FocusEvent, type JSX, useRef, useState } from "react";
 import { cn } from "../cn.js";
 import { Button } from "../components/ui/button.js";
 import { Calendar } from "../components/ui/calendar.js";
 import { Input } from "../components/ui/input.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
+import { ClearButton } from "./ClearButton.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 
 function asText(value: unknown): string {
@@ -36,6 +37,14 @@ export function formatDateTime(value: string, locale?: string): string {
   }).format(parsed);
 }
 
+/**
+ * A date with a part missing is no value, and saving would empty the field:
+ * the native input must not go on showing the rest of it.
+ */
+export function dropHalfDate(event: FocusEvent<HTMLInputElement>): void {
+  if (event.target.validity.badInput) event.target.value = "";
+}
+
 interface DateTimeParts {
   type: "datetime-local" | "time";
   format: (value: string, locale?: string) => string;
@@ -59,6 +68,7 @@ function toIsoDate(day: Date): string {
 /**
  * `date` field default: a button trigger shows the locale-formatted date and
  * a popover holds a Calendar. The stored value stays ISO (`YYYY-MM-DD`).
+ * Backspace or Delete on the closed box empties it, as in a link field.
  */
 export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Element {
   const { def, value, onChange, error } = props;
@@ -67,6 +77,8 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
   const text = asText(value);
   const selected = parseIsoDate(text);
   const [open, setOpen] = useState(false);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const clearable = text !== "" && !locked && def.required !== true;
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) =>
@@ -79,41 +91,60 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
             {text.length > 0 ? formatDate(text, props.locale) : "—"}
           </output>
         ) : (
-          <Popover open={open && !locked} onOpenChange={setOpen}>
-            <PopoverTrigger asChild>
-              <Button
-                id={controlId}
-                type="button"
-                variant="outline"
-                aria-required={def.required}
-                aria-invalid={error !== undefined}
-                aria-describedby={describedBy}
-                disabled={locked || props.disabled}
-                className={cn(
-                  "h-9 flex-1 justify-start px-3 font-normal",
-                  text.length === 0 && "text-muted-foreground",
-                  errorClass(error),
-                )}
-              >
-                <CalendarIcon className="size-4 shrink-0 opacity-50" aria-hidden="true" />
-                {text.length > 0 ? formatDate(text, props.locale) : fieldLabel(def)}
-              </Button>
-            </PopoverTrigger>
-            <PopoverContent className="w-auto p-0" align="start">
-              <Calendar
-                mode="single"
-                // On the chosen day or today: arrows and Enter pick a date.
-                // eslint-disable-next-line jsx-a11y/no-autofocus -- the person just opened it
-                autoFocus
-                selected={selected ?? undefined}
-                defaultMonth={selected ?? undefined}
-                onSelect={(day) => {
-                  onChange(day === undefined ? null : toIsoDate(day));
-                  setOpen(false);
+          <div className="flex w-full items-center gap-1">
+            <Popover open={open && !locked} onOpenChange={setOpen}>
+              <PopoverTrigger asChild>
+                <Button
+                  ref={trigger}
+                  id={controlId}
+                  type="button"
+                  variant="outline"
+                  aria-required={def.required}
+                  aria-invalid={error !== undefined}
+                  aria-describedby={describedBy}
+                  disabled={locked || props.disabled}
+                  onKeyDown={(event) => {
+                    if (!clearable || !["Backspace", "Delete"].includes(event.key)) return;
+                    event.preventDefault();
+                    onChange(null);
+                  }}
+                  className={cn(
+                    "h-9 flex-1 justify-start px-3 font-normal",
+                    text.length === 0 && "text-muted-foreground",
+                    errorClass(error),
+                  )}
+                >
+                  <CalendarIcon className="size-4 shrink-0 opacity-50" aria-hidden="true" />
+                  {text.length > 0 ? formatDate(text, props.locale) : fieldLabel(def)}
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent className="w-auto p-0" align="start">
+                <Calendar
+                  mode="single"
+                  // On the chosen day or today: arrows and Enter pick a date.
+                  // eslint-disable-next-line jsx-a11y/no-autofocus -- the person just opened it
+                  autoFocus
+                  selected={selected ?? undefined}
+                  defaultMonth={selected ?? undefined}
+                  onSelect={(day) => {
+                    // Nothing comes for the day that is chosen already: it stays.
+                    if (day !== undefined) onChange(toIsoDate(day));
+                    setOpen(false);
+                  }}
+                />
+              </PopoverContent>
+            </Popover>
+            {clearable ? (
+              <ClearButton
+                label={fieldLabel(def)}
+                onClear={() => {
+                  onChange(null);
+                  // This button goes away with the value.
+                  trigger.current?.focus();
                 }}
               />
-            </PopoverContent>
-          </Popover>
+            ) : null}
+          </div>
         )
       }
     </FieldShell>
@@ -133,6 +164,7 @@ export function DateTimeBase(
   const readonly = props.readOnly === true || def.read_only === true;
   const locked = isLocked(def, props);
   const text = asText(value);
+  const input = useRef<HTMLInputElement>(null);
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) =>
@@ -145,20 +177,33 @@ export function DateTimeBase(
             {text.length > 0 ? props.parts.format(text, props.locale) : "—"}
           </output>
         ) : (
-          <Input
-            id={controlId}
-            type={props.parts.type}
-            value={text}
-            required={def.required}
-            aria-required={def.required}
-            aria-invalid={error !== undefined}
-            aria-describedby={describedBy}
-            disabled={props.disabled}
-            className={errorClass(error)}
-            onChange={(event) =>
-              onChange(event.target.value.length > 0 ? event.target.value : null)
-            }
-          />
+          <div className="flex w-full items-center gap-1">
+            <Input
+              ref={input}
+              id={controlId}
+              type={props.parts.type}
+              value={text}
+              required={def.required}
+              aria-required={def.required}
+              aria-invalid={error !== undefined}
+              aria-describedby={describedBy}
+              disabled={props.disabled}
+              className={errorClass(error)}
+              onChange={(event) =>
+                onChange(event.target.value.length > 0 ? event.target.value : null)
+              }
+              onBlur={dropHalfDate}
+            />
+            {text !== "" && !locked && def.required !== true ? (
+              <ClearButton
+                label={fieldLabel(def)}
+                onClear={() => {
+                  onChange(null);
+                  input.current?.focus();
+                }}
+              />
+            ) : null}
+          </div>
         )
       }
     </FieldShell>

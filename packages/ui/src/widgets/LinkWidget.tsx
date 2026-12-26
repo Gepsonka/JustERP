@@ -1,5 +1,5 @@
 import { type WidgetProps, fieldLabel } from "@justerp/engine";
-import { Check, ChevronsUpDown, X } from "lucide-react";
+import { Check, ChevronsUpDown } from "lucide-react";
 import { type JSX, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { flushSync } from "react-dom";
 import { cn } from "../cn.js";
@@ -22,6 +22,7 @@ import {
 } from "../components/ui/sheet.js";
 import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
+import { ClearButton } from "./ClearButton.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 import { type LoadLabel, linkTitleText, useLinkLabel, writeLinkLabelCache } from "./link-labels.js";
 import { moveFocus } from "./move-focus.js";
@@ -435,21 +436,16 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
         </Popover>
       )}
       {filled && !props.locked && !(inCell && props.required) ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
+        <ClearButton
+          label={props.ariaLabel ?? props.fieldLabel}
           // In a grid every button in the Tab order is one more key per row.
           tabIndex={inCell ? -1 : undefined}
-          aria-label={t("ui.link.clear", { label: props.ariaLabel ?? props.fieldLabel })}
-          onClick={() => {
+          onClear={() => {
             clear();
             // This button goes away with the value.
             trigger.current?.focus();
           }}
-        >
-          <X className="size-4" aria-hidden="true" />
-        </Button>
+        />
       ) : null}
     </div>
   );

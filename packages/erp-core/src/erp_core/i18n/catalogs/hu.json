@@ -1008,6 +1008,7 @@
   "ui.table.totals_stale": "Az összegek mentéskor frissülnek.",
   "ui.link.search": "Keresés…",
   "ui.link.search_label": "Keresés: {label}",
+  "ui.select.no_value": "Nincs érték",
   "ui.link.clear": "{label} törlése",
   "ui.link.type_to_search": "Kezdjen el gépelni a kereséshez",
   "ui.link.no_matches": "Nincs találat",

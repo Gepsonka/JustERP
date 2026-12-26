@@ -1008,6 +1008,7 @@
   "ui.table.totals_stale": "Totals update when you save.",
   "ui.link.search": "Search…",
   "ui.link.search_label": "Search {label}",
+  "ui.select.no_value": "No value",
   "ui.link.clear": "Clear {label}",
   "ui.link.type_to_search": "Type to search",
   "ui.link.no_matches": "No matches",
