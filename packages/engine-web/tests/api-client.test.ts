@@ -76,6 +76,26 @@ describe("createApiClient", () => {
     ]);
   });
 
+  it("keeps the field errors of a 422, such as a required field that was emptied", async () => {
+    const errors = [{ field: "currency", message: "must not be empty", code: "required" }];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        jsonResponse({ title: "Unprocessable", detail: "No.", errors }, { status: 422 }),
+      ),
+    );
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+    const error = await api
+      .updateDocument("crm.Customer", "c-1", { version: 1, currency: null })
+      .then(
+        () => null,
+        (caught: unknown) => caught,
+      );
+    expect(error).toMatchObject({ status: 422, detail: "No." });
+    expect((error as ApiError).fieldErrors).toMatchObject([{ field: "currency" }]);
+  });
+
   it("throws a 409 ApiError with the current version", async () => {
     vi.stubGlobal(
       "fetch",

@@ -31,6 +31,7 @@ _ALWAYS_KEPT: Final = frozenset({"id", "name", "version", "docstatus", "workflow
 #: Attributes of a field definition an agent needs, copied when they are set.
 _FIELD_ATTRIBUTES: Final = (
     "required",
+    "needs_value",
     "read_only",
     "unique",
     "allow_on_submit",

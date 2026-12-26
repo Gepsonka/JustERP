@@ -70,6 +70,8 @@ Surface:
   alias=...)``, whose filters and sorts then use that name, and
   :func:`erp_core.sdk.query.resolve_link_column` for the field of a linked
   document as a column;
+- **what a write empties** (since 1.13.0) — ``emptied_fields`` on
+  :class:`HookContext`: the fields the client sent as ``null``;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -226,7 +228,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.12.0"
+SDK_VERSION = "1.13.0"
 
 
 # ---------------------------------------------------------------------------

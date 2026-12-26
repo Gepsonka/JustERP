@@ -17,6 +17,7 @@ from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
 from erp_api.models import WriteSpec
+from erp_api.resource.emptying import emptied_fields, refuse_empty
 
 logger = logging.getLogger(__name__)
 
@@ -210,6 +211,7 @@ def validate_write_values(
     *,
     exclude: set[str] | frozenset[str] = frozenset(),
     partial: bool = False,
+    needs_value: frozenset[str] = frozenset(),
 ) -> dict[str, Any]:
     """Validate a write body against the generated model (§7, §11 step 5).
 
@@ -219,6 +221,10 @@ def validate_write_values(
     caller handles itself (the ``version`` guard on PATCH). ``partial``
     validates only the fields present in ``body`` so PATCH can send the
     changed fields without resending required ones.
+
+    A field sent as ``null`` comes back as ``None``, without its default; a
+    required one is refused, and so is one of ``needs_value``
+    (:mod:`erp_api.resource.emptying`).
     """
     model = spec.partial_model if partial else spec.model
     unknown = sorted(k for k in body if k not in spec.writable and k not in spec.read_only)
@@ -234,7 +240,9 @@ def validate_write_values(
             code="invalid",
             params={"entity": entity_key},
         )
-    candidate = {k: v for k, v in body.items() if k in spec.writable}
+    emptied = emptied_fields(spec, body)
+    refuse_empty(spec, emptied & (spec.required | needs_value))
+    candidate = {k: v for k, v in body.items() if k in spec.writable and k not in emptied}
     try:
         validated = model.model_validate(candidate)
     except PydanticValidationError as exc:
@@ -243,8 +251,8 @@ def validate_write_values(
             f"Invalid {entity_key} document: {len(problems)} field problem(s)",
             field_errors=problems,
         ) from exc
-    dumped: dict[str, Any] = validated.model_dump(mode="python", exclude_none=partial)
-    return dumped
+    dumped: dict[str, Any] = validated.model_dump(mode="python", exclude_unset=partial)
+    return dumped | dict.fromkeys(emptied)
 
 
 #: Physical integer ranges per Postgres column type (issue #277). The
@@ -578,7 +586,10 @@ def coerce_column_values(
                     raise _invalid_field(entity_key, name, "must be a JSON object or array")
                 _check_text_safe(entity_key, name, new)
         elif fieldtype == "multi_select":
-            # Free-form string lists: only the encoding is enforced.
+            # Free-form string lists: only the encoding is enforced. A tuple
+            # binds as a Postgres array, a list would become JSON text.
             _check_text_safe(entity_key, name, new)
+            if isinstance(new, list) and column_types.get(name, "").endswith("[]"):
+                new = tuple(new)
         coerced[name] = new
     return coerced

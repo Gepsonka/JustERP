@@ -11,13 +11,20 @@ responses carry a per-language ETag suffix instead.
 
 from __future__ import annotations
 
-from typing import Any
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, override
 
-from erp_core.i18n.catalog import load_kernel_catalog, load_module_catalog
-from erp_core.i18n.registry import fallback_chain
+from erp_core.i18n.catalog import (
+    LocalizedText,
+    load_kernel_catalog,
+    load_module_catalog,
+)
+from erp_core.i18n.registry import DEFAULT_LANGUAGE, fallback_chain
 
 __all__ = [
     "METADATA_LABEL_SUFFIX",
+    "FieldLabels",
     "label_catalogs",
     "label_path_for_entity",
     "label_path_for_field",
@@ -122,6 +129,31 @@ def resolve_label(
         if path in catalog:
             return catalog[path]
     return default
+
+
+@dataclass(frozen=True)
+class FieldLabels(LocalizedText):
+    """Labels of fields for a message whose reader is known only when it is shown.
+
+    ``fields`` pairs a name with its compiled label. A label the tenant
+    translated itself is not looked up: that takes a database.
+    """
+
+    entity_key: str = ""
+    fields: Sequence[tuple[str, str]] = ()
+
+    @override
+    def text(self, language: str = DEFAULT_LANGUAGE) -> str:
+        catalogs = label_catalogs(self.entity_key, language)
+        return ", ".join(
+            resolve_label(
+                label_path_for_field(self.entity_key, name),
+                label,
+                language=language,
+                catalogs=catalogs,
+            )
+            for name, label in self.fields
+        )
 
 
 def _choices_of(field: dict[str, Any]) -> list[str]:

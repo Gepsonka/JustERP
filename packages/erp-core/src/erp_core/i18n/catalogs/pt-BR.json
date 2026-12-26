@@ -125,6 +125,7 @@
   "problem.invitations_unsafe": "Convite não permitido",
   "problem.http_error": "A solicitação falhou",
   "error.code.required": "Este campo é obrigatório.",
+  "error.code.must_not_be_empty": "Não pode ficar vazio: {fields}.",
   "error.code.invalid": "Este valor não é válido.",
   "error.code.not_found": "Não encontrado.",
   "error.code.forbidden": "Você não tem acesso {right} a {entity}.",
