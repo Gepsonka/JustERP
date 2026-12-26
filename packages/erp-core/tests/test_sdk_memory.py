@@ -148,6 +148,22 @@ async def test_submit_and_cancel_walk_the_docstatus(docs: InMemoryDocuments) -> 
     assert len(docs.documents(engine.tenant_id, ENTITY)) == 1
 
 
+async def test_outdated_version_conflicts_before_the_docstatus(docs: InMemoryDocuments) -> None:
+    """Like the engine (#404): a version the document has left is 409, not 400."""
+    engine = memory_engine()
+    document_id = UUID((await _widget(engine))["id"])
+
+    await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
+    with pytest.raises(errors.ConflictError) as resubmitted:
+        await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
+    await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+    with pytest.raises(errors.ConflictError) as recancelled:
+        await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+
+    assert resubmitted.value.details["current_version"] == 2
+    assert recancelled.value.details["current_version"] == 3
+
+
 async def test_allow_on_submit_fields_stay_writable() -> None:
     docs = InMemoryDocuments(allow_on_submit={ENTITY: {"phone"}})
     with docs.install():
