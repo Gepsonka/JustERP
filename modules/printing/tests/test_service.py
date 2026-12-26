@@ -260,7 +260,7 @@ def test_a_silent_storage_is_asked_once_and_given_up(monkeypatch: pytest.MonkeyP
         settings = S3Settings(
             endpoint_url=f"http://127.0.0.1:{silent.getsockname()[1]}",
             access_key="test",
-            secret_key="test",  # noqa: S106 - no real storage
+            secret_key="test",
             bucket="b",
             region="us-east-1",
         )
