@@ -145,6 +145,10 @@ async def _load_parent_access(
             continue
         grants = await _bundle_for(engine, parent_key)
         role_fields: list[str] = []
+        # A share to edit leaves read-only tables closed: its giver need not hold ``write`` there.
+        shareable = (
+            parent.spec.writable_child_targets if right == "write" else parent.spec.child_targets
+        )
         shared: tuple[UUID, ...] = ()
         if parent.entity.module not in blocked:
             if granted and any(right in row.rights for row in grants.for_roles(roles)):
@@ -164,7 +168,7 @@ async def _load_parent_access(
                 share_fields=tuple(
                     name
                     for name, level in levels
-                    if shared and level == 0 and name not in role_fields
+                    if shared and level == 0 and name in shareable and name not in role_fields
                 ),
                 shared_ids=shared,
             )
