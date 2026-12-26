@@ -648,8 +648,10 @@ async def test_timeline_pagination(timeline_seed: dict[str, Any]) -> None:
 async def test_history_leaves_out_bookkeeping_but_keeps_the_events(
     timeline_seed: dict[str, Any],
 ) -> None:
-    """No ids, owners or empty values; submitting still shows although only
-    the document status changed (issue #414)."""
+    """No ids, owners or empty values (issue #414).
+
+    Submitting still shows although only the document status changed.
+    """
     app = _app_for(timeline_seed["member"], ("Tenant Admin",))
     created = await _request(
         app,
