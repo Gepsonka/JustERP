@@ -329,6 +329,50 @@ async def test_after_commit_skipped_on_rollback(seed: SeedState, _pool_teardown:
     assert calls == []
 
 
+async def test_a_stray_cancelled_error_after_the_commit_is_only_logged(
+    seed: SeedState, _pool_teardown: None, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Nobody asked for it, and the work is saved (issue #403)."""
+    member = await seed.make_user_tenant()
+    calls: list[str] = []
+
+    async def stray() -> None:
+        raise asyncio.CancelledError
+
+    async with engine_transaction_for(
+        user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+    ) as tx:
+        tx.on_commit(stray)
+        tx.on_commit(lambda: calls.append("next"))
+
+    assert calls == ["next"]
+    assert "after_commit callback failed" in caplog.text
+
+
+async def test_a_requested_cancellation_after_the_commit_is_raised(
+    seed: SeedState, _pool_teardown: None
+) -> None:
+    member = await seed.make_user_tenant()
+    waiting = asyncio.Event()
+
+    async def wait_for_ever() -> None:
+        waiting.set()
+        await asyncio.Event().wait()
+
+    async def request() -> None:
+        async with engine_transaction_for(
+            user_id=str(member.user_id), tenant_id=str(member.tenant_id)
+        ) as tx:
+            tx.on_commit(wait_for_ever)
+
+    task = asyncio.create_task(request())
+    async with asyncio.timeout(10):
+        await waiting.wait()
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+
 async def test_after_commit_runs_once_the_connection_is_back(
     seed: SeedState, _pool_teardown: None
 ) -> None:

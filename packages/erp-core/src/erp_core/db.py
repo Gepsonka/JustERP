@@ -54,6 +54,7 @@ __all__ = [
     "MembershipRevokedError",
     "MissingDatabaseUrlError",
     "TransactionRolledBackError",
+    "cancel_requested",
     "close_pool",
     "engine_transaction_for",
     "get_naming_pool",
@@ -312,8 +313,22 @@ class EngineTransaction:
                 result = callback()
                 if inspect.isawaitable(result):
                     await result
-            except Exception:
+            except (Exception, asyncio.CancelledError) as exc:
+                # The work is saved: only a cancellation somebody asked for
+                # may still end the caller (issue #403).
+                if isinstance(exc, asyncio.CancelledError) and cancel_requested():
+                    raise
                 logger.exception("after_commit callback failed; continuing")
+
+
+def cancel_requested() -> bool:
+    """Whether somebody asked the running task to cancel.
+
+    Tells a real cancellation from a stray ``CancelledError``, such as one
+    from awaiting a task that was cancelled on its own.
+    """
+    task = asyncio.current_task()
+    return task is not None and task.cancelling() > 0
 
 
 async def _enforce_membership(
@@ -503,7 +518,10 @@ async def engine_transaction_for_job(
                 yield tx
         except BaseException:
             publishes.rolled_back()
-            await transaction.rollback()
+            # The worker closes the connection of a handler that will not stop
+            # (issue #403), which rolls back as well.
+            if not connection.is_closed():
+                await transaction.rollback()
             raise
         await _commit(tx, transaction, publishes)
     except BaseException:
