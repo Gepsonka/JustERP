@@ -26,6 +26,7 @@ from erp_core.data.connection import TenantConnection
 from erp_core.data.publish import publishing_transaction
 from erp_core.data.writes import NOW, Excluded, In, update_where, upsert_many
 from erp_core.db import EngineConnection
+from erp_core.error_text import error_message
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.modules.activation import DisablePlan, EnablePlan
 from erp_core.modules.errors import ModuleActivationError
@@ -145,7 +146,8 @@ async def apply_enable_plan(
                     raise
                 except Exception as exc:
                     raise ModuleActivationError(
-                        f"module {name!r} on_install failed for tenant {tenant_id}: {exc}"
+                        f"module {name!r} on_install failed for tenant {tenant_id}:"
+                        f" {error_message(exc)}"
                     ) from exc
     finally:
         # Committed or rolled back: the caller's transaction reads enablement again.
@@ -210,7 +212,7 @@ async def run_upgrade_for_tenant(
             raise
         except Exception as exc:
             raise ModuleActivationError(
-                f"module {name!r} on_upgrade failed for tenant {tenant_id}: {exc}"
+                f"module {name!r} on_upgrade failed for tenant {tenant_id}: {error_message(exc)}"
             ) from exc
 
 
@@ -240,7 +242,10 @@ async def run_upgrade_for_tenants(
                 UpgradeTenantOutcome(
                     tenant_id=tenant_id,
                     ok=False,
-                    error=f"module {name!r} on_upgrade failed for tenant {tenant_id}: {exc}",
+                    error=(
+                        f"module {name!r} on_upgrade failed for tenant {tenant_id}:"
+                        f" {error_message(exc)}"
+                    ),
                 )
             )
         else:
