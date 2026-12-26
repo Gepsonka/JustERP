@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from collections.abc import Mapping
 from dataclasses import dataclass, field
+from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
@@ -269,18 +270,16 @@ async def check_stock_document(doc: Any, ctx: Any) -> None:
     _stock_of(doc)
 
 
-_STOCK_TABLE: Final = Table(
-    "labels.label_stock", columns=("name", "title", "seed_key", *_STOCK_FIELDS)
-)
+_STOCK_TABLE: Final = Table("labels.label_stock", columns=("name", "title", *_STOCK_FIELDS))
 
 #: Sizes most shops know. Titles carry the measures, so they need no translation.
 COMMON_STOCK: Final[tuple[dict[str, Any], ...]] = (
-    {"seed_key": "roll-50x30", "title": "50 x 30 mm", "width_mm": 50, "height_mm": 30},
-    {"seed_key": "roll-58x40", "title": "58 x 40 mm", "width_mm": 58, "height_mm": 40},
-    {"seed_key": "roll-100x50", "title": "100 x 50 mm", "width_mm": 100, "height_mm": 50},
-    {"seed_key": "roll-100x150", "title": "100 x 150 mm", "width_mm": 100, "height_mm": 150},
+    {"key": "roll-50x30", "title": "50 x 30 mm", "width_mm": 50, "height_mm": 30},
+    {"key": "roll-58x40", "title": "58 x 40 mm", "width_mm": 58, "height_mm": 40},
+    {"key": "roll-100x50", "title": "100 x 50 mm", "width_mm": 100, "height_mm": 50},
+    {"key": "roll-100x150", "title": "100 x 150 mm", "width_mm": 100, "height_mm": 150},
     {
-        "seed_key": "roll-32x25x3",
+        "key": "roll-32x25x3",
         "title": "32 x 25 mm, 3x",
         "width_mm": 32,
         "height_mm": 25,
@@ -288,7 +287,7 @@ COMMON_STOCK: Final[tuple[dict[str, Any], ...]] = (
         "gap_mm": 2,
     },
     {
-        "seed_key": "a4-65",
+        "key": "a4-65",
         "title": "A4, 65 x (38.1 x 21.2 mm)",
         "kind": "sheet",
         "width_mm": 38.1,
@@ -301,7 +300,7 @@ COMMON_STOCK: Final[tuple[dict[str, Any], ...]] = (
         "pitch_y_mm": 21.2,
     },
     {
-        "seed_key": "a4-24",
+        "key": "a4-24",
         "title": "A4, 24 x (70 x 37 mm)",
         "kind": "sheet",
         "width_mm": 70,
@@ -313,7 +312,7 @@ COMMON_STOCK: Final[tuple[dict[str, Any], ...]] = (
         "pitch_y_mm": 37,
     },
     {
-        "seed_key": "a4-21",
+        "key": "a4-21",
         "title": "A4, 21 x (63.5 x 38.1 mm)",
         "kind": "sheet",
         "width_mm": 63.5,
@@ -326,7 +325,7 @@ COMMON_STOCK: Final[tuple[dict[str, Any], ...]] = (
         "pitch_y_mm": 38.1,
     },
     {
-        "seed_key": "letter-30",
+        "key": "letter-30",
         "title": "Letter, 30 x (2 5/8 x 1 in)",
         "kind": "sheet",
         "page_size": "Letter",
@@ -342,27 +341,23 @@ COMMON_STOCK: Final[tuple[dict[str, Any], ...]] = (
 )
 
 
-async def seed_stock(connection: Any, *, tenant_id: UUID) -> list[str]:
-    """Add the common sizes the tenant never had; a deleted one stays away."""
-    rows = await connection.fetch(
-        "SELECT seed_key, title, deleted_at FROM labels.label_stock WHERE tenant_id = $1",
-        tenant_id,
-    )
-    seeded = {row["seed_key"] for row in rows}
-    titles = {row["title"] for row in rows if row["deleted_at"] is None}
-    missing = []
+async def seed_stock(connection: Any, *, tenant_id: UUID) -> bool:
+    """Give a tenant without any stock the common sizes; ``False`` when it has some.
+
+    Installing the module again must not bring back a size somebody deleted.
+    """
+    if await connection.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM labels.label_stock WHERE tenant_id = $1)", tenant_id
+    ):
+        return False
+    rows = []
     for size in COMMON_STOCK:
-        if size["seed_key"] in seeded or size["title"] in titles:
-            continue
         measures = {key: value for key, value in size.items() if key in _STOCK_FIELDS}
-        stock = parse_stock(measures).model_dump()
-        missing.append(
-            {
-                "name": f"SYS-{size['seed_key']}",
-                "title": size["title"],
-                "seed_key": size["seed_key"],
-                **stock,
-            }
-        )
-    await insert_many(connection, _STOCK_TABLE, missing, tenant_id=tenant_id)
-    return [str(row["title"]) for row in missing]
+        # 38.1 is stored as 38.1, not as the nearest binary fraction.
+        stock = {
+            key: Decimal(str(value)) if key.endswith("_mm") else value
+            for key, value in parse_stock(measures).model_dump().items()
+        }
+        rows.append({"name": f"SYS-{size['key']}", "title": size["title"], **stock})
+    await insert_many(connection, _STOCK_TABLE, rows, tenant_id=tenant_id)
+    return True

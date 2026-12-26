@@ -116,6 +116,8 @@ async def prepare(
     if total > MAX_LABELS or any(item.copies > MAX_COPIES for item in requested):
         raise errors.ValidationError(
             f"at most {MAX_COPIES} copies of a label and {MAX_LABELS} labels at once",
+            code="labels.error.too_many_labels",
+            params={"copies": MAX_COPIES, "labels": MAX_LABELS},
             field_errors=[{"field": "rows", "message": "too many labels"}],
         )
     reader = Reader(engine, modules=await enabled_modules(engine))

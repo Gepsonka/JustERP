@@ -8,6 +8,7 @@ import uuid
 from typing import Any
 
 import pytest
+from erp_core.metadata.compiler import invalidate_all_cached
 from labels_helpers import API, Shop, add_member, call, pdf_text, print_file, run_job, scan
 from PIL import Image
 
@@ -108,15 +109,34 @@ async def test_reading_is_not_enough_to_print(shop: Shop) -> None:
 
 
 async def test_print_right_for_own_documents_only(shop: Shop) -> None:
-    await shop.set_rights("inventory.Item", "Stock User", "read")
-    await shop.set_rights("inventory.Item", "Stock User", "read", "print", if_owner=True)
-    await call(shop.worker, "POST", f"{API}/preview", status=403, json=shop.request())
-    await shop.admin_connection.execute(
-        "UPDATE inventory.item SET owner_id = $1 WHERE id = $2",
-        shop.worker["user_id"],
-        uuid.UUID(shop.items[0]),
+    connection, role = shop.admin_connection, f"Packer {uuid.uuid4().hex}"
+    grant = (
+        "INSERT INTO meta.permission (entity_key, role, permlevel, module, if_owner, can_read,"
+        " can_print) VALUES ($1, $2, 0, 'labels', $3, TRUE, $4)"
     )
-    await call(shop.worker, "POST", f"{API}/preview", status=200, json=shop.request())
+    try:
+        for entity, own, may_print in (
+            ("inventory.Item", False, False),
+            ("inventory.Item", True, True),
+            ("labels.LabelTemplate", False, True),
+            ("labels.LabelStock", False, False),
+        ):
+            await connection.execute(grant, entity, role, own, may_print)
+        invalidate_all_cached()
+        packer = await add_member(connection, shop.tenant_id, role)
+        [offered] = await call(
+            packer, "GET", f"{API}/templates", status=200, params={"entity": "inventory.Item"}
+        )
+        assert offered["can_print"] is True
+        await call(packer, "POST", f"{API}/preview", status=403, json=shop.request())
+        await connection.execute(
+            "UPDATE inventory.item SET owner_id = $1 WHERE id = $2",
+            packer["user_id"],
+            uuid.UUID(shop.items[0]),
+        )
+        await call(packer, "POST", f"{API}/preview", status=200, json=shop.request())
+    finally:
+        await connection.execute("DELETE FROM meta.permission WHERE role = $1", role)
 
 
 async def test_labels_themselves_need_the_print_right(shop: Shop) -> None:

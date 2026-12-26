@@ -33,17 +33,16 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_labels.data import (
     MAX_COPIES,
-    STANDARD_FIELDS,
     Reader,
     enabled_modules,
     list_all,
     may_print,
-    printable,
     still_readable,
 )
 from erp_labels.jobs import CONTENT_TYPES, insert_job
 from erp_labels.layout import DOTS_PER_MM, layout_label
 from erp_labels.model import Definition, LocalText, parse_definition
+from erp_labels.offer import offered_entities, offered_fields
 from erp_labels.service import (
     MAX_LABELS,
     MAX_ROWS,
@@ -76,6 +75,7 @@ MayEdit = Annotated[RequestContext, Depends(require_permission(LABEL_TEMPLATE, "
 _LINK_SECONDS = 300
 _DOCUMENTS_SHOWN = 5
 
+Language = Annotated[str, Query(max_length=35)]
 EntityKey = Annotated[str, Field(min_length=3, max_length=200)]
 
 
@@ -135,6 +135,13 @@ class TemplateIn(_Body):
     definition: dict[str, Any]
     disabled: bool = False
     version: int | None = None
+
+
+class EntityOut(BaseModel):
+    """A document type a template can be made for."""
+
+    key: str
+    label: str
 
 
 class FieldOut(BaseModel):
@@ -356,57 +363,26 @@ async def _save(engine: EngineHandle, key: str | None, body: TemplateIn) -> Temp
     )
 
 
-@router.get("/fields")
-async def list_fields(
-    _ctx: MayEdit, engine: Engine, entity: str, rows: str | None = None
-) -> FieldsOut:
-    """The fields a template for ``entity`` can show, linked documents included.
-
-    With ``rows`` the fields of that table come first and the document's own
-    follow under ``doc.parent``. Fields the caller may not read are left out.
-    """
-    reader = Reader(engine, modules=await enabled_modules(engine))
-    document = await reader.entity(entity)
-    if document is None:
-        raise errors.NotFound(f"Unknown entity {entity!r}")
-    tables = [
-        FieldOut(path=item.name, label=item.label, type=item.type)
-        for item in document.fields.values()
-        if item.type == "table" and document.allows(item.name)
+@router.get("/entities")
+async def list_entities(
+    _ctx: MayRead, engine: Engine, language: Language = "en"
+) -> list[EntityOut]:
+    """The document types a template can be made for, named in ``language``."""
+    return [
+        EntityOut(key=key, label=label) for key, label in await offered_entities(engine, language)
     ]
 
-    async def below(key: str, prefix: str, label: str, *, links: bool) -> list[FieldOut]:
-        shape = await reader.entity(key)
-        if shape is None:
-            return []
-        found = [
-            FieldOut(path=f"{prefix}.{name}", label=f"{label}{name}", type=kind)
-            for name, kind in STANDARD_FIELDS.items()
-            if name == "name"
-        ]
-        linked = []
-        for item in shape.fields.values():
-            if not shape.allows(item.name) or not printable(item.type):
-                continue
-            found.append(
-                FieldOut(path=f"{prefix}.{item.name}", label=f"{label}{item.label}", type=item.type)
-            )
-            if links and item.type == "link" and item.target:
-                linked.append((item.target, f"{prefix}.{item.name}", f"{label}{item.label} > "))
-        for target, path, text in linked:
-            found.extend(await below(target, path, text, links=False))
-        return found
 
-    fields: list[FieldOut] = []
-    prefix, label = "doc", ""
-    if rows:
-        table = document.fields.get(rows)
-        if table is None or table.type != "table" or not table.target:
-            raise errors.NotFound(f"{entity} has no rows called {rows!r}")
-        fields.extend(await below(table.target, "doc", "", links=True))
-        prefix, label = "doc.parent", "↑ "
-    fields.extend(await below(entity, prefix, label, links=True))
-    return FieldsOut(tables=tables, fields=fields)
+@router.get("/fields")
+async def list_fields(
+    _ctx: MayEdit, engine: Engine, entity: str, rows: str | None = None, language: Language = "en"
+) -> FieldsOut:
+    """The fields a template for ``entity`` can show, linked documents included."""
+    offered = await offered_fields(engine, entity, rows=rows, language=language)
+    return FieldsOut(
+        tables=[FieldOut(path=path, label=text, type=kind) for path, text, kind in offered.tables],
+        fields=[FieldOut(path=path, label=text, type=kind) for path, text, kind in offered.fields],
+    )
 
 
 @router.post("/templates/preview")
@@ -602,10 +578,9 @@ async def print_labels(
 
 
 _JOB_COLUMNS = (
-    "SELECT j.id, j.status, j.entity_key, j.template_title, j.stock_title, j.format, j.dpi,"
+    "j.id, j.status, j.entity_key, j.template_title, j.stock_title, j.format, j.dpi,"
     " j.label_count, j.document_ids, j.requested_by, j.created_at, j.finished_at, j.error,"
     " j.result_size, u.display_name"
-    ' FROM labels.print_job AS j LEFT JOIN core."user" AS u ON u.id = j.requested_by'
 )
 
 
@@ -667,7 +642,8 @@ async def list_jobs(
     The caller's own prints, or everybody's for those who manage templates.
     """
     rows = await engine.tx.connection.fetch(
-        f"{_JOB_COLUMNS} WHERE j.tenant_id = $1 AND j.deleted_at IS NULL"
+        f'SELECT {_JOB_COLUMNS} FROM labels.print_job AS j LEFT JOIN core."user" AS u'
+        " ON u.id = j.requested_by WHERE j.tenant_id = $1 AND j.deleted_at IS NULL"
         " AND ($2::uuid IS NULL OR j.requested_by = $2)"
         " AND ($3::timestamptz IS NULL OR j.created_at < $3)"
         " ORDER BY j.created_at DESC, j.id DESC LIMIT $4",
@@ -681,7 +657,8 @@ async def list_jobs(
 
 async def _job(engine: EngineHandle, job_id: UUID) -> JobOut:
     row = await engine.tx.connection.fetchrow(
-        f"{_JOB_COLUMNS} WHERE j.tenant_id = $1 AND j.id = $2 AND j.deleted_at IS NULL",
+        f'SELECT {_JOB_COLUMNS} FROM labels.print_job AS j LEFT JOIN core."user" AS u'
+        " ON u.id = j.requested_by WHERE j.tenant_id = $1 AND j.id = $2 AND j.deleted_at IS NULL",
         engine.tenant_id,
         job_id,
     )

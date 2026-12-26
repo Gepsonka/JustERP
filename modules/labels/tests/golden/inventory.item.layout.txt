@@ -20,8 +20,8 @@ roll-100x150 (100x150)
   text 2.00 15.47 32 pt bold: Hatlapfejű csavar,
   text 2.00 28.70 32 pt bold: horganyzott
   text 2.00 41.93 32 pt bold: M8x40 mm
-  code 40 marks, module 0.500, at 13.75 100.00 to 86.25 141.69
-  text 41.54 144.31 8 pt: CSAV-M8X40
+  code 40 marks, module 0.500, at 13.75 100.00 to 86.25 139.60
+  text 36.19 143.88 13.062 pt: CSAV-M8X40
   text 90.85 55.89 18 pt: db
 roll-32x25x3 (32x25)
   text 1.00 3.78 8.5 pt bold: Hatlapfejű csavar,

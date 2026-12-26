@@ -55,6 +55,7 @@ __all__ = [
 MAX_COPIES: Final = 1000
 
 _PAGE: Final = 200
+_TITLE_TEXT: Final = 60
 _NUMBERS: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
 #: Field types that have no sensible one-line text.
 _NOT_PRINTABLE: Final = frozenset({"json", "table", "rich_text", "attachment", "binary"})
@@ -471,9 +472,9 @@ class Reader:
             full = await read_document(
                 self._engine, entity.key, UUID(str(document["id"])), fields=table
             )
-            for line in full.get(table) or []:
-                kept = {name: line.get(name) for name in ("id", "idx", *names)}
-                rows.append(_Row(child, kept, entity, document))
+            for number, line in enumerate(full.get(table) or [], start=1):
+                kept = {name: line.get(name) for name in ("id", *names)}
+                rows.append(_Row(child, kept, entity, document, number))
         self._remember(entity, [], [table])
         self._remember(child, [], names)
         await self._resolve(child, [row.record for row in rows], tree)
@@ -491,6 +492,8 @@ class _Row:
     record: dict[str, Any]
     parent: _Entity
     document: dict[str, Any]
+    #: Which line of the document, from 1.
+    number: int = 0
 
     @property
     def is_line(self) -> bool:
@@ -526,7 +529,10 @@ class _Evaluator:
                     )
         title = _title(row.parent, row.document)
         if row.is_line:
-            title = f"{title} / {row.record.get('idx') or '?'}"
+            # The first text of the label tells lines apart better than a number.
+            texts = (values.get(e.id) for e in self._definition.elements if e.type == "field")
+            text = next((text for text in texts if text), "")
+            title = f"{title} / {row.number}" + (f": {text[:_TITLE_TEXT]}" if text else "")
         return RowValues(
             document_id=UUID(str(row.document["id"])),
             row_id=UUID(str(row.record["id"])) if row.is_line else None,

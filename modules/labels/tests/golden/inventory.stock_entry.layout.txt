@@ -25,8 +25,8 @@ roll-100x150 (100x150)
   text 2.00 39.62 30 pt bold: mm
   text 2.00 55.89 18 pt: Ide: Központi raktár
   text 74.07 66.58 14 pt: STE-00042
-  code 40 marks, module 0.500, at 13.75 100.00 to 86.25 141.69
-  text 41.54 144.31 8 pt: CSAV-M8X40
+  code 40 marks, module 0.500, at 13.75 100.00 to 86.25 139.60
+  text 36.19 143.88 13.062 pt: CSAV-M8X40
 roll-32x25x3 (32x25)
   text 2.00 3.29 7 pt bold: Hatlapfejű csavar,
   text 2.00 6.18 7 pt bold: horganyzott M8x40 mm

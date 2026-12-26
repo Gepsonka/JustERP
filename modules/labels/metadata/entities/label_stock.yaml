@@ -46,8 +46,9 @@ fields:
   - name: orientation
     type: select
     label: Orientation
-    description: Landscape turns the print by 90 degrees, for labels that are read sideways
-    options: { choices: [portrait, landscape] }
+    options:
+      choices: [portrait, landscape]
+      help: Landscape turns the print by 90 degrees, for labels that are read sideways
     default: portrait
     required: true
   - name: gap_mm
@@ -79,25 +80,21 @@ fields:
   - name: pitch_x_mm
     type: decimal
     label: Horizontal pitch (mm)
-    description: From the left edge of a label to the left edge of the next one
+    options: { help: From the left edge of a label to the left edge of the next one }
     default: 0
     depends_on: doc.kind == "sheet"
   - name: pitch_y_mm
     type: decimal
     label: Vertical pitch (mm)
-    description: From the top edge of a label to the top edge of the next one
+    options: { help: From the top edge of a label to the top edge of the next one }
     default: 0
     depends_on: doc.kind == "sheet"
   - name: disabled
     type: check
     label: Disabled
-    description: Not offered when printing
+    options: { help: Not offered when printing }
     default: false
     in_filter: true
-internal_columns:
-  # The shipped size this row was created from: install and upgrade add a
-  # size once, so one that was changed or deleted stays that way.
-  - { name: seed_key, type: data }
 checks:
   - name: ck_label_stock_title_length
     expression: char_length(title) BETWEEN 1 AND 200

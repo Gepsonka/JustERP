@@ -87,8 +87,12 @@ async def test_change_of_a_shipped_template_is_stored_as_a_difference(shop: Shop
 
 async def test_deleting_the_changes_brings_the_shipped_template_back(shop: Shop) -> None:
     saved = await save_item(shop, font_size=14)
-    await call(shop.boss, "DELETE", f"{RESOURCE}.LabelTemplate/{saved['row_id']}",
-        json={"version": saved["version"]})
+    await call(
+        shop.boss,
+        "DELETE",
+        f"{RESOURCE}.LabelTemplate/{saved['row_id']}",
+        json={"version": saved["version"]},
+    )
     fresh = await call(shop.boss, "GET", ITEM, status=200)
     assert (fresh["changed"], fresh["definition"]["elements"][0]["font_size"]) == (False, 12)
     # And it can be changed again.
@@ -140,8 +144,12 @@ async def test_own_template_can_be_made_changed_and_deleted(shop: Shop) -> None:
     change = body({**NAME, "x": 4}, title="Renamed", version=made["version"])
     saved = await call(shop.boss, "PUT", path, status=200, json=change)
     assert (saved["title"], saved["definition"]["elements"][0]["x"]) == ("Renamed", 4)
-    await call(shop.boss, "DELETE", f"{RESOURCE}.LabelTemplate/{made['row_id']}",
-        json={"version": saved["version"]})
+    await call(
+        shop.boss,
+        "DELETE",
+        f"{RESOURCE}.LabelTemplate/{made['row_id']}",
+        json={"version": saved["version"]},
+    )
     await call(shop.boss, "GET", path, status=404)
 
 
@@ -284,11 +292,15 @@ async def test_impossible_stock_is_refused_on_create_and_change(shop: Shop) -> N
     await call(shop.boss, "PATCH", a4, status=400, json=change)
 
 
-async def test_common_sizes_are_added_once(shop: Shop) -> None:
+async def test_deleted_size_does_not_come_back_with_the_next_install(shop: Shop) -> None:
     assert len(shop.stocks) == len(COMMON_STOCK)
+    small = await call(
+        shop.boss, "GET", f"{RESOURCE}.LabelStock/{shop.stocks['a4-65']}", status=200
+    )
+    assert (small["width_mm"], small["pitch_x_mm"]) == ("38.1", "40.6")
     path = f"{RESOURCE}.LabelStock/{shop.stocks['roll-58x40']}"
     current = await call(shop.boss, "GET", path, status=200)
     await call(shop.boss, "DELETE", path, json={"version": current["version"]})
     await call(shop.boss, "GET", path, status=404)
     async with shop.admin_connection.transaction():
-        assert await seed_stock(shop.admin_connection, tenant_id=shop.tenant_id) == []
+        assert await seed_stock(shop.admin_connection, tenant_id=shop.tenant_id) is False

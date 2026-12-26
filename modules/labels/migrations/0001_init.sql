@@ -36,7 +36,6 @@ CREATE TABLE labels.label_stock (
     pitch_x_mm NUMERIC DEFAULT 0 NOT NULL,
     pitch_y_mm NUMERIC DEFAULT 0 NOT NULL,
     disabled BOOLEAN DEFAULT FALSE NOT NULL,
-    seed_key TEXT,
     CONSTRAINT label_stock_pkey PRIMARY KEY (id),
     CONSTRAINT ck_label_stock_gap_mm_finite CHECK (gap_mm > '-Infinity' AND gap_mm < 'Infinity'),
     CONSTRAINT ck_label_stock_grid CHECK (columns >= 1 AND rows >= 1),

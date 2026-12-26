@@ -19,7 +19,7 @@ navigation:
     path: /labels/templates
     section: Administration
   - label: Label Stock
-    icon: StickyNote
+    icon: LayoutGrid
     entity: labels.LabelStock
     section: Administration
   - label: Label Print Log

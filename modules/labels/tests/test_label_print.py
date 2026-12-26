@@ -78,6 +78,7 @@ async def test_stock_entry_gives_its_lines_with_the_quantity_rounded_up(shop: Sh
         (shop.lines[0], 3),
         (shop.lines[1], 3),
     ]
+    assert found["rows"][1]["title"].endswith(" / 2: Őszi űrszelvény shop")
 
 
 # -- Preview and file -----------------------------------------------------------

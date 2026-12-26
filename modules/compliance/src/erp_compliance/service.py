@@ -73,6 +73,7 @@ EXTRA_TABLES: tuple[tuple[str, str], ...] = (
     ("notifications", "notification_email"),
     ("printing", "print_format"),
     ("printing", "print_job"),
+    ("labels", "print_job"),
     ("import_export", "transfer_job"),
     ("webhooks", "delivery_log"),
 )

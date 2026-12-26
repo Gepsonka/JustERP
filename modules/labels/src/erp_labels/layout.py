@@ -49,6 +49,8 @@ _SHRINK_STEP: Final = 0.5
 _MIN_BAR_HEIGHT_MM: Final = 5.0
 _BARCODE_TEXT_POINTS: Final = 8.0
 _BARCODE_TEXT_MIN: Final = 5.0
+#: Tall codes get larger text: this part of their height.
+_BARCODE_TEXT_SHARE: Final = 0.12
 _CONTROL = re.compile(r"[\x00-\x08\x0b-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069\ufeff]")
 
 
@@ -301,7 +303,8 @@ def _barcode_text(symbol: Symbol, frame: _Frame, module: float) -> Text | None:
     if module <= 0:
         return None
     relative = text_width(symbol.text, bold=False)
-    size = min(_BARCODE_TEXT_POINTS, frame.width / (relative * MM_PER_POINT))
+    tall = frame.height * _BARCODE_TEXT_SHARE / (MM_PER_POINT * LINE_HEIGHT)
+    size = min(max(_BARCODE_TEXT_POINTS, tall), frame.width / (relative * MM_PER_POINT))
     size = max(size, _BARCODE_TEXT_MIN)
     width = relative * size * MM_PER_POINT
     line = size * MM_PER_POINT * LINE_HEIGHT

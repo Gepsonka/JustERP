@@ -35,7 +35,7 @@ TEMPLATES = sorted(shipped_templates())
 def stocks() -> Iterator[tuple[str, Stock]]:
     for size in COMMON_STOCK:
         measures = {k: v for k, v in size.items() if k in Stock.model_fields}
-        yield str(size["seed_key"]), parse_stock(measures)
+        yield str(size["key"]), parse_stock(measures)
 
 
 ROLLS = [(key, paper) for key, paper in stocks() if paper.kind == "roll"]

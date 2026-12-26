@@ -32,7 +32,7 @@ fields:
   - name: base_key
     type: data
     label: Shipped template
-    description: Set when this row changes a template that a module ships
+    options: { help: Set when this row changes a template that a module ships }
     in_list_view: true
   - name: content
     type: json
@@ -42,7 +42,7 @@ fields:
   - name: disabled
     type: check
     label: Disabled
-    description: Not offered when printing
+    options: { help: Not offered when printing }
     default: false
     in_list_view: true
     in_filter: true

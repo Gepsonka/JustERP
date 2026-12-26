@@ -322,7 +322,7 @@ class Shop:
     warehouses: list[str]
     entry: str
     lines: list[str]
-    #: Stock id by seed key.
+    #: Stock id by key of the common size.
     stocks: dict[str, str]
 
     async def customize(self, target: str, kind: str, payload: dict[str, Any]) -> None:
@@ -413,7 +413,7 @@ async def make_shop(admin: asyncpg.Connection, tag: str) -> Shop:
     )
     full = await call(boss, "GET", f"{resource}.StockEntry/{entry['id']}", status=200)
     rows = await admin.fetch(
-        "SELECT id, seed_key FROM labels.label_stock WHERE tenant_id = $1", tenant_id
+        "SELECT id, name FROM labels.label_stock WHERE tenant_id = $1", tenant_id
     )
     return Shop(
         admin_connection=admin,
@@ -424,7 +424,7 @@ async def make_shop(admin: asyncpg.Connection, tag: str) -> Shop:
         warehouses=warehouses,
         entry=entry["id"],
         lines=[line["id"] for line in full["lines"]],
-        stocks={row["seed_key"]: str(row["id"]) for row in rows},
+        stocks={row["name"].removeprefix("SYS-"): str(row["id"]) for row in rows},
     )
 
 

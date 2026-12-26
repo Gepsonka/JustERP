@@ -48,12 +48,7 @@ class LabelsModule(Module):
         ctx.hooks.register(LABEL_TEMPLATE, "validate", check_template_document)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
-        """Add the common label sizes."""
-        await seed_stock(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
-
-    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
-        """Add the sizes a newer version ships."""
-        del from_version
+        """Add the common label sizes to a tenant that has none."""
         await seed_stock(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 

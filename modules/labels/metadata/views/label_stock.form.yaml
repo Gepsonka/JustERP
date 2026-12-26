@@ -10,7 +10,6 @@ layout:
       - field: { id: f_kind, field: kind }
       - field: { id: f_width_mm, field: width_mm }
       - field: { id: f_height_mm, field: height_mm }
-      - field: { id: f_orientation, field: orientation }
       - field: { id: f_disabled, field: disabled }
   - section: { id: s_layout, columns: 2, label: Roll or sheet }
     children:
@@ -22,3 +21,7 @@ layout:
       - field: { id: f_margin_top_mm, field: margin_top_mm }
       - field: { id: f_pitch_x_mm, field: pitch_x_mm }
       - field: { id: f_pitch_y_mm, field: pitch_y_mm }
+  # The module's widget for this field draws the roll or sheet below it.
+  - section: { id: s_direction, columns: 1, label: Print direction and layout }
+    children:
+      - field: { id: f_orientation, field: orientation }
