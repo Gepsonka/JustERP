@@ -61,6 +61,33 @@ receive the document and a `FrontendActionApi` with exactly two methods,
 toasts. Navigation icons are Lucide component names rendered with
 `aria-hidden`; an icon-only button needs an accessible label.
 
+## Unsaved input
+
+A page of your own that people edit on tells the app when it holds input
+the server does not have. The app then asks before it is lost: on links,
+the Back button, signing out, switching the company, and closing the tab.
+The forms the app draws from your metadata do this already.
+
+```tsx
+import { forgetUnsavedChanges, useUnsavedChanges } from "@justerp/engine";
+
+export function BoardEditor(): JSX.Element {
+  const navigate = useNavigate();
+  const [draft, setDraft] = useState(saved);
+  useUnsavedChanges(draft !== saved);
+
+  async function saveAndLeave(): Promise<void> {
+    await save(draft);
+    // Saved just now: this navigation has nothing to ask about.
+    forgetUnsavedChanges();
+    await navigate("/quality/board");
+  }
+  // ...
+}
+```
+
+Add no `beforeunload` listener of your own.
+
 ## Slot names
 
 Slots address another module's views without touching its code. The

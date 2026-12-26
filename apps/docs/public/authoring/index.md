@@ -112,11 +112,14 @@ Rules that matter:
   backend / frontend package; `erp build` and the web discovery use them to
   find your code.
 - `navigation` entries use Lucide icon names (`icon: ClipboardCheck`);
-  the icon must exist in `lucide-react`. `roles: [Tenant Admin]` shows an
-  entry only to members with one of those roles. It filters the menu
-  only: your routes must check access themselves. A `path` entry is how
-  users find a page of your own; it is hidden from members whose module
-  profile blocks your module.
+  the icon must exist in `lucide-react`. An entry opens the list of an
+  `entity` or a `path` of your own. Every entity without an entry gets an
+  automatic one. If your page replaces the list of an entity, name both: the
+  entry then opens the page, only people who may read the entity see it, and
+  no second entry opens the plain list. `roles: [Tenant Admin]` shows an
+  entry only to members with one of those roles. It filters the menu only:
+  your routes must check access themselves. A module blocked by a member's
+  module profile has no entries for that member.
 
 Validate the manifest offline before going further:
 

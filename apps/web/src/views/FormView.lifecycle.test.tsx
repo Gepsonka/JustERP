@@ -629,6 +629,41 @@ describe("<FormView> document lifecycle", () => {
     expect(screen.getByText("Draft")).toBeInTheDocument();
   });
 
+  const STOCK = "inventory.StockLedgerEntry posting refused: qty balance would go negative";
+  const PERIOD = "GL posting refused: posting date 2026-02-03 falls in a closed period";
+  const REQUIRED = "Invalid document: bank is required";
+  it.each([
+    ["a stock refusal", STOCK, [["qty", "balance would go negative"]], STOCK],
+    ["an accounting refusal", PERIOD, [["lines", PERIOD]], PERIOD],
+    [
+      "a reason the detail lacks",
+      "Invalid document",
+      [["bank", "is closed"]],
+      "Invalid document bank: is closed",
+    ],
+    [
+      "one text for two fields",
+      REQUIRED,
+      [
+        ["bank", "is required"],
+        ["branch", "is required"],
+      ],
+      `${REQUIRED} bank: is required branch: is required`,
+    ],
+  ])("puts the message together for %s", async (_case, detail, fields, shown) => {
+    const state = freshState(0);
+    const errors = fields.map(([field, message]) => ({ field, message }));
+    state.failNextAction = { status: 400, body: { title: "Invalid request", detail, errors } };
+    useOrderBackend(state);
+    const user = userEvent.setup();
+    renderForm("rec-1");
+
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
+
+    expect(await screen.findByText(shown)).toBeInTheDocument();
+  });
+
   it("maps a wrong-state 400 onto the form without changing it", async () => {
     const state = freshState(0);
     useOrderBackend(state);

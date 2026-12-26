@@ -7,6 +7,8 @@ Modules ship their own namespaced catalogs, loaded only when installed.
 """
 
 from erp_core.i18n.catalog import (
+    LocalizedText,
+    Message,
     available_catalogs,
     catalog_keys,
     installed_module_namespaces,
@@ -52,6 +54,8 @@ __all__ = [
     "DEFAULT_LANGUAGE",
     "SUPPORTED_LANGUAGES",
     "Language",
+    "LocalizedText",
+    "Message",
     "MessageFormatError",
     "RenderContext",
     "allowed_languages",

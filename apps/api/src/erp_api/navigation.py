@@ -23,16 +23,17 @@ specific to merge beyond permissions.
 Permission aware: entity entries need the ``read`` grant (checked like
 ``meta.py``, owner-blind), path entries are static module declarations
 shown to whoever may have the module (or holds one of the entry's
-``roles``). A module blocked by the caller's module profile contributes
-nothing. Child
-entities never appear (there is no ``internal`` flag on ``meta.entity``
-yet, so ``is_child`` is the only exclusion), everything runs inside the
-request transaction so the engine scopes it to the caller tenant. The ``ETag``
-hashes the metadata version plus the rendered content, so a permission
-or module change invalidates caches; ``enabled_modules`` lists the
-modules the tenant enabled and the caller's profile does not block, with
-or without a menu entry: the shell mounts exactly their frontends, and a
-module may only add buttons or pages to another's.
+``roles``). A path entry that also names an ``entity`` is the module's own
+page for it: it needs the same grant, and the entity gets no automatic row
+that would open the generic list beside that page. A module blocked by the
+caller's module profile contributes nothing. Child entities never appear
+(there is no ``internal`` flag on ``meta.entity`` yet, so ``is_child`` is the
+only exclusion), everything runs inside the request transaction so the engine
+scopes it to the caller tenant. The ``ETag`` hashes the metadata version plus
+the rendered content, so a permission or module change invalidates caches;
+``enabled_modules`` lists the modules the tenant enabled and the caller's
+profile does not block, with or without a menu entry: the shell mounts exactly
+their frontends, and a module may only add buttons or pages to another's.
 """
 
 from __future__ import annotations
@@ -47,7 +48,7 @@ from uuid import UUID
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.i18n import kernel_translate, translate
 from erp_core.i18n.metadata_labels import label_catalogs, resolve_label
-from erp_core.modules.manifest import ModuleManifest, load_manifest
+from erp_core.modules.manifest import ModuleManifest, NavigationEntry, load_manifest
 from erp_core.permissions import PermissionBundle, PermissionStore
 from fastapi import Depends, Request
 from fastapi.responses import JSONResponse, Response
@@ -252,44 +253,42 @@ async def build_navigation(
     staged: list[tuple[str, NavigationEntryOut]] = []
     listed: set[str] = set()
 
+    def declared_entry(
+        module: str, entry: NavigationEntry, section: str
+    ) -> NavigationEntryOut | None:
+        """A curated entry, or ``None`` when the caller may not see it."""
+        if entry.roles and role_set.isdisjoint(entry.roles):
+            return None
+        section = _nav_section(language, module, section)
+        if entry.entity is not None:
+            row = by_key.get(entry.entity)
+            if row is None or str(row["module"]) != module or not readable(entry.entity):
+                return None
+            listed.add(entry.entity)
+            if entry.path is None:
+                return entity_entry(
+                    section=section,
+                    label=_nav_label(language, module, entry.label, entity_key=entry.entity),
+                    entity_key=entry.entity,
+                    icon=entry.icon,
+                )
+        if entry.path is None:  # The manifest parser asks for one of the two.
+            return None
+        return NavigationEntryOut(
+            section=section,
+            label=_nav_label(language, module, entry.label, path=entry.path),
+            path=entry.path,
+            icon=entry.icon,
+        )
+
     # The kernel first (§9.11): curated entries, then automatic rows for
     # kernel entities without a curated entry. Kernel entities need no
     # enablement; they render for every tenant with a read grant.
     kernel_by_entity = {entry.entity: entry for entry in KERNEL_NAVIGATION if entry.entity}
     for entry in KERNEL_NAVIGATION:
-        section = entry.section or "Core"
-        if entry.entity is not None:
-            row = by_key.get(entry.entity)
-            if row is None or str(row["module"]) != KERNEL_NAME:
-                continue
-            if not readable(entry.entity):
-                continue
-            listed.add(entry.entity)
-            staged.append(
-                (
-                    KERNEL_NAME,
-                    entity_entry(
-                        section=_nav_section(language, KERNEL_NAME, section),
-                        label=_nav_label(
-                            language, KERNEL_NAME, entry.label, entity_key=entry.entity
-                        ),
-                        entity_key=entry.entity,
-                        icon=entry.icon,
-                    ),
-                )
-            )
-        elif entry.path is not None:
-            staged.append(
-                (
-                    KERNEL_NAME,
-                    NavigationEntryOut(
-                        section=_nav_section(language, KERNEL_NAME, section),
-                        label=_nav_label(language, KERNEL_NAME, entry.label, path=entry.path),
-                        path=entry.path,
-                        icon=entry.icon,
-                    ),
-                )
-            )
+        declared = declared_entry(KERNEL_NAME, entry, entry.section or "Core")
+        if declared is not None:
+            staged.append((KERNEL_NAME, declared))
     kernel_auto = sorted(
         (key for key, row in by_key.items() if str(row["module"]) == KERNEL_NAME),
         key=lambda key: str(by_key[key]["label"]),
@@ -324,41 +323,9 @@ async def build_navigation(
         manifest = _manifest_for(module)
         title = manifest.title if manifest is not None and manifest.title else module
         for entry in manifest.navigation if manifest is not None else ():
-            section = entry.section or title
-            if entry.roles and role_set.isdisjoint(entry.roles):
-                continue
-            if entry.entity is not None:
-                row = by_key.get(entry.entity)
-                if row is None or str(row["module"]) != module:
-                    continue
-                if not readable(entry.entity):
-                    continue
-                listed.add(entry.entity)
-                staged.append(
-                    (
-                        module,
-                        entity_entry(
-                            section=_nav_section(language, module, section),
-                            label=_nav_label(
-                                language, module, entry.label, entity_key=entry.entity
-                            ),
-                            entity_key=entry.entity,
-                            icon=entry.icon,
-                        ),
-                    )
-                )
-            elif entry.path is not None:
-                staged.append(
-                    (
-                        module,
-                        NavigationEntryOut(
-                            section=_nav_section(language, module, section),
-                            label=_nav_label(language, module, entry.label, path=entry.path),
-                            path=entry.path,
-                            icon=entry.icon,
-                        ),
-                    )
-                )
+            declared = declared_entry(module, entry, entry.section or title)
+            if declared is not None:
+                staged.append((module, declared))
         # Entities without a manifest entry get an automatic row so new
         # modules appear before their manifest grows a navigation list.
         auto = sorted(

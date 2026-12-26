@@ -10,9 +10,10 @@ module upgrades, and it applies to every record of that type for your
 tenant only. Other tenants never see it. The module's flow stays the
 ceiling: your version may narrow step roles (never add approvers), add
 requirement comments and conditions, and add side stages that loop
-through one module stage — but it may never remove a module step, drop
-a module stage, replace a condition, or add a shortcut between module
-stages.
+through one module stage. It may leave a module step out. It may not
+replace a condition, add a shortcut between module stages, start records in
+another stage, let more roles edit in a stage, unlock a field the module
+locks there, or leave out the cancelled stage.
 
 ## Opening the designer
 
@@ -25,7 +26,8 @@ diagram.
 
 - **Stages** have a name, a lifecycle state (draft, submitted,
   cancelled), a badge style, the roles that may edit records sitting in
-  the stage (empty locks the stage to transitions only), fields locked
+  the stage (empty means no restriction; tick **Nobody edits in this state** to
+  allow steps only), fields locked
   read-only in the stage, and an optional SLA in hours.
 - **Steps** move one stage to another for listed roles, with an optional
   condition (for example `doc.total > 100`), an optional comment
@@ -45,7 +47,8 @@ record. Nobody can go around them with the ordinary submit right, an import
 or a bulk change.
 
 - **Submitting.** Give the flow at least one stage with the lifecycle state
-  _submitted_. Without one, records of this type can never be submitted.
+  _submitted_. The designer refuses a flow without one if records of this type
+  can be submitted.
 - **Cancelling.** If the flow has a stage with the lifecycle state
   _cancelled_, only the steps into it cancel a record. Without such a stage,
   everyone with the cancel right can cancel submitted records.
@@ -54,8 +57,9 @@ or a bulk change.
   workflow on stock entries or journal entries does not hold these back. The
   audit trail records each one with the reason.
 - **Payments.** With a workflow on payment entries, **Register payment** on an
-  invoice, or creating a payment from a bank statement line, is refused. Create the payment entry itself and take it through the
-  workflow.
+  invoice creates a draft in the first stage and opens it. The invoice stays
+  open until the payment is approved. A payment created from a bank statement
+  line waits in the same way; match it to the line after the approval.
 
 ## Changing a workflow while records exist
 
@@ -75,10 +79,28 @@ state. The command changes nothing:
 erp metadata workflow-states --tenant <slug>
 ```
 
-## Upgrades
+## When the module's own flow changes
 
-When a module upgrade removes a stage your workflow still uses, or a
-field your workflow locks, the customization is flagged orphaned (see
-[Customizing forms](customizing-forms.md)) and is not applied: the module's
-own flow applies again, or none if the module has no flow. Re-point or reset
-your workflow after such an upgrade.
+A module upgrade can add a step to the module's flow. Your workflow keeps
+working without it. Tenant Admins are told which step is new: in the designer,
+under **Overrides** in the Customize dialog, and as a notification if the
+Notifications module is enabled. To use the step, open the designer, choose
+**Add** next to it and save.
+
+## When a workflow becomes invalid
+
+A module upgrade can make your workflow invalid: it removes a field that one
+of your stages locks, or makes the module's own flow stricter, so that yours
+would now allow more. Nothing is then approved by accident:
+
+- Records of this type cannot be submitted, cancelled or moved. The message
+  says what is wrong. Drafts can still be edited, under the rules of their
+  stage.
+- Tenant Admins see the reason in the workflow designer, under **Overrides** in
+  the Customize dialog, and as a notification if the Notifications module is
+  enabled. The operator sees it in the output of `erp modules upgrade`.
+- To repair it, correct the workflow in the designer and save, or choose
+  **Reset to default**. The steps work again at once.
+
+Your custom fields count as fields, so a stage can lock them. A custom field
+that a stage locks cannot be deleted until you remove the lock.

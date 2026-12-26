@@ -193,10 +193,12 @@
             "type": "string"
           },
           "entity": {
-            "type": "string"
+            "type": "string",
+            "description": "Entity the entry opens. With a path as well, the entity that page stands for: it needs read, and the entity gets no menu entry of its own."
           },
           "path": {
-            "type": "string"
+            "type": "string",
+            "description": "Page the entry opens instead of the list of an entity."
           },
           "section": {
             "type": "string"

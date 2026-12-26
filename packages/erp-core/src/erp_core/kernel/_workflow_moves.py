@@ -89,13 +89,13 @@ async def check_workflow_moves(
         for old, new in rows
         if _lifecycle_state(new) != ((0, None) if old is None else _lifecycle_state(old))
     ]
-    initial: dict[UUID, str | None] = {}
+    initial: dict[UUID, tuple[bool, str | None]] = {}
     for old, new in moved:
         tenant_id = UUID(str(new.get("tenant_id", event.tenant_id)))
         if tenant_id not in initial:
             initial[tenant_id] = await _initial_state(event, tenant_id, entity_key)
-        start = initial[tenant_id]
-        if start is None or (old is None and _lifecycle_state(new) == (0, start)):
+        has_workflow, start = initial[tenant_id]
+        if not has_workflow or (old is None and _lifecycle_state(new) == (0, start)):
             continue
         if old is not None:
             docstatus, state = _lifecycle_state(new)
@@ -106,8 +106,10 @@ async def check_workflow_moves(
         raise WorkflowMoveError(entity_key)
 
 
-async def _initial_state(event: WriteEvent, tenant_id: UUID, entity_key: str) -> str | None:
-    """The initial state of the tenant's active workflow (``None``: no workflow)."""
+async def _initial_state(
+    event: WriteEvent, tenant_id: UUID, entity_key: str
+) -> tuple[bool, str | None]:
+    """Whether the tenant has a workflow here, valid or not, and its initial state."""
     from erp_core.db import EngineTransaction
     from erp_core.metadata.compiler import get_compiled_entity
 
@@ -118,5 +120,8 @@ async def _initial_state(event: WriteEvent, tenant_id: UUID, entity_key: str) ->
             entity_key=entity_key,
         )
     except errors.NotFound:
-        return None  # rules registered for a table whose entity left the catalog
-    return str(compiled.workflow["initial_state"]) if compiled.workflow else None
+        return False, None  # rules registered for a table whose entity left the catalog
+    if not compiled.workflow:
+        return False, None
+    initial = compiled.workflow.get("initial_state")
+    return True, str(initial) if initial else None

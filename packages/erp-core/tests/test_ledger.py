@@ -15,6 +15,7 @@ import asyncio
 import json
 import os
 import random
+import re
 import uuid
 from collections.abc import AsyncIterator
 from decimal import Decimal
@@ -385,7 +386,11 @@ async def test_post_negative_balance_refused(
             entries=[_entry("north", "a", 10, 100)],
         )
     async with engine_transaction_for_job(tenant_id=tenant_a, pool=engine_pool) as tx:
-        with pytest.raises(errors.ValidationError, match="would go negative"):
+        with pytest.raises(
+            errors.ValidationError,
+            # The whole sentence: users read it, so no ids and no Python values.
+            match=rf"^{re.escape(FLOW)} posting refused: qty balance would go negative$",
+        ):
             await post_entries(
                 tx.connection,
                 tenant_id=tenant_a,

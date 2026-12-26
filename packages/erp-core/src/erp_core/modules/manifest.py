@@ -102,7 +102,11 @@ class AvailableWhen:
 
 @dataclass(frozen=True, slots=True)
 class NavigationEntry:
-    """One menu entry from a module's ``navigation:`` list (§12)."""
+    """One menu entry from a module's ``navigation:`` list (§12).
+
+    With both ``entity`` and ``path`` it opens the path, and the entity gets
+    no automatic row: the module's page replaces the generic list.
+    """
 
     label: str
     icon: str | None = None

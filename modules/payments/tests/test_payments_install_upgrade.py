@@ -68,8 +68,9 @@ async def test_payments_install_and_resync_are_idempotent() -> None:
             row["filename"]
             for row in await admin.fetch(
                 "SELECT filename FROM meta.module_migrations WHERE module = 'payments'"
+                " ORDER BY filename"
             )
         ]
-        assert files == ["0001_init.sql"]
+        assert files == ["0001_init.sql", "0002_payment_statement_line.sql"]
     finally:
         await admin.close()

@@ -18,6 +18,8 @@ modules:
     source: builtin
   - name: exchange_rates
     source: builtin
+  - name: labels
+    source: builtin
   - name: webhooks
     source: builtin
   - name: import_export
