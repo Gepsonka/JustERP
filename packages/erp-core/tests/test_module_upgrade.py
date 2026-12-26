@@ -590,9 +590,12 @@ async def test_custom_fields_of_one_moment_have_a_fixed_order(
 ) -> None:
     """Rows of one transaction have the same time; where they are stored must not decide."""
     tenant_id, user_id = scratch_upgrade["members"][0]
-    early, late = sorted([uuid.uuid4(), uuid.uuid4()])
+    # Eight, so that they do not fall into place by chance.
+    by_id = [
+        (row_id, f"x_tie{at}") for at, row_id in enumerate(sorted(uuid.uuid4() for _ in range(8)))
+    ]
     async with admin.transaction():
-        for row_id, name in ((late, "x_late"), (early, "x_early")):
+        for row_id, name in reversed(by_id):
             await admin.execute(
                 "INSERT INTO meta.customization (id, tenant_id, target, kind, payload)"
                 " VALUES ($1, $2, $3, 'custom_field', $4::jsonb)",
@@ -602,8 +605,8 @@ async def test_custom_fields_of_one_moment_have_a_fixed_order(
                 json.dumps({"name": name, "type": "data", "label": name}),
             )
     document = await _compile(admin, tenant_id, user_id, scratch_upgrade["entity_key"])
-    names = [field.name for field in document.fields if field.name in ("x_early", "x_late")]
-    assert names == ["x_early", "x_late"]
+    names = [field.name for field in document.fields if field.name.startswith("x_tie")]
+    assert names == [name for _, name in by_id]
 
 
 async def test_name_collision_fails_loud_naming_the_field(
