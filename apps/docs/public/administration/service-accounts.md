@@ -36,16 +36,25 @@ see the page. How a program signs in is described in
 A document also needs **Read** on the records it links to. An account that
 creates sales orders needs Read on customers and on items.
 
+Comments belong to their document: an account with Read can see them, and one
+that may also create or change such documents can write them. Reading alone is not
+enough, because a comment notifies the people it mentions.
+
 Settings, users, roles, webhooks, saved reports and templates are not in the
 list: an account can't have them.
 
 ### Limit it to certain records
 
-Under **Limits** you can pick records, for example one company or one customer.
-The account then sees only documents that name them, and a new document that
-names another one is refused. If a document leaves the field empty, it is filled
-with a permitted record. Record types without a link to the limited type, such
-as items, are not limited.
+Under **Limits** you can pick records, for example one customer. The account then
+sees only this customer and the documents that link to it, and a new document that
+names another customer is refused. If a document leaves the field empty, it is
+filled with a permitted record.
+
+A limit narrows only the record types that have a link to the limited type. The
+others **stay open**: an account limited to one customer still works with every
+item. The window lists which of the chosen record types a limit does not narrow.
+Look at this list when you limit an account to a company: orders and invoices have
+no link to a company, so such a limit does not narrow them.
 
 ## Who answers for an account
 
@@ -61,10 +70,22 @@ than these people **at that moment**:
 - If you leave or are deactivated, the account can do nothing.
 - Your own User Permissions and blocked modules count for it as well.
 
-The page shows a warning on accounts with scopes that are not in effect. To take
-an account over, another administrator who holds the rights changes its scopes
-or limits, saves, issues a new secret and revokes the old one. Saving a new name
-alone doesn't make you answer for it.
+The page names who answers for each account, and warns if an account or a secret
+can't do what the scopes say.
+
+### Take an account over
+
+When somebody leaves, another administrator takes over their accounts. You need to
+hold the rights that the scopes give:
+
+1. Choose **Take over** in the warning. From then on you answer for the account.
+   Its scopes and limits stay as they are.
+2. Open the secrets. A secret issued by somebody who left does nothing any more:
+   issue a new one and put it into the program.
+3. Revoke the old secret. The warning is gone.
+
+Changing the scopes or limits yourself also makes you answer for the account.
+Saving a new name alone doesn't.
 
 ## Change a secret
 
@@ -72,7 +93,7 @@ An account can have two secrets at a time, so that you can change one without
 stopping the program:
 
 1. Choose how long the current secret still works: not at all, one day or seven
-   days.
+   days. A secret that ends sooner by itself is not made longer.
 2. Issue a new secret and put it into the program.
 3. Look at **Last sign-in** of the new secret to see that the program uses it.
    Then revoke the old one, or let it end by itself.

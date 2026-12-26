@@ -521,7 +521,6 @@ only declares its own grant:
 from __future__ import annotations
 
 from typing import Annotated
-from uuid import UUID
 
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.permissions import require_permission
@@ -560,13 +559,7 @@ async def quality_summary(
     registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
 ) -> QualitySummary:
     """Count the checks the caller may see, per result."""
-    engine = EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    engine = EngineHandle.for_request(ctx, tx, registries)
     bundle, _select_list = await read_spec(tx, engine.tenant_id, QUALITY_CHECK)
     # The filter every query needs: record rules, User Permissions, shares.
     clause, values = await record_clause(
@@ -596,6 +589,35 @@ rejects `erp_api` imports and private `erp_core` names under `modules/`.
 `require_permission(entity, right)` rejects callers without the grant
 (403); the tenant comes from the authenticated session, never from the
 request body.
+
+### Open a route to service accounts
+
+A [service account](../administration/service-accounts.md) is an identity for a
+program. It has scopes and no roles, and **every module route is closed to it**
+until you open the route with `@allow_service_accounts`, under the route decorator:
+
+```python
+from erp_core.deps import allow_service_accounts
+
+
+@router.get("/summary", response_model=QualitySummary)
+@allow_service_accounts
+async def quality_summary(...) -> QualitySummary: ...
+```
+
+Open a route only if it takes all its rights from the engine, as the example above
+does:
+
+- Make the engine with `EngineHandle.for_request(ctx, tx, registries)`. It carries
+  the scopes of an account. An `EngineHandle(...)` built by hand from the roles of
+  the request knows none, so an account sees nothing through it.
+- Ask with `require_permission(entity, right)`, `permission_bundle` and
+  `record_clause`. Scopes and limits then work without code of their own. A check
+  for the name of a role always refuses an account.
+- Leave routes for settings, or for what belongs to one person, closed.
+
+Test an open route with an account too: with the scope, without it, and with a
+limit to certain records.
 
 ### Tenant scoping (required)
 

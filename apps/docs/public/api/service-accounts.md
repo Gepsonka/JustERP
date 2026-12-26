@@ -29,7 +29,9 @@ The answer looks like this:
 
 A token works for 15 minutes. Get a new one shortly before it ends, or when the
 API answers `401`. There is no refresh token: use the secret again. Keep the
-token and reuse it, since the number of token requests per minute is limited.
+token and reuse it, since the number of token requests per minute is limited. The
+limit counts per address: programs behind the same address share it, so one that
+asks too often also stops the others there from signing in.
 
 | Answer | Meaning                                                                                                                                           |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -93,9 +95,9 @@ echo "$ORDER" | jq '{version}' |
   can read, and `GET /api/v1/meta/{entity}` describes one, with the fields and
   rights the account has.
 - **Exports** of a record type, and **reports** built in the request
-  (`POST /api/v1/reporting/run/builder`).
-- `GET /api/v1/me`, which names the account and its scopes. Use it to test the
-  connection.
+  (`POST /api/v1/m/reporting/run/builder`).
+- `GET /api/v1/me`, which returns the id the history shows for the account's
+  changes (`user_id`), the tenant and the scopes. Use it to test the connection.
 
 Every other route answers `403` and says that it is not open to service
 accounts. So does every workflow step, because a step belongs to a role.

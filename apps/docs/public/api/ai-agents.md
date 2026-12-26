@@ -35,11 +35,14 @@ ERP=https://erp.example.com
 FILE=~/.justerp/token
 mkdir -p "$(dirname "$FILE")"
 while true; do
-  jq -n '{client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET}' |
+  if jq -n '{client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET}' |
     curl -sSf -H "Content-Type: application/json" -d @- "$ERP/auth/service-account/token" |
-    jq -er .access_token > "$FILE.new" && mv "$FILE.new" "$FILE" ||
-    echo "could not renew the token, trying again" >&2
-  sleep 600
+    jq -er .access_token > "$FILE.new" && mv "$FILE.new" "$FILE"; then
+    sleep 600
+  else
+    echo "could not renew the token, trying again in 30 seconds" >&2
+    sleep 30
+  fi
 done
 ```
 

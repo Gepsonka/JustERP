@@ -63,6 +63,16 @@ only that customer, and a new document that names another one is refused. It
 uses the filter that User Permissions and record rules already go through, so
 lists, links, totals, files and exports follow without code of their own.
 
+**A limit narrows only types with a link to the limited one.** The others stay
+open, and that can be most of them: orders and invoices have no link to a company,
+so a limit to one company leaves them all visible. The dialog therefore lists the
+chosen record types that a limit does not narrow, and the API says for each type
+which types it links to. Refusing such scopes instead would make limits useless:
+an order integration for one customer needs every item.
+
+A limit on a record that the administrator can't see may stay or go, but not be
+added. Keeping it gives nobody more: the account never does more than they may do.
+
 Scopes and limits are two JSON columns of `core.service_account`. One change is
 one audit row with the old and the new value, and a request needs one read.
 
@@ -108,9 +118,13 @@ blocked modules.
   way to more rights.
 - _When the person's rights shrink later:_ the account loses the same rights
   with the next request. When the person leaves the tenant or is deactivated,
-  the account can do nothing. Another administrator takes it over by saving the
-  scopes again and issuing a new secret. The screen shows which actions are not
-  in effect and why.
+  the account can do nothing. Another administrator takes it over: they save the
+  scopes again (`PATCH` with the `scopes` as they are, "Take over" on the screen),
+  issue a new secret and revoke the old one. The screen names the person, says
+  whether they left, and shows what is not in effect, separately for the account
+  (`granted_by`) and for each secret (whoever issued it).
+- _Creating is decided at level 0._ Whoever may write fields of a higher level
+  fills them in on a new document, but may not make or amend one for that reason.
 
 "Own documents" means the account's own: a grant for owned documents only, and
 `$user.id` in a record rule, refer to the account. Record rules for a role apply
@@ -125,7 +139,8 @@ take away.
 
 - An account can have two live secrets. A new one is shown once. The one before
   it keeps working for an overlap chosen by the administrator (24 hours unless
-  they say otherwise, at most 30 days).
+  they say otherwise, at most 30 days). Every time is the database's, never that of
+  an API server. Without an overlap the earlier secret is revoked, not timed.
 - A secret is 256 random bits, so a plain SHA-256 is stored: there is nothing to
   guess that a slow hash would protect. `core.service_account_secret` keeps the
   hash, the last four characters, who issued it and when it ends. The audit
@@ -137,7 +152,8 @@ take away.
   reaches the engine. Every failure gives the same `401 invalid_client`. The
   endpoint has a rate limit per client address
   (`AUTH_SERVICE_TOKEN_RATE_LIMIT`, 30 a minute). It is separate from the one for
-  passwords, since several programs often share an address.
+  passwords, since several programs often share an address. One faulty program can
+  use up the limit for the others behind the same address.
 - The token carries `tenant_id`, `principal_type: "service"` and `secret_id`. It
   carries no scopes: they would be out of date after a change.
 - **Everything works at once.** For every request the API reads the account and
@@ -148,8 +164,8 @@ take away.
   the token and the author of its changes. The engine refuses claims for it on
   the way people sign in, so it can't get a web session token.
 - Deleting an account keeps its row (`deleted_at`), so the history still shows
-  its name. Its scopes are emptied, its secrets revoked and the identity user is
-  removed.
+  its name. Its scopes are emptied, its secrets revoked, and the identity user and
+  the answers stored for repeated requests are removed.
 
 ### 5. What happens where
 
@@ -163,7 +179,7 @@ take away.
 | Record rules                                                                                                | applied, see section 3                                                                                                                                                                                                                                                   |
 | Shares                                                                                                      | never count for an account, not even a share with everybody; an account can't share                                                                                                                                                                                      |
 | Files                                                                                                       | follow their document                                                                                                                                                                                                                                                    |
-| Comments                                                                                                    | reading and writing need `read` on the document, as for people                                                                                                                                                                                                           |
+| Comments                                                                                                    | reading needs `read` on the document; writing needs `create` or `write` as well, since a comment notifies people                                                                                                                                                         |
 | Exports                                                                                                     | need `export` (and `read`) on the record type, by the same check as for people; an account sees its own exports only, and the file goes with the scope                                                                                                                   |
 | Reports                                                                                                     | a report built on one record type needs `report`; saved reports and query reports are refused, since their access is a list of roles. Report files are refused too: the worker writes them with the roles its requester has at that moment, and does not load an account |
 | Metadata                                                                                                    | the description of a record type needs `read` on it, with the fields the account may see; the menu lists the types it can read                                                                                                                                           |
