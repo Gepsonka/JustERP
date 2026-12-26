@@ -57,11 +57,12 @@ export async function makeReceipt(
 
 /** The supplier's other recent orders, so an approver notices a split purchase. */
 export interface RelatedOrders {
-  count: number;
+  /** `null` when the reader may not see the supplier. */
+  count: number | null;
   /** More orders exist than were counted. */
   more: boolean;
-  /** Their approval values together, in `currency` (the base currency). */
-  total: string;
+  /** Their approval values together, in `currency` (the base currency); `null` when unknown. */
+  total: string | null;
   currency: string;
   days: number;
 }

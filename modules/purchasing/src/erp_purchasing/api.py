@@ -258,9 +258,14 @@ async def make_receipt(
 class RelatedOrdersResponse(BaseModel):
     """What else goes to an order's supplier (issue #426)."""
 
-    count: int = Field(description="Other orders to the supplier")
+    count: int | None = Field(
+        description="Other orders to the supplier; null when the caller may not see the supplier"
+    )
     more: bool = Field(description="More orders exist than were counted")
-    total: Decimal = Field(description="Their approval values together, in the base currency")
+    total: Decimal | None = Field(
+        description="Their approval values together, in the base currency; null when one of the"
+        " values is hidden from the caller or missing"
+    )
     currency: str = Field(description="The company's base currency")
     days: int = Field(description="How many days back orders are counted, by creation")
 
@@ -289,10 +294,16 @@ async def related_orders(
     """
     engine = _engine(ctx, tx, registries)
     order = await read_document(engine, ORDER, order_id)
+    currency = await base_currency(engine, tx.connection, tenant_id=engine.tenant_id)
+    supplier = order.get("supplier")
+    if supplier is None:
+        return RelatedOrdersResponse(
+            count=None, more=False, total=None, currency=currency, days=RELATED_DAYS
+        )
     since = datetime.now(UTC) - timedelta(days=RELATED_DAYS)
     filters = {
         "and": [
-            {"field": "supplier", "op": "=", "value": str(order["supplier"])},
+            {"field": "supplier", "op": "=", "value": str(supplier)},
             {"field": "id", "op": "!=", "value": str(order_id)},
             {"field": "docstatus", "op": "!=", "value": 2},
             {"field": "workflow_state", "op": "not_in", "value": NOT_SENT},
@@ -302,10 +313,12 @@ async def related_orders(
     page = await list_documents(
         engine, ORDER, filters=json.dumps(filters), fields="approval_cents", limit=RELATED_LIMIT
     )
+    values = [item.get("approval_cents") for item in page["items"]]
+    known = [value for value in values if value is not None]
     return RelatedOrdersResponse(
-        count=len(page["items"]),
+        count=len(values),
         more=page["next_cursor"] is not None,
-        total=Decimal(sum(item["approval_cents"] or 0 for item in page["items"])) / 100,
-        currency=await base_currency(engine, tx.connection, tenant_id=engine.tenant_id),
+        total=Decimal(sum(known)) / 100 if len(known) == len(values) else None,
+        currency=currency,
         days=RELATED_DAYS,
     )

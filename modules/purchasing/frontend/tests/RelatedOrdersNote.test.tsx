@@ -53,6 +53,17 @@ describe("RelatedOrdersNote", () => {
     expect(note).toHaveTextContent("together HUF 5+");
   });
 
+  it("says so when the total or the supplier is hidden", async () => {
+    answer({ ...FOUND, count: 2, total: null });
+    show(WAITING);
+    expect(await screen.findByText(/2 other orders/)).toHaveTextContent(
+      "in the last 30 days. The total is not available.",
+    );
+    answer({ ...FOUND, count: null, total: null });
+    show(WAITING);
+    expect(await screen.findByText(/you may not see the supplier/)).toHaveRole("note");
+  });
+
   it("stays away without other orders, without the right, and in other states", async () => {
     const none = answer({ ...FOUND, count: 0 });
     show(WAITING);

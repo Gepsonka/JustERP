@@ -4471,9 +4471,16 @@
         "description": "What else goes to an order's supplier (issue #426).",
         "properties": {
           "count": {
-            "description": "Other orders to the supplier",
-            "title": "Count",
-            "type": "integer"
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Other orders to the supplier; null when the caller may not see the supplier",
+            "title": "Count"
           },
           "currency": {
             "description": "The company's base currency",
@@ -4491,9 +4498,16 @@
             "type": "boolean"
           },
           "total": {
-            "description": "Their approval values together, in the base currency",
-            "title": "Total",
-            "type": "string"
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Their approval values together, in the base currency; null when one of the values is hidden from the caller or missing",
+            "title": "Total"
           }
         },
         "required": [

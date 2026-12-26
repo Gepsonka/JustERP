@@ -29,6 +29,8 @@
   "purchasing.error.approval_limit_missing": "This order was saved before orders had an approval limit. The buyer saves it again and sends it for approval. Reject an order that already waits, so the buyer can revise it. Or a Tenant Admin saves the Purchasing Settings, which sets the limit on all open orders.",
   "purchasing.error.receipt_price": "The price in line {line} differs from the order. Leave it empty or enter the price on the order, {price}.",
   "purchasing.related.summary": "{count, plural, one {{shown} other order} other {{shown} other orders}} to this supplier in the last {days} days, together {total}",
+  "purchasing.related.no_total": "{count, plural, one {{shown} other order} other {{shown} other orders}} to this supplier in the last {days} days. The total is not available.",
+  "purchasing.related.unavailable": "Other orders to this supplier cannot be shown: you may not see the supplier.",
   "purchasing.PurchaseOrder.label": "Purchase Order",
   "purchasing.PurchaseOrder.fields.supplier.label": "Supplier",
   "purchasing.PurchaseOrder.fields.order_date.label": "Order date",

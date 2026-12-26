@@ -12,16 +12,21 @@ import json
 from collections.abc import AsyncIterator
 from pathlib import Path
 from types import SimpleNamespace
-from typing import Any
+from typing import Annotated, Any
 from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.db import engine_transaction_for
+from erp_core.deps import RequestContext, TransactionContext, get_request_context
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.sdk import submit_document
 from erp_purchasing import approval
+from erp_purchasing.api import RegistriesContext, _engine
 from erp_purchasing.invoice_sources import InvoiceSourcesService
+from fastapi import Depends
 from purchasing_helpers import ADMIN_DSN, api_request, app_for
 from test_purchasing_flow import (
     MAKE_RECEIPT,
@@ -67,6 +72,7 @@ async def shop(purchasing_tenants: dict[str, Any]) -> AsyncIterator[dict[str, An
             "DELETE FROM masterdata.currency WHERE tenant_id = $1",
         ):
             await admin.execute(statement, tenant_id)
+        invalidate_all_cached()
         await admin.close()
 
 
@@ -446,7 +452,10 @@ MESSAGES = json.loads((MODULE_DIR / "src/erp_purchasing/i18n/en.json").read_text
 
 
 def _refused(response: Any, code: str) -> None:
+    """Refused with this message, and without blaming a field the form does not show."""
     assert response.status_code == 400, response.text
+    if code.startswith("approval_"):
+        assert not response.json().get("errors"), response.text
     start = MESSAGES[f"purchasing.error.{code}"].split("{")[0]
     assert response.json()["detail"].startswith(start), response.text
 
@@ -501,6 +510,50 @@ async def test_a_changed_base_currency_outdates_the_order(shop: dict[str, Any]) 
         "approval_outdated",
     )
     _refused(await _send(shop, draft), "approval_outdated")
+
+
+async def test_a_rate_against_another_base_currency_does_not_count(shop: dict[str, Any]) -> None:
+    """Also when the order is worth less now: its rate means nothing any more."""
+    await _quote(shop, "EUR", "1.1")
+    order = await _order(shop, _line(shop, "1", "1000"), currency_code="EUR")
+    await _set_base(shop, "EUR")
+    _refused(await _send(shop, order), "approval_outdated")
+
+
+async def test_an_order_submitted_past_its_workflow_is_checked_too(shop: dict[str, Any]) -> None:
+    """The check under the row lock, which no step before it can replace."""
+    manager = shop["manager"]
+
+    @manager.post("/past-the-workflow/{order_id}")
+    async def _submit(
+        order_id: UUID,
+        version: int,
+        ctx: Annotated[RequestContext, Depends(get_request_context)],
+        tx: TransactionContext,
+        registries: RegistriesContext,
+    ) -> dict[str, Any]:
+        engine = _engine(ctx, tx, registries)
+        return await submit_document(
+            engine, ORDER, order_id, {"version": version}, skip_workflow="test of the check"
+        )
+
+    await _quote(shop, "EUR", "0.5")
+    current, outdated = [
+        await _order(shop, _line(shop, "1", rate), currency_code="EUR")
+        for rate in ("100", "190000")
+    ]
+    await _quote(shop, "EUR", "0.54", day="2026-02-01")
+    accepted, refused = [
+        await api_request(
+            manager,
+            "POST",
+            f"/past-the-workflow/{order['id']}",
+            params={"version": order["version"]},
+        )
+        for order in (current, outdated)
+    ]
+    assert accepted.is_success, accepted.text
+    _refused(refused, "approval_outdated")
 
 
 @pytest.mark.parametrize("currency", ["USD", "EUR"])
@@ -784,7 +837,14 @@ async def test_the_approver_sees_what_else_goes_to_the_supplier(shop: dict[str, 
         await _order(shop, _line(shop, "1", rate))
         for rate in ("1", "90000.5", "20", "300", "4000", "50000", "600000")
     ]
-    for order in (judged, waiting):
+    other = await api_request(
+        manager,
+        "POST",
+        "/api/v1/resource/purchasing.Supplier",
+        json={"supplier_name": "Another Supply"},
+    )
+    elsewhere = await _order(shop, _line(shop, "1", "7"), supplier=other.json()["id"])
+    for order in (judged, waiting, elsewhere):
         await _send(shop, order)
     for order in (approved, cancelled, old):
         assert await _who_approves(shop, order) == ("director" if order is old else "manager")
@@ -824,6 +884,48 @@ async def test_the_related_orders_say_when_there_are_more(
     await _send(shop, second)
     related = (await _related(shop["manager"], judged)).json()
     assert (related["count"], related["more"]) == (1, True)
+
+
+async def _hide(shop: dict[str, Any], field: str) -> None:
+    """Raise ``field`` of the order above what the shop's roles may read."""
+    await shop["admin"].execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'property_override', $3)",
+        shop["tenant_id"],
+        ORDER,
+        json.dumps({"field": field, "property": "permlevel", "value": 1}),
+    )
+    invalidate_all_cached()
+
+
+async def test_a_hidden_supplier_is_said_to_be_hidden(shop: dict[str, Any]) -> None:
+    judged, waiting = [await _order(shop, _line(shop, "1", "7")) for _ in range(2)]
+    await _send(shop, waiting)
+    await _hide(shop, "supplier")
+    related = await _related(shop["director"], judged)
+    assert related.status_code == 200, related.text
+    assert (related.json()["count"], related.json()["total"]) == (None, None)
+
+
+async def test_a_hidden_value_leaves_the_count(shop: dict[str, Any]) -> None:
+    judged, waiting = [await _order(shop, _line(shop, "1", "7")) for _ in range(2)]
+    await _send(shop, waiting)
+    await _hide(shop, "approval_cents")
+    related = await _related(shop["director"], judged)
+    assert related.status_code == 200, related.text
+    assert (related.json()["count"], related.json()["total"]) == (1, None)
+
+
+async def test_an_order_without_a_value_is_not_worth_nothing(shop: dict[str, Any]) -> None:
+    judged, waiting, unvalued = [await _order(shop, _line(shop, "1", "70")) for _ in range(3)]
+    for order in (waiting, unvalued):
+        await _send(shop, order)
+    await shop["admin"].execute(
+        "UPDATE purchasing.purchase_order SET approval_cents = NULL WHERE id = $1",
+        UUID(unvalued["id"]),
+    )
+    related = (await _related(shop["director"], judged)).json()
+    assert (related["count"], related["total"]) == (2, None)
 
 
 async def test_the_buyer_revises_a_rejected_order(shop: dict[str, Any]) -> None:

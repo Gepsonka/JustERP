@@ -461,7 +461,7 @@ async def _check_approval_basis(
     )
     value, limit = row["approval_cents"], row["approval_limit_cents"]
     if limit is None:
-        raise _outdated("approval_limit_missing", field="approval_limit_cents")
+        raise _outdated("approval_limit_missing")
     if value is not None and value > limit:
         return  # the Director's transition: nothing is stricter
     try:
@@ -469,14 +469,14 @@ async def _check_approval_basis(
     except errors.ValidationError as exc:
         if value is None:
             raise  # an amendment nobody entered a rate on yet
-        raise _outdated("approval_outdated", field="approval_cents") from exc
+        raise _outdated("approval_outdated") from exc
     if (
         value is None
         or now.exchange_rate != row["exchange_rate"]
         or now.approval_cents is None
         or now.approval_cents > now.approval_limit_cents
     ):
-        raise _outdated("approval_outdated", field="approval_cents")
+        raise _outdated("approval_outdated")
 
 
 _OUTDATED_MESSAGES: Final[Mapping[str, str]] = {
@@ -493,10 +493,10 @@ _OUTDATED_MESSAGES: Final[Mapping[str, str]] = {
 }
 
 
-def _outdated(kind: str, *, field: str) -> errors.ValidationError:
+def _outdated(kind: str) -> errors.ValidationError:
+    """No field is named: the form shows neither the value nor the limit."""
     return errors.ValidationError(
         f"{ORDER} cannot be approved: {_OUTDATED_MESSAGES[kind]}",
-        field_errors=[{"field": field, "message": "save the order again"}],
         code=f"purchasing.error.{kind}",
     )
 
