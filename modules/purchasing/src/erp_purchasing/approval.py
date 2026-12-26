@@ -16,7 +16,11 @@ so both are integers.
 The base currency is the platform's one definition (``invoicing.invoices``:
 Invoice Settings, the country pack, USD). An order in another currency needs
 a rate. The latest quote in Master data fills an empty one and checks an
-entered one; the buyer enters the rate, and a wrong one would lower the value.
+entered one; the buyer enters the rate, and a low one would lower the value.
+So the value goes by whichever of the two is higher.
+
+An order counts as approved in ``Approved`` and in the stages a company adds
+after it (:func:`approved_states`).
 """
 
 from __future__ import annotations
@@ -30,16 +34,21 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.countries import country_pack_for_tenant
+from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.sdk import EngineTransaction
 
 from erp_purchasing.totals import CURRENCY_SERVICE, to_decimal
 
 __all__ = [
+    "APPROVED",
     "DEFAULT_LIMIT",
     "DEFAULT_TOLERANCE",
     "DIRECTOR_ONLY",
     "SETTINGS",
     "Approval",
+    "OrderRate",
     "Settings",
+    "approved_states",
     "base_currency",
     "limit_cents",
     "load_settings",
@@ -47,6 +56,9 @@ __all__ = [
     "order_rate",
     "positive_total",
 ]
+
+#: The workflow state an approval leads to.
+APPROVED: Final = "Approved"
 
 #: The settings entity that holds the limit.
 SETTINGS: Final = "purchasing.PurchasingSettings"
@@ -72,14 +84,23 @@ _FALLBACK_CURRENCY: Final = "USD"
 
 @dataclass(frozen=True, slots=True)
 class Approval:
-    """What the workflow compares, and the rate the value was converted at.
+    """What the workflow compares, and the order's exchange rate.
 
-    An order in the base currency has no rate.
+    An order in the base currency has no rate. One in another currency without
+    a rate has no value either: nobody can approve it.
     """
 
     exchange_rate: Decimal | None
-    approval_cents: int
+    approval_cents: int | None
     approval_limit_cents: int
+
+
+@dataclass(frozen=True, slots=True)
+class OrderRate:
+    """An order's rate to the base currency, and the latest quote that checked it."""
+
+    rate: Decimal | None
+    quote: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,31 +191,34 @@ async def order_rate(
     base: str,
     entered: Any,
     tolerance: Decimal,
-    carried_over: bool = False,
-) -> tuple[Decimal | None, bool]:
-    """The order's rate to the base currency, and whether a quote confirms it.
+    amended: bool = False,
+) -> OrderRate | None:
+    """The order's rate; ``None`` for an order in the base currency.
 
-    ``carried_over``: nobody entered the rate on this document (an amendment
-    copied it), so the latest quote replaces it. ``None`` for an order in the
-    base currency. Refuses a missing rate without a quote to fill it, a rate that is not
+    ``amended``: the rate was copied from the cancelled original, perhaps
+    against another base currency. Only the latest quote replaces it; without
+    one the rate stays empty, and the buyer enters it before anything else.
+    Refuses a missing rate without a quote to fill it, a rate that is not
     positive, and one more than ``tolerance`` percent from the latest quote.
     """
     if currency == base:
-        return None, True
+        return None
     quote = await _latest_quote(ctx, connection, tenant_id=tenant_id, currency=currency, base=base)
-    if carried_over and quote is not None:
+    if amended:
+        if quote is None:
+            return OrderRate(None, None)
         entered = None
     if entered is None:
         if quote is None:
             raise _rate_error("missing_exchange_rate", currency=currency, base=base)
         # A tiny quote keeps its first digits instead of becoming zero.
         rate = quote.quantize(_RATE_QUANTUM, rounding=ROUND_HALF_UP)
-        return (rate if rate > 0 else quote), True
+        return OrderRate(rate if rate > 0 else quote, quote)
     rate = to_decimal(entered)
     if not rate.is_finite() or rate <= 0:
         raise _rate_error("invalid_exchange_rate", currency=currency, base=base)
     if quote is None:
-        return rate, False
+        return OrderRate(rate, None)
     if abs(rate - quote) > quote * tolerance / 100:
         raise _rate_error(
             "implausible_exchange_rate",
@@ -204,18 +228,48 @@ async def order_rate(
             rate=f"{rate.normalize():f}",
             quote=f"{quote.quantize(_RATE_QUANTUM).normalize():f}",
         )
-    return rate, True
+    return OrderRate(rate, quote)
 
 
-def order_approval(
-    total: Decimal, *, rate: Decimal | None, limit: int, rate_checked: bool
-) -> Approval:
-    """What the workflow compares for a positive ``total`` in the order's currency."""
-    return Approval(
-        exchange_rate=rate,
-        approval_cents=_cents(total if rate is None else total * rate),
-        approval_limit_cents=limit if rate_checked else DIRECTOR_ONLY,
+def order_approval(total: Decimal, *, rate: OrderRate | None, limit: int) -> Approval:
+    """What the workflow compares for a positive ``total`` in the order's currency.
+
+    The tolerance is for the supplier's rate, not for the limit: a rate below
+    the latest quote does not lower the value.
+    """
+    if rate is None:
+        return Approval(None, _cents(total), limit)
+    if rate.rate is None:
+        return Approval(None, None, DIRECTOR_ONLY)
+    if rate.quote is None:
+        return Approval(rate.rate, _cents(total * rate.rate), DIRECTOR_ONLY)
+    return Approval(rate.rate, _cents(total * max(rate.rate, rate.quote)), limit)
+
+
+async def approved_states(connection: Any, *, tenant_id: UUID) -> frozenset[str]:
+    """The workflow states of an order that may be received and invoiced.
+
+    :data:`APPROVED`, and the submitted states of the company's own workflow
+    that a document reaches only through it. An invalid workflow adds none.
+    """
+    compiled, _ = await get_compiled_entity(
+        EngineTransaction(connection, tenant_id=tenant_id),
+        tenant_id=tenant_id,
+        entity_key="purchasing.PurchaseOrder",
     )
+    workflow: Any = compiled.workflow
+    if not workflow or compiled.workflow_problem is not None:
+        return frozenset({APPROVED})
+    unapproved: set[str] = set()
+    pending = [str(workflow["initial_state"])]
+    while pending:
+        state = pending.pop()
+        if state == APPROVED or state in unapproved:
+            continue
+        unapproved.add(state)
+        pending += [str(step["to"]) for step in workflow["transitions"] if step["from"] == state]
+    submitted = {str(state["name"]) for state in workflow["states"] if state["docstatus"] == 1}
+    return frozenset(submitted - unapproved) | {APPROVED}
 
 
 _RATE_MESSAGES: Final[Mapping[str, str]] = {

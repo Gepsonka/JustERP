@@ -80,10 +80,17 @@ The value compared with the limit can differ from the grand total:
 - **Other currencies are converted** at the order's exchange rate. Leave the
   rate empty to use the latest Currency Rate from Master data. A rate you enter
   may differ from the latest one by at most 10%; a Tenant Admin can change this
-  in Purchasing Settings. An order without any rate
-  cannot be saved.
+  in Purchasing Settings. If your rate is the lower one, the value goes by the
+  latest rate. An order without any rate cannot be saved.
 - **A rate nobody can check** needs the Director, whatever the amount. This
   happens when Master data has no rate for the currency.
+
+The value is checked again when the order is sent and when it is approved. If
+the exchange rate, the base currency or the limit has changed so that it would
+now need more than a Purchase Manager, the step is refused: save the order
+again with the current rate and send it again. An order that already waits is
+rejected first, then revised. An amendment in another currency takes the latest
+rate; if Master data has none, enter the rate before you send it.
 
 The base currency is the one in Invoice Settings, else that of your country
 pack, else USD.

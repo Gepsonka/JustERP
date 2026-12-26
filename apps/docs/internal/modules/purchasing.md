@@ -88,16 +88,22 @@ Director:
 - It is in the base currency: `invoicing.invoices` when that feature is on,
   else the country pack's currency, else USD.
 - The rate is compared with **today's** quote, never the one of the order
-  date, because the buyer chooses that date. An amendment takes the latest
-  quote. `rate_tolerance_percent` of the settings is how far they may differ.
+  date, because the buyer chooses that date. The value goes by the higher of
+  rate and quote. An amendment takes the latest quote; without one its rate and
+  value stay empty, since the copied rate may be against an older base currency. `rate_tolerance_percent` of the settings is how far they may differ.
   Without a quote `approval_limit_cents` is `-1` (`DIRECTOR_ONLY`).
 - The limit is `purchasing.PurchasingSettings.approval_limit`. Only the Tenant
   Admin may write it. `reroute_open_orders` copies a new limit to all drafts,
   so they get a new version and an approval in flight answers 409.
-- Transitions run no module hook before their condition, so the condition goes
-  by what the last save stored. `before_submit` computes it again and refuses
-  if the answer is stricter now.
-- An order counts as approved only in the state `Approved`, not by `docstatus`.
+- The condition goes by what the last save stored. `_check_approval_basis`
+  values the order again, with today's quote and base currency, and refuses if
+  the answer is stricter now: in `before_transition` when the order is sent for
+  approval or approved, and in `before_submit` under the row lock.
+- An order without `approval_limit_cents` (saved before the limit existed) gets
+  its own message, and `MissingLimitNote` shows it on the form.
+- An order counts as approved in the states `approved_states` returns, not by
+  `docstatus`: `Approved`, and a company's own submitted stages that are only
+  reached through it.
   `make-receipt`, the receipt submit and `purchasing.invoice_sources` check it.
   The receipt submit locks the order before it looks.
 
@@ -151,7 +157,8 @@ cancel rolls back.
 
 Change the entity metadata and generate the next migration; never edit an
 applied one. An order saved before `0002` has no approval limit, so it cannot
-be approved: reject it, and the buyer revises and saves it.
+be approved: reject it, and the buyer revises and saves it, or save the
+Purchasing Settings, which sets the limit on every open order.
 
 ## Open questions for the platform
 

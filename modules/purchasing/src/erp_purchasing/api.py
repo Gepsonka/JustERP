@@ -36,7 +36,8 @@ from erp_core.sdk import (
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from erp_purchasing.hooks import APPROVED, remaining_for_order
+from erp_purchasing.approval import approved_states
+from erp_purchasing.hooks import remaining_for_order
 from erp_purchasing.totals import to_decimal
 
 ORDER = "purchasing.PurchaseOrder"
@@ -153,7 +154,9 @@ async def make_receipt(
     ):
         raise forbidden(ORDER, "write")
 
-    if int(order.get("docstatus", 0)) != 1 or order.get("workflow_state") != APPROVED:
+    if int(order.get("docstatus", 0)) != 1 or order.get(
+        "workflow_state"
+    ) not in await approved_states(tx.connection, tenant_id=engine.tenant_id):
         raise errors.ValidationError(
             f"{ORDER} {order['name']} is not approved",
             field_errors=[{"field": "purchase_order", "message": "only approved orders receive"}],

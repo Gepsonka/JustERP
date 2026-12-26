@@ -11,7 +11,7 @@ from __future__ import annotations
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
-from erp_purchasing.approval import order_approval, positive_total
+from erp_purchasing.approval import DIRECTOR_ONLY, OrderRate, order_approval, positive_total
 from erp_purchasing.totals import (
     OrderLineInput,
     compute_line_amount,
@@ -97,13 +97,21 @@ def test_the_approval_value_ignores_negative_lines_and_rounds_up() -> None:
     ]
     total = positive_total(lines, resolve_rounder(None))
     assert total == Decimal("1100000.00")
-    basis = order_approval(total, rate=Decimal("0.0000333"), limit=5000, rate_checked=True)
+    basis = order_approval(
+        total, rate=OrderRate(Decimal("0.0000333"), Decimal("0.0000333")), limit=5000
+    )
     assert (basis.approval_cents, basis.approval_limit_cents) == (3663, 5000)
     # A fraction of a cent above the limit is above the limit.
-    above = order_approval(Decimal("50.001"), rate=None, limit=5000, rate_checked=True)
+    above = order_approval(Decimal("50.001"), rate=None, limit=5000)
     assert above.approval_cents == 5001
-    unchecked = order_approval(Decimal(0), rate=Decimal(1), limit=5000, rate_checked=False)
-    assert unchecked.approval_cents > unchecked.approval_limit_cents
+    unchecked = order_approval(Decimal(0), rate=OrderRate(Decimal(1), None), limit=5000)
+    assert (unchecked.approval_cents, unchecked.approval_limit_cents) == (0, DIRECTOR_ONLY)
+    # The higher of the two rates counts, whichever way they differ.
+    for rate, quote in (("1.9", "2"), ("2", "1.9")):
+        valued = order_approval(
+            Decimal(10), rate=OrderRate(Decimal(rate), Decimal(quote)), limit=5000
+        )
+        assert (valued.exchange_rate, valued.approval_cents) == (Decimal(rate), 2000)
 
 
 def test_resolve_rounder_falls_back_without_masterdata() -> None:

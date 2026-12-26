@@ -94,6 +94,21 @@ describe("MakeReceiptButton", () => {
     expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 
+  it.each(["Draft", "Pending Approval", "Rejected", null])(
+    "renders nothing for an order submitted without its approval (%s)",
+    (workflowState) => {
+      mockFetch(() => ({}));
+      renderButton(<MakeReceiptButton {...APPROVED} workflowState={workflowState} />);
+      expect(screen.queryByRole("button")).not.toBeInTheDocument();
+    },
+  );
+
+  it("is offered in a company's own stage after the approval", () => {
+    mockFetch(() => ({}));
+    renderButton(<MakeReceiptButton {...APPROVED} workflowState="Sent" />);
+    expect(screen.getByRole("button")).toBeInTheDocument();
+  });
+
   it("receives all remaining quantities and navigates to the receipt", async () => {
     const { calls, bodies } = mockFetch((url, init) => {
       if (init?.method === "POST") {

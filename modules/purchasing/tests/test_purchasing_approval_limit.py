@@ -10,6 +10,8 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator
+from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID, uuid4
 
@@ -17,6 +19,8 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.db import engine_transaction_for
+from erp_core.modules.features import invalidate_feature_cache
+from erp_purchasing import approval
 from erp_purchasing.invoice_sources import InvoiceSourcesService
 from purchasing_helpers import ADMIN_DSN, api_request, app_for
 from test_purchasing_flow import (
@@ -31,6 +35,7 @@ from test_purchasing_flow import (
 
 pytestmark = pytest.mark.db
 
+MODULE_DIR = Path(__file__).resolve().parents[1]
 SETTINGS = "/api/v1/settings/purchasing.PurchasingSettings"
 MANAGER_ROLES = ("Purchase Manager", "Purchase User", "Stock Manager")
 
@@ -53,7 +58,10 @@ async def shop(purchasing_tenants: dict[str, Any]) -> AsyncIterator[dict[str, An
             "masters": await _seed_masters(manager, tag="LIM"),
         }
     finally:
+        invalidate_feature_cache()
         for statement in (
+            "DELETE FROM invoicing.invoice_settings WHERE tenant_id = $1",
+            "DELETE FROM meta.customization WHERE tenant_id = $1",
             "DELETE FROM purchasing.purchasing_settings WHERE tenant_id = $1",
             "DELETE FROM masterdata.currency_rate WHERE tenant_id = $1",
             "DELETE FROM masterdata.currency WHERE tenant_id = $1",
@@ -325,7 +333,8 @@ async def test_an_implausible_rate_is_refused(shop: dict[str, Any], rate: str) -
     refused = await _try_order(shop, line, currency_code="EUR", exchange_rate=rate)
     assert refused.status_code == 400, refused.text
     order = await _order(shop, line, currency_code="EUR", exchange_rate="1.19")
-    assert order["approval_cents"] == 10_710_000
+    # The supplier's rate stays, but it does not lower the value.
+    assert (order["exchange_rate"], order["approval_cents"]) == ("1.19", 10_800_000)
     changed = await _patch(shop, order, exchange_rate=rate)
     assert changed.status_code == 400, changed.text
 
@@ -381,8 +390,243 @@ async def test_an_amendment_takes_the_latest_rate(shop: dict[str, Any]) -> None:
 
 
 # ---------------------------------------------------------------------------
+# The rate, the base currency or the limit changed after the last save
+# ---------------------------------------------------------------------------
+async def _send(shop: dict[str, Any], order: dict[str, Any]) -> Any:
+    return await _transition(
+        shop["manager"], ORDER, order["id"], "Submit for Approval", order["version"]
+    )
+
+
+async def _set_base(shop: dict[str, Any], currency: str) -> None:
+    admin, tenant_id = shop["admin"], shop["tenant_id"]
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 'invoicing', 'enabled') ON CONFLICT DO NOTHING",
+        tenant_id,
+    )
+    invalidate_feature_cache()
+    await admin.execute(
+        "INSERT INTO invoicing.invoice_settings (tenant_id, name, base_currency)"
+        " VALUES ($1, 'Settings', $2)",
+        tenant_id,
+        currency,
+    )
+
+
+#: What each refusal says, from the module's catalog.
+MESSAGES = json.loads((MODULE_DIR / "src/erp_purchasing/i18n/en.json").read_text("utf-8"))
+
+
+def _refused(response: Any, code: str) -> None:
+    assert response.status_code == 400, response.text
+    start = MESSAGES[f"purchasing.error.{code}"].split("{")[0]
+    assert response.json()["detail"].startswith(start), response.text
+
+
+async def test_a_quote_corrected_while_the_order_waits(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "0.11")
+    order = await _order(shop, _line(shop, "1", "900000"), currency_code="EUR")
+    assert order["approval_cents"] == 9_900_000
+    sent = await _send(shop, order)
+    await _quote(shop, "EUR", "1.1", day="2026-02-01")
+    approve = await _transition(
+        shop["manager"], ORDER, order["id"], "Approve", sent.json()["version"]
+    )
+    _refused(approve, "approval_outdated")
+    assert "Reject an order that already waits" in approve.json()["detail"]
+
+
+async def test_a_quote_within_the_tolerance_can_still_pass_the_limit(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "1.0")
+    order = await _order(shop, _line(shop, "1", "95000"), currency_code="EUR")
+    sent = await _send(shop, order)
+    await _quote(shop, "EUR", "1.04", day="2026-02-01")
+    version = sent.json()["version"]
+    await _quote(shop, "EUR", "1.09", day="2026-02-02")
+    _refused(
+        await _transition(shop["manager"], ORDER, order["id"], "Approve", version),
+        "approval_outdated",
+    )
+    await _quote(shop, "EUR", "1.05", day="2026-02-03")
+    approved = await _transition(shop["manager"], ORDER, order["id"], "Approve", version)
+    assert approved.status_code == 200, approved.text
+
+
+async def test_an_old_draft_is_caught_when_it_is_sent(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "0.5")
+    order = await _order(shop, _line(shop, "1", "190000"), currency_code="EUR")
+    await _quote(shop, "EUR", "1.1", day="2026-02-01")
+    _refused(await _send(shop, order), "approval_outdated")
+    saved = await _patch(shop, order, exchange_rate="1.1")
+    assert saved.json()["approval_cents"] == 20_900_000, saved.text
+    assert await _who_approves(shop, saved.json()) == "director"
+
+
+async def test_a_changed_base_currency_outdates_the_order(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "1.1")
+    waiting = await _order(shop, _line(shop, "1", "90000"), currency_code="EUR")
+    draft = await _order(shop, _line(shop, "1", "90000"), currency_code="EUR")
+    sent = await _send(shop, waiting)
+    await _set_base(shop, "HUF")
+    _refused(
+        await _transition(shop["manager"], ORDER, waiting["id"], "Approve", sent.json()["version"]),
+        "approval_outdated",
+    )
+    _refused(await _send(shop, draft), "approval_outdated")
+
+
+@pytest.mark.parametrize("currency", ["USD", "EUR"])
+async def test_an_amendment_keeps_no_rate_nobody_checked(
+    shop: dict[str, Any], currency: str
+) -> None:
+    """The original's rate was stated against the base currency of that time."""
+    rate = {} if currency == "USD" else {"exchange_rate": "1.1"}
+    order = await _order(shop, _line(shop, "1", "100"), currency_code=currency, **rate)
+    assert await _who_approves(shop, order) == ("manager" if currency == "USD" else "director")
+    path = f"/api/v1/resource/{ORDER}/{order['id']}"
+    approved = (await api_request(shop["manager"], "GET", path)).json()
+    cancelled = await _transition(
+        shop["manager"], ORDER, order["id"], "Cancel", approved["version"]
+    )
+    await _set_base(shop, "HUF")
+    amended = await _transition(
+        shop["manager"], ORDER, order["id"], "amend", cancelled.json()["version"]
+    )
+    assert amended.status_code == 200, amended.text
+    draft = amended.json()
+    assert (draft["currency_code"], draft["exchange_rate"], draft["approval_cents"]) == (
+        currency,
+        None,
+        None,
+    )
+    _refused(await _send(shop, draft), "missing_exchange_rate")
+    _refused(await _patch(shop, draft), "missing_exchange_rate")
+    entered = await _patch(shop, draft, exchange_rate="400")
+    assert entered.json()["approval_cents"] == 4_000_000, entered.text
+    assert await _who_approves(shop, entered.json()) == "director"
+
+
+async def test_an_order_from_before_the_limit_says_what_to_do(shop: dict[str, Any]) -> None:
+    waiting = await _order(shop, _line(shop, "1", "900"))
+    draft = await _order(shop, _line(shop, "1", "900"))
+    version = (await _send(shop, waiting)).json()["version"]
+    await shop["admin"].execute(
+        "UPDATE purchasing.purchase_order SET approval_limit_cents = NULL WHERE tenant_id = $1",
+        shop["tenant_id"],
+    )
+    for app, action in ((shop["manager"], "Approve"), (shop["director"], "Approve (Director)")):
+        refused = await _transition(app, ORDER, waiting["id"], action, version)
+        _refused(refused, "approval_limit_missing")
+        assert "saves the Purchasing Settings" in refused.json()["detail"]
+    _refused(await _send(shop, draft), "approval_limit_missing")
+    # Both ways out work: saving the settings, even unchanged, and saving the order.
+    saved = await _patch(shop, draft)
+    assert await _who_approves(shop, saved.json()) == "manager"
+    await _set_limit(shop, "100000")
+    path = f"/api/v1/resource/{ORDER}/{waiting['id']}"
+    current = (await api_request(shop["manager"], "GET", path)).json()
+    approved = await _transition(
+        shop["manager"], ORDER, waiting["id"], "Approve", current["version"]
+    )
+    assert approved.status_code == 200, approved.text
+
+
+# ---------------------------------------------------------------------------
 # After the approval: only approved orders are received and invoiced
 # ---------------------------------------------------------------------------
+async def _receipt(shop: dict[str, Any], order: dict[str, Any], **line: str) -> dict[str, Any]:
+    """A receipt drafted by hand for one unit of the order's first line."""
+    made = await api_request(
+        shop["manager"],
+        "POST",
+        f"/api/v1/resource/{RECEIPT}",
+        json={
+            "supplier": shop["masters"]["supplier"]["id"],
+            "purchase_order": order["id"],
+            "posting_date": "2026-03-05",
+            "warehouse": shop["masters"]["warehouse"]["id"],
+            "lines": [
+                {
+                    "item": shop["masters"]["item"]["id"],
+                    "qty": "1",
+                    "purchase_order_line": order["lines"][0]["id"],
+                    **line,
+                }
+            ],
+        },
+    )
+    assert made.status_code == 201, made.text
+    draft: dict[str, Any] = made.json()
+    return draft
+
+
+async def test_a_company_stage_after_the_approval_counts_as_approved(
+    shop: dict[str, Any],
+) -> None:
+    admin, tenant_id = shop["admin"], shop["tenant_id"]
+    workflow = json.loads(
+        await admin.fetchval("SELECT definition FROM meta.workflow WHERE entity_key = $1", ORDER)
+    )
+    workflow["states"].append({"name": "Sent", "docstatus": 1})
+    workflow["transitions"] += [
+        {"name": "Send", "from": "Approved", "to": "Sent", "roles": ["Purchase Manager"]},
+        {"name": "Recall", "from": "Sent", "to": "Approved", "roles": ["Purchase Manager"]},
+    ]
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'workflow', $3::jsonb)",
+        tenant_id,
+        ORDER,
+        json.dumps(workflow),
+    )
+    order = await _approve(shop["manager"], await _order(shop, _line(shop, "2", "5")))
+    sent = await _transition(shop["manager"], ORDER, order["id"], "Send", order["version"])
+    assert sent.json()["workflow_state"] == "Sent", sent.text
+    receipt = await _receipt(shop, order)
+    submitted = await _transition(shop["manager"], RECEIPT, receipt["id"], "submit", 1)
+    assert submitted.status_code == 200, submitted.text
+    made = await api_request(
+        shop["manager"],
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": shop["masters"]["warehouse"]["id"]},
+    )
+    assert made.is_success, made.text
+    async with engine_transaction_for(
+        user_id=str(shop["users"]["admin"]["user_id"]),
+        tenant_id=str(tenant_id),
+        principal_type="user",
+    ) as tx:
+        headers = await InvoiceSourcesService().headers(
+            tx.connection, tenant_id=tenant_id, level="order", ids=[order["id"]]
+        )
+    assert headers[UUID(order["id"])].docstatus == 1
+
+
+@pytest.mark.parametrize("problem", [None, "broken"])
+async def test_a_submitted_state_reached_without_approval_does_not_count(
+    monkeypatch: pytest.MonkeyPatch, problem: str | None
+) -> None:
+    """The ceiling refuses such a workflow; this holds even if one got through."""
+    steps = [("Draft", "Approved"), ("Approved", "Sent"), ("Draft", "Rushed"), ("Rushed", "Late")]
+    workflow = {
+        "initial_state": "Draft",
+        "states": [
+            {"name": name, "docstatus": int(name != "Draft")}
+            for name in ("Draft", "Approved", "Sent", "Rushed", "Late")
+        ],
+        "transitions": [{"from": start, "to": end} for start, end in steps],
+    }
+
+    async def compiled(*_: Any, **__: Any) -> tuple[Any, str]:
+        return SimpleNamespace(workflow=workflow, workflow_problem=problem), "etag"
+
+    monkeypatch.setattr(approval, "get_compiled_entity", compiled)
+    states = await approval.approved_states(object(), tenant_id=uuid4())
+    assert states == ({"Approved", "Sent"} if problem is None else {"Approved"})
+
+
 async def _never_approved(shop: dict[str, Any], state: str | None) -> dict[str, Any]:
     order = await _order(shop, _line(shop, "10", "100000"))
     await shop["admin"].execute(

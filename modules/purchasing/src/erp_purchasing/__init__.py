@@ -61,6 +61,11 @@ class PurchasingModule(Module):
         )
         ctx.hooks.register(
             purchasing_hooks.ORDER,
+            "before_transition",
+            purchasing_hooks.check_order_before_transition,
+        )
+        ctx.hooks.register(
+            purchasing_hooks.ORDER,
             "before_submit",
             purchasing_hooks.validate_order_before_submit,
         )
