@@ -322,6 +322,27 @@ describe("ReconciliationPage", () => {
     await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
   });
 
+  it("says that a payment under an approval workflow waits as a draft", async () => {
+    const user = userEvent.setup();
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        const body = url.includes("payments.BankAccount")
+          ? { items: [ACCOUNT] }
+          : url.includes("/create-payment")
+            ? { payment: { id: "pay-9", name: "PAY-00009", version: 1, docstatus: 0 }, line: LINE }
+            : reconciliation("Unmatched", null);
+        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    await user.type(await screen.findByLabelText("Party"), "ACME");
+    await user.click(screen.getByRole("button", { name: "Create payment" }));
+    const notice = await screen.findByRole("link", { name: /PAY-00009.*waits for its approval/ });
+    expect(notice).toHaveAttribute("href", "/app/payments.PaymentEntry/pay-9");
+    expect(screen.queryByText("Matched")).not.toBeInTheDocument();
+  });
+
   it("supports roving focus with Arrow keys and Enter/Space selection", async () => {
     const user = userEvent.setup();
     vi.stubGlobal(

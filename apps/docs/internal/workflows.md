@@ -131,8 +131,7 @@ value but a literal, and `**` spreads on the two calls, in module sources. Its u
 
 Registering a payment for an invoice or a bank statement line does **not**
 use it: a person enters that payment, so a workflow on payment entries
-applies. The request is refused as a whole, with a message of its own: the
-entry it created is rolled back.
+applies. The request then leaves the payment as a draft in the initial state.
 
 ## When a workflow changes while documents exist
 

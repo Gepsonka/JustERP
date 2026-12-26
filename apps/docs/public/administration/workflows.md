@@ -57,8 +57,9 @@ or a bulk change.
   workflow on stock entries or journal entries does not hold these back. The
   audit trail records each one with the reason.
 - **Payments.** With a workflow on payment entries, **Register payment** on an
-  invoice, or creating a payment from a bank statement line, is refused. Create the payment entry itself and take it through the
-  workflow.
+  invoice creates a draft in the first stage and opens it. The invoice stays
+  open until the payment is approved. A payment created from a bank statement
+  line waits in the same way; match it to the line after the approval.
 
 ## Changing a workflow while records exist
 

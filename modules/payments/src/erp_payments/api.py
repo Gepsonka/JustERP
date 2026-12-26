@@ -154,27 +154,43 @@ class ImportResponse(BaseModel):
     line_count: int
 
 
-async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict[str, Any]:
-    """Submit the payment this request created.
+async def _submit_unless_approved(engine: EngineHandle, created: dict[str, Any]) -> dict[str, Any]:
+    """Submit the payment this request created, or leave the draft to its approval.
 
-    Under an approval workflow the engine refuses, and the whole request
-    rolls back. Its message names the new entry, which is then gone, so the
-    caller gets one that says what to do instead.
+    A new document has a workflow state exactly when payment entries have an
+    approval workflow. Its steps submit the payment then, not this request.
     """
-    try:
-        return await submit_document(
-            engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
+    if created.get("workflow_state") is not None:
+        return created
+    return await submit_document(
+        engine, PAYMENT_ENTRY, UUID(str(created["id"])), {"version": created["version"]}
+    )
+
+
+async def _refuse_second_draft(engine: EngineHandle, values: dict[str, Any]) -> None:
+    """Refuse a statement line whose payment already waits for approval.
+
+    A draft cannot be matched, so the line stays open until it is approved,
+    and a second click would pay twice.
+    """
+    waiting = await engine.tx.connection.fetchval(
+        "SELECT name FROM payments.payment_entry"
+        " WHERE tenant_id = $1 AND docstatus = 0 AND deleted_at IS NULL AND bank_account = $2"
+        " AND payment_type = $3 AND amount = $4 AND posting_date = $5 AND reference = $6 LIMIT 1",
+        engine.tenant_id,
+        UUID(str(values["bank_account"])),
+        values["payment_type"],
+        to_decimal(values["amount"]),
+        date.fromisoformat(values["posting_date"]),
+        values["reference"],
+    )
+    if waiting is not None:
+        raise errors.ConflictError(
+            f"Payment {waiting} for this statement line is still a draft:"
+            " have it approved or delete it",
+            code="payments.error.draft_exists",
+            params={"payment": str(waiting)},
         )
-    except errors.ValidationError as exc:
-        if "workflow_actions" not in exc.details:
-            raise
-        raise errors.ValidationError(
-            "Payments go through an approval workflow, so this payment cannot be recorded in"
-            " one step. Nothing was saved. Create a payment entry and take it through its"
-            " workflow.",
-            field_errors=[{"field": "payment_entry", "message": "needs its approval workflow"}],
-            code="payments.error.approval_workflow",
-        ) from exc
 
 
 @router.post(
@@ -195,7 +211,11 @@ async def register_payment(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> dict[str, Any]:
-    """Create and submit a payment for the open part of one invoice."""
+    """Create and submit a payment for the open part of one invoice.
+
+    With an approval workflow on payment entries the payment stays a draft
+    (``docstatus`` 0) in its first state, and the invoice stays open.
+    """
     if invoice_entity not in INVOICE_ENTITIES.values():
         raise errors.ValidationError(
             f"Unknown invoice entity {invoice_entity!r}",
@@ -242,9 +262,9 @@ async def register_payment(
             }
         ]
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    submitted = await _submit_payment(engine, created)
+    payment = await _submit_unless_approved(engine, created)
     refreshed = await read_document(engine, invoice_entity, invoice_id)
-    return {"payment": submitted, "invoice": refreshed}
+    return {"payment": payment, "invoice": refreshed}
 
 
 @router.post(
@@ -394,6 +414,7 @@ async def unmatch_statement_line(
     operation_id="payments_create_payment_from_line",
     responses={
         400: {"description": "Line already matched or invalid payment values"},
+        409: {"description": "A draft payment for this line already waits for approval"},
         403: {"description": "No payment create grant"},
         404: {"description": "Unknown line in this tenant"},
     },
@@ -406,11 +427,15 @@ async def create_payment_from_line(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> dict[str, Any]:
-    """Create, submit and match a payment for the statement line."""
+    """Create, submit and match a payment for the statement line.
+
+    With an approval workflow on payment entries the payment stays a draft
+    (``docstatus`` 0) and the line unmatched: match it after the approval.
+    """
     engine = _engine(ctx, tx, registries)
     line = await tx.connection.fetchrow(
         "SELECT * FROM payments.bank_statement_line"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
         line_id,
         engine.tenant_id,
     )
@@ -442,12 +467,15 @@ async def create_payment_from_line(
         "currency_code": str(line["currency_code"]),
         "reference": line["reference"] or str(line["description"]),
     }
+    await _refuse_second_draft(engine, values)
     created = await create_document(engine, PAYMENT_ENTRY, values)
-    submitted = await _submit_payment(engine, created)
+    payment = await _submit_unless_approved(engine, created)
+    if payment["docstatus"] != 1:
+        return {"payment": payment, "line": dict(line)}
     matched = await matching.match_statement_line(
         tx.connection,
         tenant_id=engine.tenant_id,
         line_id=line_id,
-        payment_entry_id=UUID(str(submitted["id"])),
+        payment_entry_id=UUID(str(payment["id"])),
     )
-    return {"payment": submitted, "line": matched}
+    return {"payment": payment, "line": matched}
