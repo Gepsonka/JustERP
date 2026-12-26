@@ -199,7 +199,12 @@ def test_every_converted_module_matches_its_metadata(admin_dsn: str, clean: Clea
     shipped = {path.parent.name for path in (repo_root() / "modules").glob("*/module.yaml")}
     converted = shipped - HAND_WRITTEN_MODULES
     assert {"crm", "invoicing"} <= converted
-    assert f"migrations match the metadata: {', '.join(sorted(converted))}" in result.output
+    # Listed in dependency order, which is not alphabetical.
+    matching = re.search(
+        r"migrations match the metadata: ([a-z_, ]+?)(?: hand-written|$)", result.output
+    )
+    assert matching is not None
+    assert set(matching[1].split(", ")) == converted
     # The list may only shrink: every name on it is a real module.
     assert shipped >= HAND_WRITTEN_MODULES
 
