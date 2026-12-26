@@ -337,6 +337,9 @@ describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (lan
       const user = userEvent.setup();
       const { input, sent } = await places[place]!();
       await user.click(input);
+      // While editing, the number looks the way the language writes it.
+      const written = new Intl.NumberFormat(language, { minimumFractionDigits: 2 }).format(19.9);
+      expect(input).toHaveValue(written);
       await user.keyboard("{End}{Backspace}5");
       expect(sent()).toBe("19.95");
     });
@@ -348,6 +351,14 @@ describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (lan
       await user.click(input);
       await user.paste(text);
       expect(sent()).toBe("1234.56");
+      expect(screen.queryByText(/was read as/)).not.toBeInTheDocument();
+    });
+
+    it("explains nothing while a number is typed", async () => {
+      const user = userEvent.setup();
+      const { input } = await places[place]!();
+      await user.clear(input);
+      await user.type(input, "1.234");
       expect(screen.queryByText(/was read as/)).not.toBeInTheDocument();
     });
 

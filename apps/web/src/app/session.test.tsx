@@ -2,7 +2,7 @@
 import { useSessionStore } from "@justerp/engine";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App.js";
 import { customerFormView, customerMeta, customerRecords } from "../test/fixtures.js";
@@ -13,7 +13,7 @@ import { renderWithProviders } from "../test/render.js";
 import { AuthProvider } from "./auth.js";
 import { getAuthClient } from "./authClient.js";
 import { endSession, refreshAccessToken } from "./session.js";
-import { announceSession } from "./sessionChannel.js";
+import { announceSession, onSessionEvent } from "./sessionChannel.js";
 
 const ENTITY = "test.Customer";
 const RECORD = `/api/v1/resource/${ENTITY}/rec-1`;
@@ -34,6 +34,7 @@ beforeEach(() => {
 afterEach(() => {
   act(endSession);
   vi.useRealTimers();
+  vi.restoreAllMocks();
 });
 
 const name = (): HTMLElement => screen.getByRole("textbox", { name: /Customer name/ });
@@ -257,33 +258,47 @@ describe("another tab", () => {
     await waitFor(() => expect(useSessionStore.getState().tenantId).toBe("tenant-2"));
   });
 
-  it("that signed in at the same moment does not leave the wrong user here", async () => {
-    sidecar.signedIn = false;
-    renderWithProviders(
-      <AuthProvider>
-        <AppRoutes />
-      </AuthProvider>,
-      { route: "/login", signedIn: false },
-    );
-    server.use(
-      http.get("/api/v1/me", () =>
-        HttpResponse.json({ user_id: sidecar.account.id, tenant_id: "tenant-1" }),
-      ),
-    );
-    const token = vi.spyOn(getAuthClient(), "accessToken").mockImplementationOnce(async () => {
-      // Bob's sign-in lands while ours is under way, and takes the cookie.
-      sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
-      announceSession({ type: "signed-in", userId: "user-2" });
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      return { token: fakeJwt({ tenant_id: "tenant-1" }), expiresAt: Date.now() + 3_600_000 };
-    });
-    const user = userEvent.setup();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
-    await user.type(screen.getByLabelText(/email/i), "test@example.com");
-    await user.type(screen.getByLabelText(/password/i), "secret");
-    await user.click(screen.getByRole("button", { name: "Sign in" }));
+  it.each(["signIn", "accessToken"] as const)(
+    "that signed in at the same moment (during %s) does not leave the wrong user here",
+    async (step) => {
+      sidecar.signedIn = false;
+      renderWithProviders(
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>,
+        { route: "/login", signedIn: false },
+      );
+      server.use(
+        http.get("/api/v1/me", async () => {
+          // Slower than this tab's own announcement, which it hears as well.
+          await delay(50);
+          return HttpResponse.json({ user_id: sidecar.account.id, tenant_id: "tenant-1" });
+        }),
+      );
+      const client = getAuthClient();
+      const real = client[step].bind(client) as (...args: string[]) => Promise<never>;
+      vi.spyOn(client, step).mockImplementationOnce(async (...args: string[]) => {
+        const answer = await real(...args);
+        // Bob's sign-in lands before we hear of ours, and takes the cookie.
+        sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
+        const heard = new Promise<void>((resolve) => {
+          const stop = onSessionEvent(() => {
+            stop();
+            resolve();
+          });
+        });
+        announceSession({ type: "signed-in", userId: "user-2" });
+        await heard;
+        return answer;
+      });
+      const user = userEvent.setup();
+      await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
+      await user.type(screen.getByLabelText(/email/i), "test@example.com");
+      await user.type(screen.getByLabelText(/password/i), "secret");
+      await user.click(screen.getByRole("button", { name: "Sign in" }));
 
-    await waitFor(() => expect(useSessionStore.getState().userId).toBe("user-2"));
-    token.mockRestore();
-  });
+      await waitFor(() => expect(useSessionStore.getState().email).toBe("bob@example.com"));
+      expect(useSessionStore.getState().userId).toBe("user-2");
+    },
+  );
 });

@@ -88,7 +88,7 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   }, [queryClient]);
 
   const signIn = useCallback(async (mail: string, password: string): Promise<void> => {
-    await startSession(await getAuthClient().signIn(mail, password));
+    await startSession(() => getAuthClient().signIn(mail, password));
     setLoaded(true);
     if (!useSessionStore.getState().tenantId) throw new NoTenantError();
   }, []);

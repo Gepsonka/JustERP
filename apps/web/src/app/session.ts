@@ -223,9 +223,11 @@ export function refreshSessionAfterSwitch(): Promise<void> {
 /** Users who signed in in other tabs while this one was signing in. */
 const signedInElsewhere = new Set<string>();
 
-/** Start the session of a user who has just signed in here. */
-export async function startSession(user: AuthUser): Promise<void> {
+/** Sign in with the sidecar and start the session of that user here. */
+export async function startSession(signIn: () => Promise<AuthUser>): Promise<void> {
+  // From before the request: the other tab may hear of its sign-in first.
   signedInElsewhere.clear();
+  const user = await signIn();
   announceSession({ type: "signed-in", userId: user.id });
   await startRefresh(user);
   // Two sign-ins at the same moment: the shared cookie belongs to the later
