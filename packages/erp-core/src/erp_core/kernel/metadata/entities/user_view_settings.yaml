@@ -7,6 +7,9 @@ submittable: false
 fields:
   - name: user_id
     type: data
+    # Users are no entity, so a link cannot name them.
+    column:
+      type: uuid
     label: User
     required: true
     in_list_view: true
@@ -23,3 +26,14 @@ fields:
   - name: settings
     type: json
     label: Settings
+    column:
+      default: {}
+checks:
+  - name: ck_user_view_settings_view_type_length
+    expression: char_length(view_type) BETWEEN 1 AND 32
+  - name: ck_user_view_settings_settings_object
+    expression: jsonb_typeof(settings) = 'object'
+indexes:
+  - name: ux_user_view_settings_owner
+    unique: true
+    columns: [user_id, entity_key, view_type]

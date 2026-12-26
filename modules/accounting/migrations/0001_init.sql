@@ -123,18 +123,18 @@ CREATE TABLE accounting.gl_entry (
     is_reversal BOOLEAN DEFAULT FALSE NOT NULL,
     CONSTRAINT gl_entry_pkey PRIMARY KEY (id),
     CONSTRAINT ck_gl_entry_amounts_bounds CHECK (abs(debit) < 10000000000000000
-AND abs(credit) < 10000000000000000
-AND debit = round(debit, 4)
-AND credit = round(credit, 4)
-AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
-AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)),
+        AND abs(credit) < 10000000000000000
+        AND debit = round(debit, 4)
+        AND credit = round(credit, 4)
+        AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
+        AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)),
     CONSTRAINT ck_gl_entry_credit_finite CHECK (credit > '-Infinity' AND credit < 'Infinity'),
     CONSTRAINT ck_gl_entry_debit_finite CHECK (debit > '-Infinity' AND debit < 'Infinity'),
     CONSTRAINT ck_gl_entry_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity'),
     CONSTRAINT ck_gl_entry_rate_positive CHECK (exchange_rate IS NULL OR exchange_rate > 0),
     CONSTRAINT ck_gl_entry_reversal_link CHECK (NOT is_reversal OR reversal_of IS NOT NULL),
     CONSTRAINT ck_gl_entry_sides CHECK ((NOT is_reversal AND ((debit > 0 AND credit = 0) OR (credit > 0 AND debit = 0)))
-OR (is_reversal AND ((debit < 0 AND credit = 0) OR (credit < 0 AND debit = 0)))),
+        OR (is_reversal AND ((debit < 0 AND credit = 0) OR (credit < 0 AND debit = 0)))),
     CONSTRAINT ck_gl_entry_transaction_amount_finite CHECK (transaction_amount > '-Infinity' AND transaction_amount < 'Infinity'),
     CONSTRAINT ck_gl_entry_txn_amount_non_negative CHECK (transaction_amount IS NULL OR transaction_amount >= 0),
     CONSTRAINT gl_entry_custom_check CHECK (jsonb_typeof(custom) = 'object'),
@@ -219,11 +219,11 @@ CREATE TABLE accounting.journal_entry_line (
     remarks TEXT,
     CONSTRAINT journal_entry_line_pkey PRIMARY KEY (id),
     CONSTRAINT ck_journal_entry_line_amounts_bounds CHECK (abs(debit) < 10000000000000000
-AND abs(credit) < 10000000000000000
-AND debit = round(debit, 4)
-AND credit = round(credit, 4)
-AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
-AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)),
+        AND abs(credit) < 10000000000000000
+        AND debit = round(debit, 4)
+        AND credit = round(credit, 4)
+        AND (transaction_amount IS NULL OR abs(transaction_amount) < 10000000000000000)
+        AND (exchange_rate IS NULL OR abs(exchange_rate) < 10000000000000000)),
     CONSTRAINT ck_journal_entry_line_credit_finite CHECK (credit > '-Infinity' AND credit < 'Infinity'),
     CONSTRAINT ck_journal_entry_line_credit_non_negative CHECK (credit >= 0),
     CONSTRAINT ck_journal_entry_line_debit_finite CHECK (debit > '-Infinity' AND debit < 'Infinity'),
@@ -270,8 +270,6 @@ CREATE INDEX ix_gl_entry_account_fk ON accounting.gl_entry (tenant_id, account, 
 
 CREATE INDEX ix_gl_entry_fiscal_year_fk ON accounting.gl_entry (tenant_id, fiscal_year, id);
 
-CREATE INDEX ix_gl_entry_posting_date ON accounting.gl_entry (tenant_id, posting_date);
-
 CREATE INDEX ix_gl_entry_reversal_of_fk ON accounting.gl_entry (tenant_id, reversal_of, id);
 
 CREATE INDEX ix_gl_entry_source ON accounting.gl_entry (tenant_id, source_entity, source_id);
@@ -291,8 +289,6 @@ CREATE INDEX ix_gl_entry_balance_tenant_id_modified ON accounting.gl_entry_balan
 CREATE UNIQUE INDEX uq_gl_entry_balance_dims ON accounting.gl_entry_balance (tenant_id, account);
 
 CREATE INDEX ix_journal_entry_fiscal_year_fk ON accounting.journal_entry (tenant_id, fiscal_year, id);
-
-CREATE INDEX ix_journal_entry_posting_date ON accounting.journal_entry (tenant_id, posting_date);
 
 CREATE INDEX ix_journal_entry_tenant_id ON accounting.journal_entry (tenant_id);
 

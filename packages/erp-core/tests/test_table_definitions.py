@@ -1,10 +1,11 @@
 """One write-layer ``Table`` definition per physical table (issue #356).
 
-Kernel tables written by several packages live in ``erp_core.tables``;
-a table with one writer is declared next to it, and a module declares only
-its own tables. This test reads every runtime source (kernel, apps, CLI,
-modules) and fails when the same table name is constructed literally in
-two places, so a second, drifting definition cannot come back. Tables
+A kernel table is derived from its definition (``kernel_table("core.role")``,
+issue #365), in ``erp_core.tables`` when several packages write it and next to
+its writer otherwise; a module declares only its own tables. This test reads
+every runtime source (kernel, apps, CLI, modules) and fails when the same table
+name is constructed literally in two places, so a second, drifting definition
+cannot come back. Tables
 built from a computed name (one per entity or ledger spec) are invisible to
 that scan, so the builders of the sales and invoicing document tables and of
 the invoicing tax tables are imported and their names checked here, and the
@@ -45,10 +46,14 @@ def _source_files() -> Iterator[tuple[Path, Path]]:
                     yield root, path
 
 
-def _is_table_call(node: ast.Call) -> bool:
+#: Schemas whose tables have a definition to derive from.
+_KERNEL_SCHEMAS = frozenset({"core", "meta", "events", "queue", "audit"})
+
+
+def _is_table_call(node: ast.Call, names: tuple[str, ...] = ("Table", "kernel_table")) -> bool:
     func = node.func
-    return (isinstance(func, ast.Name) and func.id == "Table") or (
-        isinstance(func, ast.Attribute) and func.attr == "Table"
+    return (isinstance(func, ast.Name) and func.id in names) or (
+        isinstance(func, ast.Attribute) and func.attr in names
     )
 
 
@@ -96,6 +101,21 @@ def test_each_table_is_defined_once() -> None:
         "tables defined more than once (import the one definition):\n"
         + "\n".join(f"  {name}: {', '.join(places)}" for name, places in sorted(duplicates.items()))
     )
+
+
+def test_no_kernel_table_is_written_out() -> None:
+    """The columns of a kernel table are in its definition, and nowhere else."""
+    written_out = [
+        f"{path.relative_to(REPO_ROOT)}:{node.lineno}"
+        for _, path in _source_files()
+        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8")))
+        if isinstance(node, ast.Call)
+        and _is_table_call(node, ("Table",))
+        and node.args
+        and isinstance(node.args[0], ast.Constant)
+        and str(node.args[0].value).partition(".")[0] in _KERNEL_SCHEMAS
+    ]
+    assert not written_out, f"use kernel_table(...) instead: {written_out}"
 
 
 def _runtime_named_tables() -> dict[str, list[Table]]:

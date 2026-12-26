@@ -1,4 +1,4 @@
--- pgTAP: migration 0027 adds the ERPNext right columns to meta.permission.
+-- pgTAP: the ERPNext right columns of meta.permission.
 begin;
 select plan(9);
 

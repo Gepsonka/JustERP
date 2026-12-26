@@ -1,27 +1,21 @@
 -- pgTAP: index management for sorts, keyset paging and custom-field filters
--- (issue #173, ADR 0006). Uses a scratch tst schema; rolled back at the end
--- so the shared database stays clean.
+-- (issue #173, ADR 0006).
 --
 -- Creating, dropping, proposing and sweeping indexes is Python
 -- (erp_core.metadata.indexes, issue #362): its tests are
 -- packages/erp-core/tests/test_index_management.py. This file keeps the
 -- default access-path indexes and asserts no index helper is left in SQL.
 begin;
-select plan(12);
+select plan(11);
 
-create schema if not exists tst;
-select core.create_entity_table('tst', 'idxdoc', false);
-select core.create_entity_table('tst', 'idxitem', true);
+-- Default access paths, which every generated entity table has ------------------
+select has_index('crm', 'customer', 'ix_customer_tenant_id', 'a document has the tenant index');
+select has_index('crm', 'customer', 'ix_customer_tenant_id_id', 'a document has the keyset index');
+select has_index('crm', 'customer', 'ix_customer_tenant_id_modified', 'a document has the default-sort index');
+select has_index('sales', 'sales_order_line', 'ix_sales_order_line_tenant_id_id', 'a child row has the keyset index');
+select has_index('sales', 'sales_order_line', 'ix_sales_order_line_parent', 'a child row is found by its parent');
 
--- Default access-path indexes from create_entity_table -----------------------
-select has_index('tst', 'idxdoc', 'ix_idxdoc_tenant_id', 'parent has tenant scoping index');
-select has_index('tst', 'idxdoc', 'ix_idxdoc_tenant_id_id', 'parent has keyset index');
-select has_index('tst', 'idxdoc', 'ix_idxdoc_tenant_id_modified', 'parent has default-sort index');
-select has_index('tst', 'idxitem', 'ix_idxitem_tenant_id_id', 'child has keyset index');
-
--- Backfill over existing entity tables (migration 0024) and the metadata sync
-select has_index('core', 'company', 'ix_company_tenant_id_id', 'core.company backfilled keyset index');
-select has_index('core', 'company', 'ix_company_tenant_id_modified', 'core.company backfilled default-sort index');
+-- The metadata sync adds the indexes of list and filter fields
 select has_index('core', 'company', 'ix_company_tenant_id_company_name', 'core.company list-view index from the metadata sync');
 select has_index('crm', 'customer', 'ix_customer_tenant_id_customer_name', 'crm.customer list-view index from the metadata sync');
 

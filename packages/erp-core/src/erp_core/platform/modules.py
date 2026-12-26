@@ -30,10 +30,12 @@ from erp_core.modules.migrations import (
 )
 from erp_core.modules.resolver import resolve
 from erp_core.platform import is_valid_module_name
+from erp_core.schema import check_modules, load_schema_catalog, patched_columns
 
 __all__ = [
     "ModuleOutcome",
     "PlatformModuleError",
+    "check_before_migrating",
     "ensure_modules",
     "ordered_closure",
 ]
@@ -101,6 +103,33 @@ def ordered_closure(targets: Sequence[str], manifests: Mapping[str, ModuleManife
     return [name for name in order if name in wanted]
 
 
+async def check_before_migrating(
+    conn: asyncpg.Connection,
+    names: Sequence[str],
+    manifests: Mapping[str, ModuleManifest],
+    modules_dir: Path,
+) -> None:
+    """Refuse modules that break the link or patch rules, before their first migration.
+
+    ``names`` is a whole :func:`ordered_closure`: a patch is checked against
+    the entity it extends. Raises :class:`~erp_core.schema.SchemaError`, also
+    for a column that an installed module's patch has added already.
+    """
+    catalog = load_schema_catalog(modules_dir.parent, names)
+    rows = await conn.fetch(
+        "select name from meta.installed_module where state <> 'available' and name <> all($1)",
+        list(names),
+    )
+    taken = {
+        column: other
+        for other in sorted(str(row["name"]) for row in rows)
+        for column in patched_columns(modules_dir / other, catalog)
+    }
+    check_modules(
+        {name: (manifests[name], modules_dir / name) for name in names}, catalog, taken=taken
+    )
+
+
 async def ensure_modules(
     conn: asyncpg.Connection,
     names: Sequence[str],
@@ -110,7 +139,8 @@ async def ensure_modules(
 
     ``conn`` is an owner-level connection (sees every tenant, is not
     tenant-scoped, like the CLI). ``names`` must already be in dependency order (see
-    :func:`ordered_closure`). The kernel syncs separately via
+    :func:`ordered_closure`), and to have passed
+    :func:`check_before_migrating`. The kernel syncs separately via
     ``erp kernel sync`` (never through this path). Returns per-module
     outcomes plus warning lines (orphaned/revived customizations).
     Fail-fast: every targeted module is checksum-verified before anything

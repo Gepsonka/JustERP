@@ -44,6 +44,7 @@ from erp_core.identity import use_sidecar
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import list_tenant_users
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -69,7 +70,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
-SAMPLE_SEED = Table("meta.tenant_sample_seed", columns=("loaded_modules",), key=("tenant_id",))
+SAMPLE_SEED = kernel_table("meta.tenant_sample_seed")
 
 
 def _validate_slug(slug: str) -> str:

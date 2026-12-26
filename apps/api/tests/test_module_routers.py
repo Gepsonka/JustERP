@@ -37,6 +37,7 @@ from erp_core.modules.registration import (
 )
 from erp_core.permissions import require_permission
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import APIRouter, Depends, FastAPI
 from pydantic import BaseModel, Field
 
@@ -167,7 +168,7 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("DELETE FROM meta.entity WHERE key = $1", ENTITY)
     await admin.execute("DROP TABLE IF EXISTS probe.widget")
     await admin.execute("CREATE SCHEMA IF NOT EXISTS probe")
-    await admin.execute("SELECT core.create_entity_table('probe', 'widget', false)")
+    await create_entity_table(admin, "probe", "widget")
     await admin.execute("ALTER TABLE probe.widget ADD COLUMN status text")
     await admin.execute(
         "INSERT INTO meta.entity"

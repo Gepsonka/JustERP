@@ -3,7 +3,7 @@
 -- Read from the catalogue, so a new table or column is covered without a new
 -- test. The schemas are those of the installed modules, metadata synced.
 begin;
-select plan(7);
+select plan(8);
 
 create temporary view module_table as
   select c.oid, n.nspname, c.relname
@@ -36,11 +36,29 @@ select is_empty(
       join pg_index i on i.indrelid = t.oid
       join pg_index j on j.indrelid = t.oid and j.indexrelid > i.indexrelid
      where i.indkey::text = j.indkey::text
-       and i.indnatts > 1 -- a singleton also has the standard tenant index
        and i.indoption::text = j.indoption::text
        and i.indexprs is null and j.indexprs is null
        and i.indpred is null and j.indpred is null$$,
   'no two indexes of a table have the same keys');
+
+-- An index whose keys start another one's is written for nothing. The tenant
+-- index that ADR 0006 gives every entity table is the one exception.
+select is_empty(
+  $$select t.nspname, t.relname, i.indexrelid::regclass, j.indexrelid::regclass
+      from (select oid, nspname, relname from module_table
+            union all
+            select c.oid, n.nspname, c.relname
+              from pg_class c join pg_namespace n on n.oid = c.relnamespace
+             where c.relkind in ('r', 'p')
+               and n.nspname in ('core', 'meta', 'events', 'queue', 'audit')) t
+      join pg_index i on i.indrelid = t.oid
+      join pg_index j on j.indrelid = t.oid and j.indexrelid <> i.indexrelid
+     where starts_with(j.indkey::text || ' ', i.indkey::text || ' ')
+       and starts_with(j.indoption::text || ' ', i.indoption::text || ' ')
+       and not i.indisunique
+       and i.indexrelid::regclass::text !~ ('ix_' || t.relname || '_tenant_id$')
+       and i.indexprs is null and i.indpred is null and j.indpred is null$$,
+  'no index only repeats the start of another');
 
 -- The parent link of a tree has the index of its foreign key, so the sync adds
 -- no (tenant_id, parent) one.

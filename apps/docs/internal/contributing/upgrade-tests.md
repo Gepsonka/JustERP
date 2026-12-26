@@ -101,7 +101,7 @@ dropped afterwards, never the shared dev database). Point it at history with
 `--from-ref <tag-or-sha>` and at release notes with `--expected-diff
 <file.json>`. Each entry maps an entity key either to the exact expected
 diff body lines, or to a mapping with `lines`, a `reason` naming the change
-(e.g. the migration and issue, such as 0023 / #37), and an optional
+(the migration and the issue), and an optional
 `when_new_migrations` scope: the entry only applies when one of those
 platform files is newly applied, so one file covers many release ranges.
 File headers (`---`/`+++`, which carry the random tenant id) are ignored
