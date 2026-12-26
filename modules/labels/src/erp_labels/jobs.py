@@ -15,7 +15,7 @@ from uuid import UUID, uuid4
 
 from erp_core import errors
 from erp_core.events import WorkerEvent, on_event
-from erp_core.jobs import scheduled
+from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.outbox import emit_event
 from erp_core.sdk import (
     NOW,
@@ -45,6 +45,10 @@ __all__ = [
 ]
 
 logger = logging.getLogger(__name__)
+
+# Of this module: the worker takes them over when the module registers.
+_jobs = JobRegistry()
+_schedules = ScheduleRegistry()
 
 PRINT_EVENT: Final = "labels.print_requested"
 
@@ -263,6 +267,8 @@ async def print_labels(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     retries=1,
     base_delay_seconds=60.0,
     backoff="constant",
+    registry=_jobs,
+    schedule_registry=_schedules,
 )
 async def fail_forgotten(ctx: Any) -> None:
     """End the jobs that have waited too long, whatever became of their event.
