@@ -8,7 +8,7 @@ places half-up); the caller resolves those and passes them in.
 The tax engine (``erp_core.tax``) owns tax calculation. :func:`compute_totals`
 is kept as the legacy parity reference for the built-in simple provider and
 shares its percentage rule with the kernel; the document path prices lines
-with :func:`price_lines` and stores the engine breakdown.
+with :mod:`erp_core.line_amounts` and stores the engine breakdown.
 
 The general-ledger base legs always carry two decimals
 (``erp_accounting.rules.BASE_PLACES``), so :func:`allocate_cents`
@@ -35,7 +35,6 @@ __all__ = [
     "InvoiceTotals",
     "allocate_cents",
     "compute_totals",
-    "price_lines",
     "round_money",
     "to_decimal",
 ]
@@ -81,23 +80,6 @@ class InvoiceTotals:
     line_amounts: tuple[Decimal, ...]
 
 
-def price_lines(
-    lines: Sequence[Mapping[str, object]],
-    *,
-    places: int,
-    rounding: str = DEFAULT_ROUNDING,
-) -> tuple[Decimal, ...]:
-    """Round every line amount to the invoice currency's places."""
-    return tuple(
-        round_money(
-            to_decimal(line.get("qty")) * to_decimal(line.get("rate")),
-            places=places,
-            rounding=rounding,
-        )
-        for line in lines
-    )
-
-
 def compute_totals(
     lines: Sequence[Mapping[str, object]],
     *,
@@ -109,9 +91,16 @@ def compute_totals(
     ``lines`` entries carry ``qty``, ``rate`` and ``tax_rate``. The tax uses
     the kernel's one simple-provider formula (an unquantized percentage),
     so this helper and the engine cannot drift. The document path uses
-    :func:`price_lines` plus the engine breakdown instead.
+    :mod:`erp_core.line_amounts` plus the engine breakdown instead.
     """
-    amounts = price_lines(lines, places=places, rounding=rounding)
+    amounts = tuple(
+        round_money(
+            to_decimal(line.get("qty")) * to_decimal(line.get("rate")),
+            places=places,
+            rounding=rounding,
+        )
+        for line in lines
+    )
     tax_total = sum(
         (
             simple_tax_amount(

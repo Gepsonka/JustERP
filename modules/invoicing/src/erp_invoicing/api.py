@@ -191,6 +191,9 @@ def _line_payload(
         "qty": str(row["qty"]),
         "rate": str(row.get("rate") or 0),
     }
+    # Shown on the invoice line, so the customer sees what the order promised.
+    if row["discount_percent"]:
+        payload["discount_percent"] = str(row["discount_percent"])
     # A source order's default 0% is not a deliberate line override: omit it
     # so the tax provider (or the simple fallback) applies its own rules.
     tax_rate = row.get("tax_rate")

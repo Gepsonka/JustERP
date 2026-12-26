@@ -1,9 +1,9 @@
 """The invoicing money copies agree with the platform's rules (issue #60 review).
 
-The module cannot import ``erp_accounting``/``erp_sales`` (strict
+The module cannot import ``erp_accounting`` (strict
 absence), so it carries its own rounding and base-scale helpers. These
 tests import the providers in the test process only and prove the
-copies agree: the same rounding grid as Sales, the same base scale as
+copies agree: the same rounding grid as orders, the same base scale as
 Accounting, and voucher legs the accounting posting validator accepts
 unchanged.
 
@@ -18,10 +18,10 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from erp_core.line_amounts import price_amounts
 
 try:
     from erp_accounting import rules as accounting_rules
-    from erp_sales.totals import round_money as sales_round_money
 except ImportError:  # pragma: no cover - provider modules not installed
     pytest.skip(
         "needs the workspace install (uv run --all-packages): provider absent",
@@ -41,10 +41,11 @@ ROUNDING_RULES = ("half_up", "half_even", "up", "down")
 @pytest.mark.parametrize("amount", AMOUNTS)
 @pytest.mark.parametrize("rule", ROUNDING_RULES)
 @pytest.mark.parametrize("places", [0, 2, 3])
-def test_rounding_matches_sales(amount: str, rule: str, places: int) -> None:
+def test_rounding_matches_the_shared_line_pricing(amount: str, rule: str, places: int) -> None:
     value = Decimal(amount)
-    assert round_money(value, places=places, rounding=rule) == sales_round_money(
-        value, decimal_places=places, rounding=rule
+    assert (
+        round_money(value, places=places, rounding=rule)
+        == price_amounts(Decimal(1), value, places=places, rounding=rule).gross
     )
 
 

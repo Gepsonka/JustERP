@@ -110,3 +110,89 @@ create, edit and lifecycle action lands in the activity timeline and
 the audit log. The ledger keeps the invoice as its voucher: posted
 entries never disappear, and a cancellation appends reversals that
 link the originals.
+
+## Upgrade notes: invoices without the order's discount
+
+Until issue #440 was fixed (December 2026), invoices made from a sales
+order or a delivery note left out the line discount: they billed the full
+price, and tax on it. An order of 3 × 40 less 10% plus 27% tax is 137.16;
+its invoice said 152.40. Delivery notes lost the discount and the tax rate
+of their order. Purchase orders have no line discount, so purchase invoices
+were not affected.
+
+The upgrade changes no existing document. Look for affected ones once, right
+after upgrading, with the queries below. They only read, and cover every
+company in the database; run them with `psql` or another SQL client, as the
+owner of the database.
+
+### Find invoices that billed more than their order
+
+```sql
+WITH billed AS (
+    SELECT
+        i.tenant_id, i.id AS invoice_id, o.name AS sales_order, l.amount AS net,
+        round(l.qty * ol.rate * (1 - ol.discount_percent / 100), scale(l.amount)) AS order_net,
+        ol.tax_rate, power(10::numeric, -scale(l.amount)) AS smallest_unit
+    FROM invoicing.sales_invoice_line AS l
+    JOIN invoicing.sales_invoice AS i ON i.id = l.parent_id AND i.tenant_id = l.tenant_id
+    LEFT JOIN sales.delivery_note_line AS dl
+        ON dl.id::text = l.delivery_note_line AND dl.tenant_id = l.tenant_id
+    JOIN sales.sales_order_line AS ol
+        ON ol.id::text = coalesce(l.sales_order_line, dl.sales_order_line::text)
+        AND ol.tenant_id = l.tenant_id
+    JOIN sales.sales_order AS o ON o.id = ol.parent_id AND o.tenant_id = ol.tenant_id
+    WHERE i.docstatus <> 2 AND i.deleted_at IS NULL AND l.deleted_at IS NULL
+        AND i.currency_code = o.currency_code
+)
+SELECT
+    i.tenant_id, t.name AS company, i.name AS invoice, b.sales_order, i.customer,
+    i.posting_date, i.status, i.currency_code,
+    sum(b.net) AS billed_net,
+    sum(b.order_net) AS order_net,
+    sum(b.net - b.order_net) AS overbilled_net,
+    round(sum((b.net - b.order_net) * (1 + b.tax_rate / 100)), max(scale(b.net)))
+        AS overbilled_with_tax
+FROM billed AS b
+JOIN invoicing.sales_invoice AS i ON i.id = b.invoice_id AND i.tenant_id = b.tenant_id
+JOIN core.tenant AS t ON t.id = i.tenant_id
+GROUP BY i.tenant_id, t.name, i.id, b.sales_order
+HAVING sum(b.net - b.order_net) > 2 * sum(b.smallest_unit)
+ORDER BY t.name, i.posting_date, i.name;
+```
+
+Differences of up to two cents a line are rounding and are left out. The list
+also has invoices somebody raised on purpose, so compare each with its order.
+
+- A **Draft** still has the wrong price, and submitting it bills that price.
+  Enter the discount on its lines, or delete it and create it again from the
+  order.
+- An **Unpaid** invoice: cancel it, then create it again from the order.
+- A **Paid** or **Partially Paid** invoice cannot be cancelled while payments
+  are allocated to it. Cancel the payments first, or agree a refund with the
+  customer. If the invoice was reported to a tax authority, ask your accountant
+  which correction it needs.
+
+### Find delivery notes without the order's discount or tax
+
+An invoice made from a delivery note bills what the note says. These notes
+differ from their order and are not cancelled:
+
+```sql
+SELECT
+    n.tenant_id, t.name AS company, n.name AS delivery_note, o.name AS sales_order,
+    n.posting_date, n.docstatus,
+    count(*) AS lines
+FROM sales.delivery_note_line AS l
+JOIN sales.delivery_note AS n ON n.id = l.parent_id AND n.tenant_id = l.tenant_id
+JOIN sales.sales_order_line AS ol ON ol.id = l.sales_order_line AND ol.tenant_id = l.tenant_id
+JOIN sales.sales_order AS o ON o.id = ol.parent_id AND o.tenant_id = ol.tenant_id
+JOIN core.tenant AS t ON t.id = n.tenant_id
+WHERE n.docstatus <> 2 AND n.deleted_at IS NULL AND l.deleted_at IS NULL
+    AND (l.discount_percent <> ol.discount_percent OR l.tax_rate <> ol.tax_rate)
+GROUP BY n.tenant_id, t.name, n.id, o.name
+ORDER BY t.name, n.posting_date, n.name;
+```
+
+For goods that are not invoiced yet, create the invoice from the **sales
+order** instead of the delivery note: it bills the order's discount and tax,
+and closes the note's quantities as well.
