@@ -239,13 +239,24 @@ _PARAM_SPACING = re.compile(r"(?<![\w$])\$(\d+)\b")
 _QUERY_TYPES = (exp.Select, exp.SetOperation, exp.Insert, exp.Update, exp.Delete)
 _BLOCK_TYPES = (exp.Select, exp.Update, exp.Delete)
 
-#: What reads a value out of a JSON column: ``->``, ``->>``, ``#>`` and ``#>>``.
-_JSON_VALUES = (
-    exp.JSONExtract,
-    exp.JSONExtractScalar,
-    exp.JSONBExtract,
-    exp.JSONBExtractScalar,
+#: What the parser makes of ``custom``: it takes ``f(custom -> 'x')`` for a lambda.
+_CUSTOM_COLUMN = (exp.Column, exp.Lambda)
+
+#: Casts from JSON to JSON or text cannot fail on a value.
+_SAFE_CASTS = (*exp.DataType.TEXT_TYPES, exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+
+#: Functions that cast the values of a JSON object to the types of a record.
+_RECORD_FUNCTIONS = frozenset(
+    {
+        "jsonb_to_record",
+        "jsonb_to_recordset",
+        "jsonb_populate_record",
+        "jsonb_populate_recordset",
+    }
 )
+
+#: Functions whose result says something about a value without being it.
+_DESCRIBING_FUNCTIONS = frozenset({"jsonb_typeof", "jsonb_array_length"})
 
 
 @dataclass(frozen=True)
@@ -457,21 +468,24 @@ class _Checker:
 
         Only ``CASE WHEN <same table>.tenant_id = $n THEN`` keeps it from them.
         """
-        for value in statement.find_all(*_JSON_VALUES):
-            source = _unwrap(value.this)
-            if not isinstance(source, exp.Column) or source.name.lower() != "custom":
+        for name in statement.find_all(exp.Identifier):
+            column = name.parent
+            if name.name.lower() != "custom" or not isinstance(column, _CUSTOM_COLUMN):
                 continue
+            table = column.table if isinstance(column, exp.Column) else ""
             cast_to: str | None = None
-            node: Any = value
+            is_value = True
+            node: Any = column
             while (parent := node.parent) is not None and not isinstance(parent, _BLOCK_TYPES):
                 if isinstance(parent, exp.If) and parent.args.get("true") is node:
-                    number = _tenant_parameter(parent.this, source.table)
+                    number = _tenant_parameter(parent.this, table)
                     if number is not None:
                         self.params.add(number)
                         cast_to = None
                         break
-                if isinstance(parent, exp.Cast) and not parent.is_type(*exp.DataType.TEXT_TYPES):
-                    cast_to = parent.args["to"].sql("postgres")
+                if is_value and cast_to is None:
+                    cast_to = _cast_target(parent)
+                is_value = is_value and not _only_tells_about(parent, node)
                 node = parent
             if cast_to is not None:
                 self.violations.append(
@@ -1103,6 +1117,24 @@ def _param_number(node: exp.Expression | None) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _cast_target(node: exp.Expression) -> str | None:
+    """The type ``node`` casts its operand to, if a value could fail that."""
+    if isinstance(node, exp.Cast) and not node.is_type(*_SAFE_CASTS):
+        return str(node.args["to"].sql("postgres"))
+    if isinstance(node, exp.Anonymous) and _call_name(node) in _RECORD_FUNCTIONS:
+        return "a record"
+    return None
+
+
+def _only_tells_about(node: exp.Expression, operand: exp.Expression) -> bool:
+    """Whether ``node`` is a yes, no or number about ``operand`` and not its value."""
+    if isinstance(node, (exp.If, exp.Case)):
+        return node.this is operand
+    if isinstance(node, exp.Anonymous):
+        return _call_name(node) in _DESCRIBING_FUNCTIONS
+    return isinstance(node, (exp.Predicate, exp.Count, exp.Length))
 
 
 def _tenant_parameter(condition: exp.Expression, table: str) -> int | None:

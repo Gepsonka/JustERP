@@ -593,21 +593,101 @@ async def test_types_postgres_cannot_index_are_refused(
 
 @pytest.mark.parametrize("fieldtype", ["int", "data"])
 async def test_a_failed_request_leaves_nothing_behind(
-    conn: asyncpg.Connection, tenant: UUID, neighbour: UUID, fieldtype: str
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch, fieldtype: str
 ) -> None:
     await _register_entity(conn)
     await _flag(conn, tenant, "tier", fieldtype)
+
+    async def lost(*_args: Any, **_options: Any) -> None:
+        raise ConnectionError("lost")
+
+    with monkeypatch.context() as patched:
+        # The registry row is the last step before the commit.
+        patched.setattr(indexes, "upsert", lost)
+        with pytest.raises(ConnectionError):
+            await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
+    assert (await _managed(conn), await _leftovers(conn)) == ([], [])
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
+    assert await _managed(conn) == [(name, "custom", tenant)]
+
+
+async def _has_gathered(conn: asyncpg.Connection, statistics: str) -> bool:
+    return bool(
+        await conn.fetchval(
+            "select exists (select 1 from pg_stats_ext_exprs"
+            " where statistics_name = $1 and null_frac is not null)",
+            statistics,
+        )
+    )
+
+
+async def test_an_index_outlives_a_failed_analyze(
+    conn: asyncpg.Connection, tenant: UUID, neighbour: UUID, caplog: pytest.LogCaptureFixture
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier", "int")
+    await _insert_values(conn, tenant, "tier", "7")
     await _insert_values(conn, neighbour, "tier", "gold")
-    # Makes ANALYZE, the last step, fail.
     await conn.execute(
         f"create statistics tst.{TABLE}_broken on (((custom ->> 'tier')::bigint)) from tst.{TABLE}"
     )
-    with pytest.raises(asyncpg.DataError):
-        await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
-    assert (await _managed(conn), await _leftovers(conn)) == ([], [f"{TABLE}_broken"])
-    await conn.execute(f"drop statistics tst.{TABLE}_broken")
-    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
     assert await _managed(conn) == [(name, "custom", tenant)]
+    assert await conn.fetchval(
+        "select indisvalid from pg_index where indexrelid = $1::regclass", f"tst.{name}"
+    )
+    assert f"ANALYZE of tst.{TABLE} failed" in caplog.text
+    assert "gold" not in caplog.text
+    assert not await _has_gathered(conn, name)
+    # The same request again makes up for it, also after a crash before ANALYZE.
+    await conn.execute(f"drop statistics tst.{TABLE}_broken")
+    assert await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant) == name
+    assert await _has_gathered(conn, name)
+
+
+async def test_other_tenants_write_while_the_table_is_analyzed(
+    conn: asyncpg.Connection, tenant: UUID, neighbour: UUID, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier", "int")
+    await _insert_values(conn, tenant, "tier", "7")
+    execute = asyncpg.Connection.execute
+    writer = await asyncpg.connect(_database_url())
+    written = []
+
+    async def write_after_analyze(self: Any, query: str, *args: Any, **options: Any) -> str:
+        status = str(await execute(self, query, *args, **options))
+        if self is conn and query.startswith("ANALYZE"):
+            # ANALYZE's transaction is open, so it still has every lock it took.
+            assert self.is_in_transaction()
+            await _insert_values(writer, neighbour, "tier", "gold")
+            written.append(query)
+        return status
+
+    try:
+        await writer.execute("set lock_timeout = '50ms'")
+        with monkeypatch.context() as patched:
+            patched.setattr(asyncpg.Connection, "execute", write_after_analyze)
+            await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
+    finally:
+        await writer.close()
+    assert len(written) == 1
+
+
+async def test_a_connection_with_an_open_transaction_is_refused(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    async with conn.transaction():
+        with pytest.raises(IndexManagementError, match="without an open transaction"):
+            await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    # The limit on waiting ended with the request.
+    assert await conn.fetchval("show lock_timeout") == "0"
+    async with conn.transaction():
+        with pytest.raises(IndexManagementError, match="without an open transaction"):
+            await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant)
 
 
 @pytest.mark.parametrize("fieldtype", ["data", "int"])
@@ -689,29 +769,60 @@ async def test_a_deadlock_is_reported_as_a_busy_table(
     await _flag(conn, tenant, "tier")
     execute = asyncpg.Connection.execute
 
-    async def deadlock_at_analyze(self: Any, query: str, *args: Any, **options: Any) -> str:
-        if query.startswith("ANALYZE"):
+    async def deadlock_at_the_statistics(self: Any, query: str, *args: Any, **options: Any) -> str:
+        if query.startswith("CREATE STATISTICS"):
             raise asyncpg.DeadlockDetectedError("deadlock detected")
         return str(await execute(self, query, *args, **options))
 
     with monkeypatch.context() as patched:
-        patched.setattr(asyncpg.Connection, "execute", deadlock_at_analyze)
+        patched.setattr(asyncpg.Connection, "execute", deadlock_at_the_statistics)
         with pytest.raises(TableBusyError, match="try again"):
             await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
     assert (await _managed(conn), await _leftovers(conn)) == ([], [])
 
 
+@asynccontextmanager
+async def _held_before_commit(
+    monkeypatch: pytest.MonkeyPatch, request: Coroutine[Any, Any, str]
+) -> AsyncIterator[tuple[asyncio.Task[str], asyncio.Event]]:
+    """Run ``request`` until its transaction is about to commit, then hold it there.
+
+    Yields its task, and the event that lets it go on. Later requests are not held.
+    """
+    reached, go_on = asyncio.Event(), asyncio.Event()
+    upsert = indexes.upsert
+
+    async def register_and_wait(*args: Any, **options: Any) -> Any:
+        row = await upsert(*args, **options)
+        monkeypatch.setattr(indexes, "upsert", upsert)
+        reached.set()
+        await go_on.wait()
+        return row
+
+    monkeypatch.setattr(indexes, "upsert", register_and_wait)
+    async with asyncio.timeout(60):
+        task = asyncio.create_task(request)
+        waiting = asyncio.create_task(reached.wait())
+        await asyncio.wait({task, waiting}, return_when=asyncio.FIRST_COMPLETED)
+        waiting.cancel()
+        try:
+            yield task, go_on
+        finally:
+            go_on.set()
+            await task
+
+
 async def test_the_registry_stays_writable_while_an_index_is_built(
-    conn: asyncpg.Connection, tenant: UUID
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     await _register_entity(conn)
     await _flag(conn, tenant, "tier")
     field_index = await ensure_field_index(conn, "tst", TABLE, "colour")
     other = await asyncpg.connect(_database_url())
+    request = ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
     try:
-        async with conn.transaction():
-            await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
-            await other.execute("set lock_timeout = '50ms'")
+        await other.execute("set lock_timeout = '50ms'")
+        async with _held_before_commit(monkeypatch, request):
             changed = await other.execute(
                 "update core.managed_index set created_at = created_at where short_name = $1",
                 field_index,
@@ -755,42 +866,56 @@ async def test_custom_index_never_adopts_an_unmanaged_index(
     assert await _has_index(conn, name)
 
 
-async def _commit_once_blocked(
-    conn: asyncpg.Connection,
-    holder: asyncpg.transaction.Transaction,
+async def _let_go_once_blocked(
+    observer: asyncpg.Connection,
+    go_on: asyncio.Event,
     waiting: asyncpg.Connection,
     request: Coroutine[Any, Any, str],
 ) -> str:
-    """Start ``request`` on ``waiting`` and commit ``holder`` once Postgres reports it blocked."""
+    """Start ``request`` on ``waiting``; set ``go_on`` once Postgres reports it blocked."""
     task = asyncio.create_task(request)
     pid = waiting.get_server_pid()
     blocked = "select cardinality(pg_blocking_pids($1)) > 0"
     async with asyncio.timeout(60):
-        while not (task.done() or await conn.fetchval(blocked, pid)):
+        while not (task.done() or await observer.fetchval(blocked, pid)):
             await asyncio.wait({task}, timeout=0.01)
-    await holder.commit()
+    go_on.set()
     return await task
 
 
+@pytest.fixture
+async def others() -> AsyncIterator[list[asyncpg.Connection]]:
+    """Two more connections."""
+    connections = [await asyncpg.connect(_database_url()) for _ in range(2)]
+    try:
+        yield connections
+    finally:
+        for connection in connections:
+            await connection.close()
+
+
 async def test_simultaneous_requests_for_one_field_get_the_same_index(
-    conn: asyncpg.Connection, tenant: UUID
+    conn: asyncpg.Connection,
+    others: list[asyncpg.Connection],
+    tenant: UUID,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _register_entity(conn)
     await _flag(conn, tenant, "tier")
-    second = await asyncpg.connect(_database_url())
-    try:
-        first = conn.transaction()
-        await first.start()
-        name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
-        again = ensure_custom_field_index(second, "tst", TABLE, "tier", "data", tenant)
-        assert await _commit_once_blocked(conn, first, second, again) == name
-    finally:
-        await second.close()
+    first, again = (
+        ensure_custom_field_index(other, "tst", TABLE, "tier", "data", tenant) for other in others
+    )
+    async with _held_before_commit(monkeypatch, first) as (task, go_on):
+        name = await _let_go_once_blocked(conn, go_on, others[1], again)
+        assert await task == name
     assert await _managed(conn) == [(name, "custom", tenant)]
 
 
 async def test_simultaneous_requests_cannot_exceed_the_quota(
-    conn: asyncpg.Connection, tenant: UUID
+    conn: asyncpg.Connection,
+    others: list[asyncpg.Connection],
+    tenant: UUID,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     await _register_entity(conn)
     await _flag(conn, tenant, "tier")
@@ -798,17 +923,60 @@ async def test_simultaneous_requests_cannot_exceed_the_quota(
     await conn.execute(
         "insert into core.custom_field_index_quota (tenant_id, max_indexes) values ($1, 1)", tenant
     )
-    second = await asyncpg.connect(_database_url())
-    try:
-        first = conn.transaction()
-        await first.start()
-        name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
-        other = ensure_custom_field_index(second, "tst", TABLE, "region", "data", tenant)
+    first = ensure_custom_field_index(others[0], "tst", TABLE, "tier", "data", tenant)
+    second = ensure_custom_field_index(others[1], "tst", TABLE, "region", "data", tenant)
+    async with _held_before_commit(monkeypatch, first) as (task, go_on):
         with pytest.raises(IndexManagementError, match="quota exceeded"):
-            await _commit_once_blocked(conn, first, second, other)
-    finally:
-        await second.close()
+            await _let_go_once_blocked(conn, go_on, others[1], second)
+        name = await task
     assert await _managed(conn) == [(name, "custom", tenant)]
+
+
+@pytest.mark.parametrize("change", ["create", "drop"])
+async def test_a_change_waits_for_an_analyze_before_it_asks_for_the_table(
+    conn: asyncpg.Connection,
+    others: list[asyncpg.Connection],
+    tenant: UUID,
+    monkeypatch: pytest.MonkeyPatch,
+    change: str,
+) -> None:
+    """Asking for the table first would hold up every write until the ANALYZE ends."""
+    await _register_entity(conn)
+    for field in ("tier", "region", "size"):
+        await _flag(conn, tenant, field, "int")
+    await _insert_values(conn, tenant, "tier", "7")
+    await ensure_custom_field_index(conn, "tst", TABLE, "size", "int", tenant)
+    execute = asyncpg.Connection.execute
+    analyzing, second = others
+    started = asyncio.Event()
+    go_on = asyncio.Event()
+
+    async def hold_the_analyze(self: Any, query: str, *args: Any, **options: Any) -> str:
+        status = str(await execute(self, query, *args, **options))
+        if self is analyzing and query.startswith("ANALYZE"):
+            started.set()
+            await go_on.wait()
+        return status
+
+    monkeypatch.setattr(asyncpg.Connection, "execute", hold_the_analyze)
+    request = asyncio.create_task(
+        ensure_custom_field_index(analyzing, "tst", TABLE, "tier", "int", tenant)
+    )
+    async with asyncio.timeout(60):
+        await started.wait()
+        later = asyncio.create_task(
+            ensure_custom_field_index(second, "tst", TABLE, "region", "int", tenant)
+            if change == "create"
+            else drop_custom_field_index(second, "tst", TABLE, "size", tenant)
+        )
+        waits_for = "select relation::regclass::text from pg_locks where pid = $1 and not granted"
+        while not later.done() and not (
+            lock := await conn.fetchval(waits_for, second.get_server_pid())
+        ):
+            await asyncio.wait({later}, timeout=0.01)
+        go_on.set()
+        await asyncio.gather(request, later)
+    assert lock == "core.managed_index"
 
 
 # ---------------------------------------------------------------------------

@@ -459,6 +459,52 @@ def test_set_of_the_tenant_column_is_a_checked_parameter() -> None:
     assert result.tenant_params == frozenset({1, 2})
 
 
+def _select(expression: str) -> str:
+    return f"SELECT {expression} FROM s.t WHERE tenant_id = $1"  # noqa: S608 fixed values
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "NULLIF(custom ->> 'x', '')::numeric",
+        "jsonb_extract_path_text(custom, 'x')::int",
+        "jsonb_extract_path_text(custom -> 'a', 'x')::int",
+        "jsonb_path_query_first(custom, '$.x')::int",
+        "(custom['x'])::int",
+        "((custom ->> 'x')::int = 3)::text",
+        "CASE WHEN true THEN custom ->> 'x' END::int",
+    ],
+)
+def test_a_cast_of_a_custom_value_is_refused(expression: str) -> None:
+    assert "a custom value is cast to" in str(analyze(_select(expression)).violations)
+
+
+def test_a_record_made_of_custom_values_is_refused() -> None:
+    sql = "SELECT r.x FROM s.t a, jsonb_to_record(a.custom) AS r(x int) WHERE a.tenant_id = $1"
+    assert "a custom value is cast to a record" in str(analyze(sql).violations)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "(custom ->> 'x' = 'a')::int",
+        "(custom ->> 'x' IS NOT NULL)::int",
+        "(custom ? 'x')::int",
+        "COUNT(custom ->> 'x')::numeric",
+        "length(custom ->> 'x')::numeric",
+        "jsonb_array_length(custom -> 'x')::numeric",
+        "SUM(CASE WHEN custom ->> 'x' = 'a' THEN 1 ELSE 0 END)::numeric",
+        "SUM(CASE custom ->> 'x' WHEN 'a' THEN 1 ELSE 0 END)::numeric",
+        "(custom -> 'x')::jsonb",
+        "(custom ->> 'x')::varchar",
+        "CASE WHEN tenant_id = $1 THEN ((custom ->> 'x')::int > 3) END",
+        "CASE WHEN tenant_id = $1 THEN custom ->> 'x' END::int",
+    ],
+)
+def test_what_only_tells_about_a_custom_value_may_be_cast(expression: str) -> None:
+    assert analyze(_select(expression)).violations == ()
+
+
 @pytest.mark.parametrize(("sql", "scoped"), CASES)
 def test_analysis_proves_or_refuses_tenant_scope(sql: str, scoped: bool) -> None:
     result = analyze(sql)

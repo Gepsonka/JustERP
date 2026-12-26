@@ -36,6 +36,7 @@ import asyncpg
 
 from erp_core.custom_values import custom_value_sql
 from erp_core.data.writes import NOW, delete, upsert, upsert_many
+from erp_core.error_text import error_text
 from erp_core.filters import FieldType
 from erp_core.kernel.schema.names import bounded_identifier
 from erp_core.kernel.schema.writes import kernel_table
@@ -241,17 +242,29 @@ async def _wait_for_other_index_requests(conn: Any) -> None:
     """Let one custom-field index request run at a time, until the transaction ends.
 
     The second of two requests then sees what the first one did: the index it
-    asked for as well, or the quota used up. Reading and writing the registry
-    stays possible meanwhile, so a module install does not wait for a build.
+    asked for as well, or the quota used up. It waits here and not for the
+    table, where every later write would wait behind it. Reading and writing the
+    registry stays possible meanwhile, so a module install does not wait.
     """
     await conn.execute("LOCK TABLE core.managed_index IN SHARE UPDATE EXCLUSIVE MODE")
 
 
 @asynccontextmanager
 async def _all_or_nothing(conn: Any, table: str) -> AsyncIterator[None]:
-    """One transaction for a change to the indexes of ``table`` (``schema.table``)."""
+    """One transaction for a change to the custom-field indexes of ``table``.
+
+    It gives up on a busy table soon, because every write that comes later waits
+    behind it. The transaction must be its own: in a caller's, the locks and the
+    limit would last until that one ends.
+    """
+    if conn.is_in_transaction():
+        raise IndexManagementError(
+            f"the indexes of {table} need a connection without an open transaction"
+        )
     try:
         async with conn.transaction():
+            await _wait_for_other_index_requests(conn)
+            await conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
             yield
     except (asyncpg.LockNotAvailableError, asyncpg.DeadlockDetectedError) as exc:
         raise TableBusyError(
@@ -259,9 +272,28 @@ async def _all_or_nothing(conn: Any, table: str) -> AsyncIterator[None]:
         ) from exc
 
 
-async def _limit_waiting(conn: Any) -> None:
-    """Give up on a busy table soon: every write that comes later waits behind this one."""
-    await conn.execute(f"SET LOCAL lock_timeout = '{_LOCK_TIMEOUT}'")
+async def _gather_statistics(conn: Any, schema: str, table: str, stats: str) -> None:
+    """``ANALYZE`` the table if the statistics object ``stats`` has no data yet.
+
+    It can take a minute on a table with many such objects, so it runs after the
+    index is committed: writes go on meanwhile. Without it the index works as
+    well, only the row estimates are rough until autovacuum has been there.
+    """
+    if await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM pg_stats_ext_exprs"
+        " WHERE statistics_schemaname = $1 AND statistics_name = $2 AND null_frac IS NOT NULL)",
+        schema,
+        stats,
+    ):
+        return
+    try:
+        async with conn.transaction():
+            await _wait_for_other_index_requests(conn)
+            await conn.execute(f"ANALYZE {_quoted(schema)}.{_quoted(table)}")
+    except asyncpg.PostgresError as exc:
+        logger.warning(
+            "the index is in place, but ANALYZE of %s.%s failed: %s", schema, table, error_text(exc)
+        )
 
 
 async def _index_exists(conn: Any, schema: str, name: str) -> bool:
@@ -438,7 +470,8 @@ async def ensure_custom_field_index(
 ) -> str:
     """Create one per-tenant partial custom-field index (admin-only); returns its name.
 
-    Idempotent, and one transaction: a failure leaves nothing behind. The field
+    Idempotent. Index, statistics object and registry row are one transaction of
+    its own: a failure leaves nothing behind. ``ANALYZE`` follows it. The field
     must be flagged ``in_filter`` for the tenant (the orphan sweep would drop
     anything else overnight), the table must be an active entity table, and the
     tenant stays within its quota (``core.custom_field_index_quota``, default
@@ -451,11 +484,11 @@ async def ensure_custom_field_index(
         raise ValueError(f"custom field type {fieldtype!r} is not indexable")
     expression = custom_field_expression(field, fieldtype, tenant_id)
     async with _all_or_nothing(conn, f"{schema}.{table}"):
-        await _wait_for_other_index_requests(conn)
-        await _limit_waiting(conn)
-        return await _ensure_custom_field_index(
+        name, stats = await _ensure_custom_field_index(
             conn, schema, table, field, fieldtype, tenant_id, expression
         )
+    await _gather_statistics(conn, schema, table, stats)
+    return name
 
 
 async def _ensure_custom_field_index(
@@ -466,8 +499,11 @@ async def _ensure_custom_field_index(
     fieldtype: str,
     tenant_id: UUID,
     expression: str,
-) -> str:
-    """The checks and the build of :func:`ensure_custom_field_index`, in its transaction."""
+) -> tuple[str, str]:
+    """The checks and the build of :func:`ensure_custom_field_index`, in its transaction.
+
+    Returns the names of the index and of its statistics object.
+    """
     if await conn.fetchval("SELECT to_regclass($1)::oid", f"{schema}.{table}") is None:
         raise IndexManagementError(f"table {schema}.{table} does not exist")
     if not await conn.fetchval(
@@ -485,7 +521,7 @@ async def _ensure_custom_field_index(
         )
     row = await _managed_custom(conn, schema, table, field, tenant_id)
     if row is not None:
-        return str(row["short_name"])
+        return str(row["short_name"]), str(row["stats_name"])
     name = custom_field_index_name(table, field, tenant_id)
     qualified = f"{schema}.{name}"
     if await _index_exists(conn, schema, name):
@@ -510,12 +546,13 @@ async def _ensure_custom_field_index(
     # a statistics object. One on a text serves every tenant. Any other type has
     # the tenant in its expression, so the object is the tenant's own; tenant_id
     # in it tells Postgres that the filter's two conditions on the tenant are one.
+    # The list of common values is enough for that; every ANALYZE pays for more.
     if _CUSTOM_VALUE_TYPES[fieldtype] == "text":
-        stats, measured = custom_field_stats_name(table, field), expression
+        stats, kind, measured = custom_field_stats_name(table, field), "", expression
     else:
-        stats, measured = name, f"tenant_id, {expression}"
+        stats, kind, measured = name, " (mcv)", f"tenant_id, {expression}"
     await conn.execute(
-        f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}"
+        f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}{kind}"
         f" ON {measured} FROM {_quoted(schema)}.{_quoted(table)}"
     )
     await upsert(
@@ -535,8 +572,7 @@ async def _ensure_custom_field_index(
         tenant_in_conflict=False,
         tenant_id=tenant_id,
     )
-    await conn.execute(f"ANALYZE {_quoted(schema)}.{_quoted(table)}")
-    return name
+    return name, stats
 
 
 async def drop_custom_field_index(
@@ -551,7 +587,6 @@ async def drop_custom_field_index(
     validate_identifier(table, "table")
     validate_identifier(field, "custom field")
     async with _all_or_nothing(conn, f"{schema}.{table}"):
-        await _limit_waiting(conn)
         row = await _managed_custom(conn, schema, table, field, tenant_id)
         if row is None:
             raise IndexManagementError(
