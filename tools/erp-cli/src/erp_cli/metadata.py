@@ -43,7 +43,8 @@ def compile_metadata(
 
     Orphaned customizations (targets an upgrade removed) are warnings, not
     failures: they are skipped by the compiler and listed here so an admin
-    can fix or delete them (see ``erp metadata orphans``).
+    can fix or delete them (see ``erp metadata orphans``). An invalid tenant
+    workflow is a failure: its documents cannot move until it is fixed.
     """
     url = resolve_database_url(database_url)
     failures, warnings = asyncio.run(_compile_all(url, url))
@@ -126,7 +127,7 @@ async def _compile_all(
             "select distinct tenant_id, target from meta.customization"
         )
         orphans = await owner.fetch(
-            "select t.slug, c.target, c.kind, c.orphan_reason"
+            "select c.tenant_id, t.slug, c.target, c.kind, c.orphan_reason"
             " from meta.customization c join core.tenant t on t.id = c.tenant_id"
             " where c.is_orphaned order by t.slug, c.target, c.kind"
         )
@@ -168,9 +169,14 @@ async def _compile_tenant(
             tx = EngineTransaction(conn, tenant_id=tenant_id)
             for key in keys:
                 try:
-                    await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
+                    entity, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
                 except (errors.NotFound, errors.ValidationError, PatchError) as exc:
                     failures.append((str(tenant["slug"]), key, str(exc)))
+                    continue
+                if entity.workflow_problem is not None:
+                    failures.append(
+                        (str(tenant["slug"]), key, f"approvals blocked: {entity.workflow_problem}")
+                    )
     finally:
         await conn.close()
     return failures

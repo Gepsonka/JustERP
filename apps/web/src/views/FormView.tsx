@@ -559,6 +559,7 @@ function FormBody({
     retryAction,
     refreshNonce,
     userId,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,
@@ -808,6 +809,14 @@ function FormBody({
           </div>
         </div>
       </div>
+      {workflowProblem !== null && (
+        <p
+          role="alert"
+          className="mb-3 rounded-lg border border-destructive bg-card p-4 text-sm text-destructive"
+        >
+          {t("error.code.workflow_invalid", { entity: meta.label, problem: workflowProblem })}
+        </p>
+      )}
       {conflict && (
         <div
           role="alertdialog"

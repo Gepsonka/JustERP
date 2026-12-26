@@ -116,7 +116,9 @@ async def _check_tenant(
         except (errors.ValidationError, PatchError) as exc:
             broken.append(f"{slug}: {key}: {exc}")
             continue
-        if entity.workflow:
+        if entity.workflow_problem is not None:
+            broken.append(f"{slug}: {key}: approvals blocked: {entity.workflow_problem}")
+        elif entity.workflow:
             found.extend(await _check_entity(tx, slug, entity, entity.workflow))
 
 

@@ -57,7 +57,18 @@ const WORKFLOW: WorkflowDefinition = {
 
 const META: EntityMeta = { ...customerMeta, workflow: WORKFLOW };
 
-function useBackend(state = "Draft") {
+function signInAs(role: string): void {
+  // renderWithProviders signs in without roles; grant them afterwards.
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+    roles: [role],
+  });
+}
+
+function useBackend(state = "Draft", meta: EntityMeta = META) {
   const records = customerRecords.map((record, index) =>
     index === 0 ? { ...record, workflow_state: state, version: 3 } : record,
   );
@@ -73,7 +84,7 @@ function useBackend(state = "Draft") {
       return HttpResponse.json(found);
     }),
     ...fakeBackend(ENTITY, {
-      meta: META,
+      meta,
       formView: customerFormView,
       listView: customerListView,
       records,
@@ -172,5 +183,18 @@ describe("<FormView> workflow transitions", () => {
 
     expect(await screen.findByText("Read-only in Pending Approval.")).toBeInTheDocument();
     expect(await screen.findByText("Pending Approval")).toBeInTheDocument();
+  });
+
+  it("offers no step while the workflow is invalid, and says why", async () => {
+    const problem = "state 'Draft' locks unknown field 'x_gone'";
+    useBackend("Draft", { ...META, is_submittable: true, workflow_problem: problem });
+    renderForm("rec-1");
+    signInAs("Sales User");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(problem);
+    for (const name of ["Submit for Approval", "Submit", "Cancel"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 });

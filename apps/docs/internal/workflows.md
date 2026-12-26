@@ -32,7 +32,8 @@ transitions stay with the same target, narrowed-or-equal roles, kept
 `require_comment`, added-or-AND-tightened conditions, no new paths
 between module states, added states only as side states of one module
 state with matching docstatus), then
-`read_only` fields checked against the compiled fields. The effective
+`read_only` fields checked against the compiled fields, the tenant's custom
+fields included. The effective
 workflow rides on `CompiledEntity.workflow`, so the fingerprint/ETag
 moves on tenant workflow writes with no metadata-version bump.
 
@@ -151,10 +152,34 @@ workflow and amend it, so the new draft is approved properly.
 `GET/PUT/DELETE /api/v1/meta/{entity}/workflow` (Tenant Admin for
 writes) plus `customizations/preview` with `kind: workflow` (dry-runs
 shape + ceiling). One row per entity (upsert); reset deletes it. Orphans:
-the row dies with its entity; payload-internal drift (a transition
-endpoint missing from the payload's own states, or a `read_only` field a
-module upgrade removed) flags the row orphaned with the reason, like
-other kinds.
+the row dies with its entity, and is flagged with the reason while the
+compiler finds the workflow invalid.
+
+`check_tenant_workflow` is the one definition of a valid tenant workflow. The
+compiler, the designer's endpoints and configuration as code all call it.
+
+## An invalid workflow
+
+A tenant's workflow can become invalid after it was saved: an upgrade removed
+a field it locks, or changed the module workflow that is its ceiling. It then
+fails closed (#424):
+
+- `_compile_workflow` keeps the workflow and sets
+  `CompiledEntity.workflow_problem`. The rest of the entity compiles.
+- Submit, cancel and every transition answer `400` with code
+  `workflow_invalid`, the problem, and who can fix it. The kernel's write hook
+  treats the entity as one with a workflow, so raw writes are refused too.
+  Only `skip_workflow` still works: those documents never take the workflow.
+- Edits follow the `edit_roles` and `read_only` of the stored states. If the
+  definition cannot even be normalized, `salvage_workflow` reads what it can;
+  an unreadable edit rule locks the state.
+- `erp modules upgrade` prints `APPROVALS BLOCKED`, flags the row and emits
+  `core.workflow_invalid` once. The notifications module turns that into an
+  in-app message to every Tenant Admin. `GET .../workflow` and
+  `GET .../orphans` report the problem without waiting for the flag.
+- Deleting a custom field that a state locks is refused.
+- A configuration file with a workflow that is invalid in the target tenant
+  fails its layer. It is not skipped like other items without a target.
 
 ## SLA job
 

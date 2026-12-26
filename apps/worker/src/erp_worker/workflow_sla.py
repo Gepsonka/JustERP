@@ -89,7 +89,7 @@ async def _effective_workflows(
     tenant_workflows: dict[str, dict[str, Any]] = {}
     for row in await connection.fetch(
         "SELECT target, payload FROM meta.customization"
-        " WHERE tenant_id = $1 AND kind = 'workflow' AND NOT COALESCE(is_orphaned, false)"
+        " WHERE tenant_id = $1 AND kind = 'workflow'"
         " ORDER BY created_at",
         tenant_id,
     ):

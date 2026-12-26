@@ -35,6 +35,7 @@ from erp_core.data.writes import NOW, Coalesce, update
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
+from erp_core.outbox import emit_event
 from erp_core.tables import CUSTOMIZATION
 
 if TYPE_CHECKING:
@@ -44,9 +45,11 @@ __all__ = [
     "CONSUMED_KINDS",
     "CUSTOMIZATION_KINDS",
     "TIGHTENING_RULES",
+    "WORKFLOW_INVALID_EVENT",
     "check_permission_ceiling",
     "check_tightening",
     "find_orphan_reason",
+    "load_patch_fields",
     "refresh_orphan_flags",
     "validate_customization_payload",
     "validate_property_override_value",
@@ -82,6 +85,11 @@ CONSUMED_KINDS: Final = frozenset(
         "workflow",
     }
 )
+
+#: Outbox event of an upgrade that left a tenant's workflow invalid, once per
+#: time it happens (payload: ``entity``, ``reason``). The notifications module
+#: tells the administrators.
+WORKFLOW_INVALID_EVENT: Final = "core.workflow_invalid"
 
 _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -559,36 +567,8 @@ def find_orphan_reason(
     if kind == "naming_override":
         return None  # replaces the entity rule; dies with the entity only
     if kind == "workflow":
-        # A workflow names its own states (validated at write time), so a
-        # module upgrade cannot strand a transition endpoint — but it can
-        # drop a field a state locks read-only. That surfaces here as an
-        # orphan with the field name, like a property override does.
-        if not isinstance(payload, Mapping):
-            return None
-        states = payload.get("states")
-        state_names = (
-            {str(item.get("name")) for item in states if isinstance(item, Mapping)}
-            if isinstance(states, list)
-            else set()
-        )
-        for item in payload.get("transitions", []) or []:
-            if not isinstance(item, Mapping):
-                continue
-            for endpoint in (item.get("from"), item.get("to")):
-                if isinstance(endpoint, str) and state_names and endpoint not in state_names:
-                    return (
-                        f"workflow transition {item.get('name', '?')!r} uses state"
-                        f" {endpoint!r} which {target!r} no longer has"
-                    )
-        for item in states or []:
-            if not isinstance(item, Mapping):
-                continue
-            for field_name in item.get("read_only", []) or []:
-                if str(field_name) not in active_fields:
-                    return (
-                        f"workflow state {item.get('name', '?')!r} locks field"
-                        f" {str(field_name)!r} which no longer exists on {target!r}"
-                    )
+        # Whether it still applies depends on the module's workflow and the
+        # tenant's fields: the compiler judges it (``workflow_problem``).
         return None
     if kind == "string_override":
         # Metadata-path targets orphan when their entity/field/view is
@@ -645,6 +625,40 @@ def _resolve_entity(target: str | None, entity_keys: set[str]) -> str | None:
     return max(candidates, key=len) if candidates else None
 
 
+async def load_patch_fields(connection: Any) -> dict[str, dict[str, set[str]]]:
+    """The fields module patches add: module -> entity -> field names.
+
+    They exist for the tenants that enabled the module, and are not in
+    ``meta.field``: a check of that table alone takes an override that locks
+    one for orphaned, and the lock falls away (#424).
+    """
+    rows = await connection.fetch(
+        "select p.module, p.target, fld->>'name' as name from meta.patch p"
+        " cross join lateral jsonb_array_elements("
+        " case when jsonb_typeof(p.payload->'add_fields') = 'array'"
+        " then p.payload->'add_fields' else '[]'::jsonb end) as fld"
+        " where p.is_active and p.kind = 'entity_patch'"
+    )
+    fields: dict[str, dict[str, set[str]]] = {}
+    for row in rows:
+        entities = fields.setdefault(str(row["module"]), {})
+        entities.setdefault(str(row["target"]), set()).add(str(row["name"]))
+    return fields
+
+
+async def _workflow_problem(connection: Any, *, tenant_id: Any, entity_key: str) -> str | None:
+    """What the compiler finds wrong with the tenant's workflow for one entity."""
+    from erp_core.db import EngineTransaction
+    from erp_core.metadata.compiler import get_compiled_entity
+
+    compiled, _ = await get_compiled_entity(
+        EngineTransaction(connection, tenant_id=tenant_id),
+        tenant_id=tenant_id,
+        entity_key=entity_key,
+    )
+    return compiled.workflow_problem
+
+
 async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list[dict[str, Any]]]:
     """Flag orphaned customizations and revive restored ones (platform-wide).
 
@@ -660,6 +674,8 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
     """
     import json as _json
 
+    from erp_core.kernel import KERNEL_NAME
+
     active_entities = {
         str(row["key"])
         for row in await connection.fetch("select key from meta.entity where is_active")
@@ -673,6 +689,12 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
         str(row["key"])
         for row in await connection.fetch("select key from meta.view where is_active")
     }
+    patch_fields = await load_patch_fields(connection)
+    enabled: dict[str, set[str]] = {}
+    for row in await connection.fetch(
+        "select tenant_id, module from meta.tenant_module where state = 'enabled'"
+    ):
+        enabled.setdefault(str(row["tenant_id"]), set()).add(str(row["module"]))
     rows = await connection.fetch(
         "select id, tenant_id, target, kind, payload, is_orphaned from meta.customization"
     )
@@ -684,14 +706,25 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
         raw_payload = row["payload"]
         payload = _json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
         entity_key = _resolve_entity(target, active_entities)
+        fields = set(fields_by_entity.get(entity_key or "", set()))
+        for module in (KERNEL_NAME, *enabled.get(str(row["tenant_id"]), ())):
+            fields |= patch_fields.get(module, {}).get(entity_key or "", set())
         reason = find_orphan_reason(
             kind=kind,
             target=target,
             payload=payload if isinstance(payload, Mapping) else None,
             entity_active=entity_key is not None,
-            active_fields=fields_by_entity.get(entity_key or "", set()),
+            active_fields=fields,
             active_views=active_views,
         )
+        if reason is None and kind == "workflow" and entity_key is not None:
+            try:
+                reason = await _workflow_problem(
+                    connection, tenant_id=row["tenant_id"], entity_key=entity_key
+                )
+            except errors.ValidationError as exc:
+                # Another layer broke the whole entity: nothing on it works.
+                reason = str(exc)
         # Unknown kinds can never apply: the registry rejects them at write
         # time, so a stored one is an orphan by definition.
         if reason is None and kind not in CUSTOMIZATION_KINDS:
@@ -717,6 +750,13 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
                 tenant_id=row["tenant_id"],
             )
             orphaned.append({**entry, "reason": reason})
+            if kind == "workflow" and entity_key is not None:
+                await emit_event(
+                    connection,
+                    tenant_id=row["tenant_id"],
+                    event_type=WORKFLOW_INVALID_EVENT,
+                    payload={"entity": entity_key, "reason": reason},
+                )
         elif reason is None and flagged:
             await update(
                 connection,

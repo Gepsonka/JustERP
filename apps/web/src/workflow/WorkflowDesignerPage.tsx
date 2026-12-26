@@ -80,6 +80,8 @@ function toPayloadState(state: EditableState): WorkflowState {
     style: state.style ?? "neutral",
   };
   if (state.edit_roles_text.trim() !== "") payload.edit_roles = splitRoles(state.edit_roles_text);
+  // An empty list means "nobody edits here"; leaving it out would unlock the state.
+  else if (state.edit_roles?.length === 0) payload.edit_roles = [];
   if (state.read_only_text.trim() !== "") payload.read_only = splitRoles(state.read_only_text);
   if (state.sla_text.trim() !== "") payload.sla_hours = Number(state.sla_text);
   return payload;
@@ -359,6 +361,15 @@ export function WorkflowDesignerPage(): JSX.Element {
             <p role="status" className="text-sm text-muted-foreground">
               {preview}
             </p>
+          )}
+          {response?.orphan_reason != null && (
+            <div
+              role="alert"
+              className="rounded-md border border-destructive bg-card p-3 text-sm text-destructive"
+            >
+              <p className="font-medium">{t("workflow.invalid.title", { entity })}</p>
+              <p>{t("workflow.invalid.fix", { problem: response.orphan_reason })}</p>
+            </div>
           )}
           {response !== null && response.workflow === null && response.base === null && (
             <p className="text-sm text-muted-foreground">{t("workflow.no_base", { entity })}</p>

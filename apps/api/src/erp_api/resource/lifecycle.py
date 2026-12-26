@@ -19,6 +19,7 @@ from erp_core.metadata.workflows import (
     evaluate_transition_condition,
     find_available_transitions,
     first_state_with,
+    invalid_workflow_refusal,
     place_in_workflow,
     transitions_from,
     workflow_refusal,
@@ -362,6 +363,16 @@ def _check_skip_reason(skip_workflow: str | None) -> None:
         raise ValueError("skip_workflow needs a non-blank reason: the audit trail records it")
 
 
+def _refuse_invalid_workflow(bundle: CompiledRequest, entity_key: str) -> None:
+    """No document moves while the tenant's own workflow is invalid (#424).
+
+    Its approvals cannot be judged, and the plain actions would skip them.
+    """
+    problem = bundle.entity.workflow_problem
+    if problem is not None:
+        raise invalid_workflow_refusal(entity_key, problem)
+
+
 async def _refuse_outside_workflow(
     engine: EngineHandle, bundle: CompiledRequest, entity_key: str, current: dict[str, Any]
 ) -> None:
@@ -416,6 +427,7 @@ async def submit_document(
         )
     _reject_outdated_version(entity_key, current, expected)
     if bundle.entity.workflow and skip_workflow is None:
+        _refuse_invalid_workflow(bundle, entity_key)
         await _refuse_outside_workflow(engine, bundle, entity_key, current)
     if int(current["docstatus"]) != 0:
         raise errors.ValidationError(
@@ -460,6 +472,8 @@ async def cancel_document(
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
     _reject_outdated_version(entity_key, current, expected)
+    if skip_workflow is None:
+        _refuse_invalid_workflow(bundle, entity_key)
     workflow = bundle.entity.workflow
     by_transition = bool(workflow) and cancels_by_transition(workflow or {})
     if by_transition and skip_workflow is None:
@@ -803,6 +817,7 @@ async def run_workflow_transition(
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_WORKFLOW_RIGHTS, action=action
     )
+    _refuse_invalid_workflow(bundle, entity_key)
     workflow = _workflow_of(bundle, entity_key=entity_key)
     # The same name may leave several states, each with its own roles.
     named = [item for item in workflow.get("transitions", []) if item.get("name") == action]

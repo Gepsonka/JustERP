@@ -468,9 +468,12 @@ async def update_custom_field(
 async def delete_custom_field(
     entity: str, field_name: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
-    """Remove the customization row; ``custom`` values stay in the JSONB."""
+    """Remove the customization row; ``custom`` values stay in the JSONB.
+
+    Refused while a workflow state locks the field.
+    """
     await _require_admin(entity, ctx, tx)
-    await _compiled_for_customization(entity, ctx, tx)
+    before = await _compiled_for_customization(entity, ctx, tx)
     # The JSON payload predicate is a read; the rows it finds are deleted by id.
     matched = await tx.connection.fetch(
         "select id from meta.customization where tenant_id = $4::uuid"
@@ -484,6 +487,14 @@ async def delete_custom_field(
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     await delete_where(tx.connection, CUSTOMIZATION, {"id": In([item["id"] for item in matched])})
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
+    after = await _compiled_for_customization(entity, ctx, tx)
+    if after.workflow_problem is not None and before.workflow_problem is None:
+        # Raising undoes the delete; the workflow would block every document.
+        raise _field_error(
+            "name",
+            f"custom field {field_name!r} is locked by the approval workflow of {entity!r}:"
+            " remove the lock in the workflow designer first",
+        )
 
 
 # ---------------------------------------------------------------------------
@@ -603,6 +614,8 @@ class WorkflowResponse(BaseModel):
     workflow: dict[str, Any] | None
     base: dict[str, Any] | None
     customized: bool = False
+    #: The tenant's workflow is invalid, and why. While it is, the entity's
+    #: documents cannot be submitted, cancelled or moved.
     orphaned: bool = False
     orphan_reason: str | None = None
 
@@ -830,6 +843,18 @@ def _override_to_response(
     )
 
 
+def _orphan_state(row: Any, document: CompiledEntity) -> dict[str, Any]:
+    """``orphaned`` and ``orphan_reason`` of one customization row.
+
+    The compiler decides for a workflow, on every read; the flag that an
+    upgrade left decides for the other kinds.
+    """
+    if str(row["kind"]) == _WORKFLOW_KIND:
+        problem = document.workflow_problem
+        return {"orphaned": problem is not None, "orphan_reason": problem}
+    return {"orphaned": bool(row["is_orphaned"]), "orphan_reason": row["orphan_reason"]}
+
+
 @router.get(
     "/{entity}/customizations",
     response_model=list[CustomizationItem],
@@ -843,7 +868,7 @@ async def list_customizations(
     entity: str, ctx: CurrentContext, tx: TransactionContext, kind: str | None = None
 ) -> list[CustomizationItem]:
     """Return this tenant's customization rows in entity scope (any kind)."""
-    await _compiled_for_customization(entity, ctx, tx)
+    document = await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
     if kind is not None and kind not in (
         "view_patch",
@@ -872,8 +897,7 @@ async def list_customizations(
                 kind=str(row["kind"]),
                 target=str(row["target"]),
                 payload=payload if payload is not None else {},
-                orphaned=bool(row["is_orphaned"]),
-                orphan_reason=row["orphan_reason"],
+                **_orphan_state(row, document),
             )
         )
     return items
@@ -1246,19 +1270,26 @@ async def preview_customization(
 async def list_orphans(
     entity: str, ctx: CurrentContext, tx: TransactionContext
 ) -> list[CustomizationItem]:
-    """Return rows flagged by the upgrade hook so an admin can discard or re-point them."""
-    await _compiled_for_customization(entity, ctx, tx)
+    """Return rows that no longer apply so an admin can fix, discard or re-point them.
+
+    The upgrade hook flags them. An invalid workflow is listed whatever its
+    flag says: it blocks its documents from the moment the compiler finds it.
+    """
+    document = await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
     rows = await tx.connection.fetch(
         "select id, kind, target, payload, is_orphaned, orphan_reason"
         " from meta.customization where tenant_id = $2::uuid"
         " and (target = $1 or target like $1 || '.%')"
-        " and is_orphaned order by created_at",
+        " and (is_orphaned or kind = 'workflow') order by created_at",
         entity,
         ctx.tenant_id,
     )
     items: list[CustomizationItem] = []
     for row in rows:
+        state = _orphan_state(row, document)
+        if not state["orphaned"]:
+            continue
         payload = _coerce_payload(row["payload"])
         items.append(
             CustomizationItem(
@@ -1266,8 +1297,7 @@ async def list_orphans(
                 kind=str(row["kind"]),
                 target=str(row["target"]),
                 payload=payload if payload is not None else {},
-                orphaned=True,
-                orphan_reason=row["orphan_reason"],
+                **state,
             )
         )
     return items
@@ -1592,36 +1622,14 @@ def _check_workflow_candidate(
     source: str,
 ) -> dict[str, Any]:
     """Validate a tenant workflow payload (shape, ceiling, field refs)."""
-    from erp_core.metadata.customizations import validate_customization_payload
-    from erp_core.metadata.workflows import check_workflow_ceiling
+    from erp_core.metadata.workflows import check_tenant_workflow
 
     try:
-        stored = validate_customization_payload(_WORKFLOW_KIND, candidate, source=source)
+        return check_tenant_workflow(
+            candidate, entity_key=entity, base=base, field_names=field_names, source=source
+        )
     except errors.ValidationError as exc:
-        raise errors.ValidationError(
-            str(exc), field_errors=[{"field": "workflow", "message": str(exc)}]
-        ) from exc
-    assert isinstance(stored, dict)
-    normalized = {**dict(stored), "entity": entity}
-    if base is not None:
-        try:
-            check_workflow_ceiling(base, normalized, source=source)
-        except errors.ValidationError as exc:
-            raise errors.ValidationError(
-                str(exc), field_errors=[{"field": "workflow", "message": str(exc)}]
-            ) from exc
-    for state in normalized.get("states", []):
-        assert isinstance(state, dict)
-        for field_name in state.get("read_only", []) or []:
-            if str(field_name) not in field_names:
-                raise errors.ValidationError(
-                    f"{source}: state {state.get('name')!r} locks unknown field"
-                    f" {str(field_name)!r} on {entity!r}",
-                    field_errors=[
-                        {"field": "workflow", "message": f"unknown field {str(field_name)!r}"}
-                    ],
-                )
-    return normalized
+        raise _field_error("workflow", str(exc)) from exc
 
 
 async def _workflow_response(
@@ -1630,24 +1638,21 @@ async def _workflow_response(
     """Build the effective-workflow response (base plus tenant override)."""
     document = await _compiled_for_customization(entity, ctx, tx)
     base = await _fetch_module_workflow(entity, tx)
-    row = await tx.connection.fetchrow(
-        "select id, payload, is_orphaned, orphan_reason from meta.customization"
-        " where tenant_id = $3::uuid and target = $1 and kind = $2"
-        " order by created_at desc limit 1",
+    customized = await tx.connection.fetchval(
+        "select exists (select 1 from meta.customization"
+        " where tenant_id = $3::uuid and target = $1 and kind = $2)",
         entity,
         _WORKFLOW_KIND,
         ctx.tenant_id,
     )
-    orphaned = bool(row["is_orphaned"]) if row else False
-    orphan_reason = row["orphan_reason"] if row else None
     effective = document.workflow if isinstance(document.workflow, dict) else None
     return WorkflowResponse(
         entity=entity,
         workflow=dict(effective) if effective else None,
         base=base,
-        customized=row is not None,
-        orphaned=orphaned,
-        orphan_reason=orphan_reason,
+        customized=customized,
+        orphaned=document.workflow_problem is not None,
+        orphan_reason=document.workflow_problem,
     )
 
 

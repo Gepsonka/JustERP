@@ -17,7 +17,7 @@ one place; transitions run through ``POST .../actions/{action}``.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from datetime import date
 from typing import Any, Final
 
@@ -28,13 +28,17 @@ __all__ = [
     "RESERVED_EVENT_NAMES",
     "RESERVED_TRANSITION_NAMES",
     "cancels_by_transition",
+    "check_tenant_workflow",
     "check_workflow_ceiling",
     "evaluate_transition_condition",
     "find_available_transitions",
     "first_state_with",
+    "invalid_workflow_refusal",
     "normalize_workflow",
     "place_in_workflow",
+    "salvage_workflow",
     "transitions_from",
+    "unknown_locked_field",
     "validate_workflow",
     "workflow_refusal",
 ]
@@ -426,7 +430,8 @@ def place_in_workflow(
     for state in workflow.get("states") or []:
         if state.get("name") == stored and int(state.get("docstatus") or 0) == docstatus:
             return stored
-    return str(workflow["initial_state"]) if docstatus == 0 else None
+    initial = workflow.get("initial_state")
+    return str(initial) if docstatus == 0 and initial else None
 
 
 def first_state_with(workflow: Mapping[str, Any], docstatus: int) -> str | None:
@@ -509,6 +514,106 @@ def workflow_refusal(
     )
     refused.details["workflow_actions"] = actions
     return refused
+
+
+def check_tenant_workflow(
+    payload: Any,
+    *,
+    entity_key: str,
+    base: Mapping[str, Any] | None,
+    field_names: Collection[str],
+    source: str,
+) -> dict[str, Any]:
+    """A tenant's workflow, normalized; :class:`ValidationError` says what is wrong.
+
+    The one definition of a valid tenant workflow, for the compiler, the
+    designer's endpoints and configuration as code: its own rules, the
+    ceiling of the module's workflow (``base``) and the entity's fields
+    (``field_names``, the tenant's custom fields included).
+    """
+    data = {**payload, "entity": entity_key} if isinstance(payload, Mapping) else payload
+    workflow = normalize_workflow(data, source=source)
+    if base is not None:
+        check_workflow_ceiling(base, workflow, source=source)
+    unknown = unknown_locked_field(workflow, field_names)
+    if unknown is not None:
+        raise _fail(source, unknown)
+    return workflow
+
+
+def unknown_locked_field(workflow: Mapping[str, Any], field_names: Collection[str]) -> str | None:
+    """What to say about the first ``read_only`` entry that is no field of the entity."""
+    for state in workflow["states"]:
+        for field_name in state["read_only"]:
+            if field_name not in field_names:
+                return f"state {state['name']!r} locks unknown field {field_name!r}"
+    return None
+
+
+def salvage_workflow(payload: Any, *, name: str) -> dict[str, Any]:
+    """What can still be read of a workflow that no longer validates.
+
+    The entity's documents cannot move while its workflow is invalid, but
+    drafts stay editable, so the states' edit rules must still hold: a draft
+    waiting for approval must not open up. An edit rule that cannot be read
+    locks the state. The transitions are kept for the designer only.
+    """
+    data = payload if isinstance(payload, Mapping) else {}
+    states = [
+        {
+            "name": raw["name"],
+            "docstatus": raw.get("docstatus") if raw.get("docstatus") in (1, 2) else 0,
+            "style": "neutral",
+            "edit_roles": None if raw.get("edit_roles") is None else _strings(raw["edit_roles"]),
+            "read_only": _strings(raw.get("read_only")),
+            "sla_hours": None,
+            "notify_roles": [],
+        }
+        for raw in _mappings(data.get("states"))
+        if isinstance(raw.get("name"), str)
+    ]
+    transitions = [
+        {
+            "name": str(raw.get("name", raw.get("action", ""))),
+            "from": str(raw.get("from", "")),
+            "to": str(raw.get("to", "")),
+            "roles": _strings(raw.get("roles")),
+            "condition": raw["condition"] if isinstance(raw.get("condition"), str) else None,
+            "require_comment": raw.get("require_comment") is True,
+            "on_success": raw["on_success"] if isinstance(raw.get("on_success"), str) else None,
+        }
+        for raw in _mappings(data.get("transitions"))
+    ]
+    salvaged: dict[str, Any] = {
+        "workflow": name,
+        "entity": None,
+        "state_field": "workflow_state",
+        "states": states,
+        "transitions": transitions,
+        "initial_state": None,
+    }
+    salvaged["initial_state"] = first_state_with(salvaged, 0)
+    return salvaged
+
+
+def _mappings(value: Any) -> list[Mapping[str, Any]]:
+    return [item for item in value if isinstance(item, Mapping)] if isinstance(value, list) else []
+
+
+def _strings(value: Any) -> list[str]:
+    return [item for item in value if isinstance(item, str)] if isinstance(value, list) else []
+
+
+def invalid_workflow_refusal(entity_key: str, problem: str) -> errors.ValidationError:
+    """The refusal of every move while the entity's own workflow is invalid (#424)."""
+    return errors.ValidationError(
+        f"{entity_key} documents cannot be submitted, cancelled or moved: their approval"
+        f" workflow is invalid ({problem}). A Tenant Admin can fix or reset it in the"
+        " workflow designer.",
+        field_errors=[{"field": "action", "message": problem}],
+        code="workflow_invalid",
+        params={"entity": entity_key, "problem": problem},
+    )
 
 
 def check_workflow_ceiling(

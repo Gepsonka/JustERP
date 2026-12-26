@@ -178,10 +178,18 @@ crash, never silently applied to something else), and is flagged
 (`meta.customization.is_orphaned`, migration `0022`). If a later upgrade
 restores the target, the flag clears and the customization applies again.
 
+What protects documents is never dropped on the flag alone (#424):
+
+| Kind                             | When it no longer fits                                                                                                                                                                                                                                                     |
+| -------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workflow`                       | The compiler judges it on every compile (`check_tenant_workflow`), whatever the flag says. An invalid one sets `CompiledEntity.workflow_problem`, and no document of the entity moves ([Workflow engine](workflows.md#an-invalid-workflow))                                |
+| `property_override`              | Skipped only while its field is really gone. A field a module patch adds counts for the tenants that enabled the module; a lock flagged while that module was off applies again once it is on. An override that breaks a tighten-only rule fails the compile of the entity |
+| `permission_rule`, `record_rule` | Always loaded; the permission store ignores the flag. A record rule whose field is gone does not compile, so the query is refused                                                                                                                                          |
+
 - `erp modules upgrade` refreshes the flags after every sync and prints
   each newly orphaned or revived row as a warning.
 - `erp metadata compile --check` reports orphans as `WARN` lines (exit
-  stays zero unless a real `FAIL` exists).
+  stays zero unless a real `FAIL` exists). An invalid workflow is a `FAIL`.
 - `erp metadata orphans [--tenant <slug>]` lists flagged rows for an
   admin to fix or delete.
 - The custom-fields API marks orphaned rows (`orphaned: true`).

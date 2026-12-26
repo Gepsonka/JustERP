@@ -171,6 +171,12 @@ export interface EntityMeta {
    * when the entity has no approval flow.
    */
   workflow?: WorkflowDefinition | null;
+  /**
+   * Why the tenant's own workflow is invalid (null: it is not). The entity's
+   * documents then cannot be submitted, cancelled or moved until an
+   * administrator fixes it; `workflow` holds what is still readable.
+   */
+  workflow_problem?: string | null;
 }
 
 /** A stored document: standard columns plus metadata fields, all flattened. */
@@ -365,6 +371,7 @@ export interface WorkflowResponse {
   workflow: WorkflowDefinition | null;
   base: WorkflowDefinition | null;
   customized: boolean;
+  /** The tenant's workflow is invalid and blocks its documents; the reason says why. */
   orphaned: boolean;
   orphan_reason: string | null;
 }

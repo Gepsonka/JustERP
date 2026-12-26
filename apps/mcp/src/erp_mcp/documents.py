@@ -98,6 +98,11 @@ async def describe_entity(api: ErpApi, entity: str) -> dict[str, Any]:
     workflow = meta.get("workflow")
     if workflow:
         described["workflow"] = _describe_workflow(workflow)
+    if meta.get("workflow_problem"):
+        described["workflow_problem"] = (
+            "The workflow is invalid, so no document can be submitted, cancelled or moved until an"
+            f" administrator fixes it: {meta['workflow_problem']}"
+        )
     return described
 
 

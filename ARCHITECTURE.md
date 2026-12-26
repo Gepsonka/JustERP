@@ -527,6 +527,7 @@ This is the mechanism that makes upgrades safe. Each layer only stores **its own
 
 - Customizations may **tighten** but never **loosen** a module's constraints. A tenant can make a field required, but cannot make a module's required field optional, because the module's code may depend on it.
 - If an upgrade removes a field that a customization targets, the customization is **flagged as orphaned** in the admin UI, not silently deleted.
+- A customization that protects something **fails closed**. When a tenant's approval workflow becomes invalid, its documents cannot be submitted, cancelled or moved until an administrator fixes it; a field lock applies as long as its field exists.
 
 ---
 

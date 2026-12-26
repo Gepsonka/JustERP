@@ -153,6 +153,14 @@ async def ensure_modules(
     except asyncpg.UndefinedColumnError:
         orphan_report = {"orphaned": [], "revived": []}
     for row in orphan_report["orphaned"]:
+        if row["kind"] == "workflow":
+            warnings.append(
+                f"APPROVALS BLOCKED for tenant {row['tenant_id'][:8]}: the workflow on"
+                f" {row['target']} is invalid, so its documents cannot be submitted, cancelled"
+                f" or moved until a Tenant Admin fixes it in the workflow designer:"
+                f" {row['reason']}"
+            )
+            continue
         warnings.append(
             f"orphaned customization {row['tenant_id'][:8]}: "
             f"{row['kind']} on {row['target']}: {row['reason']}"

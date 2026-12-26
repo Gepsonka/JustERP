@@ -304,16 +304,18 @@ export function useDocumentActions({
   // field locks of the current state. The server re-checks everything —
   // this only decides which buttons and locks the form shows.
   const workflow = settingsMode ? null : (meta.workflow ?? null);
+  // An invalid workflow blocks every move until an administrator fixes it.
+  const workflowProblem = settingsMode ? null : (meta.workflow_problem ?? null);
   const docForConditions = useMemo(
     () => ({ ...initial, workflow_state: workflowState, docstatus: lifecycleStatus }),
     [initial, workflowState, lifecycleStatus],
   );
   const transitions = useMemo(
     () =>
-      workflow === null || documentId === null
+      workflow === null || workflowProblem !== null || documentId === null
         ? []
         : availableTransitions(workflow, docForConditions, roles),
-    [workflow, documentId, docForConditions, roles],
+    [workflow, workflowProblem, documentId, docForConditions, roles],
   );
   const allowOnSubmit = useMemo(
     () =>
@@ -365,7 +367,9 @@ export function useDocumentActions({
   // Cancel when the workflow cancels: its transitions are the buttons then.
   const canSubmit = workflow === null && (callerRights?.submit ?? true);
   const canCancel =
-    (workflow === null || !cancelsByTransition(workflow)) && (callerRights?.cancel ?? true);
+    workflowProblem === null &&
+    (workflow === null || !cancelsByTransition(workflow)) &&
+    (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
 
   function adoptSaved(saved: Document, fallbackVersion: number): void {
@@ -683,6 +687,7 @@ export function useDocumentActions({
     userId,
     roles,
     workflow,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,

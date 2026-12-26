@@ -74,10 +74,20 @@ state. The command changes nothing:
 erp metadata workflow-states --tenant <slug>
 ```
 
-## Upgrades
+## When a workflow becomes invalid
 
-When a module upgrade removes a stage your workflow still uses, or a
-field your workflow locks, the customization is flagged orphaned (see
-[Customizing forms](customizing-forms.md)) and is not applied: the module's
-own flow applies again, or none if the module has no flow. Re-point or reset
-your workflow after such an upgrade.
+A module upgrade can make your workflow invalid: it removes a field that one
+of your stages locks, or adds a step to the module's own flow that yours does
+not have. Nothing is then approved by accident:
+
+- Records of this type cannot be submitted, cancelled or moved. The message
+  says what is wrong. Drafts can still be edited, under the rules of their
+  stage.
+- Tenant Admins see the reason in the workflow designer, under **Overrides** in
+  the Customize dialog, and as a notification if the Notifications module is
+  enabled. The operator sees it in the output of `erp modules upgrade`.
+- To repair it, correct the workflow in the designer and save, or choose
+  **Reset to default**. The steps work again at once.
+
+Your custom fields count as fields, so a stage can lock them. A custom field
+that a stage locks cannot be deleted until you remove the lock.

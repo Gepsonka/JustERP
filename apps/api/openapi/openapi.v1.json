@@ -655,6 +655,17 @@
               }
             ],
             "title": "Workflow"
+          },
+          "workflow_problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Workflow Problem"
           }
         },
         "required": [
@@ -13305,7 +13316,7 @@
     },
     "/api/v1/meta/{entity}/custom-fields/{field_name}": {
       "delete": {
-        "description": "Remove the customization row; ``custom`` values stay in the JSONB.",
+        "description": "Remove the customization row; ``custom`` values stay in the JSONB.\n\nRefused while a workflow state locks the field.",
         "operationId": "delete_custom_field_api_v1_meta__entity__custom_fields__field_name__delete",
         "parameters": [
           {
@@ -13710,7 +13721,7 @@
     },
     "/api/v1/meta/{entity}/orphans": {
       "get": {
-        "description": "Return rows flagged by the upgrade hook so an admin can discard or re-point them.",
+        "description": "Return rows that no longer apply so an admin can fix, discard or re-point them.\n\nThe upgrade hook flags them. An invalid workflow is listed whatever its\nflag says: it blocks its documents from the moment the compiler finds it.",
         "operationId": "list_orphans_api_v1_meta__entity__orphans_get",
         "parameters": [
           {
