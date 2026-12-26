@@ -1,4 +1,5 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
+import { BaseCurrencyField } from "./BaseCurrencyField.js";
 import { MakeInvoiceButton } from "./MakeInvoiceButton.js";
 import { TaxNumberField } from "./TaxNumberField.js";
 
@@ -25,6 +26,7 @@ export { MakeInvoiceButton } from "./MakeInvoiceButton.js";
 export default defineFrontendModule({
   name: "invoicing",
   widgets: {
+    "invoicing.InvoiceSettings.base_currency": BaseCurrencyField,
     "invoicing.SalesInvoice.tax_number": TaxNumberField,
     "invoicing.PurchaseInvoice.tax_number": TaxNumberField,
   },

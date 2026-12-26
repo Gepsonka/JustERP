@@ -82,7 +82,7 @@ install; every seeded row is marked **Seeded** and can be inspected in
 chooses **Country: HU**, optionally **Language: hu** and **Currency:
 HUF**. The pack fills blanks, never explicit values, and new invoices use
 HUF/HU when the request omitted them — unless the tenant's Invoice
-Settings base currency is explicit (explicit > settings > pack). The
+Settings base currency is explicit (explicit > settings > company > pack). The
 Company country picker is fed by `GET /api/v1/countries`: all ISO
 countries remain selectable, and an available pack is listed first with
 its badge. The catalog and Tax Settings UI are

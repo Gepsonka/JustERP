@@ -325,6 +325,7 @@ async def recalculate(
     services: Any = None,
     provided_fields: set[str] | frozenset[str] | None = None,
     stated_base: str | None = None,
+    clear_old_rate: bool = False,
 ) -> None:
     """Recompute one draft invoice's rates, line amounts and totals.
 
@@ -340,6 +341,10 @@ async def recalculate(
     ``stated_base`` is the base currency the row's rate was stated
     against, for a new row that does not say it: an amendment copies the
     rate, not the server-managed ``base_currency``.
+
+    ``clear_old_rate`` is for saving a draft after the base currency
+    changed: a rate against the old base is cleared, so that the right one
+    can be entered. Everything else needs a rate.
     """
     header = await load_invoice(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
     lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
@@ -374,6 +379,13 @@ async def recalculate(
     elif rebase and not rate_explicit:
         # Never keep a rate that was calculated against the previous base.
         rate = None
+    # A rate the reader sees on a saved draft; the 1 of a draft in the old base
+    # itself is not one they entered.
+    old_rate = (
+        stored_rate(header.get("exchange_rate"))
+        if rate is None and stated_base is None and currency != stored_base
+        else None
+    )
     if rate is None:
         rate = await quote_rate(
             connection,
@@ -384,7 +396,26 @@ async def recalculate(
             on_date=to_date(header.get("posting_date")),
             services=services,
         )
-        if rate is None:
+        if rate is None and old_rate is not None and not clear_old_rate:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: the exchange rate {old_rate.normalize():f} was"
+                f" entered while the base currency was {stored_base}, and it is {base} now",
+                field_errors=[
+                    {
+                        "field": "exchange_rate",
+                        "code": "invoicing.error.rate_other_base",
+                        "message": "entered against another base currency",
+                    }
+                ],
+                code="invoicing.error.rate_other_base",
+                params={
+                    "rate": f"{old_rate.normalize():f}",
+                    "stated": str(stored_base),
+                    "currency": currency,
+                    "base": base,
+                },
+            )
+        if rate is None and old_rate is None:
             raise errors.ValidationError(
                 f"Invalid {kind.entity} document: no exchange rate for {currency} to {base}",
                 field_errors=[

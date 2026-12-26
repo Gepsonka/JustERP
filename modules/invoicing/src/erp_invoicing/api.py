@@ -15,8 +15,10 @@ Endpoints:
   Note, capped by both the delivery line and its order line.
 - ``POST /purchase-orders/{id}/make-invoice`` and
   ``POST /purchase-receipts/{id}/make-invoice``: the purchasing mirrors.
+- ``GET /base-currency``: the base currency in force and what decides it,
+  for the settings page while the field is blank (issue #443).
 
-The four routes share one handler driven by :class:`SourceSpec`
+The four conversion routes share one handler driven by :class:`SourceSpec`
 (``sources.py``). Sales and Purchasing stay optional (§9.12): each
 route refuses with a clear 400 when its source module is not enabled,
 and every invoice is created through the single write path
@@ -35,7 +37,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from erp_core import errors
@@ -52,7 +54,9 @@ from erp_core.sdk import (
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from erp_invoicing.currency import DEFAULT_CURRENCY
+from erp_invoicing.currency import DEFAULT_CURRENCY, resolve_base_currency
+from erp_invoicing.kinds import INVOICE_SETTINGS
+from erp_invoicing.ledger_currency import ledger_has_entries
 from erp_invoicing.sources import (
     PURCHASE_ORDER,
     PURCHASE_RECEIPT,
@@ -284,6 +288,51 @@ async def _make_invoice(
     return MadeInvoiceResponse(
         invoice=MadeRef(id=invoice["id"], name=invoice["name"], version=invoice["version"]),
         source=MadeRef(id=source_id, name=str(source["name"]), version=source["version"]),
+    )
+
+
+class BaseCurrencyResponse(BaseModel):
+    """The base currency in force, and what decides it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    currency: str
+    source: Literal["settings", "company", "country_pack", "default"] = Field(
+        description="Invoice Settings, the company's Currency, the pack of its country, or the"
+        " USD default, which nobody chose"
+    )
+    company: str | None = Field(description="The company that decides, when one does")
+    ledger_has_entries: bool = Field(
+        description="With entries a chosen currency is final; after the default, one choice is"
+        " left, and the existing amounts then count as being in it"
+    )
+
+
+@router.get(
+    "/base-currency",
+    response_model=BaseCurrencyResponse,
+    summary="The base currency in force and what decides it",
+    operation_id="invoicing_base_currency",
+    responses={403: {"description": "No read grant on Invoice Settings"}},
+)
+async def get_base_currency(
+    ctx: Annotated[RequestContext, Depends(require_permission(INVOICE_SETTINGS, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> BaseCurrencyResponse:
+    """The currency the next posting uses, also while Invoice Settings names none."""
+    engine = _engine(ctx, tx, registries)
+    found = await resolve_base_currency(
+        tx.connection,
+        tenant_id=engine.tenant_id,
+        services=engine.services,
+        features=engine.features,
+    )
+    return BaseCurrencyResponse(
+        currency=found.code,
+        source=found.source,
+        company=found.company,
+        ledger_has_entries=await ledger_has_entries(tx.connection, tenant_id=engine.tenant_id),
     )
 
 
