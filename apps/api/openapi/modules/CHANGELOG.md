@@ -123,6 +123,14 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
 No stable prefix: serves under `/api/v1/m/printing`.
 
+- Prints that are stopped (issue #477):
+  - `error` of a job or batch can also be `out_of_memory` or `crashed`.
+  - A preview, browser HTML or saving a format that passes a limit is a 400 with
+    the code `printing.jobs.error.too_heavy`, `.out_of_memory` or `.crashed`; a
+    409 with `details.reason` = `busy` when too many run at once.
+  - The 503 without a PDF backend or storage has a text for people; the cause is
+    in `details.reason`.
+
 - How prints end and what versions hold (issues #461, #454):
   - `error` of a job or batch is a reason (`template_error`, `too_heavy`,
     `unavailable`, `no_file`, `expired`), no longer the text of an exception.
