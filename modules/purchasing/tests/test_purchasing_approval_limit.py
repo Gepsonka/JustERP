@@ -7,6 +7,7 @@ receiving or invoicing an order that never got its approval.
 
 from __future__ import annotations
 
+import json
 from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID, uuid4
@@ -426,3 +427,61 @@ async def test_an_unapproved_order_reads_as_not_submitted_to_invoicing(
         )
     assert headers[UUID(skipped["id"])].docstatus == 0
     assert headers[UUID(approved["id"])].docstatus == 1
+
+
+# ---------------------------------------------------------------------------
+# Split purchases, and the way back from Rejected
+# ---------------------------------------------------------------------------
+async def test_the_approver_can_list_the_suppliers_other_orders(shop: dict[str, Any]) -> None:
+    """The query behind the note on the form (RelatedOrdersNote)."""
+    waiting, other, dropped = [await _order(shop, _line(shop, "1", "90000")) for _ in range(3)]
+    sent = await _transition(
+        shop["manager"], ORDER, dropped["id"], "Submit for Approval", dropped["version"]
+    )
+    await _transition(
+        shop["manager"], ORDER, dropped["id"], "Reject", sent.json()["version"], comment="no"
+    )
+    filters = {
+        "and": [
+            {"field": "supplier", "op": "=", "value": shop["masters"]["supplier"]["id"]},
+            {"field": "id", "op": "!=", "value": waiting["id"]},
+            {"field": "docstatus", "op": "!=", "value": 2},
+            {"field": "workflow_state", "op": "!=", "value": "Rejected"},
+            {"field": "created_at", "op": ">=", "value": "2020-01-01T00:00:00.000Z"},
+        ]
+    }
+    for app in (shop["manager"], shop["director"]):
+        listed = await api_request(
+            app,
+            "GET",
+            f"/api/v1/resource/{ORDER}",
+            params={"filters": json.dumps(filters), "fields": "approval_cents", "limit": "100"},
+        )
+        assert listed.status_code == 200, listed.text
+        assert [(item["id"], item["approval_cents"]) for item in listed.json()["items"]] == [
+            (other["id"], 9_000_000)
+        ]
+
+
+async def test_the_buyer_revises_a_rejected_order(shop: dict[str, Any]) -> None:
+    order = await _order(shop, _line(shop, "1", "900000"))
+    sent = await _transition(
+        shop["manager"], ORDER, order["id"], "Submit for Approval", order["version"]
+    )
+    rejected = await _transition(
+        shop["director"], ORDER, order["id"], "Reject", sent.json()["version"], comment="Too much"
+    )
+    # Nothing leads from Rejected to an approval but the draft.
+    for app, action in ((shop["manager"], "Approve"), (shop["director"], "Approve (Director)")):
+        early = await _transition(app, ORDER, order["id"], action, rejected.json()["version"])
+        assert early.status_code == 400, early.text
+    approver = app_for(shop["users"]["director"], ("Director", "Purchase Manager"))
+    refused = await _transition(approver, ORDER, order["id"], "Revise", rejected.json()["version"])
+    assert refused.status_code == 403, refused.text
+    revised = await _transition(
+        shop["manager"], ORDER, order["id"], "Revise", rejected.json()["version"]
+    )
+    assert (revised.json()["docstatus"], revised.json()["workflow_state"]) == (0, "Draft")
+    cheaper = await _patch(shop, revised.json(), lines=[_line(shop, "1", "900")])
+    assert cheaper.status_code == 200, cheaper.text
+    assert await _who_approves(shop, cheaper.json()) == "manager"

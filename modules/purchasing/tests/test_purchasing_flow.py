@@ -277,9 +277,7 @@ async def test_reject_needs_comment_and_returns_to_draft(
     assert rejected.status_code == 200, rejected.text
     assert rejected.json()["workflow_state"] == "Rejected"
 
-    # Rejected is terminal in the shipped workflow (no outgoing
-    # transition): the order stays editable for the buyer but only a
-    # new order (or a tenant workflow customization) moves it on.
+    # Only Revise leaves Rejected: the approval starts over from Draft.
     stuck = await _transition(
         buyer, ORDER, order["id"], "Submit for Approval", rejected.json()["version"]
     )

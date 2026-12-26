@@ -3,7 +3,8 @@
 # example, shipped as module metadata. Submit for Approval moves a
 # Draft to Pending Approval; a Purchase Manager approves orders up to
 # the company's limit (Purchasing Settings, 100000 unless changed), a
-# Director approves above it; either role may reject with a comment; an
+# Director approves above it; either role may reject with a comment, and
+# the buyer takes a rejected order back to Draft to revise it; an
 # approved order cancels through Purchase Manager.
 #
 # The conditions compare two integers the order hooks maintain, both in
@@ -39,4 +40,5 @@ transitions:
     to: Rejected
     roles: [Purchase Manager, Director]
     require_comment: true
+  - { from: Rejected, name: Revise, to: Draft, roles: [Purchase User] }
   - { from: Approved, name: Cancel, to: Cancelled, roles: [Purchase Manager] }

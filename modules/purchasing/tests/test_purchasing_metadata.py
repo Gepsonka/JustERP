@@ -181,6 +181,8 @@ def test_purchasing_workflow_matches_architecure_example() -> None:
     reject = transitions[("Pending Approval", "Reject")]
     assert reject["to"] == "Rejected"
     assert reject["require_comment"] is True
+    revise = transitions[("Rejected", "Revise")]
+    assert (revise["to"], revise["roles"]) == ("Draft", ["Purchase User"])
     assert transitions[("Approved", "Cancel")]["to"] == "Cancelled"
 
     metadata = load_module_metadata("purchasing", REPO_ROOT)
