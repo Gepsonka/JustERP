@@ -486,9 +486,10 @@ nothing it did in its transaction is saved. Use `finally` for a short cleanup,
 at most 10 seconds, and let `asyncio.CancelledError` through.
 
 Python cannot kill code that ignores this. A handler that keeps running is
-reported in the log and left behind: its database connection is closed, the
+reported in the log and left behind: its database connections are closed, the
 queue goes on, and the message is retried, possibly while the old run is still
-busy. A `transaction=False` job left behind can even open new transactions. A
+busy. It gets no further connection from `ctx.transaction()`; one that you opened
+in another way stays yours to close. A
 thread started with `asyncio.to_thread` always runs to its end, unnoticed, and
 holds one of the few threads the worker shares. Give the calls in it timeouts
 of their own.
@@ -501,13 +502,20 @@ The text of a database error can hold a whole row. Never store, log or show
 ```python
 from erp_core.error_text import error_message, error_text
 
-run.error = error_text(exc)  # "CheckViolationError: new row for … [left out]"
+run.error = error_text(exc)  # "CheckViolationError (23514): new row for … [left out]"
 raise RuntimeError(f"import failed: {error_message(exc)}") from exc
 ```
 
 An exception passed to a logging call (`logger.warning("…: %s", exc)`,
 `logger.exception(...)`) is cleaned for you, and so is what the worker writes
-to `events.dead_letters`. Values you put into a message yourself are not.
+to `events.dead_letters`. The text of another exception is cleaned as well when
+it repeats the database error whole, cut at the end or as `repr`, and was raised
+`from` it or while handling it.
+
+Values that got into a text in any other way are not recognised: ones you put
+into a message yourself, an error text you changed or cut at the start, an
+exception raised later without a link to the database error, exceptions inside a
+list you log, and errors of other libraries, such as Pydantic's.
 
 ## Job queue and after-commit messages
 
