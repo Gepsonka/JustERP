@@ -31,7 +31,7 @@ from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 
-from erp_api.i18n import fetch_string_overrides, resolve_request_language
+from erp_api.i18n import caller_language, fetch_string_overrides
 from erp_api.ratelimit import require_rate_limit
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
@@ -70,16 +70,7 @@ async def _compiled_for_request(
     # catalogs keyed by metadata path, then the compiled source text. The
     # shared compiled cache is never multiplied by language; the language
     # joins the ETag instead, so each language caches separately.
-    try:
-        user_id = UUID(ctx.user_id)
-    except ValueError:
-        user_id = None
-    language = await resolve_request_language(
-        tx.connection,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=user_id,
-        accept_language=request.headers.get("accept-language"),
-    )
+    language = await caller_language(request, ctx, tx)
     overrides = await fetch_string_overrides(
         tx.connection, tenant_id=tx.tenant_id, entity_key=entity, language=language
     )
@@ -90,6 +81,8 @@ async def _compiled_for_request(
         catalogs=label_catalogs(entity, language),
         overrides=overrides,
     )
+    if document.workflow_problem is not None:
+        localized["workflow_problem"] = document.workflow_problem.text(language)
     # Caller rights for the UI gate (issue #272): owner-blind role
     # grants, the same check the lifecycle routes enforce through
     # ``_ensure_any_grant`` minus per-document shares. Record rules and

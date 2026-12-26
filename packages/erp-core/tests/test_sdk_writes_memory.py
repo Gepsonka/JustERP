@@ -19,6 +19,7 @@ import pytest
 from erp_core import queue as job_queue
 from erp_core import sdk
 from erp_core.data import Expr, Predicate, publish
+from erp_core.hooks import HOOK_EVENTS
 from erp_core.kernel import directory
 from erp_core.sdk import query as sdk_query
 from erp_core.testing import InMemoryTables, NoDatabaseError, memory_engine
@@ -60,11 +61,13 @@ def test_sdk_version_announces_the_write_api() -> None:
     # member addresses (the only sign-in data modules read), 1.6.0
     # ``skip_workflow`` on submit and cancel, 1.7.0 ``provided_fields``,
     # ``amended_from``, ``features`` and ``services`` on the hook context,
-    # 1.8.0 ``query.sees_every_row``.
-    assert sdk.SDK_VERSION == "1.8.0"
+    # 1.8.0 ``query.sees_every_row``, 1.9.0 the
+    # ``before_transition`` hook.
+    assert sdk.SDK_VERSION == "1.9.0"
     for member in ("provided_fields", "amended_from", "features", "services"):
         assert isinstance(getattr(sdk.HookContext, member), property), member
     assert "sees_every_row" in sdk_query.__all__
+    assert "before_transition" in HOOK_EVENTS
     assert sdk.member_emails is directory.member_emails
     assert sdk.queue_send is job_queue.send
     assert sdk.QueueError is job_queue.QueueError

@@ -357,7 +357,7 @@
   "paths": {
     "/api/v1/payments/invoices/{invoice_entity}/{invoice_id}/register-payment": {
       "post": {
-        "description": "Create and submit a payment for the open part of one invoice.",
+        "description": "Create and submit a payment for the open part of one invoice.\n\nWith an approval workflow on payment entries the payment stays a draft\n(``docstatus`` 0) in its first state, and the invoice stays open.",
         "operationId": "payments_register_invoice_payment",
         "parameters": [
           {
@@ -514,7 +514,7 @@
     },
     "/api/v1/payments/statement-lines/{line_id}/create-payment": {
       "post": {
-        "description": "Create, submit and match a payment for the statement line.",
+        "description": "Create, submit and match a payment for the statement line.\n\nWith an approval workflow on payment entries the payment stays a draft\n(``docstatus`` 0) and the line unmatched: match it after the approval.",
         "operationId": "payments_create_payment_from_line",
         "parameters": [
           {
@@ -559,6 +559,9 @@
           },
           "404": {
             "description": "Unknown line in this tenant"
+          },
+          "409": {
+            "description": "A payment was already created from this line"
           },
           "422": {
             "content": {

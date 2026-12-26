@@ -141,6 +141,59 @@
         "title": "MakeReceiptResponse",
         "type": "object"
       },
+      "RelatedOrdersResponse": {
+        "description": "What else goes to an order's supplier (issue #426).",
+        "properties": {
+          "count": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Other orders to the supplier; null when the caller may not see the supplier",
+            "title": "Count"
+          },
+          "currency": {
+            "description": "The company's base currency",
+            "title": "Currency",
+            "type": "string"
+          },
+          "days": {
+            "description": "How many days back orders are counted, by creation",
+            "title": "Days",
+            "type": "integer"
+          },
+          "more": {
+            "description": "More orders exist than were counted",
+            "title": "More",
+            "type": "boolean"
+          },
+          "total": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Their approval values together, in the base currency; null when one of the values is hidden from the caller or missing",
+            "title": "Total"
+          }
+        },
+        "required": [
+          "count",
+          "more",
+          "total",
+          "currency",
+          "days"
+        ],
+        "title": "RelatedOrdersResponse",
+        "type": "object"
+      },
       "ValidationError": {
         "properties": {
           "ctx": {
@@ -191,9 +244,9 @@
   },
   "info": {
     "title": "JustERP purchasing API",
-    "version": "0.2.0",
+    "version": "0.3.0",
     "x-module": "purchasing",
-    "x-module-version": "0.2.0"
+    "x-module-version": "0.3.0"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -263,6 +316,61 @@
           }
         ],
         "summary": "Draft a receipt for an approved order",
+        "tags": [
+          "purchasing"
+        ]
+      }
+    },
+    "/api/v1/purchasing/orders/{order_id}/related": {
+      "get": {
+        "description": "Let an approver notice a purchase split into orders below the limit.\n\nCounted are the orders the caller may read that wait for approval or are\napproved: drafts, rejected and cancelled ones do not go to the supplier.\nBy creation, not by the order date, which the buyer chooses.\n\nReading the order is the permission check: whoever sees it through a\nshare or an owner-only grant can be its approver too.",
+        "operationId": "purchasing_order_related",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "order_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Order Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RelatedOrdersResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on orders"
+          },
+          "404": {
+            "description": "Unknown order in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Sum up the supplier's other recent orders",
         "tags": [
           "purchasing"
         ]

@@ -28,6 +28,7 @@ class NotificationsModule(Module):
 
     def register(self, ctx: RegistrationContext) -> None:
         """Register the module's routes, jobs and services."""
+        from erp_notifications import alerts as notifications_alerts
         from erp_notifications import api as notifications_api
         from erp_notifications import delivery as notifications_delivery
         from erp_notifications import hooks as notifications_hooks
@@ -35,6 +36,7 @@ class NotificationsModule(Module):
 
         ctx.routers.add(notifications_api.router)
         ctx.jobs.load(notifications_delivery)
+        ctx.jobs.load(notifications_alerts)
         ctx.hooks.register(
             "notifications.NotificationTemplate",
             "validate",

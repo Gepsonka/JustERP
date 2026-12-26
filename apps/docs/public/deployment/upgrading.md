@@ -117,6 +117,11 @@ admin can fix or delete them:
 erp metadata orphans
 ```
 
+An approval workflow of a tenant is the exception. If an upgrade makes it
+invalid, `erp modules upgrade` prints `APPROVALS BLOCKED` and the compile check
+fails: the documents it covers cannot be submitted, cancelled or moved until a
+Tenant Admin corrects or resets the workflow.
+
 An upgrade can also change an approval workflow while documents exist. List
 the documents whose lifecycle state does not match their workflow state; the
 command only reads, and exits non-zero if there are any:

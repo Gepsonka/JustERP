@@ -815,3 +815,63 @@ async def test_permission_ceiling_holds_for_tenant_rules(
             source="test",
         )
     assert len(bundle.record_rules) == 1
+
+
+@pytest.mark.db
+async def test_a_lock_on_a_field_from_a_module_patch_survives_upgrades(
+    admin: asyncpg.Connection,
+    scratch_module: dict[str, Any],
+    _pool_teardown: None,
+) -> None:
+    """Field locks must not fall away while the field exists (#424).
+
+    A field a module patch adds is not in ``meta.field``, so an upgrade took
+    the override for orphaned and the field opened. The same held for a lock
+    flagged while its module was off for the tenant and on again since.
+    """
+    tenant_id, entity_key = scratch_module["tenant_id"], scratch_module["entity_key"]
+    user_id, module = scratch_module["user_id"], scratch_module["module"]
+    await admin.execute(
+        "INSERT INTO meta.patch (module, target, kind, payload) VALUES ($1, $2, 'entity_patch',"
+        " $3::jsonb)",
+        module,
+        entity_key,
+        json.dumps({"add_fields": [{"name": "limit", "type": "decimal", "label": "Limit"}]}),
+    )
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'property_override', $3::jsonb)",
+        tenant_id,
+        entity_key,
+        json.dumps({"field": "limit", "property": "read_only", "value": True}),
+    )
+
+    async def enable(state: str) -> None:
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, $3)"
+            " ON CONFLICT (tenant_id, module) DO UPDATE SET state = $3",
+            tenant_id,
+            module,
+            state,
+        )
+        compiler.invalidate_all_cached()
+
+    async def locked() -> bool | None:
+        document, _ = await _compile(tenant_id, user_id, entity_key)
+        return next((f.read_only for f in document.fields if f.name == "limit"), None)
+
+    try:
+        await enable("enabled")
+        report = await refresh_orphan_flags(admin)
+        assert [row for row in report["orphaned"] if row["tenant_id"] == str(tenant_id)] == []
+        assert await locked() is True
+
+        await enable("disabled")
+        report = await refresh_orphan_flags(admin)
+        assert [row["kind"] for row in report["orphaned"]] == ["property_override"]
+        assert await locked() is None
+        await enable("enabled")
+        assert await locked() is True  # flagged still, but its field is back
+    finally:
+        await admin.execute("DELETE FROM meta.patch WHERE target = $1", entity_key)
+        await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)

@@ -6,7 +6,7 @@ import { useSearchParams } from "react-router-dom";
 import { useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { parseCalendarConfig } from "./calendar.js";
 import { CalendarView } from "./CalendarView.js";
-import { parseKanbanConfig } from "./kanban.js";
+import { groupFieldOf, parseKanbanConfig } from "./kanban.js";
 import { KanbanView } from "./KanbanView.js";
 import { ListView } from "./ListView.js";
 
@@ -55,7 +55,7 @@ export function availableViews(
 ): RecordViewKind[] {
   const kinds: RecordViewKind[] = ["list"];
   const kanban = parseKanbanConfig(kanbanLayout);
-  if (kanban !== null && meta.fields.some((field) => field.name === kanban.group_by)) {
+  if (kanban !== null && groupFieldOf(meta, kanban.group_by) !== undefined) {
     kinds.push("kanban");
   }
   const calendar = parseCalendarConfig(calendarLayout);
