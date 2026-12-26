@@ -23,8 +23,8 @@ export interface PilotSummary {
   users?: Record<string, string>;
   customer_id?: string;
   supplier_id?: string;
-  item_a_id?: string;
-  item_b_id?: string;
+  item_a_name?: string;
+  item_b_name?: string;
   warehouse_id?: string;
 }
 
@@ -88,22 +88,33 @@ export async function setSelectThroughUi(page: Page, field: string, option: stri
   await expect(page.getByRole("combobox", { name: field, exact: true })).toContainText(option);
 }
 
+/** Pick the item of a line by typing its name, then go on to the next cell. */
+export async function pickItem(page: Page, row: number, itemName: string): Promise<void> {
+  await page.getByRole("combobox", { name: `Item row ${row}`, exact: true }).focus();
+  await page.keyboard.type(itemName);
+  await expect(page.getByRole("option", { name: itemName })).toBeVisible();
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel(`Item row ${row}`, { exact: true })).toContainText(itemName);
+  await expect(page.getByLabel(`Quantity row ${row}`, { exact: true })).toBeFocused();
+}
+
 /**
  * Bin balance for one item in the pilot warehouse, read from the Bin
  * list in the UI. The list columns are warehouse, item, quantity, so
  * the last cell of the item's row carries the balance.
  */
-export async function binQty(page: Page, itemId: string): Promise<number> {
+export async function binQty(page: Page, itemName: string): Promise<number> {
   await page.goto("/app/inventory.Bin");
   await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
-  const row = page.getByRole("row", { name: new RegExp(itemId) });
+  // Linked records show "…" until their names have arrived.
+  await expect(page.getByRole("table")).not.toContainText("…");
+  const row = page.getByRole("row").filter({ hasText: itemName });
   // No row yet (e.g. an item never received): the balance is zero.
   if ((await row.count()) === 0) return 0;
   await expect(row).toBeVisible();
   const cells = await row.getByRole("cell").allTextContents();
-  // Warehouse and item render as raw ids (dashes), so the numeric
-  // balance cell is unambiguous; commas match the currency-style
-  // grouping the list may apply.
+  // Warehouse and item show their names, so the numeric balance cell is
+  // unambiguous; commas match the grouping the list may apply.
   const numeric = cells
     .map((cell) => cell.trim())
     .filter((cell) => cell !== "" && /^[\d,.\s]+$/.test(cell));
