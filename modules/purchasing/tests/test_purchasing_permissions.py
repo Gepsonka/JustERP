@@ -102,7 +102,7 @@ async def test_permission_matrix(purchasing_tenants: dict[str, Any]) -> None:
     )
     assert order["grand_total"] == "2.00"
 
-    # Purchase User has no direct submit on orders: approval is the only path.
+    # Purchase User has no submit right on orders at all.
     direct = await api_request(
         buyer, "POST", f"/api/v1/resource/{ORDER}/{order['id']}/actions/submit", json={"version": 1}
     )

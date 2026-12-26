@@ -48,6 +48,14 @@ admin can fix or delete them:
 erp metadata orphans
 ```
 
+An upgrade can also change an approval workflow while documents exist. List
+the documents whose lifecycle state does not match their workflow state; the
+command only reads, and exits non-zero if there are any:
+
+```bash
+erp metadata workflow-states
+```
+
 ## Backups
 
 JustERP stores everything in Postgres (business tables, metadata, the

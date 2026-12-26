@@ -40,8 +40,8 @@ changes must keep.
 - `metadata/permissions.yaml` — Tenant Admin holds everything;
   Purchase Manager holds the full purchasing set; Purchase User reads
   and creates everything, writes only owned rows (`if_owner`) and
-  submits receipts but never orders (withholding `submit` keeps the
-  approval workflow the only path to Approved for them); Director reads
+  submits receipts but never orders (the approval workflow is the only
+  path to Approved for every role, #410); Director reads
   everything and writes orders (approvals judge the `write` grant
   owner-blind). Permissions stay module-owned: no rows for inventory
   entities (the sync refuses them) — purchasers read items and

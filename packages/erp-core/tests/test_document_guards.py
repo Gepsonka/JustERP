@@ -796,8 +796,8 @@ async def test_kernel_rules_run_before_module_hooks(
     hooks = [
         registration.module for registration in write_hooks.registrations("t358.doc", "before")
     ]
-    # The guards and the version bump, the judged mark, the module, the re-check.
-    assert hooks == [None, None, None, "t358", None]
+    # Lifecycle, workflow and version bump, the judged mark, the module, the re-check.
+    assert hooks == [None, None, None, None, "t358", None]
     await conn.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't358', 'enabled')",
         conn.tenant_id,

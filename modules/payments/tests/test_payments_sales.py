@@ -8,6 +8,7 @@ asserted both on the invoice row and on the ledger legs.
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from typing import Any
 
@@ -327,3 +328,56 @@ async def test_hu_tax_invoice_payment_reconciles_the_vat_account(
             )
         finally:
             await admin.close()
+
+
+async def test_register_payment_does_not_pass_an_approval_workflow(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """A person asks for this payment, so its workflow applies (issue #410)."""
+    tenants = payments_tenants
+    tenant_id = tenants["tenant_id"]
+    app = _apps(tenants)["admin"]
+    invoice = await submitted_invoice(app, SALES, amount="100")
+    workflow = {
+        "workflow": "Payment approval",
+        "states": [
+            {"name": "New", "docstatus": 0},
+            {"name": "Posted", "docstatus": 1},
+            {"name": "Reversed", "docstatus": 2},
+        ],
+        "transitions": [
+            {"name": "Post", "from": "New", "to": "Posted", "roles": ["Boss"]},
+            {"name": "Reverse", "from": "Posted", "to": "Reversed", "roles": ["Boss"]},
+        ],
+    }
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'workflow', $3::jsonb)",
+            tenant_id,
+            PAYMENT,
+            json.dumps(workflow),
+        )
+        response = await api_request(
+            app,
+            "POST",
+            f"/api/v1/payments/invoices/{SALES}/{invoice['id']}/register-payment",
+            json={
+                "amount": "60",
+                "posting_date": "2026-02-15",
+                "payment_account": str(tenants["accounts"]["6700"]),
+            },
+        )
+        assert response.status_code == 400, response.text
+        # The new entry is rolled back: the answer must not name it or its actions.
+        assert "Create a payment entry" in response.json()["detail"]
+        assert "PAY" not in response.json()["detail"]
+        assert not response.json().get("details")
+        left = await admin.fetchval(
+            "SELECT count(*) FROM payments.payment_entry WHERE tenant_id = $1", tenant_id
+        )
+        assert left == 0
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
+        await admin.close()

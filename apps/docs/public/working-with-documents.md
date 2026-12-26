@@ -177,9 +177,12 @@ but the mechanics are the same everywhere:
   _Pending Approval_), styled by the module. The list shows the same
   badge in a State column.
 - **Transition buttons.** Below Save, the form offers one button per
-  step you may take now — only your allowed steps show. Steps that need
+  step you may take now — only your allowed steps show. They replace
+  **Submit**, and **Cancel** if the flow has a cancelled stage. Steps that need
   a comment open a small dialog first; the comment is stored with the
   record.
+- **Amend.** An amended draft starts at the first stage and needs its
+  approvals again.
 - **Locked fields.** A stage can lock the whole record (nothing is
   editable while it is pending) or single fields (for example the total
   cannot change while under approval). Locked controls say why

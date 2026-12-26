@@ -4,7 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Any
+from contextlib import nullcontext
+from typing import Any, NoReturn
 from uuid import UUID
 
 import asyncpg
@@ -12,12 +13,20 @@ from erp_core import errors
 from erp_core.data import NOW, Increment, delete, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookEvent
+from erp_core.kernel._workflow_moves import WorkflowMove, workflow_move
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.workflows import (
+    cancels_by_transition,
+    check_skip_reason,
     evaluate_transition_condition,
     find_available_transitions,
+    first_state_with,
+    place_in_workflow,
+    transitions_from,
+    workflow_refusal,
 )
 from erp_core.outbox import workflow_event_type
+from erp_core.tables import CHANGE_LOG
 
 from erp_api.models import READABLE_STANDARD_FIELDS, get_write_spec
 from erp_api.resource.children import (
@@ -205,20 +214,27 @@ async def _lock_version_for_action(
     _reject_outdated_version(entity_key, row, expected)
 
 
-async def _transition_docstatus(
+async def _move_document(
     engine: EngineHandle,
     bundle: CompiledRequest,
     entity_key: str,
     document_id: UUID,
     *,
-    action: str,
-    event: str,
-    docstatus: int,
     expected: int,
-    hook_events: tuple[HookEvent, HookEvent],
-) -> dict[str, Any]:
-    """Apply a submit/cancel transition with hooks, the kernel's lifecycle rule and outbox."""
-    doc = {"docstatus": docstatus}
+    docstatus: int,
+    state: str | None,
+    hook_events: tuple[HookEvent, HookEvent] | None,
+) -> tuple[RequestHookContext, int]:
+    """Lock, run the hooks and store the new lifecycle state; the caller checked it.
+
+    The only code that moves a document: submit, cancel and every workflow
+    transition end here, so ``docstatus`` and ``workflow_state`` are always
+    written together, under the declaration the kernel's workflow rule asks
+    for (:mod:`erp_core.kernel._workflow_moves`). An entity loaded without a
+    workflow declares nothing: if one was activated since, the kernel refuses
+    the write. Returns the hook context, for the outbox, and the new version.
+    """
+    doc: dict[str, Any] = {"docstatus": docstatus, "workflow_state": state}
     ctx = RequestHookContext(
         tenant_id=engine.tenant_id,
         user_id=engine.user_id,
@@ -233,56 +249,105 @@ async def _transition_docstatus(
     # must queue behind this transaction, and a commit between the entry
     # check and this lock still 409s instead of reading as our own effect.
     await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
-    hooks = engine.registries.hooks
-    await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
-    await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
+    for event in hook_events or ():
+        await engine.registries.hooks.dispatch(entity_key, event, doc, ctx, controller=controller)
     # Hooks may move the row (receipts completing orders); the kernel's
     # version rule bumps on every such content change, so
     # guard the write on the post-hook version, not the entry one. A stale
     # caller still fails fast at the entry check above, and a concurrent
     # commit in between still misses below and 409s (issue #274, round 5).
-    guarded = await engine.tx.connection.fetchval(
+    version_sql = (
         f"SELECT version FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-        document_id,
-        engine.tenant_id,
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
     )
+    guarded = await engine.tx.connection.fetchval(version_sql, document_id, engine.tenant_id)
     if guarded is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
     unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    move = WorkflowMove(engine.tenant_id, entity_key, document_id, docstatus, state)
     try:
-        updated = await update(
-            engine.tx.connection,
-            entity_table(bundle),
-            document_id,
-            {
-                "docstatus": docstatus,
-                "modified_by": engine.user_id,
-                "modified_at": NOW,
-                "version": Increment(1),
-            },
-            where={"version": int(guarded), "deleted_at": None},
-        )
+        with workflow_move(move) if bundle.entity.workflow else nullcontext():
+            updated = await update(
+                engine.tx.connection,
+                entity_table(bundle),
+                document_id,
+                {
+                    "docstatus": docstatus,
+                    "workflow_state": state,
+                    "modified_by": engine.user_id,
+                    "modified_at": NOW,
+                    "version": Increment(1),
+                },
+                where={"version": int(guarded), "deleted_at": None},
+            )
     except asyncpg.PostgresError as exc:
         reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
     if updated is None:
-        reread = await engine.tx.connection.fetchrow(
-            f"SELECT version FROM {_qualified(bundle)}"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            document_id,
-            engine.tenant_id,
-        )
+        reread = await engine.tx.connection.fetchval(version_sql, document_id, engine.tenant_id)
         if reread is None:
             raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
         conflict = errors.ConflictError(
-            f"{entity_key} document was modified concurrently"
-            f" (current version: {reread['version']})"
+            f"{entity_key} document was modified concurrently (current version: {reread})"
         )
-        conflict.details["current_version"] = int(reread["version"])
+        conflict.details["current_version"] = int(reread)
         raise conflict
-    if ctx.document_id is None:
-        ctx.document_id = document_id
+    return ctx, int(updated["version"])
+
+
+async def _run_plain_action(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    entity_key: str,
+    document_id: UUID,
+    current: Mapping[str, Any],
+    *,
+    action: str,
+    expected: int,
+    hook_events: tuple[HookEvent, HookEvent],
+    skip_workflow: str | None,
+) -> dict[str, Any]:
+    """Store a checked submit or cancel and write its outbox event.
+
+    Without a workflow the document ends without a ``workflow_state``: one
+    left by a workflow that is gone would disagree if it came back. With one,
+    only a cancel the workflow has no transition for, or a system call with
+    ``skip_workflow``, gets here; the document then takes the first state
+    with the new ``docstatus`` (none when the workflow has none).
+    """
+    event, docstatus = _ACTION_EVENTS[action]
+    workflow = bundle.entity.workflow or None
+    state = first_state_with(workflow, docstatus) if workflow else None
+    ctx, version = await _move_document(
+        engine,
+        bundle,
+        entity_key,
+        document_id,
+        expected=expected,
+        docstatus=docstatus,
+        state=state,
+        hook_events=hook_events,
+    )
+    skipped = skip_workflow if workflow else None
+    if skipped is not None:
+        await insert(
+            engine.tx.connection,
+            CHANGE_LOG,
+            {
+                "entity": bundle.entity.table,
+                "document_id": document_id,
+                "action": "workflow_skip",
+                "diff": json.dumps(
+                    {
+                        "reason": skipped,
+                        "action": action,
+                        "from_state": current.get("workflow_state"),
+                        "to_state": state,
+                    }
+                ),
+                "actor": engine.user_id,
+            },
+        )
     # The outbox carries the standard event type (``submitted``/``cancelled``
     # per ARCHITECTURE.md §13.2), not the route action name: routes, rights
     # and hooks use ``action`` (``submit``), the event log uses ``event``.
@@ -294,15 +359,54 @@ async def _transition_docstatus(
         action=event,
         changed={"docstatus": docstatus},
         docstatus=docstatus,
-        version=int(updated["version"]),
+        extra={"workflow_skipped": skipped} if skipped is not None else None,
+        version=version,
     )
     return await read_document(engine, entity_key, document_id)
 
 
+async def _refuse_outside_workflow(
+    engine: EngineHandle, bundle: CompiledRequest, entity_key: str, current: dict[str, Any]
+) -> NoReturn:
+    """Raise the 400 that names the workflow actions the caller can take now.
+
+    Called after the rights and the version (#404).
+    """
+    workflow = _workflow_of(bundle, entity_key=entity_key)
+    try:
+        grants = await _bundle_for(engine, entity_key)
+        await _ensure_any_grant(
+            grants,
+            engine=engine,
+            entity_key=entity_key,
+            right=_TRANSITION_RIGHT,
+            document_id=current["id"],
+        )
+        available = find_available_transitions(
+            workflow, doc=current, roles=engine.roles, user=_condition_user(engine)
+        )
+    except errors.PermissionDenied:
+        available = []
+    raise workflow_refusal(
+        workflow, entity_key=entity_key, name=str(current["name"]), available=available
+    )
+
+
 async def submit_document(
-    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    body: dict[str, Any],
+    *,
+    skip_workflow: str | None = None,
 ) -> dict[str, Any]:
-    """Submit a draft: docstatus 0 -> 1, then immutable except allow_on_submit."""
+    """Submit a draft: docstatus 0 -> 1, then immutable except allow_on_submit.
+
+    Refused while the entity has an approval workflow, whose transitions
+    submit instead. ``skip_workflow`` is the SDK's option for system code
+    (:func:`erp_core.sdk.submit_document`); no route passes it.
+    """
+    check_skip_reason(skip_workflow)
     expected = _require_action_version(body, entity_key=entity_key, action="submit")
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_ACTION_RIGHTS["submit"], action="submit"
@@ -318,23 +422,36 @@ async def submit_document(
             f"{entity_key} {current['name']} is already submitted or cancelled",
             field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
         )
-    return await _transition_docstatus(
+    if bundle.entity.workflow and skip_workflow is None:
+        await _refuse_outside_workflow(engine, bundle, entity_key, current)
+    return await _run_plain_action(
         engine,
         bundle,
         entity_key,
         document_id,
+        current,
         action="submit",
-        event=_ACTION_EVENTS["submit"][0],
-        docstatus=_ACTION_EVENTS["submit"][1],
         expected=expected,
         hook_events=("before_submit", "on_submit"),
+        skip_workflow=skip_workflow,
     )
 
 
 async def cancel_document(
-    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    body: dict[str, Any],
+    *,
+    skip_workflow: str | None = None,
 ) -> dict[str, Any]:
-    """Cancel a submitted document: docstatus 1 -> 2 with reversing hooks."""
+    """Cancel a submitted document: docstatus 1 -> 2 with reversing hooks.
+
+    Refused while the entity's workflow has a transition into a cancelled
+    state; a workflow without one leaves the cancel to the ``cancel`` right.
+    ``skip_workflow`` as in :func:`submit_document`.
+    """
+    check_skip_reason(skip_workflow)
     expected = _require_action_version(body, entity_key=entity_key, action="cancel")
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_ACTION_RIGHTS["cancel"], action="cancel"
@@ -345,6 +462,10 @@ async def cancel_document(
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
     _reject_outdated_version(entity_key, current, expected)
+    workflow = bundle.entity.workflow
+    by_transition = bool(workflow) and cancels_by_transition(workflow or {})
+    if by_transition and skip_workflow is None:
+        await _refuse_outside_workflow(engine, bundle, entity_key, current)
     if int(current["docstatus"]) != 1:
         raise errors.ValidationError(
             f"{entity_key} {current['name']} is not submitted",
@@ -352,16 +473,17 @@ async def cancel_document(
                 {"field": "docstatus", "message": "only submitted documents can be cancelled"}
             ],
         )
-    return await _transition_docstatus(
+    return await _run_plain_action(
         engine,
         bundle,
         entity_key,
         document_id,
+        current,
         action="cancel",
-        event=_ACTION_EVENTS["cancel"][0],
-        docstatus=_ACTION_EVENTS["cancel"][1],
         expected=expected,
         hook_events=("before_cancel", "on_cancel"),
+        # Without a cancelling transition there is no workflow step to skip.
+        skip_workflow=skip_workflow if by_transition else None,
     )
 
 
@@ -373,6 +495,8 @@ async def amend_document(
     The amendment is a creation (needs the ``create`` right on top of
     ``read``), named ``<original>-<n>`` so the link to the cancelled
     original stays derivable; the outbox payload records ``amended_from``.
+    Under an approval workflow it starts in the initial state, like any new
+    document: the original's approval does not carry over.
     """
     expected = _require_action_version(body, entity_key=entity_key, action="amend")
     bundle, current = await _load_for_action(
@@ -419,6 +543,9 @@ async def amend_document(
             f"{entity_key} {base_name} has no free amendment name ({_AMEND_NAME_ATTEMPTS} attempts)"
         )
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
+    initial_state = first_state_with(bundle.entity.workflow, 0) if bundle.entity.workflow else None
+    if initial_state is not None:
+        doc["workflow_state"] = initial_state
     ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
@@ -441,6 +568,7 @@ async def amend_document(
     check_text_values(entity_key, stored_custom)
     row_values: dict[str, Any] = {
         "name": amended_name,
+        "workflow_state": initial_state,
         "owner_id": engine.user_id,
         "created_by": engine.user_id,
         "modified_by": engine.user_id,
@@ -624,7 +752,8 @@ async def delete_document(
 #: Rights a workflow transition needs on top of its listed roles: the
 #: caller must hold ``write`` (owner-blind) like a PATCH, and the row
 #: must stay visible under ``read`` (foreign rows read as 404).
-_WORKFLOW_RIGHTS: tuple[str, ...] = ("write", "read")
+_TRANSITION_RIGHT = "write"
+_WORKFLOW_RIGHTS: tuple[str, ...] = (_TRANSITION_RIGHT, "read")
 
 
 def _workflow_of(bundle: CompiledRequest, *, entity_key: str) -> dict[str, Any]:
@@ -648,23 +777,21 @@ def _workflow_state(
     )
 
 
-def available_workflow_transitions(
-    bundle: CompiledRequest,
-    current: dict[str, Any],
-    *,
-    roles: tuple[str, ...] | list[str],
-    user_id: UUID,
-) -> list[dict[str, Any]]:
-    """Transitions the caller may take now (role + condition filtered)."""
-    workflow = _workflow_of(bundle, entity_key=bundle.entity.key)
-    current_state = current.get("workflow_state") or workflow.get("initial_state")
-    return find_available_transitions(
-        workflow,
-        current_state,
-        doc=current,
-        roles=tuple(roles),
-        user={"id": str(user_id), "roles": list(roles)},
-    )
+def _condition_user(engine: EngineHandle) -> dict[str, Any]:
+    """``user`` as a transition condition sees it."""
+    return {"id": str(engine.user_id), "roles": list(engine.roles)}
+
+
+def _require_transition_role(
+    engine: EngineHandle, entity_key: str, transitions: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The first of ``transitions`` a role of the caller may take (403 when none)."""
+    held = set(engine.roles)
+    for transition in transitions:
+        if not held.isdisjoint(transition.get("roles") or []):
+            return transition
+    allowed = sorted({role for item in transitions for role in item.get("roles") or []})
+    raise errors.PermissionDenied(f"Requires one of {allowed} on {entity_key}")
 
 
 async def run_workflow_transition(
@@ -683,34 +810,36 @@ async def run_workflow_transition(
         engine, entity_key, document_id, rights=_WORKFLOW_RIGHTS, action=action
     )
     workflow = _workflow_of(bundle, entity_key=entity_key)
-    transition: dict[str, Any] | None = None
-    for candidate in workflow.get("transitions", []):
-        if isinstance(candidate, dict) and candidate.get("name") == action:
-            transition = dict(candidate)
-            break
-    if transition is None:
+    # The same name may leave several states, each with its own roles.
+    named = [item for item in workflow.get("transitions", []) if item.get("name") == action]
+    if not named:
         raise errors.NotFound(f"Unknown {entity_key} action {action!r}")
     # Roles first: without one, neither the state nor the version shows.
-    allowed_roles = set(transition.get("roles") or [])
-    if allowed_roles.isdisjoint(set(engine.roles)):
-        raise errors.PermissionDenied(f"Requires one of {sorted(allowed_roles)} on {entity_key}")
+    _require_transition_role(engine, entity_key, named)
     _reject_outdated_version(entity_key, current, body.get("version"))
-    current_state = current.get("workflow_state") or workflow.get("initial_state")
-    if transition.get("from") != current_state:
+    old_docstatus = int(current["docstatus"])
+    stored_state = current.get("workflow_state")
+    current_state = place_in_workflow(workflow, docstatus=old_docstatus, stored=stored_state)
+    open_now = [
+        item
+        for item in transitions_from(workflow, docstatus=old_docstatus, stored=stored_state)
+        if item.get("name") == action
+    ]
+    if not open_now:
+        needed = " or ".join(repr(item.get("from")) for item in named)
         raise errors.ValidationError(
-            f"{entity_key} {current['name']} is in state {current_state!r}:"
-            f" transition {action!r} needs {transition.get('from')!r}",
-            field_errors=[
-                {"field": "action", "message": f"transition needs state {transition.get('from')!r}"}
-            ],
+            f"{entity_key} {current['name']} is in state {current_state or stored_state!r}:"
+            f" transition {action!r} needs {needed}",
+            field_errors=[{"field": "action", "message": f"transition needs state {needed}"}],
         )
+    transition = _require_transition_role(engine, entity_key, open_now)
     expected = _require_action_version(body, entity_key=entity_key, action=action)
     condition = transition.get("condition")
     if isinstance(condition, str) and condition.strip():
         satisfied = evaluate_transition_condition(
             condition,
             doc=current,
-            user={"id": str(engine.user_id), "roles": list(engine.roles)},
+            user=_condition_user(engine),
         )
         if not satisfied:
             raise errors.ValidationError(
@@ -725,77 +854,25 @@ async def run_workflow_transition(
         )
     target = _workflow_state(workflow, transition.get("to"), entity_key=entity_key)
     new_docstatus = int(target.get("docstatus", 0))
-    old_docstatus = int(current["docstatus"])
     hook_events: tuple[HookEvent, HookEvent] | None = None
     if old_docstatus == 0 and new_docstatus == 1:
         hook_events = ("before_submit", "on_submit")
     elif old_docstatus == 1 and new_docstatus == 2:
         hook_events = ("before_cancel", "on_cancel")
-    doc = {"docstatus": new_docstatus, "workflow_state": transition.get("to")}
-    ctx = RequestHookContext(
-        tenant_id=engine.tenant_id,
-        user_id=engine.user_id,
-        engine=engine,
-        document_id=document_id,
-    )
-    controller = _build_controller(engine.registries, entity_key, doc)
-    # Lock the row before hooks run (see _transition_docstatus): hook
-    # side-effects move the version through raw SQL, so the write below
-    # guards on the post-hook version and concurrent writers queue here.
-    await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
-    hooks = engine.registries.hooks
-    if hook_events is not None:
-        await hooks.dispatch(entity_key, hook_events[0], doc, ctx, controller=controller)
-        await hooks.dispatch(entity_key, hook_events[1], doc, ctx, controller=controller)
-    # Guard on the post-hook version (issue #274, round 5): hooks may have
-    # moved it through side effects that the kernel's version rule bumped.
-    guarded = await engine.tx.connection.fetchval(
-        f"SELECT version FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+    ctx, version = await _move_document(
+        engine,
+        bundle,
+        entity_key,
         document_id,
-        engine.tenant_id,
+        expected=expected,
+        docstatus=new_docstatus,
+        state=str(target["name"]),
+        hook_events=hook_events,
     )
-    if guarded is None:
-        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
-    field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
-    try:
-        updated = await update(
-            engine.tx.connection,
-            entity_table(bundle),
-            document_id,
-            {
-                "docstatus": new_docstatus,
-                "workflow_state": transition.get("to"),
-                "modified_by": engine.user_id,
-                "modified_at": NOW,
-                "version": Increment(1),
-            },
-            where={"version": int(guarded), "deleted_at": None},
-        )
-    except asyncpg.PostgresError as exc:
-        reraise_db_error(entity_key, exc, unique_columns=unique_columns, field_names=field_names)
-    if updated is None:
-        reread = await engine.tx.connection.fetchrow(
-            f"SELECT version FROM {_qualified(bundle)}"
-            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
-            document_id,
-            engine.tenant_id,
-        )
-        if reread is None:
-            raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
-        conflict = errors.ConflictError(
-            f"{entity_key} {current['name']} was modified concurrently"
-            f" (current version: {reread['version']})"
-        )
-        conflict.details["current_version"] = int(reread["version"])
-        raise conflict
     if isinstance(comment, str) and comment.strip():
         from erp_api.resource.comments import create_comment as _create_comment
 
         await _create_comment(engine, entity_key, document_id, {"body": comment.strip()})
-    if ctx.document_id is None:
-        ctx.document_id = document_id
     await _flush_hook_side_effects(
         engine,
         ctx,
@@ -809,7 +886,7 @@ async def run_workflow_transition(
             "to_state": transition.get("to"),
             "transition": action,
         },
-        version=int(updated["version"]),
+        version=version,
     )
     await _insert_outbox(
         engine.tx,
@@ -823,7 +900,7 @@ async def run_workflow_transition(
             "actor": str(engine.user_id),
             "from_state": current_state,
             "transition": action,
-            "version": int(updated["version"]),
+            "version": version,
         },
     )
     if old_docstatus != new_docstatus:
@@ -839,7 +916,7 @@ async def run_workflow_transition(
                 "docstatus": new_docstatus,
                 "actor": str(engine.user_id),
                 "transition": action,
-                "version": int(updated["version"]),
+                "version": version,
             },
         )
     on_success = transition.get("on_success")
@@ -855,7 +932,7 @@ async def run_workflow_transition(
                 "docstatus": new_docstatus,
                 "actor": str(engine.user_id),
                 "transition": action,
-                "version": int(updated["version"]),
+                "version": version,
             },
         )
     return await read_document(engine, entity_key, document_id)

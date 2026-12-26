@@ -18,6 +18,10 @@ Rules, per kind of entity table:
   cancelled (2), which changes lifecycle state and bookkeeping only; a
   cancelled document is read-only except the soft-delete stamp and
   ``workflow_state``.
+- **Approval workflows** (documents whose entity has an active workflow for
+  the tenant): ``docstatus`` and ``workflow_state`` change only in the one
+  write the engine's transition code declares, and a new row starts as a
+  draft in the initial state (:mod:`erp_core.kernel._workflow_moves`, #410).
 - **Child rows** (``is_child``): every insert, update and delete needs a
   draft parent, found through the parent entity's ``table`` field that
   targets the child under the row's ``parent_field``. A missing (or other
@@ -98,6 +102,7 @@ from erp_core.data.write_hooks import (
 )
 from erp_core.data.writes import NOW, Expr, In, Increment, Table, update_where
 from erp_core.data.writes.rowstore import SqlStore, store_for
+from erp_core.kernel._workflow_moves import check_workflow_moves
 from erp_core.kernel.catalog_hooks import register_catalog_loader
 
 if TYPE_CHECKING:
@@ -226,6 +231,8 @@ class DocumentTable:
             hooks.append(_child_guard(self))
         elif self.lifecycle:
             hooks.append(_lifecycle_guard(self))
+            if self.cataloged:
+                hooks.append(_workflow_guard(self))
         if self.tree is not None and not self.child:
             hooks.append(_tree_guard(self, self.tree))
         if self.versioned:
@@ -774,6 +781,23 @@ def _check_frozen(
         custom=None,
     ):
         raise _refuse(spec, f"Cannot change {table} document: it is cancelled and read-only")
+
+
+# ---------------------------------------------------------------------------
+# Documents: an approval workflow owns the lifecycle state
+# ---------------------------------------------------------------------------
+def _workflow_guard(spec: DocumentTable) -> WriteHook:
+    async def workflow_guard(event: WriteEvent) -> None:
+        """``docstatus`` and ``workflow_state`` move only through the workflow."""
+        if event.op == "delete" or not _guard_phase(event) or not _on_postgres(event):
+            return
+        now = datetime.now(UTC)
+        rows = [(change.old, _written(event, change, now)) for change in event.changes]
+        await check_workflow_moves(
+            event, spec.entity, [(old, new) for old, new in rows if new is not None]
+        )
+
+    return workflow_guard
 
 
 # ---------------------------------------------------------------------------

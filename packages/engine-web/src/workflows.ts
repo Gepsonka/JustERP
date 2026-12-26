@@ -20,13 +20,33 @@ export function workflowStateDef(
   return workflow.states.find((state) => state.name === stateName);
 }
 
+/**
+ * The state a document is in, or `null` when it has none. The stored state
+ * counts only while the workflow has it with the document's own `docstatus`;
+ * a draft is otherwise in the initial state (mirrors the kernel's
+ * `place_in_workflow`).
+ */
+export function placeInWorkflow(
+  workflow: WorkflowDefinition,
+  docstatus: number,
+  stored: string | null | undefined,
+): string | null {
+  if (workflowStateDef(workflow, stored)?.docstatus === docstatus) return stored ?? null;
+  return docstatus === 0 ? workflow.initial_state : null;
+}
+
+/** Whether the workflow itself cancels, which takes the plain Cancel away. */
+export function cancelsByTransition(workflow: WorkflowDefinition): boolean {
+  return workflow.states.some((state) => state.docstatus === 2);
+}
+
 /** Whether `roles` may edit a document sitting in `stateName`. */
 export function canEditInState(
   workflow: WorkflowDefinition | null | undefined,
   stateName: string | null | undefined,
   roles: readonly string[],
 ): boolean {
-  const state = workflowStateDef(workflow, stateName ?? workflow?.initial_state);
+  const state = workflowStateDef(workflow, stateName);
   if (state === undefined) return true;
   const editRoles = state.edit_roles;
   if (editRoles == null) return true;
@@ -39,8 +59,7 @@ export function lockedFieldsForState(
   workflow: WorkflowDefinition | null | undefined,
   stateName: string | null | undefined,
 ): string[] {
-  const state = workflowStateDef(workflow, stateName ?? workflow?.initial_state);
-  return state?.read_only ?? [];
+  return workflowStateDef(workflow, stateName)?.read_only ?? [];
 }
 
 /** Evaluate a transition condition; unparsable hides the transition. */
@@ -63,17 +82,25 @@ export function satisfiesCondition(
   }
 }
 
-/** Transitions the caller may take from `currentState` right now. */
+/**
+ * Transitions the caller may take on `doc` right now. A submitted document
+ * without a place in the workflow can only be cancelled.
+ */
 export function availableTransitions(
   workflow: WorkflowDefinition | null | undefined,
-  currentState: string | null | undefined,
   doc: Document,
   roles: readonly string[],
 ): WorkflowTransition[] {
   if (workflow == null) return [];
-  const from = currentState ?? workflow.initial_state;
+  const docstatus = typeof doc.docstatus === "number" ? doc.docstatus : 0;
+  const stored = typeof doc.workflow_state === "string" ? doc.workflow_state : null;
+  const place = placeInWorkflow(workflow, docstatus, stored);
   return workflow.transitions.filter((transition) => {
-    if (transition.from !== from) return false;
+    const open =
+      place !== null
+        ? transition.from === place
+        : docstatus === 1 && workflowStateDef(workflow, transition.to)?.docstatus === 2;
+    if (!open) return false;
     if (!transition.roles.some((role) => roles.includes(role))) return false;
     return satisfiesCondition(transition.condition, doc, roles);
   });
