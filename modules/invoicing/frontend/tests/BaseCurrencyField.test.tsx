@@ -42,7 +42,8 @@ function renderField(body: unknown, status = 200, value = ""): void {
 describe("BaseCurrencyField", () => {
   it.each([
     ["company", "Acme Kft", false, "HUF, the currency of Acme Kft."],
-    ["country_pack", "Acme Kft", true, "their amounts are stated in HUF."],
+    ["company", "Acme Kft", true, "change the currency of Acme Kft first."],
+    ["country_pack", "Acme Kft", true, "the next posting fixes this currency."],
     ["default", null, false, "Nobody has chosen a base currency yet."],
     ["default", null, true, "The currency you choose here is final"],
   ])("says what is in force: %s, %s, entries %s", async (source, company, entries, text) => {

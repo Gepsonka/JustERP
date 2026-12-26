@@ -626,6 +626,48 @@ async def test_the_guard_counts_entries_without_a_stored_currency(
     assert await _stored(tenant_id) == "HUF"
 
 
+@pytest.mark.parametrize(
+    ("language", "message"),
+    [
+        (
+            "en",
+            (
+                "The base currency cannot be changed here: the currency of Acme Kft applies (EUR),"
+                " and the next posting fixes it. To use another currency, change the currency of"
+                " Acme Kft first."
+            ),
+        ),
+        (
+            "hu",
+            (
+                "Az alappénznem itt nem módosítható: Acme Kft pénzneme érvényes (EUR), és a"
+                " következő könyvelés rögzíti. Más pénznemhez előbb a vállalat pénznemét"
+                " módosítsa: Acme Kft."
+            ),
+        ),
+    ],
+)
+async def test_a_company_added_after_the_entries_is_changed_first(
+    invoicing_tenants: dict[str, Any], add_company: AddCompany, language: str, message: str
+) -> None:
+    """Nothing is stored yet, so a new tenant would be the wrong advice."""
+    app = _admin_app(invoicing_tenants)
+    await _post_journal_entry(invoicing_tenants)
+    await add_company(currency="EUR")
+
+    refused = await _patch_base(app, "HUF", language=language)
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "invoicing.error.base_currency_company"
+    assert refused.json()["detail"] == message
+
+    # What the message says to do.
+    listed = await api_request(app, "GET", "/api/v1/resource/core.Company")
+    company = listed.json()["items"][0]
+    changed = await patch_doc(app, "core.Company", company, {"currency": "HUF"})
+    assert changed.status_code == 200, changed.text
+    await _set_base(app, "HUF")
+
+
 async def test_a_write_that_names_no_currency_leaves_the_fixed_one(
     invoicing_tenants: dict[str, Any],
 ) -> None:

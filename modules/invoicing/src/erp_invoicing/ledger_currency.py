@@ -43,7 +43,11 @@ from erp_core.sdk import (
 )
 from erp_core.services import get_service_registry
 
-from erp_invoicing.currency import fallback_base_currency, valid_currency_code
+from erp_invoicing.currency import (
+    BaseCurrency,
+    fallback_base_currency,
+    valid_currency_code,
+)
 
 __all__ = [
     "SETTINGS_TABLE_NAME",
@@ -209,7 +213,7 @@ async def _judge_change(event: WriteEvent, *, stored: str, new: Mapping[str, Any
             # currency, so applying it leaves the stored one alone.
             event.assignments["base_currency"] = stored
             return
-        raise _fixed(current)
+        raise _fixed(current) if stored else _company_first(fallback)
     if (proposed or fallback.code) != current:
         await _refuse_foreign_drafts(connection, tenant_id=tenant_id, current=current)
 
@@ -228,6 +232,24 @@ def _fixed(current: str) -> errors.ValidationError:
         ],
         code="invoicing.error.base_currency_fixed",
         params={"currency": current},
+    )
+
+
+def _company_first(base: BaseCurrency) -> errors.ValidationError:
+    """Nothing is stored yet, so the company can still move the currency."""
+    return errors.ValidationError(
+        f"The base currency cannot be changed here: the currency of {base.company} applies"
+        f" ({base.code}), and the next posting fixes it. To use another currency, change the"
+        f" currency of {base.company} first.",
+        field_errors=[
+            {
+                "field": "base_currency",
+                "code": "invoicing.error.base_currency_company",
+                "message": "the company's currency applies",
+            }
+        ],
+        code="invoicing.error.base_currency_company",
+        params={"currency": base.code, "company": base.company},
     )
 
 
