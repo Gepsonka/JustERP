@@ -259,6 +259,8 @@ async def test_the_limits_of_the_person_hold_as_well(world: AccountWorld) -> Non
     try:
         seen = (await account.call("GET", f"{RESOURCE}/{CUSTOMER}")).json()["items"]
         assert [customer["id"] for customer in seen] == [other["id"]]
+        assert (await account.order(customer=mine)).status_code == 403
+        assert (await account.order(customer=other["id"])).status_code == 201
         only_mine = await world.create(limits=[{"entity": CUSTOMER, "values": [mine]}])
         assert only_mine.status_code == 400  # a record the person can't see themselves
     finally:

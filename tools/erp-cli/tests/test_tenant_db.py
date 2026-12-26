@@ -781,10 +781,7 @@ def test_service_account_refusals_leave_nothing(
     _create(runner, cli_env, slug, email)
     made: list[str] = []
     dropped: list[str] = []
-    create_user, delete_user = (
-        service_accounts._create_auth_user,
-        service_accounts._delete_auth_user,
-    )
+    create_user, delete_user = tenant._create_auth_user, tenant._delete_auth_user
 
     def creating(*call: Any) -> str:
         made.append(create_user(*call))
