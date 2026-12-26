@@ -104,9 +104,38 @@ handler it is a failed attempt, retried and dead-lettered like any other error
 consumed. Each handler runs in a task of its own, so one that cancels "the
 current task" only fails itself.
 
-The worker logs to stderr at `WORKER_LOG_LEVEL` (default `INFO`,
-`erp_worker.logs`); HTTP and AWS client libraries are held at `WARNING`,
-because their lower levels print request URLs and signed headers.
+### Jobs that run twice, hang or fail to stop
+
+- `message … went to another worker; skipping`: normal after a slow batch. The
+  lease of a waiting message ran out and another worker took it.
+- `message … was claimed by another worker while its handler runs here`: the
+  lease could not be renewed in time, because a handler blocked the event loop
+  or the database was away. The job may run twice.
+- `… ignored the cancellation at its timeout and is still running`: the queue
+  goes on, but the handler stays in memory until it ends by itself (`…,
+abandoned after its timeout, has ended`) or the worker restarts. Its database
+  connection is closed, so nothing it does there is saved, except by a
+  `transaction=False` job, which opens connections of its own. Fix the handler:
+  each attempt can leave another one behind. The restart takes the forced exit
+  described above.
+- A thread (`asyncio.to_thread`) that outlives its job's timeout is not
+  reported: the job ends, the thread goes on. Once all threads of the worker
+  are taken, every job that needs one waits until its own timeout.
+
+### Logs
+
+The API and the worker log to stderr at `LOG_LEVEL` (default `INFO`,
+`erp_core.logs`), as `LEVEL: logger: message`. Uvicorn's server and request
+lines keep their own format and level (`--log-level`); the request lines show
+the path without its query string. HTTP, AWS and upload libraries are held at
+`WARNING`, because their lower levels print request URLs, signed headers or
+content. A program that sets up the root logger first keeps its own setup,
+without the cleaning below.
+
+Row values of a database error never show: its detail, and the message of a
+data error, read `[left out]`, in logs, dead letters and platform jobs alike
+(`erp_core.error_text`). The constraint, the table and the traceback are kept;
+Postgres's own server log has the rest.
 
 A loop that crashes takes the whole worker down with a non-zero exit code. It
 is logged as `<task> crashed` at once, and the process is gone within 3

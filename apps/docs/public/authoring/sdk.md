@@ -453,6 +453,62 @@ In unit tests, `memory_engine(tables=InMemoryTables())` (from
 same write functions, checks and hooks without Postgres;
 `tables.rows(STOCK_BIN, tenant_id=...)` shows what was written.
 
+## What a job can rely on
+
+Jobs and event handlers are delivered **at least once**. The worker checks its
+claim on a message before each start and renews it while the handler runs, so
+a slow job is not started twice in normal operation. It can still run again
+from the start when:
+
+- the attempt failed or timed out and has retries left;
+- the worker was killed, stopped in the middle of the job, or lost the
+  database for longer than the lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`), or
+  the connection broke during the commit;
+- a handler blocked the event loop with synchronous work for longer than the
+  lease. Run such work with `asyncio.to_thread`.
+
+So write every handler to be run twice:
+
+- **Database changes of an ordinary job or event handler** commit together or
+  not at all. With an `event_id` they are applied once: events always carry
+  one, and so do scheduled jobs. For a job you enqueue yourself, pass one (a
+  UUID derived from what the job is about), or make the change safe to repeat:
+  an upsert on a business key, or a status you check first.
+- **A `transaction=False` job** keeps what it committed before it failed, and
+  its `event_id` only skips a run that has finished. Make each step safe to
+  repeat.
+- **Anything outside the database** (a mail, a call to another server) is not
+  undone by a rollback. Send an idempotency key, or record that it was sent.
+
+A handler has until its `timeout` to finish. Then it is cancelled and the
+attempt has failed, even if the handler catches the cancellation and returns:
+nothing it did in its transaction is saved. Use `finally` for a short cleanup,
+at most 10 seconds, and let `asyncio.CancelledError` through.
+
+Python cannot kill code that ignores this. A handler that keeps running is
+reported in the log and left behind: its database connection is closed, the
+queue goes on, and the message is retried, possibly while the old run is still
+busy. A `transaction=False` job left behind can even open new transactions. A
+thread started with `asyncio.to_thread` always runs to its end, unnoticed, and
+holds one of the few threads the worker shares. Give the calls in it timeouts
+of their own.
+
+### Error texts
+
+The text of a database error can hold a whole row. Never store, log or show
+`str(exc)` of one:
+
+```python
+from erp_core.error_text import error_message, error_text
+
+run.error = error_text(exc)  # "CheckViolationError: new row for … [left out]"
+raise RuntimeError(f"import failed: {error_message(exc)}") from exc
+```
+
+An exception passed to a logging call (`logger.warning("…: %s", exc)`,
+`logger.exception(...)`) is cleaned for you, and so is what the worker writes
+to `events.dead_letters`. Values you put into a message yourself are not.
+
 ## Job queue and after-commit messages
 
 Postgres runs no queue functions and no notification triggers: both live in
