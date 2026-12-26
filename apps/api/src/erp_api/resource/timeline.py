@@ -32,8 +32,6 @@ visible (the forced ``tenant_isolation`` policy plus an explicit
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 from collections.abc import Mapping
 from datetime import datetime
@@ -41,6 +39,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.cursors import decode_time_cursor, encode_time_cursor
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import CompiledField
 
@@ -80,22 +79,6 @@ _ADMIN_ROLE = "Tenant Admin"
 #: Audit rows about how a write was allowed, not what it changed: a hook's
 #: escalation, and a system submit or cancel past the approval workflow (#410).
 _SYSTEM_ACTIONS = frozenset({"sudo", "workflow_skip"})
-
-
-def _encode_timeline_cursor(at: datetime, row_id: UUID) -> str:
-    payload = json.dumps({"at": at.isoformat(), "id": str(row_id)}).encode()
-    return base64.urlsafe_b64encode(payload).decode()
-
-
-def _decode_timeline_cursor(cursor: str) -> tuple[datetime, UUID]:
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
-        return datetime.fromisoformat(payload["at"]), UUID(str(payload["id"]))
-    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
-        raise errors.ValidationError(
-            "Invalid cursor: not decodable",
-            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
-        ) from exc
 
 
 def _derive_kind(action: str, diff: dict[str, Any]) -> str:
@@ -215,7 +198,7 @@ async def read_timeline(
         )
     since: tuple[datetime, UUID] | None = None
     if cursor is not None:
-        since = _decode_timeline_cursor(cursor)
+        since = decode_time_cursor(cursor)
 
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
@@ -399,7 +382,7 @@ async def read_timeline(
             if isinstance(name, str) and name.strip() != "":
                 item["actor"] = {"id": str(raw), "label": name.strip()[:200]}
     next_cursor = (
-        _encode_timeline_cursor(datetime.fromisoformat(page[-1]["at"]), UUID(page[-1]["id"]))
+        encode_time_cursor(datetime.fromisoformat(page[-1]["at"]), UUID(page[-1]["id"]))
         if len(items) > limit and page
         else None
     )

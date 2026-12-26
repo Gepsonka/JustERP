@@ -17,6 +17,7 @@ from erp_core.filters import (
     FieldType,
     FilterError,
     FilterField,
+    coerce_value,
     compile_filter,
     compile_to_sql,
 )
@@ -312,7 +313,9 @@ def test_spec_rejects_non_identifier_storage() -> None:
         FilterField(name="evil", column="status", fieldtype="json")  # type: ignore[arg-type]
 
 
-PAYLOAD = st.text(min_size=1, max_size=24)
+#: Text a column can hold: anything but NUL and lone surrogates (refused, see below).
+TEXT = st.characters(exclude_characters="\x00", exclude_categories=["Cs"])
+PAYLOAD = st.text(TEXT, min_size=1, max_size=24)
 
 
 def _wrap(payload: str) -> str:
@@ -364,7 +367,7 @@ def test_unknown_fields_always_rejected(name: str) -> None:
 
 def _scalar_values(fieldtype: FieldType) -> st.SearchStrategy[Any]:
     if fieldtype == "text":
-        return st.text(max_size=20)
+        return st.text(TEXT, max_size=20)
     if fieldtype == "int":
         return st.one_of(
             st.integers(min_value=-(10**12), max_value=10**12),
@@ -502,3 +505,47 @@ def test_over_max_in_values_rejected() -> None:
             },
             fields=FIELDS,
         )
+
+
+@pytest.mark.parametrize(
+    ("field", "value"),
+    [
+        ("status", "a\x00b"),
+        ("status", "\ud800"),
+        ("qty", 2**63),
+        ("qty", -(2**63) - 1),
+        ("qty", "9" * 5000),
+        ("grand_total", "1e1000"),
+        ("grand_total", "1e-1001"),
+        ("grand_total", "NaN"),
+        ("grand_total", "-Infinity"),
+        ("created_at", "0001-01-01T00:00:00+14:00"),
+        ("created_at", "9999-12-31T23:59:59-12:00"),
+    ],
+)
+def test_values_postgres_cannot_hold_are_refused(field: str, value: Any) -> None:
+    with pytest.raises(FilterError):
+        render({"field": field, "op": "=", "value": value})
+
+
+@pytest.mark.parametrize("value", [2**63 - 1, -(2**63), str(2**63 - 1), "+7"])
+def test_whole_numbers_up_to_64_bits_are_accepted(value: Any) -> None:
+    _, params = render({"field": "qty", "op": "=", "value": value})
+    assert list(params.values()) == [int(value)]
+
+
+@pytest.mark.parametrize(("pattern", "valid"), [("a\\", False), ("\\\\", True), ("\\\\\\", False)])
+def test_like_needs_a_character_after_a_backslash(pattern: str, valid: bool) -> None:
+    condition = {"field": "status", "op": "like", "value": pattern}
+    if valid:
+        assert list(render(condition)[1].values()) == [pattern]
+        return
+    with pytest.raises(FilterError, match="single backslash"):
+        render(condition)
+
+
+def test_coerce_value_names_the_field() -> None:
+    assert coerce_value("7", "int", name="cursor") == 7
+    with pytest.raises(FilterError) as refused:
+        coerce_value("a\x00b", "text", name="q")
+    assert [problem["field"] for problem in refused.value.field_errors] == ["q"]

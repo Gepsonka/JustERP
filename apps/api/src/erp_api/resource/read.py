@@ -2,18 +2,23 @@
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 import logging
 from datetime import date, datetime, time
 from decimal import Decimal
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.cursors import cursor_error, cursor_value, decode_cursor, encode_cursor
 from erp_core.engine import EngineHandle
-from erp_core.filters import FieldType, compile_to_sql, tree_member_select, tree_scope_for_table
+from erp_core.filters import (
+    FieldType,
+    coerce_value,
+    compile_to_sql,
+    tree_member_select,
+    tree_scope_for_table,
+)
 from erp_core.permissions import PermissionBundle
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec
@@ -181,6 +186,7 @@ async def search_documents(
             "Invalid q: search text is too long (at most 200 characters)",
             field_errors=[{"field": "q", "message": "search text is too long"}],
         )
+    coerce_value(query, "text", name="q")
     readable = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=compiled
     )
@@ -271,66 +277,23 @@ def _cursor_json(value: Any) -> Any:
     return value
 
 
-def _cursor_python(fieldtype: FieldType, value: Any) -> Any:
-    if value is None:
-        return None
-    if fieldtype == "datetime":
-        return datetime.fromisoformat(str(value))
-    if fieldtype == "date":
-        return date.fromisoformat(str(value))
-    if fieldtype == "time":
-        return time.fromisoformat(str(value))
-    if fieldtype == "decimal":
-        return Decimal(str(value))
-    if fieldtype == "boolean":
-        return bool(value)
-    if fieldtype == "int":
-        return int(str(value))
-    if fieldtype == "uuid":
-        return UUID(str(value))
-    if not isinstance(value, str):
-        raise errors.ValidationError(
-            "Invalid cursor: sort value has the wrong type",
-            field_errors=[{"field": "cursor", "message": "sort value has the wrong type"}],
-        )
-    return value
-
-
 def _encode_cursor(column: str, direction: str, value: Any, document_id: UUID) -> str:
-    payload = {"f": column, "d": direction, "v": _cursor_json(value), "i": str(document_id)}
-    return base64.urlsafe_b64encode(json.dumps(payload).encode()).decode()
+    return encode_cursor(
+        {"f": column, "d": direction, "v": _cursor_json(value), "i": str(document_id)}
+    )
 
 
 def _decode_cursor(
     raw: str, *, column: str, direction: str, fieldtype: FieldType
 ) -> tuple[Any, UUID]:
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(raw.encode()).decode())
-    except (ValueError, binascii.Error) as exc:
-        raise errors.ValidationError(
-            "Invalid cursor: not decodable",
-            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
-        ) from exc
-    if (
-        not isinstance(payload, dict)
-        or payload.get("f") != column
-        or payload.get("d") != direction
-        or "v" not in payload
-        or "i" not in payload
-    ):
-        raise errors.ValidationError(
-            "Invalid cursor: does not match this list (sort field or direction changed)",
-            field_errors=[{"field": "cursor", "message": "cursor does not match this list"}],
-        )
-    try:
-        value = _cursor_python(fieldtype, payload["v"])
-        document_id = UUID(str(payload["i"]))
-    except (ValueError, TypeError, ArithmeticError) as exc:
-        raise errors.ValidationError(
-            "Invalid cursor: sort value or id is malformed",
-            field_errors=[{"field": "cursor", "message": "cursor value is malformed"}],
-        ) from exc
-    return value, document_id
+    payload = decode_cursor(raw)
+    if payload.get("f") != column or payload.get("d") != direction or "v" not in payload:
+        raise cursor_error("cursor does not match this list (sort field or direction changed)")
+    value = payload["v"]
+    return (
+        None if value is None else cursor_value(value, fieldtype),
+        cast("UUID", cursor_value(payload.get("i"), "uuid")),
+    )
 
 
 async def list_documents(
@@ -411,59 +374,61 @@ async def list_documents(
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
     if cursor is not None:
-        cursor_value, cursor_id = _decode_cursor(
+        last_value, last_id = _decode_cursor(
             cursor, column=sort.key, direction=sort.direction, fieldtype=sort.fieldtype
         )
+        # A cursor's number may be larger than the column's type can hold.
+        value_cast = "::bigint" if sort.fieldtype == "int" else ""
         if sort.is_dot:
             dot_base = len(params)
             dot_width = len(sort.expr_params)
-            if cursor_value is None:
+            if last_value is None:
                 params.extend(sort.expr_params)
-                params.append(cursor_id)
+                params.append(last_id)
                 id_pos = len(params)
                 first = _offset_placeholders(sort.expr_sql, dot_base)
                 clauses.append(f'({first} IS NULL AND "id" > ${id_pos})')
             else:
                 params.extend(sort.expr_params)
-                params.append(cursor_value)
-                value_pos = len(params)
+                params.append(last_value)
+                value_sql = f"${len(params)}{value_cast}"
                 params.extend(sort.expr_params)
                 params.extend(sort.expr_params)
-                params.append(cursor_id)
+                params.append(last_id)
                 id_pos = len(params)
                 first = _offset_placeholders(sort.expr_sql, dot_base)
                 second = _offset_placeholders(sort.expr_sql, dot_base + dot_width + 1)
                 third = _offset_placeholders(sort.expr_sql, dot_base + 2 * dot_width + 1)
                 comparator = ">" if sort.direction == "asc" else "<"
                 clauses.append(
-                    f"({first} {comparator} ${value_pos} OR {second} IS NULL"
-                    f' OR ({third} = ${value_pos} AND "id" > ${id_pos}))'
+                    f"({first} {comparator} {value_sql} OR {second} IS NULL"
+                    f' OR ({third} = {value_sql} AND "id" > ${id_pos}))'
                 )
         else:
-            if cursor_value is not None:  # Postgres refuses a parameter no condition uses
-                params.append(cursor_value)
-            value_pos = len(params)
-            params.append(cursor_id)
+            if last_value is not None:  # Postgres refuses a parameter no condition uses
+                params.append(last_value)
+            value_sql = f"${len(params)}{value_cast}"
+            params.append(last_id)
             id_pos = len(params)
             quoted = f'"{sort.column}"'
-            if cursor_value is None:
+            if last_value is None:
                 clauses.append(f'({quoted} IS NULL AND "id" > ${id_pos})')
             elif not sort.nullable:
                 # The first condition alone lets the index start at the cursor.
                 comparator = ">" if sort.direction == "asc" else "<"
                 clauses.append(
-                    f"{quoted} {comparator}= ${value_pos}"
-                    f' AND ({quoted} {comparator} ${value_pos} OR "id" > ${id_pos})'
+                    f"{quoted} {comparator}= {value_sql}"
+                    f' AND ({quoted} {comparator} {value_sql} OR "id" > ${id_pos})'
                 )
             elif sort.direction == "asc":
                 clauses.append(
-                    f"({quoted} > ${value_pos} OR {quoted} IS NULL"
-                    f' OR ({quoted} = ${value_pos} AND "id" > ${id_pos}))'
+                    f"({quoted} > {value_sql} OR {quoted} IS NULL"
+                    f' OR ({quoted} = {value_sql} AND "id" > ${id_pos}))'
                 )
             else:
                 clauses.append(
-                    f"({quoted} < ${value_pos} OR {quoted} IS NULL"
-                    f' OR ({quoted} = ${value_pos} AND "id" > ${id_pos}))'
+                    f"({quoted} < {value_sql} OR {quoted} IS NULL"
+                    f' OR ({quoted} = {value_sql} AND "id" > ${id_pos}))'
                 )
     params.append(limit + 1)
     limit_pos = len(params)
