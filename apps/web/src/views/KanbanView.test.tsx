@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import {
+  approvalKanbanView,
+  approvalMeta,
+  approvalRecords,
   customerKanbanView,
   customerListView,
   customerMeta,
@@ -83,39 +86,10 @@ describe("<KanbanView>", () => {
   it("groups by the workflow state, which no field lists, and moves nothing", async () => {
     server.use(
       ...fakeBackend(ENTITY, {
-        meta: {
-          ...customerMeta,
-          workflow: {
-            workflow: "Approval",
-            entity: ENTITY,
-            state_field: "workflow_state",
-            initial_state: "Draft",
-            states: [
-              { name: "Draft", docstatus: 0 },
-              { name: "Approved", docstatus: 1 },
-              { name: "On Hold", docstatus: 1 },
-            ],
-            transitions: [],
-          },
-        },
+        meta: approvalMeta,
         listView: customerListView,
-        kanbanView: {
-          ...customerKanbanView,
-          layout: [
-            {
-              kanban: {
-                id: "kb",
-                group_by: "workflow_state",
-                title_field: "customer_name",
-                column_order: ["Approved", "Draft"],
-              },
-            },
-          ],
-        },
-        records: customerRecords.map((record, index) => ({
-          ...record,
-          workflow_state: index === 0 ? "Approved" : "Draft",
-        })),
+        kanbanView: approvalKanbanView,
+        records: approvalRecords,
       }),
     );
     renderWithProviders(<KanbanView entity={ENTITY} />);
