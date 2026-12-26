@@ -230,9 +230,9 @@ async def _keep_one_default(event: WriteEvent) -> None:
         if row is None or not row.get("is_default") or row.get("deleted_at") is not None:
             continue
         which = (event.tenant_id, row["entity_key"], row.get("id"))
-        # Locked first: whoever is changing the default right now goes ahead.
-        before = await event.connection.fetch(f"{_DEFAULTS_SQL} FOR NO KEY UPDATE", *which)
+        before = await event.connection.fetch(_DEFAULTS_SQL, *which)
         if before:
+            # By id, and it waits for whoever is changing the default right now.
             await update_where(
                 event.connection,
                 PRINT_FORMAT,
