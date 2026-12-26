@@ -49,6 +49,7 @@ __all__ = [
     "apply_tenant_permission_rules",
     "can",
     "forbidden",
+    "forbidden_document",
     "granted_permlevels",
     "readable_fields",
     "record_filter",
@@ -189,6 +190,19 @@ def forbidden(entity_key: str, right: str) -> errors.PermissionDenied:
     return errors.PermissionDenied(
         f"Requires {right!r} on {entity_key}",
         code="forbidden",
+        params={"entity": entity_key, "right": right},
+    )
+
+
+def forbidden_document(entity_key: str, right: str) -> errors.PermissionDenied:
+    """:func:`forbidden` for one document the caller can read.
+
+    They may well hold the right on others of its type, so it must not say
+    that they lack it there.
+    """
+    return errors.PermissionDenied(
+        f"Requires {right!r} on this document ({entity_key})",
+        code="forbidden_document",
         params={"entity": entity_key, "right": right},
     )
 

@@ -128,6 +128,7 @@
   "error.code.invalid": "Dieser Wert ist ungültig.",
   "error.code.not_found": "Nicht gefunden.",
   "error.code.forbidden": "Dir fehlt der {right}-Zugriff auf {entity}.",
+  "error.code.forbidden_document": "Dir fehlt der {right}-Zugriff auf dieses Dokument ({entity}).",
   "error.code.conflict": "Diese Änderung widerspricht den aktuellen Daten.",
   "error.code.duplicate": "Dieses {field} wird bereits verwendet.",
   "error.code.stale_version": "Dieser Datensatz hat sich geändert, seit du ihn geöffnet hast. Lade neu und versuche es erneut.",

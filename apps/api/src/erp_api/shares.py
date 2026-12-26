@@ -24,6 +24,7 @@ from erp_core.permissions import (
     PermissionBundle,
     can,
     forbidden,
+    forbidden_document,
     granted_permlevels,
     share_allows,
 )
@@ -108,7 +109,7 @@ async def _require_sharer(
     )
     request, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     if not await right_held(engine, grants, request, document, "share"):
-        raise forbidden(entity_key, "share")
+        raise forbidden_document(entity_key, "share")
     return request
 
 
@@ -145,7 +146,7 @@ async def _require_base_fields(
         right=right,
         doc=document,
     ) or not await right_held(engine, grants, request, document, right):
-        raise forbidden(entity_key, right)
+        raise forbidden_document(entity_key, right)
     spec = request.spec
     tables = spec.writable_child_targets if right == "write" else spec.child_targets
     for name in sorted(tables.keys() & level0_field_names(request.entity)):
@@ -211,7 +212,7 @@ async def create_share(
             if getattr(body, flag) and not await right_held(
                 engine, grants, request, document, right
             ):
-                raise forbidden(body.entity_key, right)
+                raise forbidden_document(body.entity_key, right)
     if body.shared_with_user_id is not None:
         member = await tx.connection.fetchval(
             'SELECT id FROM core."user" WHERE id = $1 AND active_tenant_id = $2',

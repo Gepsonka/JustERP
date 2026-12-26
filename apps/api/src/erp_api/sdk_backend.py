@@ -24,7 +24,7 @@ from erp_core.engine import EngineHandle
 from erp_core.filters import FilterField
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
-from erp_core.permissions import PermissionBundle, forbidden
+from erp_core.permissions import PermissionBundle, forbidden_document
 from erp_core.sdk.backend import EngineBackend, ReadSpec, SortPlan, WriteSpec
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
@@ -159,7 +159,7 @@ class ApiEngineBackend(EngineBackend):
         bundle = await _bundle_for(engine, entity_key)
         request, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
         if not await right_held(engine, bundle, request, document, right):
-            raise forbidden(entity_key, right)
+            raise forbidden_document(entity_key, right)
 
     @override
     async def validate_document(

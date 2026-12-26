@@ -26,7 +26,7 @@ from uuid import UUID
 from erp_core import attachments, errors
 from erp_core.attachments import attachment_settings
 from erp_core.engine import EngineHandle
-from erp_core.permissions import forbidden, require_module_allowed
+from erp_core.permissions import forbidden, forbidden_document, require_module_allowed
 from erp_core.storage import (
     S3Settings,
     get_s3_client,
@@ -109,7 +109,7 @@ async def _assert_attachment_target(
         await document_matches(engine, grants, bundle, document_id, right)
         and await action_allowed(engine, grants, bundle, document_id, right)
     ):
-        raise forbidden(entity_key, right)
+        raise forbidden_document(entity_key, right)
     return bundle
 
 

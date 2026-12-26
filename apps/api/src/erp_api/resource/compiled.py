@@ -21,6 +21,7 @@ from erp_core.permissions import (
     UserPermissionRow,
     can,
     forbidden,
+    forbidden_document,
     readable_fields,
     record_filter,
     require_module_allowed,
@@ -356,7 +357,7 @@ async def _ensure_action_allowed(
 ) -> None:
     """403 when the caller only sees the document but may not use ``right`` on it."""
     if not await action_allowed(engine, bundle, request, document_id, right):
-        raise forbidden(bundle.entity_key, right)
+        raise forbidden_document(bundle.entity_key, right)
 
 
 async def right_held(
