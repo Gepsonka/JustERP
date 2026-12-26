@@ -216,6 +216,12 @@ def test_module_dependencies_from_manifest(tmp_path: Path) -> None:
     }
 
 
+def test_a_shipped_label_runs_the_checks_that_draw_it() -> None:
+    label = run("modules/inventory/metadata/labels/item.yaml")
+    assert {"module-inventory", "module-labels"} <= label
+    assert "module-labels" not in run("modules/inventory/metadata/entities/item.yaml")
+
+
 def test_module_backend_detected_from_pyproject(tmp_path: Path) -> None:
     (tmp_path / "modules" / "plain").mkdir(parents=True)
     (tmp_path / "modules" / "plain" / "module.yaml").write_text("name: plain\n")
