@@ -346,6 +346,8 @@ upgrade = "packages/erp-core/tests/test_module_upgrade.py"
 walkers = ["compliance", "config_as_code", "reporting"]
 
 # `modules/*/tests` stands for every module no shard names, so a new module lands there.
+# A shard may also name one test file of another shard's directory, to balance them: the
+# directory's job then leaves that file out.
 [db_tests.shards]
 api = ["apps/api/tests"]
 kernel = [
@@ -353,7 +355,6 @@ kernel = [
   "apps/worker/tests",
   "apps/mcp/tests",
   "tools/erp-cli/tests",
-  "modules/crm/tests",
   "modules/inventory/tests",
 ]
 commerce = [
@@ -364,4 +365,8 @@ commerce = [
   "modules/sales/tests",
   "modules/tax_hu/tests",
 ]
-modules = ["modules/*/tests"]
+modules = [
+  # From the api suite, to keep the api job from being the longest by far.
+  "apps/api/tests/test_isolation.py",
+  "modules/*/tests",
+]

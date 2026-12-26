@@ -245,7 +245,7 @@ def db_test_dirs(
     """
     modules = {s.src: s for s in scopes.values() if s.kind == "module" and s.src}
     named = [d for dirs in db_tests.shards.values() for d in dirs if d != OTHER_MODULES]
-    platform = {d for d in named if not d.startswith("modules/")}
+    platform = {d for d in named if not d.startswith("modules/") and not d.endswith(".py")}
     every = platform | {s.tests for s in modules.values() if s.tests}
     if changed is None:
         return every
@@ -269,21 +269,25 @@ def db_test_dirs(
 
 
 def db_shards(selected: set[str], db_tests: DbTests) -> list[dict[str, str]]:
-    """The job matrix: each shard with a selected test directory and its pytest arguments."""
+    """The job matrix: each shard with something selected and its pytest arguments.
+
+    A shard may name single test files of a directory another shard runs: they run when
+    that directory is selected, and the directory's shard leaves them out.
+    """
     named = {d for dirs in db_tests.shards.values() for d in dirs}
     others = sorted(d for d in selected if d.startswith("modules/") and d not in named)
+    apart = [db_tests.upgrade, *sorted(p for p in named if p.endswith(".py"))]
     matrix = []
     for name, dirs in db_tests.shards.items():
         chosen = [
             path
             for entry in dirs
             for path in (others if entry == OTHER_MODULES else [entry])
-            if path in selected
+            if (path.rsplit("/", 1)[0] if path.endswith(".py") else path) in selected
         ]
         if not chosen:
             continue
-        if any(db_tests.upgrade.startswith(f"{path}/") for path in chosen):
-            chosen.append(f"--ignore={db_tests.upgrade}")
+        chosen += [f"--ignore={p}" for p in apart if any(p.startswith(f"{d}/") for d in chosen)]
         matrix.append({"name": name, "args": " ".join(chosen)})
     return matrix
 

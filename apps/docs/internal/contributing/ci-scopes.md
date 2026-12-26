@@ -74,8 +74,10 @@ uv run python tools/ci/check_db_test_shards.py
 ```
 
 To keep the jobs of similar length, compare their durations in the job logs
-(each prints its slowest tests) and move directories between shards. A new
-shard is one line in `[db_tests.shards]`.
+(each prints its slowest tests) and move directories between shards. A shard may
+also name a single test file of a directory another shard runs; that job then
+leaves the file out (`apps/api/tests/test_isolation.py` runs in the `modules`
+job this way). A new shard is one entry in `[db_tests.shards]`.
 
 ## Runners and pinned tools
 

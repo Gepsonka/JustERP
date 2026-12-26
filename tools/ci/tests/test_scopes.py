@@ -435,11 +435,32 @@ def test_a_full_run_puts_every_test_directory_in_one_shard() -> None:
     assert every == PLATFORM_DB_TESTS | MODULE_DB_TESTS
     shards = ci.db_shards(every, DB_TESTS)
     assert [s["name"] for s in shards] == list(DB_TESTS.shards)
-    dirs = [a for s in shards for a in s["args"].split() if not a.startswith("--")]
-    assert sorted(dirs) == sorted(every)
-    # The upgrade suite has its own job: the shard holding its directory leaves it out.
-    ignoring = [s for s in shards if f"--ignore={DB_TESTS.upgrade}" in s["args"]]
-    assert [("packages/erp-core/tests" in s["args"]) for s in ignoring] == [True]
+    args = [a for s in shards for a in s["args"].split()]
+    paths = [a for a in args if not a.startswith("--")]
+    files = {p for p in paths if p.endswith(".py")}
+    assert sorted(set(paths) - files) == sorted(every)
+    assert len(paths) == len(set(paths))
+    # A file with a job of its own, and the upgrade suite, are left out of their directory's.
+    assert sorted(a for a in args if a.startswith("--")) == sorted(
+        f"--ignore={path}" for path in {DB_TESTS.upgrade, *files}
+    )
+    assert all((ci.ROOT / path).is_file() for path in files)
+
+
+def test_a_file_with_a_job_of_its_own_runs_with_its_directory() -> None:
+    db_tests = ci.DbTests(
+        shards={"a": ["x/tests"], "b": ["x/tests/test_slow.py", "y/tests"]},
+        walkers=[],
+        upgrade="x/tests/test_up.py",
+    )
+    assert ci.db_shards({"x/tests", "y/tests"}, db_tests) == [
+        {
+            "name": "a",
+            "args": "x/tests --ignore=x/tests/test_up.py --ignore=x/tests/test_slow.py",
+        },
+        {"name": "b", "args": "x/tests/test_slow.py y/tests"},
+    ]
+    assert ci.db_shards({"y/tests"}, db_tests) == [{"name": "b", "args": "y/tests"}]
 
 
 def test_platform_changes_run_every_database_test() -> None:
