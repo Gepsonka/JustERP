@@ -198,7 +198,7 @@ sa.Table(
     sa.Index(
         "uq_service_account_name",
         "tenant_id",
-        "name",
+        sa.text("lower(name)"),
         unique=True,
         postgresql_where=sa.text("deleted_at IS NULL"),
     ),

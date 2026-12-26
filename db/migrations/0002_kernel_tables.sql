@@ -828,7 +828,7 @@ CREATE INDEX ix_platform_job_state_created ON core.platform_job (state, created_
 
 CREATE INDEX ix_role_profile_role_role_id ON core.role_profile_role (role_id);
 
-CREATE UNIQUE INDEX uq_service_account_name ON core.service_account (tenant_id, name) WHERE deleted_at IS NULL;
+CREATE UNIQUE INDEX uq_service_account_name ON core.service_account (tenant_id, lower(name)) WHERE deleted_at IS NULL;
 
 CREATE INDEX ix_service_account_secret_account ON core.service_account_secret (tenant_id, account_id);
 

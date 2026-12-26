@@ -10,7 +10,7 @@ The rules of managing an account live here, for the API and the command line:
 - a secret is returned once and stored as a hash.
 
 Whether the caller may manage accounts at all is checked by the caller, and so
-is whether the record types and records exist. The audit trail takes the person
+is whether the records of a limit exist. The audit trail takes the person
 from the transaction (:func:`~erp_core.kernel.audit.audit_actor`).
 """
 
@@ -22,14 +22,16 @@ import json
 import secrets
 from collections.abc import Sequence
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import NOW, Increment, insert, update
-from erp_core.permissions import PermissionStore
+from erp_core.data import NOW, Increment, delete_where, insert, update
+from erp_core.kernel import KERNEL_NAME
+from erp_core.permissions import PEOPLE_ONLY_SQL, PermissionStore
 from erp_core.service_accounts import (
+    LIVE_SECRET_SQL,
     AccountAccess,
     Guarantor,
     RecordLimit,
@@ -38,23 +40,27 @@ from erp_core.service_accounts import (
     parse_scopes,
     stored_json,
 )
-from erp_core.tables import SERVICE_ACCOUNT, SERVICE_ACCOUNT_SECRET
+from erp_core.tables import IDEMPOTENCY_KEY, SERVICE_ACCOUNT, SERVICE_ACCOUNT_SECRET
 
 __all__ = [
     "DEFAULT_OVERLAP",
+    "LIFECYCLE_ACTIONS",
+    "MAX_DESCRIPTION_LENGTH",
+    "MAX_NAME_LENGTH",
     "MAX_OVERLAP",
+    "HeldRights",
     "IssuedSecret",
     "change_account",
+    "checked_scopes",
     "create_account",
     "delete_account",
-    "guaranteed_access",
     "hash_secret",
     "issue_secret",
+    "open_record_types",
     "read_account",
     "require_held",
     "revoke_secret",
     "secret_claims",
-    "unheld_actions",
 ]
 
 #: Marks a JustERP service account secret, so that scanners can find a leaked one.
@@ -67,8 +73,10 @@ DEFAULT_OVERLAP: Final = timedelta(hours=24)
 MAX_OVERLAP: Final = timedelta(days=30)
 
 MAX_NAME_LENGTH: Final = 100
+MAX_DESCRIPTION_LENGTH: Final = 500
 
-_LIVE: Final = "revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())"
+#: Actions that only a document with a submitted state knows.
+LIFECYCLE_ACTIONS: Final = frozenset({"submit", "cancel", "amend"})
 
 
 def hash_secret(secret: str) -> str:
@@ -94,60 +102,123 @@ class IssuedSecret:
 
 
 # ---------------------------------------------------------------------------
+# What a scope may name
+# ---------------------------------------------------------------------------
+async def open_record_types(connection: Any, tenant_id: UUID) -> dict[str, Any]:
+    """The record types a scope can name: installed, enabled here and open to accounts.
+
+    By key, with ``module``, ``label`` and ``is_submittable``. Rows have no
+    scope of their own: they follow their document.
+    """
+    rows = await connection.fetch(
+        "SELECT e.key, e.module, e.label, e.is_submittable FROM meta.entity e"  # noqa: S608 a constant condition
+        f" WHERE e.is_active AND NOT e.is_child AND NOT {PEOPLE_ONLY_SQL}"
+        " AND (e.module = $2 OR EXISTS (SELECT 1 FROM meta.tenant_module t"
+        " WHERE t.tenant_id = $1 AND t.module = e.module AND t.state = 'enabled'))"
+        " ORDER BY e.key",
+        tenant_id,
+        KERNEL_NAME,
+    )
+    return {row["key"]: row for row in rows}
+
+
+async def checked_scopes(connection: Any, tenant_id: UUID, wanted: Any) -> tuple[Scope, ...]:
+    """Scopes from their JSON form, on record types that accounts can use here."""
+    scopes = parse_scopes(wanted)
+    known = await open_record_types(connection, tenant_id)
+    for scope in scopes:
+        record_type = known.get(scope.entity)
+        if record_type is None:
+            message = f"{scope.entity} is not a record type an account can use"
+            code = "service_account_scope_unknown"
+        elif scope.actions & LIFECYCLE_ACTIONS and not record_type["is_submittable"]:
+            message = f"{scope.entity} can't be submitted, cancelled or amended"
+            code = "service_account_scope_not_submittable"
+        else:
+            continue
+        raise errors.ValidationError(
+            f"Invalid scopes: {message}",
+            field_errors=[{"field": "scopes", "message": message, "code": code}],
+            code=code,
+            params={"entity": scope.entity},
+        )
+    return scopes
+
+
+# ---------------------------------------------------------------------------
 # What a person may give
 # ---------------------------------------------------------------------------
-def guaranteed_access(
-    row: Any, *, scopes: Sequence[Scope] | None = None, guarantors: Sequence[Guarantor]
-) -> AccountAccess:
-    """The account of ``row`` as it would be with these scopes and people."""
-    stored = parse_scopes(stored_json(row["scopes"]))
-    return AccountAccess(
-        account_id=row["id"],
-        user_id=row["auth_user_id"],
-        name=row["name"],
-        scopes=stored if scopes is None else tuple(scopes),
-        guarantors=tuple(guarantors),
-    )
+class HeldRights:
+    """Compares scopes with what people hold, reading each role grant and person once.
 
-
-async def unheld_actions(
-    connection: Any, tenant_id: UUID, access: AccountAccess
-) -> dict[str, list[str]]:
-    """Per record type, what the scopes say but the people behind them don't hold.
-
-    An action held for owned documents only counts as held: the account then has
-    it for its own. Field levels appear as ``level 1``.
+    Make one per request and ask it about as many accounts as needed.
     """
-    store = PermissionStore(account=access)
-    missing: dict[str, list[str]] = {}
-    for scope in access.scopes:
-        bundle = await store.for_entity(connection, tenant_id=tenant_id, entity_key=scope.entity)
-        granted: dict[int, set[str]] = {}
-        for row in bundle.permissions:
-            granted.setdefault(row.permlevel, set()).update(row.rights)
-        gaps = [
-            action for action in scope.as_json()["actions"] if action not in granted.get(0, set())
-        ]
-        gaps += [
-            f"level {level}"
-            for level in sorted(scope.field_levels)
-            if (scope.actions & {"read", "write"}) - granted.get(level, set())
-        ]
-        if gaps:
-            missing[scope.entity] = gaps
-    return missing
+
+    def __init__(self, connection: Any, tenant_id: UUID) -> None:
+        self._connection = connection
+        self._tenant_id = tenant_id
+        self._store = PermissionStore()
+        self._people: dict[UUID, Guarantor] = {}
+
+    async def missing(
+        self, row: Any, person: UUID | None, *, scopes: Sequence[Scope] | None = None
+    ) -> dict[str, list[str]]:
+        """Per record type, what ``scopes`` say but ``person`` doesn't hold.
+
+        ``row`` is the account; its stored scopes count when none are given.
+        Nobody (``None``) holds nothing. An action held for owned documents
+        only counts as held: the account then has it for its own. Field levels
+        appear as ``level 1``.
+        """
+        wanted = parse_scopes(stored_json(row["scopes"])) if scopes is None else tuple(scopes)
+        store = self._store.answering_for(
+            AccountAccess(
+                account_id=row["id"],
+                user_id=row["auth_user_id"],
+                name=row["name"],
+                scopes=wanted,
+                guarantors=() if person is None else (await self._guarantor(person),),
+            )
+        )
+        found: dict[str, list[str]] = {}
+        for scope in wanted:
+            bundle = await store.for_entity(
+                self._connection, tenant_id=self._tenant_id, entity_key=scope.entity
+            )
+            granted: dict[int, set[str]] = {}
+            for grant in bundle.permissions:
+                granted.setdefault(grant.permlevel, set()).update(grant.rights)
+            gaps = [
+                action
+                for action in scope.as_json()["actions"]
+                if action not in granted.get(0, set())
+            ]
+            gaps += [
+                f"level {level}"
+                for level in sorted(scope.field_levels)
+                if (scope.actions & {"read", "write"}) - granted.get(level, set())
+            ]
+            if gaps:
+                found[scope.entity] = gaps
+        return dict(sorted(found.items()))
+
+    async def _guarantor(self, person: UUID) -> Guarantor:
+        known = self._people.get(person)
+        if known is None:
+            known = self._people[person] = await load_guarantor(
+                self._connection, tenant_id=self._tenant_id, user_id=person
+            )
+        return known
 
 
 async def require_held(
     connection: Any, tenant_id: UUID, row: Any, person: UUID, *, scopes: Sequence[Scope]
 ) -> None:
     """403 unless ``person`` holds everything ``scopes`` would let the account do."""
-    guarantor = await load_guarantor(connection, tenant_id=tenant_id, user_id=person)
-    access = guaranteed_access(row, scopes=scopes, guarantors=[guarantor])
-    missing = await unheld_actions(connection, tenant_id, access)
+    missing = await HeldRights(connection, tenant_id).missing(row, person, scopes=scopes)
     if not missing:
         return
-    listed = "; ".join(f"{entity}: {', '.join(gaps)}" for entity, gaps in sorted(missing.items()))
+    listed = "; ".join(f"{entity}: {', '.join(gaps)}" for entity, gaps in missing.items())
     raise errors.PermissionDenied(
         f"You can only give an account what you may do yourself. Missing: {listed}",
         code="service_account_beyond_own_rights",
@@ -170,12 +241,24 @@ def _clean_name(name: str) -> str:
     return cleaned
 
 
+def _clean_description(description: str | None) -> str | None:
+    cleaned = (description or "").strip()
+    if len(cleaned) > MAX_DESCRIPTION_LENGTH:
+        message = f"must be at most {MAX_DESCRIPTION_LENGTH} characters"
+        raise errors.ValidationError(
+            f"Invalid description: {message}",
+            field_errors=[{"field": "description", "message": message}],
+        )
+    return cleaned or None
+
+
 async def _require_free_name(
     connection: Any, tenant_id: UUID, name: str, *, except_id: UUID | None = None
 ) -> None:
     taken = await connection.fetchval(
         "SELECT 1 FROM core.service_account"
-        " WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL AND id IS DISTINCT FROM $3",
+        " WHERE tenant_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL"
+        " AND id IS DISTINCT FROM $3",
         tenant_id,
         name,
         except_id,
@@ -222,7 +305,7 @@ async def create_account(
         {
             "auth_user_id": auth_user_id,
             "name": cleaned,
-            "description": (description or "").strip() or None,
+            "description": _clean_description(description),
             "scopes": json.dumps([scope.as_json() for scope in scopes]),
             "limits": json.dumps([limit.as_json() for limit in limits]),
             "granted_by": person,
@@ -262,7 +345,7 @@ async def change_account(
         values["name"] = _clean_name(name)
         await _require_free_name(connection, tenant_id, values["name"], except_id=account_id)
     if description is not None:
-        values["description"] = description.strip() or None
+        values["description"] = _clean_description(description)
     if enabled is not None:
         values["enabled"] = enabled
     if scopes is not None:
@@ -298,6 +381,8 @@ async def delete_account(connection: Any, tenant_id: UUID, account_id: UUID) -> 
             "version": Increment(1),
         },
     )
+    # They hold documents as the account saw them.
+    await delete_where(connection, IDEMPOTENCY_KEY, {"user_id": row["auth_user_id"]})
     return row
 
 
@@ -306,8 +391,9 @@ async def delete_account(connection: Any, tenant_id: UUID, account_id: UUID) -> 
 # ---------------------------------------------------------------------------
 async def _live_secrets(connection: Any, tenant_id: UUID, account_id: UUID) -> list[Any]:
     rows: list[Any] = await connection.fetch(
-        "SELECT id, expires_at FROM core.service_account_secret"  # noqa: S608 a constant condition
-        f" WHERE tenant_id = $1 AND account_id = $2 AND {_LIVE} ORDER BY created_at, id",
+        "SELECT s.id, s.expires_at FROM core.service_account_secret s"  # noqa: S608 a constant condition
+        f" WHERE s.tenant_id = $1 AND s.account_id = $2 AND {LIVE_SECRET_SQL}"
+        " ORDER BY s.created_at, s.id",
         tenant_id,
         account_id,
     )
@@ -344,12 +430,16 @@ async def issue_secret(
             f"This account has {MAX_LIVE_SECRETS} secrets already: revoke one first",
             code="service_account_too_many_secrets",
         )
-    now = datetime.now(UTC)
+    # The database's clock, as in every check of a secret: this server's may differ.
+    now: datetime = await connection.fetchval("SELECT now()")
     for earlier in live:
-        if earlier["expires_at"] is None or earlier["expires_at"] > now + overlap:
-            await update(
-                connection, SERVICE_ACCOUNT_SECRET, earlier["id"], {"expires_at": now + overlap}
-            )
+        if not overlap:
+            ending: dict[str, Any] = {"revoked_at": NOW}
+        elif earlier["expires_at"] is None or earlier["expires_at"] > now + overlap:
+            ending = {"expires_at": now + overlap}
+        else:
+            continue  # It ends sooner by itself.
+        await update(connection, SERVICE_ACCOUNT_SECRET, earlier["id"], ending)
     secret = SECRET_PREFIX + secrets.token_urlsafe(SECRET_BYTES)
     stored = await insert(
         connection,
@@ -388,12 +478,11 @@ async def secret_claims(
     a wrong secret look the same.
     """
     rows = await connection.fetch(
-        "SELECT a.tenant_id, a.auth_user_id, s.id, s.secret_hash"
+        "SELECT a.tenant_id, a.auth_user_id, s.id, s.secret_hash"  # noqa: S608 a constant condition
         " FROM core.service_account a"
         " JOIN core.service_account_secret s"
         " ON s.tenant_id = a.tenant_id AND s.account_id = a.id"
-        " WHERE a.id = $1 AND a.enabled AND a.deleted_at IS NULL AND s.revoked_at IS NULL"
-        " AND (s.expires_at IS NULL OR s.expires_at > now())",
+        f" WHERE a.id = $1 AND a.enabled AND a.deleted_at IS NULL AND {LIVE_SECRET_SQL}",
         account_id,
     )
     for row in rows:

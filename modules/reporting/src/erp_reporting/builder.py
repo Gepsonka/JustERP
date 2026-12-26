@@ -27,6 +27,7 @@ from decimal import Decimal
 from typing import Any
 
 from erp_core import errors
+from erp_core.permissions import PermissionBundle
 from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
 from erp_core.sdk.query import (
     OTHER_KEY,
@@ -179,6 +180,19 @@ async def _base_where(
     return clauses, params
 
 
+async def _ensure_may_report(
+    engine: EngineHandle, grants: PermissionBundle, entity_key: str
+) -> None:
+    """403 unless the caller may read the records and build reports on them.
+
+    People read reports with their right to read; a scope of a service account
+    names ``report`` on its own (ADR 0014).
+    """
+    await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
+    if engine.account is not None:
+        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="report")
+
+
 async def _run_table(
     engine: EngineHandle, entity_key: str, cleaned: dict[str, Any]
 ) -> dict[str, Any]:
@@ -189,10 +203,7 @@ async def _run_table(
     # NOTE: the grant gate runs before field validation (like the list
     # endpoint): callers without any read grant read 403, never a 400
     # that leaks which fields exist.
-    await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    if engine.account is not None:
-        # People read reports with their right to read; a scope names it on its own.
-        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="report")
+    await _ensure_may_report(engine, grants, entity_key)
     readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )
@@ -283,10 +294,7 @@ async def _run_grouped(
     bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key, alias=_BASE)
     spec = bundle.spec
     grants = await permission_bundle(engine, entity_key)
-    await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    if engine.account is not None:
-        # People read reports with their right to read; a scope names it on its own.
-        await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="report")
+    await _ensure_may_report(engine, grants, entity_key)
     readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )

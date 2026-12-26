@@ -2935,7 +2935,7 @@
       },
       "LimitModel": {
         "additionalProperties": false,
-        "description": "The only records of one type the account works with, such as one company.",
+        "description": "The only records of one type the account works with, such as one customer.\n\nIt narrows this type and the types with a link to it (`links` in the list of\nrecord types). Every other type in the scopes stays open.",
         "properties": {
           "entity": {
             "title": "Entity",
@@ -4546,6 +4546,14 @@
             "title": "Label",
             "type": "string"
           },
+          "links": {
+            "description": "Record types it links to: a limit on one of them narrows this type too.",
+            "items": {
+              "type": "string"
+            },
+            "title": "Links",
+            "type": "array"
+          },
           "module": {
             "title": "Module",
             "type": "string"
@@ -4556,7 +4564,8 @@
           "module",
           "label",
           "actions",
-          "field_levels"
+          "field_levels",
+          "links"
         ],
         "title": "RecordTypeOut",
         "type": "object"
@@ -4995,6 +5004,11 @@
             ],
             "title": "Created By"
           },
+          "created_by_left": {
+            "description": "Whoever issued it is deactivated or deleted.",
+            "title": "Created By Left",
+            "type": "boolean"
+          },
           "created_by_name": {
             "anyOf": [
               {
@@ -5038,6 +5052,17 @@
               }
             ],
             "title": "Last Used At"
+          },
+          "not_in_effect": {
+            "additionalProperties": {
+              "items": {
+                "type": "string"
+              },
+              "type": "array"
+            },
+            "description": "Per record type, what the scopes name but a program with this secret can't do, because whoever issued it may not do it (any more). Another secret helps.",
+            "title": "Not In Effect",
+            "type": "object"
           }
         },
         "required": [
@@ -5046,6 +5071,8 @@
           "created_at",
           "created_by",
           "created_by_name",
+          "created_by_left",
+          "not_in_effect",
           "expires_at",
           "last_used_at"
         ],
@@ -5059,6 +5086,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -5076,6 +5104,7 @@
             "type": "array"
           },
           "name": {
+            "maxLength": 100,
             "title": "Name",
             "type": "string"
           },
@@ -5146,6 +5175,11 @@
             ],
             "title": "Granted By"
           },
+          "granted_by_left": {
+            "description": "Whoever answers for the scopes is deactivated or deleted.",
+            "title": "Granted By Left",
+            "type": "boolean"
+          },
           "granted_by_name": {
             "anyOf": [
               {
@@ -5181,7 +5215,7 @@
               },
               "type": "array"
             },
-            "description": "Per record type, what the scopes name but the account can't do now, because somebody who answers for it may not do it (any more).",
+            "description": "Per record type, what the scopes name but the account can't do now, because whoever answers for them may not do it (any more). Saving `scopes` makes you the one who answers for them.",
             "title": "Not In Effect",
             "type": "object"
           },
@@ -5220,6 +5254,7 @@
           "limits",
           "granted_by",
           "granted_by_name",
+          "granted_by_left",
           "not_in_effect",
           "secrets",
           "created_at",
@@ -5235,6 +5270,7 @@
           "description": {
             "anyOf": [
               {
+                "maxLength": 500,
                 "type": "string"
               },
               {
@@ -5271,6 +5307,7 @@
           "name": {
             "anyOf": [
               {
+                "maxLength": 100,
                 "type": "string"
               },
               {

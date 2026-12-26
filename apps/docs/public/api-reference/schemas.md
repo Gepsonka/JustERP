@@ -928,7 +928,7 @@ Required: `marked`
 
 Type: `object`
 
-Required: `entity`, `module`, `label`, `actions`, `field_levels`
+Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
 
 | Property | Type |
 | --- | --- |
@@ -936,6 +936,7 @@ Required: `entity`, `module`, `label`, `actions`, `field_levels`
 | `entity` | `string` |
 | `field_levels` | `array[integer]` |
 | `label` | `string` |
+| `links` | `array[string]` |
 | `module` | `string` |
 
 ## `RepointRequest`
@@ -1037,17 +1038,19 @@ Type: `object`
 
 Type: `object`
 
-Required: `id`, `hint`, `created_at`, `created_by`, `created_by_name`, `expires_at`, `last_used_at`
+Required: `id`, `hint`, `created_at`, `created_by`, `created_by_name`, `created_by_left`, `not_in_effect`, `expires_at`, `last_used_at`
 
 | Property | Type |
 | --- | --- |
 | `created_at` | `string (date-time)` |
 | `created_by` | `string (uuid) \| null` |
+| `created_by_left` | `boolean` |
 | `created_by_name` | `string \| null` |
 | `expires_at` | `string (date-time) \| null` |
 | `hint` | `string` |
 | `id` | `string (uuid)` |
 | `last_used_at` | `string (date-time) \| null` |
+| `not_in_effect` | `object` |
 
 ## `ServiceAccountCreate`
 
@@ -1076,7 +1079,7 @@ Required: `items`
 
 Type: `object`
 
-Required: `id`, `user_id`, `name`, `description`, `enabled`, `scopes`, `limits`, `granted_by`, `granted_by_name`, `not_in_effect`, `secrets`, `created_at`, `version`
+Required: `id`, `user_id`, `name`, `description`, `enabled`, `scopes`, `limits`, `granted_by`, `granted_by_name`, `granted_by_left`, `not_in_effect`, `secrets`, `created_at`, `version`
 
 | Property | Type |
 | --- | --- |
@@ -1084,6 +1087,7 @@ Required: `id`, `user_id`, `name`, `description`, `enabled`, `scopes`, `limits`,
 | `description` | `string \| null` |
 | `enabled` | `boolean` |
 | `granted_by` | `string (uuid) \| null` |
+| `granted_by_left` | `boolean` |
 | `granted_by_name` | `string \| null` |
 | `id` | `string (uuid)` |
 | `limits` | `array[LimitModel]` |

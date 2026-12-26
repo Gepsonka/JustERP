@@ -41,6 +41,7 @@ above run on what they write):
   Manager``;
 - a new role grant gives the user a ``core.tenant_member`` row (history: rows
   are never deleted, deactivation flips ``is_active``);
+- a deleted user's stored answers (``core.idempotency_key``) go with the user;
 - a changed role-profile bundle or profile assignment resyncs the derived
   grants (``core.user_role`` rows with ``granted_via_profile_id``): roles
   that left the bundle or the user go, new ones arrive; direct grants and
@@ -80,6 +81,7 @@ from erp_core.identity import get_identity_directory
 from erp_core.kernel import KERNEL_NAME
 from erp_core.tables import (
     DOC_SHARE,
+    IDEMPOTENCY_KEY,
     ROLE,
     ROLE_PROFILE,
     ROLE_PROFILE_ROLE,
@@ -430,6 +432,29 @@ async def protect_admin_grants_of_user(event: WriteEvent) -> None:
         )
 
 
+async def forget_stored_answers(event: WriteEvent) -> None:
+    """Delete the answers kept for a deleted user's repeated requests.
+
+    They hold documents as the user saw them. No foreign key does this: the
+    same table keeps the answers of service accounts, which are no users
+    (:func:`~erp_core.kernel.account_admin.delete_account` deletes those).
+    """
+    users = {UUID(str(change.old["id"])) for change in event.changes if change.old is not None}
+    if event.op != "delete" or not users:
+        return
+    connection = _across_tenants(event.connection)
+    memberships = await connection.fetch(
+        "SELECT tenant_id, user_id FROM core.tenant_member WHERE user_id = ANY($1::uuid[])",
+        sorted(users),
+    )
+    for membership in memberships:
+        await delete_where(
+            TenantConnection(connection, membership["tenant_id"]),
+            IDEMPOTENCY_KEY,
+            {"user_id": membership["user_id"]},
+        )
+
+
 async def require_identity_user(event: WriteEvent) -> None:
     """Refuse a ``core."user"`` row whose id the sign-in service does not know.
 
@@ -746,6 +771,7 @@ KERNEL_GUARDS: Final[tuple[tuple[Table, WriteWhen, WriteHook], ...]] = (
     (USER_ROLE, "before", protect_last_admin_grant),
     (ROLE_PROFILE, "before", protect_admin_grants_of_profile),
     (USER, "before", protect_admin_grants_of_user),
+    (USER, "before", forget_stored_answers),
     (USER, "before", require_identity_user),
     (SERVICE_ACCOUNT, "before", require_account_identity),
     (USER_ROLE, "after", ensure_tenant_member),

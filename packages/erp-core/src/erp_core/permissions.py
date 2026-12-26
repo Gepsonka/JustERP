@@ -673,6 +673,18 @@ class PermissionStore:
         """The store that answers for the caller of a request, person or account."""
         return cls(account=ctx.account)
 
+    def answering_for(self, account: AccountAccess) -> PermissionStore:
+        """The store of ``account``, with what this one has read about roles and people.
+
+        For questions about many accounts at once: the grants of a record type
+        and the modules blocked for a person are then read once for all of them.
+        """
+        return PermissionStore(
+            account=account,
+            _role_bundles=self._role_bundles,
+            _blocked_modules=self._blocked_modules,
+        )
+
     def _is_account(self, user_id: UUID) -> bool:
         return self.account is not None and self.account.user_id == user_id
 
@@ -868,12 +880,10 @@ class PermissionStore:
 
         For a service account: those blocked for anybody who answers for it.
         """
-        cache_key = (f"blocked-modules:{tenant_id}", str(user_id))
-        cached = self._blocked_modules.get(cache_key)
-        if cached is not None:
-            return cached
         if self.account is not None and self._is_account(user_id):
-            blocked = frozenset[str]().union(
+            # Not cached: other stores share the cache, and may ask about this
+            # account with other people behind it (:meth:`answering_for`).
+            return frozenset[str]().union(
                 *[
                     await self.for_blocked_modules(
                         connection, tenant_id=tenant_id, user_id=guarantor.user_id
@@ -881,8 +891,10 @@ class PermissionStore:
                     for guarantor in self.account.guarantors
                 ]
             )
-            self._blocked_modules[cache_key] = blocked
-            return blocked
+        cache_key = (f"blocked-modules:{tenant_id}", str(user_id))
+        cached = self._blocked_modules.get(cache_key)
+        if cached is not None:
+            return cached
         blocked = frozenset(
             str(item)
             for record in await connection.fetch(
@@ -941,6 +953,10 @@ def _scope_grants(
     Rows of a child type can belong to several scopes: then a level counts only
     when each of them opens it. Their fields are filled in with the document, so
     ``create`` there includes ``write``.
+
+    Creating and amending are decided at level 0 for the whole document. A
+    higher level only says which fields they fill in, so it opens neither where
+    level 0 doesn't.
     """
     actions = frozenset[str]().union(*(scope.actions for scope in scopes))
     if bundle.is_child and "create" in actions:
@@ -951,6 +967,9 @@ def _scope_grants(
         held = [_held_at(bundle, guarantor.roles, level) for guarantor in guarantors]
         everywhere = actions & frozenset.intersection(*(full for full, _ in held))
         somewhere = actions & frozenset.intersection(*(full | own for full, own in held))
+        if level and not bundle.is_child and not any("create" in row.rights for row in grants):
+            everywhere -= {"create", "amend"}
+            somewhere -= {"create", "amend"}
         grants += [
             PermissionRow(bundle.entity_key, _ACCOUNT_GRANT, level, rights, if_owner=if_owner)
             for rights, if_owner in ((everywhere, False), (somewhere - everywhere, True))
@@ -1022,13 +1041,17 @@ def _with_roles(node: Any, roles: Sequence[str]) -> Any:
     return node
 
 
+#: Whether a ``meta.entity`` row ``e`` is closed to every scope (ADR 0014).
+PEOPLE_ONLY_SQL: Final = (
+    "(e.is_singleton OR coalesce((e.definition ->> 'people_only')::boolean, false))"
+)
+
 #: An entity's module record rules, whether it is a child type, and which
 #: entities may hold its rows: a ``table`` field in their definition, a module
 #: patch or a tenant custom field. Those are candidates only: the compiled
 #: parent decides (it applies the layers).
-_ENTITY_ACCESS_SQL: Final = """
-SELECT e.is_child, e.module,
-       e.is_singleton OR coalesce((e.definition ->> 'people_only')::boolean, false) AS people_only,
+_ENTITY_ACCESS_SQL: Final = f"""
+SELECT e.is_child, e.module, {PEOPLE_ONLY_SQL} AS people_only,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
                     'roles', r.roles, 'apply_to', r.apply_to, 'filter', r.filter))
                    FROM meta.record_rule r
@@ -1052,7 +1075,7 @@ SELECT e.is_child, e.module,
     format('$.add_fields[*] ? (@.type == "table" && @.target == %s)', to_json(e.key))::jsonpath
         AS patch) wanted
  WHERE e.key = $1
-"""
+"""  # noqa: S608 a constant condition
 
 _RIGHT_COLUMNS: Final = (
     ("read", "can_read"),

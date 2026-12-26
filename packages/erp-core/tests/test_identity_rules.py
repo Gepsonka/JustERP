@@ -28,13 +28,13 @@ from uuid import UUID
 import asyncpg
 import pytest
 from erp_core import errors
-from erp_core.data import insert
+from erp_core.data import delete, insert
 from erp_core.identity import IdentityUser, get_identity_directory, set_identity_directory
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.claims import token_claims
 from erp_core.kernel.directory import list_tenant_users, member_emails
 from erp_core.kernel.invitations import check_invitation_acceptance
-from erp_core.tables import USER
+from erp_core.tables import TENANT_MEMBER, USER
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_core.testing.identity import identity_connection
 
@@ -486,3 +486,26 @@ async def test_a_kernel_user_needs_a_sign_in_user(world: World) -> None:
         assert await world.conn.fetchval('SELECT 1 FROM core."user" WHERE id = $1', known) == 1
     finally:
         await delete_identity_user(world.conn, known)
+
+
+# ---------------------------------------------------------------------------
+# Deleting a person
+# ---------------------------------------------------------------------------
+async def test_the_stored_answers_go_with_a_deleted_person(world: World) -> None:
+    """They hold documents, and no foreign key removes them (issue #412)."""
+    for tenant in (world.tenant_a, world.tenant_b):
+        for user in (world.alice, world.bob):
+            await insert(world.conn, TENANT_MEMBER, {"user_id": user}, tenant_id=tenant)
+            await world.conn.execute(
+                "INSERT INTO core.idempotency_key"
+                " (tenant_id, user_id, key, fingerprint, status_code, response_body)"
+                " VALUES ($1, $2, 'order-1', 'x', 201, '{}')",
+                tenant,
+                user,
+            )
+    await delete(world.conn, USER, world.alice)
+    left = await world.conn.fetch(
+        "SELECT user_id FROM core.idempotency_key WHERE tenant_id = ANY($1::uuid[])",
+        [world.tenant_a, world.tenant_b],
+    )
+    assert [row["user_id"] for row in left] == [world.bob, world.bob]

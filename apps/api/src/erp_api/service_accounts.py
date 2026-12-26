@@ -2,8 +2,8 @@
 
 An account signs a program in with a secret and does what its scopes allow. The
 rules of giving rights and of secrets are in
-:mod:`erp_core.kernel.account_admin`; this module checks who asks, that the
-record types and records exist, and shows the result. A secret is in the answer
+:mod:`erp_core.kernel.account_admin`; this module checks who asks and that the
+records of a limit exist, and shows the result. A secret is in the answer
 of the request that issues it and nowhere else.
 """
 
@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Sequence
+from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any
 from uuid import UUID, uuid4
@@ -18,11 +19,13 @@ from uuid import UUID, uuid4
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
-from erp_core.kernel import KERNEL_NAME, account_admin
+from erp_core.identity import get_identity_directory
+from erp_core.kernel import account_admin
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import ADMIN_ROLES, PermissionStore, granted_permlevels
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.service_accounts import (
+    LIVE_SECRET_SQL,
     MAX_LIMIT_VALUES,
     SCOPE_ACTIONS,
     AccountAccess,
@@ -30,7 +33,6 @@ from erp_core.service_accounts import (
     Scope,
     load_guarantor,
     parse_limits,
-    parse_scopes,
     stored_json,
 )
 from fastapi import APIRouter, Depends, Response
@@ -41,7 +43,6 @@ from erp_api.i18n import caller_language
 from erp_api.navigation import _nav_label
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.read import list_documents
-from erp_api.tenant_scope import enabled_modules
 
 router = APIRouter(
     prefix="/api/v1/access/service-accounts",
@@ -50,9 +51,6 @@ router = APIRouter(
 )
 
 type Registries = Annotated[EngineRegistries, Depends(get_engine_registries)]
-
-#: Actions that only a document with a submitted state knows.
-_LIFECYCLE_ACTIONS = frozenset({"submit", "cancel", "amend"})
 
 
 # ---------------------------------------------------------------------------
@@ -73,7 +71,11 @@ class ScopeModel(BaseModel):
 
 
 class LimitModel(BaseModel):
-    """The only records of one type the account works with, such as one company."""
+    """The only records of one type the account works with, such as one customer.
+
+    It narrows this type and the types with a link to it (`links` in the list of
+    record types). Every other type in the scopes stays open.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
@@ -86,8 +88,8 @@ class ServiceAccountCreate(BaseModel):
 
     model_config = ConfigDict(extra="forbid")
 
-    name: str
-    description: str | None = None
+    name: str = Field(max_length=account_admin.MAX_NAME_LENGTH)
+    description: str | None = Field(default=None, max_length=account_admin.MAX_DESCRIPTION_LENGTH)
     scopes: list[ScopeModel] = []
     limits: list[LimitModel] = []
 
@@ -98,8 +100,8 @@ class ServiceAccountPatch(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     version: int
-    name: str | None = None
-    description: str | None = None
+    name: str | None = Field(default=None, max_length=account_admin.MAX_NAME_LENGTH)
+    description: str | None = Field(default=None, max_length=account_admin.MAX_DESCRIPTION_LENGTH)
     enabled: bool | None = None
     scopes: list[ScopeModel] | None = None
     limits: list[LimitModel] | None = None
@@ -129,6 +131,13 @@ class SecretOut(BaseModel):
     created_at: datetime
     created_by: UUID | None
     created_by_name: str | None
+    created_by_left: bool = Field(description="Whoever issued it is deactivated or deleted.")
+    not_in_effect: dict[str, list[str]] = Field(
+        description=(
+            "Per record type, what the scopes name but a program with this secret can't do,"
+            " because whoever issued it may not do it (any more). Another secret helps."
+        )
+    )
     expires_at: datetime | None
     last_used_at: datetime | None
 
@@ -154,10 +163,14 @@ class ServiceAccountOut(BaseModel):
     limits: list[LimitModel]
     granted_by: UUID | None
     granted_by_name: str | None
+    granted_by_left: bool = Field(
+        description="Whoever answers for the scopes is deactivated or deleted."
+    )
     not_in_effect: dict[str, list[str]] = Field(
         description=(
             "Per record type, what the scopes name but the account can't do now, because"
-            " somebody who answers for it may not do it (any more)."
+            " whoever answers for them may not do it (any more). Saving `scopes` makes you"
+            " the one who answers for them."
         )
     )
     secrets: list[SecretOut]
@@ -179,6 +192,9 @@ class RecordTypeOut(BaseModel):
     label: str
     actions: list[str]
     field_levels: list[int]
+    links: list[str] = Field(
+        description="Record types it links to: a limit on one of them narrows this type too."
+    )
 
 
 class ScopeOptionsOut(BaseModel):
@@ -198,29 +214,41 @@ def _administer(ctx: CurrentContext) -> tuple[UUID, UUID]:
 
 
 async def _present(tx: TransactionContext, tenant_id: UUID, rows: Sequence[Any]) -> list[Any]:
-    """Accounts with their live secrets and the names of the people involved."""
+    """Accounts with their live secrets and the people behind them.
+
+    The number of queries depends on the people and record types involved, not
+    on the number of accounts.
+    """
     secrets = await tx.connection.fetch(
-        "SELECT id, account_id, hint, created_at, created_by, expires_at, last_used_at"
-        " FROM core.service_account_secret WHERE tenant_id = $1 AND account_id = ANY($2::uuid[])"
-        " AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at > now())"
-        " ORDER BY created_at DESC, id",
+        "SELECT s.id, s.account_id, s.hint, s.created_at, s.created_by, s.expires_at,"  # noqa: S608 a constant condition
+        " s.last_used_at FROM core.service_account_secret s"
+        f" WHERE s.tenant_id = $1 AND s.account_id = ANY($2::uuid[]) AND {LIVE_SECRET_SQL}"
+        " ORDER BY s.created_at DESC, s.id",
         tenant_id,
         [row["id"] for row in rows],
     )
-    people = {row["granted_by"] for row in rows} | {secret["created_by"] for secret in secrets}
-    names = {
-        person["id"]: person["display_name"]
-        for person in await tx.connection.fetch(
-            'SELECT u.id, u.display_name FROM core."user" u WHERE u.id = ANY($1::uuid[])'
-            " AND EXISTS (SELECT 1 FROM core.tenant_member m"
-            " WHERE m.tenant_id = $2 AND m.user_id = u.id)",
-            [person for person in people if person is not None],
-            tenant_id,
-        )
-    }
+    people = await _people(
+        tx,
+        tenant_id,
+        {row["granted_by"] for row in rows} | {secret["created_by"] for secret in secrets},
+    )
+    rights = account_admin.HeldRights(tx.connection, tenant_id)
     accounts = []
     for row in rows:
-        own = [secret for secret in secrets if secret["account_id"] == row["id"]]
+        granted_by = people[row["granted_by"]]
+        shown = []
+        for secret in secrets:
+            if secret["account_id"] != row["id"]:
+                continue
+            issued_by = people[secret["created_by"]]
+            shown.append(
+                SecretOut(
+                    **dict(secret),
+                    created_by_name=issued_by.name,
+                    created_by_left=issued_by.left,
+                    not_in_effect=await rights.missing(row, secret["created_by"]),
+                )
+            )
         accounts.append(
             ServiceAccountOut(
                 id=row["id"],
@@ -231,12 +259,10 @@ async def _present(tx: TransactionContext, tenant_id: UUID, rows: Sequence[Any])
                 scopes=stored_json(row["scopes"]),
                 limits=stored_json(row["limits"]),
                 granted_by=row["granted_by"],
-                granted_by_name=names.get(row["granted_by"]),
-                not_in_effect=await _not_in_effect(tx, tenant_id, row, own),
-                secrets=[
-                    SecretOut(**dict(secret), created_by_name=names.get(secret["created_by"]))
-                    for secret in own
-                ],
+                granted_by_name=granted_by.name,
+                granted_by_left=granted_by.left,
+                not_in_effect=await rights.missing(row, row["granted_by"]),
+                secrets=shown,
                 created_at=row["created_at"],
                 version=row["version"],
             )
@@ -244,48 +270,39 @@ async def _present(tx: TransactionContext, tenant_id: UUID, rows: Sequence[Any])
     return accounts
 
 
-async def _not_in_effect(
-    tx: TransactionContext, tenant_id: UUID, row: Any, secrets: Sequence[Any]
-) -> dict[str, list[str]]:
-    """What the account lacks with at least one of its secrets."""
-    missing: dict[str, set[str]] = {}
-    issuers = {secret["created_by"] for secret in secrets} or {row["granted_by"]}
-    for issuer in issuers:
-        people = {row["granted_by"], issuer}
-        guarantors = (
-            []
-            if None in people
-            else [
-                await load_guarantor(tx.connection, tenant_id=tenant_id, user_id=person)
-                for person in people
-            ]
-        )
-        access = account_admin.guaranteed_access(row, guarantors=guarantors)
-        gaps = await account_admin.unheld_actions(tx.connection, tenant_id, access)
-        for entity, actions in gaps.items():
-            missing.setdefault(entity, set()).update(actions)
-    order = {action: place for place, action in enumerate(SCOPE_ACTIONS)}
-    return {
-        entity: sorted(actions, key=lambda action: (order.get(action, len(order)), action))
-        for entity, actions in sorted(missing.items())
-    }
+@dataclass(frozen=True, slots=True)
+class _Person:
+    """Somebody behind an account, as the page names them."""
+
+    name: str | None
+    left: bool
 
 
-async def _open_entities(tx: TransactionContext, tenant_id: UUID) -> dict[str, Any]:
-    """The record types a scope can name: installed, enabled here and open to accounts."""
+async def _people(
+    tx: TransactionContext, tenant_id: UUID, wanted: set[UUID | None]
+) -> dict[UUID | None, _Person]:
+    """The people among ``wanted``: their name, or address without one, and whether they left."""
     rows = await tx.connection.fetch(
-        "SELECT key, module, label, is_submittable FROM meta.entity"
-        " WHERE is_active AND NOT is_child AND NOT is_singleton"
-        " AND NOT coalesce((definition ->> 'people_only')::boolean, false) ORDER BY key"
+        "SELECT u.id, u.display_name, m.is_active"
+        ' FROM core."user" u JOIN core.tenant_member m ON m.user_id = u.id AND m.tenant_id = $1'
+        " WHERE u.id = ANY($2::uuid[])",
+        tenant_id,
+        [person for person in wanted if person is not None],
     )
-    modules = await enabled_modules(tx, tenant_id) | {KERNEL_NAME}
-    return {row["key"]: row for row in rows if row["module"] in modules}
-
-
-async def _field_levels(tx: TransactionContext, tenant_id: UUID, entity: str) -> frozenset[int]:
-    """The field levels above 0 in use on a record type, the tenant's own changes included."""
-    compiled, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=entity)
-    return frozenset(item.permlevel for item in compiled.fields) - {0}
+    nameless = [row["id"] for row in rows if not row["display_name"]]
+    known = await get_identity_directory().users(nameless) if nameless else {}
+    # A deleted user leaves no id behind, and somebody without a membership row
+    # counts as active, as in every other check.
+    found: dict[UUID | None, _Person] = {
+        person: _Person(name=None, left=person is None) for person in {None, *wanted}
+    }
+    return found | {
+        row["id"]: _Person(
+            name=row["display_name"] or (known[row["id"]].email if row["id"] in known else None),
+            left=not row["is_active"],
+        )
+        for row in rows
+    }
 
 
 @router.get("", response_model=ServiceAccountListOut, summary="List the service accounts")
@@ -312,8 +329,15 @@ async def list_record_types(
 ) -> ScopeOptionsOut:
     """The record types a scope can name, each with the actions you hold yourself."""
     tenant_id, person = _administer(ctx)
-    entities = await _open_entities(tx, tenant_id)
-    levels = {key: await _field_levels(tx, tenant_id, key) for key in entities}
+    entities = await account_admin.open_record_types(tx.connection, tenant_id)
+    compiled = {
+        key: (await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key))[0]
+        for key in entities
+    }
+    levels = {
+        key: frozenset(item.permlevel for item in entity.fields) - {0}
+        for key, entity in compiled.items()
+    }
     everything = AccountAccess(
         account_id=person,
         user_id=uuid4(),
@@ -331,7 +355,8 @@ async def list_record_types(
         actions = [
             action
             for action in SCOPE_ACTIONS
-            if action in held and (row["is_submittable"] or action not in _LIFECYCLE_ACTIONS)
+            if action in held
+            and (row["is_submittable"] or action not in account_admin.LIFECYCLE_ACTIONS)
         ]
         if "read" not in actions:
             continue
@@ -343,6 +368,13 @@ async def list_record_types(
                 label=_nav_label(language, row["module"], row["label"], entity_key=key),
                 actions=actions,
                 field_levels=sorted(set(readable) - {0}),
+                links=sorted(
+                    {
+                        item.target
+                        for item in compiled[key].fields
+                        if item.type == "link" and item.target and not item.ignore_user_permissions
+                    }
+                ),
             )
         )
     return ScopeOptionsOut(items=items)
@@ -369,47 +401,43 @@ async def _read(tx: TransactionContext, tenant_id: UUID, account_id: UUID) -> Se
 async def _checked_scopes(
     tx: TransactionContext, tenant_id: UUID, wanted: Sequence[ScopeModel]
 ) -> tuple[Scope, ...]:
-    """Scopes on record types that exist here and are open to accounts."""
-    scopes = parse_scopes([scope.model_dump() for scope in wanted])
-    entities = await _open_entities(tx, tenant_id)
-    for scope in scopes:
-        entity = entities.get(scope.entity)
-        if entity is None:
-            message = f"{scope.entity} is not a record type an account can use"
-        elif scope.actions & _LIFECYCLE_ACTIONS and not entity["is_submittable"]:
-            message = f"{scope.entity} can't be submitted, cancelled or amended"
-        else:
-            continue
-        raise errors.ValidationError(
-            f"Invalid scopes: {message}", field_errors=[{"field": "scopes", "message": message}]
-        )
-    return scopes
+    raw = [scope.model_dump() for scope in wanted]
+    return await account_admin.checked_scopes(tx.connection, tenant_id, raw)
 
 
 async def _checked_limits(
-    engine: EngineHandle, wanted: Sequence[LimitModel]
+    engine: EngineHandle, wanted: Sequence[LimitModel], *, stored: Sequence[RecordLimit] = ()
 ) -> tuple[RecordLimit, ...]:
-    """Limits on records that the caller can see."""
+    """Limits on records that the caller can see, or that are ``stored`` already.
+
+    An administrator can so keep or remove a record they can't see. They can't
+    use it to widen the account: it does no more than they may do.
+    """
     limits = parse_limits([limit.model_dump(mode="json") for limit in wanted])
-    entities = await _open_entities(engine.tx, engine.tenant_id)
+    kept = {limit.entity: set(limit.values) for limit in stored}
+    known = await account_admin.open_record_types(engine.tx.connection, engine.tenant_id)
     for limit in limits:
+        added = [value for value in limit.values if value not in kept.get(limit.entity, ())]
         found: set[str] = set()
-        if limit.entity in entities:
+        if added and limit.entity in known:
             page = await list_documents(
                 engine,
                 limit.entity,
-                filters=json.dumps({"field": "id", "op": "in", "value": list(limit.values)}),
+                filters=json.dumps({"field": "id", "op": "in", "value": added}),
                 fields="id",
                 order_by=None,
                 limit=MAX_LIMIT_VALUES,
                 cursor=None,
             )
             found = {str(item["id"]) for item in page["items"]}
-        missing = [value for value in limit.values if value not in found]
-        if missing:
-            message = f"unknown {limit.entity} {missing[0]}"
+        if set(added) - found:
+            message = f"a record of {limit.entity} does not exist, or you can't see it"
+            code = "service_account_limit_unknown"
             raise errors.ValidationError(
-                f"Invalid limits: {message}", field_errors=[{"field": "limits", "message": message}]
+                f"Invalid limits: {message}",
+                field_errors=[{"field": "limits", "message": message, "code": code}],
+                code=code,
+                params={"entity": limit.entity},
             )
     return limits
 
@@ -461,6 +489,11 @@ async def change_service_account(
     """
     tenant_id, person = _administer(ctx)
     engine = EngineHandle.for_request(ctx, tx, registries)
+    limits = None
+    if body.limits is not None:
+        account = await account_admin.read_account(tx.connection, tenant_id, account_id)
+        stored = parse_limits(stored_json(account["limits"]))
+        limits = await _checked_limits(engine, body.limits, stored=stored)
     await account_admin.change_account(
         tx.connection,
         tenant_id,
@@ -471,7 +504,7 @@ async def change_service_account(
         description=body.description,
         enabled=body.enabled,
         scopes=None if body.scopes is None else await _checked_scopes(tx, tenant_id, body.scopes),
-        limits=None if body.limits is None else await _checked_limits(engine, body.limits),
+        limits=limits,
     )
     return await _read(tx, tenant_id, account_id)
 

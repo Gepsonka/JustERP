@@ -33,7 +33,6 @@ from erp_core.kernel import account_admin
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import list_tenant_users
-from erp_core.service_accounts import Scope, parse_scopes
 
 from erp_cli.tenant import (
     _auth_settings,
@@ -75,9 +74,9 @@ def _refusals_as_messages() -> Iterator[None]:
         raise typer.BadParameter(str(exc)) from exc
 
 
-def _parse_scope_options(options: Sequence[str]) -> tuple[Scope, ...]:
-    """``sales.SalesOrder=create,write`` per option."""
-    wanted = []
+def _wanted_scopes(options: Sequence[str]) -> list[dict[str, Any]]:
+    """``sales.SalesOrder=create,write`` per option, in the JSON form of a scope."""
+    wanted: list[dict[str, Any]] = []
     for option in options:
         entity, separator, actions = option.partition("=")
         if not separator:
@@ -87,8 +86,7 @@ def _parse_scope_options(options: Sequence[str]) -> tuple[Scope, ...]:
         wanted.append(
             {"entity": entity.strip(), "actions": [a.strip() for a in actions.split(",")]}
         )
-    with _refusals_as_messages():
-        return parse_scopes(wanted)
+    return wanted
 
 
 @dataclass(frozen=True, slots=True)
@@ -141,10 +139,13 @@ def create(
     url = resolve_database_url(database_url)
     api_url, api_key = _auth_settings(auth_url, allow_remote)
 
-    scopes = _parse_scope_options(scope)
+    wanted = _wanted_scopes(scope)
 
     async def run(identity: UUID) -> None:
         async with use_sidecar(api_url, api_key), _acting_for(url, tenant, granted_by) as session:
+            scopes = await account_admin.checked_scopes(
+                session.connection, session.tenant_id, wanted
+            )
             account = await account_admin.create_account(
                 session.connection,
                 session.tenant_id,
@@ -199,7 +200,7 @@ def issue_secret(
         async with use_sidecar(api_url, api_key), _acting_for(url, tenant, granted_by) as session:
             account_id = await session.connection.fetchval(
                 "SELECT id FROM core.service_account"
-                " WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL",
+                " WHERE tenant_id = $1 AND lower(name) = lower($2) AND deleted_at IS NULL",
                 session.tenant_id,
                 name,
             )

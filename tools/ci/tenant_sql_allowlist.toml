@@ -65,6 +65,12 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/access_guards.py"
+scope = "forget_stored_answers"
+reason = "Deleting a global core.user row ends its memberships in every tenant: only the ids of those tenants are read, then the stored answers of the deleted users go on a connection scoped to each."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/access_guards.py"
 scope = "require_identity_user"
 reason = "An identity user belongs to no tenant: a service account of any tenant that signs in with it refuses the core.user row. Only whether one exists is read, by the ids being inserted."
 findings = 1

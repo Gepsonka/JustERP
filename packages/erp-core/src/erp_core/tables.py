@@ -29,6 +29,7 @@ __all__ = [
     "CHANGE_LOG",
     "CUSTOMIZATION",
     "DOC_SHARE",
+    "IDEMPOTENCY_KEY",
     "MODULE_PROFILE",
     "OUTBOX",
     "ROLE",
@@ -75,6 +76,9 @@ USER_MODULE_PROFILE: Final = kernel_table("core.user_module_profile")
 #: is NULL, unique through ``uq_user_role_direct``); a profile grant names its
 #: profile (unique through ``uq_user_role_via_profile``). No primary key.
 USER_ROLE: Final = kernel_table("core.user_role")
+
+#: Answers kept for repeated requests, per person or service account.
+IDEMPOTENCY_KEY: Final = kernel_table("core.idempotency_key")
 
 #: Identities for programs and their hashed secrets (ADR 0014).
 SERVICE_ACCOUNT: Final = kernel_table("core.service_account")

@@ -2,7 +2,7 @@
 
 A service account is an identity for a program. It has no roles. Its rights
 come from **scopes** (a record type and actions) and are narrowed by **limits**
-(certain records of one type, such as one company). The people who answer for
+(certain records of one type, such as one customer). The people who answer for
 the account, whoever set its scopes and whoever issued the secret in use, bound
 it further: it never does what one of them may not do at that moment.
 
@@ -23,6 +23,7 @@ from erp_core import errors
 
 __all__ = [
     "ALWAYS_INCLUDED",
+    "LIVE_SECRET_SQL",
     "SCOPE_ACTIONS",
     "AccountAccess",
     "Guarantor",
@@ -51,6 +52,9 @@ SCOPE_ACTIONS: Final[tuple[str, ...]] = (
 
 #: Every scope can read: the API answers each write with the document.
 ALWAYS_INCLUDED: Final = "read"
+
+#: Whether a ``core.service_account_secret`` row ``s`` works right now.
+LIVE_SECRET_SQL: Final = "s.revoked_at IS NULL AND (s.expires_at IS NULL OR s.expires_at > now())"  # noqa: S105 a condition
 
 #: Limits on what is stored per account, so that each request stays cheap.
 MAX_SCOPES: Final = 200
@@ -219,13 +223,13 @@ async def load_account_access(
     ending the secret and changing scopes take effect with the next one.
     """
     row = await connection.fetchrow(
-        "SELECT a.id, a.name, a.scopes, a.limits, a.granted_by, s.created_by AS issued_by"
+        "SELECT a.id, a.name, a.scopes, a.limits, a.granted_by,"  # noqa: S608 a constant condition
+        " s.created_by AS issued_by"
         " FROM core.service_account a"
         " JOIN core.service_account_secret s"
         " ON s.tenant_id = a.tenant_id AND s.account_id = a.id"
         " WHERE a.tenant_id = $1 AND a.auth_user_id = $2 AND s.id = $3"
-        " AND a.enabled AND a.deleted_at IS NULL AND s.revoked_at IS NULL"
-        " AND (s.expires_at IS NULL OR s.expires_at > now())",
+        f" AND a.enabled AND a.deleted_at IS NULL AND {LIVE_SECRET_SQL}",
         tenant_id,
         user_id,
         secret_id,

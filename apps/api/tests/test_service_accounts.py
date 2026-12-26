@@ -9,18 +9,15 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any, cast
+from contextlib import asynccontextmanager
+from dataclasses import replace
+from typing import Any
 
 import pytest
 import pytest_asyncio
 from account_world import CUSTOMER, DRAFTING, ITEM, ORDER, Account, AccountWorld, account_world
-from erp_core.db import EngineTransaction
-from erp_core.engine import EngineHandle
-from erp_core.errors import PermissionDenied
-from erp_core.permissions import PermissionStore
+from erp_core.permissions import PermissionBundle, PermissionRow, PermissionStore
 from erp_core.service_accounts import load_account_access
-from erp_reporting.access import require_export
-from erp_reporting.sources import ReportSource
 from pilot_fixture import api_request, create, patch, transition
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
@@ -118,28 +115,57 @@ async def test_a_scope_opens_its_record_type_only(world: AccountWorld) -> None:
 
 
 async def test_a_type_that_is_closed_later_refuses_its_scopes(world: AccountWorld) -> None:
-    """Choosing `people_only` types is refused; a scope from before closes with the type."""
+    """Choosing `people_only` types is refused; a scope from before closes with the type.
+
+    The change is never committed: every tenant shares the type, and tests that
+    run beside this one need it.
+    """
     account = await world.account()
-    path = f"{RESOURCE}/{CUSTOMER}"
-    assert (await account.call("GET", path)).status_code == 200
-    change = "UPDATE meta.entity SET definition = {} WHERE key = $1"
-    await world.admin.execute(
-        change.format("definition || '{\"people_only\": true}'::jsonb"), CUSTOMER
+    access = await load_account_access(
+        world.admin,
+        tenant_id=world.tenant_id,
+        user_id=uuid.UUID(account.user_id),
+        secret_id=uuid.UUID(account.secret_id),
     )
-    _forget()
+
+    async def opened() -> bool:
+        bundle = await PermissionStore(account=access).for_entity(
+            world.admin, tenant_id=world.tenant_id, entity_key=CUSTOMER
+        )
+        return bool(bundle.permissions)
+
+    assert await opened()
+    closing = world.admin.transaction()
+    await closing.start()
     try:
-        assert (await account.call("GET", path)).status_code == 403
-        assert (await api_request(world.person(), "GET", path)).status_code == 200
+        await world.admin.execute(
+            "UPDATE meta.entity SET definition = definition || '{\"people_only\": true}'::jsonb"
+            " WHERE key = $1",
+            CUSTOMER,
+        )
+        assert not await opened()
     finally:
-        await world.admin.execute(change.format("definition - 'people_only'"), CUSTOMER)
-        _forget()
-    assert (await account.call("GET", path)).status_code == 200
+        await closing.rollback()
+    assert await opened()
 
 
 async def test_a_link_needs_a_scope_on_its_target(world: AccountWorld) -> None:
     """Naming a customer the account can't read would tell that it exists."""
     account = await world.account([scope for scope in DRAFTING if scope["entity"] != CUSTOMER])
     assert (await account.order()).status_code in {400, 403}
+
+
+async def test_changing_a_document_changes_its_rows(world: AccountWorld) -> None:
+    order = await draft(world)
+    path = f"{RESOURCE}/{ORDER}/{order['id']}"
+    rows = [{"id": order["lines"][0]["id"], "qty": "5"}]
+    change = {"version": order["version"], "lines": rows}
+    creator = await world.account(scopes(ORDER, "create"))
+    assert (await creator.call("PATCH", path, json=change)).status_code == 403
+    writer = await world.account(scopes(ORDER, "write"))
+    changed = await writer.call("PATCH", path, json=change)
+    assert changed.status_code == 200, changed.text
+    assert float(changed.json()["lines"][0]["qty"]) == 5
 
 
 async def test_metadata_shows_what_the_account_may_do(world: AccountWorld) -> None:
@@ -239,6 +265,46 @@ async def test_a_higher_field_level_must_be_named(world: AccountWorld, secret_no
     refused = await plain.call("PATCH", path, json=change)
     assert refused.status_code in {400, 403}
     assert (await full.call("PATCH", path, json=change)).status_code == 200
+
+
+async def test_amending_ends_with_the_right_to_create(
+    world: AccountWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The person keeps fields of level 1, which is no reason to make new documents."""
+    held = PermissionStore._role_bundle
+    everything = {"at level 0"}
+
+    async def grants(self: PermissionStore, *args: Any, **kwargs: Any) -> PermissionBundle:
+        """Orders with a level 1 that admins write; later they only read level 0."""
+        bundle = await held(self, *args, **kwargs)
+        if bundle.entity_key != ORDER:
+            return bundle
+        level_1 = PermissionRow(
+            ORDER, "Tenant Admin", 1, frozenset({"read", "write"}), if_owner=False
+        )
+        reading = PermissionRow(ORDER, "Tenant Admin", 0, frozenset({"read"}), if_owner=False)
+        level_0 = bundle.permissions if everything else (reading,)
+        return replace(bundle, permissions=(*level_0, level_1))
+
+    monkeypatch.setattr(PermissionStore, "_role_bundle", grants)
+    account = await world.account(
+        [{"entity": ORDER, "actions": ["create", "amend"], "field_levels": [1]}, *DRAFTING[1:]]
+    )
+    order = await draft(world)
+    for action in ("submit", "cancel"):
+        order = (
+            await transition(world.person(), ORDER, order["id"], action, order["version"])
+        ).json()
+    amend = f"{RESOURCE}/{ORDER}/{order['id']}/actions/amend"
+    everything.clear()
+    version = {"version": order["version"]}
+    assert (await api_request(world.person(), "POST", amend, json=version)).status_code == 403
+    assert (await account.call("POST", amend, json=version)).status_code == 403
+    assert (await account.order()).status_code == 403
+    rights = (await account.call("GET", f"/api/v1/meta/{ORDER}")).json()["caller_rights"]
+    assert rights["create"] is False
+    everything.add("at level 0")
+    assert (await account.call("POST", amend, json=version)).status_code < 300
 
 
 # ---------------------------------------------------------------------------
@@ -382,8 +448,9 @@ async def test_a_deactivated_person_leaves_the_account_without_rights(world: Acc
     assert (await account.order()).status_code == 201
 
 
-async def test_a_blocked_module_is_blocked_for_the_account(world: AccountWorld) -> None:
-    account = await world.account()
+@asynccontextmanager
+async def _without_sales(world: AccountWorld, role: str) -> AsyncIterator[None]:
+    """The module `sales` blocked for one person."""
     profile = await world.admin.fetchval(
         "INSERT INTO core.module_profile (tenant_id, name, blocked_modules)"
         " VALUES ($1, 'No sales 412', ARRAY['sales']) RETURNING id",
@@ -392,14 +459,58 @@ async def test_a_blocked_module_is_blocked_for_the_account(world: AccountWorld) 
     await world.admin.execute(
         "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)",
         world.tenant_id,
-        world.user_id(),
+        world.user_id(role),
         profile,
     )
     try:
-        assert (await account.order()).status_code == 403
-        assert (await account.call("GET", f"{RESOURCE}/{CUSTOMER}")).status_code == 200
+        yield
     finally:
         await world.admin.execute("DELETE FROM core.module_profile WHERE id = $1", profile)
+
+
+async def test_a_blocked_module_is_blocked_for_the_account(world: AccountWorld) -> None:
+    account = await world.account()
+    async with _without_sales(world, "Tenant Admin"):
+        assert (await account.order()).status_code == 403
+        assert (await account.call("GET", f"{RESOURCE}/{CUSTOMER}")).status_code == 200
+
+
+async def _account_of_two(world: AccountWorld) -> tuple[str, str]:
+    """The id and a token of an account: the admin set its scopes, a manager issued the secret."""
+    manager = world.person("Sales Manager", "System Manager")
+    made = (await world.create([{"entity": ORDER, "actions": ["read"]}])).json()
+    issued = (await world.issue(made["id"], by=manager)).json()
+    token = await world.token(made["id"], issued["client_secret"])
+    assert token is not None
+    return made["id"], token
+
+
+@pytest.mark.parametrize("role", ["Tenant Admin", "Sales Manager"])
+async def test_each_of_two_people_bounds_the_account(world: AccountWorld, role: str) -> None:
+    _, token = await _account_of_two(world)
+    orders = f"{RESOURCE}/{ORDER}"
+    assert (await world.call(token, "GET", orders)).status_code == 200
+    async with _without_sales(world, role):
+        assert (await world.call(token, "GET", orders)).status_code == 403
+    async with world.without_role(role, role):
+        assert (await world.call(token, "GET", orders)).status_code == 403
+    assert (await world.call(token, "GET", orders)).status_code == 200
+
+
+@pytest.mark.parametrize(
+    "forgotten",
+    [
+        "UPDATE core.service_account SET granted_by = NULL WHERE id = $1",
+        "UPDATE core.service_account_secret SET created_by = NULL WHERE account_id = $1",
+    ],
+)
+async def test_an_account_stops_when_one_of_its_people_is_deleted(
+    world: AccountWorld, forgotten: str
+) -> None:
+    """What deleting a user leaves behind: the other person alone is not enough."""
+    account_id, token = await _account_of_two(world)
+    await world.admin.execute(forgotten, uuid.UUID(account_id))
+    assert (await world.call(token, "GET", f"{RESOURCE}/{ORDER}")).status_code == 403
 
 
 # ---------------------------------------------------------------------------
@@ -464,9 +575,45 @@ async def test_comments_need_the_document(world: AccountWorld) -> None:
     assert (await account.call("POST", path, json={"body": "hello"})).status_code == 403
 
 
+async def test_reading_alone_is_not_enough_to_comment(world: AccountWorld) -> None:
+    """A comment notifies people, so a program that only reads can't write one."""
+    order = await draft(world)
+    path = f"{RESOURCE}/{ORDER}/{order['id']}/comments"
+    comment = {"body": "hello", "mentions": [str(world.user_id())]}
+    for actions, status in ((("read",), 403), (("create",), 201), (("write",), 201)):
+        account = await world.account(scopes(ORDER, *actions))
+        assert (await account.call("GET", path)).status_code == 200
+        said = await account.call("POST", path, json=comment)
+        assert said.status_code == status, (actions, said.text)
+    # Nor change one it wrote when it could.
+    await world.patch(account.id, scopes=scopes(ORDER, "read"))
+    edited = await account.call("PATCH", f"{path}/{said.json()['id']}", json={"body": "more"})
+    assert edited.status_code == 403
+
+
+async def test_a_mention_goes_to_people_who_can_read_the_document(world: AccountWorld) -> None:
+    """By their own rights: the scopes of the account that mentions them say nothing."""
+    order = await draft(world)
+    account = await world.account()
+    path = f"{RESOURCE}/{ORDER}/{order['id']}/comments"
+    for role, status in (("Sales Manager", 201), ("Director", 400)):
+        comment = {"body": "please look", "mentions": [str(world.user_id(role))]}
+        said = await account.call("POST", path, json=comment)
+        assert said.status_code == status, (role, said.text)
+
+
 # ---------------------------------------------------------------------------
 # Workflow
 # ---------------------------------------------------------------------------
+async def test_an_unknown_action_is_not_found(world: AccountWorld) -> None:
+    order = await draft(world)
+    account = await world.account(scopes(ORDER, "create", "submit"))
+    path = f"{RESOURCE}/{ORDER}/{order['id']}/actions/sumbit"
+    version = {"version": order["version"]}
+    assert (await api_request(world.person(), "POST", path, json=version)).status_code == 404
+    assert (await account.call("POST", path, json=version)).status_code == 404
+
+
 async def test_a_workflow_step_needs_a_person(world: AccountWorld) -> None:
     """With every scope on the record type, an account still approves nothing."""
     workflow = {
@@ -586,47 +733,24 @@ async def test_a_report_needs_its_own_action(world: AccountWorld) -> None:
         assert (await api_request(world.person(), "POST", REPORT, json=body)).status_code == 200
 
 
-async def test_a_report_file_would_need_export_on_every_type_it_shows(
-    world: AccountWorld,
-) -> None:
-    """Ordering one is closed to accounts; the check behind it knows scopes all the same."""
+async def test_a_report_file_is_not_for_accounts(world: AccountWorld) -> None:
+    """The worker that writes it knows roles only; with every scope the answer is no."""
     linked = {"fields": ["name", "customer.customer_name"]}
-    everything = [
-        {"entity": ORDER, "actions": ["export", "report"]},
-        {"entity": CUSTOMER, "actions": ["export"]},
-    ]
-    half = [everything[0], {"entity": CUSTOMER, "actions": ["read"]}]
-    for given, refused in ((everything, None), (half, CUSTOMER)):
-        account = await world.account(given)
-        access = await load_account_access(
-            world.admin,
-            tenant_id=world.tenant_id,
-            user_id=uuid.UUID(account.user_id),
-            secret_id=uuid.UUID(account.secret_id),
-        )
-        engine = EngineHandle(
-            tx=EngineTransaction(cast("Any", world.admin), tenant_id=world.tenant_id),
-            registries=cast("Any", None),
-            tenant_id=world.tenant_id,
-            user_id=uuid.UUID(account.user_id),
-            permissions=PermissionStore(account=access),
-        )
-        source = ReportSource(ORDER, definition=linked)
-        if refused is None:
-            await require_export(engine, source)
-        else:
-            with pytest.raises(PermissionDenied, match=refused):
-                await require_export(engine, source)
-
-        shown = await account.call("POST", REPORT, json={"entity": ORDER, "definition": linked})
-        assert shown.status_code == 200, shown.text
-        assert shown.json()["can_export"] is False
-        ordered = await account.call(
-            "POST",
-            "/api/v1/m/reporting/runs",
-            json={"kind": "export", "entity_key": ORDER, "definition": linked},
-        )
-        assert ordered.status_code == 403
+    account = await world.account(
+        [
+            {"entity": ORDER, "actions": ["export", "report"]},
+            {"entity": CUSTOMER, "actions": ["export"]},
+        ]
+    )
+    shown = await account.call("POST", REPORT, json={"entity": ORDER, "definition": linked})
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["can_export"] is False
+    ordered = await account.call(
+        "POST",
+        "/api/v1/m/reporting/runs",
+        json={"kind": "export", "entity_key": ORDER, "definition": linked},
+    )
+    assert ordered.status_code == 403
 
 
 async def test_the_menu_lists_what_the_account_can_read(world: AccountWorld) -> None:

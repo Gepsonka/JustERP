@@ -12,7 +12,7 @@ from erp_core.data import NOW, In, Increment, delete_where, insert_many, raw_wri
 from erp_core.db import EngineConnection
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import fillable_fields, granted_permlevels, writable_fields
+from erp_core.permissions import granted_permlevels, writable_fields
 from pydantic_core import PydanticUndefined
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
@@ -250,10 +250,11 @@ async def _prepare_child_rows(
         child_bundle = await _child_request(engine, child_key)
         child_grants = await _bundle_for(engine, child_key)
         child_levels = _field_levels(child_bundle.entity)
-        # A new document brings its rows with it; stored rows need the right to change them.
-        open_fields = writable_fields if partial else fillable_fields
+        # Where an account may create a document, it may write the rows that come with it.
         child_writable = set(
-            open_fields(child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels)
+            writable_fields(
+                child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels
+            )
         )
         if shared:
             child_writable |= level0_field_names(child_bundle.entity)

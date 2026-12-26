@@ -740,7 +740,8 @@ def test_service_account_gets_scopes_and_secrets_shown_once(
 
     first = _service_account(runner, cli_env, "create", slug, "Web shop", *who, *scope)
     assert first.exit_code == 0, first.output
-    second = _service_account(runner, cli_env, "issue-secret", slug, "Web shop", *who)
+    # A name is one account however it is typed.
+    second = _service_account(runner, cli_env, "issue-secret", slug, "web SHOP", *who)
     assert second.exit_code == 0, second.output
 
     before, after = asyncio.run(_secrets(admin_dsn, slug))
@@ -755,13 +756,47 @@ def test_service_account_gets_scopes_and_secrets_shown_once(
     assert after["expires_at"] is None
 
 
+async def _deactivate_everybody(owner_dsn: str, slug: str) -> None:
+    conn = await asyncpg.connect(owner_dsn)
+    try:
+        await conn.execute(
+            "update core.tenant_member m set is_active = false, deactivated_at = now()"
+            " from core.tenant t where t.id = m.tenant_id and t.slug = $1",
+            slug,
+        )
+    finally:
+        await conn.close()
+
+
+def test_nobody_who_left_answers_for_a_service_account(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    installed: list[str],
+    needs_auth: None,
+    admin_dsn: str,
+    clean: Any,
+) -> None:
+    slug, email = _slug(), f"{_slug()}@example.com"
+    janitor.append(slug)
+    _create(runner, cli_env, slug, email)
+    asyncio.run(_deactivate_everybody(admin_dsn, slug))
+
+    result = _service_account(runner, cli_env, "create", slug, "Web shop", "--granted-by", email)
+    assert result.exit_code != 0
+    assert "not an active member" in clean(result.output)
+    assert asyncio.run(_secrets(admin_dsn, slug)) == []
+
+
 @pytest.mark.parametrize(
     ("args", "reason"),
     [
         (("--granted-by", "nobody@example.com"), "not an active member"),
         (("--scope", "crm.Customer"), "write it as"),
         (("--scope", "crm.Customer=fly"), "unknown action"),
-        (("--scope", "crm.Nothing=read"), "what you may do yourself"),
+        (("--scope", "crm.Nothing=read"), "not a record type an account can use"),
+        (("--scope", "crm.Customer=submit"), "can't be submitted"),
+        (("--scope", "webhooks.WebhookSubscription=read"), "not a record type an account can use"),
     ],
 )
 def test_service_account_refusals_leave_nothing(

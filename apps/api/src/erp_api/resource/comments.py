@@ -45,7 +45,7 @@ from erp_core.data import NOW, Increment, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import emit_event
-from erp_core.permissions import PermissionStore
+from erp_core.permissions import PermissionStore, forbidden
 
 from erp_api.resource.common import (
     _check_entity_key,
@@ -124,6 +124,19 @@ async def _assert_comment_target(
     if await engine.tx.connection.fetchval(visibility, *params) is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     return bundle
+
+
+async def _require_more_than_reading(engine: EngineHandle, entity_key: str) -> None:
+    """403 for a service account that may only read (ADR 0014).
+
+    A comment notifies the people it mentions, so a program needs ``create`` or
+    ``write`` on the document's type for it.
+    """
+    if engine.account is None:
+        return
+    grants = await _bundle_for(engine, entity_key)
+    if not any({"create", "write"} & row.rights for row in grants.permissions):
+        raise forbidden(entity_key, "write")
 
 
 async def _user_may_read(
@@ -521,8 +534,13 @@ async def create_comment(
     document_id: UUID,
     values: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Create a comment on a visible document; the author is the caller."""
+    """Create a comment on a visible document; the author is the caller.
+
+    Whoever reads a document may comment on it, except a service account
+    (:func:`_require_more_than_reading`).
+    """
     bundle = await _assert_comment_target(engine, entity_key, document_id)
+    await _require_more_than_reading(engine, entity_key)
     if not isinstance(values, Mapping):
         raise errors.ValidationError(
             "Invalid comment: expected an object with body and mentions",
@@ -611,6 +629,7 @@ async def patch_comment(
 ) -> dict[str, Any]:
     """Edit a comment's body and/or mentions; only the author may edit."""
     bundle = await _assert_comment_target(engine, entity_key, document_id)
+    await _require_more_than_reading(engine, entity_key)
     stored = await _load_comment(
         engine, entity_key=entity_key, document_id=document_id, comment_id=comment_id
     )
