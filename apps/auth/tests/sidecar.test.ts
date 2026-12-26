@@ -135,6 +135,63 @@ describe("provisioning", () => {
     expect((await signIn(target, "pending@example.com")).status).toBe(403);
   });
 
+  it("answers a repeated creation with the user the first one made", async () => {
+    const target = memoryAuth();
+    const call = internal(target);
+    const request = {
+      id: "3b1f0c52-7a4e-4d0b-9c1d-5e6f7a8b9c0d",
+      email: "lost@example.com",
+      password: "correct-horse-1",
+      email_verified: true,
+    };
+    const first = await call("POST", "/users", request);
+    expect(first.status).toBe(201);
+    expect(bodyOf(first).id).toBe(request.id);
+    const repeated = await call("POST", "/users", request);
+    expect(repeated.status).toBe(200);
+    expect(bodyOf(repeated)).toEqual(bodyOf(first));
+    const lookup = await call("POST", "/users/lookup", { email: request.email });
+    expect(bodyOf(lookup).users).toHaveLength(1);
+    const signedIn = await publicCall(target.auth, "/sign-in/email", {
+      body: { email: request.email, password: request.password },
+    });
+    expect(signedIn.status).toBe(200);
+  });
+
+  it("asks for patience while the first copy of a request is still at work", async () => {
+    const target = memoryAuth();
+    const call = internal(target);
+    const request = {
+      id: "3b1f0c52-7a4e-4d0b-9c1d-5e6f7a8b9c0e",
+      email: "twice@example.com",
+      password: "correct-horse-1",
+    };
+    await call("POST", "/users", request);
+    const ctx = await target.auth.$context;
+    // As if the first request had not got to the password yet.
+    await ctx.internalAdapter.deleteAccounts(request.id);
+    const early = await call("POST", "/users", request);
+    expect(early.status).toBe(503);
+    expect(bodyOf(early).code).toBe("user_pending");
+  });
+
+  it("does not take somebody else's address for a repeated creation", async () => {
+    const call = internal(memoryAuth());
+    const taken = await call("POST", "/users", { email: "taken@example.com" });
+    const own = "3b1f0c52-7a4e-4d0b-9c1d-5e6f7a8b9c10";
+    expect((await call("POST", "/users", { id: own, email: "own@example.com" })).status).toBe(201);
+    const mixed = await call("POST", "/users", { id: own, email: "taken@example.com" });
+    expect(mixed.status).toBe(409);
+    expect(bodyOf(mixed).id).not.toBe(bodyOf(taken).id);
+    const other = await call("POST", "/users", {
+      id: "3b1f0c52-7a4e-4d0b-9c1d-5e6f7a8b9c0f",
+      email: "taken@example.com",
+    });
+    expect(other.status).toBe(409);
+    expect(bodyOf(other).code).toBe("user_exists");
+    expect((await call("POST", "/users", { id: "7", email: "x@example.com" })).status).toBe(422);
+  });
+
   it("deletes users and reports unknown ids", async () => {
     const target = memoryAuth();
     const id = await provision(target, "gone@example.com");

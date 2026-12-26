@@ -4,12 +4,7 @@
  * no access token is minted without its kernel claims.
  */
 import { describe, expect, it } from "vitest";
-import {
-  CLAIMS_TIMEOUT_MS,
-  ClaimsUnavailableError,
-  engineClaims,
-  parseClaims,
-} from "../src/auth.ts";
+import { CLAIMS_LIMITS, ClaimsUnavailableError, engineClaims, parseClaims } from "../src/auth.ts";
 import { loadSettings } from "../src/config.ts";
 import { internalHandler } from "../src/internal.ts";
 import { cookieFrom, INTERNAL_SECRET, memoryAuth, publicCall } from "./helpers.ts";
@@ -22,6 +17,9 @@ const MEMBER = {
   roles: ["Tenant Admin"],
   platform_admin: false,
 };
+
+/** Quick limits: a few attempts within a fraction of a second. */
+const SHORT = { attemptMs: 20, totalMs: 200, pauseMs: 5 };
 
 interface Recorded {
   url: string;
@@ -74,21 +72,55 @@ describe("engineClaims", () => {
 
   it("throws when the engine is unreachable", async () => {
     const { impl } = fakeFetch(() => Promise.reject(new TypeError("fetch failed")));
-    await expect(engineClaims("http://engine", "s", impl)(USER)).rejects.toThrow(
+    await expect(engineClaims("http://engine", "s", impl, SHORT)(USER)).rejects.toThrow(
       /engine unreachable/,
     );
   });
 
+  it("asks an engine that did not answer again", async () => {
+    let asked = 0;
+    const { calls, impl } = fakeFetch(() => {
+      asked += 1;
+      return asked < 3
+        ? Promise.reject(new TypeError("fetch failed"))
+        : Promise.resolve(jsonResponse(200, MEMBER));
+    });
+    expect(await engineClaims("http://engine", "s", impl, SHORT)(USER)).toEqual(MEMBER);
+    expect(calls).toHaveLength(3);
+  });
+
+  it("outlasts an attempt whose name lookup got lost", async () => {
+    let asked = 0;
+    const lostOnce = (async (_input: string | URL | Request, init?: RequestInit) => {
+      asked += 1;
+      if (asked > 1) return jsonResponse(200, MEMBER);
+      return new Promise<Response>((_resolve, reject) => {
+        init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
+      });
+    }) as typeof fetch;
+    expect(await engineClaims("http://engine", "s", lostOnce, SHORT)(USER)).toEqual(MEMBER);
+    expect(asked).toBe(2);
+  });
+
+  it("does not repeat a question the engine answered with an error", async () => {
+    const { calls, impl } = fakeFetch(() => jsonResponse(503, { code: "nope" }));
+    await expect(engineClaims("http://engine", "s", impl, SHORT)(USER)).rejects.toThrow(/503/);
+    expect(calls).toHaveLength(1);
+  });
+
   it("gives up on an engine that does not answer", async () => {
-    expect(CLAIMS_TIMEOUT_MS).toBeLessThanOrEqual(10_000);
+    expect(CLAIMS_LIMITS.attemptMs).toBeLessThanOrEqual(10_000);
+    expect(CLAIMS_LIMITS.totalMs).toBeLessThanOrEqual(15_000);
     // A hung engine: the request only ends when its signal aborts.
     const hung = (async (_input: string | URL | Request, init?: RequestInit) =>
       new Promise<Response>((_resolve, reject) => {
         init?.signal?.addEventListener("abort", () => reject(new Error("aborted")));
       })) as typeof fetch;
-    await expect(engineClaims("http://engine", "s", hung, 20)(USER)).rejects.toThrow(
+    const started = performance.now();
+    await expect(engineClaims("http://engine", "s", hung, SHORT)(USER)).rejects.toThrow(
       /engine unreachable/,
     );
+    expect(performance.now() - started).toBeLessThan(SHORT.totalMs + 1000);
   });
 
   it.each([
