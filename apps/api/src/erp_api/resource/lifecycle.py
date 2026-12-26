@@ -546,7 +546,14 @@ async def amend_document(
     initial_state = first_state_with(bundle.entity.workflow, 0) if bundle.entity.workflow else None
     if initial_state is not None:
         doc["workflow_state"] = initial_state
-    ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
+    # Hooks must be able to tell a copied value from one to default (#436).
+    ctx = RequestHookContext(
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        engine=engine,
+        amended_from=current,
+        copied_fields=frozenset(key for key, value in source.items() if value != ""),
+    )
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )

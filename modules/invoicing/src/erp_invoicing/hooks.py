@@ -114,9 +114,10 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     async def reset_status(doc: Any, ctx: Any) -> None:
         """New invoices start Draft and take the country pack defaults.
 
-        An explicit request value always wins; only omitted fields are
-        filled, so a Hungarian company creates HUF invoices by default
-        while a clerk can still bill in EUR (issue #64).
+        An explicit request value always wins, and so does a value an
+        amendment copied (issue #436); only the rest is filled, so a
+        Hungarian company creates HUF invoices by default while a clerk
+        can still bill in EUR (issue #64).
         """
         if not isinstance(doc, dict):
             return
@@ -128,15 +129,15 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             services=ctx.services,
             features=ctx.features,
         )
-        provided = set(getattr(ctx, "provided_fields", frozenset()))
-        if "currency_code" not in provided:
+        filled = getattr(ctx, "filled_fields", frozenset())
+        if "currency_code" not in filled:
             doc["currency_code"] = await base_currency(
                 engine.tx.connection,
                 tenant_id=tenant_id,
                 services=ctx.services,
                 features=ctx.features,
             )
-        if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
+        if pack is not None and "tax_country" not in filled and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
 
     async def guard_status(doc: Any, ctx: Any) -> None:
@@ -247,6 +248,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, _ = _request_state(ctx, entity)
         connection = engine.tx.connection
         document_id = await _document_id(ctx, doc, kind, tenant_id, connection)
+        original = getattr(ctx, "amended_from", None)
         await recalculate(
             connection,
             tenant_id=tenant_id,
@@ -255,6 +257,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             features=ctx.features,
             services=ctx.services,
             provided_fields=getattr(ctx, "provided_fields", frozenset()),
+            # A copied rate is stated against the original's base currency.
+            stated_base=original.get("base_currency") if original else None,
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:
