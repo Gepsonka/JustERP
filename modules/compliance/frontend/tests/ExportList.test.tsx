@@ -1,12 +1,12 @@
 import { I18nProvider } from "@justerp/engine";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ExportList } from "../src/ExportList.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.
 import "../src/index.js";
-import { mockApi } from "./server.js";
+import { mockApi, signIn } from "./server.js";
 
 function renderList(element: ReactElement): ReturnType<typeof render> {
   return render(<I18nProvider initialLanguage="en">{element}</I18nProvider>);
@@ -147,5 +147,18 @@ describe("ExportList", () => {
     } finally {
       window.removeEventListener("unhandledrejection", onUnhandled);
     }
+  });
+
+  it("starts over when the session moves to another tenant", async () => {
+    let jobs: unknown = JOBS;
+    mockApi(() => jobs);
+    renderList(<ExportList />);
+    expect(await screen.findByRole("button", { name: "Download" })).toBeInTheDocument();
+
+    jobs = [];
+    act(() => signIn("tenant-2"));
+
+    expect(screen.queryByRole("button", { name: "Download" })).not.toBeInTheDocument();
+    expect(await screen.findByText("No exports yet.")).toBeInTheDocument();
   });
 });
