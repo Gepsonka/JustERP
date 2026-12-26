@@ -175,6 +175,7 @@ def test_text_beyond_the_limit_is_reported_even_if_the_rest_fits() -> None:
     label = lay_out({**FIELD, "wrap": True, "height": 25}, "Csavar" + " " * 3000 + "M8")
     assert lines(label) == ["Csavar…"]
     assert codes(label) == [("overflow", "warning")]
+    assert codes(lay_out(FIELD, " " * 3000 + "M8")) == [("overflow", "warning")]
 
 
 def test_missing_glyph_is_reported() -> None:

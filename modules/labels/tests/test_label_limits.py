@@ -8,9 +8,10 @@ import time
 
 import pytest
 from erp_labels.jobs import render
-from erp_labels.layout import DOTS_PER_MM
+from erp_labels.layout import DOTS_PER_MM, layout_label
 from erp_labels.limits import Budget, TooHeavyError
 from erp_labels.model import Definition
+from erp_labels.pdf import render_pdf
 from erp_labels.service import in_thread
 from labels_helpers import definition, stock
 
@@ -73,6 +74,14 @@ def test_writing_the_file_stops_when_time_is_up(
         make(SMALL, output, rows=2, seconds=-1, side=30)
 
 
+def test_pdf_is_checked_after_every_label() -> None:
+    sizes: list[int] = []
+    paper = stock(30, 30)
+    labels = [(layout_label(SMALL, paper, {"q": f"I-{row}"}), 1) for row in range(3)]
+    data = render_pdf(labels, paper, title="x", check=sizes.append)
+    assert sizes == [0, 0, 0, len(data)]
+
+
 def test_layout_stops_when_time_is_up(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr("erp_labels.jobs.render_pdf", lambda *_, **__: b"")
     with pytest.raises(TooHeavyError):
@@ -94,7 +103,9 @@ async def test_cancelled_work_has_ended_before_the_caller_goes_on() -> None:
 
     task = asyncio.create_task(in_thread(work, budget))
     await asyncio.to_thread(started.wait, 5)
+    cancelled = time.monotonic()
     task.cancel()
     with pytest.raises(asyncio.CancelledError):
         await task
+    assert time.monotonic() - cancelled < 5  # told to stop, not out of time
     assert ended.is_set()

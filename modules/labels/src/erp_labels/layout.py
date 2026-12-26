@@ -210,12 +210,37 @@ def _sizes(largest: float, smallest: float | None) -> list[float]:
     return [max(largest - step * _SHRINK_STEP, smallest) for step in range(steps + 1)]
 
 
+def _place(element: Any, frame: _Frame, lines: list[str], size: float) -> list[Rect | Text]:
+    """Align the finished lines in the box."""
+    step = size * MM_PER_POINT * LINE_HEIGHT
+    spare = frame.height - step * len(lines)
+    top = frame.y + {"top": 0.0, "middle": spare / 2, "bottom": spare}[element.valign]
+    placed: list[Rect | Text] = []
+    for index, line in enumerate(lines):
+        if not line:
+            continue
+        width = text_width(line, bold=element.bold) * size * MM_PER_POINT
+        shift = {"left": 0.0, "center": 0.5, "right": 1.0}[element.align]
+        placed.append(
+            Text(
+                x=frame.x + (frame.width - width) * shift,
+                baseline=top + index * step + ASCENT * size * MM_PER_POINT,
+                size=size,
+                bold=element.bold,
+                text=line,
+            )
+        )
+    return placed
+
+
 def _text(element: Any, frame: _Frame, text: str, issues: list[Issue]) -> list[Rect | Text]:
     capped = len(text) > MAX_CHARACTERS
     text = clean(text[:MAX_CHARACTERS])
     if not element.wrap:
         text = " ".join(text.split())
     if not text.strip():
+        if capped:
+            issues.append(Issue("overflow", "warning", element.id, {"text": ""}))
         return []
     missing = missing_glyphs(text, bold=element.bold)
     if missing:
@@ -257,25 +282,7 @@ def _text(element: Any, frame: _Frame, text: str, issues: list[Issue]) -> list[R
             kept[-1] = _cut(kept[-1], limit, bold=element.bold)
         lines = kept
 
-    step = size * MM_PER_POINT * LINE_HEIGHT
-    spare = frame.height - step * len(lines)
-    top = frame.y + {"top": 0.0, "middle": spare / 2, "bottom": spare}[element.valign]
-    placed: list[Rect | Text] = []
-    for index, line in enumerate(lines):
-        if not line:
-            continue
-        width = text_width(line, bold=element.bold) * size * MM_PER_POINT
-        shift = {"left": 0.0, "center": 0.5, "right": 1.0}[element.align]
-        placed.append(
-            Text(
-                x=frame.x + (frame.width - width) * shift,
-                baseline=top + index * step + ASCENT * size * MM_PER_POINT,
-                size=size,
-                bold=element.bold,
-                text=line,
-            )
-        )
-    return placed
+    return _place(element, frame, lines, size)
 
 
 # -- Barcodes -------------------------------------------------------------------
