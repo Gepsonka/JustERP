@@ -45,9 +45,9 @@ generated migration (`erp db revision`,
 `(tenant_id)`, `ux_<table>_singleton_tenant`, so at most one live document
 exists per tenant.
 
-The kernel's own singletons (issue #365, part 3) get the same index from the
-platform helper of migration `0023`, `core.make_singleton(schema, table)`, called
-after `core.create_entity_table`.
+The kernel's own singleton, Tax Settings, gets it the same way. The unique index
+is also the one that finds the tenant's row, so a singleton table has no other
+index on `tenant_id` alone.
 
 ## Endpoints
 

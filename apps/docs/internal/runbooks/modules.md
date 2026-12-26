@@ -93,10 +93,7 @@ Enable resolves and enables missing dependencies first (so enabling
 the database. Disable previews every enabled module that would also be
 disabled — dependents plus `auto_install` bridges whose triggers break —
 and needs `--force` to proceed while others are affected. Both refuse
-`core`: it is always enabled, refused by the planner as well as by the
-database backstop (migrations `0025`–`0026` refuse any `UPDATE` that would
-flip a tenant's `core` row away from `enabled`; row deletion stays
-possible so tenant deletion and flag cleanup keep working). Disabling keeps the tables and
+`core`: it is the kernel, not a module, and always there. Disabling keeps the tables and
 rows, so re-enabling restores access losslessly. The same plans back the
 [module catalog API](../api/modules.md) the Apps UI (#84) builds on.
 

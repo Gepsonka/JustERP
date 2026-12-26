@@ -34,8 +34,8 @@ parent transaction ([§12](/root/ARCHITECTURE#12-generic-api)).
 ## Consequences
 
 - More tables, but each is a plain relational table: normal indexes, normal
-  constraints, normal migrations. The `create_entity_table` helper owns the
-  pattern.
+  constraints, normal migrations. The schema compiler
+  ([ADR 0013](0013-generated-module-schemas.md)) owns the pattern.
 
   > Update (#343, Dec 2026): the original text said "normal RLS". Tenant
   > isolation no longer uses Postgres row-level security; the engine scopes every

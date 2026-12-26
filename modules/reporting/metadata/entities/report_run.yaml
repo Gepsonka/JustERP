@@ -103,5 +103,5 @@ checks:
       OR (report_id IS NULL AND query_name IS NULL)
 
 indexes:
-  - name: ix_reporting_run_recent
+  - name: ix_report_run_recent
     columns: [{ column: created_at, descending: true }]

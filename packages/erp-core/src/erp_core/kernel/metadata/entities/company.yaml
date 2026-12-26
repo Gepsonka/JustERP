@@ -27,3 +27,8 @@ fields:
     type: text
     label: Currency
     description: Default document currency; empty follows the country pack
+checks:
+  - name: ck_company_language_shape
+    expression: language IS NULL OR language ~ '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$'
+  - name: ck_company_currency_shape
+    expression: currency IS NULL OR currency ~ '^[A-Z]{3}$'

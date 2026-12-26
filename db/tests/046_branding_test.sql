@@ -1,6 +1,6 @@
 -- pgTAP: tenant and company brand assets (issue #109).
 --
--- Covers migration 0060/0063 (core.tenant_asset with bytea storage): table
+-- Covers core.tenant_asset with bytea storage: table
 -- and columns, no PUBLIC grants, and unique scope indexes.
 -- The redacted audit (metadata only, never the bytes) is the engine's audit
 -- hook (apps/api/tests/test_branding.py::test_branding_write_is_audited).

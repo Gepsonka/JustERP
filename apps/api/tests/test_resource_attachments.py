@@ -34,6 +34,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import S3Settings
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 from scratch import (
     delete_widget_rows,
@@ -104,7 +105,6 @@ def _s3_settings() -> S3Settings:
     )
 
 
-_GADGET_TABLE = "SELECT core.create_entity_table('t99', 'gadget', false)"
 _GADGET_COLUMNS = "ALTER TABLE t99.gadget ADD COLUMN title text NOT NULL"
 _GADGET_ENTITY = """INSERT INTO meta.entity
   (key, module, table_name, label, is_submittable, naming_rule, title_field,
@@ -136,7 +136,7 @@ _GADGET_PERMISSIONS = """INSERT INTO meta.permission
 
 
 async def _ensure_gadget(admin: asyncpg.Connection) -> None:
-    await admin.execute(_GADGET_TABLE)
+    await create_entity_table(admin, "t99", "gadget")
     await admin.execute(_GADGET_COLUMNS)
     await admin.execute(_GADGET_ENTITY, _GADGET_NAMING, _GADGET_DEFINITION)
     await admin.execute(_GADGET_FIELDS)

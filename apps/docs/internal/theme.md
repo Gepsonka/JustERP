@@ -24,8 +24,7 @@ two fails a test.
   JSON (`extends: "justerp"` plus only the changed tokens).
 - A company layer is a second row with
   `target = 'theme/company/<company uuid>'`, one per company at most
-  (partial unique index `uq_customization_theme_company`, migration
-  `0059`). The API merges the company layer over the tenant layer
+  (partial unique index `uq_customization_theme_company`). The API merges the company layer over the tenant layer
   (`merge_theme_overrides`: per-token, per-mode for colors and shadows;
   identity falls back to the tenant brand) and validates the merged
   result, so contrast runs on what the company's users actually see. A
@@ -185,8 +184,7 @@ mixed-company batches load each scope once.
 ## Brand assets
 
 Logo and favicon uploads live in `core.tenant_asset`, one row per
-(tenant, kind) plus one per (tenant, company, kind) (migrations 0060
-and 0063), served by `apps/api/src/erp_api/branding.py`:
+(tenant, kind) plus one per (tenant, company, kind), served by `apps/api/src/erp_api/branding.py`:
 `GET /api/v1/meta/branding` describes the files, `PUT/DELETE /{kind}`
 manage them (Tenant Admin only), `/{kind}/content` serves the bytes,
 and `/companies/{id}` (+ `/{kind}`, `/{kind}/content`) mirror the

@@ -48,10 +48,8 @@ compile):
 
 ## Database guarantees
 
-The sync wires every tree table with
-`core.apply_tree_standards(schema, table, parent_column, max_depth)` —
-no module SQL needed — which adds the `(tenant_id, parent)` index the
-recursive walks use. The kernel's tree rule (a write hook,
+The parent link is a foreign key of the table to itself, and its index is the one
+the recursive walks use; the generated migration has both. The kernel's tree rule (a write hook,
 `erp_core.kernel.document_guards`) rejects, in the same transaction, a
 parent from another tenant (missing and deleted parents fail the same
 way, so existence never leaks), a parent equal to the row itself, a cycle
@@ -63,7 +61,7 @@ its tenant row, so two concurrent re-parentings cannot together create a
 cycle.
 
 These hold for every write through the engine's data layer, whatever
-code makes it. Removing the `tree` block drops the index and the rule on
+code makes it. Removing the `tree` block drops the rule on
 the next sync.
 
 ## Query the tree

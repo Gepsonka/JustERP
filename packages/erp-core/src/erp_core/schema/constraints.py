@@ -11,7 +11,7 @@ import sqlglot
 from sqlalchemy.sql.elements import ColumnElement
 from sqlglot import exp
 
-from erp_core.metadata.indexes import MAX_IDENTIFIER_BYTES
+from erp_core.kernel.schema.names import MAX_IDENTIFIER_BYTES
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.sql import raw_sql, refuse_control_characters
 
@@ -19,6 +19,9 @@ __all__ = ["IDENTIFIER", "checked_expression", "explicit_name", "index_part"]
 
 #: A lower-case SQL name that needs no quoting rules.
 IDENTIFIER: Final = re.compile(r"^[a-z_][a-z0-9_]*$")
+
+#: How much of ``<kind>_<table>_`` a declared name must repeat.
+_NAME_START: Final = 40
 
 
 def index_part(table: sa.Table, part: object, where: str) -> ColumnElement[Any]:
@@ -40,18 +43,22 @@ def index_part(table: sa.Table, part: object, where: str) -> ColumnElement[Any]:
     return element.desc() if spec.get("descending", False) else element
 
 
-def explicit_name(block: Mapping[str, Any], prefixes: tuple[str, ...], where: str) -> str:
-    """The name of a ``checks`` or ``indexes`` entry, which must start with its prefix."""
+def explicit_name(
+    block: Mapping[str, Any], prefixes: tuple[str, ...], table: str, where: str
+) -> str:
+    """The name of a ``checks`` or ``indexes`` entry: ``<kind>_<table>_<what>``."""
     name = block.get("name")
+    # Of a very long table name only the start is needed, so there is room for <what>.
+    starts = tuple(f"{prefix}{table}_"[:_NAME_START] for prefix in prefixes)
     if (
         not isinstance(name, str)
         or not IDENTIFIER.match(name)
-        or not name.startswith(prefixes)
+        or not name.startswith(starts)
         or len(name) > MAX_IDENTIFIER_BYTES
     ):
         raise SchemaError(
             f"{where}: 'name' must be a snake_case identifier of at most"
-            f" {MAX_IDENTIFIER_BYTES} bytes starting with {' or '.join(prefixes)},"
+            f" {MAX_IDENTIFIER_BYTES} bytes starting with {' or '.join(starts)},"
             f" got {name!r}"
         )
     return name
@@ -78,4 +85,6 @@ def checked_expression(table: sa.Table, sql: object, where: str) -> str:
     for column in tree.find_all(exp.Column):
         if column.table or column.name not in table.c:
             raise SchemaError(f"{where}: unknown column {column.sql()!r} in {sql!r}")
-    return sql.strip()
+    # Continuation lines are indented to stand inside a CREATE TABLE. No
+    # literal spans lines (control characters are refused), so none changes.
+    return "\n        ".join(line.rstrip() for line in sql.strip().split("\n"))

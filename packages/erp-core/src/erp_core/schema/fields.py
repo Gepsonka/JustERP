@@ -10,7 +10,7 @@ from typing import Any, Final
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
 
-from erp_core.metadata.field_types import COLUMN_SQL_TYPES, NUMERIC_TYPES, UNSTORED_TYPES
+from erp_core.kernel.schema.field_types import COLUMN_SQL_TYPES, NUMERIC_TYPES
 from erp_core.schema.errors import SchemaError
 from erp_core.schema.sql import quote_literal
 
@@ -18,7 +18,6 @@ __all__ = [
     "column_default",
     "column_type",
     "field_choices",
-    "is_stored",
 ]
 
 #: SQLAlchemy type per Postgres type.
@@ -54,11 +53,6 @@ _ENGINE_DEFAULT_TYPES: Final = frozenset(
 _TEXT_TYPES: Final = frozenset(
     kind for kind, sql_type in COLUMN_SQL_TYPES.items() if sql_type == "text"
 )
-
-
-def is_stored(field: Mapping[str, Any]) -> bool:
-    """Whether the field has a column on the entity's own table."""
-    return field.get("type") not in UNSTORED_TYPES and field.get("storage", "column") == "column"
 
 
 def column_type(
