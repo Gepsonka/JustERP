@@ -30,6 +30,10 @@ const testFiles = [
   "**/vitest.setup.ts",
 ];
 
+const moduleFetchMessage =
+  "A bare fetch sends no session token. Call the module's API with callModuleRoute, " +
+  "fetchModuleRoute or sendModuleRequest from @justerp/engine.";
+
 export default tseslint.config(
   {
     ignores: [
@@ -193,6 +197,28 @@ export default tseslint.config(
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "error",
     },
+  },
+  {
+    // Issue #468: a bare `fetch` sends no session token, so the API refuses it,
+    // and a test with an injected fetch never notices.
+    files: ["modules/*/frontend/src/**/*.{ts,tsx}"],
+    rules: {
+      "no-restricted-globals": ["error", { name: "fetch", message: moduleFetchMessage }],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis", "self"].map((object) => ({
+          object,
+          property: "fetch",
+          message: moduleFetchMessage,
+        })),
+      ],
+    },
+  },
+  {
+    // Printing still builds its own requests (it sends the token since #461);
+    // it moves to the engine's helpers after #461 has merged.
+    files: ["modules/printing/frontend/src/**/*.{ts,tsx}"],
+    rules: { "no-restricted-globals": "off" },
   },
   {
     files: testFiles,
