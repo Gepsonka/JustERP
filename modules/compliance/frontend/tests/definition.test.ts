@@ -20,13 +20,13 @@ describe("compliance frontend module", () => {
         section: "Administration",
         label: "Anonymization",
         path: "/compliance/anonymization",
-        icon: "ShieldAlert",
+        icon: "EyeOff",
       },
       {
         section: "Administration",
         label: "Subject request",
         path: "/compliance/subject",
-        icon: "FileJson",
+        icon: "FileDown",
       },
     ]);
     expect(definition.actions ?? []).toEqual([]);

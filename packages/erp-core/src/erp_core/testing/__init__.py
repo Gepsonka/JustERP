@@ -10,6 +10,8 @@
   engine's app for module integration tests (``db`` marker), reached
   through the ``erp.sdk:host`` entry point so module tests never import
   ``erp_api``;
+- :func:`hold_rows` — holds row locks so that simultaneous requests really
+  overlap (issue #456);
 - :func:`create_identity_user` / :func:`delete_identity_user` — identity
   users in the sign-in service's own identity database (issues #327, #362);
 - :func:`logged_queries` / :func:`index_plan` — the SQL a connection really
@@ -23,6 +25,7 @@ from uuid import UUID
 
 from erp_core.sdk.backend import load_entry_point
 from erp_core.testing.identity import create_identity_user, delete_identity_user
+from erp_core.testing.locks import RowQueue, hold_rows
 from erp_core.testing.memory import (
     InMemoryDocuments,
     memory_engine,
@@ -45,10 +48,12 @@ __all__ = [
     "MemoryTransaction",
     "NoDatabaseError",
     "PublishedMessages",
+    "RowQueue",
     "clear_module_enabled_cache",
     "create_app",
     "create_identity_user",
     "delete_identity_user",
+    "hold_rows",
     "index_plan",
     "logged_queries",
     "memory_engine",

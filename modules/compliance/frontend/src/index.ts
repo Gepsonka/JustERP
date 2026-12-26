@@ -15,7 +15,7 @@ registerModuleCatalogs(
 export { AnonymizationWizard } from "./AnonymizationWizard.js";
 export { ExportList } from "./ExportList.js";
 export { SubjectRequest } from "./SubjectRequest.js";
-export { createComplianceClient, saveDownload, ComplianceApiError } from "./complianceApi.js";
+export { createComplianceClient, saveDownload } from "./complianceApi.js";
 export type {
   AnonymizationLogEntry,
   AnonymizationRun,
@@ -59,13 +59,13 @@ export default defineFrontendModule({
       section: "Administration",
       label: "Anonymization",
       path: "/compliance/anonymization",
-      icon: "ShieldAlert",
+      icon: "EyeOff",
     },
     {
       section: "Administration",
       label: "Subject request",
       path: "/compliance/subject",
-      icon: "FileJson",
+      icon: "FileDown",
     },
   ],
 });

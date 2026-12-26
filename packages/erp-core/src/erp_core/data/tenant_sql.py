@@ -60,6 +60,14 @@ table unless it is listed in :data:`GLOBAL_TABLES` or lives in
 :data:`GLOBAL_SCHEMAS`; unknown names (including dynamic table names) are
 tenant tables, so a typo fails closed. A CTE name is not a table.
 
+A custom field's value may be cast only inside ``CASE WHEN alias.tenant_id = $n
+THEN ... END``, which :mod:`erp_core.custom_values` builds: the same field can
+hold another tenant's text, and a condition beside the cast does not keep
+Postgres from evaluating it for that row (issue #474). The analysis finds
+``::`` and ``CAST`` of a value read by an operator, a subscript or a function,
+and ``jsonb_to_record``. It does not see conversion functions (``to_number``) or
+a cast outside the subquery that read the value.
+
 Refused outright: SQL that does not parse and names a tenant table, more than
 one statement, statements ``sqlglot`` only knows as commands (``DO``,
 ``PREPARE``/``EXECUTE``, ``EXPLAIN``, ``LOCK``), ``SELECT ... INTO``, and any
@@ -233,6 +241,25 @@ _DEFAULT_KEY = "tenant_id"
 _PARAM_SPACING = re.compile(r"(?<![\w$])\$(\d+)\b")
 _QUERY_TYPES = (exp.Select, exp.SetOperation, exp.Insert, exp.Update, exp.Delete)
 _BLOCK_TYPES = (exp.Select, exp.Update, exp.Delete)
+
+#: What the parser makes of ``custom``: it takes ``f(custom -> 'x')`` for a lambda.
+_CUSTOM_COLUMN = (exp.Column, exp.Lambda)
+
+#: Casts from JSON to JSON or text cannot fail on a value.
+_SAFE_CASTS = (*exp.DataType.TEXT_TYPES, exp.DataType.Type.JSON, exp.DataType.Type.JSONB)
+
+#: Functions that cast the values of a JSON object to the types of a record.
+_RECORD_FUNCTIONS = frozenset(
+    {
+        "jsonb_to_record",
+        "jsonb_to_recordset",
+        "jsonb_populate_record",
+        "jsonb_populate_recordset",
+    }
+)
+
+#: Functions whose result says something about a value without being it.
+_DESCRIBING_FUNCTIONS = frozenset({"jsonb_typeof", "jsonb_array_length"})
 
 
 @dataclass(frozen=True)
@@ -426,6 +453,7 @@ class _Checker:
             return
         self._build(statement, cte_names)
         self._report_unregistered(tenant_refs, statement)
+        self._check_custom_casts(statement)
         self._anchor_all()
         self._propagate()
         self._report_unanchored()
@@ -435,6 +463,38 @@ class _Checker:
             self._check_set(update.this, update.expressions)
         for node in calls:
             self._check_function(node)
+
+    # -- custom values -----------------------------------------------------
+
+    def _check_custom_casts(self, statement: exp.Expression) -> None:
+        """Refuse a cast of a custom value that other tenants' rows could reach.
+
+        Only ``CASE WHEN <same table>.tenant_id = $n THEN`` keeps it from them.
+        """
+        for name in statement.find_all(exp.Identifier):
+            column = name.parent
+            if name.name.lower() != "custom" or not isinstance(column, _CUSTOM_COLUMN):
+                continue
+            table = column.table if isinstance(column, exp.Column) else ""
+            cast_to: str | None = None
+            is_value = True
+            node: Any = column
+            while (parent := node.parent) is not None and not isinstance(parent, _BLOCK_TYPES):
+                if isinstance(parent, exp.If) and parent.args.get("true") is node:
+                    number = _tenant_parameter(parent.this, table)
+                    if number is not None:
+                        self.params.add(number)
+                        cast_to = None
+                        break
+                if is_value and cast_to is None:
+                    cast_to = _cast_target(parent)
+                is_value = is_value and not _only_tells_about(parent, node)
+                node = parent
+            if cast_to is not None:
+                self.violations.append(
+                    f"a custom value is cast to {cast_to} in every tenant's rows:"
+                    " build it with erp_core.custom_values"
+                )
 
     # -- blocks ------------------------------------------------------------
 
@@ -1060,6 +1120,37 @@ def _param_number(node: exp.Expression | None) -> int | None:
             except ValueError:
                 return None
     return None
+
+
+def _cast_target(node: exp.Expression) -> str | None:
+    """The type ``node`` casts its operand to, if a value could fail that."""
+    if isinstance(node, exp.Cast) and not node.is_type(*_SAFE_CASTS):
+        return str(node.args["to"].sql("postgres"))
+    if isinstance(node, exp.Anonymous) and _call_name(node) in _RECORD_FUNCTIONS:
+        return "a record"
+    return None
+
+
+def _only_tells_about(node: exp.Expression, operand: exp.Expression) -> bool:
+    """Whether ``node`` is a yes, no or number about ``operand`` and not its value."""
+    if isinstance(node, (exp.If, exp.Case)):
+        return node.this is operand
+    if isinstance(node, exp.Anonymous):
+        return _call_name(node) in _DESCRIBING_FUNCTIONS
+    return isinstance(node, (exp.Predicate, exp.Count, exp.Length))
+
+
+def _tenant_parameter(condition: exp.Expression, table: str) -> int | None:
+    """``n`` when ``condition`` is ``<table>.tenant_id = $n``."""
+    condition = _unwrap(condition)
+    if not isinstance(condition, exp.EQ):
+        return None
+    owner = _unwrap(condition.this)
+    if not isinstance(owner, exp.Column) or owner.name.lower() != "tenant_id":
+        return None
+    if owner.table.lower() != table.lower():
+        return None
+    return _param_number(_unwrap(condition.expression))
 
 
 def _conjuncts(node: exp.Expression) -> Iterator[exp.Expression]:

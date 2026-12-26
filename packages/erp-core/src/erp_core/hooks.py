@@ -171,6 +171,16 @@ class HookContext(Protocol):
         ...
 
     @property
+    def new_rows(self) -> Mapping[str, Sequence[Mapping[str, Any]]]:
+        """On a create, the rows the new document gets, by table field.
+
+        ``before_insert`` can lock what they refer to: the document takes its
+        number after it. They are read-only copies. Empty otherwise; an
+        amendment copies its rows after the insert.
+        """
+        ...
+
+    @property
     def features(self) -> FeaturesView:
         """The tenant's feature view (``ARCHITECTURE.md`` section 9.12)."""
         ...

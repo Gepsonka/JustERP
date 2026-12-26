@@ -222,7 +222,7 @@ async def test_pilot_over_receipt_is_refused(pilot: dict[str, Any]) -> None:
         },
     )
     assert refused.status_code == 400, refused.text
-    assert "only 10 is still open" in refused.text
+    assert "Only 10 left to receive" in refused.text
 
     receipt = await create(
         manager,

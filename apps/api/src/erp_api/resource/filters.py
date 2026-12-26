@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_values import custom_value_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import (
     MAX_CONDITIONS,
@@ -290,17 +291,17 @@ def _require_dot_sortable(
     )
 
 
-def _link_ref_sql(*, parent_qual: str, storage: str, field_name: str) -> str:
-    """SQL for a link's UUID: a qualified column or a ``custom ->>`` cast.
+def _link_ref_sql(*, parent: str, storage: str, field_name: str) -> str:
+    """SQL for a link's UUID: a qualified column or a custom field's value.
 
-    ``parent_qual`` is an already-quoted qualifier with a trailing dot
-    (``'"customer".'`` for the base table, ``'"__link0".'`` for a join).
-    The field name passed :func:`_check_identifier`, so inlining it is safe.
+    ``parent`` is the base table's name or a join's alias (``customer``,
+    ``__link0``). The statement binds the tenant to its first parameter. The
+    field name passed :func:`_check_identifier`, so inlining it is safe.
     """
     column = _check_identifier("column", field_name)
     if storage == "column":
-        return f'{parent_qual}"{column}"'
-    return f"CAST({parent_qual}\"custom\" ->> '{column}' AS UUID)"
+        return f'"{parent}"."{column}"'
+    return custom_value_sql(column, "uuid", tenant="$1", table=parent)
 
 
 def _dot_alias(index: int) -> str:
@@ -309,12 +310,13 @@ def _dot_alias(index: int) -> str:
 
 
 def _compile_aliased_leaf(
-    *, spec: WriteSpec, alias: str, field_name: str, op: object, value: Any
+    *, spec: WriteSpec, alias: str, field_name: str, op: object, value: Any, tenant_id: UUID
 ) -> tuple[str, list[Any]]:
     """Compile one ``{field, op, value}`` leaf against an aliased table."""
     predicate = compile_filter(
         {"field": field_name, "op": op, "value": value},
         fields=_filter_fields(spec, table_alias=alias),
+        tenant_id=tenant_id,
     )
     assert predicate is not None
     sql, bound = compile_to_sql(predicate)
@@ -338,7 +340,6 @@ async def _dot_exists_sql(
     """
     del path  # inner leaf errors already carry the field; the 400 maps the same.
     aliases = [_dot_alias(index) for index in range(len(dot.hops))]
-    base_qual = f'"{base_bundle.table}".'
     final_alias = aliases[-1]
     final_bundle = dot.target
     final_key = dot.hops[-1].target_key
@@ -348,6 +349,7 @@ async def _dot_exists_sql(
         field_name=dot.final_name,
         op=op,
         value=value,
+        tenant_id=engine.tenant_id,
     )
     final_rec_sql, final_rec_params = await _record_clause(
         engine,
@@ -362,7 +364,7 @@ async def _dot_exists_sql(
     final_qualified = _qualified(final_bundle)
     if len(dot.hops) == 1:
         parent_ref = _link_ref_sql(
-            parent_qual=base_qual,
+            parent=base_bundle.table,
             storage=dot.hops[0].storage,
             field_name=dot.hops[0].link_name,
         )
@@ -393,7 +395,7 @@ async def _dot_exists_sql(
         table_alias=outer_alias,
     )
     inner_parent_ref = _link_ref_sql(
-        parent_qual=outer_alias_quoted,
+        parent=outer_alias,
         storage=dot.hops[1].storage,
         field_name=dot.hops[1].link_name,
     )
@@ -410,7 +412,7 @@ async def _dot_exists_sql(
     inner_body += f" AND ({_offset_placeholders(leaf_sql_raw, len(inner_params))})"
     inner_params.extend(leaf_params)
     outer_parent_ref = _link_ref_sql(
-        parent_qual=base_qual, storage=outer.storage, field_name=outer.link_name
+        parent=base_bundle.table, storage=outer.storage, field_name=outer.link_name
     )
     outer_body = (
         f'{outer_alias_quoted}"id" = {outer_parent_ref}'
@@ -859,21 +861,20 @@ async def _dot_sort_expr(
     target is hidden sorts as ``NULL`` instead of disappearing from the list.
     """
     aliases = [_dot_alias(index) for index in range(len(dot.hops))]
-    base_qual = f'"{base_bundle.table}".'
     froms = [
         f'{_qualified(hop.target)} AS "{alias}"'
         for hop, alias in zip(dot.hops, aliases, strict=True)
     ]
     parent_refs = [
         _link_ref_sql(
-            parent_qual=base_qual,
+            parent=base_bundle.table,
             storage=dot.hops[0].storage,
             field_name=dot.hops[0].link_name,
         )
     ]
     parent_refs.extend(
         _link_ref_sql(
-            parent_qual=f'"{aliases[index]}".',
+            parent=aliases[index],
             storage=hop.storage,
             field_name=hop.link_name,
         )

@@ -3,9 +3,10 @@ title: Data exports and anonymization
 sidebar_position: 11
 ---
 
-Tenant Admins answer data requests and offboard cleanly from
-**Administration / Compliance**: full-tenant exports, data-subject
-exports, and the anonymization wizard. Everything here is Tenant Admin
+Tenant Admins answer data requests and offboard cleanly from the
+**Administration** menu: **Data exports** (full-tenant exports),
+**Subject request** (data-subject exports) and **Anonymization** (the
+wizard). Everything here is Tenant Admin
 only — the API answers 403 otherwise. The Tenant Admin role _is_ the
 explicit compliance permission: it is checked by name on every route and
 recorded on every job and run, and it cannot be delegated to a lesser
@@ -65,7 +66,7 @@ slower pass rather than a partial one.
 ## Data-subject export
 
 For one record (typically a User or Contact): **Administration /
-Compliance / Subject request** exports the document, its child rows,
+Subject request** exports the document, its child rows,
 and the rows that link to it (one hop through the metadata link graph)
 as JSON. The root loads through the single read path and linked rows
 page through the list endpoint, so what you may not read reads as not
@@ -86,11 +87,15 @@ from the `audit.change_log` diffs the version history reads from.
 
 1. **Scope** — one document, a filtered set of one entity, or a data
    subject (the document, its child rows, the rows that link to it).
-2. **Preview** — dry-run counts per entity and field, plus the typed
+2. **Preview** — dry-run counts per entity and field, the number and
+   title of the record for a document or subject scope, plus the typed
    confirmation. The preview changes nothing and binds the execute:
-   data created after the preview aborts it with a 409.
-3. **Execute** — type the shown phrase exactly. Irreversible: no
-   soft-delete, no undo.
+   data created after the preview aborts it with a 409. Changing anything
+   about the scope discards the preview. If the
+   answer to an execute is lost, the page asks for the run's status.
+3. **Execute** — type the shown phrase exactly. The request carries the
+   confirmed `scope`, and one that is not the previewed run's is refused
+   with a 409. Irreversible: no soft-delete, no undo.
 
 Submitted documents and ledger entries are otherwise immutable, and the
 anonymization path is the ONLY exception: a transaction-local setting

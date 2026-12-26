@@ -1,6 +1,6 @@
 import { useCallback } from "react";
 import type { SlotProps } from "./define-module.js";
-import { useSessionStore } from "./store/session.js";
+import { callModuleRoute } from "./module-request.js";
 
 /**
  * Props the generic form passes to the `{entity}.form.actions` slot
@@ -63,40 +63,6 @@ export function problemMessage(body: Record<string, unknown>, fallback: string):
     if (typeof value === "string" && value.length > 0) return value;
   }
   return fallback;
-}
-
-async function parseJson(response: Response): Promise<Record<string, unknown>> {
-  const body: unknown = await response.json().catch(() => null);
-  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-}
-
-/**
- * Call a module route (`/api/v1/...`) with the caller's session, for
- * record-action slot components. Reads the access token from the
- * session store (like every other authenticated call), sends JSON, and
- * throws an `Error` carrying the server's explanation on failure
- * (400/403/404/409 all arrive with a human-readable message). The
- * caller decides what to show and when to `reload` the form.
- */
-export async function callModuleRoute<T = unknown>(
-  path: string,
-  init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
-): Promise<T> {
-  const token = useSessionStore.getState().accessToken;
-  const response = await fetch(path, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(init?.headers ?? {}),
-
-      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  const body = await parseJson(response);
-  if (!response.ok) {
-    throw new Error(problemMessage(body, `request failed: HTTP ${response.status}`));
-  }
-  return body as T;
 }
 
 /**

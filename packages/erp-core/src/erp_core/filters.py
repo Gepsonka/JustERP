@@ -65,6 +65,7 @@ from sqlalchemy.dialects import postgresql
 from sqlalchemy.engine.interfaces import Dialect
 from sqlalchemy.sql.elements import ColumnElement
 
+from erp_core.custom_values import custom_value
 from erp_core.errors import ValidationError
 
 FieldType = Literal["text", "int", "decimal", "boolean", "date", "datetime", "time", "uuid"]
@@ -249,7 +250,9 @@ def compile_filter(
     size limit (:data:`MAX_DEPTH`, :data:`MAX_CONDITIONS`, :data:`MAX_IN_VALUES`).
     Tree operators (``descendant_of``/``ancestor_of``) additionally need the
     request ``tenant_id``: every CTE level is tenant-scoped, so a corrupted
-    cross-tenant link can never match.
+    cross-tenant link can never match. So does a custom field that is not text,
+    whose cast must not meet another tenant's value
+    (:mod:`erp_core.custom_values`).
     """
     if filter is None:
         return None
@@ -379,7 +382,7 @@ def _compile_condition(
             f"{path}.op: unsupported operator {op!r}; supported: {', '.join(SUPPORTED_OPERATORS)}",
             path=path,
         )
-    target = _target_expression(field)
+    target = _target_expression(field, tenant_id)
     if op == "is_null":
         return _compile_is_null(target, value, path)
     if op == "in":
@@ -558,44 +561,22 @@ def _compile_tree(
     return sa.exists(sa.select(sa.literal(1)).select_from(cte).where(match))
 
 
-def _target_expression(field: FilterField) -> ColumnElement[Any]:
-    """SQL expression for a field: bare column, or ``custom ->> 'key'`` cast.
+def _target_expression(field: FilterField, tenant_id: UUID | str | None) -> ColumnElement[Any]:
+    """SQL expression for a field: bare column, or the custom field's typed value.
 
     With ``table_alias`` the expression renders against the joined table
     (``"j0"."status"``, ``j0.custom ->> 'key'``); otherwise the base table.
     """
+    if field.custom_key is not None:
+        if tenant_id is None and field.fieldtype != "text":
+            raise ValueError(f"custom field {field.name!r} needs the request tenant to be cast")
+        tenant = sa.literal(None if tenant_id is None else UUID(str(tenant_id)), sa.Uuid())
+        return custom_value(
+            field.custom_key, field.fieldtype, tenant=tenant, table=field.table_alias
+        )
     if field.table_alias is None:
-        if field.custom_key is None:
-            return sa.column(field.column)
-        text = sa.column(field.column).op("->>")(sa.literal(field.custom_key))
-        return _cast_custom_text(text, field)
-    aliased_table = sa.table(field.table_alias, sa.column(field.column))
-    aliased_column = aliased_table.c[field.column]
-    if field.custom_key is None:
-        return aliased_column
-    text = aliased_column.op("->>")(sa.literal(field.custom_key))
-    return _cast_custom_text(text, field)
-
-
-def _cast_custom_text(text: ColumnElement[Any], field: FilterField) -> ColumnElement[Any]:
-    """Cast JSONB-extracted text to the custom field's storage type (§6.5)."""
-    if field.fieldtype == "text":
-        return text
-    if field.fieldtype == "int":
-        return text.cast(sa.BigInteger())
-    if field.fieldtype == "decimal":
-        return text.cast(sa.Numeric())
-    if field.fieldtype == "boolean":
-        return text.cast(sa.Boolean())
-    if field.fieldtype == "date":
-        return text.cast(sa.Date())
-    if field.fieldtype == "datetime":
-        return text.cast(sa.DateTime(timezone=True))
-    if field.fieldtype == "time":
-        return text.cast(sa.Time())
-    if field.fieldtype == "uuid":
-        return text.cast(sa.Uuid())
-    raise AssertionError(f"unreachable fieldtype {field.fieldtype!r}")
+        return sa.column(field.column)
+    return sa.table(field.table_alias, sa.column(field.column)).c[field.column]
 
 
 def _compare(target: ColumnElement[Any], op: str, value: CoercedValue) -> ColumnElement[bool]:

@@ -362,3 +362,35 @@ async def test_navigation_includes_runtime_bundle_entry(
         item["path"] == "/t99" and item["section"] == "Extras" and item["label"] == "T99 Board"
         for item in body["navigation"]
     )
+
+
+async def test_navigation_leaves_out_the_bundle_of_a_blocked_module(
+    bundle_env: dict[str, Any],
+) -> None:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    profile_id = uuid.uuid4()
+    tenant_id = bundle_env["tenant_id"]
+    try:
+        await admin.execute(
+            "INSERT INTO core.module_profile (id, tenant_id, name, blocked_modules)"
+            " VALUES ($1, $2, 'No bundle', ARRAY[$3])",
+            profile_id,
+            tenant_id,
+            MODULE,
+        )
+        await admin.execute(
+            "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id)"
+            " VALUES ($1, $2, $3)",
+            tenant_id,
+            bundle_env["user_id"],
+            profile_id,
+        )
+        body = (
+            await _get(_app_for(_member(bundle_env), ("Tenant Admin",)), "/api/v1/meta/navigation")
+        ).json()
+    finally:
+        await admin.execute("DELETE FROM core.user_module_profile WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM core.module_profile WHERE tenant_id = $1", tenant_id)
+        await admin.close()
+    assert not [item for item in body["navigation"] if item["path"] == "/t99"]
+    assert MODULE not in body["enabled_modules"]

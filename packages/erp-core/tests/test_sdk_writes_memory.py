@@ -62,10 +62,11 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``skip_workflow`` on submit and cancel, 1.7.0 ``provided_fields``,
     # ``amended_from``, ``features`` and ``services`` on the hook context,
     # 1.8.0 ``query.sees_every_row``, 1.9.0 the
-    # ``before_transition`` hook, 1.10.0 ``order_sql`` on the sort plan.
-    assert sdk.SDK_VERSION == "1.10.0"
+    # ``before_transition`` hook, 1.10.0 ``order_sql`` on the sort plan,
+    # 1.11.0 ``new_rows`` on the hook context.
+    assert sdk.SDK_VERSION == "1.11.0"
     assert isinstance(sdk.SortPlan.order_sql, property)
-    for member in ("provided_fields", "amended_from", "features", "services"):
+    for member in ("provided_fields", "amended_from", "new_rows", "features", "services"):
         assert isinstance(getattr(sdk.HookContext, member), property), member
     assert "sees_every_row" in sdk_query.__all__
     assert "before_transition" in HOOK_EVENTS

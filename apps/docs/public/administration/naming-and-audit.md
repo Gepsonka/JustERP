@@ -10,8 +10,8 @@ by its module — you never type an id. Customers are numbered
 `CUST-00001`, `CUST-00002`, and so on. Names are allocated from a
 per-tenant counter, so two people creating records at the same time never
 receive the same name; a yearly or monthly series restarts at 1 when the
-period changes, which means numbers can have gaps. A failed save can also
-burn a number — gaps are normal and names are never reused.
+period changes, which means numbers can have gaps. A save that fails late,
+for example because a value is already in use, can also burn a number — gaps are normal and names are never reused.
 
 ## History and audit
 
