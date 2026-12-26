@@ -53,6 +53,8 @@ Surface:
 - **documents under an approval workflow** (since 1.6.0) —
   ``skip_workflow="reason"`` on :func:`submit_document` and
   :func:`cancel_document`, for documents the system derives itself;
+- **the hook ``before_transition``** (since 1.7.0) — refuses a workflow step
+  with the module's own message (:mod:`erp_core.hooks`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -209,7 +211,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.6.0"
+SDK_VERSION = "1.7.0"
 
 
 # ---------------------------------------------------------------------------

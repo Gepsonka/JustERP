@@ -48,8 +48,8 @@ action looks up a workflow transition by name. One name may leave several
 states: the document's state picks the transition. The handler
 checks, in this order, the `write` grant (owner-blind) plus row
 visibility, role intersection (403), optimistic lock (409), state match
-(400), condition (400) and `require_comment` (400, stored through the
-comments), then UPDATEs
+(400), the module's `before_transition` hooks, condition (400) and
+`require_comment` (400, stored through the comments), then UPDATEs
 `docstatus` + `workflow_state` (+1 version) and emits
 `{entity}.workflow.transition`, `{entity}.workflow.{state}`, plus
 `{entity}.submitted`/`cancelled` and `on_success` when they apply.

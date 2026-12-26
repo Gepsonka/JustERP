@@ -64,11 +64,19 @@ follow the same before → main → after pattern for their own pairs):
 
 ```
 before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+before_transition (every workflow step, before its condition)
 before_submit -> on_submit
 before_cancel -> on_cancel
 before_update -> [UPDATE] -> after_update
 before_delete -> [DELETE] -> after_delete
 ```
+
+`before_transition` (since SDK 1.7.0) refuses a workflow step with a message
+of your own. Its `doc` is not the document but the step: `transition`,
+`from_state`, `to_state` and the `docstatus` afterwards; `ctx.document_id` is
+the document. It runs before the document is locked, so do not write or emit
+there, and repeat a check that must hold at the moment of the submit in
+`before_submit`.
 
 ## Rules
 

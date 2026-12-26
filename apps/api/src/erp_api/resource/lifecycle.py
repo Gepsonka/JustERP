@@ -849,6 +849,25 @@ async def run_workflow_transition(
         )
     transition = _require_transition_role(engine, entity_key, open_now)
     expected = _require_action_version(body, entity_key=entity_key, action=action)
+    target = _workflow_state(workflow, transition.get("to"), entity_key=entity_key)
+    new_docstatus = int(target.get("docstatus", 0))
+    # Before the condition, so that a module can say what is wrong in its own words.
+    await engine.registries.hooks.dispatch(
+        entity_key,
+        "before_transition",
+        {
+            "transition": action,
+            "from_state": current_state,
+            "to_state": str(target["name"]),
+            "docstatus": new_docstatus,
+        },
+        RequestHookContext(
+            tenant_id=engine.tenant_id,
+            user_id=engine.user_id,
+            engine=engine,
+            document_id=document_id,
+        ),
+    )
     condition = transition.get("condition")
     if isinstance(condition, str) and condition.strip():
         satisfied = evaluate_transition_condition(
@@ -867,8 +886,6 @@ async def run_workflow_transition(
             f"{entity_key} transition {action!r} needs a comment",
             field_errors=[{"field": "comment", "message": "this transition needs a comment"}],
         )
-    target = _workflow_state(workflow, transition.get("to"), entity_key=entity_key)
-    new_docstatus = int(target.get("docstatus", 0))
     hook_events: tuple[HookEvent, HookEvent] | None = None
     if old_docstatus == 0 and new_docstatus == 1:
         hook_events = ("before_submit", "on_submit")

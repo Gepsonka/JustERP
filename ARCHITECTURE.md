@@ -1056,6 +1056,7 @@ Hooks let a module react to **another module's** entity without touching its con
 
 ```
 before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+before_transition (every workflow step, before its condition)
 before_submit -> on_submit
 before_cancel -> on_cancel
 before_update -> [UPDATE] -> after_update
