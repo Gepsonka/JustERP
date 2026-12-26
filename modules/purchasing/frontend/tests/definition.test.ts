@@ -9,7 +9,6 @@ describe("purchasing frontend module", () => {
       "purchasing.PurchaseOrder.form.actions": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

@@ -1,5 +1,4 @@
 import type {
-  FrontendAction,
   FrontendModule,
   FrontendNavigationEntry,
   FrontendRoute,
@@ -8,42 +7,30 @@ import type {
 } from "./define-module.js";
 
 /**
- * Standard slot names every module may target (ARCHITECTURE.md §17.4).
- * `{entity}` is an entity key such as `test.Customer`; `{tabId}` is the id of
- * a `tab` layout element.
+ * Every place a module can add components to (ARCHITECTURE.md §17.4). The app
+ * renders each of them: `apps/web/src/modules/places.test.ts` fails on a name
+ * without an outlet. `{entity}` is an entity key such as `test.Customer`.
  */
 export const STANDARD_SLOT_NAMES: readonly string[] = [
-  "{entity}.form.header",
-  "{entity}.form.sidebar",
   "{entity}.form.footer",
   "{entity}.form.actions",
-  "{entity}.form.tab:{tabId}",
   "{entity}.list.toolbar",
   "{entity}.list.row_actions",
   "app.dashboard.widgets",
-  "app.navbar.right",
   "app.header.actions",
   "app.mobile.tabs",
 ];
 
-const ENTITY_KEY_PATTERN = "[A-Za-z_][\\w]*\\.[A-Za-z_][\\w]*";
-const ENTITY_SLOT_SUFFIX =
-  "(?:form\\.header|form\\.sidebar|form\\.footer|form\\.actions|form\\.tab:[\\w-]+|list\\.toolbar|list\\.row_actions)";
-const ENTITY_SLOT_PATTERN = new RegExp(`^${ENTITY_KEY_PATTERN}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
-const TEMPLATE_SLOT_PATTERN = new RegExp(`^\\{entity\\}\\.(?:${ENTITY_SLOT_SUFFIX})$`);
+const TEMPLATE_PREFIX = "{entity}.";
+const ENTITY_SLOT_PATTERN = /^[A-Za-z_]\w*\.[A-Za-z_]\w*\.(.+)$/;
 
-/** True for the `app.*` shell slots (dashboard, navbar, header actions, mobile tabs) and `{entity}.*` slots. */
+/**
+ * True for a place of {@link STANDARD_SLOT_NAMES}: as it stands there
+ * (`{entity}.list.toolbar` serves every list), or for one entity
+ * (`test.Customer.list.toolbar`).
+ */
 export function isStandardSlotName(name: string): boolean {
-  return (
-    name === "app.dashboard.widgets" ||
-    name === "app.navbar.right" ||
-    name === "app.header.actions" ||
-    name === "app.mobile.tabs" ||
-    ENTITY_SLOT_PATTERN.test(name) ||
-    // Generic contributions serve every entity (e.g. the import/export
-    // list toolbar): `{entity}.list.toolbar` matches all lists.
-    TEMPLATE_SLOT_PATTERN.test(name)
-  );
+  return STANDARD_SLOT_NAMES.includes(name) || templateSlotName(name) !== null;
 }
 
 /**
@@ -53,10 +40,20 @@ export function isStandardSlotName(name: string): boolean {
  * entity's region without enumerating entities it must not know.
  */
 export function templateSlotName(name: string): string | null {
-  const match = new RegExp(`^(${ENTITY_KEY_PATTERN})\\.(${ENTITY_SLOT_SUFFIX})$`).exec(name);
-  if (match === null) return null;
-  return `{entity}.${match[2]}`;
+  const region = ENTITY_SLOT_PATTERN.exec(name)?.[1];
+  if (region === undefined) return null;
+  const template = `${TEMPLATE_PREFIX}${region}`;
+  return STANDARD_SLOT_NAMES.includes(template) ? template : null;
 }
+
+/** What a module definition may hold; anything else would never be shown. */
+const DEFINITION_KEYS = [
+  "name",
+  "widgets",
+  "slots",
+  "routes",
+  "navigation",
+] satisfies (keyof FrontendModule)[];
 
 /** A slot contribution with the module that registered it (stable render key). */
 export interface SlotEntry {
@@ -65,7 +62,7 @@ export interface SlotEntry {
 }
 
 /**
- * Registries for frontend extensions: widgets, slots, routes, actions and
+ * Registries for frontend extensions: widgets, slots, routes and
  * navigation (ARCHITECTURE.md §17.4).
  *
  * Modules register in dependency order. Registration validates standard slot
@@ -81,7 +78,6 @@ export class FrontendRegistry {
   private moduleNames = new Set<string>();
   private widgetOwners = new Map<string, string>();
   private routeOwners = new Map<string, string>();
-  private actionOwners = new Map<string, string>();
   private navigationOwners = new Map<string, string>();
   private typeDefaults = new Map<string, WidgetComponent>();
   private enabled: Set<string> | null = null;
@@ -116,7 +112,7 @@ export class FrontendRegistry {
 
   /**
    * Remove one module and every ownership claim it holds (widgets,
-   * routes, actions, navigation), so a newer runtime bundle can replace
+   * routes, navigation), so a newer runtime bundle can replace
    * the build-time module of the same name. Returns false when nothing
    * was registered under `name`.
    */
@@ -125,12 +121,7 @@ export class FrontendRegistry {
     if (index === -1) return false;
     this.modules.splice(index, 1);
     this.moduleNames.delete(name);
-    for (const owners of [
-      this.widgetOwners,
-      this.routeOwners,
-      this.actionOwners,
-      this.navigationOwners,
-    ]) {
+    for (const owners of [this.widgetOwners, this.routeOwners, this.navigationOwners]) {
       for (const [key, owner] of [...owners]) {
         if (owner === name) owners.delete(key);
       }
@@ -149,14 +140,25 @@ export class FrontendRegistry {
         `Duplicate frontend module "${mod.name}". Each module may register only once.`,
       );
     }
+    this.checkKeys(mod);
     this.checkWidgets(mod);
     this.checkSlots(mod);
     this.checkRoutes(mod);
-    this.checkActions(mod);
     this.checkNavigation(mod);
     this.moduleNames.add(mod.name);
     this.modules.push(mod);
     this.bump();
+  }
+
+  private checkKeys(mod: FrontendModule): void {
+    const known: readonly string[] = DEFINITION_KEYS;
+    const unknown = Object.keys(mod).find((key) => !known.includes(key));
+    if (unknown !== undefined) {
+      throw new Error(
+        `Unknown key "${unknown}" in frontend module "${mod.name}": the app shows nothing for it. ` +
+          `Known keys: ${known.join(", ")}.`,
+      );
+    }
   }
 
   private checkWidgets(mod: FrontendModule): void {
@@ -201,32 +203,6 @@ export class FrontendRegistry {
         );
       }
       this.routeOwners.set(route.path, mod.name);
-    }
-  }
-
-  private actionKey(action: FrontendAction): string {
-    return `${action.entity} ${action.placement} "${action.label}"`;
-  }
-
-  private checkActions(mod: FrontendModule): void {
-    for (const action of mod.actions ?? []) {
-      if (
-        action.entity.length === 0 ||
-        action.placement.length === 0 ||
-        action.label.length === 0
-      ) {
-        throw new Error(
-          `Action in frontend module "${mod.name}" needs a non-empty "entity", "placement" and "label".`,
-        );
-      }
-      const key = this.actionKey(action);
-      const owner = this.actionOwners.get(key);
-      if (owner !== undefined) {
-        throw new Error(
-          `Duplicate action ${key} registered by frontend modules "${owner}" and "${mod.name}". Each entity + placement + label may be registered only once.`,
-        );
-      }
-      this.actionOwners.set(key, mod.name);
     }
   }
 
@@ -376,22 +352,6 @@ export class FrontendRegistry {
       .filter((mod) => this.isEnabled(mod.name))
       .flatMap((mod) => mod.routes ?? [])
       .filter((route) => this.isFeatureAvailable(route.feature));
-  }
-
-  /**
-   * Actions of all enabled modules, in module registration order.
-   * Pass `entity` (and optionally `placement`) to narrow to one surface.
-   */
-  getActions(entity?: string, placement?: string): FrontendAction[] {
-    return this.modules
-      .filter((mod) => this.isEnabled(mod.name))
-      .flatMap((mod) => mod.actions ?? [])
-      .filter((action) => this.isFeatureAvailable(action.feature))
-      .filter(
-        (action) =>
-          (entity === undefined || action.entity === entity) &&
-          (placement === undefined || action.placement === placement),
-      );
   }
 
   /** Navigation entries of enabled modules with an available feature, in module order. */

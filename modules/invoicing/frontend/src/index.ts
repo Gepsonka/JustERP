@@ -37,6 +37,5 @@ export default defineFrontendModule({
     "purchasing.PurchaseReceipt.form.actions": MakeInvoiceButton,
   },
   routes: [],
-  actions: [],
   navigation: [],
 });
