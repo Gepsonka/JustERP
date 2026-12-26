@@ -1,7 +1,7 @@
 import type { EntityMeta, FieldDef, LayoutNode } from "@justerp/engine";
 
 /** Field names a form layout shows, in order; parts a tenant hid are skipped. */
-function shownFields(nodes: LayoutNode[]): string[] {
+export function shownFields(nodes: LayoutNode[]): string[] {
   return nodes.flatMap((node) => {
     if ("field" in node) return node.field.hidden === true ? [] : [node.field.field];
     if ("tab" in node) return node.tab.hidden === true ? [] : shownFields(node.children ?? []);

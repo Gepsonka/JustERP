@@ -1,7 +1,14 @@
 import { frontendRegistry, useI18n, type FrontendRoute } from "@justerp/engine";
 import { ErrorBoundary } from "@justerp/ui";
-import { type JSX, useMemo, useSyncExternalStore } from "react";
-import { BrowserRouter, Navigate, Route, Routes } from "react-router-dom";
+import { type JSX, useMemo, useState, useSyncExternalStore } from "react";
+import {
+  createBrowserRouter,
+  Navigate,
+  Route,
+  RouterProvider,
+  Routes,
+  useRouteError,
+} from "react-router-dom";
 import { AccessLayout } from "./access/AccessLayout.js";
 import { InspectorPage } from "./access/InspectorPage.js";
 import { MatrixPage } from "./access/MatrixPage.js";
@@ -278,6 +285,23 @@ export function AppRoutes(): JSX.Element {
   );
 }
 
+/** Hands a crash above every route boundary on to the app's own fallback. */
+function RethrowRouteError(): never {
+  throw useRouteError();
+}
+
+/**
+ * The browser router. A data router, because only that can hold back a
+ * navigation while a form has unsaved input (`NavigationGuard`); the routes
+ * themselves stay in {@link AppRoutes}, where modules add theirs.
+ */
+function AppRouter(): JSX.Element {
+  const [router] = useState(() =>
+    createBrowserRouter([{ path: "*", Component: AppRoutes, ErrorBoundary: RethrowRouteError }]),
+  );
+  return <RouterProvider router={router} />;
+}
+
 /**
  * App shell: auth session, metadata routes, and the `?gallery` widget
  * playground in dev. Real navigation lands in ticket #40.
@@ -304,9 +328,7 @@ export function App(): JSX.Element {
       <AuthProvider>
         <I18nSetup>
           <UpdatePrompt />
-          <BrowserRouter>
-            <AppRoutes />
-          </BrowserRouter>
+          <AppRouter />
         </I18nSetup>
       </AuthProvider>
     </ErrorBoundary>

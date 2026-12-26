@@ -244,10 +244,15 @@ function BoardHeader({ entity, label }: { entity: string; label: string }): JSX.
   const navigate = useNavigate();
   return (
     <div className="mb-3 flex flex-wrap items-start justify-between gap-2">
-      <h1 className="break-words text-2xl font-semibold tracking-tight">{label}</h1>
-      <div className="flex shrink-0 items-center gap-2">
+      <h1 className="break-words text-2xl font-semibold tracking-tight max-md:sr-only">{label}</h1>
+      <div className="flex flex-wrap items-center gap-2 md:shrink-0">
         <CustomizeButton entity={entity} entityLabel={label} />
-        <Button type="button" onClick={() => void navigate(`/app/${entity}/new`)}>
+        <Button
+          type="button"
+          onClick={() => void navigate(`/app/${entity}/new`)}
+          // Phones have "+" in the title bar instead.
+          className="max-md:hidden"
+        >
           New
         </Button>
       </div>

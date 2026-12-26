@@ -1,15 +1,20 @@
 import {
   recordTitle,
-  stateStyleTone,
   useI18n,
   type Document,
   type EntityMeta,
   type WorkflowDefinition,
 } from "@justerp/engine";
-import { Checkbox, StatusBadge, formatFieldValue, type StatusTone } from "@justerp/ui";
+import { Checkbox, StatusBadge, formatFieldValue } from "@justerp/ui";
 import type { JSX } from "react";
 import { Link } from "react-router-dom";
-import { formatCellValue, recordName, toneForStatus, type ColumnSpec } from "./listColumns.js";
+import {
+  badgeTone,
+  formatCellValue,
+  recordName,
+  type ColumnSpec,
+  type ListRecord,
+} from "./listColumns.js";
 import { cardFields } from "./recordCardFields.js";
 import { useLinkTitles } from "./useLinkTitles.js";
 
@@ -18,8 +23,7 @@ export interface RecordCardsProps {
   meta: EntityMeta;
   specs: ColumnSpec[];
   workflow: WorkflowDefinition | null;
-  /** Records of the current page with their stable ids. */
-  records: { id: string; record: Document }[];
+  records: ListRecord[];
   selected: ReadonlySet<string>;
   onSelect: (id: string, checked: boolean) => void;
   onSelectAll: (checked: boolean) => void;
@@ -63,11 +67,6 @@ export function RecordCards({
     });
   }
 
-  function tone(value: string): StatusTone {
-    if (status?.field !== "workflow_state" || workflow === null) return toneForStatus(value);
-    return stateStyleTone(workflow.states.find((state) => state.name === value)?.style);
-  }
-
   const selectedCount = records.filter(({ id }) => selected.has(id)).length;
   const allSelected = selectedCount === records.length;
 
@@ -109,8 +108,8 @@ export function RecordCards({
                       <span className="block truncate text-xs text-muted-foreground">{name}</span>
                     )}
                   </span>
-                  {typeof state === "string" && state !== "" && (
-                    <StatusBadge tone={tone(state)}>{state}</StatusBadge>
+                  {status !== undefined && typeof state === "string" && state !== "" && (
+                    <StatusBadge tone={badgeTone(status, state, workflow)}>{state}</StatusBadge>
                   )}
                 </span>
                 {details.map((spec) => {

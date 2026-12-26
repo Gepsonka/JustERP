@@ -1,9 +1,11 @@
 import {
   fieldLabel,
+  stateStyleTone,
   type Document,
   type EntityMeta,
   type FieldDef,
   type LayoutNode,
+  type WorkflowDefinition,
 } from "@justerp/engine";
 import type { StatusTone } from "@justerp/ui";
 
@@ -86,6 +88,22 @@ export function toneForStatus(value: string): StatusTone {
   if (/pending|lead|new|trial|draft|progress/.test(normalized)) return "info";
   if (/fail|error|overdue|cancel|block|bann/.test(normalized)) return "danger";
   return "neutral";
+}
+
+/** Badge tone of a select value: the workflow's style for its state, else by keyword. */
+export function badgeTone(
+  spec: ColumnSpec,
+  value: string,
+  workflow: WorkflowDefinition | null,
+): StatusTone {
+  if (spec.field !== "workflow_state" || workflow === null) return toneForStatus(value);
+  return stateStyleTone(workflow.states.find((state) => state.name === value)?.style);
+}
+
+/** A record of the current page with its stable id. */
+export interface ListRecord {
+  id: string;
+  record: Document;
 }
 
 /**

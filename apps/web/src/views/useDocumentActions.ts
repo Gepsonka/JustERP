@@ -23,6 +23,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { forgetUnsavedChanges } from "../app/unsavedChanges.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -39,8 +40,13 @@ export function documentValues(meta: EntityMeta, doc: Document): Record<string, 
   for (const field of meta.fields) {
     // Read-only fields still render (totals, a server-computed tax
     // breakdown): they belong in the form state, while submitPayload keeps
-    // them out of the wire body. Computed fields have no storage.
-    if (field.type === "computed") continue;
+    // them out of the wire body. Computed fields have no storage, but the
+    // form knows them: leaving the key out would make it count as changed as
+    // soon as such a field appears.
+    if (field.type === "computed") {
+      values[field.name] = undefined;
+      continue;
+    }
     const value: unknown = doc[field.name];
     values[field.name] = value === undefined ? (field.default ?? null) : value;
   }
@@ -99,9 +105,20 @@ function storedIds(value: unknown): string[] {
   return ids;
 }
 
+/** Form path of a server field name: `qty`, or `lines.1.qty` for `lines[1].qty`. */
+function formPath(meta: EntityMeta, name: string): string | null {
+  if (meta.fields.some((field) => field.name === name)) return name;
+  const cell = /^([^[\].]+)\[(\d+)\]\.([^[\].]+)$/.exec(name);
+  if (cell === null) return null;
+  const [, table, row, column] = cell;
+  const columns = meta.fields.find((field) => field.name === table)?.options?.fields ?? [];
+  return columns.some((field) => field.name === column) ? `${table}.${row}.${column}` : null;
+}
+
 /**
- * Map server field errors onto the form. Returns messages for fields that do
- * not exist in the metadata so the caller can surface them as a form error.
+ * Map server field errors onto the form, cells of child rows included.
+ * Returns messages for fields that do not exist in the metadata so the
+ * caller can surface them as a form error.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
@@ -110,8 +127,9 @@ export function applyFieldErrors(
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
-    if (meta.fields.some((field) => field.name === item.field)) {
-      setError(item.field, { type: "server", message: item.message });
+    const path = formPath(meta, item.field);
+    if (path !== null) {
+      setError(path, { type: "server", message: item.message });
     } else {
       stray.push(`${item.field}: ${item.message}`);
     }
@@ -138,6 +156,8 @@ export interface DocumentActionsOptions {
   workflowState?: string | null;
   docstatus?: DocLifecycleStatus | null;
   isSubmittable?: boolean;
+  /** A child row is open in its own sheet: keep what is on screen until it closes. */
+  rowOpen?: boolean;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -176,6 +196,7 @@ export function useDocumentActions({
   workflowState = null,
   docstatus = null,
   isSubmittable = false,
+  rowOpen = false,
   reloadDocument,
 }: DocumentActionsOptions) {
   const navigate = useNavigate();
@@ -205,6 +226,9 @@ export function useDocumentActions({
   const serverBaseline = useRef<string | null>(
     doc === undefined ? null : JSON.stringify(documentValues(meta, doc)),
   );
+  // Bumped on every failed save or action, so the view can show the problem.
+  const [failures, setFailures] = useState(0);
+  const noteFailure = (): void => setFailures((count) => count + 1);
   // Bumped on every clean server adopt so attachment widgets rehydrate.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const userId = useSessionStore((state) => state.userId);
@@ -240,6 +264,9 @@ export function useDocumentActions({
   // this: identical refetches never raise the banner.
   useEffect(() => {
     if (version === syncedVersion.current && doc === lastServerDoc.current) return;
+    // The rows must not change under an open row. A dirty form goes on to the
+    // banner below; a clean one adopts the new state once the row is closed.
+    if (rowOpen && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
     lastServerDoc.current = doc;
     if (doc === undefined) {
@@ -297,7 +324,7 @@ export function useDocumentActions({
     // Same-version adopts leave `currentVersion` unchanged, so bump the
     // nonce so attachment widgets rehydrate the adopted raw ids.
     if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
-  }, [version, doc, settingsMode, documentId, isDirty, meta, reset]);
+  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, meta, reset]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
@@ -426,6 +453,7 @@ export function useDocumentActions({
       await attempt.afterSuccess?.(saved);
       return saved;
     } catch (caught) {
+      noteFailure();
       if (caught instanceof ApiError) {
         const hasFieldErrors = caught.fieldErrors.length > 0;
         if (caught.status === 409 && !hasFieldErrors) {
@@ -552,10 +580,15 @@ export function useDocumentActions({
   /** Save button path: keep the `Promise<void>` shape so `isSubmitting` tracks the flight. */
   async function onSubmit(values: Record<string, unknown>): Promise<void> {
     const saved = await saveDocument(values);
-    if (saved === null) return;
+    if (saved === null) {
+      noteFailure();
+      return;
+    }
     if (!settingsMode && documentId === null) {
       const id: unknown = saved.id;
       if (typeof id === "string" && id !== "") {
+        // Saved just now, on the way to its own page: nothing to ask about.
+        forgetUnsavedChanges();
         void navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
       }
     }
@@ -573,6 +606,7 @@ export function useDocumentActions({
   ): Promise<void> {
     if (documentId === null || currentVersion === null) {
       setServerError(t("form.lifecycle.no_version"));
+      noteFailure();
       return;
     }
     if (actionInFlight.current) return;
@@ -585,11 +619,17 @@ export function useDocumentActions({
             () => resolve(null),
           )();
         });
-        if (savedValues === null) return;
+        if (savedValues === null) {
+          noteFailure();
+          return;
+        }
         let submitVersion = currentVersion;
         if (isDirty) {
           const savedDoc = await saveDocument(savedValues);
-          if (savedDoc === null) return;
+          if (savedDoc === null) {
+            noteFailure();
+            return;
+          }
           const nextVersion: unknown = savedDoc.version;
           submitVersion = typeof nextVersion === "number" ? nextVersion : currentVersion;
         }
@@ -669,6 +709,9 @@ export function useDocumentActions({
     isSubmitting,
     errors,
     serverError,
+    setServerError,
+    failures,
+    noteFailure,
     conflict,
     currentVersion,
     transitioning,

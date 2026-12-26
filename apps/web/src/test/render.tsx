@@ -14,6 +14,8 @@ import { MemoryRouter } from "react-router-dom";
 export interface RenderWithProvidersOptions extends Omit<RenderOptions, "wrapper"> {
   route?: string;
   language?: string;
+  /** Pass one to refetch from the test, like a live update does. */
+  queryClient?: QueryClient;
 }
 
 /**
@@ -37,9 +39,18 @@ export function testI18nMessages(): Catalog {
   return testMessages ?? {};
 }
 
+export function testQueryClient(): QueryClient {
+  return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+}
+
 export function renderWithProviders(
   ui: ReactElement,
-  { route = "/", language = "en", ...options }: RenderWithProvidersOptions = {},
+  {
+    route = "/",
+    language = "en",
+    queryClient = testQueryClient(),
+    ...options
+  }: RenderWithProvidersOptions = {},
 ): ReturnType<typeof render> {
   registerDefaultWidgets(frontendRegistry);
   useSessionStore.getState().setSession({
@@ -48,10 +59,6 @@ export function renderWithProviders(
     email: "test@example.com",
     accessToken: "test-token",
   });
-  const queryClient = new QueryClient({
-    defaultOptions: { queries: { retry: false, gcTime: Infinity } },
-  });
-
   function Wrapper({ children }: { children: ReactNode }): JSX.Element {
     return (
       <QueryClientProvider client={queryClient}>

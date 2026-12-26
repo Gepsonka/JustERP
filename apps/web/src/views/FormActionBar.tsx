@@ -12,7 +12,8 @@ export interface FormActionBarProps {
 /**
  * Phone form actions, pinned above the tab bar. The bar is sticky and last
  * in the form, so it takes its own space at the end of the page instead of
- * covering the last field, and it stays behind the on-screen keyboard.
+ * covering the last field, and it stays behind the on-screen keyboard. On a
+ * screen too short for pinned bars it scrolls with the page.
  */
 export function FormActionBar({ total, children }: FormActionBarProps): JSX.Element {
   const { t } = useI18n();
@@ -20,10 +21,12 @@ export function FormActionBar({ total, children }: FormActionBarProps): JSX.Elem
     <div
       role="group"
       aria-label={t("form.actions.bar")}
-      className="sticky bottom-[var(--shell-bottom,0px)] z-20 -mx-4 mt-4 flex flex-col gap-2 border-t border-border bg-card px-4 py-2"
+      className="sticky bottom-[var(--shell-bottom,0px)] z-20 -mx-4 mt-4 flex [@media(max-height:30rem)]:static flex-col gap-2 border-t border-border bg-card px-4 py-2"
     >
       {total === undefined ? null : <HeadlineTotal field={total} />}
-      <div className="flex flex-wrap gap-2 [&>*]:grow">{children}</div>
+      <div className="flex flex-wrap gap-2 [&>*]:grow [&_button]:h-auto [&_button]:min-w-0 [&_button]:max-w-full [&_button]:whitespace-normal [&>div>button]:w-full">
+        {children}
+      </div>
     </div>
   );
 }

@@ -1,4 +1,6 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import type { WorkflowDefinition } from "@justerp/engine";
+import { StatusBadge } from "@justerp/ui";
+import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -123,6 +125,101 @@ describe("<ListView> on a phone", () => {
     expect(all).toHaveAttribute("aria-checked", "mixed");
     await user.click(all);
     expect(screen.getByText("2 selected")).toBeInTheDocument();
+  });
+
+  it("goes back from descending to ascending, and to the default order", async () => {
+    const orders: (string | null)[] = [];
+    server.use(
+      http.get(`/api/v1/resource/${ORDER}`, ({ request }) => {
+        orders.push(new URL(request.url).searchParams.get("order_by"));
+        return HttpResponse.json({ items: orderRecords, next_cursor: null });
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={ORDER} />);
+    await screen.findByRole("link", { name: /ORD-0001/ });
+    const pick = async (name: string): Promise<void> => {
+      await user.click(screen.getByRole("combobox", { name: "Sort by" }));
+      await user.click(await screen.findByRole("option", { name }));
+    };
+
+    await pick("Reference");
+    await user.click(await screen.findByRole("button", { name: /^Ascending/ }));
+    await user.click(await screen.findByRole("button", { name: /^Descending/ }));
+    await waitFor(() => expect(orders.at(-1)).toBe("reference"));
+    await pick("Default order");
+    await waitFor(() => expect(orders.at(-1)).toBeNull());
+    expect(screen.queryByRole("button", { name: /scending/ })).not.toBeInTheDocument();
+  });
+
+  it("takes a card out of the selection again", async () => {
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={ORDER} />);
+    await screen.findByRole("link", { name: /ORD-0001/ });
+
+    const box = screen.getByRole("checkbox", { name: "Select ORD-0001" });
+    await user.click(box);
+    await user.click(box);
+    expect(box).not.toBeChecked();
+    expect(screen.queryByText(/selected/)).not.toBeInTheDocument();
+  });
+
+  it("leaves empty fields off the card, and keeps the id of a link it may not read", async () => {
+    const [first] = orderRecords;
+    server.use(
+      ...fakeBackend(ITEM, { meta: itemMeta, records: [] }),
+      ...fakeBackend(ORDER, {
+        meta: orderMeta,
+        records: [{ ...first, reference: null, order_date: "", main_item: "item-secret" }],
+      }),
+    );
+    renderWithProviders(<ListView entity={ORDER} />);
+
+    await screen.findByRole("link", { name: /ORD-0001/ });
+    await waitFor(() => expect(card(/ORD-0001/)).toHaveTextContent("Main itemitem-secret"));
+    expect(card(/ORD-0001/)).not.toHaveTextContent("Reference");
+    expect(card(/ORD-0001/)).not.toHaveTextContent("Order date");
+  });
+
+  it("colours the workflow state the way the workflow says", async () => {
+    const workflow = {
+      workflow: "W",
+      entity: ORDER,
+      state_field: "workflow_state",
+      initial_state: "Rejected",
+      states: [{ name: "Rejected", docstatus: 0, style: "success" }],
+      transitions: [],
+    } as unknown as WorkflowDefinition;
+    server.use(
+      ...fakeBackend(ORDER, {
+        meta: { ...orderMeta, workflow },
+        records: [{ ...orderRecords[0], workflow_state: "Rejected" }],
+      }),
+    );
+    renderWithProviders(<ListView entity={ORDER} />);
+
+    await screen.findByRole("link", { name: /ORD-0001/ });
+    const { container } = render(<StatusBadge tone="success">Rejected</StatusBadge>);
+    expect(within(card(/ORD-0001/)).getByText("Rejected").className).toBe(
+      container.firstElementChild?.className,
+    );
+  });
+
+  it("folds and counts the subtree filter of a tree", async () => {
+    server.use(
+      ...fakeBackend(ORDER, {
+        meta: { ...orderMeta, tree: { parent: "main_item", max_depth: 4 } },
+        records: orderRecords,
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ListView entity={ORDER} />);
+    await screen.findByRole("link", { name: /ORD-0001/ });
+
+    expect(screen.queryByLabelText("Descendant of")).not.toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Filters" }));
+    await user.type(screen.getByLabelText("Descendant of"), "x");
+    expect(screen.getByRole("button", { name: "Filters (1)" })).toBeInTheDocument();
   });
 
   it("pages with Previous and Next", async () => {

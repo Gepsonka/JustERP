@@ -34,6 +34,7 @@ import {
   SHARED_SPECIFIERS,
   sharedEntries,
   sharedFilesExist,
+  sharedRouterProviderPlugin,
   smokeTestEsmFiles,
   spliceImportMap,
   renderVersionsModule,
@@ -136,7 +137,11 @@ async function buildEntry(entry: SharedEntry, externals: string[]): Promise<void
     // shims (with dynamic `require("react")` calls browsers reject)
     // survive dead-code elimination and break the shared file.
     define: { "process.env.NODE_ENV": '"production"' },
-    plugins: [exactExternalPlugin(externals), rewriteSharedRequiresPlugin(SHARED_SPECIFIERS)],
+    plugins: [
+      sharedRouterProviderPlugin(),
+      exactExternalPlugin(externals),
+      rewriteSharedRequiresPlugin(SHARED_SPECIFIERS),
+    ],
     outfile: join(SHARED_DIR, entry.file),
     logLevel: "warning",
   });
@@ -151,6 +156,7 @@ const WORKSPACE_SOURCES = [
   join(REPO_ROOT, "packages", "engine-web", "src"),
   join(REPO_ROOT, "packages", "ui", "src"),
   join(REPO_ROOT, "packages", "erp-core", "src", "erp_core", "i18n", "catalogs"),
+  SCRIPTS_DIR,
 ];
 
 /** True when no workspace source is newer than the files built from it. */

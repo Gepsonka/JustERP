@@ -187,7 +187,9 @@ function CalendarHeader({
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
-        <h1 className="break-words text-2xl font-semibold tracking-tight">{label}</h1>
+        <h1 className="break-words text-2xl font-semibold tracking-tight max-md:sr-only">
+          {label}
+        </h1>
         <p aria-live="polite" className="text-sm text-muted-foreground">
           {mode === "month"
             ? monthLabel(anchor)
@@ -241,7 +243,12 @@ function CalendarHeader({
           </Button>
         </div>
         <CustomizeButton entity={entity} entityLabel={label} />
-        <Button type="button" onClick={() => void navigate(`/app/${entity}/new`)}>
+        <Button
+          type="button"
+          onClick={() => void navigate(`/app/${entity}/new`)}
+          // Phones have "+" in the title bar instead.
+          className="max-md:hidden"
+        >
           New
         </Button>
       </div>
