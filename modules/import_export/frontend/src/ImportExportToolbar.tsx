@@ -7,9 +7,10 @@
  * the toolbar shows neither button (hidden, not broken).
  *
  * The list passes its current view state through the slot props, so the
- * export dialog starts from the columns, filters and ordering on screen.
+ * export dialog starts from the columns, filters and ordering on screen,
+ * and what the server lets the caller do with these records.
  */
-import type { SlotProps } from "@justerp/engine";
+import { useI18n, type SlotProps } from "@justerp/engine";
 import { Button } from "@justerp/ui";
 import { Download, Upload } from "lucide-react";
 import { useState, type JSX } from "react";
@@ -29,6 +30,8 @@ export interface ImportExportToolbarProps extends SlotProps {
   orderBy?: unknown;
   /** Whether the caller may create these records; importing needs it. */
   canCreate?: unknown;
+  /** Whether the caller may export these records; reading them is not enough. */
+  canExport?: unknown;
 }
 
 function asColumns(value: unknown): ExportColumn[] {
@@ -60,14 +63,17 @@ function ImportExportToolbarInner({
   filters,
   orderBy,
   canCreate,
+  canExport,
 }: {
   entity: string;
   canCreate?: unknown;
+  canExport?: unknown;
   entityLabel?: unknown;
   columns?: unknown;
   filters?: unknown;
   orderBy?: unknown;
 }): JSX.Element {
+  const { t } = useI18n();
   const [importOpen, setImportOpen] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const label = typeof entityLabel === "string" ? entityLabel : entity;
@@ -77,13 +83,15 @@ function ImportExportToolbarInner({
       {canCreate !== false && (
         <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
           <Upload className="size-4" aria-hidden="true" />
-          Import
+          {t("import_export.import.action")}
         </Button>
       )}
-      <Button type="button" variant="outline" onClick={() => setExportOpen(true)}>
-        <Download className="size-4" aria-hidden="true" />
-        Export
-      </Button>
+      {canExport === true && (
+        <Button type="button" variant="outline" onClick={() => setExportOpen(true)}>
+          <Download className="size-4" aria-hidden="true" />
+          {t("import_export.export.action")}
+        </Button>
+      )}
       <ImportDialog
         entity={entity}
         entityLabel={label}

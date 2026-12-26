@@ -1,10 +1,10 @@
 /**
  * Export dialog (issue #52): columns checklist, format choice, the list's
- * current filters shown read-only, then start and download. Exports run
- * through the list's permission checks on the server; a 403 surfaces here
- * as an inline error because the client carries no rights signal.
+ * current filters shown read-only, then start and download. The server
+ * checks the export right at the start and again at the download, where a
+ * right lost since reads as 404: the file is gone for this person.
  */
-import { ApiError } from "@justerp/engine";
+import { ApiError, useI18n, type I18nContextValue } from "@justerp/engine";
 import {
   Button,
   Checkbox,
@@ -40,11 +40,10 @@ export interface ExportDialogProps {
   onOpenChange: (open: boolean) => void;
 }
 
-function errorMessage(error: unknown): string {
-  if (error instanceof ApiError && error.isForbidden()) {
-    return "You don't have permission to export these records.";
-  }
-  return error instanceof Error ? error.message : "Export failed — please retry.";
+function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
+  if (error instanceof ApiError && error.isForbidden()) return t("import_export.export.forbidden");
+  if (error instanceof ApiError && error.status === 404) return t("import_export.export.gone");
+  return error instanceof Error ? error.message : t("import_export.export.failed");
 }
 
 export function ExportDialog({
@@ -56,6 +55,7 @@ export function ExportDialog({
   open,
   onOpenChange,
 }: ExportDialogProps): JSX.Element {
+  const { t } = useI18n();
   const [selected, setSelected] = useState<string[] | null>(null);
   const [format, setFormat] = useState<"csv" | "xlsx">("csv");
   const [jobId, setJobId] = useState<string | null>(null);
@@ -93,15 +93,12 @@ export function ExportDialog({
     });
   }
 
-  async function handleExport(): Promise<void> {
+  function handleExport(): void {
     setDownloadError(null);
-    const result = await start.mutateAsync({
-      columns: checked,
-      filters: filters ?? null,
-      orderBy: orderBy ?? null,
-      format,
-    });
-    setJobId(result.job_id);
+    start.mutate(
+      { columns: checked, filters: filters ?? null, orderBy: orderBy ?? null, format },
+      { onSuccess: (result) => setJobId(result.job_id) },
+    );
   }
 
   async function handleDownload(id: string): Promise<void> {
@@ -112,7 +109,7 @@ export function ExportDialog({
       const url = saveDownloadedFile(file.blob, file.filename);
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (error) {
-      setDownloadError(errorMessage(error));
+      setDownloadError(errorMessage(error, t));
     } finally {
       setDownloading(false);
     }
@@ -128,19 +125,19 @@ export function ExportDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent aria-describedby={undefined}>
         <DialogHeader>
-          <DialogTitle>Export {entityLabel}</DialogTitle>
+          <DialogTitle>{t("import_export.export.title", { entity: entityLabel })}</DialogTitle>
           <DialogDescription>
             {filterCount > 0
-              ? `Exports ${filterCount} active filter${filterCount === 1 ? "" : "s"} in the current order.`
-              : "Exports the list in the current order."}{" "}
-            Formula starters are neutralized so spreadsheets never execute cell values.
+              ? t("import_export.export.scope_filtered", { count: filterCount })
+              : t("import_export.export.scope_all")}{" "}
+            {t("import_export.export.formulas")}
           </DialogDescription>
         </DialogHeader>
 
         {!done ? (
           <>
             <fieldset className="flex flex-col gap-2">
-              <legend className="text-sm font-medium">Columns</legend>
+              <legend className="text-sm font-medium">{t("import_export.export.columns")}</legend>
               <div className="max-h-48 overflow-auto rounded-md border border-border p-2">
                 {columns.map((column) => (
                   <div key={column.name} className="flex items-center gap-2 py-1">
@@ -153,10 +150,15 @@ export function ExportDialog({
                   </div>
                 ))}
               </div>
+              {checked.length === 0 ? (
+                <p role="alert" className="text-sm text-destructive">
+                  {t("import_export.export.no_columns")}
+                </p>
+              ) : null}
             </fieldset>
 
             <fieldset className="flex flex-col gap-2">
-              <legend className="text-sm font-medium">Format</legend>
+              <legend className="text-sm font-medium">{t("import_export.export.format")}</legend>
               <RadioGroup
                 value={format}
                 onValueChange={(value) => setFormat(value === "xlsx" ? "xlsx" : "csv")}
@@ -175,23 +177,25 @@ export function ExportDialog({
 
             {start.isError ? (
               <p role="alert" className="text-sm text-destructive">
-                {errorMessage(start.error)}
+                {errorMessage(start.error, t)}
               </p>
             ) : null}
           </>
         ) : (
           <div aria-live="polite" className="flex flex-col gap-2">
             <p className="text-sm">
-              Exported {start.data.summary.rows} row{start.data.summary.rows === 1 ? "" : "s"} as{" "}
-              {start.data.summary.format.toUpperCase()}.
+              {t("import_export.export.done", {
+                count: start.data.summary.rows,
+                format: start.data.summary.format.toUpperCase(),
+              })}
             </p>
             {start.data.summary.truncated ? (
               <p role="note" className="text-sm text-muted-foreground">
-                The export hit the row cap — narrow the filters and export again for the rest.
+                {t("import_export.export.truncated")}
               </p>
             ) : null}
             {liveJob !== undefined && liveJob.status !== "done" ? (
-              <p className="text-sm text-muted-foreground">Finishing… ({liveJob.status})</p>
+              <p className="text-sm text-muted-foreground">{t("import_export.export.finishing")}</p>
             ) : null}
             {downloadError !== null ? (
               <p role="alert" className="text-sm text-destructive">
@@ -203,16 +207,20 @@ export function ExportDialog({
 
         <DialogFooter>
           {!done ? (
-            <Button type="button" onClick={() => void handleExport()} disabled={start.isPending}>
+            <Button
+              type="button"
+              onClick={handleExport}
+              disabled={start.isPending || checked.length === 0}
+            >
               {start.isPending ? (
                 <>
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Exporting…
+                  {t("import_export.export.exporting")}
                 </>
               ) : (
                 <>
                   <Download className="size-4" aria-hidden="true" />
-                  Export
+                  {t("import_export.export.action")}
                 </>
               )}
             </Button>
@@ -225,12 +233,12 @@ export function ExportDialog({
               {downloading ? (
                 <>
                   <Loader2 className="size-4 animate-spin" aria-hidden="true" />
-                  Preparing…
+                  {t("import_export.export.preparing")}
                 </>
               ) : (
                 <>
                   <Download className="size-4" aria-hidden="true" />
-                  Download file
+                  {t("import_export.export.download")}
                 </>
               )}
             </Button>
