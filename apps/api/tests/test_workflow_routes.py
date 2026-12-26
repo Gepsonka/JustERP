@@ -136,7 +136,7 @@ def _boss(shop: dict[str, Any]) -> FastAPI:
 
 
 async def _walk(app: FastAPI, *actions: str, **fields: Any) -> dict[str, Any]:
-    document = await _create_widget(app, status="Active", **fields)
+    document: dict[str, Any] = await _create_widget(app, status="Active", **fields)
     for action in actions:
         moved = await _transition(app, document["id"], action, document["version"])
         assert moved.status_code == 200, moved.text
