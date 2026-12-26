@@ -169,40 +169,6 @@ async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict
     )
 
 
-async def _refuse_second_payment(engine: EngineHandle, line_id: UUID) -> None:
-    """Refuse a statement line that a payment was already created from.
-
-    Under an approval workflow the line stays open until someone matches the
-    approved payment, and a second click would pay twice. A payment that
-    another line took, or that was cancelled, does not count.
-    """
-    payment = await engine.tx.connection.fetchrow(
-        "SELECT p.name, p.docstatus FROM payments.payment_entry p"
-        " WHERE p.tenant_id = $1 AND p.statement_line = $2 AND p.docstatus IN (0, 1)"
-        " AND p.deleted_at IS NULL AND NOT EXISTS ("
-        " SELECT 1 FROM payments.bank_statement_line l WHERE l.tenant_id = p.tenant_id"
-        " AND l.payment_entry = p.id AND l.deleted_at IS NULL)"
-        " ORDER BY p.docstatus DESC, p.name LIMIT 1",
-        engine.tenant_id,
-        line_id,
-    )
-    if payment is None:
-        return
-    name = str(payment["name"])
-    if int(payment["docstatus"]) == 1:
-        raise errors.ConflictError(
-            f"Payment {name} was already created from this statement line: match it with the"
-            " line, or cancel it",
-            code="payments.error.payment_exists",
-            params={"payment": name},
-        )
-    raise errors.ConflictError(
-        f"Payment {name} for this statement line is still a draft: have it approved or delete it",
-        code="payments.error.draft_exists",
-        params={"payment": name},
-    )
-
-
 @router.post(
     "/invoices/{invoice_entity}/{invoice_id}/register-payment",
     summary="Record and submit a payment against an invoice",
@@ -477,7 +443,7 @@ async def create_payment_from_line(
         "currency_code": str(line["currency_code"]),
         "reference": line["reference"] or str(line["description"]),
     }
-    await _refuse_second_payment(engine, line_id)
+    await matching.refuse_second_payment(tx.connection, tenant_id=engine.tenant_id, line_id=line_id)
     created = await create_document(engine, PAYMENT_ENTRY, values)
     payment_id = UUID(str(created["id"]))
     await update(

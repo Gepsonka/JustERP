@@ -1415,6 +1415,45 @@ async def test_a_payment_from_a_line_waits_for_its_approval_workflow(
         await admin.close()
 
 
+async def test_an_amendment_still_belongs_to_its_statement_line(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """Else the line could be paid again beside the amendment (#424)."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    await _import(app, bank["id"])
+    listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
+    line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
+    path = f"/api/v1/payments/statement-lines/{line['id']}"
+
+    async def pay() -> Any:
+        return await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+
+    async def act(payment: dict[str, Any], action: str) -> Any:
+        return await api_request(
+            app,
+            "POST",
+            f"/api/v1/resource/payments.PaymentEntry/{payment['id']}/actions/{action}",
+            json={"version": payment["version"]},
+        )
+
+    original = (await pay()).json()["payment"]
+    assert (await api_request(app, "POST", f"{path}/unmatch")).status_code == 200
+    cancelled = (await act(original, "cancel")).json()
+    amended = await act(cancelled, "amend")
+    assert amended.status_code == 200, amended.text
+    assert amended.json()["statement_line"] == line["id"]
+    # One payment for the line: no new one, and no second amendment.
+    for second in (await pay(), await act(cancelled, "amend")):
+        assert second.status_code == 409, second.text
+        assert amended.json()["name"] in second.json()["detail"]
+    submitted = await act(amended.json(), "submit")
+    assert submitted.status_code == 200, submitted.text
+    assert (await pay()).status_code == 409
+
+
 async def test_matching_does_not_wait_for_a_foreign_key(payments_tenants: dict[str, Any]) -> None:
     """A row being written for the payment holds ``KEY SHARE`` on it: no reason to wait."""
     tenants = payments_tenants

@@ -25,7 +25,7 @@ from erp_core import errors
 from erp_core.hooks import HookEvent
 from erp_core.sdk import NOW, update, update_where
 
-from erp_payments import posting
+from erp_payments import matching, posting
 from erp_payments.currency import valid_currency_code
 from erp_payments.documents import (
     ADVANCE_ACCOUNT,
@@ -162,6 +162,28 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
         document_id = await _payment_document_id(ctx, doc, tenant_id, connection)
         await posting.validate_draft_allocation_totals(
             connection, tenant_id=tenant_id, payment_id=document_id
+        )
+        original = ctx.amended_from
+        if original is not None and original.get("statement_line") is not None:
+            await keep_statement_line(
+                connection, tenant_id, document_id, UUID(str(original["statement_line"]))
+            )
+
+    async def keep_statement_line(
+        connection: Any, tenant_id: UUID, payment_id: UUID, line_id: UUID
+    ) -> None:
+        """An amendment still pays the original's statement line, and only one may."""
+        line = await connection.fetchval(
+            "SELECT id FROM payments.bank_statement_line"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
+            line_id,
+            tenant_id,
+        )
+        if line is None:
+            return
+        await matching.refuse_second_payment(connection, tenant_id=tenant_id, line_id=line_id)
+        await update(
+            connection, ENTRY_TABLE, payment_id, {"statement_line": line_id}, tenant_id=tenant_id
         )
 
     async def after_update(doc: Any, ctx: Any) -> None:

@@ -271,6 +271,7 @@ def _purchase_values(world: World) -> dict[str, Any]:
         "order_date": "2026-02-02",
         "required_by_date": "2026-02-20",
         "currency_code": "EUR",
+        "exchange_rate": "380",
         "lines": [{"item": world.item, "qty": "3", "rate": "40", "tax_rate": "27"}],
     }
 
@@ -454,7 +455,7 @@ async def _payment_entry(world: World) -> dict[str, Any]:
         "payments.BankAccount",
         {"bank_name": "Amend Bank", "account": world.accounts["1110"], "currency_code": "EUR"},
     )
-    return await world.submitted(
+    payment = await world.new(
         "payments.PaymentEntry",
         {
             "payment_type": "Pay",
@@ -477,6 +478,41 @@ async def _payment_entry(world: World) -> dict[str, Any]:
             ],
         },
     )
+    await _link_statement_line(world, bank["id"], payment)
+    return await world.act("payments.PaymentEntry", payment, "submit")
+
+
+async def _link_statement_line(world: World, bank: str, payment: dict[str, Any]) -> None:
+    """As if the payment came from a bank line; clients cannot set the link."""
+    statement = await world.new(
+        "payments.BankStatement",
+        {
+            "bank_account": bank,
+            "statement_date": "2026-02-28",
+            "opening_balance": "0",
+            "closing_balance": "0",
+        },
+    )
+    line = await world.new(
+        "payments.BankStatementLine",
+        {
+            "bank_account": bank,
+            "statement": statement["id"],
+            "line_date": "2026-02-12",
+            "description": "TRF-1",
+            "amount": f"-{payment['amount']}",
+            "currency_code": "EUR",
+        },
+    )
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "UPDATE payments.payment_entry SET statement_line = $1 WHERE id = $2",
+            UUID(line["id"]),
+            UUID(payment["id"]),
+        )
+    finally:
+        await admin.close()
 
 
 @dataclass(frozen=True)
@@ -491,6 +527,7 @@ class Recipe:
 
 FULFILMENT = "the lifecycle moves the status; a new draft starts as Draft"
 STOCK_POSTING = "links the stock posted on submit; a draft has posted none"
+LATEST_RATE = "who approves goes by the latest quote, not by a rate from the past (#426)"
 TAX_ACCOUNT = "resolved and stamped on the tax rows by the submit"
 
 RECIPES: dict[str, Recipe] = {
@@ -502,7 +539,11 @@ RECIPES: dict[str, Recipe] = {
     "inventory.StockEntry": Recipe(_stock_entry, {}, {}),
     "sales.SalesOrder": Recipe(_sales_order, {"status": ("Draft", FULFILMENT)}, {}),
     "sales.DeliveryNote": Recipe(_delivery_note, {"stock_entry": (None, STOCK_POSTING)}, {}),
-    "purchasing.PurchaseOrder": Recipe(_purchase_order, {"status": ("Draft", FULFILMENT)}, {}),
+    "purchasing.PurchaseOrder": Recipe(
+        _purchase_order,
+        {"status": ("Draft", FULFILMENT), "exchange_rate": ("388.000000", LATEST_RATE)},
+        {},
+    ),
     "purchasing.PurchaseReceipt": Recipe(
         _purchase_receipt, {"stock_entry": (None, STOCK_POSTING)}, {}
     ),
