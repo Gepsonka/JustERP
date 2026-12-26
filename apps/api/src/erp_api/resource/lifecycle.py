@@ -65,7 +65,7 @@ from erp_api.resource.compiled import (
 from erp_api.resource.errors import (
     _column_types,
     _unique_index_columns,
-    check_text_values,
+    check_custom_values,
     coerce_column_values,
     reraise_db_error,
     validate_write_values,
@@ -181,7 +181,7 @@ async def _load_for_action(
     if row is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     await _ensure_action_allowed(engine, grants, bundle, document_id, rights[0])
-    return bundle, _row_to_document(row)
+    return bundle, _row_to_document(row, spec)
 
 
 async def _lock_version_for_action(
@@ -608,7 +608,7 @@ async def amend_document(
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )
-    check_text_values(entity_key, stored_custom)
+    check_custom_values(entity_key, spec, stored_custom)
     row_values: dict[str, Any] = {
         "name": amended_name,
         "workflow_state": initial_state,

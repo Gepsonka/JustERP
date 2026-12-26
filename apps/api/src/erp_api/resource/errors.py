@@ -12,6 +12,7 @@ from typing import Any, Final, NoReturn
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_values import fitting_values
 from erp_core.error_text import error_message
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
@@ -422,6 +423,14 @@ def check_text_values(entity_key: str, values: Mapping[str, Any]) -> None:
     """
     for field, value in values.items():
         _check_text_safe(entity_key, field, value)
+
+
+def check_custom_values(entity_key: str, spec: WriteSpec, values: Mapping[str, Any]) -> None:
+    """Refuse a custom value its own field could not show again (400 naming the field)."""
+    check_text_values(entity_key, values)
+    for field, value in fitting_values(values, spec.field_types).items():
+        if value is None and values[field] is not None:
+            raise _invalid_field(entity_key, field, "is out of range or not of the field's type")
 
 
 def _check_decimal(entity_key: str, field: str, value: Decimal) -> None:

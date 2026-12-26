@@ -42,6 +42,7 @@ from erp_api.resource.children import (
 from erp_api.resource.common import (
     _bind_value,
     _check_entity_key,
+    _custom_changes,
     _json_default,
     _split_table,
 )
@@ -63,7 +64,7 @@ from erp_api.resource.compiled import (
 from erp_api.resource.errors import (
     _column_types,
     _unique_index_columns,
-    check_text_values,
+    check_custom_values,
     coerce_column_values,
     reraise_db_error,
     validate_write_values,
@@ -355,7 +356,7 @@ async def ensure_settings_document(
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )
-    check_text_values(entity_key, stored_custom)
+    check_custom_values(entity_key, spec, stored_custom)
     row_values: dict[str, Any] = {
         "name": name,
         "owner_id": engine.user_id,
@@ -550,7 +551,7 @@ async def create_document(
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )
-    check_text_values(entity_key, stored_custom)
+    check_custom_values(entity_key, spec, stored_custom)
     # Last before the insert: a gap-free number locks its series until the
     # commit, so whatever a hook locks must be locked by now (issue #456).
     doc["name"] = await naming.allocate_name(
@@ -818,14 +819,14 @@ async def patch_document(
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )
-    check_text_values(entity_key, stored_custom)
+    check_custom_values(entity_key, spec, stored_custom)
     changes: dict[str, Any] = {
         name: _bind_value(stored_columns[name])
         for name in spec.column_fields
         if name in stored_columns
     }
     changes.update(
-        custom=json.dumps(stored_custom, default=_json_default),
+        **_custom_changes(stored_custom, current),
         modified_by=engine.user_id,
         modified_at=NOW,
         version=Increment(1),

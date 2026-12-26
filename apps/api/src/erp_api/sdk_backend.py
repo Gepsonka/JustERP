@@ -243,8 +243,8 @@ class ApiEngineBackend(EngineBackend):
         return _filter_fields(_write_spec(spec), table_alias=table_alias)
 
     @override
-    def row_to_document(self, row: Any) -> dict[str, Any]:
-        return _row_to_document(row)
+    def row_to_document(self, row: Any, spec: WriteSpec) -> dict[str, Any]:
+        return _row_to_document(row, _write_spec(spec))
 
     @override
     async def record_clause(

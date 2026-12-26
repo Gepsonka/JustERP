@@ -135,7 +135,7 @@ async def read_document(
         engine, entity_key=entity_key
     ):
         readable |= level0_field_names(bundle.entity)
-    document = _strip_unreadable(_row_to_document(row), readable=readable)
+    document = _strip_unreadable(_row_to_document(row, bundle.spec), readable=readable)
     document = await _attach_child_tables(engine, bundle, document, readable=readable)
     # Virtual attachment/image values (§20): id lists and single ids.
     document = await attach_attachment_fields(engine, bundle, document, readable=readable)
@@ -256,7 +256,7 @@ async def search_documents(
     )
     items = []
     for row in rows:
-        document = _row_to_document(row)
+        document = _row_to_document(row, spec)
         item = {"id": document["id"], "name": document.get("name")}
         for name in wanted:
             if name not in ("id", "name") and name in document:
@@ -487,7 +487,7 @@ async def list_documents(
     shared_names = level0_field_names(bundle.entity) if shared_ids else set()
     items = [
         _strip_unreadable(
-            _row_to_document(row),
+            _row_to_document(row, spec),
             readable=(
                 readable_names | shared_names
                 if str(row[_shared_by(spec)]) in shared_ids

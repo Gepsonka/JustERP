@@ -26,6 +26,7 @@ from decimal import Decimal
 from typing import Any
 
 from erp_core import errors
+from erp_core.custom_values import fitting_values
 from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
 from erp_core.sdk.query import (
     OTHER_KEY,
@@ -251,9 +252,10 @@ async def _run_table(
     page = rows[: cleaned["limit"]]
     items = []
     for row in page:
-        document = strip_unreadable(row_to_document(dict(row)), readable=readable)
+        document = strip_unreadable(row_to_document(dict(row), spec), readable=readable)
         for alias, name in joins.aliases.items():
-            document[name] = _jsonable(row[alias])
+            fitting = fitting_values({name: row[alias]}, joins.custom_types)
+            document[name] = _jsonable(fitting[name])
         items.append({key: _jsonable(value) for key, value in document.items()})
     columns = [{"name": name, "label": name} for name in cleaned["fields"]]
     return {
@@ -280,6 +282,8 @@ class _DotJoins:
     def __init__(self) -> None:
         self.selects: dict[str, str] = {}
         self.aliases: dict[str, str] = {}
+        #: The field type of each custom leaf, by its full name.
+        self.custom_types: dict[str, str] = {}
 
 
 async def _dot_joins(
@@ -392,6 +396,7 @@ async def _dot_joins(
             if leaf in target_bundle.spec.custom_fields:
                 key = check_identifier("custom key", leaf)
                 leaf_expr = f"(custom ->> '{key}')"
+                result.custom_types[full] = target_field.type
             else:
                 column = check_identifier("column", leaf)
                 leaf_expr = f'"{column}"'

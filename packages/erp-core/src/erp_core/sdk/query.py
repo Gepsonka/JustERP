@@ -96,9 +96,12 @@ def filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[st
     return engine_backend().filter_fields(spec, table_alias=table_alias)
 
 
-def row_to_document(row: Any) -> dict[str, Any]:
-    """A fetched entity row as an API document (custom fields folded in)."""
-    return engine_backend().row_to_document(row)
+def row_to_document(row: Any, spec: WriteSpec) -> dict[str, Any]:
+    """A fetched entity row as an API document (custom fields folded in).
+
+    A stored custom value that does not fit its field's type is ``None``.
+    """
+    return engine_backend().row_to_document(row, spec)
 
 
 async def record_clause(

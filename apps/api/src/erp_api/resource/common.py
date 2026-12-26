@@ -4,12 +4,15 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_values import fitting_values
+from erp_core.data import JsonbMerge
 from erp_core.filters import FieldType, FilterField
 from fastapi import Request
 
@@ -232,8 +235,23 @@ def _stored_custom(row: Any) -> dict[str, Any]:
     return custom
 
 
-def _row_to_document(row: Any) -> dict[str, Any]:
-    return serialize_document(dict(row), _stored_custom(row))
+def _row_to_document(row: Any, spec: WriteSpec) -> dict[str, Any]:
+    """A stored row as an API document; a custom value that does not fit its field is empty."""
+    return serialize_document(dict(row), fitting_values(_stored_custom(row), spec.field_types))
+
+
+def _custom_changes(values: Mapping[str, Any], shown: Mapping[str, Any]) -> dict[str, Any]:
+    """The assignment that stores the custom ``values`` that differ from ``shown``.
+
+    A row can hold values its document does not show, those of a deleted field for
+    example. They stay, because nobody who saves a document means them (issue #482).
+    """
+    changed = {
+        name: value for name, value in values.items() if name not in shown or value != shown[name]
+    }
+    if not changed:
+        return {}
+    return {"custom": JsonbMerge(json.dumps(changed, default=_json_default))}
 
 
 # ---------------------------------------------------------------------------

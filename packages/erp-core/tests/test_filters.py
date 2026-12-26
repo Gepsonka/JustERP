@@ -214,11 +214,12 @@ def test_custom_text_field_extracts_jsonb_key() -> None:
     assert "morning" in params.values()
 
 
-def test_custom_int_field_casts_to_bigint_in_the_tenants_rows_only() -> None:
+def test_custom_int_field_is_read_as_a_bigint_in_the_tenants_rows_only() -> None:
     sql, params = render({"field": "custom.priority", "op": ">", "value": "3"})
 
-    assert "CASE WHEN (tenant_id = $1::UUID) THEN CAST(custom ->> $2::VARCHAR AS BIGINT)" in sql
-    assert list(params.values()) == [TENANT, "priority", 3]
+    assert "CASE WHEN (tenant_id = $1::UUID) THEN JSON_VALUE(custom" in sql
+    assert """'strict $."priority"' RETURNING BIGINT""" in sql
+    assert list(params.values()) == [TENANT, 3]
 
 
 def test_a_custom_field_on_a_joined_table_compares_that_tables_tenant() -> None:
@@ -231,7 +232,7 @@ def test_a_custom_field_on_a_joined_table_compares_that_tables_tenant() -> None:
     assert fragment is not None
     sql, _ = compile_to_sql(fragment)
 
-    assert "CASE WHEN (__link0.tenant_id = $1::UUID) THEN CAST(__link0.custom ->> " in sql
+    assert "CASE WHEN (__link0.tenant_id = $1::UUID) THEN JSON_VALUE(__link0.custom" in sql
 
 
 def test_a_custom_field_is_not_cast_without_a_tenant() -> None:

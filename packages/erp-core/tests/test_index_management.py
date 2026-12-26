@@ -294,7 +294,7 @@ async def test_custom_index_accepts_a_module_field_flagged_in_filter(
     )
     name = await ensure_custom_field_index(conn, "tst", TABLE, "grade", "int", tenant)
     definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
-    assert "((custom ->> 'grade'::text))::bigint" in definition
+    assert """JSON_VALUE(custom, 'strict $."grade"' RETURNING bigint)""" in definition
 
 
 async def test_custom_index_is_partial_registered_and_has_statistics(

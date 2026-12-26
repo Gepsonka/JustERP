@@ -156,7 +156,7 @@ async def _child_link_existing(
     )
     existing: dict[UUID, dict[str, Any]] = {}
     for item in stored:
-        document = _row_to_document(item)
+        document = _row_to_document(item, child_bundle.spec)
         try:
             row_id = UUID(str(document["id"]))
         except (KeyError, ValueError, TypeError, AttributeError):

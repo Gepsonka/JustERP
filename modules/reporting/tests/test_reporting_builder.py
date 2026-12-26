@@ -221,6 +221,59 @@ async def test_builder_groups_custom_numbers_and_dates_beside_another_tenants_te
         await admin.close()
 
 
+@pytest.mark.parametrize("group_by", [None, "due"])
+async def test_a_custom_value_that_does_not_fit_fails_no_report(
+    seed: dict[str, Any], group_by: str | None
+) -> None:
+    """It counts as empty, in a table and in a total (#482)."""
+    tenant = seed["tenant_a"]["tenant_id"]
+    admin = await _admin()
+    try:
+        for name, fieldtype in (("score", "decimal"), ("due", "date")):
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field',"
+                " jsonb_build_object('name', $3::text, 'type', $4::text, 'label', $3::text))",
+                tenant,
+                WIDGET,
+                name,
+                fieldtype,
+            )
+        for name, custom in (
+            ("Good", '{"score": "7.50", "due": "2026-03-01"}'),
+            ("Bad", '{"score": "gold", "due": "soon"}'),
+        ):
+            await admin.execute(
+                "UPDATE t99.widget SET custom = $2::jsonb WHERE id = $1",
+                await make_widget(admin, tenant, name),
+                custom,
+            )
+        invalidate_all_cached()
+        grouping = {
+            "group_by": group_by,
+            "bucket": "month",
+            "measures": [{"measure": "sum", "field": "score"}],
+        }
+        definition = _definition(
+            fields=["widget_name", "score", "due"], **(grouping if group_by else {})
+        )
+        response = await _post(
+            app_for(seed["tenant_a"]), BUILDER, {"entity": WIDGET, "definition": definition}
+        )
+        assert response.status_code == 200, response.text
+        if group_by is None:
+            rows = {row["widget_name"]: row for row in response.json()["rows"]}
+            assert (rows["Bad"]["score"], rows["Bad"]["due"]) == (None, None)
+            assert float(rows["Good"]["score"]) == 7.5
+        else:
+            values = [group["value"] for group in response.json()["groups"]]
+            assert sorted(float(value or 0) for value in values) == [0, 7.5]
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant)
+        invalidate_all_cached()
+        await admin.close()
+
+
 async def _ensure_ref_link(admin: asyncpg.Connection, tenant_id: Any) -> str:
     """Add a ``ref`` self-link to ``t99.Widget`` (definition + column)."""
     import json as _json

@@ -56,6 +56,7 @@ from uuid import UUID
 import asyncpg
 
 from erp_core import errors
+from erp_core.custom_values import fitting_values
 from erp_core.data.writes import NOW, Increment, JsonbMerge, Table, insert, update
 from erp_core.filters import (
     FieldType,
@@ -340,12 +341,13 @@ def _bind_value(value: Any) -> Any:
     return value
 
 
-def _row_to_record(row: Mapping[str, Any]) -> dict[str, Any]:
+def _row_to_record(row: Mapping[str, Any], fieldtypes: Mapping[str, str]) -> dict[str, Any]:
     """Render one stored row as a flat record (custom merged, types kept).
 
     Unlike the API's JSON serializer this keeps native ``UUID``/``Decimal``
     /``datetime`` values for Python callers. ``custom`` arrives as ``dict``
-    or JSON text over asyncpg; its keys merge to the top level.
+    or JSON text over asyncpg; its keys merge to the top level. A value that
+    does not fit its field's type (``fieldtypes``) is ``None``.
     """
     record = dict(row)
     raw_custom = record.pop("custom", {})
@@ -361,9 +363,7 @@ def _row_to_record(row: Mapping[str, Any]) -> dict[str, Any]:
             custom = parsed
     elif raw_custom is None:
         custom = {}
-    for key, value in custom.items():
-        record[key] = value
-    return record
+    return record | fitting_values(custom, fieldtypes)
 
 
 _ORDER_PART: Final = re.compile(
@@ -506,7 +506,7 @@ class EntityStore:
             f"SELECT * FROM {self._qualified} WHERE {' AND '.join(clauses)}",
             *params,
         )
-        return _row_to_record(row) if row is not None else None
+        return _row_to_record(row, self._field_types) if row is not None else None
 
     async def find_one(
         self,
@@ -573,7 +573,7 @@ class EntityStore:
         if offset is not None:
             query += f" OFFSET {int(offset)}"
         rows = await self._connection.fetch(query, *params)
-        return [_row_to_record(row) for row in rows]
+        return [_row_to_record(row, self._field_types) for row in rows]
 
     async def insert(
         self,
@@ -668,7 +668,7 @@ class EntityStore:
             )
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(entity_key, exc) from exc
-        return _row_to_record(row)
+        return _row_to_record(row, self._field_types)
 
     async def update(
         self,
@@ -770,7 +770,7 @@ class EntityStore:
         except asyncpg.UniqueViolationError as exc:
             raise _duplicate_error(entity_key, exc) from exc
         if row is not None:
-            return _row_to_record(row)
+            return _row_to_record(row, self._field_types)
         reread = await self._connection.fetchrow(
             f"SELECT version FROM {self._qualified}"
             " WHERE tenant_id = $1 AND id = $2 AND deleted_at IS NULL",
