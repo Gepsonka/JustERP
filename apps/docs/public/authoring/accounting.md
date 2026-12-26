@@ -92,9 +92,7 @@ zero skips it, but should still respect closed periods. Ask for that check
 alone, on submit and on cancel:
 
 ```python
-await service.check_posting_date(
-    connection, tenant_id=tenant_id, posting_date=posting_date
-)
+await service.check_posting_date(connection, tenant_id=tenant_id, posting_date=posting_date)
 ```
 
 It raises the same `ValidationError` as `post_voucher` for a date in a

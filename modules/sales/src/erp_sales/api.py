@@ -244,11 +244,11 @@ async def make_delivery(
     Defaults to every undelivered quantity; ``lines`` ships a partial
     selection instead. The draft submits through the generic lifecycle,
     which posts the stock. A fully delivered order is refused with a 409.
-    The order lines are locked first: a draft counts as delivered here, so
-    simultaneous requests must see each other's.
     """
     engine = _engine(ctx, tx, registries)
     connection = engine.tx.connection
+    # A draft counts as delivered here, so simultaneous requests must see each
+    # other's: whatever is read after the lock includes them (issue #456).
     await lock_order_lines(connection, engine.tenant_id, order_id)
     order = await read_document(engine, ORDER_KEY, order_id)
     await ensure_document_right(engine, ORDER_KEY, "write", order)
