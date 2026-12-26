@@ -232,25 +232,24 @@ async def test_three_children_run_at_once_and_one_for_each_tenant(tmp_path: Path
     go_on = tmp_path / "go on"
     a, b, c, d = (UUID(int=number) for number in range(1, 5))
 
-    def ask(tenant: UUID, *, wait_seconds: float = PATIENCE) -> asyncio.Task[bytes]:
-        request = str(go_on).encode()
-        work = run_child(
-            SCRIPT, request, limits(), "wait for", tenant=tenant, wait_seconds=wait_seconds
-        )
+    def ask(tenant: UUID) -> asyncio.Task[bytes]:
+        work = run_child(SCRIPT, str(go_on).encode(), limits(), "wait for", tenant=tenant)
         return asyncio.create_task(work)
+
+    async def finds_no_place(tenant: UUID) -> None:
+        with pytest.raises(ChildBusyError):
+            await run_child(SCRIPT, b"?", limits(), "echo", tenant=tenant, wait_seconds=0.05)
 
     # However much one tenant asks for, the others find a place at once.
     tasks = [ask(a) for _ in range(6)]
     await _running(1)
-    with pytest.raises(ChildBusyError):
-        await ask(a, wait_seconds=0.05)
+    await finds_no_place(a)
     assert len(live_children) == 1
     assert await run_child(SCRIPT, b"mine", limits(), "echo", tenant=b, wait_seconds=60) == b"mine"
     # Three tenants fill the process. Whoever comes now starts nothing.
     tasks += [ask(b), ask(c)]
     await _running(3)
-    with pytest.raises(ChildBusyError):
-        await ask(d, wait_seconds=0.05)
+    await finds_no_place(d)
     assert len(live_children) == 3
     go_on.touch()
     assert await asyncio.gather(*tasks) == [b"done"] * len(tasks)

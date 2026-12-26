@@ -6,6 +6,7 @@ and only :func:`erp_worker.main.main` may end a process by force (issue #399).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -20,6 +21,17 @@ from erp_core.modules.features import (
 from erp_core.modules.registration import Module, RegistrationContext
 from erp_core.services import get_service_registry, set_service_registry
 from erp_worker import main, shutdown
+
+
+@pytest.fixture(autouse=True)
+def _registries_of_other_tests() -> Iterator[None]:
+    """A start replaces the registries of the process; other suites still need theirs."""
+    features, manifests = get_feature_registry(), get_feature_manifests()
+    services = get_service_registry()
+    yield
+    set_feature_registry(features)
+    set_feature_manifests(manifests)
+    set_service_registry(services)
 
 
 async def test_unresolvable_backend_stops_the_worker_before_discovery(
@@ -83,13 +95,7 @@ async def test_the_worker_starts_modules_like_the_api_does(
     for name in ("_run_meta_listener", "run_forever", "run_forever_scheduler"):
         monkeypatch.setattr(main, name, idle)
     monkeypatch.setattr(main, "run_forever_runner", job)
-    before = get_feature_registry(), get_feature_manifests(), get_service_registry()
-    try:
-        await main.run()
-    finally:
-        set_feature_registry(before[0])
-        set_feature_manifests(before[1])
-        set_service_registry(before[2])
+    await main.run()
 
     assert seen == [True, True]
 
