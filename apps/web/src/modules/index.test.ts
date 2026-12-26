@@ -162,7 +162,7 @@ describe("generated modules index", () => {
       },
       {
         moduleName: "purchasing",
-        version: "0.2.0",
+        version: "0.3.0",
         packageName: "@justerp/module-purchasing",
         depends: ["inventory"],
       },

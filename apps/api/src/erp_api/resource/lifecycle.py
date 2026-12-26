@@ -21,6 +21,7 @@ from erp_core.metadata.workflows import (
     evaluate_transition_condition,
     find_available_transitions,
     first_state_with,
+    invalid_workflow_refusal,
     place_in_workflow,
     transitions_from,
     workflow_refusal,
@@ -373,6 +374,16 @@ async def _run_plain_action(
     return await read_document(engine, entity_key, document_id)
 
 
+def _refuse_invalid_workflow(bundle: CompiledRequest, entity_key: str) -> None:
+    """No document moves while the tenant's own workflow is invalid (#424).
+
+    Its approvals cannot be judged, and the plain actions would skip them.
+    """
+    problem = bundle.entity.workflow_problem
+    if problem is not None:
+        raise invalid_workflow_refusal(entity_key, problem)
+
+
 async def _refuse_outside_workflow(
     engine: EngineHandle, bundle: CompiledRequest, entity_key: str, current: dict[str, Any]
 ) -> NoReturn:
@@ -434,6 +445,7 @@ async def submit_document(
             field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
         )
     if bundle.entity.workflow and skip_workflow is None:
+        _refuse_invalid_workflow(bundle, entity_key)
         await _refuse_outside_workflow(engine, bundle, entity_key, current)
     return await _run_plain_action(
         engine,
@@ -473,6 +485,8 @@ async def cancel_document(
             field_errors=[{"field": "docstatus", "message": "entity is not submittable"}],
         )
     _reject_outdated_version(entity_key, current, expected)
+    if skip_workflow is None:
+        _refuse_invalid_workflow(bundle, entity_key)
     workflow = bundle.entity.workflow
     by_transition = bool(workflow) and cancels_by_transition(workflow or {})
     if by_transition and skip_workflow is None:
@@ -843,6 +857,7 @@ async def run_workflow_transition(
     bundle, current = await _load_for_action(
         engine, entity_key, document_id, rights=_WORKFLOW_RIGHTS, action=action
     )
+    _refuse_invalid_workflow(bundle, entity_key)
     workflow = _workflow_of(bundle, entity_key=entity_key)
     # The same name may leave several states, each with its own roles.
     named = [item for item in workflow.get("transitions", []) if item.get("name") == action]
@@ -868,6 +883,25 @@ async def run_workflow_transition(
         )
     transition = _require_transition_role(engine, entity_key, open_now)
     expected = _require_action_version(body, entity_key=entity_key, action=action)
+    target = _workflow_state(workflow, transition.get("to"), entity_key=entity_key)
+    new_docstatus = int(target.get("docstatus", 0))
+    # Before the condition, so that a module can say what is wrong in its own words.
+    await engine.registries.hooks.dispatch(
+        entity_key,
+        "before_transition",
+        {
+            "transition": action,
+            "from_state": current_state,
+            "to_state": str(target["name"]),
+            "docstatus": new_docstatus,
+        },
+        RequestHookContext(
+            tenant_id=engine.tenant_id,
+            user_id=engine.user_id,
+            engine=engine,
+            document_id=document_id,
+        ),
+    )
     condition = transition.get("condition")
     if isinstance(condition, str) and condition.strip():
         satisfied = evaluate_transition_condition(
@@ -886,8 +920,6 @@ async def run_workflow_transition(
             f"{entity_key} transition {action!r} needs a comment",
             field_errors=[{"field": "comment", "message": "this transition needs a comment"}],
         )
-    target = _workflow_state(workflow, transition.get("to"), entity_key=entity_key)
-    new_docstatus = int(target.get("docstatus", 0))
     hook_events: tuple[HookEvent, HookEvent] | None = None
     if old_docstatus == 0 and new_docstatus == 1:
         hook_events = ("before_submit", "on_submit")

@@ -142,23 +142,39 @@ function formPath(meta: EntityMeta, name: string): string | null {
 /**
  * Map server field errors onto the form, cells of child rows included.
  * Returns messages for fields that do not exist in the metadata so the
- * caller can surface them as a form error.
+ * caller can surface them as a form error. One that `shown`, the text the
+ * caller shows anyway, already says is left out, unless several fields share
+ * it: then it needs their names.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
   setError: (field: string, error: { type: "server"; message: string }) => void,
+  shown = "",
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
     const path = formPath(meta, item.field);
     if (path !== null) {
       setError(path, { type: "server", message: item.message });
-    } else {
+    } else if (
+      !shown.includes(item.message) ||
+      fieldErrors.some((other) => other !== item && other.message === item.message)
+    ) {
       stray.push(`${item.field}: ${item.message}`);
     }
   }
   return stray;
+}
+
+/** What the server says about a refused action, with the field if it says no more than that. */
+function refusalText(meta: EntityMeta, refused: ApiError): string {
+  if (refused.detail === null) return refused.message;
+  const only = refused.fieldErrors.length === 1 ? refused.fieldErrors[0] : undefined;
+  const field = meta.fields.find((item) => item.name === only?.field);
+  return field !== undefined && only?.message === refused.detail
+    ? `${field.label ?? field.name}: ${refused.detail}`
+    : refused.detail;
 }
 
 /** Move keyboard focus to the document-status region after an action. */
@@ -243,6 +259,10 @@ export function useDocumentActions({
   // Tracks the adopted cache document (identity) for the same-version
   // refresh below; the version effect above keeps it in sync on moves.
   const lastServerDoc = useRef<Document | undefined>(doc);
+  // May an update that the edits held back replace what is in the form? Only
+  // after the user said so: Discard, their own save or action, or Reload. A
+  // form that merely looks clean (typing through the old value) may not.
+  const takeHeld = useRef(false);
   // Content baseline of the last adopted server state (editable fields
   // serialized in metadata order). A refetch that only repeats what an
   // earlier adopt already applied — e.g. our own save landing again —
@@ -278,9 +298,9 @@ export function useDocumentActions({
   // content without moving `version`, e.g. a receipt completing its order
   // through raw SQL). A dirty form is never reset silently: foreign server
   // state raises the changed-on-server banner and keeps the user's edits,
-  // with Reload (via `onReload`/`adoptSaved`) as the way back. Echoes of
-  // our own saves, transitions and Reloads (content matches the baseline
-  // `adoptSaved` recorded) only sync the version tracking and leave the
+  // with Reload (via `onReload`/`adoptSaved`) or Discard as the way back.
+  // Echoes of our own saves, transitions and Reloads (content matches the
+  // baseline `adoptSaved` recorded) only sync the version tracking and leave the
   // form alone. Only a clean form adopts foreign state silently, like the
   // old version-keyed remount did — while action state (announcement,
   // retry) survives. The query keeps the document reference on deep-equal
@@ -292,6 +312,7 @@ export function useDocumentActions({
     // banner below; a clean one adopts the new state once the row is closed.
     if (rowOpen && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
+    const heldBack = lastServerDoc.current === undefined;
     lastServerDoc.current = doc;
     if (doc === undefined) {
       syncedVersion.current = version;
@@ -325,16 +346,19 @@ export function useDocumentActions({
       syncedVersion.current = version;
       setCurrentVersion(version);
       setRetryAction(null);
+      // The held-back change was taken back, or was the user's own save.
+      if (heldBack) setConflict(false);
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       return;
     }
-    if (isDirty) {
+    if (isDirty || (heldBack && !takeHeld.current)) {
+      takeHeld.current = false;
       // Someone else moved the server state under a dirty form: banner,
-      // keep the edits. The move is marked seen, but `currentVersion`
-      // stays stale so the next save 409s instead of silently overwriting
-      // their changes.
-      syncedVersion.current = version;
+      // keep the edits. `currentVersion` stays stale so the next save 409s
+      // instead of silently overwriting their changes. The document counts
+      // as not taken yet, and waits for `takeHeld`.
+      lastServerDoc.current = undefined;
       setConflict(true);
       return;
     }
@@ -342,6 +366,8 @@ export function useDocumentActions({
     setCurrentVersion(version);
     setRetryAction(null);
     reset(documentValues(meta, doc));
+    // Their state is on screen now, also when it arrived after a Discard.
+    setConflict(false);
     serverBaseline.current = content;
     const nextStatus = docStatusOf(doc);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
@@ -354,16 +380,18 @@ export function useDocumentActions({
   // field locks of the current state. The server re-checks everything —
   // this only decides which buttons and locks the form shows.
   const workflow = settingsMode ? null : (meta.workflow ?? null);
+  // An invalid workflow blocks every move until an administrator fixes it.
+  const workflowProblem = settingsMode ? null : (meta.workflow_problem ?? null);
   const docForConditions = useMemo(
     () => ({ ...initial, workflow_state: workflowState, docstatus: lifecycleStatus }),
     [initial, workflowState, lifecycleStatus],
   );
   const transitions = useMemo(
     () =>
-      workflow === null || documentId === null
+      workflow === null || workflowProblem !== null || documentId === null
         ? []
         : availableTransitions(workflow, docForConditions, roles),
-    [workflow, documentId, docForConditions, roles],
+    [workflow, workflowProblem, documentId, docForConditions, roles],
   );
   const allowOnSubmit = useMemo(
     () =>
@@ -415,13 +443,16 @@ export function useDocumentActions({
   // Cancel when the workflow cancels: its transitions are the buttons then.
   const canSubmit = workflow === null && (callerRights?.submit ?? true);
   const canCancel =
-    (workflow === null || !cancelsByTransition(workflow)) && (callerRights?.cancel ?? true);
+    workflowProblem === null &&
+    (workflow === null || !cancelsByTransition(workflow)) &&
+    (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
 
   function adoptSaved(saved: Document, fallbackVersion: number): void {
     const nextVersion: unknown = saved.version;
     const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
     syncedVersion.current = resolved;
+    takeHeld.current = true;
     // NOTE: lastServerDoc intentionally still tracks the *cache* identity
     // (not `saved`): the query cache keeps the pre-save document until the
     // next refetch, and pointing the ref at `saved` would make this very
@@ -451,8 +482,9 @@ export function useDocumentActions({
 
   /**
    * The shared runner: one idempotency key per user-confirmed attempt,
-   * 409 reuses the conflict banner and changes nothing, 400 maps field
-   * errors onto the form, other API errors show the server message, and
+   * 409 reuses the conflict banner and changes nothing, 400 shows the
+   * server message and maps field errors onto the form, other API errors
+   * show the server message, and
    * only a real network failure offers a retry — replaying the whole
    * confirmed attempt (version, key, reason, post-step) with the SAME key.
    */
@@ -488,15 +520,15 @@ export function useDocumentActions({
           return null;
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-          if (stray.length > 0 || !hasFieldErrors) {
-            setServerError([caught.message, ...stray].join(" "));
-          }
+          const refusal = refusalText(meta, caught);
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, refusal);
+          // Always, also for a field error: the layout may not show the field.
+          setServerError([refusal, ...stray].join(" "));
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
         // the server message stands, and there is nothing to retry.
-        setServerError(caught.message);
+        setServerError(refusalText(meta, caught));
         return null;
       }
       setServerError(t("form.lifecycle.network_failed"));
@@ -589,7 +621,6 @@ export function useDocumentActions({
    */
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
-    setConflict(false);
     const payload =
       isSubmittable && lifecycleStatus === 1
         ? Object.fromEntries(
@@ -617,6 +648,8 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
+      // Only now: a save that fails leaves a held-back update to warn about.
+      setConflict(false);
       if (settingsMode) {
         // What a field says about the saved settings follows them.
         void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
@@ -746,12 +779,18 @@ export function useDocumentActions({
     }
   }
 
+  /** For Discard: the edits are given up, so a held-back update may come in. */
+  function takeHeldUpdate(): void {
+    takeHeld.current = true;
+  }
+
   async function onReload(): Promise<void> {
-    setConflict(false);
     setServerError(null);
     setRetryAction(null);
     const { data } = await reloadDocument();
+    // A failed reload keeps the edits and the banner.
     if (data !== undefined) {
+      setConflict(false);
       adoptSaved(data, data.version as number);
     }
   }
@@ -778,6 +817,7 @@ export function useDocumentActions({
     userId,
     roles,
     workflow,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,
@@ -792,6 +832,7 @@ export function useDocumentActions({
     saveDocument,
     onSubmit,
     onReload,
+    takeHeldUpdate,
   };
 }
 

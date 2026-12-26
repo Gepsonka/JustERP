@@ -1,5 +1,5 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
-import { MakeReceiptButton } from "./MakeReceiptButton.js";
+import { OrderActions } from "./OrderActions.js";
 
 /**
  * Module catalogs (issue 254 §5): own namespace (`purchasing.`), loaded
@@ -12,6 +12,7 @@ registerModuleCatalogs(
 );
 
 export { MakeReceiptButton } from "./MakeReceiptButton.js";
+export { RelatedOrdersNote } from "./RelatedOrdersNote.js";
 export { listWarehouses, makeReceipt } from "./purchasingApi.js";
 export type { MadeRef, ReceiptLineRequest, WarehouseOption } from "./purchasingApi.js";
 
@@ -19,7 +20,7 @@ export default defineFrontendModule({
   name: "purchasing",
   widgets: {},
   slots: {
-    "purchasing.PurchaseOrder.form.actions": MakeReceiptButton,
+    "purchasing.PurchaseOrder.form.actions": OrderActions,
   },
   routes: [],
   actions: [],

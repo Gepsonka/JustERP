@@ -15,6 +15,7 @@ from erp_core.modules.registration import Module, RegistrationContext, TenantCon
 from erp_purchasing import api as purchasing_api
 from erp_purchasing import hooks as purchasing_hooks
 from erp_purchasing.api import ORDER, RECEIPT, router
+from erp_purchasing.approval import SETTINGS
 from erp_purchasing.fixtures import ensure_default_formats
 from erp_purchasing.invoice_sources import INVOICE_SOURCES_SERVICE, InvoiceSourcesService
 
@@ -38,6 +39,13 @@ class PurchasingModule(Module):
         ctx.services.provide(INVOICE_SOURCES_SERVICE, InvoiceSourcesService())
         ctx.hooks.register(
             purchasing_hooks.ORDER,
+            "before_validate",
+            purchasing_hooks.normalize_order_currency,
+        )
+        ctx.hooks.register(SETTINGS, "validate", purchasing_hooks.validate_purchasing_settings)
+        ctx.hooks.register(SETTINGS, "after_update", purchasing_hooks.reroute_open_orders)
+        ctx.hooks.register(
+            purchasing_hooks.ORDER,
             "after_insert",
             purchasing_hooks.recompute_order_totals_after_insert,
         )
@@ -50,6 +58,11 @@ class PurchasingModule(Module):
             purchasing_hooks.ORDER,
             "before_update",
             purchasing_hooks.guard_order_status_before_update,
+        )
+        ctx.hooks.register(
+            purchasing_hooks.ORDER,
+            "before_transition",
+            purchasing_hooks.check_order_before_transition,
         )
         ctx.hooks.register(
             purchasing_hooks.ORDER,

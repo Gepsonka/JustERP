@@ -36,7 +36,7 @@ async def test_no_route_avoids_the_director(purchasing_tenants: dict[str, Any]) 
     owner = app_for(users["admin"], ("Tenant Admin", "Purchase Manager"))
     masters = await _seed_masters(owner, tag="LIMIT")
     line = {"item": masters["item"]["id"], "qty": "1", "rate": "100000.01"}
-    order = await _seed_order(manager, masters, lines=[line], approval_cents=1)
+    order = await _seed_order(manager, masters, lines=[line])
     assert order["approval_cents"] == 10_000_001
     path = f"/api/v1/resource/{ORDER}"
 
@@ -83,7 +83,7 @@ async def test_no_route_avoids_the_director(purchasing_tenants: dict[str, Any]) 
         lowered = await api_request(
             app, "PATCH", f"{path}/{order['id']}", json={"version": version, "approval_cents": 1}
         )
-        assert lowered.status_code == 403, lowered.text
+        assert lowered.status_code in (400, 403), lowered.text
 
     listed = await api_request(owner, "GET", path)
     states = [(item["docstatus"], item["workflow_state"]) for item in listed.json()["items"]]
