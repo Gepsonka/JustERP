@@ -69,8 +69,6 @@ function signInAs(role: string): void {
 }
 
 function useBackend(state = "Draft", meta: EntityMeta = META) {
-  /** Saves and actions, in the order the server got them. */
-  const calls: string[] = [];
   const records = customerRecords.map((record, index) =>
     index === 0 ? { ...record, workflow_state: state, version: 3 } : record,
   );
@@ -85,16 +83,6 @@ function useBackend(state = "Draft", meta: EntityMeta = META) {
       }
       return HttpResponse.json(found);
     }),
-    http.patch(`/api/v1/resource/${ENTITY}/:id`, async ({ params, request }) => {
-      const body = (await request.json()) as Record<string, unknown>;
-      const record = records.find((item) => item.id === params.id) as Record<string, unknown>;
-      calls.push("save");
-      if (body.email === "refused@example.com") {
-        return HttpResponse.json({ title: "Only the owner may edit" }, { status: 403 });
-      }
-      Object.assign(record, body, { version: (record.version as number) + 1 });
-      return HttpResponse.json(record);
-    }),
     ...fakeBackend(ENTITY, {
       meta,
       formView: customerFormView,
@@ -104,7 +92,6 @@ function useBackend(state = "Draft", meta: EntityMeta = META) {
     http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, async ({ params, request }) => {
       const body = (await request.json()) as Record<string, unknown>;
       const action = params.action;
-      calls.push(String(action));
       const record = records.find((item) => item.id === params.id);
       if (record === undefined) {
         return HttpResponse.json({ title: "not found" }, { status: 404 });
@@ -132,7 +119,6 @@ function useBackend(state = "Draft", meta: EntityMeta = META) {
       return HttpResponse.json(record);
     }),
   );
-  return { records, calls };
 }
 
 function renderForm(documentId: string) {
@@ -210,46 +196,5 @@ describe("<FormView> workflow transitions", () => {
       expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
     }
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
-  });
-
-  it("saves unsaved changes before a step", async () => {
-    const { records, calls } = useBackend("Draft");
-    const user = userEvent.setup();
-    renderForm("rec-1");
-    signInAs("Sales User");
-
-    const email = await screen.findByLabelText("Email");
-    await user.clear(email);
-    await user.type(email, "new@example.com");
-    await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
-
-    await waitFor(() => expect(calls).toEqual(["save", "Submit for Approval"]));
-    expect(records[0]).toMatchObject({
-      email: "new@example.com",
-      workflow_state: "Pending Approval",
-    });
-    expect(await screen.findByLabelText("Email")).toHaveValue("new@example.com");
-  });
-
-  it("does not take the step when the changes cannot be saved, and keeps them", async () => {
-    const { records, calls } = useBackend("Draft");
-    const user = userEvent.setup();
-    renderForm("rec-1");
-    signInAs("Sales User");
-
-    const name = await screen.findByLabelText(/Customer name/);
-    await user.clear(name);
-    await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
-    expect(calls).toEqual([]);
-    await user.type(name, "Acme");
-
-    const email = screen.getByLabelText("Email");
-    await user.clear(email);
-    await user.type(email, "refused@example.com");
-    await user.click(screen.getByRole("button", { name: "Submit for Approval" }));
-    expect(await screen.findByText("Only the owner may edit")).toBeInTheDocument();
-    expect(calls).toEqual(["save"]);
-    expect(email).toHaveValue("refused@example.com");
-    expect(records[0]).toMatchObject({ workflow_state: "Draft" });
   });
 });

@@ -44,8 +44,6 @@ While a record type has a workflow, its steps are the only way to submit a
 record. Nobody can go around them with the ordinary submit right, an import
 or a bulk change.
 
-- **Unsaved changes.** A step saves what you changed in the form first. If it
-  cannot be saved, the step is not taken and your changes stay in the form.
 - **Submitting.** Give the flow at least one stage with the lifecycle state
   _submitted_. The designer refuses a flow without one if records of this type
   can be submitted.

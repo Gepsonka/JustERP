@@ -489,45 +489,10 @@ export function useDocumentActions({
     };
   }
 
-  /**
-   * The version an action runs on, after unsaved changes are stored: an
-   * action answers with the stored document, which replaces the form.
-   * `null` when the form is invalid or the save was refused (the form says why).
-   */
-  async function savedVersion({ validate }: { validate: boolean }): Promise<number | null> {
-    if (!isDirty && !validate) return currentVersion;
-    const values = await new Promise<Record<string, unknown> | null>((resolve) => {
-      void handleSubmit(
-        (valid) => resolve(valid),
-        () => resolve(null),
-      )();
-    });
-    if (values === null) return null;
-    if (!isDirty) return currentVersion;
-    const saved = await saveDocument(values);
-    if (saved === null) return null;
-    return typeof saved.version === "number" ? saved.version : currentVersion;
-  }
-
-  /**
-   * A workflow step, after saving unsaved changes: they are part of what is
-   * approved. An untouched form is not validated, or an approver could not
-   * take the step on a document only its owner can correct.
-   */
   async function onTransition(action: string, comment?: string): Promise<void> {
-    if (actionInFlight.current) return;
-    actionInFlight.current = true;
-    try {
-      const stepVersion = await savedVersion({ validate: false });
-      if (stepVersion === null) return;
-      const attempt = attemptFor(action, {
-        version: stepVersion,
-        ...(comment !== undefined ? { comment } : {}),
-      });
-      if (attempt !== null) await performAction(attempt);
-    } finally {
-      actionInFlight.current = false;
-    }
+    const attempt = attemptFor(action, comment !== undefined ? { comment } : undefined);
+    if (attempt === null) return;
+    await runGuarded(attempt);
   }
 
   /**
@@ -622,8 +587,20 @@ export function useDocumentActions({
     actionInFlight.current = true;
     try {
       if (action === "submit") {
-        const submitVersion = await savedVersion({ validate: true });
-        if (submitVersion === null) return;
+        const savedValues = await new Promise<Record<string, unknown> | null>((resolve) => {
+          void handleSubmit(
+            (values) => resolve(values),
+            () => resolve(null),
+          )();
+        });
+        if (savedValues === null) return;
+        let submitVersion = currentVersion;
+        if (isDirty) {
+          const savedDoc = await saveDocument(savedValues);
+          if (savedDoc === null) return;
+          const nextVersion: unknown = savedDoc.version;
+          submitVersion = typeof nextVersion === "number" ? nextVersion : currentVersion;
+        }
         const attempt = attemptFor("submit", {
           version: submitVersion,
           successMessage: t("form.lifecycle.submitted"),
