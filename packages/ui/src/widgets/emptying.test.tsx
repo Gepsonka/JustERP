@@ -23,7 +23,7 @@ beforeEach(() => {
 const CHOICES = { choices: ["Open", "Closed"] };
 
 function definition(type: string, more: Partial<FieldDef> = {}): FieldDef {
-  return { name: "f", type, label: "Field", ...more } as FieldDef;
+  return { name: "f", type, label: "Field", ...more };
 }
 
 /** Keeps the value like a form does; returns the last one. */
@@ -166,7 +166,7 @@ describe("emptying a cell of a grid", () => {
     const onChange = vi.fn();
     const def = definition("table", {
       options: { fields: [{ name: "state", type: "select", label: "State", options: CHOICES }] },
-    } as Partial<FieldDef>);
+    });
     const user = userEvent.setup();
     render(<TableWidget def={def} value={[{ id: "r1", state: "Open" }]} onChange={onChange} />);
     const cell = screen.getByRole("combobox", { name: /State/ });

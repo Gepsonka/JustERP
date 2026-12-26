@@ -13,18 +13,21 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
-from typing import Any, Final
+from types import SimpleNamespace
+from typing import Any, Final, cast
 
 import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
 from erp_api.main import create_app
+from erp_api.models import get_write_spec
+from erp_api.resource.errors import validate_write_values
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.hooks import HookRegistry
-from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.metadata.compiler import get_compiled_entity, invalidate_all_cached
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -389,6 +392,33 @@ async def test_an_emptied_field_does_not_get_its_default_again(world: World) -> 
     # Nor with the next change.
     later = await world.patched(emptied, f_data="x", f_table=[{"id": row["id"], "f_data": "x"}])
     assert (later["mood"], later["f_table"][0]["mood"]) == (None, None)
+
+
+async def test_an_amendment_keeps_an_emptied_field_empty(world: World) -> None:
+    document = await world.create(mood=None, f_table=[{"must": "r", "mood": None}])
+    for action in ("submit", "cancel", "amend"):
+        answer = await world.request(
+            "POST",
+            f"{URL}/{document['id']}/actions/{action}",
+            json={"version": document["version"]},
+        )
+        assert answer.status_code in (200, 201), answer.text
+        document = answer.json()
+    assert document["docstatus"] == 0
+    assert (document["mood"], document["f_table"][0]["mood"]) == (None, None)
+
+
+async def test_checked_values_name_an_emptied_field_instead_of_its_default(world: World) -> None:
+    """The check without a write (``validate_document``) sees what a create would store."""
+    async with world.admin.transaction():
+        tx = SimpleNamespace(connection=world.admin)
+        entity, etag = await get_compiled_entity(
+            cast("Any", tx), tenant_id=world.tenant_id, entity_key=SHEET
+        )
+    spec = get_write_spec(str(world.tenant_id), SHEET, entity, etag)
+    checked = validate_write_values(SHEET, spec, {"must": "x", "mood": None})
+    assert checked["mood"] is None
+    assert validate_write_values(SHEET, spec, {"must": "x"})["mood"] == "calm"
 
 
 async def test_a_field_that_needs_a_value_is_named(world: World) -> None:

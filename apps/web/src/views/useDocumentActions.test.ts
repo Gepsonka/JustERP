@@ -87,7 +87,7 @@ describe("submitPayload", () => {
   ];
 
   function entityWith(type: string): EntityMeta {
-    return { ...meta, fields: [{ name: "f", type, label: "F" }] } as unknown as EntityMeta;
+    return { ...meta, fields: [{ name: "f", type, label: "F" }] };
   }
 
   it.each(types)("sends null for a %s field that was emptied, and only then", (type) => {

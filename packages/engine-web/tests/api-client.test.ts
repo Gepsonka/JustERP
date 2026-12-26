@@ -86,10 +86,12 @@ describe("createApiClient", () => {
     );
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
-    const error = await api.updateDocument("crm.Customer", "c-1", { currency: null }).then(
-      () => null,
-      (caught: unknown) => caught,
-    );
+    const error = await api
+      .updateDocument("crm.Customer", "c-1", { version: 1, currency: null })
+      .then(
+        () => null,
+        (caught: unknown) => caught,
+      );
     expect(error).toMatchObject({ status: 422, detail: "No." });
     expect((error as ApiError).fieldErrors).toMatchObject([{ field: "currency" }]);
   });
