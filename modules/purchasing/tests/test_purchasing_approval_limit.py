@@ -317,6 +317,13 @@ async def test_an_order_names_the_base_currency_unless_it_says_otherwise(
         ).status_code == 400
 
 
+async def test_a_new_order_is_in_the_base_currency_of_the_company(shop: dict[str, Any]) -> None:
+    """Not in the currency the metadata names as the default."""
+    await _set_base(shop, "HUF")
+    order = await _order(shop, _line(shop, "1", "5"))
+    assert (order["currency_code"], order["exchange_rate"]) == ("HUF", None)
+
+
 async def test_a_missing_rate_is_refused(shop: dict[str, Any]) -> None:
     refused = await _try_order(shop, _line(shop, "1", "5"), currency_code="EUR")
     assert refused.status_code == 400, refused.text
