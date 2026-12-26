@@ -238,6 +238,9 @@ layout:
       - column: { id: c_result, field: result }
 ```
 
+Below a `table` field, `column` elements choose the columns of its grid; see
+[Child tables](../frontend/child-tables.md).
+
 A `kanban` view boards records by a select or workflow-state field
 (`group_by`), with `title_field`, a few `card_fields`, `badge_fields`, an
 optional `column_order`, `show_empty` (columns with no cards stay visible

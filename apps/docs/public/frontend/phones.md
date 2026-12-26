@@ -39,6 +39,8 @@ you receive an `error`.
 
 ## Child tables become cards and a sheet
 
+On wide screens rows are edited in a [grid](./child-tables.md) instead.
+
 - **Card title:** the first required link column, else the first link,
   else the first text column.
 - **Card details:** up to four other columns that have a value, required
