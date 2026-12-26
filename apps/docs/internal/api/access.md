@@ -153,8 +153,9 @@ SDK's `ensure_document_right` all call it:
 visible `table` field; see `ARCHITECTURE.md` §15.3. Who may edit the document
 through a share may edit its rows as well: their fields of permission level 0.
 For a role, the grant on the child type decides that: without `write` on it at
-level 0, the rows cannot be edited, added, removed or reordered. Sending them
-back unchanged is accepted.
+level 0, the rows cannot be edited, added, removed or reordered. Leave the
+`table` field out when saving, or send only the ids of the rows in their order:
+rows sent with their values are refused, even unchanged ones (#452).
 
 Rules set for the child type itself never show a row. They hide more of them
 wherever rows are read under their own type: in lists, searches, totals,
