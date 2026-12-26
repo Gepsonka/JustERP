@@ -39,6 +39,16 @@ file joins the job that lists its directory, and a new module's tests join the
 lists fails the check `tools/ci/check_db_test_shards.py`: see
 [Database tests in CI](ci-scopes.md#database-tests).
 
+Those jobs run in separate processes, and a module change runs only some
+directories, so a test must not rely on another one having run before it:
+
+- create what it needs, such as the S3 bucket (the printing and reporting
+  `conftest.py` do) or the services modules provide
+  (`build_engine_registries`);
+- put back what it changes for the whole process or database: the feature and
+  service registries, and rows that belong to installed modules (use scratch
+  module names).
+
 A full green run is: `erp db test`, both pytest invocations, `pnpm
 test:unit`, `pnpm e2e`. **(Not run here end to end**: this guide's environment
 had no live database; `pnpm typecheck` was run and passes. Say which suites
