@@ -91,7 +91,8 @@ A deleted account can't be brought back; the history keeps its name.
   has none. Where a workflow is active, it can't submit outside it either.
 - Read a document only because somebody shared it, or share one itself.
 - Manage accounts, users, roles, settings or modules.
-- Import files, print, or open saved reports and dashboards.
+- Import files, print, open saved reports and dashboards, or order a report as a
+  file. It can export lists with the **Export** action.
 
 Every change to an account is in the [audit log](naming-and-audit.md#history-and-audit)
 with the person who made it: creating it, its scopes and limits, and issuing and

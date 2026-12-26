@@ -95,7 +95,7 @@ CREATE TABLE reporting.report_run (
     report_id UUID,
     query_name TEXT,
     requested_by UUID,
-    roles JSONB DEFAULT '[]' NOT NULL,
+    row_access JSONB DEFAULT '{}' NOT NULL,
     expires_at TIMESTAMP WITH TIME ZONE NOT NULL,
     finished_at TIMESTAMP WITH TIME ZONE,
     CONSTRAINT report_run_pkey PRIMARY KEY (id),
@@ -107,7 +107,7 @@ CREATE TABLE reporting.report_run (
     CONSTRAINT ck_report_run_query_name_length CHECK (query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300),
     CONSTRAINT ck_report_run_result_key_length CHECK (result_key IS NULL OR char_length(result_key) BETWEEN 1 AND 500),
     CONSTRAINT ck_report_run_result_size CHECK (result_size IS NULL OR result_size >= 0),
-    CONSTRAINT ck_report_run_roles_array CHECK (jsonb_typeof(roles) = 'array'),
+    CONSTRAINT ck_report_run_row_access_object CHECK (jsonb_typeof(row_access) = 'object'),
     CONSTRAINT ck_report_run_status CHECK (status IN ('pending', 'running', 'done', 'failed', 'expired')),
     CONSTRAINT ck_report_run_target CHECK ((report_id IS NOT NULL AND query_name IS NULL AND definition = '{}'::JSONB)
         OR (report_id IS NULL AND query_name IS NOT NULL AND definition = '{}'::JSONB)

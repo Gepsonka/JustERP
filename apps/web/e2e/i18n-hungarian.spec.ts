@@ -35,6 +35,7 @@ const PERIOD = {
 };
 const TRIAL_BALANCE = {
   kind: "trial_balance",
+  can_export: true,
   currency: "HUF",
   columns: [PERIOD],
   rows: [

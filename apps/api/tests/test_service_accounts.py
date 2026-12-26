@@ -9,11 +9,18 @@ from __future__ import annotations
 import json
 import uuid
 from collections.abc import AsyncIterator
-from typing import Any
+from typing import Any, cast
 
 import pytest
 import pytest_asyncio
 from account_world import CUSTOMER, DRAFTING, ITEM, ORDER, Account, AccountWorld, account_world
+from erp_core.db import EngineTransaction
+from erp_core.engine import EngineHandle
+from erp_core.errors import PermissionDenied
+from erp_core.permissions import PermissionStore
+from erp_core.service_accounts import load_account_access
+from erp_reporting.access import require_export
+from erp_reporting.sources import ReportSource
 from pilot_fixture import api_request, create, patch, transition
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
@@ -540,8 +547,7 @@ async def test_an_export_needs_its_own_action_and_stays_with_the_account(
         assert (await other.call("GET", path)).status_code == 404
     # The file goes with the scope.
     await world.patch(exporter.id, scopes=scopes(ORDER, "read"))
-    for path in (job, f"{job}/download"):
-        assert (await exporter.call("GET", path)).status_code == 403
+    assert (await exporter.call("GET", f"{job}/download")).status_code == 404
 
 
 async def test_an_export_holds_the_limited_records_only(world: AccountWorld) -> None:
@@ -578,6 +584,49 @@ async def test_a_report_needs_its_own_action(world: AccountWorld) -> None:
         assert answer.json().get("rows") or answer.json()["groups"]
         # People need the right to read, as before.
         assert (await api_request(world.person(), "POST", REPORT, json=body)).status_code == 200
+
+
+async def test_a_report_file_would_need_export_on_every_type_it_shows(
+    world: AccountWorld,
+) -> None:
+    """Ordering one is closed to accounts; the check behind it knows scopes all the same."""
+    linked = {"fields": ["name", "customer.customer_name"]}
+    everything = [
+        {"entity": ORDER, "actions": ["export", "report"]},
+        {"entity": CUSTOMER, "actions": ["export"]},
+    ]
+    half = [everything[0], {"entity": CUSTOMER, "actions": ["read"]}]
+    for given, refused in ((everything, None), (half, CUSTOMER)):
+        account = await world.account(given)
+        access = await load_account_access(
+            world.admin,
+            tenant_id=world.tenant_id,
+            user_id=uuid.UUID(account.user_id),
+            secret_id=uuid.UUID(account.secret_id),
+        )
+        engine = EngineHandle(
+            tx=EngineTransaction(cast("Any", world.admin), tenant_id=world.tenant_id),
+            registries=cast("Any", None),
+            tenant_id=world.tenant_id,
+            user_id=uuid.UUID(account.user_id),
+            permissions=PermissionStore(account=access),
+        )
+        source = ReportSource(ORDER, definition=linked)
+        if refused is None:
+            await require_export(engine, source)
+        else:
+            with pytest.raises(PermissionDenied, match=refused):
+                await require_export(engine, source)
+
+        shown = await account.call("POST", REPORT, json={"entity": ORDER, "definition": linked})
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["can_export"] is False
+        ordered = await account.call(
+            "POST",
+            "/api/v1/m/reporting/runs",
+            json={"kind": "export", "entity_key": ORDER, "definition": linked},
+        )
+        assert ordered.status_code == 403
 
 
 async def test_the_menu_lists_what_the_account_can_read(world: AccountWorld) -> None:

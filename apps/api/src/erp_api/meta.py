@@ -92,7 +92,7 @@ async def _compiled_for_request(
     # already in the ETag below invalidates the cache when roles change.
     rights = {
         right: any(right in row.rights for row in grants)
-        for right in ("create", "write", "delete", "submit", "cancel")
+        for right in ("create", "write", "delete", "submit", "cancel", "export")
     }
     localized["caller_rights"] = rights
     # A service account has no roles: what it may see and do tells the versions apart.

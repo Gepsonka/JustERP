@@ -67,6 +67,7 @@ const TB_ROW = {
 
 const TRIAL_BALANCE = {
   kind: "trial_balance",
+  can_export: true,
   currency: "USD",
   columns: [PERIOD],
   rows: [
@@ -110,6 +111,7 @@ const TRIAL_BALANCE = {
 
 const PROFIT_LOSS = {
   kind: "profit_loss",
+  can_export: true,
   currency: "USD",
   columns: [PERIOD],
   rows: [
@@ -146,6 +148,7 @@ const PROFIT_LOSS = {
 
 const BALANCE_SHEET = {
   kind: "balance_sheet",
+  can_export: true,
   currency: "USD",
   columns: [
     { label: "As of 2026-01-31", start_date: null, end_date: "2026-01-31" },
