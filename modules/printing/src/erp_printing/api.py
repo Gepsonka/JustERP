@@ -483,10 +483,10 @@ async def _change_format(
 async def _read_document_snapshot(
     engine: EngineHandle, entity_key: str, document_id: UUID
 ) -> dict[str, Any]:
-    """Load the permission-filtered snapshot (404 when hidden or foreign)."""
+    """Load the permission-filtered snapshot (404 when hidden or foreign, 403 without the right)."""
     try:
         return await read_document(engine, entity_key, document_id)
-    except errors.NotFound:
+    except (errors.NotFound, errors.PermissionDenied):
         raise
     except errors.DomainError as exc:
         raise errors.ValidationError(f"cannot print {entity_key}: {exc}") from exc

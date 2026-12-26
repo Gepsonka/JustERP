@@ -165,7 +165,6 @@ function withQuery(path: string, values: Record<string, string | undefined>): st
   return suffix === "" ? path : `${path}?${suffix}`;
 }
 
-// eslint-disable-next-line @typescript-eslint/explicit-module-boundary-types -- PrintingClient below is this type
 export function createPrintingClient() {
   return {
     listFormats: (entity?: string, includeDisabled = true) =>

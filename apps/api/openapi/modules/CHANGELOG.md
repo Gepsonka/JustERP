@@ -139,6 +139,14 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
 No stable prefix: serves under `/api/v1/m/printing`.
 
+- Print on every document (issue #490):
+  - `GET /formats/choices`: the formats a person can print a record type or a
+    document with, the default first; empty without the print right.
+  - Printing and following a print need the `print` right on the document, no
+    longer `read` on the print formats or print jobs.
+  - `POST /batches/render` takes an optional `format_id`; without it the
+    default format is used as before.
+
 - How prints end and what versions hold (issues #461, #454):
   - `error` of a job or batch is a reason (`template_error`, `too_heavy`,
     `unavailable`, `no_file`, `expired`), no longer the text of an exception.

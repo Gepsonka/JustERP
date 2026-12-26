@@ -298,9 +298,19 @@ is what anonymization calls), with
 S3 configuration (no file store, no finished PDFs). The API returns
 503 with the feature id when it is unavailable. Permissions ship in
 `metadata/permissions.yaml`: Tenant Admin manages formats and sees all
-jobs; `Sales User`/`Sales Manager`/`All` read formats and jobs, and
-rendering additionally requires the document's own `read` grant per
-request — format grants never widen document access.
+jobs; `Sales User`/`Sales Manager`/`All` read formats and jobs. Those grants
+are for the settings pages.
+
+Printing itself asks for the document's `read` and `print` alone. A role with
+`print` on its documents and nothing on the formats, such as Purchase Manager,
+can print. The module profile still counts: the `Printer` dependency of
+`api.py` refuses people for whom printing is blocked. Asking for a preview with
+sample data, not a document, takes `read` on the formats.
+
+`GET .../formats/choices?entity=&document_id=` answers what a person can print
+with: `id`, `title` and `is_default` of the enabled formats, the default first.
+It is an empty list without the `print` right, not a 403, because every form
+asks it.
 
 ## Frontend and shell mounting
 
@@ -312,3 +322,13 @@ frontend registry): before navigation verdicts land every registered
 module reads as enabled; a disabled module's pages unmount to the
 `*` route. Module pages must keep working under that rule — never
 assume enablement in the component, let the API 404.
+
+`PrintButton` and `PrintBatchButton` sit in the slots `{entity}.form.actions`
+and `{entity}.list.row_actions`, so they are on every record type and show
+nothing until `formats/choices` names a format. Both open `PrintDialog`; the
+state of the print (`usePrint`) belongs to the button, so it survives closing
+the dialog. When `printing.render` is unavailable, `PrintButton` prints the page
+of `.../formats/{id}/html` from a hidden frame without scripts
+(`browserPrint.ts`), and `PrintBatchButton` is not there.
+
+All requests go through `callModuleRoute` of `@justerp/engine`.

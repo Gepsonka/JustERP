@@ -1674,7 +1674,7 @@ export function FormView({ entity, id }: { entity: string; id?: string }) {
 
   return (
     <FormProvider {...form}>
-      <Slot name={`${entity}.form.header`} doc={doc.data} />
+      <Slot name={`${entity}.form.actions`} doc={doc.data} />
       <LayoutNode node={meta.views.form.layout} meta={meta} />
       <Slot name={`${entity}.form.footer`} doc={doc.data} />
     </FormProvider>
@@ -1717,6 +1717,7 @@ function FieldNode({ field, meta }: FieldNodeProps) {
 ```ts
 // modules/loyalty/frontend/src/index.ts
 import { defineFrontendModule } from "@justerp/engine";
+import { AdjustPointsButton } from "./widgets/AdjustPointsButton";
 import { LoyaltyBadge } from "./widgets/LoyaltyBadge";
 import { PointsHistory } from "./widgets/PointsHistory";
 import { LoyaltyDashboard } from "./pages/LoyaltyDashboard";
@@ -1731,24 +1732,14 @@ export default defineFrontendModule({
 
   // Inject components into named slots
   slots: {
-    "crm.Customer.form.sidebar": [PointsHistory],
-    "sales.SalesOrder.list.toolbar": [],
+    "crm.Customer.form.footer": PointsHistory,
+    // Buttons on documents
+    "crm.Customer.form.actions": AdjustPointsButton,
   },
 
   // New pages
   routes: [
     { path: "/loyalty", component: LoyaltyDashboard, permission: "loyalty.PointEntry:read" },
-  ],
-
-  // Extra buttons on documents
-  actions: [
-    {
-      entity: "crm.Customer",
-      label: "Adjust points",
-      placement: "form.menu",
-      visible: (doc, user) => user.hasRole("Loyalty Manager"),
-      run: (doc, api) => api.openDialog("loyalty.AdjustPoints", { customer: doc.id }),
-    },
   ],
 
   // Navigation entries
@@ -1758,7 +1749,7 @@ export default defineFrontendModule({
 
 **Icons:** `icon` values are [Lucide](https://lucide.dev) icon names (PascalCase, as exported by `lucide-react`). `@justerp/ui` resolves a name to a component and falls back to a neutral icon for an unknown name, so a typo never breaks a page. `lucide-react` is the only icon set in the codebase (ISC license, allowed by `license-policy.toml`).
 
-**Standard slot names:** `{entity}.form.header`, `.form.sidebar`, `.form.footer`, `.form.actions`, `.form.tab:{tab_id}`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.navbar.right`.
+**Standard slot names:** `{entity}.form.footer`, `.form.actions`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.header.actions`, `app.mobile.tabs`. The app renders every one of them, and the registry refuses any other name or an unknown key of the definition, so nothing a module registers stays invisible. `{entity}` may stand for one record type or, written literally, for all of them.
 
 ### 17.5 Loading frontend modules
 
@@ -2179,24 +2170,14 @@ async def create_inspections(
 ```ts
 // modules/quality/frontend/src/index.ts
 import { defineFrontendModule } from "@justerp/engine";
+import { CreateInspectionsButton } from "./widgets/CreateInspectionsButton";
 import { QualityStatusBadge } from "./widgets/QualityStatusBadge";
 
 export default defineFrontendModule({
   name: "quality",
   widgets: { "inventory.StockEntry.quality_status": QualityStatusBadge },
-  actions: [
-    {
-      entity: "inventory.StockEntry",
-      label: "Create inspections",
-      placement: "form.primary",
-      visible: (doc) => doc.docstatus === 0 && doc.purpose === "Material Receipt",
-      run: async (doc, api) => {
-        const res = await api.post(`/m/quality/stock-entry/${doc.id}/create-inspections`);
-        api.toast(`Created ${res.created.length} inspection(s)`);
-        api.refresh();
-      },
-    },
-  ],
+  // Shows on a draft of a material receipt; calls the route of step 7.
+  slots: { "inventory.StockEntry.form.actions": CreateInspectionsButton },
   navigation: [
     { section: "Stock", label: "Quality Inspections", path: "/app/quality.QualityInspection" },
   ],

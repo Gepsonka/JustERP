@@ -153,7 +153,7 @@
   "paths": {
     "/api/v1/m/printing/batches/render": {
       "post": {
-        "description": "Queue a batch (many documents to one PDF, or one PDF each as ZIP).\n\nReturns 202 with the batch id immediately; the worker renders in\nchunks with progress (``done``/``total``) and the caller polls\n``GET /batches/{id}`` (toast-style status; an optional\n``notifications.send`` follows with ``fallback=\"skip\"``). Requires\n``read`` and ``print`` on the entity; every snapshot is pinned at\nrequest time, so fields above the caller's level never render —\nincluding in batches. Bounded by ``MAX_BATCH_DOCUMENTS`` (500).",
+        "description": "Queue a batch (many documents to one PDF, or one PDF each as ZIP).\n\nReturns 202 with the batch id immediately; the worker renders in\nchunks with progress (``done``/``total``) and the caller polls\n``GET /batches/{id}`` (toast-style status; an optional\n``notifications.send`` follows with ``fallback=\"skip\"``). Requires\n``read`` and ``print`` on the entity; every snapshot is pinned at\nrequest time, so fields above the caller's level never render —\nincluding in batches. ``format_id`` picks an enabled format of the\nentity; without it the default prints. Bounded by\n``MAX_BATCH_DOCUMENTS`` (500).",
         "operationId": "printing_render_batch",
         "requestBody": {
           "content": {
@@ -357,6 +357,76 @@
           }
         ],
         "summary": "Create a print format",
+        "tags": [
+          "printing"
+        ]
+      }
+    },
+    "/api/v1/m/printing/formats/choices": {
+      "get": {
+        "description": "The formats in use for ``entity``, the default first, for a Print button.\n\nEmpty without the ``print`` right on the entity, or on the document when\n``document_id`` is given: the button then has nothing to offer. Reading\nprint formats is not needed; the templates stay out of the answer.",
+        "operationId": "printing_format_choices",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "maxLength": 300,
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "document_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Document Id"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/FormatChoice"
+                  },
+                  "title": "Response Printing Format Choices",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Formats the caller can print with",
         "tags": [
           "printing"
         ]
@@ -623,7 +693,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/preview": {
       "post": {
-        "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Disabled formats still preview: the editor edits\nthem before re-enabling.",
+        "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Disabled formats still preview: the editor edits\nthem before re-enabling. Who may read formats may preview; so may who\nmay print the document, for they see the same page on paper.",
         "operationId": "printing_preview_format",
         "parameters": [
           {
