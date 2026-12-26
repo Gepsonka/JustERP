@@ -36,6 +36,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.data.writes import upsert
 from erp_core.filters import FieldType, FilterField, compile_filter, compile_to_sql
 from erp_core.metadata import indexes
 from erp_core.metadata.indexes import (
@@ -795,7 +796,6 @@ async def _held_before_commit(
     Yields its task, and the event that lets it go on. Later requests are not held.
     """
     reached, go_on = asyncio.Event(), asyncio.Event()
-    upsert = indexes.upsert
 
     async def register_and_wait(*args: Any, **options: Any) -> Any:
         row = await upsert(*args, **options)
