@@ -1,11 +1,13 @@
 /**
  * Typed client for the printing module API (`/api/v1/m/printing/...`).
  *
- * The shell owns auth: callers pass the bearer token (or a fetch
- * carrying it) so this package stays usable in tests and embeds.
+ * Requests carry the signed-in person's session token; an embed can pass
+ * another token.
  * Errors surface as {@link PrintingApiError} with the HTTP status, so
  * the editor can tell 403 (not an admin) from 404 and 409 apart.
  */
+import { useSessionStore } from "@justerp/engine";
+
 /** Plain-object headers only: they are spread into the merged header object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 export class PrintingApiError extends Error {
@@ -141,10 +143,11 @@ const BASE = "/api/v1/m/printing";
 
 async function request(
   fetchImpl: typeof fetch,
-  token: string | null,
+  givenToken: string | null,
   path: string,
   init?: ApiRequestInit,
 ): Promise<unknown> {
+  const token = givenToken ?? useSessionStore.getState().accessToken;
   const response = await fetchImpl(path, {
     ...init,
     headers: {
