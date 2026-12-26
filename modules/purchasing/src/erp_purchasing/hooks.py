@@ -532,7 +532,11 @@ def _outdated(kind: str) -> errors.ValidationError:
 
 
 async def validate_purchasing_settings(doc: Any, ctx: Any) -> None:
-    """The limit is an amount up to a trillion, the tolerance at most 50 percent."""
+    """The limit is an amount up to a trillion, the tolerance at most 50 percent.
+
+    The workflow compares hundredths: a finer limit would be cut off, and an
+    order exactly at it would need the Director.
+    """
     del ctx
     for field, highest in (("approval_limit", 10**12), ("rate_tolerance_percent", 50)):
         value = doc.get(field) if isinstance(doc, dict) else None
@@ -541,6 +545,12 @@ async def validate_purchasing_settings(doc: Any, ctx: Any) -> None:
                 f"Invalid {approval.SETTINGS} document: {field} is out of range",
                 field_errors=[{"field": field, "message": f"must be between 0 and {highest}"}],
             )
+    limit = doc.get("approval_limit") if isinstance(doc, dict) else None
+    if limit is not None and to_decimal(limit) * 100 % 1 != 0:
+        raise errors.ValidationError(
+            f"Invalid {approval.SETTINGS} document: approval_limit has more than two decimals",
+            field_errors=[{"field": "approval_limit", "message": "at most two decimals"}],
+        )
 
 
 async def reroute_open_orders(doc: Any, ctx: Any) -> None:

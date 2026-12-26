@@ -10,6 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 from collections.abc import AsyncIterator, Awaitable, Callable
+from decimal import Decimal
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Any
@@ -202,6 +203,35 @@ async def test_tax_counts_and_a_later_edit_counts_again(shop: dict[str, Any]) ->
     assert await _who_approves(shop, raised.json()) == "director"
 
 
+async def test_a_cleared_cell_changes_the_value(shop: dict[str, Any]) -> None:
+    """``null`` in a row clears the cell (#446): the approval counts again, as on any edit."""
+    order = await _order(shop, _line(shop, "1", "90000", "27"), _line(shop, "1", "50"))
+    assert order["approval_cents"] == 11_435_000
+
+    async def clear(line: int, cell: str) -> Any:
+        rows = [{"id": row["id"]} for row in order["lines"]]
+        rows[line][cell] = None
+        return await _patch(shop, order, lines=rows)
+
+    refused = await clear(0, "qty")
+    assert refused.status_code == 400, refused.text
+    for line, cell, cents in ((0, "tax_rate", 9_005_000), (1, "rate", 9_000_000)):
+        cleared = await clear(line, cell)
+        assert cleared.status_code == 200, cleared.text
+        order = cleared.json()
+        assert order["approval_cents"] == cents
+        assert Decimal(order["grand_total"]) * 100 == cents
+    sent = await _transition(
+        shop["manager"], ORDER, order["id"], "Submit for Approval", order["version"]
+    )
+    order = sent.json()
+    waiting = await clear(0, "rate")
+    assert waiting.status_code == 403, waiting.text
+    path = f"/api/v1/resource/{ORDER}/{order['id']}"
+    stored = (await api_request(shop["manager"], "GET", path)).json()
+    assert stored["approval_cents"] == 9_000_000
+
+
 @pytest.mark.parametrize("field", ["approval_cents", "approval_limit_cents"])
 async def test_nobody_enters_what_the_workflow_compares(shop: dict[str, Any], field: str) -> None:
     """Refused or overwritten, on create and on save."""
@@ -305,6 +335,7 @@ async def test_whoever_approves_cannot_raise_the_limit(shop: dict[str, Any]) -> 
     for field, value in (
         ("approval_limit", "-1"),
         ("approval_limit", "1000000000001"),
+        ("approval_limit", "5000.005"),
         ("rate_tolerance_percent", "-1"),
         ("rate_tolerance_percent", "51"),
     ):
@@ -448,6 +479,54 @@ async def _set_base(shop: dict[str, Any], currency: str) -> None:
         tenant_id,
         currency,
     )
+
+
+#: Decimal places and what the default limit of 100,000 USD is worth, per currency.
+CURRENCIES = {
+    "HUF": (2, "0.0025", 40_000_000),
+    "EUR": (2, "1.25", 80_000),
+    "JPY": (0, "0.0064", 15_625_000),
+    "KWD": (3, "3.2", 31_250),
+}
+
+
+@pytest.mark.parametrize("converted", [False, True], ids=["base", "converted"])
+@pytest.mark.parametrize("code", CURRENCIES)
+async def test_the_limit_holds_to_the_smallest_unit(
+    shop: dict[str, Any], code: str, converted: bool
+) -> None:
+    """At the limit and one unit below, the manager approves; one above, the Director.
+
+    The first line is 8.52 units: 9 rounded, and 5 tax on that. Tax on the
+    unrounded line would be 4, and two decimals would be wrong for JPY and KWD.
+    """
+    places, quote, limit = CURRENCIES[code]
+    await _quote(shop, code, quote)
+    await shop["admin"].execute(
+        "UPDATE masterdata.currency SET decimal_places = $3 WHERE tenant_id = $1 AND code = $2",
+        shop["tenant_id"],
+        code,
+        places,
+    )
+    if not converted:
+        await _set_base(shop, code)
+        limit = 100_000
+    unit = Decimal(1).scaleb(-places)
+    for units, approver in ((-1, "manager"), (0, "manager"), (1, "director")):
+        amount = limit + units * unit
+        lines = [
+            _line(shop, "1", str(Decimal("8.52") * unit), "50"),
+            _line(shop, "1", str(amount - 14 * unit)),
+        ]
+        order = await _order(shop, *lines, currency_code=code)
+        assert Decimal(order["grand_total"]) == amount
+        assert await _who_approves(shop, order) == approver
+        # A discount lowers what the order costs, not who approves it.
+        less = _line(shop, "1", str(-100 * unit), "27")
+        discounted = await _order(shop, *lines, less, currency_code=code)
+        assert Decimal(discounted["grand_total"]) == amount - 127 * unit
+        assert discounted["approval_cents"] == order["approval_cents"]
+        assert await _who_approves(shop, discounted) == approver
 
 
 #: What each refusal says, from the module's catalog.

@@ -84,8 +84,12 @@ submitted orders) but engine-managed, and only the hooks move it.
 `approval.py` (#426). Keep these rules, each closes a way around the
 Director:
 
-- The value is the sum of the **positive** lines with their tax. Receipts are
-  per line, so a negative line must not lower it.
+- The value is the grand total of the **positive** lines, computed and rounded
+  by the function that computes the order's own. Receipts are per line, so a
+  negative line must not lower it.
+- It is compared in hundredths of the base currency, a fraction counting as a
+  whole one, and the limit has at most two decimals. So the comparison is
+  exact, also for three-decimal currencies and converted amounts.
 - It is in the base currency: `invoicing.invoices` when that feature is on,
   else the country pack's currency, else USD.
 - The rate is compared with **today's** quote, never the one of the order

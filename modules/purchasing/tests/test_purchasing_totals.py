@@ -122,6 +122,25 @@ def test_the_approval_value_rounds_each_line_like_the_order() -> None:
     assert positive_total(lines, resolve_rounder(None)) == Decimal("0.03")
 
 
+@pytest.mark.parametrize("rounding", ["half_up", "half_even", "up", "down"])
+@pytest.mark.parametrize("places", [0, 2, 3])
+def test_the_approval_value_is_the_grand_total(places: int, rounding: str) -> None:
+    """Also where tax on the unrounded line would give another amount (#440)."""
+    round_amount = resolve_rounder(None, places=places, rounding=rounding)
+    unit = Decimal(1).scaleb(-places)
+    lines = [
+        {"qty": qty, "rate": Decimal(rate) * unit, "tax_rate": tax}
+        for qty in ("1", "3", "2.5")
+        for rate in ("8.52", "8.48", "33.335", "0.4", "1000")
+        for tax in ("0", "5", "27", "50")
+    ]
+    for line in lines:
+        total = compute_order_totals([line], round_amount).grand_total
+        assert positive_total([line], round_amount) == total, line
+    whole = compute_order_totals(lines, round_amount)
+    assert positive_total(lines, round_amount) == whole.grand_total
+
+
 async def test_a_quote_too_small_to_round_is_still_a_rate(monkeypatch: pytest.MonkeyPatch) -> None:
     async def quoted(*_args: Any, **_kwargs: Any) -> Decimal:
         return Decimal("0.0000004")

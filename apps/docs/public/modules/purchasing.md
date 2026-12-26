@@ -73,10 +73,11 @@ customizations — see [Workflows](../administration/workflows.md).
 ### The approval limit
 
 A Tenant Admin sets the limit in **Purchasing → Purchasing Settings**. It is
-100000 until you change it, in your base currency and including tax. A new
-limit applies at once to every order that is not approved yet.
+100000 until you change it, in your base currency and including tax, with at
+most two decimals. A new limit applies at once to every order that is not approved yet.
 
-The value compared with the limit can differ from the grand total:
+The value compared with the limit is the grand total of the order, to the
+smallest unit of its currency. It differs in these cases:
 
 - **Discount lines do not lower it.** Only the lines with a positive amount
   count, because goods can be received without the discount.
