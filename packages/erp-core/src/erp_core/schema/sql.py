@@ -14,6 +14,8 @@ from erp_core.schema.errors import SchemaError
 
 __all__ = [
     "DIALECT",
+    "added_column_ddl",
+    "owned_schemas",
     "quote_identifier",
     "quote_literal",
     "raw_sql",
@@ -57,13 +59,20 @@ def refuse_control_characters(text: str, *, where: str, allow_newline: bool = Fa
             )
 
 
+def owned_schemas(metadata: sa.MetaData) -> tuple[str, ...]:
+    """The Postgres schemas ``metadata`` defines; tables of others are stubs to reference."""
+    schemas: tuple[str, ...] = metadata.info.get("schemas") or (str(metadata.schema),)
+    return schemas
+
+
 def schema_ddl(metadata: sa.MetaData) -> list[str]:
-    """The statements that create a compiled module schema from nothing, in order.
+    """The statements that create a compiled schema from nothing, in order.
 
     What the metadata says, whatever the migrations say: the drift check and
     the tests build the expected schema with it.
     """
-    own = [table for table in metadata.sorted_tables if table.schema == metadata.schema]
+    schemas = owned_schemas(metadata)
+    own = [table for table in metadata.sorted_tables if table.schema in schemas]
     indexes = [index for table in own for index in table.indexes]
     foreign_keys = [key for table in own for key in table.foreign_key_constraints]
     elements: list[sa.schema.ExecutableDDLElement] = [
@@ -71,8 +80,29 @@ def schema_ddl(metadata: sa.MetaData) -> list[str]:
         *(sa.schema.CreateIndex(index) for index in sorted(indexes, key=_name)),
         *(sa.schema.AddConstraint(key) for key in sorted(foreign_keys, key=_name)),
     ]
-    statements = (str(element.compile(dialect=DIALECT)).strip() for element in elements)
-    return [f"CREATE SCHEMA {quote_identifier(str(metadata.schema))}", *statements]
+    return [
+        *(f"CREATE SCHEMA {quote_identifier(schema)}" for schema in schemas),
+        *metadata.info.get("functions", ()),
+        *map(_render, elements),
+    ]
+
+
+def added_column_ddl(table: sa.Table, column: str) -> list[str]:
+    """The statements that add ``column`` and its rules to an existing table."""
+    compiler: Any = DIALECT.ddl_compiler(DIALECT, sa.schema.CreateTable(table))
+    specification = compiler.get_column_specification(table.c[column])
+    checks = [item for item in table.constraints if isinstance(item, sa.CheckConstraint)]
+    qualified = DIALECT.identifier_preparer.format_table(table)
+    return [
+        f"ALTER TABLE {qualified} ADD COLUMN {specification}",
+        *(_render(sa.schema.AddConstraint(check)) for check in sorted(checks, key=_name)),
+        *(_render(sa.schema.CreateIndex(index)) for index in sorted(table.indexes, key=_name)),
+        *(_render(sa.schema.AddConstraint(key)) for key in table.foreign_key_constraints),
+    ]
+
+
+def _render(element: sa.schema.ExecutableDDLElement) -> str:
+    return str(element.compile(dialect=DIALECT)).strip()
 
 
 def _name(item: sa.Index | sa.Constraint) -> str:

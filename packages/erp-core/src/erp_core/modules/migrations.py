@@ -1,7 +1,8 @@
 """Module SQL migration runner with checksums (ARCHITECTURE.md §9.5, issue #19).
 
 Applies ``modules/<name>/migrations/*.sql`` once per database, tracked in
-``meta.module_migrations (module, filename, checksum, applied_at)``. The
+``meta.module_migrations (module, filename, checksum, applied_at)``, which the
+platform migrations create (``erp db migrate`` runs first). The
 checksum is the SHA-256 of the raw file bytes (normalized nothing, so a
 line-ending change counts as an edit) and is recorded in the same
 transaction as the migration's SQL.
@@ -35,8 +36,9 @@ from typing import Final
 import asyncpg
 
 from erp_core.data.publish import publishing_transaction
-from erp_core.data.writes import Table, insert, update
+from erp_core.data.writes import insert, update
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.modules.errors import ModuleError
 
 __all__ = [
@@ -44,7 +46,6 @@ __all__ = [
     "MigrationChecksumError",
     "MigrationResult",
     "apply_module_migrations",
-    "ensure_migrations_table",
     "migration_files",
     "read_applied",
     "sha256_bytes",
@@ -107,39 +108,6 @@ def migration_files(migrations_dir: Path) -> list[Path]:
     return sorted(migrations_dir.glob("*.sql"), key=lambda path: path.name)
 
 
-async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
-    """Create ``meta.module_migrations`` hardened, or heal older copies.
-
-    New tables are created with the checksum column; tables created by
-    older installers gain the nullable column and the checksum-shape
-    check constraint. Engine-only grants and no client grants (same
-    posture as ``db/migrations/0011_*``).
-    """
-    await conn.execute(
-        """
-        create table if not exists meta.module_migrations (
-          module text not null,
-          filename text not null,
-          checksum text,
-          applied_at timestamptz not null default now(),
-          primary key (module, filename),
-          constraint ck_module_migrations_checksum
-            check (checksum is null or checksum ~ '^[0-9a-f]{64}$')
-        )
-        """
-    )
-    await conn.execute("alter table meta.module_migrations add column if not exists checksum text")
-    await conn.execute(
-        "alter table meta.module_migrations drop constraint if exists ck_module_migrations_checksum"
-    )
-    await conn.execute(
-        "alter table meta.module_migrations"
-        " add constraint ck_module_migrations_checksum"
-        " check (checksum is null or checksum ~ '^[0-9a-f]{64}$')"
-    )
-    await conn.execute("revoke all on meta.module_migrations from public")
-
-
 async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str | None]:
     """Recorded ``{filename: checksum}`` for ``module`` (null = pre-checksum row)."""
     applied: dict[str, str | None] = {}
@@ -166,7 +134,6 @@ async def verify_module_migrations(
     """
     await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
     try:
-        await ensure_migrations_table(conn)
         for module, migrations_dir in modules:
             digests = {
                 path.name: sha256_bytes(path.read_bytes())
@@ -186,9 +153,7 @@ async def verify_module_migrations(
         await conn.execute("select pg_advisory_unlock($1)", MIGRATION_LOCK_KEY)
 
 
-MODULE_MIGRATIONS: Final = Table(
-    "meta.module_migrations", columns=("checksum",), key=("module", "filename"), tenant_column=None
-)
+MODULE_MIGRATIONS: Final = kernel_table("meta.module_migrations")
 
 
 async def apply_module_migrations(
@@ -203,7 +168,6 @@ async def apply_module_migrations(
     """
     await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
     try:
-        await ensure_migrations_table(conn)
         files = migration_files(migrations_dir)
         contents = {path.name: path.read_bytes() for path in files}
         digests = {name: sha256_bytes(data) for name, data in contents.items()}

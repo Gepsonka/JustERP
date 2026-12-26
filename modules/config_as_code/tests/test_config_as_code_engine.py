@@ -42,6 +42,7 @@ from erp_config_as_code.files import export_to_dir, load_from_dir
 from erp_core import errors
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -176,11 +177,10 @@ async def _ensure_scratch(owner: asyncpg.Connection) -> None:
     await owner.execute("DELETE FROM meta.field WHERE module = 'cfg'")
     await owner.execute("DELETE FROM meta.entity WHERE module = 'cfg'")
     await owner.execute("CREATE SCHEMA cfg")
-    await owner.execute("SELECT core.create_entity_table('cfg', 'settings', false)")
+    await create_entity_table(owner, "cfg", "settings", singleton=True)
     await owner.execute(
         "ALTER TABLE cfg.settings ADD COLUMN site_name text, ADD COLUMN max_users integer"
     )
-    await owner.execute("SELECT core.make_singleton('cfg', 'settings')")
     await owner.execute(
         "INSERT INTO meta.entity"
         " (key, module, table_name, label, is_singleton, naming_rule, definition)"

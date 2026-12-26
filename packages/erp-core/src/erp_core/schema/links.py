@@ -16,9 +16,9 @@ from enum import StrEnum
 from typing import Any
 
 from erp_core.kernel import KERNEL_NAME
+from erp_core.kernel.schema.field_types import is_stored
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.errors import SchemaError
-from erp_core.schema.fields import is_stored
 
 __all__ = [
     "LinkKind",

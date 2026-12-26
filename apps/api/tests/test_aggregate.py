@@ -30,6 +30,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -110,7 +111,7 @@ async def aggregate_seed() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("DELETE FROM meta.field WHERE entity_key IN ($1, $2)", PARENT, TARGET)
     await admin.execute("DELETE FROM meta.entity WHERE key IN ($1, $2)", PARENT, TARGET)
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t178")
-    await admin.execute("SELECT core.create_entity_table('t178', 'ticket', false)")
+    await create_entity_table(admin, "t178", "ticket")
     await admin.execute(
         "ALTER TABLE t178.ticket ADD COLUMN status text,"
         " ADD COLUMN urgent boolean,"
@@ -120,7 +121,7 @@ async def aggregate_seed() -> AsyncIterator[dict[str, Any]]:
         " ADD COLUMN hours integer,"
         " ADD COLUMN amount numeric"
     )
-    await admin.execute("SELECT core.create_entity_table('t178', 'customer', false)")
+    await create_entity_table(admin, "t178", "customer")
     await admin.execute(
         "INSERT INTO meta.entity"
         " (key, module, table_name, label, is_submittable, naming_rule, definition)"

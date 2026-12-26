@@ -330,7 +330,12 @@ def check(
     """
     from erp_core.modules.errors import DuplicateFeatureError
     from erp_core.modules.features import build_degradation, format_degradation
-    from erp_core.schema import SchemaError, check_module_links, load_entity_catalog
+    from erp_core.schema import (
+        SchemaError,
+        check_module_links,
+        load_patch_columns,
+        load_schema_catalog,
+    )
 
     root = _repo_root(repo_root_opt)
     manifests = manifests_or_error(root)
@@ -343,9 +348,12 @@ def check(
     else:
         selected = dict(manifests)
     try:
-        catalog = load_entity_catalog(root, sorted(selected))
-        for manifest in selected.values():
+        # With what they depend on: a patch names another module's entity.
+        needed = {need.name for item in selected.values() for need in item.requirements}
+        catalog = load_schema_catalog(root, sorted(set(selected) | needed & set(manifests)))
+        for name, manifest in selected.items():
             check_module_links(manifest, catalog)
+            load_patch_columns(manifest, root / "modules" / name, catalog)
     except (MetadataError, SchemaError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     try:

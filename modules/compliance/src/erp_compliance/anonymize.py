@@ -731,7 +731,7 @@ async def _execute_resolved(
         personals = await _personals(engine, entity_key)
         ids = resolved[entity_key]
         rows_done = 0
-        # The ONLY trigger exception (platform migration 0058): this
+        # The only exception to the lifecycle write hooks: this
         # setting lets exactly the personal_data columns and custom
         # keys change on submitted and cancelled rows, with docstatus
         # pinned. Set per entity, cleared after; the API layer sets it

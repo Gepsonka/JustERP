@@ -20,6 +20,7 @@ import pytest_asyncio
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.metadata.indexes import ensure_custom_field_index
+from erp_core.testing.schema import create_entity_table
 from erp_worker.indexes import (
     SCHEDULE_CRON,
     SCHEDULE_NAME,
@@ -111,7 +112,7 @@ async def test_maintenance_proposes_and_sweeps(
     # Threshold 0: every analyzed table counts, so the scratch table qualifies.
     monkeypatch.setenv(THRESHOLD_ENV_VAR, "0")
     await admin.execute("create schema if not exists tst")
-    await admin.execute("select core.create_entity_table('tst', 'widx', false)")
+    await create_entity_table(admin, "tst", "widx")
     await admin.execute("analyze tst.widx")
     await admin.execute(
         "insert into core.tenant (id, name, slug) values ($1, 'Widx', $2)",

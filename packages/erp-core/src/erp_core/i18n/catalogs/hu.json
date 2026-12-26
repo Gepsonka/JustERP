@@ -921,6 +921,7 @@
   "core.Comment.fields.reference_id.label": "Hivatkozott dokumentum",
   "core.Comment.fields.body.label": "Szöveg",
   "core.Comment.fields.mentions.label": "Említések",
+  "core.Comment.fields.edited_at.label": "Szerkesztve",
   "core.Company.label": "Vállalat",
   "core.Company.fields.company_name.label": "Vállalat neve",
   "core.Company.fields.country.label": "Ország",

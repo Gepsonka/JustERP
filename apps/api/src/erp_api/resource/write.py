@@ -290,7 +290,7 @@ async def ensure_settings_document(
     caller's transaction and runs the create hooks, audit hook and the
     ``created`` outbox event exactly like a resource create. Concurrent
     first reads are idempotent: the insert is ``ON CONFLICT DO NOTHING``
-    on the ``(tenant_id)`` unique index from ``core.make_singleton`` and
+    on the ``(tenant_id)`` unique index of every singleton table and
     the loser reads the winner's row. The caller must hold ``right``
     (``read`` for GET, ``write`` for PATCH) before any row is created.
     """

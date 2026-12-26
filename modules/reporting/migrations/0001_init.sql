@@ -60,7 +60,7 @@ CREATE TABLE reporting.report (
     CONSTRAINT ck_report_entity_key_length CHECK (char_length(entity_key) BETWEEN 1 AND 300),
     CONSTRAINT ck_report_kind CHECK (kind IN ('builder', 'query')),
     CONSTRAINT ck_report_kind_pointer CHECK ((kind = 'query' AND query_name IS NOT NULL)
-OR (kind = 'builder' AND query_name IS NULL)),
+        OR (kind = 'builder' AND query_name IS NULL)),
     CONSTRAINT ck_report_query_name_length CHECK (query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300),
     CONSTRAINT ck_report_title_length CHECK (char_length(title) BETWEEN 1 AND 200),
     CONSTRAINT report_custom_check CHECK (jsonb_typeof(custom) = 'object'),
@@ -110,8 +110,8 @@ CREATE TABLE reporting.report_run (
     CONSTRAINT ck_report_run_roles_array CHECK (jsonb_typeof(roles) = 'array'),
     CONSTRAINT ck_report_run_status CHECK (status IN ('pending', 'running', 'done', 'failed', 'expired')),
     CONSTRAINT ck_report_run_target CHECK ((report_id IS NOT NULL AND query_name IS NULL AND definition = '{}'::JSONB)
-OR (report_id IS NULL AND query_name IS NOT NULL AND definition = '{}'::JSONB)
-OR (report_id IS NULL AND query_name IS NULL)),
+        OR (report_id IS NULL AND query_name IS NOT NULL AND definition = '{}'::JSONB)
+        OR (report_id IS NULL AND query_name IS NULL)),
     CONSTRAINT ck_report_run_total_rows CHECK (total_rows >= 0),
     CONSTRAINT report_run_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT report_run_docstatus_check CHECK (docstatus IN (0, 1, 2)),
@@ -134,6 +134,8 @@ CREATE INDEX ix_report_tenant_id_modified ON reporting.report (tenant_id, modifi
 
 CREATE UNIQUE INDEX uq_report_tenant_id_title ON reporting.report (tenant_id, title) WHERE deleted_at IS NULL;
 
+CREATE INDEX ix_report_run_recent ON reporting.report_run (tenant_id, created_at DESC);
+
 CREATE INDEX ix_report_run_report_id_fk ON reporting.report_run (tenant_id, report_id, id);
 
 CREATE INDEX ix_report_run_tenant_id ON reporting.report_run (tenant_id);
@@ -141,7 +143,5 @@ CREATE INDEX ix_report_run_tenant_id ON reporting.report_run (tenant_id);
 CREATE UNIQUE INDEX ix_report_run_tenant_id_id ON reporting.report_run (tenant_id, id);
 
 CREATE INDEX ix_report_run_tenant_id_modified ON reporting.report_run (tenant_id, modified_at DESC, id);
-
-CREATE INDEX ix_reporting_run_recent ON reporting.report_run (tenant_id, created_at DESC);
 
 ALTER TABLE reporting.report_run ADD CONSTRAINT fk_report_run_report_id FOREIGN KEY(tenant_id, report_id) REFERENCES reporting.report (tenant_id, id) ON DELETE SET NULL (report_id);

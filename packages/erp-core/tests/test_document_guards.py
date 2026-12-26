@@ -61,6 +61,7 @@ from erp_core.modules.activation import EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.lifecycle import apply_enable_plan, run_upgrade_for_tenant
 from erp_core.modules.registration import Module, TenantContext
+from erp_core.testing.schema import create_entity_table
 
 pytestmark = pytest.mark.db
 
@@ -150,8 +151,7 @@ async def catalog() -> AsyncIterator[None]:
         await admin.execute("DROP SCHEMA IF EXISTS t358 CASCADE")
         await admin.execute("CREATE SCHEMA t358")
         for table, child, columns in _TABLES:
-            await admin.execute("SELECT core.create_entity_table('t358', $1, $2)", table, child)
-            await admin.execute("SELECT core.apply_entity_standards('t358', $1, $2)", table, child)
+            await create_entity_table(admin, "t358", table, is_child=child)
             await admin.execute(f"ALTER TABLE t358.{table} {columns}")
         for key, table, child, definition in _ENTITIES:
             await admin.execute(

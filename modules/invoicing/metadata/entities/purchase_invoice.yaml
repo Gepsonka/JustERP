@@ -187,8 +187,6 @@ checks:
       AND outstanding_amount < 10000000000000000
 
 indexes:
-  - name: ix_purchase_invoice_supplier
-    columns: [supplier]
   - name: ix_purchase_invoice_posting_date
     columns: [{ column: posting_date, descending: true }]
   - name: ix_purchase_invoice_purchase_order

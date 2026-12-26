@@ -26,6 +26,7 @@ from erp_compliance.api import compliance_store
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.storage import S3Settings, attachment_key
 from erp_core.testing import create_app, create_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 __all__ = [
@@ -161,15 +162,15 @@ async def ensure_t71(admin: asyncpg.Connection) -> None:
     # dropping first keeps every retry green.
     await drop_t71(admin)
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t71")
-    await admin.execute("SELECT core.create_entity_table('t71', 'person', false)")
+    await create_entity_table(admin, "t71", "person")
     await admin.execute(
         "ALTER TABLE t71.person ADD COLUMN full_name text,"
         " ADD COLUMN email text, ADD COLUMN phone text,"
         " ADD COLUMN status text NOT NULL DEFAULT 'New'"
     )
-    await admin.execute("SELECT core.create_entity_table('t71', 'note', false)")
+    await create_entity_table(admin, "t71", "note")
     await admin.execute("ALTER TABLE t71.note ADD COLUMN body text, ADD COLUMN person uuid")
-    await admin.execute("SELECT core.create_entity_table('t71', 'line', true)")
+    await create_entity_table(admin, "t71", "line", is_child=True)
     await admin.execute("ALTER TABLE t71.line ADD COLUMN label text, ADD COLUMN ssn text")
     await admin.execute(
         "INSERT INTO meta.entity"

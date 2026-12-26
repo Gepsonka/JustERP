@@ -30,6 +30,7 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.kernel.audit import audit_actor, audit_table
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -111,9 +112,9 @@ async def timeline_seed() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("DELETE FROM meta.field WHERE entity_key IN ($1, $2)", PARENT, CHILD)
     await admin.execute("DELETE FROM meta.entity WHERE key IN ($1, $2)", PARENT, CHILD)
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t28")
-    await admin.execute("SELECT core.create_entity_table('t28', 'shop_order', false)")
+    await create_entity_table(admin, "t28", "shop_order")
     await admin.execute("ALTER TABLE t28.shop_order ADD COLUMN title text")
-    await admin.execute("SELECT core.create_entity_table('t28', 'order_line', true)")
+    await create_entity_table(admin, "t28", "order_line", is_child=True)
     await admin.execute(
         "ALTER TABLE t28.order_line ADD COLUMN item_code text,"
         " ADD COLUMN qty integer NOT NULL DEFAULT 1"
