@@ -149,21 +149,25 @@ def test_install_checks_patches_and_links_before_the_first_migration(
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content)
 
-    result = runner.invoke(
-        app, ["modules", "install", "mtest_bad", "--repo-root", str(tmp_path)], env=cli_env
-    )
-    assert result.exit_code == 2, result.output
-    assert message in " ".join(re.sub(r"[\u2500-\u257f]", "", result.output).split())
-
-    async def migrated() -> int:
+    async def migrated() -> list[str]:
+        """The modules that got a migration, which are removed again."""
+        names = ["mtest_base", "mtest_bad"]
         conn = await asyncpg.connect(cli_env["DATABASE_URL"])
         try:
-            return int(
-                await conn.fetchval(
-                    "SELECT count(*) FROM meta.module_migrations WHERE module LIKE 'mtest\\_ba%'"
-                )
+            rows = await conn.fetch(
+                "DELETE FROM meta.module_migrations WHERE module = ANY($1) RETURNING module", names
             )
+            await conn.execute("DELETE FROM meta.field WHERE module = ANY($1)", names)
+            await conn.execute("DELETE FROM meta.entity WHERE module = ANY($1)", names)
+            await conn.execute("DELETE FROM meta.installed_module WHERE name = ANY($1)", names)
+            await conn.execute("DROP SCHEMA IF EXISTS mtest_base CASCADE")
+            return [str(row["module"]) for row in rows]
         finally:
             await conn.close()
 
-    assert asyncio.run(migrated()) == 0
+    result = runner.invoke(
+        app, ["modules", "install", "mtest_bad", "--repo-root", str(tmp_path)], env=cli_env
+    )
+    assert asyncio.run(migrated()) == []
+    assert result.exit_code == 2, result.output
+    assert message in " ".join(re.sub(r"[\u2500-\u257f]", "", result.output).split())
