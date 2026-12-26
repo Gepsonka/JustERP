@@ -138,6 +138,9 @@ class WriteSpec:
 
     def __init__(self, entity: CompiledEntity) -> None:
         definitions: dict[str, Any] = {}
+        self.entity_key: str = entity.key
+        #: What a person knows each field by, for messages about it.
+        self.labels: dict[str, str] = {item.name: item.label for item in entity.fields}
         self.read_only: set[str] = set(STANDARD_COLUMNS)
         self.column_fields: list[str] = []
         self.custom_fields: list[str] = []

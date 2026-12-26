@@ -128,6 +128,7 @@
   "problem.invitations_unsafe": "‫Ín̂ṽīt̅ăṫïỏn̊ n̋ǒt̏ a̽ĺl̂õw̄e̅d̆‬",
   "problem.http_error": "‫Ŕêq̃ūe̅s̆ṫ f̈ải̊l̋ěd̏‬",
   "error.code.required": "‫T́ĥĩs̄ f̅ĭėl̈d̉ i̊s̋ řȅq̽úîr̃ēd̅.‬",
+  "error.code.must_not_be_empty": "‫Ḿûs̃t̄ n̅ŏṫ b̈ẻ e̊m̋p̌t̏y̽: {fields}.‬",
   "error.code.invalid": "‫T́ĥĩs̄ v̅ăl̇üẻ i̊s̋ ňȍt̽ v́âl̃īd̅.‬",
   "error.code.not_found": "‫Ńôt̃ f̄o̅ŭṅd̈.‬",
   "error.code.forbidden": "‫Ýôũ d̄o̅ n̆ȯẗ h̉åv̋ě {right} áĉc̃ēs̅s̆ ṫö {entity}.‬",

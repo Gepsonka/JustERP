@@ -128,6 +128,7 @@
   "problem.invitations_unsafe": "Invitation not allowed",
   "problem.http_error": "Request failed",
   "error.code.required": "This field is required.",
+  "error.code.must_not_be_empty": "Must not be empty: {fields}.",
   "error.code.invalid": "This value is not valid.",
   "error.code.not_found": "Not found.",
   "error.code.forbidden": "You do not have {right} access to {entity}.",

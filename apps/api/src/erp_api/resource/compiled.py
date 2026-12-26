@@ -493,24 +493,27 @@ def check_user_permission_links(
     values: Mapping[str, Any],
     *,
     rows: tuple[UserPermissionRow, ...],
+    emptied: frozenset[str] = frozenset(),
 ) -> None:
     """Reject link values outside the caller's User Permissions (403).
 
     Write path (creates and updates, parent and child rows): a value naming
     a document the caller is restricted away from is a 403 naming the field,
-    never the allowed values. Opted-out fields are skipped.
+    never the allowed values. Opted-out fields are skipped. ``emptied`` are
+    the links an update takes away: without its link the document is outside
+    the caller's records as well.
     """
     for item in compiled.fields:
         if item.type != "link" or not item.target or item.ignore_user_permissions:
             continue
-        if item.name not in values or values[item.name] is None:
+        if item.name not in values or (values[item.name] is None and item.name not in emptied):
             continue
         allowed = {
             row.value
             for row in rows
             if row.entity_key == item.target and (row.apply_to_all or entity_key in row.entities)
         }
-        if allowed and str(values[item.name]) not in allowed:
+        if allowed and (item.name in emptied or str(values[item.name]) not in allowed):
             raise errors.PermissionDenied(
                 f"link {item.name!r} on {entity_key} is outside your"
                 f" permitted {item.target} records"
