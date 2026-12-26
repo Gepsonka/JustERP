@@ -126,6 +126,53 @@ function renderForm(documentId: string) {
 }
 
 describe("<FormView> workflow transitions", () => {
+  it.each([
+    ["the layout does not show", "credit_limit_cents"],
+    ["the layout shows", "customer_name"],
+    ["nobody knows", "gone"],
+  ])("says why a step was refused for a field that %s", async (_which, field) => {
+    const hidden = { ...customerMeta.fields[0], name: "credit_limit_cents", label: "Limit" };
+    useBackend("Draft", { ...META, fields: [...META.fields, hidden] as EntityMeta["fields"] });
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, () =>
+        HttpResponse.json(
+          {
+            title: "Invalid request",
+            detail: "The limit is missing. Save the customer again.",
+            errors: [{ field, message: "is outdated" }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    signInAs("Sales User");
+    await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
+    expect(await screen.findByText(/The limit is missing. Save the customer again/)).toBeVisible();
+  });
+
+  it("names the field when the server only calls its value invalid", async () => {
+    useBackend("Draft");
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, () =>
+        HttpResponse.json(
+          {
+            title: "Invalid request",
+            detail: "This value is not valid.",
+            errors: [{ field: "notes", message: "This value is not valid." }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    signInAs("Sales User");
+    await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
+    expect(await screen.findByText("Notes: This value is not valid.")).toBeVisible();
+  });
+
   it("shows only the caller's transitions and runs one", async () => {
     useBackend("Draft");
     const user = userEvent.setup();
