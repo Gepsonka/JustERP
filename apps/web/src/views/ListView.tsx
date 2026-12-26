@@ -1,5 +1,6 @@
 import {
   Slot,
+  choiceLabel,
   fieldLabel,
   stateStyleTone,
   frontendRegistry,
@@ -62,6 +63,8 @@ interface ColumnSpec {
   label: string;
   sortable: boolean;
   type: FieldDef["type"];
+  /** The field itself, for the labels of its choices. */
+  def?: FieldDef;
 }
 
 function findTable(nodes: LayoutNode[]): LayoutNode[] | null {
@@ -96,6 +99,7 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
             label: child.column.label ?? fieldLabel(def),
             sortable: def.storage !== "custom",
             type: def.type,
+            def,
           });
         }
       }
@@ -109,6 +113,7 @@ function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): ColumnSpec[
       label: fieldLabel(field),
       sortable: field.storage !== "custom",
       type: field.type,
+      def: field,
     }));
 }
 
@@ -501,7 +506,9 @@ function ListTable({
             return <StatusBadge tone={stateStyleTone(style)}>{value}</StatusBadge>;
           }
           if (spec.type === "select" && typeof value === "string") {
-            return <StatusBadge tone={toneForStatus(value)}>{formatCellValue(value)}</StatusBadge>;
+            return (
+              <StatusBadge tone={toneForStatus(value)}>{choiceLabel(spec.def, value)}</StatusBadge>
+            );
           }
           return formatCellValue(value);
         },
@@ -634,7 +641,7 @@ function ListTable({
                         <span className="block truncate text-sm font-medium">{title}</span>
                         {typeof detail === "string" && detail !== "" && (
                           <span className="block truncate text-sm text-muted-foreground">
-                            {detail}
+                            {choiceLabel(detailSpec?.def, detail)}
                           </span>
                         )}
                       </span>
@@ -646,7 +653,7 @@ function ListTable({
                               : toneForStatus(status)
                           }
                         >
-                          {status}
+                          {choiceLabel(statusSpec?.def, status)}
                         </StatusBadge>
                       )}
                     </Link>

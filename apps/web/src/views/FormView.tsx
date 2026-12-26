@@ -1,4 +1,5 @@
 import {
+  choiceLabel,
   fieldLabel,
   recordTitle,
   shouldShowField,
@@ -525,6 +526,9 @@ function FormBody({
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const { t } = useI18n();
+  // A workflow state is no field value: only a plain `status` has choices.
+  const statusField =
+    workflowState === null ? meta.fields.find((field) => field.name === "status") : undefined;
   const actions = useDocumentActions({
     entity,
     meta,
@@ -690,9 +694,9 @@ function FormBody({
             <StatusBadge
               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
-              title={`Status: ${statusValue}`}
+              title={`Status: ${choiceLabel(statusField, statusValue)}`}
             >
-              {statusValue}
+              {choiceLabel(statusField, statusValue)}
             </StatusBadge>
           )}
         </div>

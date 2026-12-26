@@ -200,7 +200,11 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
     assert localized["label"] == "Kunde"
     assert localized["fields"][0]["label"] == "Kundenname"
     assert localized["fields"][1]["label"] == "Status"
-    assert localized["fields"][1]["options"]["choices"] == ["Aktiv", "Archived"]
+    # The value stays what documents store; the label comes next to it.
+    assert localized["fields"][1]["options"]["choices"] == [
+        {"value": "Active", "label": "Aktiv"},
+        "Archived",
+    ]
     layout = localized["views"]["form"]["layout"]
     assert layout[0]["tab"]["label"] == "Details (de)"
     # The input document still carries the source text: the shared cache

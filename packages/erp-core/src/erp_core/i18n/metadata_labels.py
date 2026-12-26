@@ -21,6 +21,7 @@ __all__ = [
     "label_catalogs",
     "label_path_for_entity",
     "label_path_for_field",
+    "label_path_for_help",
     "label_path_for_option",
     "label_path_for_view_node",
     "localize_compiled_entity",
@@ -51,6 +52,11 @@ def label_path_for_view_node(entity_key: str, view_type: str, node_id: str) -> s
 def label_path_for_option(entity_key: str, field_name: str, value: str) -> str:
     """Catalog key of a select option's label."""
     return f"{entity_key}.fields.{field_name}.options.{value}"
+
+
+def label_path_for_help(entity_key: str, field_name: str) -> str:
+    """Catalog key of the help text shown below a field (``options.help``)."""
+    return f"{entity_key}.fields.{field_name}.help"
 
 
 def label_catalogs(entity_key: str, language: str) -> list[dict[str, str]]:
@@ -128,6 +134,15 @@ def _choices_of(field: dict[str, Any]) -> list[str]:
     return []
 
 
+def _choice(value: str, label: str) -> str | dict[str, str]:
+    """A choice for the client: the value, with its label where that differs.
+
+    The value is what documents store and filters compare, so a translation
+    never takes its place.
+    """
+    return value if label == value else {"value": value, "label": label}
+
+
 def localize_compiled_entity(
     document: dict[str, Any],
     *,
@@ -138,10 +153,11 @@ def localize_compiled_entity(
 ) -> dict[str, Any]:
     """Return a copy of a dumped compiled entity with labels resolved.
 
-    Entity label, field labels (+ select option labels) and view layout
-    node labels resolve through :func:`resolve_label`; everything else
-    passes through untouched. The input document is never mutated, so the
-    shared compiled cache stays language-neutral.
+    Entity label, field labels and help texts, select option labels and view
+    layout node labels resolve through :func:`resolve_label`; everything else
+    passes through untouched. A select choice keeps its value and gains a label
+    (``{"value": ..., "label": ...}``) where the two differ. The input document
+    is never mutated, so the shared compiled cache stays language-neutral.
     """
     resolved_catalogs = catalogs if catalogs is not None else label_catalogs(entity_key, language)
 
@@ -166,11 +182,19 @@ def localize_compiled_entity(
             item["label"] = label(label_path_for_field(entity_key, name), item["label"])
         choices = _choices_of(item)
         if choices:
-            options = dict(item["options"])
-            options["choices"] = [
-                label(label_path_for_option(entity_key, name, choice), choice) for choice in choices
-            ]
-            item["options"] = options
+            item["options"] = {
+                **item["options"],
+                "choices": [
+                    _choice(choice, label(label_path_for_option(entity_key, name, choice), choice))
+                    for choice in choices
+                ],
+            }
+        help_text = item["options"].get("help") if isinstance(item.get("options"), dict) else None
+        if isinstance(help_text, str):
+            item["options"] = {
+                **item["options"],
+                "help": label(label_path_for_help(entity_key, name), help_text),
+            }
         fields.append(item)
     localized["fields"] = fields
     views = localized.get("views", {}) or {}

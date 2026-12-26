@@ -63,6 +63,25 @@ describe("TableWidget", () => {
     expect(screen.getByText("No columns defined for this table.")).toBeInTheDocument();
   });
 
+  it("reads a locked select cell by its label", () => {
+    const status = {
+      name: "status",
+      type: "select",
+      label: "Status",
+      options: { choices: [{ value: "Active", label: "Élő" }] },
+    };
+    render(
+      <TableWidget
+        def={def({ options: { fields: [status] } })}
+        value={[{ status: "Active" }]}
+        onChange={vi.fn()}
+        readOnly
+      />,
+    );
+    expect(screen.getByText("Élő")).toBeInTheDocument();
+    expect(screen.queryByText("Active")).not.toBeInTheDocument();
+  });
+
   it("announces errors", () => {
     const onChange = vi.fn();
     render(<TableWidget def={def()} value={[]} onChange={onChange} error="Need one row" />);
