@@ -43,6 +43,7 @@ __all__ = [
     "readable_standard_fields",
     "record_clause",
     "resolve_group_field",
+    "resolve_link_column",
     "resolve_measure_field",
     "resolve_sort",
     "row_to_document",
@@ -57,13 +58,16 @@ OTHER_KEY = "__other__"
 
 
 async def read_spec(
-    tx: EngineTransaction, tenant_id: UUID, entity_key: str
+    tx: EngineTransaction, tenant_id: UUID, entity_key: str, *, alias: str | None = None
 ) -> tuple[ReadSpec, str]:
     """Compiled spec of ``entity_key`` plus its readable ``SELECT`` column list.
 
+    A query that renames the table (``FROM … AS "alias"``) says so here: the
+    filters, sorts and link columns made for this spec then use that name. Pass
+    ``table_alias=bundle.alias`` to :func:`record_clause`, which takes no spec.
     Metadata only: enforce grants yourself (:func:`erp_core.sdk.ensure_any_grant`).
     """
-    return await engine_backend().read_spec(tx, tenant_id, entity_key)
+    return await engine_backend().read_spec(tx, tenant_id, entity_key, alias=alias)
 
 
 def readable_standard_fields() -> frozenset[str]:
@@ -175,6 +179,19 @@ async def resolve_sort(
     """The ``order_by`` parameter (``field`` or ``-link.field``) as a sort plan."""
     return await engine_backend().resolve_sort(
         engine, bundle=bundle, grants=grants, order_by=order_by
+    )
+
+
+async def resolve_link_column(
+    engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+) -> tuple[str, list[Any]]:
+    """The value of ``link.field`` as a SQL expression with local ``$n`` placeholders.
+
+    Rights apply as in a filter by the same path. The value is ``NULL`` where
+    the caller may not see the linked document.
+    """
+    return await engine_backend().resolve_link_column(
+        engine, bundle=bundle, grants=grants, name=name
     )
 
 

@@ -1582,6 +1582,7 @@ Record rules are **added to every query** by the query builder (lists, reports, 
 ### 15.4 Where permissions are enforced
 
 - **Engine:** all four layers, for every read and write.
+- **Bulk files:** `read` shows records page by page; a file with many of them (list export, report file, statement CSV) needs `export` on every record type it shows, and printing needs `print`. The right is checked again when a worker makes the file and when it is fetched, and a job belongs to the person who asked for it (issue #492).
 - **Database:** integrity only: composite `(tenant_id, x)` keys keep references inside one tenant, and constraints guard what they can; ledgers and documents are guarded by kernel write hooks (6.7). It filters no rows. Engine enforcement is sufficient because the engine is the **only** path to business tables, for reads as well as writes: no client connects to the database, only engine code may reach business tables (6.8) and Realtime does not read those tables (6.4, 17.3); every engine statement carries the tenant predicate, proven by the runtime and CI guards (6.4).
 - **Frontend:** only hides what the user cannot use. Never trusted.
 

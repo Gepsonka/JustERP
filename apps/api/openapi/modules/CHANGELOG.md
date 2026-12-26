@@ -13,6 +13,10 @@ for a module change.
 
 Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
+- Statement files need the export right (issue #492): the three CSV downloads
+  answer `403` without `export` on `accounting.GLEntry`, and the statements
+  gain the additive `can_export`, which says whether the caller holds it.
+
 - Statement column labels (issue #64): `StatementPeriodResponse` gains
   additive `label_code` (`as_of`/`date`/`range`) and `label_args` (ISO
   dates), so the web renders a localized header instead of printing the
@@ -81,6 +85,12 @@ Stable prefix `/api/v1/webhooks` (plus the `/api/v1/m/webhooks` mount).
 
 Stable prefix `/api/v1/import_export` (plus the `/api/v1/m/import_export`
 mount).
+
+- Rights and ownership (issue #492): an export needs `export` on the record
+  type, an upload `create` (`403`). A job answers `404` to everybody but its
+  requester and Tenant Admins, and so does a file whose content its reader
+  may no longer see. A `limit` that is no whole number and an empty `columns`
+  list are `400`. No path or schema changed.
 
 - Baseline (#221 split): 7 paths — CSV/XLSX import and export job
   lifecycle with download and error reads.

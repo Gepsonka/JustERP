@@ -9,6 +9,8 @@ that lifecycle (field validation, link checks, ``before_validate`` and
 the request transaction, so a real insert here would burn document
 names. Exports page through :func:`list_documents`, so record rules,
 field permission levels and hidden fields apply exactly like the list.
+Who may do any of it, and who sees a job, is decided in
+:mod:`erp_import_export.access`.
 """
 
 from __future__ import annotations
@@ -19,72 +21,20 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.permissions import can
 from erp_core.sdk import (
     EngineHandle,
     create_document,
-    field_levels,
     list_documents,
     patch_document,
-    permission_bundle,
-    reject_singleton_resource,
     validate_document,
 )
-from erp_core.sdk.query import read_spec
 
-from erp_import_export import limits, parse, tables
+from erp_import_export import access, limits, parse, tables
 from erp_import_export.mapping import build_values, suggest_mapping
 from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
 
-#: Role that may download another user's finished job files.
-_TENANT_ADMIN_ROLE = "Tenant Admin"
-
 #: Export page size: the list endpoint caps at its own max.
 _EXPORT_PAGE_SIZE = 200
-
-
-# ---------------------------------------------------------------------------
-# Field inventory
-# ---------------------------------------------------------------------------
-async def _importable_fields(engine: EngineHandle, entity_key: str) -> list[dict[str, Any]]:
-    """Writable, non-table fields the caller may map columns to.
-
-    Computed, read-only and non-writable (field permission level) fields
-    are never importable; ``table`` children ride with the parent API, not
-    with a flat spreadsheet row. Singleton entities reject transfers.
-    """
-    await reject_singleton_resource(engine, entity_key)
-    resolved, _select_list = await read_spec(engine.tx, engine.tenant_id, entity_key)
-    compiled, spec = resolved.entity, resolved.spec
-    grants = await permission_bundle(engine, entity_key)
-    writable = {
-        name
-        for name, _ in field_levels(compiled)
-        if name
-        in {
-            field.name
-            for field in compiled.fields
-            if not field.read_only and field.type not in ("computed", "table")
-        }
-    }
-    from erp_core.permissions import writable_fields
-
-    allowed = set(
-        writable_fields(
-            grants, roles=engine.roles, entity_key=entity_key, fields=field_levels(compiled)
-        )
-    )
-    return [
-        {
-            "name": field.name,
-            "label": field.label,
-            "type": field.type,
-            "required": field.required or field.name in spec.required,
-            "options": field.options,
-        }
-        for field in compiled.fields
-        if field.name in writable and field.name in allowed
-    ]
 
 
 # ---------------------------------------------------------------------------
@@ -96,13 +46,14 @@ async def preview_import(
     """Store the upload and return the preview: columns, suggested mapping,
     type-converted sample rows, and dry-run validation of the first rows.
     """
+    await access.require_import(engine, entity_key)
     if len(data) > limits.MAX_UPLOAD_BYTES:
         raise errors.ValidationError(
             f"Invalid file: {len(data)} bytes, at most {limits.MAX_UPLOAD_BYTES}",
             field_errors=[{"field": "file", "message": "file is too large"}],
         )
     parsed = parse.parse_file(file_name, data)
-    fields = await _importable_fields(engine, entity_key)
+    fields = await access.importable_fields(engine, entity_key)
     suggested = suggest_mapping(parsed.columns, fields)
     fields_by_name = {field["name"]: field for field in fields}
     sample: list[dict[str, Any]] = []
@@ -176,18 +127,6 @@ async def _validate_row_preview(
     engine: EngineHandle, entity_key: str, values: dict[str, Any]
 ) -> list[dict[str, str]]:
     """Replay the pre-insert half of the create lifecycle, without writes."""
-    # The create gate runs before the try: PermissionDenied is a DomainError,
-    # so raising it inside would collapse a 403 into a per-row problem.
-    grants = await permission_bundle(engine, entity_key)
-    if not can(
-        grants,
-        roles=engine.roles,
-        user_id=str(engine.user_id),
-        entity_key=entity_key,
-        right="create",
-        for_create=True,
-    ):
-        raise errors.PermissionDenied(f"Import into {entity_key} is not allowed")
     try:
         await validate_document(engine, entity_key, values)
     except errors.ValidationError as exc:
@@ -228,9 +167,11 @@ async def run_import(
             f"Invalid on_error {on_error!r}: expected 'collect' or 'fail'",
             field_errors=[{"field": "on_error", "message": "expected 'collect' or 'fail'"}],
         )
-    job = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
-    if job is None or job["kind"] != "import":
-        raise errors.NotFound(f"Unknown import {job_id}")
+    job = await access.visible_job(engine, job_id, kind="import")
+    entity_key = str(job["entity_key"])
+    # The upload may be days old: whoever runs it needs the right now.
+    right = "create" if mode == "create" else "write"
+    await access.require_import(engine, entity_key, right=right)
     # "running" is retryable: runs are synchronous, so it can only be left
     # behind by a previous attempt that raised (which rolled its own writes
     # back, including its status update).
@@ -239,7 +180,6 @@ async def run_import(
             f"Import {job_id} already ran (status {job['status']})",
             field_errors=[{"field": "job", "message": "this import already ran"}],
         )
-    entity_key = str(job["entity_key"])
     raw = await tables.get_job_file(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
     if raw is None:
         raise errors.ValidationError(
@@ -248,7 +188,7 @@ async def run_import(
         )
     file_name = str(job.get("file_name") or "upload.csv")
     parsed = parse.parse_file(file_name, bytes(raw))
-    fields = await _importable_fields(engine, entity_key)
+    fields = await access.importable_fields(engine, entity_key)
     fields_by_name = {field["name"]: field for field in fields}
     unknown_targets = sorted(
         {
@@ -275,19 +215,6 @@ async def run_import(
             f"Atomic import of {len(parsed.rows)} rows exceeds the cap of {limits.ATOMIC_MAX_ROWS}",
             field_errors=[{"field": "atomic", "message": "too many rows for an atomic import"}],
         )
-    # Upfront gate (same hoisting rule as the preview): without any write
-    # right at all the run is a 403, not per-row failures.
-    grants = await permission_bundle(engine, entity_key)
-    needed = "create" if mode == "create" else "write"
-    if not can(
-        grants,
-        roles=engine.roles,
-        user_id=str(engine.user_id),
-        entity_key=entity_key,
-        right=needed,
-        for_create=mode == "create",
-    ):
-        raise errors.PermissionDenied(f"Import into {entity_key} is not allowed")
     if atomic:
         on_error = "fail"
     await tables.update_job(
@@ -405,6 +332,10 @@ async def run_import(
         result_name="errors.csv" if error_report else None,
         result_type="text/csv" if error_report else None,
         result_data=error_report,
+        shown={
+            "right": right,
+            "fields": sorted({name for name in column_mapping.values() if name is not None}),
+        },
         total_rows=len(parsed.rows),
         done_rows=created + updated,
         failed_rows=failed,
@@ -512,7 +443,8 @@ async def start_export(
             f"Invalid limit {limit}: must be between 1 and {limits.EXPORT_MAX_ROWS}",
             field_errors=[{"field": "limit", "message": "limit out of range"}],
         )
-    await reject_singleton_resource(engine, entity_key)
+    own_only = await access.require_export(engine, entity_key)
+    header = _chosen_columns(columns, *await access.exportable_columns(engine, entity_key))
     job = await tables.create_job(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -520,7 +452,7 @@ async def start_export(
         entity_key=entity_key,
         requested_by=engine.user_id,
         params={
-            "columns": columns,
+            "columns": header,
             "filters": filters,
             "order_by": order_by,
             "format": file_format,
@@ -533,8 +465,8 @@ async def start_export(
         job_id=UUID(str(job["id"])),
         status="running",
     )
-    header: list[str] = list(columns or [])
     rows: list[list[str]] = []
+    ids: list[str] = []
     cursor: str | None = None
     truncated = False
     total = 0
@@ -543,22 +475,19 @@ async def start_export(
             page = await list_documents(
                 engine,
                 entity_key,
-                filters=filters,
-                fields=",".join(columns) if columns else None,
+                filters=_narrowed(filters, own_only),
+                fields=",".join(header),
                 order_by=order_by,
                 limit=_EXPORT_PAGE_SIZE,
                 cursor=cursor,
             )
             items = page["items"]
-            if not header and items:
-                header = [key for key in items[0] if key != "__sort"]
-            for item in items:
-                if total >= limit:
-                    truncated = True
-                    break
+            for item in items[: limit - total]:
                 rows.append([_export_cell(item.get(column)) for column in header])
-                total += 1
+                ids.append(str(item["id"]))
             cursor = page["next_cursor"]
+            truncated = total + len(items) > limit or cursor is not None
+            total = len(rows)
             if cursor is None or total >= limit:
                 break
         payload = render_csv(header, rows) if file_format == "csv" else render_xlsx(header, rows)
@@ -588,6 +517,7 @@ async def start_export(
         if file_format == "csv"
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         result_data=payload,
+        shown={"fields": header, "ids": ids},
         total_rows=total,
         done_rows=total,
         summary={"rows": total, "format": file_format, "truncated": truncated},
@@ -598,6 +528,41 @@ async def start_export(
         "status": "done",
         "summary": {"rows": total, "format": file_format, "truncated": truncated},
     }
+
+
+def _chosen_columns(columns: list[str] | None, usual: list[str], allowed: list[str]) -> list[str]:
+    """The file's columns, or a 400: none chosen, or one that never leaves.
+
+    A column that is internal, hidden from the caller or made up reads the same.
+    """
+    if columns is None:
+        return usual
+    if not columns:
+        raise errors.ValidationError(
+            "Choose at least one column to export",
+            field_errors=[{"field": "columns", "message": "choose at least one column"}],
+        )
+    refused = sorted(set(columns) - set(allowed))
+    if refused:
+        raise errors.ValidationError(
+            f"Cannot export {', '.join(repr(name) for name in refused)}: no such column",
+            field_errors=[
+                {"field": "columns", "message": f"no such column: {name}"} for name in refused
+            ],
+        )
+    return list(dict.fromkeys(columns))
+
+
+def _narrowed(filters: str | None, own_only: dict[str, Any] | None) -> str | None:
+    """The list's filters, within the caller's own records where only those may leave."""
+    if own_only is None:
+        return filters
+    if not filters:
+        return json.dumps(own_only)
+    try:
+        return json.dumps({"and": [json.loads(filters), own_only]})
+    except ValueError:
+        return filters  # The list refuses it with its own message.
 
 
 def _export_cell(value: Any) -> str:
@@ -622,46 +587,27 @@ def _export_cell(value: Any) -> str:
 async def download_result(
     engine: EngineHandle, job_id: UUID, *, kind: str
 ) -> tuple[str, str, bytes]:
-    """Return ``(name, content_type, bytes)`` for a finished job the caller owns.
+    """``(name, content_type, bytes)`` of a finished file the caller may have.
 
-    Another tenant's id — or another user's id without the Tenant Admin
-    role — reads as 404, never 403, so job ids are not enumerable.
+    Not theirs, not finished, expired, or showing something they may not see
+    any more: all of it reads as 404, never 403, so job ids tell nothing.
     """
-    job = await tables.get_job_result(
+    job = await access.visible_job(engine, job_id, kind=kind)
+    result = await tables.get_job_result(
         engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id
     )
     if (
-        job is None
-        or job["status"] != "done"
-        or job["result_data"] is None
-        or (
-            kind == "export" and str(job.get("result_name", "")).endswith(".csv") is False and False
-        )
+        result is None
+        or result["status"] != "done"
+        or result["result_data"] is None
+        or result["expires_at"] < datetime.now(UTC)
+        or not await access.may_still_see(engine, job, result["shown"])
     ):
-        raise errors.NotFound(f"Unknown download {job_id}")
-    full = await tables.get_job(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
-    assert full is not None
-    if full["kind"] != kind:
-        raise errors.NotFound(f"Unknown download {job_id}")
-    owner = UUID(str(full["requested_by"]))
-    if owner != engine.user_id and _TENANT_ADMIN_ROLE not in engine.roles:
-        raise errors.NotFound(f"Unknown download {job_id}")
-    expires = full.get("expires_at")
-    now = datetime.now(UTC)
-    if isinstance(expires, str):
-        expired = datetime.fromisoformat(expires) < now
-    elif isinstance(expires, datetime):
-        moment = expires if expires.tzinfo else expires.replace(tzinfo=UTC)
-        expired = moment < now
-    else:
-        expired = False
-    if expired:
-        raise errors.NotFound(f"Unknown download {job_id}")
-    raw = job["result_data"]
+        raise errors.NotFound(f"Unknown {kind} {job_id}")
     return (
-        str(job["result_name"] or "download"),
-        str(job["result_type"] or "application/octet-stream"),
-        bytes(raw),
+        str(result["result_name"] or "download"),
+        str(result["result_type"] or "application/octet-stream"),
+        bytes(result["result_data"]),
     )
 
 

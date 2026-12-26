@@ -81,14 +81,14 @@ _STATUS_DEFAULT = json.dumps("Lead")
 
 _PERMISSION_ROWS = """INSERT INTO meta.permission
   (entity_key, role, permlevel, module,
-   can_read, can_write, can_create, can_delete, can_submit, can_cancel)
+   can_read, can_write, can_create, can_delete, can_submit, can_cancel, can_export)
   VALUES
     ('t99.Widget', 'Tenant Admin', 0, 't99',
-     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
+     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
     ('t99.Widget', 'Sales User', 0, 't99',
-     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE),
+     TRUE, TRUE, TRUE, FALSE, FALSE, FALSE, FALSE),
     ('t99.Widget', 'Sales Manager', 0, 't99',
-     TRUE, TRUE, TRUE, TRUE, FALSE, FALSE)"""
+     TRUE, TRUE, TRUE, TRUE, FALSE, FALSE, TRUE)"""
 
 
 async def ensure_widget(admin: asyncpg.Connection) -> None:
@@ -168,12 +168,13 @@ _NODE_FIELD_ROWS = """INSERT INTO meta.field
 
 _NODE_PERMISSION_ROWS = """INSERT INTO meta.permission
   (entity_key, role, permlevel, module,
-   can_read, can_write, can_create, can_delete, can_submit, can_cancel)
+   can_read, can_write, can_create, can_delete, can_submit, can_cancel,
+   can_export)
   VALUES
     ('t99.Node', 'Tenant Admin', 0, 't99',
-     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
+     TRUE, TRUE, TRUE, TRUE, TRUE, TRUE, TRUE),
     ('t99.Node', 'Node Viewer', 0, 't99',
-     TRUE, FALSE, FALSE, FALSE, FALSE, FALSE)"""
+     TRUE, FALSE, FALSE, FALSE, FALSE, FALSE, FALSE)"""
 
 
 async def ensure_node(admin: asyncpg.Connection) -> None:

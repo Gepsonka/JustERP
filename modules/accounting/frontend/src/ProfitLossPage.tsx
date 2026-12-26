@@ -89,10 +89,12 @@ export function ProfitLossPage(): JSX.Element {
           <Printer aria-hidden className="size-4" />
           {t("accounting.statements.print")}
         </Button>
-        <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
-          <Download aria-hidden className="size-4" />
-          {t("accounting.statements.export_csv")}
-        </Button>
+        {statement.data?.can_export === true ? (
+          <Button type="button" variant="outline" size="sm" onClick={exportCsv}>
+            <Download aria-hidden className="size-4" />
+            {t("accounting.statements.export_csv")}
+          </Button>
+        ) : null}
       </StatementPeriodControls>
       {exportError !== null ? <p role="alert">{exportError}</p> : null}
     </>

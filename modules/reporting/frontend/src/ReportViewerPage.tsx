@@ -324,22 +324,26 @@ export function ReportViewerPage(): JSX.Element {
           <PieChart className="size-4" aria-hidden />
           {t("reporting.viewer.pie")}
         </Button>
-        <Button
-          variant="outline"
-          onClick={() => void exportFile("csv")}
-          disabled={exporting || running}
-        >
-          <Download className="size-4" aria-hidden />
-          {t("reporting.viewer.export_csv")}
-        </Button>
-        <Button
-          variant="outline"
-          onClick={() => void exportFile("xlsx")}
-          disabled={exporting || running}
-        >
-          <Download className="size-4" aria-hidden />
-          {t("reporting.viewer.export_xlsx")}
-        </Button>
+        {payload?.can_export === true && (
+          <>
+            <Button
+              variant="outline"
+              onClick={() => void exportFile("csv")}
+              disabled={exporting || running}
+            >
+              <Download className="size-4" aria-hidden />
+              {t("reporting.viewer.export_csv")}
+            </Button>
+            <Button
+              variant="outline"
+              onClick={() => void exportFile("xlsx")}
+              disabled={exporting || running}
+            >
+              <Download className="size-4" aria-hidden />
+              {t("reporting.viewer.export_xlsx")}
+            </Button>
+          </>
+        )}
       </div>
       {error !== null && (
         <p role="alert" className="text-destructive">

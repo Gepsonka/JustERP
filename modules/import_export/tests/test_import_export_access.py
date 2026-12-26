@@ -1,0 +1,433 @@
+"""Who may export, import and see a transfer job (issue #492).
+
+Exporting needs the ``export`` right, importing the rights a save needs, and
+a job belongs to the person who made it. The rights are checked again when an
+import runs and when a finished file is fetched. :data:`EXPORTS` states which
+shipped role exports what; every one of them is tried on every record type.
+"""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+from collections.abc import AsyncIterator
+from fnmatch import fnmatch
+from typing import Any
+
+import asyncpg
+import httpx
+import pytest
+import pytest_asyncio
+from erp_core.metadata.compiler import invalidate_all_cached
+from fastapi import FastAPI
+from test_import_export_transfer import (
+    ADMIN_DSN,
+    CSV_TWO_ROWS,
+    EXPORT,
+    IMPORT,
+    WIDGET,
+    _app_for,
+    _close_engine_pool,  # noqa: F401 autouse fixture of the transfer suite
+    _request,
+    _upload,
+    _widget_count,
+    seed,  # noqa: F401 the transfer suite's fixture
+)
+
+pytestmark = pytest.mark.db
+
+DOCS = f"/api/v1/resource/{WIDGET}"
+MAPPING = {"Widget name": "widget_name", "Email": "email", "Status": "status"}
+
+#: What each shipped role may export. The "User" roles, the Director and Bank
+#: Reconciliation work with records one by one and take no file along.
+EXPORTS: dict[str, tuple[str, ...]] = {
+    "Tenant Admin": ("*",),
+    "Administrator": ("masterdata.*", "exchange_rates.*"),
+    "System Manager": ("masterdata.*", "exchange_rates.*"),
+    "Sales Manager": ("crm.*", "sales.*", "reporting.*"),
+    "Accounts Manager": ("accounting.*", "exchange_rates.*"),
+    "Stock Manager": ("inventory.*", "labels.*"),
+    "Purchase Manager": ("purchasing.*",),
+    "Invoicing Manager": ("invoicing.*",),
+    "Payments Manager": ("payments.*",),
+    "Sales User": (),
+    "Accounts User": (),
+    "Stock User": (),
+    "Purchase User": (),
+    "Invoicing User": (),
+    "Payments User": (),
+    "Bank Reconciliation": (),
+    "Director": (),
+    "All": (),
+}
+
+
+@pytest_asyncio.fixture
+async def catalog() -> AsyncIterator[asyncpg.Connection]:
+    """A connection to change grants and rules with; call ``_changed`` afterwards."""
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        yield connection
+    finally:
+        await connection.execute("DELETE FROM meta.record_rule WHERE entity_key = $1", WIDGET)
+        invalidate_all_cached()
+        await connection.close()
+
+
+async def _set_right(
+    catalog: asyncpg.Connection, role: str, right: str, value: bool, *, own: bool = False
+) -> None:
+    await catalog.execute(
+        f"UPDATE meta.permission SET can_{right} = $3, if_owner = $4"  # noqa: S608 test constants
+        " WHERE entity_key = $1 AND role = $2 AND permlevel = 0",
+        WIDGET,
+        role,
+        value,
+        own,
+    )
+    invalidate_all_cached()
+
+
+async def _add_rule(catalog: asyncpg.Connection, role: str, rights: list[str], rule: Any) -> None:
+    await catalog.execute(
+        "INSERT INTO meta.record_rule (entity_key, module, roles, apply_to, filter, is_active)"
+        " VALUES ($1, 't99', $2, $3, $4::jsonb, TRUE)",
+        WIDGET,
+        [role],
+        rights,
+        json.dumps(rule),
+    )
+    invalidate_all_cached()
+
+
+async def _add_widget(app: FastAPI, name: str, **values: Any) -> dict[str, Any]:
+    response = await _request(app, "POST", DOCS, json={"widget_name": name, **values})
+    assert response.status_code == 201, response.text
+    return dict(response.json())
+
+
+async def _export(app: FastAPI, **options: Any) -> str:
+    response = await _request(app, "POST", EXPORT, json=options)
+    assert response.status_code == 201, response.text
+    return str(response.json()["job_id"])
+
+
+async def _download(app: FastAPI, job_id: str) -> httpx.Response:
+    return await _request(app, "GET", f"{EXPORT}/{job_id}/download")
+
+
+async def _run(app: FastAPI, job_id: str, **options: Any) -> httpx.Response:
+    return await _request(
+        app, "POST", f"{IMPORT}/{job_id}/run", json={"column_mapping": MAPPING, **options}
+    )
+
+
+async def _uploaded(app: FastAPI, payload: bytes = CSV_TWO_ROWS) -> str:
+    response = await _upload(app, payload, "widgets.csv")
+    assert response.status_code == 201, response.text
+    return str(response.json()["job"]["id"])
+
+
+def _cells(response: httpx.Response) -> list[dict[str, str]]:
+    assert response.status_code == 200, response.text
+    return list(csv.DictReader(io.StringIO(response.text.lstrip("\ufeff"))))
+
+
+# ---------------------------------------------------------------------------
+# The export right
+# ---------------------------------------------------------------------------
+
+
+async def test_the_table_names_every_shipped_role(catalog: asyncpg.Connection) -> None:
+    rows = await catalog.fetch(
+        "SELECT DISTINCT role FROM meta.permission p JOIN meta.entity e ON e.key = p.entity_key"
+        " JOIN meta.installed_module m ON m.name = e.module"
+    )
+    assert {row["role"] for row in rows} <= EXPORTS.keys()
+
+
+@pytest.mark.parametrize("role", EXPORTS)
+async def test_a_shipped_role_exports_what_its_description_says(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+    role: str,
+) -> None:
+    app = _app_for(seed["viewer"], roles=(role,))
+    readable = await catalog.fetch(
+        "SELECT DISTINCT p.entity_key AS key FROM meta.permission p"
+        " JOIN meta.entity e ON e.key = p.entity_key"
+        " LEFT JOIN meta.installed_module m ON m.name = e.module"
+        " WHERE p.role = $1 AND p.can_read AND NOT e.is_singleton"
+        " AND (m.name IS NOT NULL OR e.module = 'core')",
+        role,
+    )
+    for entity in (str(row["key"]) for row in readable):
+        response = await _request(
+            app, "POST", f"/api/v1/import_export/export/{entity}", json={"limit": 1}
+        )
+        may = any(fnmatch(entity, pattern) for pattern in EXPORTS[role])
+        assert response.status_code == (201 if may else 403), f"{role} on {entity}: {response.text}"
+
+
+async def test_reading_a_list_is_no_right_to_export_it(seed: dict[str, Any]) -> None:  # noqa: F811
+    user = _app_for(seed["viewer"], roles=("Sales User",))
+    assert (await _request(user, "GET", DOCS)).status_code == 200
+    refused = await _request(user, "POST", EXPORT, json={})
+    assert refused.status_code == 403
+    assert "export" in refused.json()["detail"]
+
+
+async def test_an_export_right_on_own_records_exports_only_those(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    await _add_widget(admin, "Theirs")
+    both = _app_for(seed["viewer"], roles=("Visitor", "Sales Manager"))
+    await _add_widget(both, "Mine")
+    await _set_right(catalog, "Sales Manager", "export", True, own=True)
+    job_id = await _export(both, columns=["widget_name"])
+    assert _cells(await _download(both, job_id)) == [{"widget_name": "Mine"}]
+    filtered = await _export(
+        both, filters=json.dumps({"field": "widget_name", "op": "=", "value": "Theirs"})
+    )
+    assert _cells(await _download(both, filtered)) == []
+
+
+# ---------------------------------------------------------------------------
+# Jobs belong to the person who made them
+# ---------------------------------------------------------------------------
+
+
+async def test_nobody_but_the_maker_and_administrators_sees_a_job(
+    seed: dict[str, Any],  # noqa: F811
+) -> None:
+    maker = _app_for(seed["tenant_a"], roles=("Sales Manager",))
+    # The same role, so only the job's owner makes the difference.
+    colleague = _app_for(seed["viewer"], roles=("Sales Manager",))
+    admin = _app_for(seed["viewer"], roles=("Tenant Admin",))
+    export_id = await _export(maker)
+    broken = await _uploaded(maker, b"Widget name,Email,Status\nAcme,a@example.com,Nonsense\n")
+    assert (await _run(maker, broken)).status_code == 200
+    waiting = await _uploaded(maker)
+
+    paths = [
+        f"{EXPORT}/{export_id}",
+        f"{EXPORT}/{export_id}/download",
+        f"{IMPORT}/{broken}",
+        f"{IMPORT}/{broken}/errors",
+        f"{IMPORT}/{waiting}",
+    ]
+    for path in paths:
+        assert (await _request(colleague, "GET", path)).status_code == 404, path
+        assert (await _request(maker, "GET", path)).status_code == 200, path
+        assert (await _request(admin, "GET", path)).status_code == 200, path
+
+    assert (await _run(colleague, waiting)).status_code == 404
+    assert await _widget_count(seed["tenant_a"]) == 0
+    assert (await _run(admin, waiting)).status_code == 200
+
+
+# ---------------------------------------------------------------------------
+# Rights lost after the job was made
+# ---------------------------------------------------------------------------
+
+
+async def test_a_file_is_gone_with_the_export_right(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _export(manager)
+    demoted = _app_for(seed["viewer"], roles=("Sales User",))
+    assert (await _download(demoted, job_id)).status_code == 404
+    await _set_right(catalog, "Sales Manager", "export", False)
+    assert (await _download(manager, job_id)).status_code == 404
+    await _set_right(catalog, "Sales Manager", "export", True)
+    assert (await _download(manager, job_id)).status_code == 200
+
+
+async def test_a_file_is_gone_with_a_field_or_record_it_shows(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    secret = await _add_widget(admin, "Secret", phone="1")
+    await _add_widget(admin, "Open")
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    names = await _export(manager, columns=["widget_name"])
+    phones = await _export(manager, columns=["widget_name", "phone"])
+    only_open = await _export(
+        manager, filters=json.dumps({"field": "widget_name", "op": "=", "value": "Open"})
+    )
+
+    await catalog.execute(
+        "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'phone'", WIDGET
+    )
+    invalidate_all_cached()
+    assert (await _download(manager, names)).status_code == 200
+    assert (await _download(manager, phones)).status_code == 404
+
+    await _add_rule(
+        catalog, "Sales Manager", ["read"], {"field": "widget_name", "op": "!=", "value": "Secret"}
+    )
+    assert (await _download(manager, names)).status_code == 404
+    assert (await _download(manager, only_open)).status_code == 404  # It shows the phone.
+    open_name = await _export(manager, columns=["widget_name"])
+    assert _cells(await _download(manager, open_name)) == [{"widget_name": "Open"}]
+
+    # An administrator still reads everything in it, until a record is deleted.
+    assert (await _download(admin, names)).status_code == 200
+    deleted = await _request(
+        admin, "DELETE", f"{DOCS}/{secret['id']}", json={"version": secret["version"]}
+    )
+    assert deleted.status_code in (200, 204), deleted.text
+    assert (await _download(admin, names)).status_code == 404
+
+
+async def test_an_import_runs_with_the_rights_of_the_moment(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _uploaded(manager)
+    await _set_right(catalog, "Sales Manager", "create", False)
+    assert (await _run(manager, job_id)).status_code == 403
+    assert await _widget_count(seed["tenant_a"]) == 0
+    await _set_right(catalog, "Sales Manager", "write", False)
+    refused = await _run(manager, job_id, mode="update", key_field="email")
+    assert refused.status_code == 403
+    await _set_right(catalog, "Sales Manager", "create", True)
+    await _set_right(catalog, "Sales Manager", "write", True)
+    done = await _run(manager, job_id)
+    assert done.status_code == 200, done.text
+
+
+async def test_an_error_report_is_gone_with_the_right_to_import(
+    seed: dict[str, Any],  # noqa: F811
+) -> None:
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _uploaded(manager, b"Widget name,Email,Status\nAcme,a@example.com,Nonsense\n")
+    assert (await _run(manager, job_id)).status_code == 200
+    report = f"{IMPORT}/{job_id}/errors"
+    assert (await _request(manager, "GET", report)).status_code == 200
+    reader = _app_for(seed["viewer"], roles=("Visitor",))
+    assert (await _request(reader, "GET", report)).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Import: each row like a save by hand
+# ---------------------------------------------------------------------------
+
+
+async def test_who_may_not_create_may_not_even_upload(seed: dict[str, Any]) -> None:  # noqa: F811
+    reader = _app_for(seed["viewer"], roles=("Visitor",))
+    # No row of these files is good enough to reach the write path.
+    for payload in (b"Widget name\n", b"Widget name,Status\nAcme,Nonsense\n"):
+        assert (await _upload(reader, payload, "w.csv")).status_code == 403
+
+
+async def test_an_update_reaches_only_records_the_person_may_change(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    await _add_widget(admin, "Hidden", email="hidden@example.com")
+    await _add_widget(admin, "Shown", email="shown@example.com")
+    rule = {"field": "widget_name", "op": "!=", "value": "Hidden"}
+    await _add_rule(catalog, "Sales Manager", ["read", "write"], rule)
+    await _add_rule(
+        catalog, "Sales Manager", ["write"], {"field": "owner_id", "op": "=", "value": "$user.id"}
+    )
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    mine = await _add_widget(manager, "Mine", email="mine@example.com")
+    job_id = await _uploaded(
+        manager,
+        b"Widget name,Email,Status\n"
+        b"X,hidden@example.com,Active\n"
+        b"X,nobody@example.com,Active\n"
+        b"X,shown@example.com,Active\n"
+        b"X,mine@example.com,Active\n",
+    )
+    run = await _run(manager, job_id, mode="update", key_field="email")
+    assert run.json()["summary"]["updated"] == 1, run.text
+    assert run.json()["summary"]["failed"] == 3
+    names = {
+        row["email"]: row["widget_name"]
+        for row in (await _request(admin, "GET", DOCS)).json()["items"]
+    }
+    assert names == {
+        "hidden@example.com": "Hidden",
+        "shown@example.com": "Shown",
+        "mine@example.com": "X",
+    }
+    assert (await _request(manager, "GET", f"{DOCS}/{mine['id']}")).json()["status"] == "Active"
+
+    report = _cells(await _request(manager, "GET", f"{IMPORT}/{job_id}/errors"))
+    # A hidden record and one that does not exist read the same.
+    hidden, nobody = (row["message"] for row in report[:2])
+    assert hidden.replace("hidden@", "nobody@") == nobody
+
+
+async def test_a_field_the_person_may_not_write_is_no_import_target(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    await _add_widget(admin, "Acme", email="acme@example.com", phone="555")
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _uploaded(manager, b"Widget name,Phone\nAcme,555\nBeta,1\n")
+    await catalog.execute(
+        "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'phone'", WIDGET
+    )
+    invalidate_all_cached()
+    preview = await _upload(manager, b"Widget name,Phone\nAcme,555\n", "w.csv")
+    assert "phone" not in {field["name"] for field in preview.json()["fields"]}
+
+    mapped = {"Widget name": "widget_name", "Phone": "phone"}
+    assert (await _run(manager, job_id, column_mapping=mapped)).status_code == 400
+    # Nor does matching by it tell which record holds the value.
+    probe = await _run(
+        manager,
+        job_id,
+        column_mapping={"Widget name": "widget_name"},
+        mode="update",
+        key_field="phone",
+    )
+    assert probe.json()["summary"] == {**probe.json()["summary"], "updated": 0, "failed": 2}
+    assert await _widget_count(seed["tenant_a"]) == 1
+
+
+# ---------------------------------------------------------------------------
+# What the options accept
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("limit", ["abc", "10", 1.5, True, [1], 0, -1])
+async def test_a_wrong_limit_is_the_callers_mistake(
+    seed: dict[str, Any],  # noqa: F811
+    limit: Any,
+) -> None:
+    response = await _request(_app_for(seed["tenant_a"]), "POST", EXPORT, json={"limit": limit})
+    assert response.status_code == 400, response.text
+
+
+async def test_an_export_needs_a_column(seed: dict[str, Any]) -> None:  # noqa: F811
+    response = await _request(_app_for(seed["tenant_a"]), "POST", EXPORT, json={"columns": []})
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Choose at least one column to export"
+
+
+async def test_internal_columns_never_leave(seed: dict[str, Any]) -> None:  # noqa: F811
+    app = _app_for(seed["tenant_a"])
+    await _add_widget(app, "Acme")
+    (row,) = _cells(await _download(app, await _export(app)))
+    assert set(row) == {"name", "widget_name", "email", "phone", "status", "notes"}
+    for column in ("tenant_id", "owner_id", "created_by", "version", "deleted_at", "custom"):
+        refused = await _request(app, "POST", EXPORT, json={"columns": ["widget_name", column]})
+        assert refused.status_code == 400, column
+    chosen = await _export(app, columns=["id", "docstatus", "created_at", "widget_name"])
+    (row,) = _cells(await _download(app, chosen))
+    assert row["widget_name"] == "Acme"

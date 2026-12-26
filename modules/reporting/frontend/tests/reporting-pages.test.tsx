@@ -100,6 +100,29 @@ describe("ReportBuilderPage", () => {
     });
     expect(await screen.findByText("Acme")).toBeInTheDocument();
   });
+
+  it("says which field a refused definition names", async () => {
+    const user = userEvent.setup();
+    const detail = "$.field: cannot follow dynamic_link 'about.title'";
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({ type: "validation_error", title: "Invalid request", detail }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            ),
+          ),
+        ),
+    );
+    renderAt("/reporting/builder", <ReportBuilderPage />);
+    await user.type(await screen.findByLabelText("Entity"), "t97.Visit");
+    await user.type(await screen.findByLabelText("Fields"), "about.title");
+    await user.click(await screen.findByRole("button", { name: "Preview" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+  });
 });
 
 describe("ReportViewerPage", () => {
@@ -137,6 +160,25 @@ describe("ReportViewerPage", () => {
     await user.click(await screen.findByRole("button", { name: "Run" }));
     await waitFor(() => expect(posts.length).toBeGreaterThan(0));
     expect(await screen.findByText("Acme")).toBeInTheDocument();
+  });
+});
+
+describe("a report as a file", () => {
+  it.each([true, false])("is offered when the server allows it (%s)", async (allowed) => {
+    stubFetch((url) =>
+      url.includes("/run/query/") ? { ...PAYLOAD, can_export: allowed } : { reports: [] },
+    );
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: /export/i })).toHaveLength(allowed ? 2 : 0);
   });
 });
 

@@ -280,6 +280,8 @@ export interface TrialBalanceStatementRow {
 /** Trial balance response with reconciled column totals. */
 export interface TrialBalanceStatementResponse {
   kind: "trial_balance";
+  /** Whether the caller may download it (the `export` right on the ledger). */
+  can_export: boolean;
   currency: string | null;
   columns: StatementPeriod[];
   rows: TrialBalanceStatementRow[];
@@ -308,6 +310,8 @@ export interface ProfitAndLossRow {
 /** Profit and loss with income, expense and net totals. */
 export interface ProfitAndLossStatementResponse {
   kind: "profit_loss";
+  /** Whether the caller may download it (the `export` right on the ledger). */
+  can_export: boolean;
   currency: string | null;
   columns: StatementPeriod[];
   rows: ProfitAndLossRow[];
@@ -335,6 +339,8 @@ export interface BalanceSheetRow {
 /** Balance sheet with the accounting equation check. */
 export interface BalanceSheetStatementResponse {
   kind: "balance_sheet";
+  /** Whether the caller may download it (the `export` right on the ledger). */
+  can_export: boolean;
   currency: string | null;
   columns: StatementPeriod[];
   rows: BalanceSheetRow[];

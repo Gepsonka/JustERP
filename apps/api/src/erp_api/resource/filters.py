@@ -19,7 +19,7 @@ from erp_core.filters import (
     compile_filter,
     compile_to_sql,
 )
-from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import PermissionBundle, readable_fields
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
@@ -69,9 +69,6 @@ class _DotTarget:
 
     hops: list[_DotHop]
     final_name: str
-    target: CompiledRequest
-    grants: PermissionBundle
-    readable: set[str]
     fieldtype: FieldType
 
 
@@ -82,9 +79,20 @@ def _dot_identifier(part: object, *, path: str) -> str:
     return part
 
 
+def _naming_field(error: FilterError, field: object) -> FilterError:
+    """The same 400 for a condition, with the name of its field."""
+    if not isinstance(field, str) or error.field_errors:
+        return error
+    text = str(error)
+    message = text if repr(field) in text else f"{text} (field {field!r})"
+    return FilterError(
+        message, path=error.path, field_errors=[{"field": field, "message": message}]
+    )
+
+
 def _dot_not_readable(entity_key: str, field_path: str, name: str) -> errors.ValidationError:
     return errors.ValidationError(
-        f"Invalid filter on {entity_key}: field {field_path!r} is not readable for your roles",
+        f"Invalid field on {entity_key}: field {field_path!r} is not readable for your roles",
         field_errors=[
             {
                 "field": field_path,
@@ -105,37 +113,31 @@ def _link_storage(spec: WriteSpec, *, entity_key: str, field_name: str) -> str:
     )
 
 
-async def _resolve_dot_target(
+async def _follow_links(
     engine: EngineHandle,
     *,
-    entity_key: str,
-    compiled: CompiledEntity,
-    spec: WriteSpec,
+    bundle: CompiledRequest,
     grants: PermissionBundle,
     segments: list[str],
     path: str,
-    for_order: bool,
-    order_by: str | None = None,
-) -> _DotTarget:
-    """Resolve ``a.b`` / ``a.b.c`` through declared link fields (issue #25).
+) -> list[_DotHop]:
+    """Follow the links of ``a.b`` / ``a.b.c`` to the document of its last field (issue #25).
 
     Only ``link`` fields are followed — never arbitrary identifiers, never
     ``dynamic_link`` (its target varies per row). Every hop's link column
-    and the final field must be readable at the caller's permlevel; every
-    traversed entity needs a read grant. Failures are 400s naming the path,
-    except a missing read grant, which stays 403 like the base list.
+    must be readable at the caller's permlevel; every traversed entity needs
+    a read grant. Failures are 400s naming the path, except a missing read
+    grant, which stays 403 like the base list.
     """
     field_path = ".".join(segments)
-    readable = _readable_names(
-        grants, engine=engine, entity_key=entity_key, spec=spec, compiled=compiled
-    )
-    current_key, current_compiled, current_spec, current_grants = (
-        entity_key,
-        compiled,
-        spec,
+    current_key, current_compiled, current_spec = bundle.entity.key, bundle.entity, bundle.spec
+    current_readable = _readable_names(
         grants,
+        engine=engine,
+        entity_key=current_key,
+        spec=current_spec,
+        compiled=current_compiled,
     )
-    current_readable = readable
     hops: list[_DotHop] = []
     for link_name in segments[:-1]:
         if link_name in READABLE_STANDARD_FIELDS or link_name not in current_readable:
@@ -160,7 +162,7 @@ async def _resolve_dot_target(
             )
         except errors.NotFound as exc:
             raise errors.ValidationError(
-                f"Invalid filter on {entity_key}: {field_path!r} points at an"
+                f"Invalid field on {bundle.entity.key}: {field_path!r} points at an"
                 " unknown or disabled entity",
                 field_errors=[
                     {
@@ -203,42 +205,79 @@ async def _resolve_dot_target(
                 ),
             )
         )
-        current_key, current_compiled, current_spec, current_grants = (
+        current_key, current_compiled, current_spec = (
             declared.target,
             target_compiled,
             target_spec,
-            target_grants,
         )
         current_readable = hops[-1].readable
-    final_name = segments[-1]
-    final_fields = _filter_fields(current_spec)
-    final_declared = final_fields.get(final_name)
-    if final_declared is None:
+    return hops
+
+
+def _require_dot_readable(hop: _DotHop, *, name: str, field_path: str) -> None:
+    """Refuse the last field of a dot path above the caller's permlevel."""
+    if name not in READABLE_STANDARD_FIELDS and name not in hop.readable:
+        raise _dot_not_readable(hop.target_key, field_path, name)
+
+
+async def _resolve_dot_target(
+    engine: EngineHandle,
+    *,
+    bundle: CompiledRequest,
+    grants: PermissionBundle,
+    segments: list[str],
+    path: str,
+    for_order: bool,
+    order_by: str | None = None,
+) -> _DotTarget:
+    """Resolve a dot path to a field that can be filtered or sorted by."""
+    hops = await _follow_links(engine, bundle=bundle, grants=grants, segments=segments, path=path)
+    field_path, final_name, last = ".".join(segments), segments[-1], hops[-1]
+    declared = _filter_fields(last.target.spec).get(final_name)
+    if declared is None:
         raise FilterError(f"{path}.field: unknown field {field_path!r}", path=path)
-    if final_name not in READABLE_STANDARD_FIELDS and final_name not in current_readable:
-        raise _dot_not_readable(current_key, field_path, final_name)
+    _require_dot_readable(last, name=final_name, field_path=field_path)
     if for_order:
         _require_dot_sortable(
-            current_spec,
-            final_name=final_name,
-            field_path=field_path,
-            order_by=order_by,
+            last.target.spec, final_name=final_name, field_path=field_path, order_by=order_by
         )
-    schema, table = _split_table(current_compiled.table)
-    return _DotTarget(
-        hops=hops,
-        final_name=final_name,
-        target=CompiledRequest(
-            entity=current_compiled,
-            etag=hops[-1].target.etag if hops else "",
-            spec=current_spec,
-            schema=schema,
-            table=table,
-        ),
-        grants=current_grants,
-        readable=current_readable,
-        fieldtype=final_declared.fieldtype,
-    )
+    return _DotTarget(hops=hops, final_name=final_name, fieldtype=declared.fieldtype)
+
+
+async def _resolve_link_column(
+    engine: EngineHandle, *, bundle: CompiledRequest, grants: PermissionBundle, name: str
+) -> tuple[str, list[Any]]:
+    """The value of ``link.field`` as a column of a query on ``bundle`` (local ``$n``).
+
+    ``NULL`` where the linked document is hidden from the caller, like the value
+    a sort by the same path uses.
+    """
+    segments = name.split(".")
+    if len(segments) not in (2, 3) or not all(_IDENTIFIER.match(part) for part in segments):
+        raise errors.ValidationError(
+            f"Invalid field {name!r}: must be a field of a linked document, such as link.field",
+            field_errors=[{"field": name, "message": f"invalid field path {name!r}"}],
+        )
+    try:
+        hops = await _follow_links(
+            engine, bundle=bundle, grants=grants, segments=segments, path="$"
+        )
+    except FilterError as exc:
+        raise _naming_field(exc, name) from exc
+    last, leaf = hops[-1], segments[-1]
+    spec = last.target.spec
+    _require_dot_readable(last, name=leaf, field_path=name)
+    alias, field = _dot_alias(len(hops) - 1), _check_identifier("column", leaf)
+    if leaf in spec.custom_fields:
+        select = f"(\"{alias}\".custom ->> '{field}')"
+    elif leaf in READABLE_STANDARD_FIELDS or leaf in spec.column_fields:
+        select = f'"{alias}"."{field}"'
+    else:
+        raise errors.ValidationError(
+            f"Invalid field {name!r}: has no value a list can show",
+            field_errors=[{"field": name, "message": f"field {name!r} has no value to show"}],
+        )
+    return await _dot_value_sql(engine, base_bundle=bundle, hops=hops, select=select)
 
 
 def indexed_sort_fields(spec: WriteSpec) -> list[str]:
@@ -341,7 +380,7 @@ async def _dot_exists_sql(
     del path  # inner leaf errors already carry the field; the 400 maps the same.
     aliases = [_dot_alias(index) for index in range(len(dot.hops))]
     final_alias = aliases[-1]
-    final_bundle = dot.target
+    final_bundle = dot.hops[-1].target
     final_key = dot.hops[-1].target_key
     leaf_sql_raw, leaf_params = _compile_aliased_leaf(
         spec=final_bundle.spec,
@@ -353,7 +392,7 @@ async def _dot_exists_sql(
     )
     final_rec_sql, final_rec_params = await _record_clause(
         engine,
-        dot.grants,
+        dot.hops[-1].grants,
         final_bundle.spec,
         final_key,
         "read",
@@ -364,7 +403,7 @@ async def _dot_exists_sql(
     final_qualified = _qualified(final_bundle)
     if len(dot.hops) == 1:
         parent_ref = _link_ref_sql(
-            parent=base_bundle.table,
+            parent=base_bundle.table_name,
             storage=dot.hops[0].storage,
             field_name=dot.hops[0].link_name,
         )
@@ -412,7 +451,7 @@ async def _dot_exists_sql(
     inner_body += f" AND ({_offset_placeholders(leaf_sql_raw, len(inner_params))})"
     inner_params.extend(leaf_params)
     outer_parent_ref = _link_ref_sql(
-        parent=base_bundle.table, storage=outer.storage, field_name=outer.link_name
+        parent=base_bundle.table_name, storage=outer.storage, field_name=outer.link_name
     )
     outer_body = (
         f'{outer_alias_quoted}"id" = {outer_parent_ref}'
@@ -487,9 +526,12 @@ async def _compile_filter_node(
                 f"{path}: unexpected keys {sorted(extra)}; a condition needs only field/op/value",
                 path=path,
             )
-        return await _compile_filter_leaf(
-            engine, bundle=bundle, grants=grants, node=node, path=path, budget=budget
-        )
+        try:
+            return await _compile_filter_leaf(
+                engine, bundle=bundle, grants=grants, node=node, path=path, budget=budget
+            )
+        except FilterError as exc:
+            raise _naming_field(exc, node["field"]) from exc
     raise FilterError(
         f'{path}: filter must be {{"and": [...]}}/{{"or": [...]}} '
         'or a {"field": ..., "op": ..., "value": ...} condition',
@@ -526,9 +568,7 @@ async def _compile_filter_leaf(
         segments = [_dot_identifier(part, path=path) for part in parts]
         dot = await _resolve_dot_target(
             engine,
-            entity_key=bundle.entity.key,
-            compiled=bundle.entity,
-            spec=bundle.spec,
+            bundle=bundle,
             grants=grants,
             segments=segments,
             path=path,
@@ -542,7 +582,7 @@ async def _compile_filter_leaf(
             value=node.get("value"),
             path=path,
         )
-    known_fields = _filter_fields(bundle.spec)
+    known_fields = _filter_fields(bundle.spec, table_alias=bundle.alias)
     if field_name in known_fields:
         # Unknown names fall through to the unknown-field 400 below; known
         # but unreadable names fail like unreadable dot-path hops.
@@ -648,7 +688,7 @@ async def _compile_tree_leaf(
             "value": str(root_id),
             "include_self": include_self,
         },
-        fields=_filter_fields(bundle.spec),
+        fields=_filter_fields(bundle.spec, table_alias=bundle.alias),
         tenant_id=engine.tenant_id,
     )
     assert predicate is not None
@@ -731,6 +771,7 @@ class _SortPlan:
     nullable: bool  # whether a row can sort as NULL (NULLs come last, both ways)
     expr_sql: str  # ORDER/keyset fragment with local $n (column or subquery)
     expr_params: list[Any]
+    id_sql: str  # the tie-breaker column
 
     @property
     def order_sql(self) -> str:
@@ -741,7 +782,7 @@ class _SortPlan:
         keeps Postgres from using the index (ADR 0006).
         """
         nulls = " NULLS LAST" if self.nullable else ""
-        return f'{self.expr_sql} {self.direction.upper()}{nulls}, "id" ASC'
+        return f"{self.expr_sql} {self.direction.upper()}{nulls}, {self.id_sql} ASC"
 
 
 async def _column_plan(
@@ -774,8 +815,9 @@ async def _column_plan(
         is_dot=False,
         column=column,
         nullable=not not_null,
-        expr_sql=f'"{column}"',
+        expr_sql=bundle.column(column),
         expr_params=[],
+        id_sql=bundle.column("id"),
     )
 
 
@@ -825,9 +867,7 @@ async def _resolve_sort(
     try:
         dot = await _resolve_dot_target(
             engine,
-            entity_key=bundle.entity.key,
-            compiled=bundle.entity,
-            spec=bundle.spec,
+            bundle=bundle,
             grants=grants,
             segments=list(parts),
             path="$.order_by",
@@ -839,7 +879,13 @@ async def _resolve_sort(
             f"Invalid order_by {order_by!r}: {exc}",
             field_errors=[{"field": "order_by", "message": str(exc)}],
         ) from exc
-    expr_sql, expr_params = await _dot_sort_expr(engine, base_bundle=bundle, dot=dot)
+    column = _check_identifier("column", dot.final_name)
+    expr_sql, expr_params = await _dot_value_sql(
+        engine,
+        base_bundle=bundle,
+        hops=dot.hops,
+        select=f'"{_dot_alias(len(dot.hops) - 1)}"."{column}"',
+    )
     return _SortPlan(
         key=name,
         direction=direction,
@@ -849,27 +895,27 @@ async def _resolve_sort(
         nullable=True,
         expr_sql=expr_sql,
         expr_params=expr_params,
+        id_sql=bundle.column("id"),
     )
 
 
-async def _dot_sort_expr(
-    engine: EngineHandle, *, base_bundle: CompiledRequest, dot: _DotTarget
+async def _dot_value_sql(
+    engine: EngineHandle, *, base_bundle: CompiledRequest, hops: list[_DotHop], select: str
 ) -> tuple[str, list[Any]]:
-    """Scalar subquery yielding a dot path's sort value (local ``$n``).
+    """Scalar subquery yielding ``select`` from the last hop's document (local ``$n``).
 
     Record rules move into the subquery's ``WHERE``: a base row whose link
-    target is hidden sorts as ``NULL`` instead of disappearing from the list.
+    target is hidden has the value ``NULL`` instead of disappearing.
     """
-    aliases = [_dot_alias(index) for index in range(len(dot.hops))]
+    aliases = [_dot_alias(index) for index in range(len(hops))]
     froms = [
-        f'{_qualified(hop.target)} AS "{alias}"'
-        for hop, alias in zip(dot.hops, aliases, strict=True)
+        f'{_qualified(hop.target)} AS "{alias}"' for hop, alias in zip(hops, aliases, strict=True)
     ]
     parent_refs = [
         _link_ref_sql(
-            parent=base_bundle.table,
-            storage=dot.hops[0].storage,
-            field_name=dot.hops[0].link_name,
+            parent=base_bundle.table_name,
+            storage=hops[0].storage,
+            field_name=hops[0].link_name,
         )
     ]
     parent_refs.extend(
@@ -878,11 +924,11 @@ async def _dot_sort_expr(
             storage=hop.storage,
             field_name=hop.link_name,
         )
-        for index, hop in enumerate(dot.hops[1:])
+        for index, hop in enumerate(hops[1:])
     )
     conditions: list[str] = []
     params: list[Any] = []
-    for hop, alias, parent_ref in zip(dot.hops, aliases, parent_refs, strict=True):
+    for hop, alias, parent_ref in zip(hops, aliases, parent_refs, strict=True):
         alias_quoted = f'"{alias}".'
         level = (
             f'{alias_quoted}"id" = {parent_ref}'
@@ -903,9 +949,6 @@ async def _dot_sort_expr(
             level += f" AND {record_sql}"
             params.extend(record_params)
         conditions.append(level)
-    last_alias = aliases[-1]
-    column = _check_identifier("column", dot.final_name)
-    select = f'"{last_alias}"."{column}"'
     return (
         f"(SELECT {select} FROM {', '.join(froms)} WHERE {' AND '.join(conditions)})",
         params,

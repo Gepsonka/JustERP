@@ -9,6 +9,14 @@ export const customerMeta: EntityMeta = {
   title_field: "customer_name",
   search_fields: ["customer_name"],
   metadata_version: 1,
+  caller_rights: {
+    create: true,
+    write: true,
+    delete: true,
+    submit: true,
+    cancel: true,
+    export: true,
+  },
   fields: [
     {
       name: "customer_name",
