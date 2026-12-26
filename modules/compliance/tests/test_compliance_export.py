@@ -31,6 +31,7 @@ from compliance_testkit import (
     request,
     storage_key_for,
 )
+from erp_compliance import service
 from erp_compliance.service import _config_as_code_payload
 from erp_core.kernel.audit import audited_tables, unaudit_table
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -46,7 +47,16 @@ async def _admin() -> asyncpg.Connection:
 async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
     assert response.status_code == 201, response.text
+    _PREVIEWED[response.json()["id"]] = scope
     return response.status_code, response.json()
+
+
+#: What each run was previewed for: the person confirms what the page shows.
+_PREVIEWED: dict[str, dict[str, Any]] = {}
+
+
+def _confirmed(run_id: str, confirmation: str) -> dict[str, Any]:
+    return {"run_id": run_id, "confirmation": confirmation, "scope": _PREVIEWED[run_id]}
 
 
 async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
@@ -54,7 +64,7 @@ async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
         app,
         "POST",
         "/api/v1/compliance/anonymizations/execute",
-        json={"run_id": run_id, "confirmation": confirmation},
+        json=_confirmed(run_id, confirmation),
     )
 
 
@@ -375,8 +385,12 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
         assert ran.status_code == 200, ran.text
         job = ran.json()
         assert job["status"] == "done", job
+        assert (job["done_entities"], job["total_entities"]) == (1, 1)
         assert job["result_name"]
         assert job["file_sha256"]
+        # The answer says who the file is about.
+        assert job["record"]["id"] == str(person_id)
+        assert job["record"]["title"] or job["record"]["name"]
         # Another tenant's record reads as 404, never as data.
         created_foreign = await request(
             app,
@@ -417,6 +431,17 @@ async def test_module_less_tenant_export_works(seed: dict[str, Any]) -> None:
     assert "audit/change_log.ndjson" in zf.namelist()
     assert "manifest.json" in zf.namelist()
     assert "README.txt" in zf.namelist()
+
+
+async def test_progress_counts_only_the_files_an_export_writes(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entity whose table is left out must not stay "to do" for ever."""
+    excluded = (*service.EXCLUDED_TABLES, ("t71", "person", "test"))
+    monkeypatch.setattr(service, "EXCLUDED_TABLES", excluded)
+    app = app_for(seed["tenant_a"], FakeS3(), ("Tenant Admin",))
+    job, _ = await _create_and_run(app, "full")
+    assert job["done_entities"] == job["total_entities"]
 
 
 async def test_requester_isolation(seed: dict[str, Any]) -> None:
@@ -1019,6 +1044,7 @@ async def test_non_admin_forbidden_everywhere(seed: dict[str, Any]) -> None:
         "/api/v1/compliance/anonymizations/execute": {
             "run_id": probe_id,
             "confirmation": "ANONYMIZE 1 ROW",
+            "scope": {"kind": "entity", "entity": "t71.Person"},
         },
     }
     for method, path in checks:

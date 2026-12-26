@@ -237,15 +237,8 @@ async def _run_table(
     if sort.is_dot:
         select_list += f', ({offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
-        ordered = offset_placeholders(sort.expr_sql, len(params))
-        params.extend(sort.expr_params)
-        order_clause = (
-            f'{ordered} {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
-        )
-    else:
-        order_clause = (
-            f'"{sort.column}" {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
-        )
+    order_clause = offset_placeholders(sort.order_sql, len(params))
+    params.extend(sort.expr_params)
     params.append(cleaned["limit"] + 1)
     rows = await engine.tx.connection.fetch(
         f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'

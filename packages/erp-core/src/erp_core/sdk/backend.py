@@ -138,8 +138,17 @@ class SortPlan(Protocol):
         ...
 
     @property
+    def order_sql(self) -> str:
+        """Everything after ``ORDER BY``: direction, NULLs last, then the id.
+
+        Binds :attr:`expr_params`. Use it as it is, so that the query can use
+        the sort's index.
+        """
+        ...
+
+    @property
     def expr_params(self) -> list[Any]:
-        """Values bound by :attr:`expr_sql`."""
+        """Values bound by :attr:`expr_sql` and by :attr:`order_sql`."""
         ...
 
 

@@ -22,17 +22,18 @@ specific to merge beyond permissions.
 
 Permission aware: entity entries need the ``read`` grant (checked like
 ``meta.py``, owner-blind), path entries are static module declarations
-and always included. A path entry that also names an ``entity`` is the
-module's own page for it: it needs the same grant, and the entity gets no
-automatic row that would open the generic list beside that page. Modules
-with no visible item are hidden, child entities never appear (there is no
-``internal`` flag on ``meta.entity`` yet, so ``is_child`` is the only
-exclusion), everything runs inside the request transaction so the engine
-scopes it to the caller tenant. The ``ETag`` hashes the metadata version
-plus the rendered content, so a permission or module change invalidates
-caches; ``enabled_modules`` lists the tenant's enabled modules that have at
-least one visible item for the caller, so the shell can scope its frontend
-registry filter to what the menu actually shows.
+shown to whoever may have the module (or holds one of the entry's
+``roles``). A path entry that also names an ``entity`` is the module's own
+page for it: it needs the same grant, and the entity gets no automatic row
+that would open the generic list beside that page. A module blocked by the
+caller's module profile contributes nothing. Child entities never appear
+(there is no ``internal`` flag on ``meta.entity`` yet, so ``is_child`` is the
+only exclusion), everything runs inside the request transaction so the engine
+scopes it to the caller tenant. The ``ETag`` hashes the metadata version plus
+the rendered content, so a permission or module change invalidates caches;
+``enabled_modules`` lists the modules the tenant enabled and the caller's
+profile does not block, with or without a menu entry: the shell mounts exactly
+their frontends, and a module may only add buttons or pages to another's.
 """
 
 from __future__ import annotations
@@ -215,6 +216,8 @@ async def build_navigation(
     for key in by_key:
         bundles[key] = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
     role_set = set(roles)
+    # What this caller may have at all: the menu and the shell's modules.
+    allowed = [module for module in enabled if module not in blocked]
 
     def readable(entity_key: str) -> bool:
         # A module profile blocks its modules whatever the roles allow (#92).
@@ -253,7 +256,9 @@ async def build_navigation(
     def declared_entry(
         module: str, entry: NavigationEntry, section: str
     ) -> NavigationEntryOut | None:
-        """A curated entry, or ``None`` when the caller may not see its entity."""
+        """A curated entry, or ``None`` when the caller may not see it."""
+        if entry.roles and role_set.isdisjoint(entry.roles):
+            return None
         section = _nav_section(language, module, section)
         if entry.entity is not None:
             row = by_key.get(entry.entity)
@@ -314,7 +319,7 @@ async def build_navigation(
         )
         listed.add(key)
 
-    for module in enabled:
+    for module in allowed:
         manifest = _manifest_for(module)
         title = manifest.title if manifest is not None and manifest.title else module
         for entry in manifest.navigation if manifest is not None else ():
@@ -355,7 +360,7 @@ async def build_navigation(
         "select b.module, b.navigation from meta.frontend_bundle b "
         "join meta.installed_module i on i.name = b.module and i.state = 'installed' "
         "where b.module = any($1)",
-        enabled,
+        allowed,
     )
     for row in bundle_rows:
         module = str(row["module"])
@@ -394,15 +399,7 @@ async def build_navigation(
                 )
             )
 
-    # Only modules with at least one visible item appear above, and
-    # enabled_modules reports exactly those modules (the kernel excluded:
-    # it needs no enablement and has no frontend module). Callers with no
-    # grant anywhere (or a tenant with nothing visible) see an empty list.
-    from erp_core.kernel import KERNEL_NAME as _KERNEL_NAME
-
-    items = [entry for _, entry in staged]
-    visible_modules = sorted({module for module, _ in staged} - {_KERNEL_NAME})
-    return NavigationResponse(navigation=items, enabled_modules=visible_modules)
+    return NavigationResponse(navigation=[entry for _, entry in staged], enabled_modules=allowed)
 
 
 async def _metadata_version(tx: TransactionContext) -> int:

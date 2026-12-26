@@ -1,4 +1,4 @@
-import { useI18n, type RecordActionSlotProps } from "@justerp/engine";
+import { useI18n, type RecordActionSlotProps, useMayCreate } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -93,8 +93,13 @@ export function MakeInvoiceButton(props: RecordActionSlotProps): JSX.Element | n
   const { t } = useI18n();
   const [open, setOpen] = useState(false);
   const config = configFor(props.entity);
-  if (config === null || typeof props.documentId !== "string") return null;
-  if (props.canWrite === false || props.docstatus !== 1) return null;
+  const offered =
+    config !== null &&
+    typeof props.documentId === "string" &&
+    props.canWrite !== false &&
+    props.docstatus === 1;
+  const mayCreate = useMayCreate(offered ? INVOICE_ENTITY[config.source] : null);
+  if (config === null || typeof props.documentId !== "string" || !mayCreate) return null;
   const Icon = config.icon;
   return (
     <>

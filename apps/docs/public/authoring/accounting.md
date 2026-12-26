@@ -85,6 +85,19 @@ fallback, and check `await ctx.features.available("accounting.posting")`
 before calling — without the module, skip posting instead of failing
 the document.
 
+### A document with nothing to post
+
+`post_voucher` refuses a voucher without amounts. A document that is worth
+zero skips it, but should still respect closed periods. Ask for that check
+alone, on submit and on cancel:
+
+```python
+await service.check_posting_date(connection, tenant_id=tenant_id, posting_date=posting_date)
+```
+
+It raises the same `ValidationError` as `post_voucher` for a date in a
+closed period or outside every fiscal year.
+
 ## Reading balances
 
 ```python

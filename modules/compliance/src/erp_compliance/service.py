@@ -296,6 +296,12 @@ async def _config_as_code_payload(
     return True, payload, "exported with the tenant's enabled config kinds"
 
 
+def _is_excluded(entity: dict[str, Any]) -> bool:
+    """Whether the entity's table is one the export deliberately leaves out."""
+    schema, _, table = str(entity["table_name"]).partition(".")
+    return any((schema, table) == (s, t) for s, t, _ in EXCLUDED_TABLES)
+
+
 async def _export_entities(
     zf: zipfile.ZipFile,
     engine: common.EngineHandle,
@@ -307,13 +313,12 @@ async def _export_entities(
     """Stream every enabled entity table (parents and children) into the ZIP."""
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
-    excluded = {(schema, table) for schema, table, _ in EXCLUDED_TABLES}
     for entity in entities:
         if await progress.cancelled():
             await progress.cancel()
             raise ExportCancelled(str(progress.job_id))
         schema, _, table = str(entity["table_name"]).partition(".")
-        if (schema, table) in excluded:
+        if _is_excluded(entity):
             # Deliberately NOT exported (secrets, transient state): the
             # manifest names the exclusion with its reason instead.
             continue
@@ -688,7 +693,8 @@ async def run_full_export(
         raise ExportCancelled(str(job_id))
 
     entities = await list_export_entities(connection, tenant_id)
-    total_files = len(entities) + 2
+    # Excluded tables write no file, so they are not part of the progress.
+    total_files = sum(1 for item in entities if not _is_excluded(item)) + 2
     for schema, table in EXTRA_TABLES:
         if await table_exists(connection, schema, table):
             total_files += 1
@@ -842,6 +848,7 @@ async def run_subject_export(
             "sha256": hashlib.sha256(payload).hexdigest(),
             "skipped_entities": skipped_entities,
         }
+        await _Progress(tenant_id, job_id, 1).advanced(row_counts)
         await common.write_job(
             tenant_id,
             "finish_export",

@@ -14,6 +14,7 @@ from typing import Any
 import asyncpg
 import httpx
 import pytest
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_reporting import builder as reporting_builder
 from reporting_helpers import (
     ADMIN_DSN,
@@ -81,8 +82,6 @@ async def test_builder_rejects_unreadable_and_unknown_fields(seed: dict[str, Any
             " VALUES ('t99.Widget', 'secret_note', 't99', 'data', 'Secret', 'column', 1)"
         )
         await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS secret_note text")
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         visitor_app = app_for(seed["visitor"], ("Visitor",))
         denied = await _post(
@@ -102,8 +101,6 @@ async def test_builder_rejects_unreadable_and_unknown_fields(seed: dict[str, Any
             "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'"
         )
         await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         await admin.close()
 
@@ -132,8 +129,6 @@ async def test_builder_record_rule_hides_rows(seed: dict[str, Any]) -> None:
         assert {row["widget_name"] for row in full.json()["rows"]} == {"Mine", "Theirs"}
     finally:
         await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         await admin.close()
 
@@ -174,8 +169,54 @@ async def test_builder_group_by_counts_with_record_rules(seed: dict[str, Any]) -
         assert {group["key"] for group in payload["groups"]} == {"Lead"}
     finally:
         await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
-        from erp_core.metadata.compiler import invalidate_all_cached
+        invalidate_all_cached()
+        await admin.close()
 
+
+async def test_builder_groups_custom_numbers_and_dates_beside_another_tenants_text(
+    seed: dict[str, Any],
+) -> None:
+    """The tenant is part of a custom value's cast, also under the builder's alias (#474)."""
+    tenant_a, tenant_b = seed["tenant_a"]["tenant_id"], seed["tenant_b"]["tenant_id"]
+    admin = await _admin()
+    try:
+        for name, fieldtype in (("score", "decimal"), ("due", "date")):
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field',"
+                " jsonb_build_object('name', $3::text, 'type', $4::text, 'label', $3::text))",
+                tenant_a,
+                WIDGET,
+                name,
+                fieldtype,
+            )
+        for tenant_id, custom in (
+            (tenant_a, '{"score": "7.50", "due": "2026-03-01"}'),
+            (tenant_b, '{"score": "gold", "due": "soon"}'),
+        ):
+            widget_id = await make_widget(admin, tenant_id, "Scored")
+            await admin.execute(
+                "UPDATE t99.widget SET custom = $2::jsonb WHERE id = $1", widget_id, custom
+            )
+        invalidate_all_cached()
+        response = await _post(
+            app_for(seed["tenant_a"]),
+            BUILDER,
+            {
+                "entity": WIDGET,
+                "definition": _definition(
+                    fields=["widget_name"],
+                    filters={"field": "score", "op": ">", "value": 1},
+                    group_by="due",
+                    bucket="month",
+                    measures=[{"measure": "sum", "field": "score"}],
+                ),
+            },
+        )
+        assert response.status_code == 200, response.text
+        assert [group["value"] for group in response.json()["groups"]] == [7.5]
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_a)
         invalidate_all_cached()
         await admin.close()
 
@@ -199,8 +240,6 @@ async def _ensure_ref_link(admin: asyncpg.Connection, tenant_id: Any) -> str:
         " (entity_key, fieldname, module, fieldtype, label, storage)"
         " VALUES ('t99.Widget', 'ref', 't99', 'link', 'Ref', 'column')"
     )
-    from erp_core.metadata.compiler import invalidate_all_cached
-
     invalidate_all_cached()
     return original
 
@@ -213,8 +252,6 @@ async def _drop_ref_link(admin: asyncpg.Connection, original: str) -> None:
         "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'ref'"
     )
     await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS ref")
-    from erp_core.metadata.compiler import invalidate_all_cached
-
     invalidate_all_cached()
 
 
@@ -263,8 +300,6 @@ async def test_builder_group_by_unreadable_field_rejected(seed: dict[str, Any]) 
             " VALUES ('t99.Widget', 'secret_note', 't99', 'data', 'Secret', 'column', 1)"
         )
         await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS secret_note text")
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         visitor_app = app_for(seed["visitor"], ("Visitor",))
         for definition in (
@@ -284,8 +319,6 @@ async def test_builder_group_by_unreadable_field_rejected(seed: dict[str, Any]) 
             "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'"
         )
         await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         await admin.close()
 
@@ -394,8 +427,6 @@ async def test_builder_filter_on_hidden_field_rejected(seed: dict[str, Any]) -> 
         await admin.execute("ALTER TABLE t99.widget ADD COLUMN IF NOT EXISTS secret_note text")
         row_id = await make_widget(admin, seed["tenant_a"]["tenant_id"], "Acme")
         await admin.execute("UPDATE t99.widget SET secret_note = 's3cr3t' WHERE id = $1", row_id)
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         visitor_app = app_for(seed["visitor"], ("Visitor",))
         response = await _post(
@@ -415,8 +446,6 @@ async def test_builder_filter_on_hidden_field_rejected(seed: dict[str, Any]) -> 
             "DELETE FROM meta.field WHERE entity_key = 't99.Widget' AND fieldname = 'secret_note'"
         )
         await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS secret_note")
-        from erp_core.metadata.compiler import invalidate_all_cached
-
         invalidate_all_cached()
         await admin.close()
 

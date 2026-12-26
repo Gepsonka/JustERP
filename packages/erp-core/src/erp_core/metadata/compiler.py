@@ -1605,7 +1605,8 @@ async def _fetch_customization_rows(
         "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
         " from meta.customization"
         " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
-        " order by created_at",
+        # Rows of one transaction, such as a config apply, have the same time.
+        " order by created_at, id",
         entity_key,
         tenant_id,
     )

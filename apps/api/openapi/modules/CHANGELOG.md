@@ -58,6 +58,12 @@ mount).
 Stable prefix `/api/v1/compliance` (plus the `/api/v1/m/compliance`
 mount).
 
+- Confirmed scope (issue #468): `POST .../anonymizations/execute` takes
+  `scope`, what the person confirmed, and answers 409 without it or when it
+  is not the previewed run's. The preview answer gains `record` (id, number
+  and title of the one record named; not stored), and so does the answer of
+  a subject export's `POST .../exports/{job_id}/run`.
+
 - Baseline (issue #71): 13 paths — Tenant Admin-only full and
   data-subject export job lifecycle (create, run, status, cancel,
   download, delete) plus anonymization preview/execute with the typed

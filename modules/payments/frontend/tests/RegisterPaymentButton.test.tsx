@@ -176,4 +176,23 @@ describe("RegisterPaymentButton", () => {
     );
     expect(screen.getByText(/100.00 USD/)).toBeInTheDocument();
   });
+
+  // The page belongs to another module: it says nothing about this right.
+  it.each([
+    ["may not create", { caller_rights: { create: false } }],
+    ["may not read", 403],
+  ])("is not offered to a caller who %s the record it writes", async (_, meta) => {
+    const { calls } = mockFetch(() => meta);
+    renderButton(
+      <RegisterPaymentButton
+        entity="invoicing.SalesInvoice"
+        documentId="inv-1"
+        doc={DOC}
+        docstatus={1}
+      />,
+    );
+    await waitFor(() => expect(calls).toContain("GET /api/v1/meta/payments.PaymentEntry"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
+  });
 });

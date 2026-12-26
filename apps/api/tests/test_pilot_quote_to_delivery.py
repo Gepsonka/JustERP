@@ -379,7 +379,7 @@ async def test_pilot_over_delivery_against_order_quantity(pilot: dict[str, Any])
         },
     )
     assert refused.status_code == 400, refused.text
-    assert "only 10 left to deliver on this line" in refused.text
+    assert "Only 10 left to deliver" in refused.text
 
 
 async def _delivery_draft(

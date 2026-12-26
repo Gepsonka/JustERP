@@ -115,7 +115,16 @@ async def _audit_texts(admin: asyncpg.Connection, doc_id: UUID) -> list[str]:
 async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
     assert response.status_code == 201, response.text
+    _PREVIEWED[response.json()["id"]] = scope
     return response.status_code, response.json()
+
+
+#: What each run was previewed for: the person confirms what the page shows.
+_PREVIEWED: dict[str, dict[str, Any]] = {}
+
+
+def _confirmed(run_id: str, confirmation: str) -> dict[str, Any]:
+    return {"run_id": run_id, "confirmation": confirmation, "scope": _PREVIEWED[run_id]}
 
 
 async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
@@ -123,7 +132,7 @@ async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
         app,
         "POST",
         "/api/v1/compliance/anonymizations/execute",
-        json={"run_id": run_id, "confirmation": confirmation},
+        json=_confirmed(run_id, confirmation),
     )
 
 
@@ -976,7 +985,7 @@ async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, A
                 app,
                 "POST",
                 "/api/v1/compliance/anonymizations/execute",
-                json={"run_id": run2["id"], "confirmation": run2["confirmation"]},
+                json=_confirmed(run2["id"], run2["confirmation"]),
                 expect_server_error=True,
             )
             assert failed.status_code == 500, failed.text
@@ -1068,7 +1077,7 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
                 app,
                 "POST",
                 "/api/v1/compliance/anonymizations/execute",
-                json={"run_id": run["id"], "confirmation": run["confirmation"]},
+                json=_confirmed(run["id"], run["confirmation"]),
                 expect_server_error=True,
             )
         finally:
@@ -1275,6 +1284,67 @@ async def test_s3_delete_failure_keeps_key_and_reports(seed: dict[str, Any]) -> 
             await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
             == "attached"
         )
+    finally:
+        await admin.close()
+
+
+async def test_execute_refuses_what_was_not_previewed(seed: dict[str, Any]) -> None:
+    """Only what was previewed runs.
+
+    Another record or other filters than the run's are refused, and the run
+    stays usable.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        first = await _insert_person(admin, tenant_a["tenant_id"], "PRS-A", "a@example.com", "+1")
+        second = await _insert_person(admin, tenant_a["tenant_id"], "PRS-B", "b@example.com", "+2")
+        app = app_for(tenant_a, FakeS3())
+        scope = {"kind": "document", "entity": "t71.Person", "document_id": str(first)}
+        _, run = await _preview(app, scope)
+        assert run["record"]["id"] == str(first)
+        assert run["record"]["name"] == "PRS-A"
+        stored = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
+        assert "record" not in stored.json() and "PRS-A" not in stored.text
+
+        others = [
+            {**scope, "document_id": str(second)},
+            {**scope, "kind": "subject"},
+            {**scope, "include_attachments": True},
+        ]
+        for other in others:
+            _PREVIEWED[run["id"]] = other
+            refused = await _execute(app, run["id"], run["confirmation"])
+            assert refused.status_code == 409, (other, refused.text)
+
+        unconfirmed = await request(
+            app,
+            "POST",
+            "/api/v1/compliance/anonymizations/execute",
+            json={"run_id": run["id"], "confirmation": run["confirmation"]},
+        )
+        assert unconfirmed.status_code == 409, unconfirmed.text
+
+        named = {
+            "kind": "entity",
+            "entity": "t71.Person",
+            "filters": json.dumps({"field": "name", "op": "=", "value": "PRS-A"}),
+        }
+        _, by_filter = await _preview(app, named)
+        _PREVIEWED[by_filter["id"]] = {
+            **named,
+            "filters": json.dumps({"field": "name", "op": "=", "value": "PRS-B"}),
+        }
+        refused = await _execute(app, by_filter["id"], by_filter["confirmation"])
+        assert refused.status_code == 409, refused.text
+
+        for doc_id, email in ((first, "a@example.com"), (second, "b@example.com")):
+            assert (await _person(admin, doc_id))["email"] == email
+        _PREVIEWED[by_filter["id"]] = named
+        executed = await _execute(app, by_filter["id"], by_filter["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert (await _person(admin, first))["email"] != "a@example.com"
+        assert (await _person(admin, second))["email"] == "b@example.com"
     finally:
         await admin.close()
 

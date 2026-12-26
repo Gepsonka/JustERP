@@ -6,8 +6,8 @@ in parts is rounded once per invoice, and those roundings need not add up,
 so each invoice line takes its share of the source line: what is billed so
 far, this line included, less what the other invoices billed.
 
-Only lines on the source's own terms take a share: same currency, rate and
-discount. A price somebody changed on the invoice is billed as written. The
+Only lines on the source's own terms (:mod:`erp_invoicing.terms`) take a
+share. A price somebody changed on the invoice is billed as written. The
 tax is shared as well when every part has the source's tax rate; otherwise
 (a source without a tax rate, or a rate changed on one invoice) it is what
 the tax provider calculates.
@@ -25,7 +25,6 @@ import asyncpg
 from erp_core import errors
 from erp_core.line_amounts import NOTHING, LineAmounts, LinePart, part_amounts, price_amounts
 
-from erp_invoicing.currency import normalize_currency
 from erp_invoicing.kinds import InvoiceKind
 from erp_invoicing.money import to_decimal
 from erp_invoicing.sources import (
@@ -33,9 +32,11 @@ from erp_invoicing.sources import (
     SourceSpec,
     billed_lines,
     document_source,
+    lock_source_lines,
     parse_id,
     source_service,
 )
+from erp_invoicing.terms import Terms
 
 __all__ = ["Share", "SourceShares"]
 
@@ -48,31 +49,11 @@ class Share:
     tax_rate: Decimal | None
 
 
-@dataclass(frozen=True, slots=True)
-class _Terms:
-    """What a line is priced on before tax; only lines on the same terms share amounts.
-
-    The tax rate is not one of them, unlike on a delivery note
-    (``erp_sales.documents``): an invoice's tax comes from the tax provider,
-    which can apply another rate than the order's. Such a line still counts
-    towards the order's net, and ``_Source.tax_shared`` says whether the tax
-    can be shared too.
-    """
-
-    currency: str
-    rate: Decimal
-    discount_percent: Decimal
-
-    @classmethod
-    def of(cls, line: Mapping[str, Any], *, currency: str) -> _Terms:
-        return cls(currency, to_decimal(line.get("rate")), to_decimal(line.get("discount_percent")))
-
-
 @dataclass(slots=True)
 class _Source:
     """One source line and what invoices took of it on its own terms."""
 
-    terms: _Terms
+    terms: Terms
     tax_rate: Decimal
     qty: Decimal
     #: What the source document shows for the line, when it is itself a part.
@@ -132,6 +113,17 @@ def _link(line: Mapping[str, Any], name: str) -> UUID | None:
         return None
 
 
+@dataclass(frozen=True, slots=True)
+class _Locked:
+    """The source lines that invoice lines bill, held until the transaction ends."""
+
+    order_ids: list[UUID]
+    document_ids: list[UUID]
+    document_rows: Mapping[UUID, Any]
+    #: The order line each delivery/receipt line fulfils.
+    order_of: Mapping[UUID, UUID]
+
+
 class SourceShares:
     """The source lines of one invoice. Lines of an invoice are taken in order."""
 
@@ -152,6 +144,47 @@ class SourceShares:
         self._order_of = order_of or {}
 
     @classmethod
+    async def lock(
+        cls,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        kind: InvoiceKind,
+        lines: Sequence[Mapping[str, Any]],
+        features: Any,
+        services: Any,
+    ) -> _Locked | None:
+        """Hold the source lines that ``lines`` bill; ``None`` when they bill none.
+
+        Two invoices saved at once would otherwise not see each other's amounts.
+        """
+        spec = document_source(kind)
+        unlinked = cls(spec, "")
+        links = [unlinked._links(line) for line in lines]
+        document_ids = [document for _, document in links if document is not None]
+        if not any(order or document for order, document in links):
+            return None
+        if features is None or not await features.available(spec.feature):
+            return None
+        document_rows = await source_service(spec, services).lines(
+            connection, tenant_id=tenant_id, level="document", ids=document_ids
+        )
+        order_of = {
+            line_id: row.order_line for line_id, row in document_rows.items() if row.order_line
+        }
+        linked = cls(spec, "", order_of=order_of)
+        order_ids = sorted({order for line in lines if (order := linked._links(line)[0])})
+        await lock_source_lines(
+            connection,
+            tenant_id=tenant_id,
+            spec=spec,
+            order_ids=order_ids,
+            document_ids=document_ids,
+            services=services,
+        )
+        return _Locked(order_ids, document_ids, document_rows, order_of)
+
+    @classmethod
     async def load(
         cls,
         connection: asyncpg.Connection,
@@ -166,26 +199,19 @@ class SourceShares:
         features: Any,
         services: Any,
     ) -> SourceShares:
-        """Read the source lines and what other invoices billed of them.
-
-        The source lines stay locked until the invoice is saved: two
-        invoices saved at once would otherwise not see each other's amounts.
-        """
+        """Lock and read the source lines, and what other invoices billed of them."""
         spec = document_source(kind)
-        unlinked = cls(spec, currency)
-        links = [unlinked._links(line) for line in lines]
-        document_ids = [document for _, document in links if document is not None]
-        if not any(order or document for order, document in links):
-            return unlinked
-        if features is None or not await features.available(spec.feature):
-            return unlinked
+        locked = await cls.lock(
+            connection,
+            tenant_id=tenant_id,
+            kind=kind,
+            lines=lines,
+            features=features,
+            services=services,
+        )
+        if locked is None:
+            return cls(spec, currency)
         service = source_service(spec, services)
-
-        async def read(level: SourceLevel, ids: Sequence[UUID]) -> dict[UUID, Any]:
-            found: dict[UUID, Any] = await service.lines(
-                connection, tenant_id=tenant_id, level=level, ids=ids
-            )
-            return found
 
         async def sources(level: SourceLevel, rows: Mapping[UUID, Any]) -> dict[UUID, _Source]:
             headers = await service.headers(
@@ -196,11 +222,7 @@ class SourceShares:
             )
             return {
                 line_id: _Source(
-                    terms=_Terms(
-                        normalize_currency(headers[row.parent_id].currency_code),
-                        to_decimal(row.rate),
-                        to_decimal(row.discount_percent),
-                    ),
+                    terms=Terms.of_source(row, currency=headers[row.parent_id].currency_code),
                     tax_rate=to_decimal(row.tax_rate),
                     qty=row.qty,
                     amounts=row.amounts,
@@ -211,22 +233,18 @@ class SourceShares:
                 if row.parent_id in headers
             }
 
-        document_rows = await read("document", document_ids)
-        order_of = {
-            line_id: row.order_line for line_id, row in document_rows.items() if row.order_line
-        }
-        linked = cls(spec, currency, order_of=order_of)
-        order_ids = sorted({order for line in lines if (order := linked._links(line)[0])})
-        await service.lock_lines(connection, tenant_id=tenant_id, level="order", ids=order_ids)
-        await service.lock_lines(
-            connection, tenant_id=tenant_id, level="document", ids=document_ids
+        orders = await sources(
+            "order",
+            await service.lines(
+                connection, tenant_id=tenant_id, level="order", ids=locked.order_ids
+            ),
         )
-        orders = await sources("order", await read("order", order_ids))
         # A receipt has no amounts of its own: its lines take from the order's.
         documents = await sources(
-            "document", {key: row for key, row in document_rows.items() if row.amounts is not None}
+            "document",
+            {key: row for key, row in locked.document_rows.items() if row.amounts is not None},
         )
-        shares = cls(spec, currency, orders=orders, documents=documents, order_of=order_of)
+        shares = cls(spec, currency, orders=orders, documents=documents, order_of=locked.order_of)
         for billed in await billed_lines(
             connection,
             tenant_id=tenant_id,
@@ -254,13 +272,13 @@ class SourceShares:
         """Count another invoice's line against its sources."""
         discount = to_decimal(row.get("discount_amount"))
         amounts = LineAmounts(row["amount"] + discount, discount, row["tax_amount"])
-        terms = _Terms.of(row, currency=normalize_currency(row["currency_code"]))
+        terms = Terms.of(row, currency=row["currency_code"])
         for source in self._on_terms(terms, order_id, document_id):
             if source is not None:
                 source.add(row, amounts)
 
     def _on_terms(
-        self, terms: _Terms, order_id: UUID | None, document_id: UUID | None
+        self, terms: Terms, order_id: UUID | None, document_id: UUID | None
     ) -> tuple[_Source | None, _Source | None]:
         """The order line and the delivery line, each only if it has these ``terms``."""
         order = self._orders.get(order_id) if order_id is not None else None
@@ -279,7 +297,7 @@ class SourceShares:
         note has another tax rate, such as none.
         """
         qty, tax_rate = to_decimal(line.get("qty")), to_decimal(line.get("tax_rate"))
-        terms = _Terms.of(line, currency=self._currency)
+        terms = Terms.of(line, currency=self._currency)
         order, document = self._on_terms(terms, *self._links(line))
         if document is not None and (
             order is None or (not order.completes(qty) and document.tax_rate == tax_rate)

@@ -67,6 +67,7 @@ PILOT_MODULES: tuple[str, ...] = (
     "inventory",
     "sales",
     "purchasing",
+    "compliance",
 )
 
 #: One user per listed role. Managers hold the Stock Manager grant (not

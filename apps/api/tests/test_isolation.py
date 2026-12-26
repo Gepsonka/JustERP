@@ -43,6 +43,7 @@ from erp_core import errors
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_core.storage import S3Settings
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
@@ -1756,6 +1757,162 @@ async def test_filters_cannot_reach_other_tenant(seed: dict[str, Any]) -> None:
             COMPANY,
             seed["tenant_a"]["tenant_id"],
         )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_typed_custom_filters_never_cast_other_tenants_values(seed: dict[str, Any]) -> None:
+    """A's number, flag, date and link filters run past B's text in the same field (#474)."""
+    values = {
+        "int": 7,
+        "decimal": "7.50",
+        "check": True,
+        "date": "2026-03-01",
+        "datetime": "2026-03-01T10:00:00+00:00",
+        "time": "10:00:00",
+        "link": str(uuid.uuid4()),
+    }
+    app_a = _app_for(seed["tenant_a"])
+    path = f"/api/v1/resource/{WIDGET}"
+    admin = await _admin()
+    ids = {}
+    try:
+        for tenant in ("tenant_a", "tenant_b"):
+            created = await _request(_app_for(seed[tenant]), "POST", path, json=_fresh_body(WIDGET))
+            assert created.status_code == 201, created.text
+            ids[tenant] = created.json()["id"]
+        schema, table = _TABLE_FOR[WIDGET]
+        for tenant, custom in (
+            ("tenant_a", {f"typed_{fieldtype}": value for fieldtype, value in values.items()}),
+            ("tenant_b", {f"typed_{fieldtype}": "gold" for fieldtype in values}),
+        ):
+            await admin.execute(
+                f"UPDATE {schema}.{table} SET custom = $2::jsonb WHERE tenant_id = $1",
+                seed[tenant]["tenant_id"],
+                json.dumps(custom),
+            )
+        for fieldtype in values:
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+                seed["tenant_a"]["tenant_id"],
+                WIDGET,
+                json.dumps(
+                    {
+                        "name": f"typed_{fieldtype}",
+                        "type": fieldtype,
+                        "label": fieldtype,
+                        **({"target": WIDGET} if fieldtype == "link" else {}),
+                    }
+                ),
+            )
+        invalidate_all_cached()
+        for fieldtype, value in values.items():
+            field = f"typed_{fieldtype}"
+            for condition in (
+                {"field": field, "op": "=", "value": value},
+                {"field": field, "op": "is_null", "value": False},
+            ):
+                listed = await _request(
+                    app_a, "GET", path, params={"filters": json.dumps(condition)}
+                )
+                assert listed.status_code == 200, (condition, listed.text)
+                assert [item["id"] for item in listed.json()["items"]] == [ids["tenant_a"]]
+        for query in (
+            {"group_by": "status", "measure": "sum", "field": "typed_decimal"},
+            {"group_by": "typed_date", "bucket": "month"},
+        ):
+            grouped = await _request(app_a, "GET", f"{path}/aggregate", params=query)
+            assert grouped.status_code == 200, (query, grouped.text)
+            assert len(grouped.json()["groups"]) == 1
+    finally:
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_a_bitmap_scan_out_of_memory_never_casts_other_tenants_values(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Rows are rechecked page by page then, B's text beside A's numbers (#474).
+
+    Postgres evaluates the conditions of such a recheck in the index's order, so
+    a ``tenant_id`` condition beside a cast does not protect the cast.
+    """
+    tenant_a, tenant_b = (seed[tenant]["tenant_id"] for tenant in ("tenant_a", "tenant_b"))
+    path = f"/api/v1/resource/{WIDGET}"
+    rows = 5_000
+    admin = await _admin()
+    try:
+        created = await _request(_app_for(seed["tenant_a"]), "POST", path, json=_fresh_body(WIDGET))
+        partner = created.json()["id"]
+        for name, fieldtype in (("tier", "int"), ("partner", "link")):
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+                tenant_a,
+                WIDGET,
+                json.dumps(
+                    {
+                        "name": name,
+                        "type": fieldtype,
+                        "label": name,
+                        "in_filter": True,
+                        **({"target": WIDGET} if fieldtype == "link" else {}),
+                    }
+                ),
+            )
+        await admin.execute(
+            "UPDATE t99.widget SET custom = '{\"tier\": 7}' WHERE id = $1", UUID(partner)
+        )
+        # Few rows to a page, so that few rows need more pages than fit in memory.
+        await admin.execute("ALTER TABLE t99.widget SET (fillfactor = 10)")
+        await admin.execute(
+            "INSERT INTO t99.widget (tenant_id, name, widget_name, status, custom)"
+            " SELECT t.id, gen_random_uuid()::text, 'W', 'Lead', t.custom"
+            " FROM generate_series(1, $3) i,"
+            " (VALUES ($1::uuid, $4::jsonb), ($1, $5), ($2::uuid, $6)) t (id, custom)",
+            tenant_a,
+            tenant_b,
+            rows,
+            json.dumps({"tier": 7, "partner": partner}),
+            json.dumps({"tier": 8}),
+            json.dumps({"tier": "gold", "partner": "gold"}),
+        )
+        for name, fieldtype in (("tier", "int"), ("partner", "link")):
+            await ensure_custom_field_index(admin, "t99", "widget", name, fieldtype, tenant_a)
+        invalidate_all_cached()
+        await close_pool()
+        separator = "&" if "?" in ADMIN_DSN else "?"
+        with monkeypatch.context() as patched:
+            patched.setenv(
+                "DATABASE_URL",
+                f"{ADMIN_DSN}{separator}work_mem=64kB&enable_seqscan=off"
+                "&enable_indexscan=off&enable_nestloop=off",
+            )
+            app_a = _app_for(seed["tenant_a"])
+            # The partner itself has the number, but no partner.
+            for field, matches in (("tier", rows + 1), ("partner.tier", rows)):
+                filters = json.dumps({"field": field, "op": "=", "value": 7})
+                listed = await _request(app_a, "GET", path, params={"filters": filters, "limit": 1})
+                assert listed.status_code == 200, (field, listed.text)
+                assert len(listed.json()["items"]) == 1
+                grouped = await _request(
+                    app_a,
+                    "GET",
+                    f"{path}/aggregate",
+                    params={
+                        "filters": filters,
+                        "group_by": "status",
+                        "measure": "sum",
+                        "field": "tier",
+                    },
+                )
+                assert grouped.status_code == 200, (field, grouped.text)
+                assert [float(g["value"]) for g in grouped.json()["groups"]] == [7.0 * matches]
+            await close_pool()
+    finally:
+        await admin.execute("DELETE FROM core.managed_index WHERE tenant_id = $1", tenant_a)
+        await admin.execute("ALTER TABLE t99.widget RESET (fillfactor)")
         invalidate_all_cached()
         await admin.close()
 
