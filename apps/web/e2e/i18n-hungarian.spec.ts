@@ -588,7 +588,9 @@ test.describe("Hungarian finance application", () => {
     // Tax Settings: Hungarian labels and the Hungary VAT provider.
     await page.goto("/app/settings/core.TaxSettings");
     await expect(page.getByRole("heading", { name: "Adóbeállítások" })).toBeVisible();
-    await expect(page.getByRole("textbox", { name: "Adószolgáltató" })).toHaveValue("hu");
+    await expect(page.getByRole("combobox", { name: "Adószolgáltató" })).toContainText(
+      "Magyar ÁFA",
+    );
   });
 
   test("a new Payment Entry shows and posts the Receive default", async ({ page }) => {

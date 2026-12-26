@@ -87,11 +87,14 @@ from the `audit.change_log` diffs the version history reads from.
 
 1. **Scope** — one document, a filtered set of one entity, or a data
    subject (the document, its child rows, the rows that link to it).
-2. **Preview** — dry-run counts per entity and field, plus the typed
+2. **Preview** — dry-run counts per entity and field, the number and
+   title of the record for a document or subject scope, plus the typed
    confirmation. The preview changes nothing and binds the execute:
-   data created after the preview aborts it with a 409.
-3. **Execute** — type the shown phrase exactly. Irreversible: no
-   soft-delete, no undo.
+   data created after the preview aborts it with a 409. Changing anything
+   about the scope discards the preview.
+3. **Execute** — type the shown phrase exactly. The request carries the
+   confirmed `scope`, and one that is not the previewed run's is refused
+   with a 409. Irreversible: no soft-delete, no undo.
 
 Submitted documents and ledger entries are otherwise immutable, and the
 anonymization path is the ONLY exception: a transaction-local setting
