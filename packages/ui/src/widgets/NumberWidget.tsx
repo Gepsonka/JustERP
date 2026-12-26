@@ -40,6 +40,8 @@ export function formatNumber(
   const precision = precisionOf(def);
   const raw = typeof value === "number" ? decimalStringFromValue(value) : value;
   if (raw === null || raw.trim() === "") return "";
+  // Half typed ("19.") or not a number at all: shown as it is, for the schema to flag.
+  if (decimalStringFromValue(raw) === null) return raw;
   if (kind === "currency") {
     const currency = currencyOf(def);
     if (currency !== undefined) {

@@ -8,7 +8,13 @@ import { describe, expect, it, vi } from "vitest";
 import { usePhoneViewport as phoneViewport } from "../../tests/viewport.js";
 import { registerDefaultWidgets } from "./defaults.js";
 import { IntWidget } from "./IntWidget.js";
-import { CurrencyWidget, DecimalWidget, PercentWidget, QuantityWidget } from "./NumberWidget.js";
+import {
+  CurrencyWidget,
+  DecimalWidget,
+  NumberWidget,
+  PercentWidget,
+  QuantityWidget,
+} from "./NumberWidget.js";
 import { TableWidget } from "./TableWidget.js";
 
 function def(overrides: Partial<FieldDef> = {}): FieldDef {
@@ -399,4 +405,24 @@ describe("integers", () => {
     await user.paste(text);
     expect(onChange).toHaveBeenLastCalledWith(value);
   });
+});
+
+describe("a number that is not finished yet", () => {
+  it.each(["currency", "percent", "quantity", "decimal"] as const)(
+    "keeps a %s on the page while its decimal sign is the last thing typed",
+    async (kind) => {
+      const user = userEvent.setup();
+      function Form() {
+        const [value, setValue] = useState<unknown>(null);
+        const def = { name: "n", type: kind, label: "Number", options: { currency: "USD" } };
+        return <NumberWidget def={def} kind={kind} value={value} onChange={setValue} locale="en" />;
+      }
+      render(<Form />);
+      const input = screen.getByRole("textbox", { name: "Number" });
+      await user.type(input, "19.");
+      expect(input).toHaveValue("19.");
+      await user.type(input, "5");
+      expect(input).toHaveValue("19.5");
+    },
+  );
 });
