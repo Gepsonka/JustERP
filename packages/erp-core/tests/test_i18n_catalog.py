@@ -182,7 +182,12 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
         "views": {
             "form": {
                 "key": "crm.Customer.form",
-                "layout": [{"tab": {"id": "tab_details", "label": "Details"}}],
+                "layout": [
+                    {
+                        "tab": {"id": "tab_details", "label": "Details"},
+                        "children": [{"section": {"id": "sec_state", "label": "State"}}],
+                    }
+                ],
             }
         },
     }
@@ -192,6 +197,7 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
             label_path_for_field("crm.Customer", "customer_name"): "Kundenname",
             "crm.Customer.fields.status.options.Active": "Aktiv",
             "crm.Customer.views.form.tab_details.label": "Details (de)",
+            "crm.Customer.views.form.sec_state.label": "Zustand",
         }
     ]
     localized = localize_compiled_entity(
@@ -207,6 +213,7 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
     ]
     layout = localized["views"]["form"]["layout"]
     assert layout[0]["tab"]["label"] == "Details (de)"
+    assert layout[0]["children"][0]["section"]["label"] == "Zustand"
     # The input document still carries the source text: the shared cache
     # stays language-neutral.
     assert document["label"] == "Customer"

@@ -219,20 +219,20 @@ def _localize_view(view: Any, entity_key: str, view_type: str, label: Any) -> An
 
 
 def _localize_node(node: Any, entity_key: str, view_type: str, label: Any) -> Any:
-    if not isinstance(node, dict) or len(node) != 1:
+    """One layout element: ``{kind: {id, label, ...}, children: [...]}``."""
+    if not isinstance(node, dict):
         return node
-    kind, body = next(iter(node.items()))
-    if not isinstance(body, dict):
-        return node
-    localized_body = dict(body)
-    node_id = body.get("id")
-    if isinstance(node_id, str) and isinstance(body.get("label"), str):
-        localized_body["label"] = label(
-            label_path_for_view_node(entity_key, view_type, node_id), body["label"]
-        )
-    children = body.get("children")
-    if isinstance(children, list):
-        localized_body["children"] = [
-            _localize_node(child, entity_key, view_type, label) for child in children
-        ]
-    return {kind: localized_body}
+    localized: dict[str, Any] = {}
+    for key, body in node.items():
+        if key == "children" and isinstance(body, list):
+            localized[key] = [_localize_node(child, entity_key, view_type, label) for child in body]
+        elif (
+            isinstance(body, dict)
+            and isinstance(body.get("id"), str)
+            and isinstance(body.get("label"), str)
+        ):
+            path = label_path_for_view_node(entity_key, view_type, body["id"])
+            localized[key] = {**body, "label": label(path, body["label"])}
+        else:
+            localized[key] = body
+    return localized
