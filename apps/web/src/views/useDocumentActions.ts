@@ -259,6 +259,10 @@ export function useDocumentActions({
   // Tracks the adopted cache document (identity) for the same-version
   // refresh below; the version effect above keeps it in sync on moves.
   const lastServerDoc = useRef<Document | undefined>(doc);
+  // May an update that the edits held back replace what is in the form? Only
+  // after the user said so: Discard, their own save or action, or Reload. A
+  // form that merely looks clean (typing through the old value) may not.
+  const takeHeld = useRef(false);
   // Content baseline of the last adopted server state (editable fields
   // serialized in metadata order). A refetch that only repeats what an
   // earlier adopt already applied — e.g. our own save landing again —
@@ -294,9 +298,9 @@ export function useDocumentActions({
   // content without moving `version`, e.g. a receipt completing its order
   // through raw SQL). A dirty form is never reset silently: foreign server
   // state raises the changed-on-server banner and keeps the user's edits,
-  // with Reload (via `onReload`/`adoptSaved`) as the way back. Echoes of
-  // our own saves, transitions and Reloads (content matches the baseline
-  // `adoptSaved` recorded) only sync the version tracking and leave the
+  // with Reload (via `onReload`/`adoptSaved`) or Discard as the way back.
+  // Echoes of our own saves, transitions and Reloads (content matches the
+  // baseline `adoptSaved` recorded) only sync the version tracking and leave the
   // form alone. Only a clean form adopts foreign state silently, like the
   // old version-keyed remount did — while action state (announcement,
   // retry) survives. The query keeps the document reference on deep-equal
@@ -308,6 +312,7 @@ export function useDocumentActions({
     // banner below; a clean one adopts the new state once the row is closed.
     if (rowOpen && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
+    const heldBack = lastServerDoc.current === undefined;
     lastServerDoc.current = doc;
     if (doc === undefined) {
       syncedVersion.current = version;
@@ -341,16 +346,19 @@ export function useDocumentActions({
       syncedVersion.current = version;
       setCurrentVersion(version);
       setRetryAction(null);
+      // The held-back change was taken back, or was the user's own save.
+      if (heldBack) setConflict(false);
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       return;
     }
-    if (isDirty) {
+    if (isDirty || (heldBack && !takeHeld.current)) {
+      takeHeld.current = false;
       // Someone else moved the server state under a dirty form: banner,
-      // keep the edits. The move is marked seen, but `currentVersion`
-      // stays stale so the next save 409s instead of silently overwriting
-      // their changes.
-      syncedVersion.current = version;
+      // keep the edits. `currentVersion` stays stale so the next save 409s
+      // instead of silently overwriting their changes. The document counts
+      // as not taken yet, and waits for `takeHeld`.
+      lastServerDoc.current = undefined;
       setConflict(true);
       return;
     }
@@ -358,6 +366,8 @@ export function useDocumentActions({
     setCurrentVersion(version);
     setRetryAction(null);
     reset(documentValues(meta, doc));
+    // Their state is on screen now, also when it arrived after a Discard.
+    setConflict(false);
     serverBaseline.current = content;
     const nextStatus = docStatusOf(doc);
     if (nextStatus !== null) setLifecycleStatus(nextStatus);
@@ -442,6 +452,7 @@ export function useDocumentActions({
     const nextVersion: unknown = saved.version;
     const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
     syncedVersion.current = resolved;
+    takeHeld.current = true;
     // NOTE: lastServerDoc intentionally still tracks the *cache* identity
     // (not `saved`): the query cache keeps the pre-save document until the
     // next refetch, and pointing the ref at `saved` would make this very
@@ -610,7 +621,6 @@ export function useDocumentActions({
    */
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
-    setConflict(false);
     const payload =
       isSubmittable && lifecycleStatus === 1
         ? Object.fromEntries(
@@ -638,6 +648,8 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
+      // Only now: a save that fails leaves a held-back update to warn about.
+      setConflict(false);
       if (settingsMode) {
         // What a field says about the saved settings follows them.
         void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
@@ -767,12 +779,18 @@ export function useDocumentActions({
     }
   }
 
+  /** For Discard: the edits are given up, so a held-back update may come in. */
+  function takeHeldUpdate(): void {
+    takeHeld.current = true;
+  }
+
   async function onReload(): Promise<void> {
-    setConflict(false);
     setServerError(null);
     setRetryAction(null);
     const { data } = await reloadDocument();
+    // A failed reload keeps the edits and the banner.
     if (data !== undefined) {
+      setConflict(false);
       adoptSaved(data, data.version as number);
     }
   }
@@ -814,6 +832,7 @@ export function useDocumentActions({
     saveDocument,
     onSubmit,
     onReload,
+    takeHeldUpdate,
   };
 }
 
