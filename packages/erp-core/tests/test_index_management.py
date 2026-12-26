@@ -726,6 +726,11 @@ async def test_a_number_has_the_tenants_own_statistics_and_a_text_the_shared_one
     shared = custom_field_stats_name(TABLE, "tier")
     own = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
     assert (await _has_statistics(conn, own), await _has_statistics(conn, shared)) == (True, False)
+    # Common values and the expression's own; every ANALYZE would pay for more kinds.
+    kinds = await conn.fetchval(
+        "select stxkind::text[] from pg_statistic_ext where stxname = $1", own
+    )
+    assert sorted(kinds) == ["e", "m"]
     await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", neighbour)
     assert await _has_statistics(conn, shared)
     # Each goes with its own index.
