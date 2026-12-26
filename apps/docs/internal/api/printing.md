@@ -331,4 +331,8 @@ the dialog. When `printing.render` is unavailable, `PrintButton` prints the page
 of `.../formats/{id}/html` from a hidden frame without scripts
 (`browserPrint.ts`), and `PrintBatchButton` is not there.
 
+A template that does not fit the document refuses the preview and the browser
+page with a 400 and `details.reason` = `template_error`. The Print window
+words that in the person's language; only the editor shows the technical text.
+
 All requests go through `callModuleRoute` of `@justerp/engine`.

@@ -97,11 +97,20 @@ describe("PrintButton", () => {
   });
 
   it("says why there is no preview, and loads it again", async () => {
-    let answer = json({ title: "Invalid request", detail: "template error: line 3" }, 400);
+    let answer = json(
+      {
+        title: "Invalid request",
+        detail: "template error: line 3",
+        details: { reason: "template_error" },
+      },
+      400,
+    );
     printing({ preview: () => answer });
     show(button);
     await userEvent.click(await screen.findByRole("button", { name: "Print" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("template error: line 3");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("The print format does not fit this document.");
+    expect(alert).not.toHaveTextContent("line 3");
     answer = json({ html: "<p>mended</p>" });
     await userEvent.click(screen.getByRole("button", { name: "Load the preview again" }));
     expect(await screen.findByTitle("Print preview")).toHaveAttribute("srcdoc", "<p>mended</p>");

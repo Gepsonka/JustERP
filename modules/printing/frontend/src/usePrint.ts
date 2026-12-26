@@ -26,7 +26,10 @@ function download(url: string): void {
 /** Why a request of a print was refused, in the person's language. */
 export function refusalText(caught: unknown, t: (key: string) => string): string {
   if (!(caught instanceof ApiError)) return t("printing.jobs.request_failed");
-  if (caught.details?.reason === "anonymizing") return t("printing.error.anonymizing");
+  const reason = caught.details?.reason;
+  if (reason === "anonymizing") return t("printing.error.anonymizing");
+  // The server's words for this one are for whoever edits the format.
+  if (reason === "template_error") return t("printing.jobs.error.template_error");
   return caught.message;
 }
 

@@ -790,7 +790,10 @@ async def _render_preview_html(
             await render_html_async(footer_first_source, context) if footer_first_source else ""
         )
     except PrintTemplateError as exc:
-        raise errors.ValidationError(f"template error: {exc}") from exc
+        unfit = errors.ValidationError(f"template error: {exc}")
+        # The editor shows the technical text, a Print window its own.
+        unfit.details = {"reason": "template_error"}
+        raise unfit from exc
     page = page_options_from_format(format_row)
     watermark = watermark_for_snapshot(document, show=bool(format_row.get("show_watermark", True)))
     return wrap_document_html(

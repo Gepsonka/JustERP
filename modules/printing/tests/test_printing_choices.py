@@ -98,6 +98,16 @@ async def test_the_print_right_is_enough_to_print(shop: Shop, clerk: Person) -> 
     assert (await shop.batch(clerk, batch["batch_id"]))["status"] == "done"
 
 
+@pytest.mark.parametrize("page", ["preview", "html"])
+async def test_a_format_that_does_not_fit_says_so_with_a_reason(shop: Shop, page: str) -> None:
+    customer = await shop.customer()
+    form = await shop.format(template="<h1>{{ doc.no_such_field }}</h1>")
+    body = {"entity": CUSTOMER, "document_id": customer["id"]}
+    path = f"{API}/formats/{form['id']}/{page}"
+    refused = await shop.call(shop.admin, "POST", path, status=400, json=body)
+    assert refused["details"]["reason"] == "template_error"
+
+
 async def test_the_print_right_opens_no_format(shop: Shop, clerk: Person) -> None:
     form = await shop.format()
     path = f"{API}/formats/{form['id']}"
