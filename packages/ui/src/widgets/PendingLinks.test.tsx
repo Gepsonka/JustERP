@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import { type FieldDef, frontendRegistry } from "@justerp/engine";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -253,15 +253,57 @@ describe("clicking away from the open search", () => {
     expect(screen.getByRole("button", { name: "Elsewhere" })).toHaveFocus();
   });
 
-  it("takes the match that is marked, like Tab", async () => {
-    const { user, search, latest } = setupGrid([]);
-    await typeItem(user, 1, "widget");
-    await waitFor(() => expect(search.onSearch).toHaveBeenCalled());
+  const elsewhere = (): HTMLElement => screen.getByRole("button", { name: "Elsewhere" });
+
+  /** Opens the list with `text` typed and its matches on the screen. */
+  async function showMatches(text: string) {
+    const grid = setupGrid([{ ...RED, item: "i-bolt" }]);
+    await typeItem(grid.user, 1, text);
+    await waitFor(() => expect(grid.search.onSearch).toHaveBeenCalled());
+    await grid.search.answer();
+    await screen.findAllByRole("option");
+    return grid;
+  }
+
+  it.each([
+    ["click", "[MouseLeft]"],
+    ["right-click", "[MouseRight]"],
+    ["tap", "[TouchA]"],
+  ])("a %s takes none of several matches, though one is marked", async (_, keys) => {
+    const { user, search, latest } = await showMatches("widget");
+    expect(screen.getByRole("option", { selected: true })).toHaveTextContent("Widget red");
+    await user.pointer({ keys, target: elsewhere() });
     await search.answer();
-    await screen.findByRole("option", { name: /Widget blue/ });
-    await user.keyboard("{ArrowDown}");
+    expect(screen.queryByRole("listbox")).not.toBeInTheDocument();
+    expect(latest.rows).toEqual([{ ...RED, item: "i-bolt" }]);
+    expect(cell("Item", 1)).toHaveTextContent("widget");
+    expect(cell("Item", 1)).toHaveAccessibleDescription(/“widget” matches several records/);
+  });
+
+  it("fills in the only match when a word of its name begins like the text", async () => {
+    const { user, search, latest } = await showMatches("blu");
     await clickAway(user);
-    expect(latest.rows).toEqual([{ item: "i-blue" }]);
+    await search.answer();
+    expect(latest.rows).toEqual([{ ...RED, item: "i-blue" }]);
+  });
+
+  it("leaves nothing behind when the row goes away under the open search", async () => {
+    const { user, search, links, latest } = setupGrid([RED, BLUE]);
+    await typeItem(user, 1, "bolt");
+    act(() => latest.replace([BLUE]));
+    await search.answer();
+    expect(links.all().size).toBe(0);
+    expect(cell("Item", 1)).toHaveTextContent("Widget blue");
+  });
+
+  it("a finger that only scrolls leaves the search open", async () => {
+    const { user, links } = await showMatches("widget");
+    await user.pointer({ keys: "[TouchA>]", target: elsewhere() });
+    // The browser takes the finger over for scrolling: there is no click.
+    fireEvent.pointerCancel(elsewhere(), { pointerType: "touch" });
+    expect(screen.getByRole("listbox")).toBeInTheDocument();
+    expect(screen.getByRole("combobox", { name: "Search Item" })).toHaveValue("widget");
+    expect(links.all().size).toBe(0);
   });
 
   it("changes nothing when nothing was typed", async () => {
@@ -574,6 +616,24 @@ describe("links of the form's header, and phones", () => {
     await user.click(beside);
     await search.answer();
     expect(onChange).toHaveBeenCalledExactlyOnceWith("i-bolt");
+  });
+
+  it("a tap beside a phone's search sheet takes none of several matches", async () => {
+    onPhone();
+    const { user, search, onChange } = setupField();
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.type(screen.getByRole("combobox", { name: "Search Customer" }), "widget");
+    await waitFor(() => expect(search.onSearch).toHaveBeenCalled());
+    await search.answer();
+    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    const beside = screen.getByRole("dialog").previousElementSibling;
+    if (beside === null) throw new Error("the sheet has nothing behind it");
+    await user.pointer({ keys: "[TouchA]", target: beside });
+    await search.answer();
+    expect(onChange).not.toHaveBeenCalled();
+    const field = screen.getByRole("combobox", { name: "Customer" });
+    expect(field).toHaveTextContent("widget");
+    expect(field).toBeInvalid();
   });
 
   it("a phone's row keeps the typed name when its sheet is closed at once", async () => {

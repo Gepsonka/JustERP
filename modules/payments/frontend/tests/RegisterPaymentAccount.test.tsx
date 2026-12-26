@@ -116,6 +116,34 @@ it.each([
   await waitFor(() => expect(booked).toEqual(["acc-cash"]));
 });
 
+it.each([
+  ["click", "[MouseLeft]"],
+  ["tap", "[TouchA]"],
+])("a %s from the open list books no account that nobody chose", async (_, keys) => {
+  const user = userEvent.setup();
+  act(() => account().focus());
+  await user.keyboard("account");
+  expect(await screen.findAllByRole("option")).toHaveLength(2);
+  await user.pointer({ keys, target: record() });
+  expect(await screen.findByRole("alert")).toHaveTextContent("ui.link.pending_several");
+  await waitFor(() => expect(record()).toBeEnabled());
+  expect(account()).toHaveTextContent("account");
+  expect(booked).toEqual([]);
+});
+
+it("a tap from the open search waits for the account, too", async () => {
+  const user = userEvent.setup();
+  await pickCash(user);
+  hold();
+  act(() => account().focus());
+  await user.keyboard("current");
+  await user.pointer({ keys: "[TouchA]", target: record() });
+  expect(record()).toBeDisabled();
+  expect(booked).toEqual([]);
+  answer();
+  await waitFor(() => expect(booked).toEqual(["acc-bank"]));
+});
+
 it("books nothing when the dialog is closed while it waits", async () => {
   const user = userEvent.setup();
   await pickCash(user);

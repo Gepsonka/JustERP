@@ -1,6 +1,7 @@
 import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import { Check, ChevronsUpDown, X } from "lucide-react";
 import { type JSX, type KeyboardEvent, useEffect, useRef, useState } from "react";
+import { flushSync } from "react-dom";
 import { cn } from "../cn.js";
 import { ErrorBoundary } from "../components/error-boundary.js";
 import { Button } from "../components/ui/button.js";
@@ -103,11 +104,12 @@ function startsSearch(event: KeyboardEvent): boolean {
  * Shell-free async combobox: a button trigger shows the selection and a
  * popover holds a Command list that searches the target entity through
  * `onSearch`. Typing on the closed box starts the search, arrow keys move,
- * Enter picks, Tab picks and goes on to the next control, a click elsewhere
- * picks too, Escape closes, and Backspace or Delete on the closed box clears
- * it. None of the ways to pick waits for the search: when it has not answered
- * what was typed last, the text stays in the box as pending
- * ({@link PendingLinks}) and its record follows.
+ * Enter picks, Tab picks and goes on to the next control, Escape closes, and
+ * Backspace or Delete on the closed box clears it. Neither key waits for the
+ * search: when it has not answered what was typed last, the text stays in the
+ * box as pending ({@link PendingLinks}) and its record follows. A click
+ * elsewhere leaves the text in the same way, but never picks: the first match
+ * is marked by itself, so nobody may have chosen it.
  */
 export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const { value, onChange, extra, appearance = "field" } = props;
@@ -207,18 +209,21 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     return true;
   }
 
-  /** Clicking elsewhere keeps what was typed, as Tab does; the focus goes where the click was. */
+  /** Clicking elsewhere keeps the text, never the marked match; the focus goes where the click was. */
   function onInteractOutside(): void {
+    const text = query.trim();
     // Closing with a key moves the focus out as well.
-    if (focusPlaced.current || !isOpen || query.trim() === "") return;
-    takeOrLeave();
+    if (focusPlaced.current || !isOpen || text === "") return;
+    leaveTyped(text);
   }
 
-  // The popover hears of a click only when the button is up again. What was
-  // clicked may have taken this box off the page by then: a tab does so at once.
-  const onPressElsewhere = useRef<() => void>(() => undefined);
+  // The popover hears of a click only after what was clicked has acted, and a
+  // button would have sent the old value by then. Not on the press either: the
+  // form changes with the text, and the button could move away under the mouse
+  // or finger. A finger that scrolls makes no click.
+  const leave = useRef<() => void>(() => undefined);
   useEffect(() => {
-    onPressElsewhere.current = () => {
+    leave.current = () => {
       onInteractOutside();
       focusPlaced.current = true;
       setOpen(false);
@@ -227,15 +232,17 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   });
   useEffect(() => {
     if (!isOpen || compact) return;
-    const onPointerDown = ({ target, pointerType }: PointerEvent): void => {
-      // A finger may only start to scroll here.
-      if (pointerType === "touch" || !(target instanceof Node)) return;
+    const onClick = ({ target }: MouseEvent): void => {
       const parts = [trigger.current, popover.current];
-      if (!parts.some((part) => part?.contains(target))) onPressElsewhere.current();
+      if (!(target instanceof Node) || parts.some((part) => part?.contains(target))) return;
+      // At once: the handler of what was clicked must see the text.
+      flushSync(() => leave.current());
     };
-    document.addEventListener("pointerdown", onPointerDown, true);
-    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+    document.addEventListener("click", onClick, true);
+    return () => document.removeEventListener("click", onClick, true);
   }, [isOpen, compact]);
+  // A tab takes this box off the page on the press, before there is a click.
+  useEffect(() => () => leave.current(), []);
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;

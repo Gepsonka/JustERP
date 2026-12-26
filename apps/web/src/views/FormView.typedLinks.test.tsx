@@ -206,6 +206,39 @@ describe("saving while a typed name waits for its record", () => {
     expect(calls).toEqual([]);
   });
 
+  it.each([
+    ["click", "[MouseLeft]"],
+    ["tap", "[TouchA]"],
+  ])("a %s on Save from the open list takes no match that nobody chose", async (_, keys) => {
+    const user = userEvent.setup();
+    answer();
+    await screen.findByText("Bolt M8");
+    act(() => item(2).focus());
+    await user.keyboard("m8");
+    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    await user.pointer({ keys, target: screen.getByRole("button", { name: "Save" }) });
+    await waitFor(() =>
+      expect(item(2)).toHaveAccessibleDescription(/“m8” matches several records/),
+    );
+    expect(item(2)).toHaveTextContent("m8");
+    await serverIsIdle();
+    expect(calls).toEqual([]);
+  });
+
+  it("a tap on Save from the open search waits for the record", async () => {
+    const user = userEvent.setup();
+    await screen.findByText("Bolt M8");
+    // Something else to save: the old item must not go out with it.
+    await setQuantity(user, 2, "77");
+    act(() => item(1).focus());
+    await user.keyboard("nut");
+    await user.pointer({ keys: "[TouchA]", target: screen.getByRole("button", { name: "Save" }) });
+    await serverIsIdle();
+    expect(calls).toEqual([]);
+    answer();
+    await waitFor(() => expect(savedItems()).toEqual(["item-nut", "item-nut"]));
+  });
+
   it("an action saves it first", async () => {
     const user = userEvent.setup();
     await typeItem(user, 1, "nut");
@@ -242,14 +275,17 @@ describe("saving from a layout that does not show the name", () => {
     expect((calls[0]?.body.lines as Doc[])[1]?.qty).toBe("77");
   });
 
-  it("keeps the name when the click that leaves the search opens another tab", async () => {
+  it.each([
+    ["click", "[MouseLeft]"],
+    ["tap", "[TouchA]"],
+  ])("keeps the name when the %s that leaves the search opens another tab", async (_, keys) => {
     openOrder({ layout: TABS });
     const user = userEvent.setup();
     await user.click(await screen.findByRole("tab", { name: "Lines" }));
     await screen.findByText("Bolt M8");
     act(() => item(1).focus());
     await user.keyboard("nut");
-    await openTab(user, "Main");
+    await user.pointer({ keys, target: screen.getByRole("tab", { name: "Main" }) });
     await openTab(user, "Lines");
     expect(item(1)).toHaveTextContent("nut");
     answer();

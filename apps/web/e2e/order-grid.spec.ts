@@ -242,3 +242,37 @@ test("a name typed again right after Escape is not lost", async ({ page }) => {
   await page.keyboard.press("Tab");
   await expect(item).toHaveText("Nut M8");
 });
+
+test.describe("on a tablet", () => {
+  test.use({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+
+  // "Unsaved changes" appears with the text and may move the button: only a
+  // real browser shows whether the press still ends on it.
+  const ON_ITS_OWN_LINE = `[aria-label="Unsaved changes"] { width: 100%; margin-bottom: 80px; }`;
+  for (const press of ["click", "tap"] as const) {
+    test(`one ${press} on Save from the open search is enough`, async ({ page }) => {
+      const backend = await installOrders(page, "light", { signedIn: true });
+      await page.goto(`/app/${ORDER}/order-1`);
+      const item = page.getByLabel("Item row 1", { exact: true });
+      const save = page.getByRole("button", { name: "Save" });
+      await expect(item).toHaveText("Bolt M8");
+      await item[press]();
+      await page.keyboard.type("m8");
+      await expect(page.getByRole("option")).toHaveCount(2);
+      await save[press]();
+      await expect(item).toHaveAccessibleDescription(/“m8” matches several records/);
+      expect(backend.orders[0]?.lines).toMatchObject([{ item: "item-bolt" }, { item: "item-nut" }]);
+
+      await page.reload();
+      await page.addStyleTag({ content: ON_ITS_OWN_LINE });
+      await expect(item).toHaveText("Bolt M8");
+      await item[press]();
+      await page.keyboard.type("nut");
+      await expect(page.getByRole("option")).toHaveCount(1);
+      await save[press]();
+      await expect(item).toHaveText("Nut M8");
+      await expect(page.getByLabel("Unsaved changes")).toHaveCount(0);
+      expect(backend.orders[0]?.lines).toMatchObject([{ item: "item-nut" }, { item: "item-nut" }]);
+    });
+  }
+});

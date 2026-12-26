@@ -98,9 +98,10 @@ You never have to wait for the search: keep typing, and the item is filled in
 as soon as it is found. Type the whole item code, or the beginning of a word of
 the name. If it is not clear which item you mean, your text stays in the cell
 and the cell is marked. Open it to choose, or press `Esc` to get the old item
-back. Clicking elsewhere keeps your text, like `Tab`. **Save** waits for
-searches that still run, and does not save while a cell is marked. While it
-waits, **Discard** calls it off.
+back. Clicking or tapping elsewhere keeps your text too, but never takes the
+match that is highlighted in the list: use `Tab`, `Enter` or a click on it for
+that. **Save** waits for searches that still run, and does not save while a
+cell is marked. While it waits, **Discard** calls it off.
 
 | Key                    | What it does                                            |
 | ---------------------- | ------------------------------------------------------- |

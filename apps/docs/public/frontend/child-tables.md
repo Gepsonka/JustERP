@@ -85,6 +85,9 @@ changed. Two decimal places (or what the currency has) always show:
   cell is marked, also when there is no answer after 10 seconds. Saving waits
   for running searches and is refused while a cell is marked. All link fields
   work like this, not only those in rows.
+- With the matches on the screen, `Tab` and `Enter` take the highlighted one. A
+  click or tap elsewhere never does, because the first match is highlighted by
+  itself: only the typed text counts then, by the rule above.
 - The keyboard works as described in [Working with
   documents](../working-with-documents.md#rows).
 - A server error for `lines[1].qty` appears at that cell. Report errors in
