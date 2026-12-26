@@ -107,6 +107,14 @@ describe("entering rows with the keyboard", () => {
       { item: "i-lamp", qty: "1", rate: "20" },
     ]);
     expect(cell("Item", 1)).toHaveTextContent("Office chair");
+
+    // One Enter too many: Escape takes the empty row away again.
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(cell("Item", 3)).toHaveFocus());
+    await user.keyboard("{Escape}");
+    expect(screen.queryByLabelText("Item row 3")).not.toBeInTheDocument();
+    expect(cell("Item", 2)).toHaveFocus();
+    expect(rows()).toHaveLength(2);
   });
 
   it("offers a row to type into, which is no part of the document until something is in it", async () => {

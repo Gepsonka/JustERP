@@ -972,7 +972,7 @@ function FormBody({
         <div
           className={cn(
             "min-w-0 lg:shrink lg:grow-[999]",
-            totalsTable === undefined ? "lg:basis-80" : "lg:basis-[42rem]",
+            totalsTable === undefined ? "lg:basis-80" : "lg:basis-[52rem]",
           )}
         >
           <FormProvider {...form}>

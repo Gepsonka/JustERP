@@ -312,7 +312,8 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
             }}
             onEscapeKeyDown={(event) => {
               event.preventDefault();
-              close();
+              // Still fading out: this Escape is for wherever the focus is now.
+              if (isOpen) close();
             }}
             onCloseAutoFocus={(event) => {
               if (focusPlaced.current) event.preventDefault();

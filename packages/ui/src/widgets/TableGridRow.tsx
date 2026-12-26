@@ -242,7 +242,7 @@ function CellBox({
   const style = width === undefined ? undefined : { minWidth: `${width / 16}rem` };
   if (narrow) return <div style={style}>{children}</div>;
   return (
-    <div style={style} className={width === undefined ? "min-w-40" : undefined}>
+    <div style={style} className={width === undefined ? "min-w-32" : undefined}>
       <div className="w-0 min-w-full">{children}</div>
     </div>
   );
