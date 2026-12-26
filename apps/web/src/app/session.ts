@@ -7,12 +7,18 @@
  * that fails is repeated, and unsaved input outlives a session that ended by
  * itself: {@link useSessionProblem} tells the shell to say so.
  */
-import { ApiError, loadMessages, useSessionStore, useUiStore } from "@justerp/engine";
+import {
+  ApiError,
+  loadMessages,
+  useSessionStore,
+  useUiStore,
+  hasUnsavedChanges,
+  subscribeToUnsavedChanges,
+} from "@justerp/engine";
 import { useSyncExternalStore } from "react";
 import { connectSession, getApi } from "./api.js";
 import { getAuthClient, tokenTenant, tokenUser, type AuthUser } from "./authClient.js";
 import { announceSession, onSessionEvent } from "./sessionChannel.js";
-import { hasUnsavedChanges, subscribeToUnsavedChanges } from "./unsavedChanges.js";
 
 /** Refresh the access token this long before it expires. */
 const REFRESH_MARGIN_MS = 60_000;

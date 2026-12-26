@@ -1,10 +1,9 @@
-import { useUiStore } from "@justerp/engine";
+import { useUiStore, forgetUnsavedChanges } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import type { QueryClient } from "@tanstack/react-query";
 import { clearStaticCaches } from "../pwa/appUpdate.js";
 import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
 import { applyTenantTheme, readLastTenant } from "../theme/tenantTheme.js";
-import { forgetUnsavedChanges } from "./unsavedChanges.js";
 
 /** Settings of the device, not of a person: the sign-in page keeps using them. */
 const DEVICE_KEYS = new Set(["justerp-theme", "justerp-language"]);

@@ -1,4 +1,4 @@
-import { ApiError, useI18n, useSessionStore, useUiStore } from "@justerp/engine";
+import { ApiError, useI18n, useSessionStore, useUiStore, leaveSafely } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -17,7 +17,6 @@ import { ChevronsUpDown } from "lucide-react";
 import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./session.js";
-import { leaveSafely } from "./unsavedChanges.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
 
 export interface TenantSwitcherDialogProps {

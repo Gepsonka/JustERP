@@ -3,7 +3,7 @@
  * it will print on the right. Unsaved work is drawn by the same server code
  * that prints, with a real document where there is one.
  */
-import { useI18n } from "@justerp/engine";
+import { forgetUnsavedChanges, useI18n, useUnsavedChanges } from "@justerp/engine";
 import {
   Button,
   Card,
@@ -17,7 +17,7 @@ import {
 } from "@justerp/ui";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ArrowLeft, Plus, Save, Tag, Trash2 } from "lucide-react";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import {
   ELEMENT_TYPES,
@@ -148,12 +148,11 @@ function TemplateForm({
   const size = oneSize && stock !== undefined ? stockSize(stock) : null;
   const fields = offer.data?.fields ?? [];
 
+  useUnsavedChanges(dirty);
+  const latest = useRef(draft);
   useEffect(() => {
-    if (!dirty) return;
-    const warn = (event: BeforeUnloadEvent): void => event.preventDefault();
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [dirty]);
+    latest.current = draft;
+  }, [draft]);
 
   const save = useMutation({
     mutationFn: (sent: Draft) =>
@@ -166,7 +165,10 @@ function TemplateForm({
       setSaved(result);
       setClean(sent);
       await client.invalidateQueries({ queryKey: [...labelKeys.all, "templates"] });
-      if (saved === null) {
+      // A new template moves to its own page, but never away from input typed
+      // while it was being saved: that goes with the next save.
+      if (loaded === null && latest.current === sent) {
+        forgetUnsavedChanges();
         await navigate(`/labels/templates/${encodeURIComponent(result.key)}`, { replace: true });
       }
     },

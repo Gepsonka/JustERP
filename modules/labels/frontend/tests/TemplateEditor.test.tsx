@@ -152,6 +152,60 @@ describe("label template editor", () => {
     });
   });
 
+  it("asks before unsaved work is left, not after saving", async () => {
+    serve(api());
+    const user = await openEditor();
+    await user.click(screen.getByRole("checkbox", { name: "Bold" }));
+    const back = screen.getByRole("link", { name: "Label templates" });
+    await user.click(back);
+    expect(await screen.findByText("Leave without saving?")).toBeVisible();
+    expect(screen.getByLabelText("address")).toHaveTextContent("/labels/templates/stock.item");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText("Saved");
+    await user.click(back);
+    await waitFor(() =>
+      expect(screen.getByLabelText("address").textContent).toBe("/labels/templates"),
+    );
+  });
+
+  it("keeps what was typed while a new template was being saved", async () => {
+    let answer: () => void = () => undefined;
+    const answered = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    const made = { ...DETAIL, key: "own", shipped: false, version: 1 };
+    const calls = serve(
+      api({
+        [`POST ${API}/templates`]: () => answered.then(() => made),
+        [`PUT ${API}/templates/own`]: { ...made, version: 2 },
+      }),
+    );
+    const user = userEvent.setup();
+    show(
+      <TemplateEditorPage />,
+      "/labels/templates/new?from=stock.item",
+      "/labels/templates/:templateKey",
+    );
+    const title = await screen.findByRole("textbox", { name: "Title" });
+    await user.clear(title);
+    await user.type(title, "B");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.type(title, "C");
+    answer();
+    const save = screen.getByRole("button", { name: "Save" });
+    await waitFor(() => expect(save).toBeEnabled());
+    expect(title).toHaveValue("BC");
+    await user.click(save);
+    await waitFor(() =>
+      expect(screen.getByLabelText("address").textContent).toBe("/labels/templates/own"),
+    );
+    // The second save changes the template that the first one made.
+    expect(lastBody(calls, "PUT", `${API}/templates/own`)).toMatchObject({
+      title: "BC",
+      version: 1,
+    });
+  });
+
   it("names the element a problem belongs to", async () => {
     const issue = { level: "warning", element: "field_1", row: null };
     serve(

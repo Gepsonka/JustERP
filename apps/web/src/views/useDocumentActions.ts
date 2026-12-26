@@ -12,6 +12,7 @@ import {
   useI18n,
   useSessionStore,
   useUiStore,
+  forgetUnsavedChanges,
   type Document,
   type EntityMeta,
   type FieldDef,
@@ -24,7 +25,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
-import { forgetUnsavedChanges } from "../app/unsavedChanges.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;

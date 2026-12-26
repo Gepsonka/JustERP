@@ -1,9 +1,15 @@
 /** A fake label API and a page to render in. */
-import { I18nProvider, useFeatureStore } from "@justerp/engine";
+import { I18nProvider, hasUnsavedChanges, useFeatureStore } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render } from "@testing-library/react";
 import type { ReactNode } from "react";
-import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
+import {
+  Outlet,
+  RouterProvider,
+  createMemoryRouter,
+  useBlocker,
+  useLocation,
+} from "react-router-dom";
 import { vi } from "vitest";
 import "../src/index.js";
 
@@ -14,7 +20,7 @@ export interface Call {
 }
 
 type Answer = unknown;
-/** `"METHOD /path"` (without query) -> body, or a function of the call. */
+/** `"METHOD /path"` (without query) -> body, or a function of the call (or a promise). */
 export type Api = Record<string, Answer>;
 
 export class Refusal {
@@ -39,7 +45,7 @@ export function serve(api: Api): Call[] {
       calls.push(call);
       const known = api[`${call.method} ${path}`];
       const answer: unknown =
-        typeof known === "function" ? (known as (call: Call) => unknown)(call) : known;
+        typeof known === "function" ? await (known as (call: Call) => unknown)(call) : known;
       const refused = answer === undefined ? new Refusal(404, `no ${call.method} ${path}`) : answer;
       if (refused instanceof Refusal) {
         return new Response(JSON.stringify({ title: "Refused", detail: refused.detail }), {
@@ -56,21 +62,28 @@ export function features(...ids: string[]): void {
   useFeatureStore.setState({ availableIds: ids });
 }
 
-function Address(): ReactNode {
-  return <output aria-label="address">{useLocation().pathname}</output>;
+/** The app around a page: it holds a navigation back while input is unsaved. */
+function Shell(): ReactNode {
+  const held = useBlocker(hasUnsavedChanges).state === "blocked";
+  return (
+    <>
+      <Outlet />
+      <output aria-label="address">{useLocation().pathname}</output>
+      {held ? <p>Leave without saving?</p> : null}
+    </>
+  );
 }
 
 export function show(ui: ReactNode, path = "/", route = "*", language = "en"): void {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const router = createMemoryRouter(
+    [{ element: <Shell />, children: [{ path: route, element: ui }, { path: "*" }] }],
+    { initialEntries: [path] },
+  );
   render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage={language}>
-        <MemoryRouter initialEntries={[path]}>
-          <Routes>
-            <Route path={route} element={ui} />
-          </Routes>
-          <Address />
-        </MemoryRouter>
+        <RouterProvider router={router} />
       </I18nProvider>
     </QueryClientProvider>,
   );
