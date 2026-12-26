@@ -197,31 +197,48 @@ runs of `EXPLAIN ANALYZE`, load about 8 on 10 cores):
 | "Only own documents", user owns 50 and 20 are shared | 19 ms   | 19 ms   |
 | No role, only 20 shared documents                    | 0.05 ms | 0.06 ms |
 
-**What gets slower.** Postgres now prefers to walk the index when it expects to
-find a page of matches soon. For a rare value it cannot estimate, that is wrong.
-These are lists filtered by an indexed custom field, in the default sort, with
-statistics for text fields only (preliminary: #474 is changing the indexed
-expressions):
+**What gets slower: a filter whose matches are all long-unchanged documents.**
+Postgres knows how many documents match, but assumes they are spread evenly over
+`modified_at`. So it walks the default-sort index and expects a page of matches
+soon. When they are all at the old end, or there are none, it walks through
+almost all the tenant's rows. This happens on ordinary indexed fields and with
+"only own documents" too. Better row estimates do not help with the old
+documents: the number is right there, the even spread is not.
 
-| Filter                | Matches | Before  | After   | After, with statistics on the cast |
-| --------------------- | ------- | ------- | ------- | ---------------------------------- |
-| text = common value   | 8%      | 18 ms   | 0.3 ms  | 0.3 ms                             |
-| text = rare value     | 0.08%   | 0.1 ms  | 0.1 ms  | 0.1 ms                             |
-| text = absent value   | 0       | 0.01 ms | 0.01 ms | 0.02 ms                            |
-| number = common value | 20%     | 12 ms   | 0.1 ms  | 0.1 ms                             |
-| number = rare value   | 0.06%   | 0.1 ms  | 18 ms   | 0.1 ms                             |
-| number = absent value | 0       | 0.02 ms | 64 ms   | 0.01 ms                            |
-| number > rare bound   | 0.09%   | 14 ms   | 10 ms   | 0.1 ms                             |
-| flag = true, common   | 2%      | 1.3 ms  | 0.4 ms  | 0.6 ms                             |
-| flag = true, rare     | 0.06%   | 0.1 ms  | 8 ms    | 0.1 ms                             |
-| link = common target  | 20%     | 12 ms   | 0.1 ms  | 0.1 ms                             |
-| link = rare target    | 0.06%   | 0.1 ms  | 17 ms   | 0.1 ms                             |
-| text and rare number  | 0.005%  | 0.1 ms  | 0.1 ms  | 0.1 ms                             |
+The reviewer of PR #496 measured this on 26 December 2026, before and after the
+change (best of 7 to 9 runs). The documents with `status = Inactive` are the 1%
+unchanged for longest, and `status` has an index:
 
-The same happens without any index on the field when nothing matches: 18 to 20
-ms before, 58 to 64 ms after. The cost is at most one walk through the tenant's
-rows, so it grows with the tenant. Row estimates for numbers, flags and links
-would remove it.
+| List, default sort                                          | Before | After  |
+| ----------------------------------------------------------- | ------ | ------ |
+| `status = Inactive`, 150,000 customers                      | 2.3 ms | 89 ms  |
+| `status = Inactive`, 600,000 customers                      | 5.6 ms | 538 ms |
+| "Only own documents", user owns the oldest 1%, 150,000      | 28 ms  | 86 ms  |
+| "Only own documents", user owns the oldest 1%, 600,000      | 55 ms  | 491 ms |
+| `created_at` before an old date, 150,000                    | 33 ms  | 88 ms  |
+| Two filters that exclude each other, 150,000                | 25 ms  | 98 ms  |
+| Child rows, user owns the oldest 1% of the parents, 150,000 | 23 ms  | 98 ms  |
+
+A single run with part of the data outside Postgres' cache took 588 ms at 150,000
+rows. The cost is at most one walk through the tenant's rows, so it grows with
+the tenant.
+
+Indexes on `(tenant_id, status, modified_at DESC, id)` and
+`(tenant_id, owner_id, modified_at DESC, id)` would help: with both, the two
+lists with 600,000 customers took the reviewer 0.9 ms. They cost more work per
+write and are left to a ticket of their own.
+
+Custom fields, also measured by the reviewer, who gives no number of rows for
+these:
+
+| Filter on a custom field, default sort             | Before      | After         |
+| -------------------------------------------------- | ----------- | ------------- |
+| Indexed number, flag or text, rare or absent value | 1 to 2.5 ms | 1 to 2.5 ms   |
+| Indexed number, common value                       | 35 ms       | 2 ms          |
+| Indexed text, common value                         | 16 ms       | 2 ms          |
+| Field without an index, nothing matches            | about 40 ms | 105 to 120 ms |
+
+Link fields were not part of that measurement.
 
 ## Alternatives
 

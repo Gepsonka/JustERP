@@ -281,8 +281,12 @@ last index.
 ## Verdict against §24
 
 - **List p95 \< 200 ms at 1M rows: met.** Since issue #481 every scenario
-  stays under 20 ms (run F). Before, it was met on typical runs, with transient
-  misses under shared-instance load: runs A and C-r1 pass every
+  of the bench tool stays under 20 ms (run F). The scenarios leave out the slow
+  case: a filter whose matches are all long-unchanged documents took about
+  90 ms with 150,000 rows and about 500 ms with 600,000
+  ([ADR 0006, decision 6](../adr/0006-index-management.md)). Before, it was met
+  on typical runs, with transient misses under shared-instance load: runs A and
+  C-r1 pass every
   scenario (worst p95 128.1 ms); run B misses only the unindexed name
   sort (p95 265 ms, max 626 ms), and run C-r0 catches a mid-run I/O
   storm that hits several scenarios at once (custom-filter p95 323 ms,
