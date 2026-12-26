@@ -50,12 +50,20 @@ async def _pids(told: Path, *, waits_on: asyncio.Task[bytes] | None = None) -> l
     raise AssertionError("the child did not start")
 
 
+def _dead(pid: int) -> bool:
+    """Ended, but its new parent has not asked how: that of a container may never do."""
+    stat = Path(f"/proc/{pid}/stat")
+    return stat.exists() and stat.read_text().rpartition(")")[2].split()[0] == "Z"
+
+
 async def _gone(pid: int) -> bool:
     end = time.monotonic() + PATIENCE
     while time.monotonic() < end:
         try:
             os.kill(pid, 0)
-        except ProcessLookupError:
+            if _dead(pid):
+                return True
+        except (ProcessLookupError, FileNotFoundError):
             return True
         await asyncio.sleep(0.02)
     os.kill(pid, signal.SIGKILL)  # leave nothing behind, also when the test fails
