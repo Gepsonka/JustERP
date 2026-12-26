@@ -64,6 +64,7 @@ from erp_core.metadata import compiler
 from erp_core.metadata.sync import PERMISSION
 from erp_core.tables import CHANGE_LOG, ROLE, ROLE_PROFILE, TENANT, USER
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -89,7 +90,7 @@ async def admin() -> AsyncIterator[asyncpg.Connection]:
     connection = await asyncpg.connect(ADMIN_DSN)
     await connection.execute("CREATE SCHEMA IF NOT EXISTS t357")
     await connection.execute("DROP TABLE IF EXISTS t357.audited")
-    await connection.execute("SELECT core.create_entity_table('t357', 'audited', false)")
+    await create_entity_table(connection, "t357", "audited")
     await connection.execute(
         "ALTER TABLE t357.audited ADD COLUMN title text, ADD COLUMN amount numeric,"
         " ADD COLUMN payload jsonb, ADD COLUMN blob bytea, ADD COLUMN tags text[],"
@@ -444,7 +445,7 @@ async def test_kernel_and_entity_tables_are_audited(
     admin: asyncpg.Connection, engine: asyncpg.Connection
 ) -> None:
     """The kernel list at import, every meta.entity table once loaded."""
-    # The tables the 0019/0031/0032/0033/0041/0061/0063 triggers audited.
+    # The tables that database triggers audited before issue #357.
     kernel = {
         "core.role",
         "core.user_role",

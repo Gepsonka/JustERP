@@ -923,6 +923,7 @@
   "core.Comment.fields.reference_id.label": "Reference document",
   "core.Comment.fields.body.label": "Body",
   "core.Comment.fields.mentions.label": "Mentions",
+  "core.Comment.fields.edited_at.label": "Edited at",
   "core.Company.label": "Company",
   "core.Company.fields.company_name.label": "Company name",
   "core.Company.fields.country.label": "Country",

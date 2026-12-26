@@ -24,6 +24,7 @@ from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.filters import FilterField
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.store import EntityStore, TableStore
+from erp_core.testing.schema import create_entity_table
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -75,7 +76,7 @@ _FIELD_SQL = """INSERT INTO meta.field
 
 async def _ensure_store(admin: asyncpg.Connection) -> None:
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute("SELECT core.create_entity_table('t99', 'store_item', false)")
+    await create_entity_table(admin, "t99", "store_item")
     await admin.execute(
         "ALTER TABLE t99.store_item"
         " ADD COLUMN IF NOT EXISTS title text,"

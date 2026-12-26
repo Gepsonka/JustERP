@@ -5,7 +5,7 @@ bulk, lifecycle actions, and comment create. The client sends
 ``Idempotency-Key: <unique-per-operation>``; the API stores the request
 fingerprint (``sha256`` of method, path and raw body) with the success
 response in ``core.idempotency_key`` (tenant- and user-scoped, 7-day
-retention — see ``db/migrations/0037_idempotency_keys.sql``).
+retention — see :mod:`erp_core.kernel.schema.core`).
 
 Contract:
 
@@ -32,8 +32,9 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import Table, delete, update, upsert
+from erp_core.data import delete, update, upsert
 from erp_core.deps import RequestContext
+from erp_core.kernel.schema.writes import kernel_table
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -49,11 +50,7 @@ RETENTION_DAYS = 7
 #: Longest accepted key; longer keys are a 400 (never silently truncated).
 MAX_KEY_LENGTH = 128
 
-IDEMPOTENCY_KEY = Table(
-    "core.idempotency_key",
-    columns=("fingerprint", "status_code", "response_body"),
-    key=("user_id", "key"),
-)
+IDEMPOTENCY_KEY = kernel_table("core.idempotency_key")
 
 
 @dataclass(frozen=True, slots=True)

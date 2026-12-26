@@ -43,8 +43,9 @@ from uuid import UUID
 import asyncpg
 
 from erp_core.data.connection import TenantConnection
-from erp_core.data.writes import Increment, Table, upsert
+from erp_core.data.writes import Increment, upsert
 from erp_core.errors import IntegrationError, ValidationError
+from erp_core.kernel.schema.writes import kernel_table
 
 __all__ = [
     "ALLOCATION_TIMEOUT_SECONDS",
@@ -380,7 +381,7 @@ def counter_key(
     )
 
 
-NAMING_COUNTER: Final = Table("core.naming_counter", columns=("last_value",), key=("series_key",))
+NAMING_COUNTER: Final = kernel_table("core.naming_counter")
 
 
 async def allocate_series_value(

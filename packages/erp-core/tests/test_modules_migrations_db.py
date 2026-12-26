@@ -143,31 +143,6 @@ async def test_tampered_file_fails_before_applying_anything(
         await _cleanup(conn, module)
 
 
-async def test_null_checksum_rows_adopt_current_hash(
-    conn: asyncpg.Connection, tmp_path: Path
-) -> None:
-    module = _module()
-    try:
-        target = _write(tmp_path, "0001_init.sql")
-        await apply_module_migrations(conn, module, tmp_path)
-        # Simulate a row applied before checksums existed (issue #19 note).
-        await conn.execute(
-            "update meta.module_migrations set checksum = null where module = $1 and filename = $2",
-            module,
-            "0001_init.sql",
-        )
-        result = await apply_module_migrations(conn, module, tmp_path)
-        assert result.applied == ()
-        assert result.warnings == ()
-        assert await conn.fetchval(
-            "select checksum from meta.module_migrations where module = $1 and filename = $2",
-            module,
-            "0001_init.sql",
-        ) == sha256_bytes(target.read_bytes())
-    finally:
-        await _cleanup(conn, module)
-
-
 async def test_removed_file_warns_and_keeps_row(conn: asyncpg.Connection, tmp_path: Path) -> None:
     module = _module()
     try:
@@ -274,7 +249,7 @@ async def test_verify_blocks_all_modules_before_anything_applies(
 async def test_verify_passes_clean_and_writes_nothing(
     conn: asyncpg.Connection, tmp_path: Path
 ) -> None:
-    """Verify is read-only: no adoption, no rows, no objects."""
+    """Verify is read-only: no rows, no objects."""
     module_a = _module()
     module_b = _module()
     dir_a = tmp_path / "a"
@@ -286,12 +261,6 @@ async def test_verify_passes_clean_and_writes_nothing(
         _write(dir_a, "0001_new.sql", f"create table {table} (id integer);\n")
         _write(dir_b, "0001_old.sql")
         await apply_module_migrations(conn, module_b, dir_b)
-        # Pre-checksum row: adopted at apply time, never by verify.
-        await conn.execute(
-            "update meta.module_migrations set checksum = null where module = $1 and filename = $2",
-            module_b,
-            "0001_old.sql",
-        )
 
         await verify_module_migrations(conn, [(module_a, dir_a), (module_b, dir_b)])
 
@@ -302,14 +271,6 @@ async def test_verify_passes_clean_and_writes_nothing(
             == 0
         )
         assert not await conn.fetchval("select to_regclass($1)", f"public.{table}")
-        assert (
-            await conn.fetchval(
-                "select checksum from meta.module_migrations where module = $1 and filename = $2",
-                module_b,
-                "0001_old.sql",
-            )
-            is None
-        )
     finally:
         await conn.execute(f"drop table if exists {table}")
         await _cleanup(conn, module_a)

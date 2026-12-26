@@ -295,8 +295,6 @@ CREATE TABLE invoicing.sales_invoice_tax (
     CONSTRAINT sales_invoice_tax_docstatus_check CHECK (docstatus IN (0, 1, 2))
 );
 
-CREATE INDEX ix_invoice_settings_tenant_id ON invoicing.invoice_settings (tenant_id);
-
 CREATE UNIQUE INDEX ix_invoice_settings_tenant_id_id ON invoicing.invoice_settings (tenant_id, id);
 
 CREATE INDEX ix_invoice_settings_tenant_id_modified ON invoicing.invoice_settings (tenant_id, modified_at DESC, id);
@@ -310,8 +308,6 @@ CREATE INDEX ix_purchase_invoice_posting_date ON invoicing.purchase_invoice (ten
 CREATE INDEX ix_purchase_invoice_purchase_order ON invoicing.purchase_invoice (tenant_id, purchase_order) WHERE purchase_order IS NOT NULL;
 
 CREATE INDEX ix_purchase_invoice_purchase_receipt ON invoicing.purchase_invoice (tenant_id, purchase_receipt) WHERE purchase_receipt IS NOT NULL;
-
-CREATE INDEX ix_purchase_invoice_supplier ON invoicing.purchase_invoice (tenant_id, supplier);
 
 CREATE INDEX ix_purchase_invoice_tax_account_fk ON invoicing.purchase_invoice (tenant_id, tax_account, id);
 
@@ -348,8 +344,6 @@ CREATE INDEX ix_purchase_invoice_tax_tenant_id ON invoicing.purchase_invoice_tax
 CREATE UNIQUE INDEX ix_purchase_invoice_tax_tenant_id_id ON invoicing.purchase_invoice_tax (tenant_id, id);
 
 CREATE INDEX ix_purchase_invoice_tax_tenant_id_modified ON invoicing.purchase_invoice_tax (tenant_id, modified_at DESC, id);
-
-CREATE INDEX ix_sales_invoice_customer ON invoicing.sales_invoice (tenant_id, customer);
 
 CREATE INDEX ix_sales_invoice_delivery_note ON invoicing.sales_invoice (tenant_id, delivery_note) WHERE delivery_note IS NOT NULL;
 

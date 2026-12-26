@@ -94,15 +94,15 @@ CREATE TABLE printing.print_format (
     template_version BIGINT DEFAULT 1 NOT NULL,
     CONSTRAINT print_format_pkey PRIMARY KEY (id),
     CONSTRAINT ck_print_format_custom_dims CHECK (paper_size <> 'Custom'
-OR (
-  custom_width_mm IS NOT NULL
-  AND custom_height_mm IS NOT NULL
-  AND custom_width_mm BETWEEN 50 AND 2000
-  AND custom_height_mm BETWEEN 50 AND 2000
-)),
+        OR (
+          custom_width_mm IS NOT NULL
+          AND custom_height_mm IS NOT NULL
+          AND custom_width_mm BETWEEN 50 AND 2000
+          AND custom_height_mm BETWEEN 50 AND 2000
+        )),
     CONSTRAINT ck_print_format_entity_key_length CHECK (char_length(entity_key) BETWEEN 1 AND 300),
     CONSTRAINT ck_print_format_first_page_size CHECK (octet_length(header_first_page_html) <= 100000
-AND octet_length(footer_first_page_html) <= 100000),
+        AND octet_length(footer_first_page_html) <= 100000),
     CONSTRAINT ck_print_format_footer_size CHECK (octet_length(footer_html) <= 100000),
     CONSTRAINT ck_print_format_header_size CHECK (octet_length(header_html) <= 100000),
     CONSTRAINT ck_print_format_margin_bottom CHECK (margin_bottom_mm BETWEEN 0 AND 100),

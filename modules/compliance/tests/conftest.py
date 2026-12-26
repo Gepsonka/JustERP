@@ -54,9 +54,9 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
             # Scratch tables first: TRUNCATE bypasses the lifecycle delete
             # guard (non-draft scratch rows cannot be hard-deleted); they
             # exist only for these tests, and tenants here are per-test.
-            for table in ("t71.line", "t71.note", "t71.person"):
-                with contextlib.suppress(asyncpg.UndefinedTableError):
-                    await admin.execute("TRUNCATE " + table)
+            # In one statement, because the lines reference their person.
+            with contextlib.suppress(asyncpg.UndefinedTableError):
+                await admin.execute("TRUNCATE t71.line, t71.note, t71.person")
             # The append-only log rejects every DELETE (cascaded or not), so
             # clean it with replication-role bypass, tenant-scoped, restored
             # immediately afterwards.
