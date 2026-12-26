@@ -50,7 +50,7 @@ if TYPE_CHECKING:
 
 import asyncpg
 from erp_core import queue as job_queue
-from erp_core.data import NOW, Table, insert, update, upsert
+from erp_core.data import NOW, insert, update, upsert
 from erp_core.db import (
     DEFAULT_DATABASE_URL,
     CheckedConnection,
@@ -66,6 +66,7 @@ from erp_core.jobs import (
     retry_delay_seconds,
 )
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.schema.writes import kernel_table
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -78,15 +79,8 @@ VISIBILITY_TIMEOUT_SECONDS: Final[int] = 60
 #: Advisory lock key for scheduler leadership (``pg_try_advisory_lock``).
 SCHEDULER_LOCK_KEY: Final[int] = 939472
 
-HANDLER_DELIVERIES: Final = Table(
-    "events.handler_deliveries",
-    columns=("attempts", "finished_at"),
-    key=("handler", "event_id"),
-)
-DEAD_LETTERS: Final = Table(
-    "events.dead_letters",
-    columns=("queue", "handler", "event_id", "message", "attempts", "last_error"),
-)
+HANDLER_DELIVERIES: Final = kernel_table("events.handler_deliveries")
+DEAD_LETTERS: Final = kernel_table("events.dead_letters")
 
 
 class RunnerSettings(BaseSettings):

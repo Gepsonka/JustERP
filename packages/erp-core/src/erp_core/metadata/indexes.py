@@ -1,7 +1,7 @@
 """Index management for sorts, keyset paging and custom-field filters.
 
-Issue #173, ADR 0006. ``db/migrations/0024_*`` creates the registry
-(``core.managed_index``), the per-tenant quota and the proposal tables;
+Issue #173, ADR 0006. The registry (``core.managed_index``), the per-tenant
+quota and the proposal tables are kernel tables (:mod:`erp_core.kernel.schema.core`);
 everything else is here, in Python (issue #362, which replaced the
 security-definer SQL functions):
 
@@ -24,20 +24,19 @@ list is never dropped.
 
 from __future__ import annotations
 
-import hashlib
 import re
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.data.writes import NOW, Table, delete, upsert, upsert_many
+from erp_core.data.writes import NOW, delete, upsert, upsert_many
+from erp_core.kernel.schema.names import MAX_IDENTIFIER_BYTES, bounded_identifier
+from erp_core.kernel.schema.writes import kernel_table
 
 __all__ = [
     "DEFAULT_CUSTOM_INDEX_QUOTA",
     "INDEXABLE_METADATA_TYPES",
-    "MAX_IDENTIFIER_BYTES",
     "PROPOSAL_ROW_THRESHOLD",
     "IndexManagementError",
-    "bounded_identifier",
     "custom_field_expression",
     "custom_field_index_name",
     "custom_field_stats_name",
@@ -48,7 +47,6 @@ __all__ = [
     "ensure_field_index",
     "field_index_name",
     "field_needs_index",
-    "has_link_index",
     "list_custom_field_indexes",
     "propose_custom_field_indexes",
     "release_field_index",
@@ -91,9 +89,6 @@ DEFAULT_CUSTOM_INDEX_QUOTA: Final[int] = 20
 #: candidates for flagged custom fields (ADR 0006).
 PROPOSAL_ROW_THRESHOLD: Final[int] = 100_000
 
-#: Longest Postgres identifier in bytes (NAMEDATALEN - 1).
-MAX_IDENTIFIER_BYTES: Final[int] = 63
-
 _IDENTIFIER_RE: Final[re.Pattern[str]] = re.compile(r"^[a-z_][a-z0-9_]*$")
 
 _RESERVED_COLUMNS: Final[frozenset[str]] = frozenset({"tenant_id", "id", "modified_at"})
@@ -115,14 +110,6 @@ def tenant_suffix(tenant_id: UUID) -> str:
     if not isinstance(tenant_id, UUID):
         raise ValueError(f"tenant_id must be a UUID, got {tenant_id!r}")
     return tenant_id.hex[:8]
-
-
-def bounded_identifier(base: str) -> str:
-    """``base`` when it fits a Postgres identifier, else a deterministic hash-truncated form."""
-    if len(base.encode("utf-8")) <= MAX_IDENTIFIER_BYTES:
-        return base
-    digest = hashlib.md5(base.encode("utf-8"), usedforsecurity=False).hexdigest()[:7]
-    return f"{base[:55]}_{digest}"
 
 
 def field_index_name(table: str, column: str) -> str:
@@ -213,38 +200,10 @@ _CASTS: Final[dict[str, str]] = {
 #: The registry of every engine-managed index. Kernel field indexes are
 #: engine-wide rows (``tenant_id`` NULL); custom-field indexes belong to
 #: one tenant.
-MANAGED_INDEX: Final = Table(
-    "core.managed_index",
-    key=("index_name",),
-    columns=(
-        "short_name",
-        "schema_name",
-        "table_name",
-        "column_name",
-        "field_name",
-        "fieldtype",
-        "stats_name",
-        "kind",
-        "created_at",
-        "note",
-    ),
-)
+MANAGED_INDEX: Final = kernel_table("core.managed_index")
 
 #: Pending custom-field index candidates for an admin to decide.
-INDEX_PROPOSAL: Final = Table(
-    "core.custom_field_index_proposal",
-    columns=(
-        "schema_name",
-        "table_name",
-        "field_name",
-        "fieldtype",
-        "est_rows",
-        "reason",
-        "status",
-        "created_at",
-        "decided_at",
-    ),
-)
+INDEX_PROPOSAL: Final = kernel_table("core.custom_field_index_proposal")
 
 
 def custom_field_expression(field: str, fieldtype: str) -> str:
@@ -387,15 +346,6 @@ async def drop_field_index(conn: Any, schema: str, table: str, column: str) -> s
     await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
     await delete(conn, MANAGED_INDEX, qualified)
     return name
-
-
-async def has_link_index(conn: Any, schema: str, table: str, column: str) -> bool:
-    """Whether the migrations index ``(tenant_id, <column>, id)``, as they do for a foreign key."""
-    relation = await conn.fetchval("SELECT to_regclass($1)::oid", f"{schema}.{table}")
-    if relation is None:
-        return False
-    own_name = field_index_name(table, column)
-    return await _equivalent_index(conn, relation, column, own_name) is not None
 
 
 async def release_field_index(conn: Any, schema: str, table: str, column: str) -> None:

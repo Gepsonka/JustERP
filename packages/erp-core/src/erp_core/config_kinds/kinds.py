@@ -1278,7 +1278,7 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
         if "no unique or exclusion constraint" in message or "there is no unique" in message:
             raise errors.ValidationError(
                 f"{source}: the target table enforces no singleton contract"
-                " (core.make_singleton was never called for it)",
+                " (it has no unique index on the tenant; its entity needs 'singleton: true')",
                 field_errors=[{"field": "entity", "message": "target is not a real singleton"}],
             ) from exc
         raise

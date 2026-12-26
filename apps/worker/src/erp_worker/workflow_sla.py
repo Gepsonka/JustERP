@@ -22,8 +22,9 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
-from erp_core.data import Table, insert_many, upsert_many
+from erp_core.data import insert_many, upsert_many
 from erp_core.jobs import scheduled
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import publish_outbox
 from erp_core.tables import OUTBOX
 
@@ -31,11 +32,7 @@ from erp_worker.runner import HandlerContext
 
 logger = logging.getLogger(__name__)
 
-SLA_BREACH = Table(
-    "core.workflow_sla_breach",
-    columns=("entity_key", "document_id", "state"),
-    key=("entity_key", "document_id", "state"),
-)
+SLA_BREACH = kernel_table("core.workflow_sla_breach")
 
 SCHEDULE_CRON = "0 * * * *"
 SCHEDULE_NAME = "core.workflow_sla"

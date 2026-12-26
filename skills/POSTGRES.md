@@ -15,9 +15,9 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Workflow
 
-1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and the entity YAML they are generated from (ADR 0013). Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
+1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and what they are generated from (ADR 0013): the entity YAML of a module, `erp_core.kernel.schema` and the kernel's YAML for the platform. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
 2. **Design** the change: tables, constraints, composite tenant keys, indexes, triggers, grants. Think about tenant scoping, locking impact, and rollback.
-3. **Write a new migration file.** For a module, change the entity YAML and run `erp db revision <module> -m <what>`, then review the file; the platform's migrations are still written by hand (until part 3 of #365). Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
+3. **Write a new migration file.** For a module, change the entity YAML and run `erp db revision <module> -m <what>`; for the kernel, change `erp_core.kernel.schema` (or its YAML) and run `erp db revision core -m <what>`. Then review the file. Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
 4. **Test locally:** `erp db reset --yes` (a local database only: drops, recreates and migrates it from scratch), then `erp modules install --all`, then `erp db test` (pgTAP through `pg_prove`). `erp db check` proves that generated migrations match the metadata (CI runs it). `erp db status` lists applied, pending and changed platform migrations. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
 5. **Check plans** for new or changed queries with `explain (analyze, buffers)` on realistic seeded data.
 6. **Report:** migration summary, locks taken, backfill strategy, tests run, follow-ups.
@@ -26,34 +26,32 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Where Migrations Live
 
-| Kind                                                                              | Location                                         | Applied by                                                         |
-| --------------------------------------------------------------------------------- | ------------------------------------------------ | ------------------------------------------------------------------ |
-| Platform (schemas, roles, `core`, `meta`, `audit`, `events`, helpers, extensions) | `db/migrations/NNNN_description.sql`             | `erp db migrate` (tracked in `migrations.platform_migrations`)     |
-| Module (module schema, entity tables, module columns on other modules' tables)    | `modules/<name>/migrations/NNNN_description.sql` | `erp modules install/upgrade` (tracked in `meta.module_migration`) |
+| Kind                                                                           | Location                                         | Applied by                                                         |
+| ------------------------------------------------------------------------------ | ------------------------------------------------ | ------------------------------------------------------------------ |
+| Platform (`core`, `meta`, `events`, `queue`, `audit`)                          | `db/migrations/NNNN_description.sql`             | `erp db migrate` (tracked in `migrations.platform_migrations`)     |
+| Module (module schema, entity tables, module columns on other modules' tables) | `modules/<name>/migrations/NNNN_description.sql` | `erp modules install/upgrade` (tracked in `meta.module_migration`) |
 
 **Rules:**
 
 - File names: `NNNN_verb_object.sql` (e.g. `0003_add_batch_tracking.sql`). One logical change per file.
 - **Forward-only.** For risky changes, include a commented "manual rollback" block describing the reverse steps.
-- Module migrations touch **only** their own schema, plus columns they own on other modules' tables (declared in patches). Never alter another module's columns or constraints.
+- Module migrations touch **only** their own schema, plus columns they own on other modules' tables (declared in patches). `erp db revision` prints the statements for those, and `erp db check` compares them with the patch. On such a table a migration may add one thing more: a non-unique index that reads only its own patch columns. Never alter another module's columns or constraints.
 - Migrations must be **deterministic and re-runnable on a fresh database.** Use `if not exists` / `if exists` where it keeps intent clear.
 
 ---
 
 # Naming Conventions
 
-| Object      | Convention                         | Example                                         |
-| ----------- | ---------------------------------- | ----------------------------------------------- |
-| Schemas     | module name, snake_case            | `sales`, `inventory`                            |
-| Tables      | singular snake_case                | `sales_order`, `sales_order_item`               |
-| Columns     | snake_case; FKs end in `_id`       | `customer_id`, `grand_total`                    |
-| Primary key | `pk_<table>`                       | `pk_sales_order`                                |
-| Foreign key | `fk_<table>_<column>`              | `fk_sales_order_customer_id`                    |
-| Unique      | `uq_<table>_<columns>`             | `uq_sales_order_tenant_id_name`                 |
-| Check       | `ck_<table>_<rule>`                | `ck_sales_order_grand_total_nonnegative`        |
-| Index       | `ix_<table>_<columns>`             | `ix_sales_order_tenant_id_order_date`           |
-| Functions   | `verb_object` in the owning schema | `core.next_name`, `inventory.post_stock_ledger` |
-| Triggers    | `trg_<table>_<when>_<purpose>`     | `trg_gl_entry_before_update_block`              |
+| Object      | Convention                          | Example                                  |
+| ----------- | ----------------------------------- | ---------------------------------------- |
+| Schemas     | module name, snake_case             | `sales`, `inventory`                     |
+| Tables      | singular snake_case                 | `sales_order`, `sales_order_item`        |
+| Columns     | snake_case; FKs end in `_id`        | `customer_id`, `grand_total`             |
+| Primary key | `<table>_pkey`; kernel `pk_<table>` | `sales_order_pkey`, `pk_role`            |
+| Foreign key | `fk_<table>_<column>`               | `fk_sales_order_customer_id`             |
+| Unique      | `uq_<table>_<columns>`              | `uq_sales_order_tenant_id_name`          |
+| Check       | `ck_<table>_<rule>`                 | `ck_sales_order_grand_total_nonnegative` |
+| Index       | `ix_<table>_<columns>`              | `ix_sales_order_tenant_id_order_date`    |
 
 ---
 
@@ -93,11 +91,13 @@ indexes:
 - **Review the generated file.** A rename appears as a drop plus an add, a new `NOT NULL` column needs its rows filled, a type change may need `USING`: finish those by hand, remove the `REVIEW` comment, then run `erp db check` (it fails while the comment is there).
 - **A construct the metadata cannot express** needs a new metadata key in `erp_core.schema.compiler`, not a hand-written statement: the drift check refuses what the metadata does not know.
 - **A column no user may see** goes under the entity's `internal_columns`; a table without an entity is declared in `metadata/tables/<name>.yaml`. A `ledger` block generates its posting links and balance table. No module writes `CREATE TABLE` by hand.
+- **Kernel tables** are SQLAlchemy Core tables in `erp_core.kernel.schema`, one file per Postgres schema. Never repeat their columns: the write layer's table is `kernel_table("core.role")` (`erp_core.kernel.schema.writes`), or a name from `erp_core.tables`. Partitions, seed rows, extensions and privileges cannot be defined there; write them in a file of their own that starts with `-- HAND-WRITTEN:` and says why.
+- **A table in a test** that belongs to no module: `erp_core.testing.schema.create_entity_table(connection, "t99", "widget")`.
 - **Times come from Python** (`NOW` in the write layer), not from a `now()` default. Numbers are checked against NaN and Infinity by the compiler.
 
 **Rules:**
 
-- **Every foreign key gets an index** (Postgres does not create one automatically). The compiler generates `(tenant_id, <link>, id)`; do not declare another one on the link alone.
+- **Every foreign key gets an index** (Postgres does not create one automatically). The compiler generates `(tenant_id, <link>, id)`; do not declare another one on the link alone, nor one whose columns start another index (pgTAP `056` fails).
 - **Lock a row that a foreign key points to, or that has foreign keys itself, with `FOR NO KEY UPDATE`** unless you delete it. Foreign key checks take `KEY SHARE`, which waits for `FOR UPDATE`: on the row a new one links to, and on the linking rows when a parent is deleted. So `FOR UPDATE` can deadlock two transactions that each insert a linking row and then lock its parent, or a document that locks itself and then posts against a master someone is deleting. `FOR UPDATE` is fine to delete the row, and on rows that no checked key can reach while the transaction still needs another lock.
 - **Every index on a tenant table leads with `tenant_id`** unless it is a primary key or a unique global identifier.
 - **Uniqueness is tenant-scoped:** `unique (tenant_id, name)`, never `unique (name)`.

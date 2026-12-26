@@ -1,7 +1,7 @@
 -- pgTAP: core.Comment collaboration table (issue #35, ARCHITECTURE.md §20).
 -- Runs in a rolled-back transaction: nothing created here reaches the
--- shared database. Platform migration 0049 owns the table (the kernel,
--- ARCHITECTURE.md §9.11); it exists here after migrations run.
+-- shared database. The kernel's metadata defines the table
+-- (ARCHITECTURE.md §9.11).
 begin;
 select plan(14);
 
@@ -18,7 +18,7 @@ select has_index('core', 'comment', 'ix_comment_reference',
 
 select ok(
   (select pg_get_constraintdef(oid) like '%char_length(body)%'
-     from pg_constraint where conrelid = 'core.comment'::regclass and conname = 'comment_body_check'),
+     from pg_constraint where conrelid = 'core.comment'::regclass and conname = 'ck_comment_body_length'),
   'body length check (1..10000) exists');
 select is(
   (select column_default from information_schema.columns
@@ -40,7 +40,7 @@ select ok(
   'core.Comment is a registered entity');
 select is(
   (select count(*) from meta.field where entity_key = 'core.Comment'),
-  4::bigint, 'core.Comment carries its four fields');
+  5::bigint, 'core.Comment carries its five fields');
 select ok(
   (select can_read and can_write and can_create and can_delete
      from meta.permission where entity_key = 'core.Comment' and role = 'Tenant Admin'),

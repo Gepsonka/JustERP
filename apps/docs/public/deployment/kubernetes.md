@@ -68,7 +68,7 @@ CREATE DATABASE justerp_identity OWNER justerp;
 `erp_auth` may then connect to the identity database only. The migrate
 job does that for you: the identity migration revokes `PUBLIC`'s `CONNECT`
 on the identity database and grants it to `erp_auth`, and platform
-migration `0071_main_database_connect.sql` revokes `PUBLIC`'s `CONNECT` on
+migration `0005_privileges.sql` revokes `PUBLIC`'s `CONNECT` on
 the main database and grants it to the application role.
 
 Put the role URLs in the Secrets below. Behind PgBouncer use transaction

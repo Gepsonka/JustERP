@@ -29,8 +29,9 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.attachments import sniff_image_type
-from erp_core.data import NOW, Excluded, Ne, Table, delete_where, upsert
+from erp_core.data import NOW, Excluded, Ne, delete_where, upsert
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.theme import fetch_brand_asset
 from fastapi import Depends, File, Request, Response, UploadFile, status
 from fastapi.routing import APIRouter
@@ -59,18 +60,7 @@ _MAX_IMAGE_PIXELS: Final = 8_388_608
 
 _KINDS: Final = ("logo", "favicon")
 
-TENANT_ASSET: Final = Table(
-    "core.tenant_asset",
-    columns=(
-        "company_id",
-        "kind",
-        "media_type",
-        "data",
-        "byte_size",
-        "sha256",
-        "updated_at",
-    ),
-)
+TENANT_ASSET: Final = kernel_table("core.tenant_asset")
 
 
 class AssetMeta(BaseModel):

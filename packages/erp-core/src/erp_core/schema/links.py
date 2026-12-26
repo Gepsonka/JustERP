@@ -16,9 +16,9 @@ from enum import StrEnum
 from typing import Any
 
 from erp_core.kernel import KERNEL_NAME
+from erp_core.kernel.schema.field_types import is_stored
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.errors import SchemaError
-from erp_core.schema.fields import is_stored
 
 __all__ = [
     "LinkKind",
@@ -27,6 +27,7 @@ __all__ = [
     "check_not_child",
     "child_tables",
     "classify_link",
+    "relation_to",
     "stored_links",
 ]
 
@@ -54,6 +55,19 @@ def classify_link(manifest: ModuleManifest, target: str, *, source: str) -> Link
     owner, dot, entity = target.partition(".")
     if not (owner and dot and entity):
         raise SchemaError(f"{source}: link target {target!r} must be '<module>.<Entity>'")
+    kind = relation_to(manifest, owner)
+    if kind is not None:
+        return kind
+    raise SchemaError(
+        f"{source}: links to {target!r}, but module {manifest.name!r} neither depends on"
+        f" {owner!r} nor uses one of its features. Add {owner!r} to 'depends' in"
+        f" modules/{manifest.name}/module.yaml (the link becomes a foreign key), or a"
+        f" '{owner}.<capability>' feature to 'uses' (the engine validates the link)."
+    )
+
+
+def relation_to(manifest: ModuleManifest, owner: str) -> LinkKind | None:
+    """How the module relates to the module ``owner``; ``None`` when it declares nothing."""
     if owner == manifest.name:
         return LinkKind.OWN
     if owner == KERNEL_NAME:
@@ -62,12 +76,7 @@ def classify_link(manifest: ModuleManifest, target: str, *, source: str) -> Link
         return LinkKind.DEPENDS
     if owner in {use.feature.partition(".")[0] for use in manifest.uses}:
         return LinkKind.USES
-    raise SchemaError(
-        f"{source}: links to {target!r}, but module {manifest.name!r} neither depends on"
-        f" {owner!r} nor uses one of its features. Add {owner!r} to 'depends' in"
-        f" modules/{manifest.name}/module.yaml (the link becomes a foreign key), or a"
-        f" '{owner}.<capability>' feature to 'uses' (the engine validates the link)."
-    )
+    return None
 
 
 def check_not_child(source: str, target: str, definition: Mapping[str, Any] | None) -> None:

@@ -1,4 +1,4 @@
--- pgTAP: core.attachment table (migration 0027, issue #34).
+-- pgTAP: core.attachment table (issue #34).
 -- Tenant-scoped (no RLS), no PUBLIC grants, lifecycle status
 -- constraint. Uses throwaway tenants; rolled back at the end so the
 -- shared database stays clean.

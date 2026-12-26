@@ -61,21 +61,14 @@ generated module migrations hold the first two and the index of every foreign
 key; the metadata sync adds the rest, and skips a link that already has its
 index.
 
-### Adding an index online on a big tenant
+### New indexes on a big tenant
 
-Migration 0024 backfills with plain `CREATE INDEX` inside its transaction
-(`CONCURRENTLY` cannot run in a transaction block), which takes a `SHARE`
-lock that blocks writes for the duration of the build. Fine for small
-tables; for a large tenant table build it by hand in `psql` first so the
-migration finds it already there (`IF NOT EXISTS` skips the build):
-
-```sql
-CREATE INDEX CONCURRENTLY ix_sales_order_item_tenant_id_posting_date
-  ON sales_order_item (tenant_id, posting_date ASC NULLS LAST, id ASC);
-```
-
-Use the exact `ix_<table>_tenant_id_<column>` name so the engine registers
-it as managed instead of refusing it as unmanaged.
+A module migration and the metadata sync build an index with plain
+`CREATE INDEX` inside a transaction (`CONCURRENTLY` cannot run in one), which
+takes a `SHARE` lock that blocks writes until the build ends. That is fine for
+small tables; with large ones, run the upgrade in a quiet hour. Do not build the
+index of a list or search column by hand first: the sync stops at an index that
+it did not make (`already exists and is not engine-managed`).
 
 ### Custom-field indexes
 

@@ -77,6 +77,7 @@ from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import CompiledEntity, invalidate_all_cached
 from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -120,7 +121,7 @@ async def ensure_typed(admin: asyncpg.Connection) -> None:
     await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", ENTITY)
     await admin.execute("DELETE FROM meta.entity WHERE key = $1", ENTITY)
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute("SELECT core.create_entity_table('t99', 'typed', false)")
+    await create_entity_table(admin, "t99", "typed")
     await admin.execute(
         "ALTER TABLE t99.typed"
         " ADD COLUMN title text NOT NULL,"

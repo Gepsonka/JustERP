@@ -1,4 +1,4 @@
-# ADR-0013: module schemas generated from entity metadata
+# ADR-0013: schemas generated from entity metadata and definitions
 
 - Date: 2026-12-25
 - Status: accepted
@@ -56,7 +56,8 @@ create tables.
 revision` takes its constraint and index steps from that difference, and
    `erp db check`, a CI step, fails on it. The check also refuses
    what is never generated: functions, triggers, views, sequences, types,
-   policies, row-level security, rules and extended statistics. It reads the
+   policies, row-level security, rules and extended statistics, each by
+   its full definition. It reads the
    whole database after each module, so a module that changes another module's
    schema, the kernel, `public` or a schema of its own invention is named too.
    Not compared: comments, storage options, owners and grants.
@@ -101,6 +102,28 @@ id)` indexes of list and filter fields and the custom-field indexes
 9. **The database sets no time.** A `now()` default is refused in declared
    columns; Python sets the value. The standard columns keep theirs until issue
    #363.
+10. **The kernel is generated too, from two sources.** Its entities are YAML and
+    go through the module compiler. Its other tables (tenants, grants, the
+    metadata catalogue, queues, the outbox, the audit log) are SQLAlchemy Core
+    tables in `erp_core.kernel.schema`. They are not YAML because they need what
+    module metadata deliberately lacks: tables without a tenant, keys of any
+    shape, partitioning, identity columns. `erp db revision core` writes
+    `db/migrations`, `erp db check` compares all five kernel schemas, and the
+    platform ledger, its checksums and one transaction per file stay as they
+    were. What a definition cannot express is in files marked `HAND-WRITTEN`:
+    extension and id function, partitions, seed rows, privileges. The write
+    layer's `Table` objects are derived from the same definitions.
+11. **A patch column is compiled like any other.** The columns a module adds to
+    another module's table come out of the same compiler, so they get the same
+    checks, finite numbers, foreign keys (by the patching module's
+    dependencies) and indexes. They stay a step of the patching module's
+    migration: `erp db revision` prints the statements, and `erp db check` builds
+    the owner's table plus the compiled columns and compares exactly. The
+    patched module must be in `depends`, or its table may not exist. The column
+    must be nullable or have a default, because the owner inserts rows without
+    it. The one thing a migration may add by hand is a non-unique index that
+    reads only patch columns, judged by the columns Postgres says it reads; it
+    can refuse no row.
 
 ## Alternatives considered
 
@@ -141,14 +164,12 @@ id)` indexes of list and filter fields and the custom-field indexes
   this were removed; those that also cover soft deletes stay.
 - The primary key of a table without an entity is `(tenant_id, id)`, which is
   also what a composite foreign key references: one index instead of two.
-- **The kernel is not generated yet.** Its tables (`db/migrations`) and the
-  `notes` example still call `core.create_entity_table`. Part 3 of #365 converts
-  them and removes the function, `HAND_WRITTEN_MODULES` (empty since part 2) and
-  the code behind it.
-
-## Open questions
-
-- Fields that a module patch adds to another module's table
-  ([§10.1](/root/ARCHITECTURE#101-entity-patches)) are not generated: the
-  column is a hand-written step. `erp db check` only checks that it exists, not
-  its type or rules. No module in this repository has such a patch.
+- **No database function creates tables.** `core.create_entity_table`,
+  `apply_entity_standards`, `apply_ledger_standards`, `make_singleton` and the
+  tree functions are gone. Tests get the standard table from
+  `erp_core.testing.schema.create_entity_table`. The one function left is
+  `core.uuid_v7()`, which issue #363 removes with the `now()` defaults.
+- The comments on kernel columns moved from the database to the definitions,
+  because the drift check does not compare comments.
+- An index name must repeat its table's (`ix_<table>_...`): names are unique
+  per schema, and a conflict report then says where to look.

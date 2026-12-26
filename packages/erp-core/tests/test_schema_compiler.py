@@ -11,8 +11,8 @@ import json
 from typing import Any
 
 import pytest
-from erp_core.metadata.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
-from erp_core.metadata.indexes import MAX_IDENTIFIER_BYTES
+from erp_core.kernel.schema.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
+from erp_core.kernel.schema.names import MAX_IDENTIFIER_BYTES
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.sync import _LEDGER_RESERVED_FIELDS
 from erp_core.modules.manifest import FeatureUse, ModuleManifest
@@ -140,6 +140,11 @@ def test_child_rows_of_another_module_are_refused() -> None:
     # `erp build` and `erp modules check` refuse it without compiling.
     with pytest.raises(SchemaError, match=r"shop\.Doc\.notes.*belong to another module"):
         check_module_links(manifest, {"shop.Doc": order, "books.Note": note})
+
+
+def test_a_singleton_has_one_index_on_the_tenant() -> None:
+    on_tenant = [s for s in _doc(singleton=True) if s.endswith("(tenant_id)")]
+    assert len(on_tenant) == 1
 
 
 def test_a_singleton_has_one_row_per_tenant() -> None:
@@ -282,7 +287,8 @@ def test_a_check_may_span_lines() -> None:
         )
         if "ck_doc_x" in statement
     ]
-    assert "CHECK (version > 0\n  AND version < 9)" in check
+    # Indented to stand inside the CREATE TABLE of a migration.
+    assert "CHECK (version > 0\n          AND version < 9)" in check
 
 
 def test_reserved_words_are_quoted() -> None:
@@ -401,9 +407,33 @@ def test_bad_indexes_are_refused(index: dict[str, Any], match: str) -> None:
 
 
 def test_index_names_are_unique_in_the_schema() -> None:
-    index = {"name": "ix_shared", "columns": ["name"]}
-    with pytest.raises(SchemaError, match=r"ix_shared.*used by both"):
-        _ddl(_entity("shop.Doc", indexes=[index]), _entity("shop.Note", indexes=[index]))
+    # Of the tables doc and doc_line, whose names both start this one.
+    index = {"name": "ix_doc_line_name", "columns": ["name"]}
+    line = {**_entity("shop.Line", indexes=[index]), "table": "shop.doc_line"}
+    with pytest.raises(SchemaError, match=r"ix_doc_line_name.*used by both"):
+        _ddl(_entity("shop.Doc", indexes=[index]), line)
+
+
+@pytest.mark.parametrize(
+    "block",
+    [
+        {"checks": [{"name": "ck_total", "expression": "version > 0"}]},
+        {"checks": [{"name": "ck_docs_total", "expression": "version > 0"}]},
+        {"indexes": [{"name": "ix_shop_doc_name", "columns": ["name"]}]},
+        {"indexes": [{"name": "ux_other_name", "columns": ["name"], "unique": True}]},
+    ],
+)
+def test_a_declared_name_repeats_its_table(block: dict[str, Any]) -> None:
+    with pytest.raises(SchemaError, match=r"starting with (ck|ix|uq)_doc_"):
+        _doc(**block)
+
+
+def test_a_declared_name_fits_a_very_long_table() -> None:
+    table = "a" * 60
+    name = f"ix_{'a' * 37}_name"
+    index = {"name": name, "columns": ["name"]}
+    entity = {**_entity("shop.Doc", indexes=[index]), "table": f"shop.{table}"}
+    assert any(name in statement for statement in _ddl(entity))
 
 
 # ---------------------------------------------------------------------------

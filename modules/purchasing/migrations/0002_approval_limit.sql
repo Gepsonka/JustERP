@@ -36,8 +36,6 @@ ALTER TABLE purchasing.purchase_order ADD COLUMN approval_limit_cents BIGINT;
 
 ALTER TABLE purchasing.purchase_order ADD CONSTRAINT ck_purchase_order_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity');
 
-CREATE INDEX ix_purchasing_settings_tenant_id ON purchasing.purchasing_settings (tenant_id);
-
 CREATE UNIQUE INDEX ix_purchasing_settings_tenant_id_id ON purchasing.purchasing_settings (tenant_id, id);
 
 CREATE INDEX ix_purchasing_settings_tenant_id_modified ON purchasing.purchasing_settings (tenant_id, modified_at DESC, id);

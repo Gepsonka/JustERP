@@ -77,12 +77,8 @@ reads. The compiled document is what the API's filter layer builds the
 recursive CTE from (`TreeScope`: schema, table, parent column, depth)
 and what the web filter builder reads to offer `descendant_of`.
 
-The sync is also the engine DDL path for trees: after module
-migrations add the parent column, it installs
-`core.apply_tree_standards` (the `(tenant_id, parent)` index) for
-declared trees and drops the index when the block goes away — tables
-that do not exist yet are skipped, so metadata-only sync callers never
-fail. A sync that changed the catalog reloads the kernel's document rules
+The recursive walks use the index of the parent link's foreign key, which the
+generated migration creates with the table; the sync adds none. A sync that changed the catalog reloads the kernel's document rules
 (`erp_core.kernel.document_guards`), so the tree rule applies to the new
 declaration in the same process; other processes reload after the
 `meta_changed` notification.
@@ -175,7 +171,7 @@ When an upgrade removes a target (entity, field, view) that a
 customization points at, the customization becomes an orphan: it stays
 stored, is skipped by the compiler with a recorded warning (never a
 crash, never silently applied to something else), and is flagged
-(`meta.customization.is_orphaned`, migration `0022`). If a later upgrade
+(`meta.customization.is_orphaned`). If a later upgrade
 restores the target, the flag clears and the customization applies again.
 
 What protects documents is never dropped on the flag alone (#424):
@@ -196,7 +192,7 @@ What protects documents is never dropped on the flag alone (#424):
 
 ### User preferences (layer 4)
 
-`core.user_view_settings` (kernel entity, platform migration `0049`) stores
+`core.user_view_settings` (a kernel entity) stores
 one row per `(tenant, user, entity, view)`: visible column order, named
 saved filters (filter DSL, validated against the compiled entity's
 fields), and default sort. API: `GET` and `PUT`

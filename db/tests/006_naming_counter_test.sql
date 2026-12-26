@@ -32,7 +32,7 @@ select ok(
      from pg_constraint
     where conrelid = 'core.naming_counter'::regclass
       and contype = 'c'
-      and conname = 'naming_counter_last_value_check'),
+      and conname = 'ck_naming_counter_last_value'),
   'last_value is positive');
 
 select * from finish();

@@ -232,8 +232,6 @@ CREATE INDEX ix_bank_statement_line_tenant_id_modified ON payments.bank_statemen
 
 CREATE UNIQUE INDEX uq_bank_statement_line_fingerprint ON payments.bank_statement_line (tenant_id, bank_account, fingerprint) WHERE deleted_at IS NULL;
 
-CREATE INDEX ix_payment_allocation_invoice ON payments.payment_allocation (tenant_id, invoice);
-
 CREATE INDEX ix_payment_allocation_parent ON payments.payment_allocation (parent_id, parent_field, idx);
 
 CREATE INDEX ix_payment_allocation_tenant_id ON payments.payment_allocation (tenant_id);
@@ -246,8 +244,6 @@ CREATE UNIQUE INDEX uq_payment_allocation_invoice ON payments.payment_allocation
 
 CREATE INDEX ix_payment_entry_bank_account_fk ON payments.payment_entry (tenant_id, bank_account, id);
 
-CREATE INDEX ix_payment_entry_party ON payments.payment_entry (tenant_id, party);
-
 CREATE INDEX ix_payment_entry_payment_account_fk ON payments.payment_entry (tenant_id, payment_account, id);
 
 CREATE INDEX ix_payment_entry_posting_date ON payments.payment_entry (tenant_id, posting_date DESC);
@@ -257,8 +253,6 @@ CREATE INDEX ix_payment_entry_tenant_id ON payments.payment_entry (tenant_id);
 CREATE UNIQUE INDEX ix_payment_entry_tenant_id_id ON payments.payment_entry (tenant_id, id);
 
 CREATE INDEX ix_payment_entry_tenant_id_modified ON payments.payment_entry (tenant_id, modified_at DESC, id);
-
-CREATE INDEX ix_payment_settings_tenant_id ON payments.payment_settings (tenant_id);
 
 CREATE UNIQUE INDEX ix_payment_settings_tenant_id_id ON payments.payment_settings (tenant_id, id);
 

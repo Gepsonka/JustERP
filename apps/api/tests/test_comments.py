@@ -35,6 +35,7 @@ from erp_core.events import WorkerEvent
 from erp_core.jobs import RetryPolicy
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from erp_worker.dispatcher import dispatch_batch
 from erp_worker.runner import HandlerContext, run_event_handler
 from fastapi import FastAPI
@@ -134,7 +135,7 @@ async def comment_seed() -> AsyncIterator[dict[str, Any]]:
     await admin.execute("DELETE FROM meta.entity WHERE key IN ($1, $2)", ALPHA, BETA)
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t35")
     for table in ("memo", "task"):
-        await admin.execute(f"SELECT core.create_entity_table('t35', '{table}', false)")
+        await create_entity_table(admin, "t35", table)
         await admin.execute(f"ALTER TABLE t35.{table} ADD COLUMN title text")
     await admin.execute(
         "INSERT INTO meta.entity"
@@ -173,24 +174,6 @@ async def comment_seed() -> AsyncIterator[dict[str, Any]]:
             "  can_read, can_write, can_create, can_delete, can_submit, can_cancel)"
             " VALUES ($1, 'Sales User', 0, 't35', TRUE, FALSE, FALSE, FALSE, FALSE, FALSE)",
             entity_key,
-        )
-    # The core module migration (0003_comment.sql) owns this table in real
-    # environments; the guard below only covers a database whose module
-    # migrations were never applied, and is a no-op otherwise.
-    if await admin.fetchval("SELECT to_regclass('core.comment')") is None:
-        await admin.execute("SELECT core.create_entity_table('core', 'comment', false)")
-        await admin.execute(
-            "ALTER TABLE core.comment ADD COLUMN reference_entity text,"
-            " ADD COLUMN reference_id uuid,"
-            " ADD COLUMN body text CONSTRAINT comment_body_check"
-            " CHECK (char_length(body) >= 1 AND char_length(body) <= 10000),"
-            " ADD COLUMN mentions jsonb NOT NULL DEFAULT '[]',"
-            " ADD COLUMN edited_at timestamptz"
-        )
-        await admin.execute("SELECT core.apply_entity_standards('core', 'comment', false)")
-        await admin.execute(
-            "CREATE INDEX IF NOT EXISTS ix_comment_reference ON core.comment"
-            " (tenant_id, reference_entity, reference_id, created_at DESC, id DESC)"
         )
     invalidate_all_cached()
     try:

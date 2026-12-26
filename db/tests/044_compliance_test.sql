@@ -18,8 +18,7 @@ select has_column('meta', 'field', 'personal_data',
   'meta.field has personal_data');
 
 create schema t44;
-select core.create_entity_table('t44', 'doc', false);
-alter table t44.doc add column email text;
+create table t44.doc (id uuid primary key, tenant_id uuid not null, email text);
 insert into meta.entity (key, module, table_name, label, is_child, definition)
   values ('t44.Doc', 't44', 't44.doc', 'Doc', false, '{}');
 insert into meta.field
