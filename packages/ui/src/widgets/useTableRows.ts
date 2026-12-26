@@ -14,6 +14,8 @@ export interface RowActions {
   addRow: () => void;
   /** Shows an empty row below the others, not part of the document yet. Returns its key. */
   startRow: () => string;
+  /** Makes the started row part of the document, though it is still empty. */
+  keepRow: (key: string) => void;
   dropStartedRow: () => void;
   /** Returns the key of the copy. */
   duplicateRow: (key: string) => string | null;
@@ -42,6 +44,8 @@ export interface TableRowsOptions {
   rows: ChildRow[];
   columns: FieldDef[];
   onChange: (rows: ChildRow[]) => void;
+  /** A typed link of this row waits for its record: the row is not empty. */
+  hasTypedLink: (key: string) => boolean;
   /** Tells whether a row is open in the sheet. */
   onEditingChange?: (editing: boolean) => void;
 }
@@ -63,6 +67,7 @@ export function useTableRows({
   rows,
   columns,
   onChange,
+  hasTypedLink,
   onEditingChange,
 }: TableRowsOptions): TableRows {
   const { t } = useUiText();
@@ -80,9 +85,9 @@ export function useTableRows({
 
   // Several writes may happen before the next render (a widget that writes on
   // blur, right before the sheet closes): each needs the rows of the last one.
-  const latest = useRef({ rows, keys, columns, onChange, startedKey, opened, t });
+  const latest = useRef({ rows, keys, columns, onChange, hasTypedLink, startedKey, opened, t });
   useEffect(() => {
-    latest.current = { rows, keys, columns, onChange, startedKey, opened, t };
+    latest.current = { rows, keys, columns, onChange, hasTypedLink, startedKey, opened, t };
   });
 
   const commit = useCallback((next: ChildRow[], nextKeys: string[] = latest.current.keys) => {
@@ -101,6 +106,13 @@ export function useTableRows({
       latest.current.opened = next;
       setOpened(next);
       if (next !== null) setLastOpened(next.key);
+    };
+    const isBlank = (key: string, row: ChildRow | undefined): boolean =>
+      isEmptyRow(row) && !latest.current.hasTypedLink(key);
+    const keepRow = (key: string): void => {
+      if (key !== latest.current.startedKey) return;
+      start(null);
+      commit([...latest.current.rows, {}], [...latest.current.keys, key]);
     };
     const without = (key: string): void => {
       const { rows: before, keys: known } = latest.current;
@@ -135,7 +147,7 @@ export function useTableRows({
         setCell(key, column, cell);
         const { rows: after, keys: known } = latest.current;
         const last = after.at(-1);
-        if (known.at(-1) === key && last?.id === undefined && isEmptyRow(last)) {
+        if (known.at(-1) === key && last?.id === undefined && isBlank(key, last)) {
           without(key);
           start(key);
         }
@@ -150,6 +162,7 @@ export function useTableRows({
         start(key);
         return key;
       },
+      keepRow,
       dropStartedRow: () => start(null),
       duplicateRow: (key) => {
         const { rows: before, keys: known, columns: defs } = latest.current;
@@ -176,10 +189,7 @@ export function useTableRows({
       removeRow,
       openRow: (key) => {
         const isNew = key === latest.current.startedKey;
-        if (isNew) {
-          start(null);
-          commit([...latest.current.rows, {}], [...latest.current.keys, key]);
-        }
+        keepRow(key);
         open({ key, isNew });
       },
       closeRow: () => {
@@ -187,7 +197,7 @@ export function useTableRows({
         // input never blurs it.
         if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
         const { opened: closing, rows: now, keys: known } = latest.current;
-        if (closing?.isNew === true && isEmptyRow(now[known.indexOf(closing.key)])) {
+        if (closing?.isNew === true && isBlank(closing.key, now[known.indexOf(closing.key)])) {
           removeRow(closing.key);
         }
         open(null);

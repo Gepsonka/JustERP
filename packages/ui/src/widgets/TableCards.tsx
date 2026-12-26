@@ -4,6 +4,7 @@ import type { JSX, RefObject } from "react";
 import { Button } from "../components/ui/button.js";
 import { useUiText } from "../text.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { LinkRow } from "./PendingLinksScope.js";
 import type { GridColumn } from "./table-columns.js";
 import { TableRowCard } from "./TableRowCard.js";
 import type { ChildRow, TableRows } from "./useTableRows.js";
@@ -68,19 +69,20 @@ export function TableCards(props: TableCardsProps): JSX.Element {
           {rows.map((row, index) => {
             const key = table.keys[index] ?? "";
             return (
-              <TableRowCard
-                key={key}
-                {...view}
-                row={row}
-                index={index}
-                count={rows.length}
-                buttonId={cardId(controlId, key)}
-                problems={Object.values(props.rowErrors?.[index] ?? {})}
-                onOpen={() => actions.openRow(key)}
-                onMove={(to) => actions.moveRow(key, to - index)}
-                onRemove={() => actions.removeRow(key)}
-                onGone={(event) => onGone(event, key)}
-              />
+              <LinkRow key={key} table={def.name} rowKey={key}>
+                <TableRowCard
+                  {...view}
+                  row={row}
+                  index={index}
+                  count={rows.length}
+                  buttonId={cardId(controlId, key)}
+                  problems={Object.values(props.rowErrors?.[index] ?? {})}
+                  onOpen={() => actions.openRow(key)}
+                  onMove={(to) => actions.moveRow(key, to - index)}
+                  onRemove={() => actions.removeRow(key)}
+                  onGone={(event) => onGone(event, key)}
+                />
+              </LinkRow>
             );
           })}
         </ol>

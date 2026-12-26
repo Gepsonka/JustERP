@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { LinkOption, LinkWidgetExtra } from "./LinkWidget.js";
 
 const NO_OPTIONS: LinkOption[] = [];
@@ -8,9 +8,8 @@ export interface LinkSearch {
   /** The options answer exactly what is typed now. */
   settled: boolean;
   pending: boolean;
+  /** The search for what is typed now did not work. */
   failed: boolean;
-  /** Searches at once, without waiting for more typing; `null` when a newer search took over. */
-  searchNow: (query: string) => Promise<LinkOption[] | null>;
 }
 
 /** Text a match can be known by, compared without case. */
@@ -26,17 +25,26 @@ export function onlyMatch(options: LinkOption[], text: string): LinkOption | und
   return options.length === 1 ? options[0] : undefined;
 }
 
+/** The search of a widget that has its options and no callback to ask for more. */
+export function searchLocally(options: LinkOption[], text: string): Promise<LinkOption[]> {
+  const wanted = text.trim().toLocaleLowerCase();
+  return Promise.resolve(
+    options.filter(({ label, name }) =>
+      `${label} ${name ?? ""}`.toLocaleLowerCase().includes(wanted),
+    ),
+  );
+}
+
 /**
  * Options for the typed text, searched through `extra.onSearch` a moment after
- * the last keystroke. A newer search aborts the one before it, and a failed
- * one keeps the previous options.
+ * the last keystroke. A newer search aborts the one before it, and so does
+ * closing the box (an empty query); a failed one keeps the previous options.
  */
 export function useLinkSearch(query: string, extra: LinkWidgetExtra): LinkSearch {
   const { onSearch, searchDelay = 250, initialOptions = NO_OPTIONS } = extra;
   const [result, setResult] = useState<{ query: string; options: LinkOption[] } | null>(null);
   const [pending, setPending] = useState(false);
-  const [failed, setFailed] = useState(false);
-  const running = useRef<AbortController | null>(null);
+  const [failedQuery, setFailedQuery] = useState<string | null>(null);
   // The renderer builds a fresh callback every render: only typing may
   // restart the wait.
   const search = useRef(onSearch);
@@ -44,44 +52,38 @@ export function useLinkSearch(query: string, extra: LinkWidgetExtra): LinkSearch
     search.current = onSearch;
   });
 
-  const searchNow = useCallback(async (text: string): Promise<LinkOption[] | null> => {
-    running.current?.abort();
-    if (search.current === undefined) return null;
-    const controller = new AbortController();
-    running.current = controller;
-    setPending(true);
-    setFailed(false);
-    try {
-      const options = await search.current(text, controller.signal);
-      if (controller.signal.aborted) return null;
-      setResult({ query: text, options });
-      setPending(false);
-      return options;
-    } catch {
-      if (controller.signal.aborted) return null;
-      setFailed(true);
-      setPending(false);
-      return [];
-    }
-  }, []);
-
   const blank = query.trim() === "";
   const remote = onSearch !== undefined;
   useEffect(() => {
     if (blank || !remote) return;
-    const timer = setTimeout(() => void searchNow(query), searchDelay);
-    return () => clearTimeout(timer);
-  }, [query, blank, remote, searchDelay, searchNow]);
-  useEffect(() => () => running.current?.abort(), []);
+    const controller = new AbortController();
+    const { signal } = controller;
+    const run = async (): Promise<void> => {
+      if (search.current === undefined) return;
+      setPending(true);
+      setFailedQuery(null);
+      try {
+        const options = await search.current(query, signal);
+        if (!signal.aborted) setResult({ query, options });
+      } catch {
+        if (!signal.aborted) setFailedQuery(query);
+      }
+      if (!signal.aborted) setPending(false);
+    };
+    const timer = setTimeout(() => void run(), searchDelay);
+    return () => {
+      clearTimeout(timer);
+      controller.abort();
+    };
+  }, [query, blank, remote, searchDelay]);
 
   if (blank || !remote) {
-    return { options: initialOptions, settled: true, pending: false, failed: false, searchNow };
+    return { options: initialOptions, settled: true, pending: false, failed: false };
   }
   return {
     options: result?.options ?? initialOptions,
-    settled: result?.query === query && !pending,
+    settled: result?.query === query && !pending && failedQuery !== query,
     pending,
-    failed,
-    searchNow,
+    failed: failedQuery === query && !pending,
   };
 }

@@ -334,9 +334,9 @@ describe("LinkWidget", () => {
     );
     await user.tab();
     await user.keyboard("o{Enter}");
-    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    expect(await screen.findByRole("alert")).toHaveTextContent("“o” matches several records");
     expect(onChange).not.toHaveBeenCalled();
-    await user.keyboard("{Backspace}globex{Enter}");
+    await user.keyboard("globex{Enter}");
     await waitFor(() => expect(onChange).toHaveBeenCalledWith("c2"));
   });
 

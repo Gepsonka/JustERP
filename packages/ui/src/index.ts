@@ -171,6 +171,9 @@ export { JsonWidget } from "./widgets/JsonWidget.js";
 export { LinkWidget } from "./widgets/LinkWidget.js";
 export { LINK_LABEL_TTL_MS, clearLinkLabelCache, useLinkLabel } from "./widgets/link-labels.js";
 export type { LinkOption, LinkWidgetExtra } from "./widgets/LinkWidget.js";
+export { PendingLinks, linkProblem } from "./widgets/pending-links.js";
+export type { LinkPlace, PendingLink } from "./widgets/pending-links.js";
+export { PendingLinksScope } from "./widgets/PendingLinksScope.js";
 export { MultiSelectWidget } from "./widgets/MultiSelectWidget.js";
 export {
   CurrencyWidget,

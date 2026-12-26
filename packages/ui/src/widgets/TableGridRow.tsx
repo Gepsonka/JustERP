@@ -22,6 +22,7 @@ import {
 import { TableCell, TableRow } from "../components/ui/table.js";
 import { useUiText } from "../text.js";
 import { type RowCommand, SHORTCUTS } from "./grid-keys.js";
+import { LinkRow } from "./PendingLinksScope.js";
 import type { GridColumn } from "./table-columns.js";
 import {
   type CellContext,
@@ -36,6 +37,8 @@ import type { ChildRow, RowActions } from "./useTableRows.js";
 /** The same for every row, and the same object until the table itself changes. */
 export interface GridView extends CellContext {
   gridId: string;
+  /** Name of the table field. */
+  table: string;
   columns: GridColumn[];
   /** Labels of all columns, for problems in columns the grid does not show. */
   labels: Record<string, string>;
@@ -104,7 +107,7 @@ function TableGridRowInner({
   const problems = Object.entries(errors);
   const messageId = (column: string): string => `${gridId}-${rowKey}-${column}-problem`;
   return (
-    <>
+    <LinkRow table={view.table} rowKey={rowKey}>
       <TableRow
         data-row={rowKey}
         className={cn(
@@ -212,7 +215,7 @@ function TableGridRowInner({
           </TableCell>
         </TableRow>
       )}
-    </>
+    </LinkRow>
   );
 }
 

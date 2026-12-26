@@ -20,9 +20,17 @@ import {
   type I18nContextValue,
   type WorkflowTransition,
 } from "@justerp/engine";
-import { clearLinkLabelCache } from "@justerp/ui";
+import { clearLinkLabelCache, type PendingLinks } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type SyntheticEvent,
+} from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
@@ -201,6 +209,8 @@ export interface DocumentActionsOptions {
   isSubmittable?: boolean;
   /** A child row is open in its own sheet: keep what is on screen until it closes. */
   rowOpen?: boolean;
+  /** Names typed into link fields that still wait for their record. */
+  links: PendingLinks;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -240,6 +250,7 @@ export function useDocumentActions({
   docstatus = null,
   isSubmittable = false,
   rowOpen = false,
+  links,
   reloadDocument,
 }: DocumentActionsOptions) {
   const navigate = useNavigate();
@@ -293,9 +304,20 @@ export function useDocumentActions({
   const {
     handleSubmit,
     setError,
-    reset,
+    reset: resetForm,
     formState: { isDirty, isSubmitting, errors },
   } = form;
+  const reset = useCallback(
+    (values: Record<string, unknown>): void => {
+      // They were typed for the values that go away here.
+      links.cancelAll();
+      resetForm(values);
+    },
+    [links, resetForm],
+  );
+  /** A typed name is unsaved input too, though the form's values do not have it yet. */
+  const hasTypedLinks = useSyncExternalStore(links.subscribe, links.all).size > 0;
+  const [settlingLinks, setSettlingLinks] = useState(false);
 
   // Server-state adoption (issues 274, 287): refetches land here through
   // the query cache — after our own actions, realtime-hint invalidations
@@ -314,9 +336,9 @@ export function useDocumentActions({
   // this: identical refetches never raise the banner.
   useEffect(() => {
     if (version === syncedVersion.current && doc === lastServerDoc.current) return;
-    // The rows must not change under an open row. A dirty form goes on to the
-    // banner below; a clean one adopts the new state once the row is closed.
-    if (rowOpen && !isDirty) return;
+    // The rows must not change under an open row or a typed name. A dirty form
+    // goes on to the banner below; a clean one adopts the new state afterwards.
+    if ((rowOpen || hasTypedLinks) && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
     lastServerDoc.current = doc;
     if (doc === undefined) {
@@ -374,7 +396,7 @@ export function useDocumentActions({
     // Same-version adopts leave `currentVersion` unchanged, so bump the
     // nonce so attachment widgets rehydrate the adopted raw ids.
     if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
-  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, meta, reset]);
+  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, hasTypedLinks, meta, reset]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
@@ -565,7 +587,7 @@ export function useDocumentActions({
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     try {
-      const version = isDirty ? await saveEdits() : currentVersion;
+      const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
       if (version === null) return;
       const attempt = attemptFor(action, {
         version,
@@ -578,12 +600,33 @@ export function useDocumentActions({
   }
 
   /**
+   * Nothing is saved without what was typed: waits for the searches of typed
+   * names. `false` when one found no clear match; its field says so then.
+   */
+  async function linksSettled(): Promise<boolean> {
+    if (!hasTypedLinks) return true;
+    setSettlingLinks(true);
+    const settled = await links.settled();
+    setSettlingLinks(false);
+    if (!settled) noteFailure();
+    return settled;
+  }
+
+  /** The Save button, and Enter in a field. */
+  async function save(event?: SyntheticEvent): Promise<void> {
+    event?.preventDefault();
+    if (settlingLinks || !(await linksSettled())) return;
+    await handleSubmit(onSubmit, noteFailure)();
+  }
+
+  /**
    * First step of every action on the document: the server acts on what it
    * has stored, so edits in the form are checked and saved before. Resolves
    * to the version to act on, or null when they could not be saved; the
    * action must not run then.
    */
   async function saveEdits(): Promise<number | null> {
+    if (!(await linksSettled())) return null;
     const values = await new Promise<Record<string, unknown> | null>((resolve) => {
       void handleSubmit(
         (valid) => resolve(valid),
@@ -594,7 +637,8 @@ export function useDocumentActions({
       noteFailure();
       return null;
     }
-    if (!isDirty) return currentVersion;
+    // A typed name may have become a value just now, after this render.
+    if (!isDirty && !hasTypedLinks) return currentVersion;
     // The fields stay locked until the action is through: it replaces them.
     setTransitioning(true);
     const saved = await saveDocument(values);
@@ -714,7 +758,7 @@ export function useDocumentActions({
       }
       if (action === "cancel") {
         const reason = options?.reason?.trim() ?? "";
-        const version = isDirty ? await saveEdits() : currentVersion;
+        const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
         if (version === null) return;
         const attempt = attemptFor("cancel", {
           version,
@@ -776,11 +820,11 @@ export function useDocumentActions({
 
   return {
     form,
-    handleSubmit,
+    save,
     setError,
     reset,
-    isDirty,
-    isSubmitting,
+    isDirty: isDirty || hasTypedLinks,
+    isSubmitting: isSubmitting || settlingLinks,
     errors,
     serverError,
     setServerError,
@@ -807,8 +851,6 @@ export function useDocumentActions({
     runGuarded,
     onTransition,
     onLifecycleAction,
-    saveDocument,
-    onSubmit,
     onReload,
   };
 }

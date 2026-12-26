@@ -1,6 +1,6 @@
 import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import { Check, ChevronsUpDown, X } from "lucide-react";
-import { type JSX, type KeyboardEvent, useRef, useState } from "react";
+import { type JSX, type KeyboardEvent, useEffect, useRef, useState } from "react";
 import { cn } from "../cn.js";
 import { ErrorBoundary } from "../components/error-boundary.js";
 import { Button } from "../components/ui/button.js";
@@ -24,7 +24,9 @@ import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 import { type LoadLabel, useLinkLabel, writeLinkLabelCache } from "./link-labels.js";
 import { moveFocus } from "./move-focus.js";
-import { onlyMatch, useLinkSearch } from "./useLinkSearch.js";
+import { linkProblem } from "./pending-links.js";
+import { PendingLinksScope, usePendingLink, usePendingLinks } from "./PendingLinksScope.js";
+import { searchLocally, useLinkSearch } from "./useLinkSearch.js";
 
 /** One searchable target of a `link` field. */
 export interface LinkOption {
@@ -95,9 +97,9 @@ function startsSearch(event: KeyboardEvent): boolean {
  * popover holds a Command list that searches the target entity through
  * `onSearch`. Typing on the closed box starts the search, arrow keys move,
  * Enter picks, Tab picks and goes on to the next control, Escape closes, and
- * Backspace or Delete on the closed box clears it. Both picking keys wait for
- * the answer to what was typed last, so that a fast typist never gets the
- * match of an earlier keystroke; then only an unmistakable match is taken.
+ * Backspace or Delete on the closed box clears it. Neither picking key waits
+ * for the search: when it has not answered what was typed last, the text stays
+ * in the box as pending ({@link PendingLinks}) and its record follows.
  */
 export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const { value, onChange, extra, appearance = "field" } = props;
@@ -112,12 +114,34 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const list = useRef<HTMLDivElement>(null);
   /** The focus already went where it belongs when the popover closed. */
   const focusPlaced = useRef(false);
+  const links = usePendingLinks();
+  const { place, link: typed } = usePendingLink(props.fieldName);
   const selectedId = typeof value === "string" && value !== "" ? value : null;
   const storedLabel = useLinkLabel(selectedId, extra.loadLabel);
+  const filled = selectedId !== null || typed !== null;
+  const inCell = appearance === "cell";
   const selectedLabel =
     selectedId === null
       ? null
       : (options.find((option) => option.id === selectedId)?.label ?? storedLabel ?? "…");
+
+  /** Searching again takes over from an answer that is still on its way. */
+  function openWith(text: string): void {
+    if (typed?.state === "searching") dropTyped();
+    setQuery(text);
+    setOpen(true);
+  }
+
+  // Discarded, reloaded or edited elsewhere: the text belonged to the old value.
+  const outdated = typed !== null && typed.value !== selectedId;
+  useEffect(() => {
+    if (outdated) links.cancel(place);
+  }, [outdated, links, place]);
+
+  function clear(): void {
+    links.cancel(place);
+    onChange(null);
+  }
 
   /** Closes the search; `direction` goes on to the next or previous control. */
   function close(direction?: 1 | -1): void {
@@ -131,37 +155,54 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   }
 
   function pick(option: LinkOption, direction?: 1 | -1): void {
-    writeLinkLabelCache(option.id, option.label);
-    onChange(option.id);
+    links.cancel(place);
+    write(option);
     close(direction);
   }
 
-  /** The search has not answered yet: look now, and take only a clear match. */
-  async function pickTyped(direction?: 1 | -1): Promise<void> {
-    const found = await search.searchNow(query);
-    const match = found === null ? undefined : onlyMatch(found, query);
-    if (match !== undefined) pick(match, direction);
+  function write(option: LinkOption): void {
+    writeLinkLabelCache(option.id, option.label);
+    onChange(option.id);
+  }
+
+  /** The value stays; a row that held nothing but the typed text is empty again. */
+  function dropTyped(): void {
+    if (typed === null) return;
+    links.cancel(place);
+    if (inCell) onChange(value);
+  }
+
+  /** Goes on with the text as it is: its record follows, or a message does. */
+  function leaveTyped(text: string): void {
+    if (search.settled && options.length === 0) {
+      links.refuse(place, text, selectedId);
+      return;
+    }
+    const lookUp = extra.onSearch ?? ((wanted: string) => searchLocally(options, wanted));
+    links.ask(place, { text, value: selectedId, search: lookUp, write });
   }
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;
     const tab = event.key === "Tab" && !compact;
     if (!tab && event.key !== "Enter") return;
+    event.preventDefault();
     const direction = tab ? (event.shiftKey ? -1 : 1) : props.advanceOnPick ? 1 : undefined;
-    if (!search.settled) {
-      event.preventDefault();
-      void pickTyped(direction);
-      return;
-    }
-    if (tab && query.trim() === "") {
-      event.preventDefault();
+    const text = query.trim();
+    if (tab && text === "") {
       close(direction);
       return;
     }
     const active = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    const option = options.find(({ id }) => id === active?.dataset.option);
-    event.preventDefault();
-    if (option !== undefined) pick(option, direction);
+    const option = search.settled
+      ? options.find(({ id }) => id === active?.dataset.option)
+      : undefined;
+    if (option !== undefined) {
+      pick(option, direction);
+    } else if (text !== "") {
+      leaveTyped(text);
+      close(direction);
+    }
   }
 
   function onTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>): void {
@@ -169,20 +210,25 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     if (startsSearch(event)) {
       // The browser would type the letter into the search box a second time.
       event.preventDefault();
-      setQuery(event.key);
-      setOpen(true);
-    } else if ((event.key === "Backspace" || event.key === "Delete") && selectedId !== null) {
+      openWith(event.key);
+    } else if ((event.key === "Backspace" || event.key === "Delete") && filled) {
       event.preventDefault();
-      onChange(null);
+      clear();
+    } else if (event.key === "Escape" && typed !== null) {
+      event.preventDefault();
+      dropTyped();
     }
   }
 
   const isOpen = open && !props.locked;
   const onOpenChange = (next: boolean): void => {
-    setOpen(next);
-    if (!next) setQuery("");
+    if (next) {
+      openWith(typed?.text ?? "");
+      return;
+    }
+    setOpen(false);
+    setQuery("");
   };
-  const inCell = appearance === "cell";
   const triggerButton = (
     <Button
       id={props.controlId}
@@ -195,16 +241,18 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       aria-required={props.required}
       aria-invalid={props.error !== undefined}
       aria-describedby={props.describedBy}
+      aria-busy={typed?.state === "searching" ? true : undefined}
       disabled={props.locked || props.disabled}
       onKeyDown={onTriggerKeyDown}
       className={cn(
         "h-9 flex-1 justify-between px-3 font-normal max-md:min-w-0",
-        selectedLabel === null && "text-muted-foreground",
+        // Typed, but no record yet: not the look of a value that is there.
+        (selectedLabel === null || typed?.state === "searching") && "text-muted-foreground",
         errorClass(props.error),
         props.className,
       )}
     >
-      <span className="truncate">{selectedLabel ?? props.placeholder}</span>
+      <span className="truncate">{typed?.text ?? selectedLabel ?? props.placeholder}</span>
       <ChevronsUpDown className="size-4 shrink-0 opacity-50" aria-hidden="true" />
     </Button>
   );
@@ -237,9 +285,11 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
         <CommandEmpty>
           {query.trim() === ""
             ? t("ui.link.type_to_search")
-            : search.settled
-              ? t("ui.link.no_matches")
-              : t("ui.link.searching")}
+            : search.failed
+              ? t("ui.link.search_failed")
+              : search.settled
+                ? t("ui.link.no_matches")
+                : t("ui.link.searching")}
         </CommandEmpty>
         <CommandList ref={list} aria-label={props.fieldLabel}>
           {options.map((option) => (
@@ -267,14 +317,9 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
           ))}
         </CommandList>
       </Command>
-      {search.pending && options.length > 0 ? (
+      {options.length > 0 && (search.pending || search.failed) ? (
         <p className="border-t border-border px-3 py-1 text-sm text-muted-foreground" role="status">
-          {t("ui.link.searching")}
-        </p>
-      ) : null}
-      {search.failed && !search.pending ? (
-        <p className="border-t border-border px-3 py-1 text-sm text-muted-foreground" role="status">
-          {t("ui.link.search_failed")}
+          {t(search.pending ? "ui.link.searching" : "ui.link.search_failed")}
         </p>
       ) : null}
     </ErrorBoundary>
@@ -313,7 +358,9 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
             onEscapeKeyDown={(event) => {
               event.preventDefault();
               // Still fading out: this Escape is for wherever the focus is now.
-              if (isOpen) close();
+              if (!isOpen) return;
+              dropTyped();
+              close();
             }}
             onCloseAutoFocus={(event) => {
               if (focusPlaced.current) event.preventDefault();
@@ -324,7 +371,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
           </PopoverContent>
         </Popover>
       )}
-      {selectedId !== null && !props.locked && !(inCell && props.required) ? (
+      {filled && !props.locked && !(inCell && props.required) ? (
         <Button
           type="button"
           variant="ghost"
@@ -333,8 +380,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
           tabIndex={inCell ? -1 : undefined}
           aria-label={t("ui.link.clear", { label: props.ariaLabel ?? props.fieldLabel })}
           onClick={() => {
-            onChange(null);
-            setQuery("");
+            clear();
             // This button goes away with the value.
             trigger.current?.focus();
           }}
@@ -352,10 +398,17 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
  * `onSearch` / `loadLabel`, and the value sent to the API is the plain UUID.
  */
 export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
-  const { def, value, onChange, error } = props;
+  return (
+    <PendingLinksScope>
+      <LinkField {...props} />
+    </PendingLinksScope>
+  );
+}
+
+function LinkField(props: WidgetProps & LinkWidgetExtra): JSX.Element {
+  const { def, value, onChange } = props;
   const { t } = useUiText();
-  const locked = isLocked(def, props);
-  const placeholder = def.options?.placeholder ?? t("ui.link.search");
+  const error = useLinkError(def.name, props.error);
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
@@ -365,11 +418,11 @@ export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
           fieldName={def.name}
           fieldLabel={fieldLabel(def)}
           required={def.required}
-          locked={locked}
+          locked={isLocked(def, props)}
           readOnly={props.readOnly}
           disabled={props.disabled}
           error={error}
-          placeholder={placeholder}
+          placeholder={def.options?.placeholder ?? t("ui.link.search")}
           value={value}
           onChange={onChange}
           extra={props}
@@ -377,4 +430,11 @@ export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
       )}
     </FieldShell>
   );
+}
+
+/** What the field says: a typed text that waits comes before "is required". */
+export function useLinkError(field: string, error: string | undefined): string | undefined {
+  const { t } = useUiText();
+  const { link } = usePendingLink(field);
+  return link === null ? error : (linkProblem(t, link) ?? undefined);
 }

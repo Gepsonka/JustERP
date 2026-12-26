@@ -1,15 +1,17 @@
 import type { FieldDef, LayoutNode, WidgetProps } from "@justerp/engine";
-import { type JSX, useMemo, useRef } from "react";
+import { type JSX, useEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, isLocked } from "./field.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { linkProblem, type PendingLink } from "./pending-links.js";
+import { PendingLinksScope, usePendingLinks } from "./PendingLinksScope.js";
 import { gridColumns } from "./table-columns.js";
 import { type RowErrors, TableCards, cardId } from "./TableCards.js";
 import { TableGrid } from "./TableGrid.js";
 import { TableRowSheet } from "./TableRowSheet.js";
 import { TableTotals } from "./TableTotals.js";
-import { type ChildRow, useTableRows } from "./useTableRows.js";
+import { type ChildRow, type TableRows, useTableRows } from "./useTableRows.js";
 
 const NO_COLUMNS: FieldDef[] = [];
 
@@ -43,6 +45,14 @@ export interface TableWidgetExtra {
  * holds every column of a row. Columns come from `options.fields`.
  */
 export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element {
+  return (
+    <PendingLinksScope>
+      <TableField {...props} />
+    </PendingLinksScope>
+  );
+}
+
+function TableField(props: WidgetProps & TableWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;
   const { t } = useUiText();
   const compact = useIsCompact();
@@ -51,13 +61,19 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
   const { viewColumns } = props;
   const shown = useMemo(() => gridColumns(columns, viewColumns), [columns, viewColumns]);
   const rows = asRows(value);
+  const links = usePendingLinks();
   const table = useTableRows({
     rows,
     columns,
     onChange,
+    hasTypedLink: (key) => links.hasRow(def.name, key),
     onEditingChange: props.onEditingChange,
   });
   const { actions, openIndex } = table;
+  const typedLinks = useTypedLinks(def.name, rows, table);
+  const rowErrors = withTypedLinks(props.rowErrors, typedLinks, table.keys, (link) =>
+    linkProblem(t, link),
+  );
   const openKey = table.keys[openIndex] ?? "";
   const addButton = useRef<HTMLButtonElement>(null);
   /** Where the focus was when a row of the grid was opened. */
@@ -99,7 +115,7 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
                 {...shared}
                 shown={shown}
                 locked={locked}
-                rowErrors={props.rowErrors}
+                rowErrors={rowErrors}
                 onGone={restoreFocus}
               />
             ) : (
@@ -109,7 +125,7 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
                 // A save must not swap the controls for text and back.
                 locked={props.readOnly === true || def.read_only === true}
                 busy={props.disabled === true}
-                rowErrors={props.rowErrors}
+                rowErrors={rowErrors}
                 onOpenRow={(from) => {
                   opener.current = from;
                 }}
@@ -132,7 +148,8 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
               row={rows[openIndex]}
               index={openIndex}
               count={rows.length}
-              errors={props.rowErrors?.[openIndex]}
+              errors={rowErrors?.[openIndex]}
+              rowKey={openKey}
               formValues={props.formValues}
               onCell={(column, cell) => actions.setCell(openKey, column, cell)}
               onRemove={() => {
@@ -147,4 +164,51 @@ export function TableWidget(props: WidgetProps & TableWidgetExtra): JSX.Element 
       }}
     </FieldShell>
   );
+}
+
+/**
+ * The typed links of this table that wait for their record. One of a removed
+ * row, or of a cell that holds something else by now, is forgotten here: on
+ * phones nothing else of the row may be on the page.
+ */
+function useTypedLinks(name: string, rows: ChildRow[], table: TableRows): PendingLink[] {
+  const links = usePendingLinks();
+  const all = useSyncExternalStore(links.subscribe, links.all);
+  const typed = useMemo(
+    () => [...all.values()].filter(({ place }) => place.row?.table === name),
+    [all, name],
+  );
+  useEffect(() => {
+    for (const { place, value } of typed) {
+      const key = place.row?.key ?? "";
+      if (key === table.startedKey) {
+        // There is something in it now, so Enter may start the next one.
+        table.actions.keepRow(key);
+        continue;
+      }
+      const row = rows[table.keys.indexOf(key)];
+      if (row === undefined || (row[place.field] ?? null) !== value) links.cancel(place);
+    }
+  });
+  return typed;
+}
+
+/** The form's messages, with what is wrong with a typed link in place of "is required". */
+function withTypedLinks(
+  errors: RowErrors | undefined,
+  typed: PendingLink[],
+  keys: string[],
+  problemOf: (link: PendingLink) => string | null,
+): RowErrors | undefined {
+  if (typed.length === 0) return errors;
+  const all = [...(errors ?? [])];
+  for (const link of typed) {
+    const { place } = link;
+    const at = keys.indexOf(place.row?.key ?? "");
+    if (at === -1) continue;
+    const others = Object.entries(all[at] ?? {}).filter(([column]) => column !== place.field);
+    const problem = problemOf(link);
+    all[at] = Object.fromEntries(problem === null ? others : [...others, [place.field, problem]]);
+  }
+  return all;
 }

@@ -42,6 +42,9 @@ import {
   AttachmentWidget,
   HideFieldLabels,
   Label,
+  linkProblem,
+  PendingLinks,
+  PendingLinksScope,
   Skeleton,
   StatusBadge,
   Tabs,
@@ -455,6 +458,7 @@ interface FormFrame {
   totalsTable: string | undefined;
   /** Counts failed saves: a tab strip opens the tab with the first problem. */
   failures: number;
+  links: PendingLinks;
   onRowOpenChange: (open: boolean) => void;
 }
 
@@ -462,6 +466,7 @@ const FormFrameContext = createContext<FormFrame>({
   totals: [],
   totalsTable: undefined,
   failures: 0,
+  links: new PendingLinks(),
   onRowOpenChange: () => undefined,
 });
 
@@ -592,6 +597,7 @@ function FormBody({
 }: FormBodyProps): JSX.Element {
   const { t } = useI18n();
   const [rowOpen, setRowOpen] = useState(false);
+  const [links] = useState(() => new PendingLinks());
   // A workflow state is no field value: only a plain `status` has choices.
   const statusField =
     workflowState === null ? meta.fields.find((field) => field.name === "status") : undefined;
@@ -608,11 +614,12 @@ function FormBody({
     docstatus,
     isSubmittable,
     rowOpen,
+    links,
     reloadDocument,
   });
   const {
     form,
-    handleSubmit,
+    save,
     reset,
     isDirty,
     isSubmitting,
@@ -637,7 +644,6 @@ function FormBody({
     canAmend,
     onTransition,
     onLifecycleAction,
-    onSubmit,
     onReload,
   } = actions;
   // The activity rail shows the document timeline and comment composer
@@ -657,8 +663,8 @@ function FormBody({
     [meta, layout],
   );
   const frame = useMemo<FormFrame>(
-    () => ({ totals, totalsTable, failures, onRowOpenChange: setRowOpen }),
-    [totals, totalsTable, failures],
+    () => ({ totals, totalsTable, failures, links, onRowOpenChange: setRowOpen }),
+    [totals, totalsTable, failures, links],
   );
   useUnsavedChanges(isDirty);
   const root = useRef<HTMLElement>(null);
@@ -669,7 +675,8 @@ function FormBody({
     onNothingShown: () => {
       // The field with the problem is not on the page (hidden by the layout
       // or by a condition): name the problem, or Save would do nothing.
-      const problems = errorMessages(form.formState.errors);
+      const typed = [...links.all().values()].map((link) => linkProblem(t, link) ?? "");
+      const problems = [...errorMessages(form.formState.errors), ...typed];
       if (problems.length === 0) return;
       setServerError(t("form.problem.hidden", { problems: problems.join(" ") }));
       noteFailure();
@@ -776,7 +783,7 @@ function FormBody({
         type="button"
         disabled={isSubmitting || !stateEditable || transitioning}
         title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
-        onClick={() => void handleSubmit(onSubmit, noteFailure)()}
+        onClick={() => void save()}
       >
         {t(isSubmitting ? "form.actions.saving" : "form.actions.save")}
       </Button>
@@ -976,21 +983,19 @@ function FormBody({
           )}
         >
           <FormProvider {...form}>
-            <form
-              onSubmit={(event) => void handleSubmit(onSubmit, noteFailure)(event)}
-              className="flex flex-col gap-4"
-              noValidate
-            >
+            <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4" noValidate>
               <WorkflowLockContext.Provider value={lock}>
                 <FormFrameContext.Provider value={frame}>
-                  <FormNodes
-                    entity={entity}
-                    meta={meta}
-                    nodes={layout}
-                    saving={isSubmitting || transitioning}
-                    form={form}
-                    documentId={settingsMode ? null : documentId}
-                  />
+                  <PendingLinksScope links={links}>
+                    <FormNodes
+                      entity={entity}
+                      meta={meta}
+                      nodes={layout}
+                      saving={isSubmitting || transitioning}
+                      form={form}
+                      documentId={settingsMode ? null : documentId}
+                    />
+                  </PendingLinksScope>
                 </FormFrameContext.Provider>
               </WorkflowLockContext.Provider>
               {/* Plain (non-field) attachments (§20): the entity opts in
@@ -1196,13 +1201,14 @@ function TabSet({ entity, meta, node, saving, form, documentId }: TabSetProps): 
   );
   const [active, setActive] = useState(tabs[0]?.tab.id ?? "");
   // A failed save opens the tab with the problem if the open one has none.
-  const { failures } = useContext(FormFrameContext);
+  const { failures, links } = useContext(FormFrameContext);
   const { errors } = useFormState({ control: form.control });
   const [seenFailures, setSeenFailures] = useState(failures);
   if (failures !== seenFailures) {
     setSeenFailures(failures);
+    const typed = [...links.all().values()].map(({ place }) => place.row?.table ?? place.field);
     const hasProblem = (tab: LayoutNode): boolean =>
-      shownFields([tab]).some((name) => errors[name] !== undefined);
+      shownFields([tab]).some((name) => errors[name] !== undefined || typed.includes(name));
     const open = tabs.find((tab) => tab.tab.id === active) ?? tabs[0];
     const troubled = tabs.find(hasProblem);
     if (troubled !== undefined && open !== undefined && !hasProblem(open)) {

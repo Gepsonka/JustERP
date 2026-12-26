@@ -11,6 +11,7 @@ import { DataWidget } from "./DataWidget.js";
 import { FieldShell, ShowFieldLabels } from "./field.js";
 import { FieldText } from "./FieldText.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { LinkRow } from "./PendingLinksScope.js";
 import { cardColumns } from "./table-columns.js";
 import type { RowViewProps } from "./TableCards.js";
 import type { ChildRow } from "./useTableRows.js";
@@ -20,6 +21,7 @@ const TEXT_ONLY_TYPES = new Set(["dynamic_link", "attachment", "image"]);
 
 export interface TableRowSheetProps extends RowViewProps {
   def: FieldDef;
+  rowKey: string;
   /** The open row; the sheet is closed without one. */
   row: ChildRow | undefined;
   index: number;
@@ -38,6 +40,7 @@ export interface TableRowSheetProps extends RowViewProps {
 /** All columns of one child row, each with the widget a form would show. */
 export function TableRowSheet({
   def,
+  rowKey,
   row,
   index,
   count,
@@ -93,24 +96,26 @@ export function TableRowSheet({
           </SheetTitle>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4">
-          <ShowFieldLabels>
-            {columnOrder.map((column) => (
-              <RowField
-                key={column.name}
-                entity={def.target ?? ""}
-                column={column}
-                value={row?.[column.name] ?? null}
-                error={errors?.[column.name]}
-                // Text widgets write "" when they are emptied; a cell is empty as `null`.
-                onChange={(cell) => onCell(column.name, cell === "" ? null : cell)}
-                currency={currency}
-                readOnly={locked || column.read_only === true}
-                formValues={{ ...formValues, ...row }}
-                {...(locale === undefined ? {} : { locale })}
-                {...columnExtras?.(column)}
-              />
-            ))}
-          </ShowFieldLabels>
+          <LinkRow table={def.name} rowKey={rowKey}>
+            <ShowFieldLabels>
+              {columnOrder.map((column) => (
+                <RowField
+                  key={column.name}
+                  entity={def.target ?? ""}
+                  column={column}
+                  value={row?.[column.name] ?? null}
+                  error={errors?.[column.name]}
+                  // Text widgets write "" when they are emptied; a cell is empty as `null`.
+                  onChange={(cell) => onCell(column.name, cell === "" ? null : cell)}
+                  currency={currency}
+                  readOnly={locked || column.read_only === true}
+                  formValues={{ ...formValues, ...row }}
+                  {...(locale === undefined ? {} : { locale })}
+                  {...columnExtras?.(column)}
+                />
+              ))}
+            </ShowFieldLabels>
+          </LinkRow>
         </div>
         <div className="flex gap-2 border-t border-border p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {locked ? null : (

@@ -16,6 +16,7 @@ import { Button } from "../components/ui/button.js";
 import { Table, TableBody, TableHead, TableHeader, TableRow } from "../components/ui/table.js";
 import { useUiText } from "../text.js";
 import { type RowCommand, arrowsLeaveControl, opensMenu, rowCommand } from "./grid-keys.js";
+import { usePendingLinks } from "./PendingLinksScope.js";
 import type { GridColumn } from "./table-columns.js";
 import type { RowErrors } from "./TableCards.js";
 import { type CellContext, isNarrowColumn, isNumberColumn } from "./TableGridCell.js";
@@ -61,6 +62,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
   const { locale, currency, columnExtras } = props;
   const { t } = useUiText();
   const { actions, startedKey } = table;
+  const links = usePendingLinks();
   const element = useRef<HTMLTableElement>(null);
   /** The cell being edited, with the value to go back to. */
   const entered = useRef<(CellPlace & { value: unknown }) | null>(null);
@@ -150,6 +152,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
   const view = useMemo<GridView>(
     () => ({
       gridId: controlId,
+      table: def.name,
       columns: shown,
       labels: Object.fromEntries(columns.map((column) => [column.name, fieldLabel(column)])),
       locked,
@@ -167,7 +170,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
         newest.current.focusCell({ row: key, column: entered.current?.column ?? "" });
       },
     }),
-    [controlId, shown, columns, locked, actions, locale, currency, columnExtras],
+    [controlId, def.name, shown, columns, locked, actions, locale, currency, columnExtras],
   );
 
   /** The cell an event comes from; events of open menus and lists bubble here too, but are not ours. */
@@ -202,6 +205,13 @@ export function TableGrid(props: TableGridProps): JSX.Element {
   }
 
   function undoCell(place: CellPlace): boolean {
+    const typed = { field: place.column, row: { table: def.name, key: place.row } };
+    if (links.get(typed) !== null) {
+      links.cancel(typed);
+      // Written again, so that a row with nothing else in it is empty again.
+      actions.typeCell(place.row, place.column, valueAt(place));
+      return true;
+    }
     const before = entered.current;
     if (before?.row !== place.row || before.column !== place.column) return false;
     if (valueAt(place) !== before.value) {
