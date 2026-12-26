@@ -504,13 +504,18 @@ only declares its own grant:
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from erp_core.deps import RequestContext, TransactionContext
-from erp_core.filters import compile_filter, compile_to_sql
-from erp_core.permissions import PermissionStore, record_filter, require_permission
-from erp_core.sdk.query import filter_fields, offset_placeholders, read_spec, split_table
+from erp_core.permissions import require_permission
+from erp_core.sdk import (
+    EngineHandle,
+    EngineRegistries,
+    get_engine_registries,
+    permission_bundle,
+)
+from erp_core.sdk.query import qualified, read_spec, record_clause
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
@@ -536,36 +541,32 @@ router = APIRouter()
 async def quality_summary(
     ctx: Annotated[RequestContext, Depends(require_permission(QUALITY_CHECK, "read"))],
     tx: TransactionContext,
+    registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
 ) -> QualitySummary:
-    """Count visible checks per result (tenant-scoped, record rules apply)."""
-    tenant_id = UUID(ctx.tenant_id)
-    bundle, _select_list = await read_spec(tx, tenant_id, QUALITY_CHECK)
-    grants = await PermissionStore().for_entity(
-        tx.connection, tenant_id=tenant_id, entity_key=QUALITY_CHECK
+    """Count the checks the caller may see, per result."""
+    engine = EngineHandle(
+        tx=tx,
+        registries=registries,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        roles=tuple(ctx.roles),
     )
-    node = record_filter(
-        grants,
-        roles=ctx.roles,
-        user_id=ctx.user_id,
-        tenant_id=ctx.tenant_id,
-        entity_key=QUALITY_CHECK,
-        right="read",
+    bundle, _select_list = await read_spec(tx, engine.tenant_id, QUALITY_CHECK)
+    # The filter every query needs: record rules, User Permissions, shares.
+    clause, values = await record_clause(
+        engine,
+        await permission_bundle(engine, QUALITY_CHECK),
+        bundle.spec,
+        QUALITY_CHECK,
+        "read",
+        offset=1,
     )
-    clauses = ["tenant_id = $1", "deleted_at IS NULL"]
-    params: list[Any] = [tenant_id]
-    if node is not None:
-        # Same compilation as ``sdk.query.record_clause``: hidden rows are
-        # excluded before aggregation, not after.
-        predicate = compile_filter(node, fields=filter_fields(bundle.spec))
-        if predicate is not None:
-            sql, bound = compile_to_sql(predicate)
-            clauses.append(f"({offset_placeholders(sql, len(params))})")
-            params.extend(bound.values())
-    schema, table = split_table(bundle.entity.table)
+    visible = f" AND {clause}" if clause is not None else ""
     rows = await tx.connection.fetch(
-        f'SELECT result, COUNT(*) AS n FROM "{schema}"."{table}"'
-        f" WHERE {' AND '.join(clauses)} GROUP BY result",
-        *params,
+        f"SELECT result, COUNT(*) AS n FROM {qualified(bundle)}"
+        f" WHERE tenant_id = $1 AND deleted_at IS NULL{visible} GROUP BY result",
+        engine.tenant_id,
+        *values,
     )
     counts = {str(row["result"]): int(row["n"]) for row in rows}
     return QualitySummary(counts=counts, total=sum(counts.values()))

@@ -51,7 +51,8 @@ A share only adds: it opens its one document and never hides another. The
 recipient sees the document's basic fields, its rows included, but none that
 need a higher permission level. They can change or submit it only if the share
 says so, or if their own role gives them that right **and** lets them see the
-document without the share. Cancelling and deleting always need the role.
+document without the share. Cancelling and deleting always need the role. Whoever passes a document on can
+only hand out rights they hold on that document themselves.
 
 ## Rows of a document
 

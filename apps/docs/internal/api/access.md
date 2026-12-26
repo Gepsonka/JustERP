@@ -114,9 +114,10 @@ query):
 A record rule without roles applies to everybody, but like any rule it only
 narrows a grant. A document outside the result is a `404`.
 
-Every other right is judged on a document the user can read
-(`action_allowed`, called by edits, submit, cancel, amend, delete, workflow
-transitions, `POST /shares` and the SDK's `ensure_document_right`):
+Every other right is judged on a document the user can read, so a hidden one
+stays a `404`. The check is `action_allowed`; edits, submit, cancel, amend,
+delete, workflow transitions, uploads and removals of files, shares and the
+SDK's `ensure_document_right` all call it:
 
 | The user sees the document through | They may use the right when                                                            |
 | ---------------------------------- | -------------------------------------------------------------------------------------- |
@@ -128,15 +129,28 @@ transitions, `POST /shares` and the SDK's `ensure_document_right`):
   a document the role itself lets the user read.
 - Otherwise the answer is a `403`. A read share therefore never turns into an
   edit or a submit, whatever the user may do with other documents.
-- **Owner-only grants for `write`** are judged by uploads and removals of
-  files, the flow actions (`make-order`, `make-delivery`, `make-invoice`,
-  ...) and hooks of some modules. The generic `PATCH` and the actions take
+- **Sharing.** Listing, adding and revoking shares needs `share` on that
+  document. Nobody passes on more than they hold on it: each of `write`,
+  `submit` and `share` is checked against the document, not only against the
+  role. Only a System Manager is exempt from that last check.
+- **Printing, exporting and commenting** show or add to what the user reads
+  already. Printing and exporting need their own right on the type; a comment
+  needs `read`, and only its author changes it.
+- **Owner-only grants** are judged by uploads and removals of files, shares,
+  the flow actions (`make-order`, `make-delivery`, `make-invoice`, ...) and
+  hooks of some modules. The generic `PATCH` and the document actions take
   them owner-blind: who may read a document and holds an owner-only `write`
-  grant can edit it. The permission inspector shows the owner-only rule.
+  grant can edit it (#433). The permission inspector shows the owner-only
+  rule.
 
 **Rows of a child table** follow their document in all of this, and need a
-visible `table` field; see `ARCHITECTURE.md` §15.3. Rules set for the child
-type itself can hide more rows, never show any.
+visible `table` field; see `ARCHITECTURE.md` §15.3. Who may edit the document
+through a share may edit its rows as well: their fields of permission level 0.
+For a role, the grant on the child type decides that.
+
+Rules set for the child type itself never show a row. They hide more of them
+wherever rows are read under their own type: in lists, searches, totals,
+exports and by id. Opening the document still shows **all** its rows.
 
 **What a share shows:** the document as a role with the basic right would see
 it, that is all fields of permission level 0, in its rows too. Higher levels
@@ -145,6 +159,7 @@ stay hidden.
 The permission inspector gives the same verdicts. `record_rules` and
 `user_permissions` say `deny` when they exclude the document in question,
 `shares` says `allow` when a share carries the right, and that outweighs them.
+For a row these are the shares of its document.
 
 `apps/api/tests/test_access_table.py` builds every combination and compares
 documents, rows and the inspector with these tables.
