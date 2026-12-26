@@ -36,7 +36,7 @@ import {
   orderColumns,
   parseKanbanConfig,
 } from "./kanban.js";
-import { formatCellValue } from "./ListView.js";
+import { displayValue } from "./ListView.js";
 
 /** Status tone mirrors the list's select cells (keyword-based, neutral fallback). */
 function toneForValue(value: string): "success" | "info" | "danger" | "neutral" {
@@ -508,9 +508,7 @@ function BoardCard({
             if (value === null || value === undefined || value === "") return null;
             return (
               <p key={field} className="truncate text-sm text-muted-foreground">
-                {typeof value === "string"
-                  ? choiceLabel(fieldOf(meta, field), value)
-                  : formatCellValue(value)}
+                {displayValue(fieldOf(meta, field), value)}
               </p>
             );
           })}

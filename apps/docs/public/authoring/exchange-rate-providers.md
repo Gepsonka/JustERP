@@ -38,6 +38,10 @@ calls. Add yours to `modules/exchange_rates`.
 Do not invert or scale anything; the module does it exactly.
 
 ```python
+"""Example Bank: euro rates of the day."""
+
+from __future__ import annotations
+
 import re
 from datetime import date, time
 from typing import Final
@@ -68,9 +72,11 @@ class ExampleBank:
     published_at: Final = time(14, 15)
 
     def publishes_on(self, day: date) -> bool:
+        """Every weekday."""
         return not is_weekend(day)
 
     def fetch(self, query: RateQuery, send: Send) -> list[DayRates]:
+        """The rates of the day, when it is in the period of ``query``."""
         body = send(Request("https://rates.example.com/daily.xml"))
         try:
             (_, header), *rates = parse_xml(body)

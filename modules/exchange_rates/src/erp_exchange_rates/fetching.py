@@ -38,6 +38,7 @@ from erp_exchange_rates.runs import (
     INTERNAL_ERROR,
     NO_COMPANY_CURRENCY,
     NOT_PUBLISHED,
+    RATES_IN_USE,
     SETTINGS_PROBLEMS,
     SOME_MISSING,
     Outcome,
@@ -162,10 +163,12 @@ async def _has_gap(tx: Any, company: CompanyRates, currencies: Currencies) -> bo
     """
     day = company.latest_rate_date
     base = currencies.ids[str(company.base_currency)]
-    rates = await tx.services.get(CURRENCY_SERVICE).stored_rates(
-        tx.connection, tenant_id=tx.tenant_id, to_currency=base, since=day, until=day
-    )
-    covered = {currencies.codes.get(rate.from_currency) for rate in rates}
+    service = tx.services.get(CURRENCY_SERVICE)
+    asked = {"tenant_id": tx.tenant_id, "to_currency": base, "since": day, "until": day}
+    stored = await service.stored_rates(tx.connection, **asked)
+    entered = await service.persons_rates(tx.connection, **asked)
+    covered = {currencies.codes.get(rate.from_currency) for rate in stored}
+    covered |= {currencies.codes.get(rate.currency) for rate in entered}
     return bool(currencies.ids.keys() - covered - company.unquoted - {company.base_currency})
 
 
@@ -224,6 +227,9 @@ async def _fetch(
             answer = Outcome(INTERNAL_ERROR, type(exc).__name__)
     try:
         await _finish_politely(ctx, question, answer)
+    except _GIVE_WAY:
+        busy = Outcome(RATES_IN_USE, "another transaction held a rate the whole time")
+        await _finish(ctx, question, busy)
     except Exception as exc:
         logger.exception("storing rates failed for tenant %s", ctx.tenant_id)
         await _finish(ctx, question, Outcome(INTERNAL_ERROR, type(exc).__name__))
@@ -343,7 +349,7 @@ async def _store(
 def _details(held_back: Sequence[HeldBack], currencies: Currencies) -> str | None:
     """The rates that were not stored, for the person who has to judge them."""
     lines = [
-        f"{currencies.codes[item.currency]} on {item.day}: {item.rate}, last rate {item.last}"
+        f"{currencies.codes[item.currency]} on {item.day}: {item.rate}, last rate {item.last:.12g}"
         for item in held_back
     ]
     return "\n".join(lines) or None

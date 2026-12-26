@@ -5,7 +5,7 @@ sidebar_position: 19
 
 The optional **Exchange Rates** module (`exchange_rates`, part of the
 standard build) brings in currency rates from a central bank every business
-day. It writes them into **Master data → Currency Rates**, the table invoices,
+day. It writes them into **Master data → Currency Rate**, the table invoices,
 payments and accounting already use, so nothing else changes. Without the
 module, or while it is switched off, you enter rates by hand as before.
 
@@ -72,7 +72,7 @@ Rates quoted for 100 or 1000 units are stored for one unit.
 
 ## Where a rate came from
 
-**Currency Rates** names the source of each rate, for example `MNB (Mid)`.
+**Currency Rate** names the source of each rate, for example `MNB (Mid)`.
 **Master data → Rate Origin** has the details: the numbers as the bank
 published them, how the rate was calculated, when it was fetched and by which
 fetch. Everyone who can read currency rates can read the origins.
@@ -86,8 +86,11 @@ even by a correction of the bank.
   becomes `Manual` unless you name one, and Rate Origin marks the replaced rate.
 - You may enter it in either direction. When EUR → HUF is fetched and you enter
   HUF → EUR for a day, yours is used for that day.
-- It counts for its own day. The next published rate applies from the next
-  business day.
+- It counts until a newer rate arrives, whichever way round either is stored.
+  Enter EUR → HUF 400 for a Friday: it is used that day and over the weekend, for
+  euros into forints and back. When the bank publishes Monday's rate, documents
+  from Monday on use that one. For a fixed rate, say for a whole month, turn the
+  automatic rates of the company off and enter it on the first day.
 - To go back to the rate of the bank, delete yours. A rate you entered the other
   way round leaves nothing behind. Where you had changed the automatic rate
   itself, the module fetches it again: within the hour for the newest day, with
@@ -124,10 +127,11 @@ it, the status and the log still tell.
 | The bank refused the request                | The bank answered with an error. If it lasts, its address may have changed: update JustERP.                                                                                                                           |
 | The bank sent an unexpected answer          | The format changed. No rate was stored. Enter rates by hand and report it.                                                                                                                                            |
 | The bank does not publish the base currency | Choose another provider or base currency.                                                                                                                                                                             |
-| The company has no active base currency     | Set the currency of the company, or activate it in **Currencies**.                                                                                                                                                    |
+| The company has no active base currency     | Set the currency of the company, or activate it in **Master data → Currency**.                                                                                                                                        |
 | Settings of another company conflict        | Give both companies the same provider and rate type.                                                                                                                                                                  |
 | The bank left out some currencies           | The bank published no rate for a currency it usually has. The module keeps asking. If the bank gave the currency up, the warning ends after two weeks and the currency moves to **Active currencies without a rate**. |
 | Rates held back: unusually large change     | See below.                                                                                                                                                                                                            |
+| Rates were being changed at the same time   | An import, for example, held the rates the fetch needed. It tries again by itself.                                                                                                                                    |
 
 ### Rates that moved too far
 
@@ -138,7 +142,8 @@ log shows both numbers under **Technical details**.
 
 Compare them with the website of the bank. When the rate is right, create a new
 entry in **Rate Fetch** and tick **Accept large changes**. When it is wrong,
-enter your own rate until the bank corrects it.
+enter your own rate for that day; the warning goes away. The first rate of a
+currency is compared with the last one you entered yourself, if there is one.
 
 ## Fetch now
 

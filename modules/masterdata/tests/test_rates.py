@@ -85,6 +85,8 @@ async def test_a_rate_is_only_replaced_as_it_was_read(
     assert (second.id, second.rate, second.version) == (first.id, Decimal("366.10"), 2)
     assert await save("2", first) == []  # changed since it was read
 
+    # Waiting for the row below would be waiting for this very test.
+    await connection.execute("SET lock_timeout = '2s'")
     other = await asyncpg.connect(ADMIN_DSN)
     try:
         async with other.transaction():
@@ -149,6 +151,9 @@ async def test_currency_ids_leave_out_inactive_ones(
         ([("direct", 14, "360", False), ("opposite", 21, "0.0025", False)], "360"),
         # ... but replaces a rate nobody keeps up to date any more.
         ([("direct", 13, "360", False), ("opposite", 21, "0.0025", False)], "400"),
+        # A person's rate ends with the next one, from a bank or from a person.
+        ([("direct", 20, "360", True), ("opposite", 21, "0.0025", False)], "400"),
+        ([("direct", 20, "360", True), ("opposite", 21, "0.0025", True)], "400"),
         # Later rates are not looked at.
         ([("direct", 21, "360", False), ("opposite", 23, "0.0025", True)], "360"),
     ],

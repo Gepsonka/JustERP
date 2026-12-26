@@ -176,7 +176,7 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
             {
                 "name": "status",
                 "label": "Status",
-                "options": {"choices": ["Active", "Archived"]},
+                "options": {"choices": ["Active", "Archived"], "help": "Who may order"},
             },
         ],
         "views": {
@@ -196,6 +196,7 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
             "crm.Customer.label": "Kunde",
             label_path_for_field("crm.Customer", "customer_name"): "Kundenname",
             "crm.Customer.fields.status.options.Active": "Aktiv",
+            "crm.Customer.fields.status.help": "Wer bestellen darf",
             "crm.Customer.views.form.tab_details.label": "Details (de)",
             "crm.Customer.views.form.sec_state.label": "Zustand",
         }
@@ -211,6 +212,7 @@ def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
         {"value": "Active", "label": "Aktiv"},
         "Archived",
     ]
+    assert localized["fields"][1]["options"]["help"] == "Wer bestellen darf"
     layout = localized["views"]["form"]["layout"]
     assert layout[0]["tab"]["label"] == "Details (de)"
     assert layout[0]["children"][0]["section"]["label"] == "Zustand"

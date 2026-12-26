@@ -63,6 +63,34 @@ describe("TableWidget", () => {
     expect(screen.getByText("No columns defined for this table.")).toBeInTheDocument();
   });
 
+  it("edits a select cell by its label and saves the value", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const status = {
+      name: "status",
+      type: "select",
+      label: "Status",
+      options: {
+        choices: [
+          { value: "Active", label: "Élő" },
+          { value: "Closed", label: "Lezárt" },
+        ],
+      },
+    };
+    render(
+      <TableWidget
+        def={def({ options: { fields: [status] } })}
+        value={[{ status: "Active" }]}
+        onChange={onChange}
+      />,
+    );
+    const cell = screen.getByRole("combobox", { name: "Status row 1" });
+    expect(cell).toHaveTextContent("Élő");
+    await user.click(cell);
+    await user.click(await screen.findByRole("option", { name: "Lezárt" }));
+    expect(onChange).toHaveBeenLastCalledWith([{ status: "Closed" }]);
+  });
+
   it("reads a locked select cell by its label", () => {
     const status = {
       name: "status",

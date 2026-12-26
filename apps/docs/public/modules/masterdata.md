@@ -42,10 +42,11 @@ inverse. When both directions have quotes:
 - the newer one counts;
 - on the same day, a quote a person entered goes before an automatic one, and
   then the direction asked for;
-- a newer **automatic** quote in the opposite direction does not replace one in
-  the direction asked for that is at most a week old. Banks close on different
-  days: on a Hungarian holiday, euros into forints stay at the last forint
-  rate instead of switching to another bank's rate for the day.
+- between two **automatic** quotes only: a newer one in the opposite direction
+  does not replace one in the direction asked for that is at most a week old.
+  Banks close on different days: on a Hungarian holiday, euros into forints
+  stay at the last forint rate instead of switching to another bank's rate for
+  the day. A quote a person entered counts until any newer one arrives.
 
 The optional [Exchange Rates](../administration/exchange-rates.md) module fills
 this table every business day from a central bank. It never changes a rate you

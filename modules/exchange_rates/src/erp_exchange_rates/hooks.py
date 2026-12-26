@@ -25,6 +25,7 @@ from erp_exchange_rates.providers import PROVIDERS
 from erp_exchange_rates.runs import (
     CONFLICTING_SETTINGS,
     FAILED,
+    IMPLAUSIBLE,
     NO_COMPANY_CURRENCY,
     OFF,
     WAITING,
@@ -43,6 +44,7 @@ __all__ = [
     "queue_fetch",
     "refuse_log_change",
     "register_write_hooks",
+    "settle_held_back",
 ]
 
 MODULE: Final = "exchange_rates"
@@ -309,6 +311,23 @@ async def mark_replaced(_doc: dict[str, Any], ctx: Any) -> None:
             {"replaced_by_person": True},
             {"currency_rate": ctx.document_id, "replaced_by_person": False},
         )
+
+
+async def settle_held_back(_doc: dict[str, Any], ctx: Any) -> None:
+    """A person's rate may answer a held back one: look again now, not in hours."""
+    if not await ctx.features.available(FEATURE):
+        return
+    connection = ctx.engine.tx.connection
+    rows = await connection.fetch(
+        "SELECT company FROM exchange_rates.rate_settings"
+        " WHERE tenant_id = $1 AND enabled AND problem = $2 AND deleted_at IS NULL",
+        ctx.tenant_id,
+        IMPLAUSIBLE,
+    )
+    companies = [row["company"] for row in rows]
+    # Only the first of many imported rates finds a pause to end.
+    if companies and await allow_retry(connection, tenant_id=ctx.tenant_id, company_ids=companies):
+        await _fetch_soon(connection, ctx.tenant_id)
 
 
 async def fetch_for_new_currency(doc: dict[str, Any], ctx: Any) -> None:

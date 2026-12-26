@@ -1,8 +1,8 @@
-import type { Document, EntityMeta } from "@justerp/engine";
+import type { CompiledView, Document, EntityMeta, FieldDef } from "@justerp/engine";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   customerFormView,
   customerKanbanView,
@@ -45,7 +45,24 @@ const hungarianMeta: EntityMeta = {
   ),
 };
 
-function useBackend(records: Document[] = customerRecords): { queries: string[]; sent: unknown[] } {
+/** The customer board, with other fields on its cards. */
+function boardWith(cardFields: string[] = ["email"]): CompiledView {
+  const layout = customerKanbanView.layout.map((node) =>
+    "kanban" in node ? { kanban: { ...node.kanban, card_fields: cardFields } } : node,
+  );
+  return { ...customerKanbanView, layout };
+}
+
+interface Screens {
+  meta?: EntityMeta;
+  listView?: CompiledView;
+  cardFields?: string[];
+}
+
+function useBackend(
+  records: Document[] = customerRecords,
+  screens: Screens = { listView: customerListView },
+): { queries: string[]; sent: unknown[] } {
   const seen = { queries: [] as string[], sent: [] as unknown[] };
   server.use(
     http.all(`/api/v1/resource/${ENTITY}`, async ({ request }) => {
@@ -56,14 +73,26 @@ function useBackend(records: Document[] = customerRecords): { queries: string[];
       seen.sent.push(await request.clone().json());
     }),
     ...fakeBackend(ENTITY, {
-      meta: hungarianMeta,
+      meta: screens.meta ?? hungarianMeta,
       formView: customerFormView,
-      listView: customerListView,
-      kanbanView: customerKanbanView,
+      listView: screens.listView,
+      kanbanView: boardWith(screens.cardFields),
       records,
     }),
   );
   return seen;
+}
+
+/** Run `body` as if the screen were a phone's. */
+async function onPhone(body: () => Promise<void>): Promise<void> {
+  vi.stubGlobal("matchMedia", (media: string) =>
+    Object.assign(new EventTarget(), { matches: true, media }),
+  );
+  try {
+    await body();
+  } finally {
+    vi.unstubAllGlobals();
+  }
 }
 
 describe("selects whose labels differ from their values", () => {
@@ -82,6 +111,65 @@ describe("selects whose labels differ from their values", () => {
     await waitFor(() => expect(screen.queryByText("Globex")).not.toBeInTheDocument());
     expect(screen.getByText("Acme")).toBeInTheDocument();
     expect(decodeURIComponent(seen.queries.at(-1) ?? "")).toContain('"value":"Active"');
+  });
+
+  it("shows every label of a multi-select", async () => {
+    const tags: FieldDef = {
+      name: "tags",
+      type: "multi_select",
+      label: "Tags",
+      in_list_view: true,
+      options: {
+        choices: [{ value: "vip", label: "Kiemelt" }, { value: "new", label: "Új" }, "eu"],
+      },
+    };
+    useBackend([{ ...customerRecords[0], tags: ["vip", "new", "eu"] }], {
+      meta: { ...hungarianMeta, fields: [...hungarianMeta.fields, tags] },
+      listView: undefined,
+    });
+    renderWithProviders(<ListView entity={ENTITY} />);
+    expect(await screen.findByText("Kiemelt, Új, eu")).toBeInTheDocument();
+  });
+
+  it("shows labels on the cards of a phone", async () => {
+    await onPhone(async () => {
+      useBackend();
+      renderWithProviders(<ListView entity={ENTITY} />);
+      const card = await screen.findByRole("link", { name: /Acme/ });
+      expect(card).toHaveTextContent("Élő"); // the badge
+      expect(card).not.toHaveTextContent("Active");
+    });
+  });
+
+  it("shows the label of a second select in the detail line of a phone card", async () => {
+    const segment: FieldDef = {
+      name: "segment",
+      type: "select",
+      label: "Segment",
+      in_list_view: true,
+      options: { choices: [{ value: "Retail", label: "Kiskereskedelem" }] },
+    };
+    const [name, ...others] = hungarianMeta.fields.filter((field) => field.name !== "email");
+    if (name === undefined) throw new Error("the fixture has no fields");
+    const status = others.filter((field) => field.name === "status");
+    await onPhone(async () => {
+      useBackend([{ ...customerRecords[0], segment: "Retail" }], {
+        meta: { ...hungarianMeta, fields: [name, ...status, segment] },
+        listView: undefined,
+      });
+      renderWithProviders(<ListView entity={ENTITY} />);
+      const card = await screen.findByRole("link", { name: /Acme/ });
+      expect(card).toHaveTextContent("Kiskereskedelem");
+    });
+  });
+
+  it("shows labels in the fields and badges of board cards", async () => {
+    useBackend(customerRecords, { cardFields: ["status"] });
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+    const card = await screen.findByTestId("kanban-card-rec-1");
+    // Once as a card field, once as a badge.
+    expect(within(card).getAllByText("Élő")).toHaveLength(2);
+    expect(within(card).queryByText("Active")).not.toBeInTheDocument();
   });
 
   it("names board columns by label and moves cards by value", async () => {

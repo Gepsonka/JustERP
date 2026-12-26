@@ -19,8 +19,6 @@ layout:
           - field: { id: f_finished_at, field: finished_at }
           - field: { id: f_next_attempt_at, field: next_attempt_at }
           - field: { id: f_attempts, field: attempts }
-      - section: { id: sec_result, label: Result, columns: 2 }
-        children:
           - field: { id: f_affected_currencies, field: affected_currencies }
           - field: { id: f_rates_added, field: rates_added }
           - field: { id: f_rates_corrected, field: rates_corrected }

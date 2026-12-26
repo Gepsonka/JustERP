@@ -22,7 +22,15 @@ from erp_core.sdk import Table, upsert_many
 if TYPE_CHECKING:
     import asyncpg
 
-__all__ = ["NewRate", "StoredRate", "currency_ids", "save_rates", "stored_rates"]
+__all__ = [
+    "NewRate",
+    "PersonsRate",
+    "StoredRate",
+    "currency_ids",
+    "persons_rates",
+    "save_rates",
+    "stored_rates",
+]
 
 CURRENCY_RATE: Final = Table(
     "masterdata.currency_rate",
@@ -56,6 +64,15 @@ class StoredRate:
     rate: Decimal
     source: str | None
     version: int
+
+
+@dataclass(frozen=True, slots=True)
+class PersonsRate:
+    """A rate a person entered, as the worth of one ``currency`` in the other."""
+
+    currency: UUID
+    rate_date: date
+    rate: Decimal
 
 
 @dataclass(frozen=True, slots=True)
@@ -107,6 +124,28 @@ async def stored_rates(
         until,
     )
     return [_stored(row) for row in rows]
+
+
+async def persons_rates(
+    connection: asyncpg.Connection, *, tenant_id: UUID, to_currency: UUID, since: date, until: date
+) -> list[PersonsRate]:
+    """What people entered for ``to_currency``, whichever way round, oldest first."""
+    rows = await connection.fetch(
+        "select from_currency, to_currency, rate_date, rate from masterdata.currency_rate"
+        " where tenant_id = $1 and (to_currency = $2 or from_currency = $2)"
+        " and rate_date between $3 and $4 and modified_by is not null and deleted_at is null"
+        " order by rate_date",
+        tenant_id,
+        to_currency,
+        since,
+        until,
+    )
+    return [
+        PersonsRate(row["from_currency"], row["rate_date"], Decimal(row["rate"]))
+        if row["to_currency"] == to_currency
+        else PersonsRate(row["to_currency"], row["rate_date"], Decimal(1) / Decimal(row["rate"]))
+        for row in rows
+    ]
 
 
 async def save_rates(

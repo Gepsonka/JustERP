@@ -114,6 +114,7 @@ fields:
         - Currency not offered
         - No company currency
         - Conflicting settings
+        - Rates being changed
         - Internal error
     read_only: true
     depends_on: doc.status

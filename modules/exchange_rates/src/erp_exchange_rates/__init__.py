@@ -36,7 +36,9 @@ class ExchangeRatesModule(Module):
         ctx.hooks.register(fetch, "after_insert", hooks.queue_fetch)
         rate = "masterdata.CurrencyRate"
         ctx.hooks.register(rate, "before_validate", hooks.label_persons_rate)
+        ctx.hooks.register(rate, "after_insert", hooks.settle_held_back)
         ctx.hooks.register(rate, "after_update", hooks.mark_replaced)
+        ctx.hooks.register(rate, "after_update", hooks.settle_held_back)
         currency = "masterdata.Currency"
         ctx.hooks.register(currency, "after_insert", hooks.fetch_for_new_currency)
         ctx.hooks.register(currency, "after_update", hooks.fetch_for_new_currency)

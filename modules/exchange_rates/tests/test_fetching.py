@@ -668,3 +668,103 @@ async def test_enabling_the_module_gives_existing_companies_settings(office: Off
         office.tenant_id,
     )
     assert [tuple(row) for row in rows] == [("ECB", False), ("MNB", False)]
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "rate"), [("EUR", "HUF", "450"), ("HUF", "EUR", "0.0022")]
+)
+async def test_an_own_rate_settles_a_held_back_day(
+    office: Office, source: str, target: str, rate: str
+) -> None:
+    """The administrator decided, in either direction: no more warning, no more asking."""
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    await office.schedule("2026-12-22T12:20")
+    office.bank.correct(MNB, "366,98", "466,98")
+    for hour in (12, 13, 14, 15, 16, 17):  # by now it pauses for six hours
+        await office.schedule(f"2026-12-23T{hour}:20")
+    assert (await office.settings(company))["problem"] == "Implausible change"
+    before = len(await office.queued_jobs())
+
+    await office.enter_rate(source, target, "2026-12-23", rate)
+
+    assert len(await office.queued_jobs()) == before + 1  # looks again right away
+    assert await office.schedule("2026-12-23T17:25") == 1
+    settings = await office.settings(company)
+    assert (settings["status"], settings["problem"]) == ("Up to date", None)
+    used = await office.lookup("EUR", "HUF", "2026-12-23")
+    assert used is not None
+    assert 449 < used < 455
+    assert await office.schedule("2026-12-23T18:20") == 0
+
+
+@pytest.mark.parametrize(
+    ("source", "target", "rate"), [("EUR", "HUF", "366"), ("HUF", "EUR", "0.00273")]
+)
+async def test_a_first_rate_is_compared_with_the_last_own_one(
+    office: Office, source: str, target: str, rate: str
+) -> None:
+    company = await office.company(currency="HUF")
+    await office.enter_rate(source, target, "2026-11-30", rate)
+    for right, wrong in (
+        ("366,20", "36,620"),
+        ("365,98", "36,598"),
+        ("366,06", "36,606"),
+        ("365,55", "36,555"),
+        ("366,98", "36,698"),
+    ):
+        office.bank.correct(MNB, right, wrong)
+
+    await office.turn_on(company)
+    await office.schedule(WEDNESDAY)
+
+    settings = await office.settings(company)
+    assert (settings["problem"], settings["affected_currencies"]) == ("Implausible change", "EUR")
+    details = (await office.runs())[-1]["details"]
+    assert "EUR on 2026-12-23: 36.698, last rate 366" in details
+    assert (await office.lookup("EUR", "HUF", "2026-12-23") or 0) > 360
+
+
+async def test_a_long_import_is_named_as_the_problem(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("erp_exchange_rates.fetching._STORE_ATTEMPTS", 2)
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    async with office.admin.transaction():
+        await office.admin.execute(
+            "INSERT INTO masterdata.currency_rate"
+            " (tenant_id, name, from_currency, to_currency, rate_date, rate)"
+            " VALUES ($1, 'FX-I-1', $2, $3, '2026-12-23', 400)",
+            office.tenant_id,
+            office.currencies["EUR"],
+            office.currencies["HUF"],
+        )
+        await office.schedule(WEDNESDAY)
+    settings = await office.settings(company)
+    assert (settings["status"], settings["problem"]) == ("Failed", "Rates being changed")
+    await office.schedule("2026-12-23T17:20")
+    assert (await office.settings(company))["status"] == "Up to date"
+
+
+async def test_one_message_about_a_currency_the_bank_gave_up(office: Office) -> None:
+    """The warning stays for two weeks; the inbox hears of it once."""
+    await office.enable("notifications")
+    company = await office.company(currency="EUR")
+    await office.turn_on(company)
+    text = office.bank.answers[ECB].decode()
+    for day in ("23", "24"):
+        start = text.index(f'<Cube time="2026-12-{day}">')
+        dollar = text.index('<Cube currency="USD"', start)
+        text = text[:dollar] + text[text.index("/>", dollar) + 2 :]
+    office.bank.answers[ECB] = text.encode()
+
+    for day in ("23", "24"):
+        for hour in (16, 17, 18, 19):
+            await office.schedule(f"2026-12-{day}T{hour}:20")
+
+    assert [run["attempts"] >= 3 for run in await office.runs()] == [True, True]
+    told = await office.admin.fetchval(
+        "SELECT count(*) FROM notifications.notification WHERE tenant_id = $1", office.tenant_id
+    )
+    assert told == 1

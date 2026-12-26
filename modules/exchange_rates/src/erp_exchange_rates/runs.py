@@ -30,6 +30,7 @@ __all__ = [
     "NO_COMPANY_CURRENCY",
     "OFF",
     "QUEUED",
+    "RATES_IN_USE",
     "SETTINGS_PROBLEMS",
     "SOME_MISSING",
     "WAITING",
@@ -67,6 +68,7 @@ CURRENCY_NOT_OFFERED: Final = "Currency not offered"
 NO_COMPANY_CURRENCY: Final = "No company currency"
 CONFLICTING_SETTINGS: Final = "Conflicting settings"
 INTERNAL_ERROR: Final = "Internal error"
+RATES_IN_USE: Final = "Rates being changed"
 SOME_MISSING: Final = "Some rates missing"
 IMPLAUSIBLE: Final = "Implausible change"
 
@@ -146,15 +148,16 @@ async def find_run(
     return _run(row) if row is not None else None
 
 
-async def allow_retry(connection: Any, *, tenant_id: UUID, company_ids: Sequence[UUID]) -> None:
-    """Forget the pauses of these companies: what they ask for has changed."""
-    await update_where(
+async def allow_retry(connection: Any, *, tenant_id: UUID, company_ids: Sequence[UUID]) -> bool:
+    """Forget the pauses of these companies; ``False`` when none was pausing."""
+    paused = await update_where(
         connection,
         RATE_FETCH,
         {"next_attempt_at": None, "attempts": 0},
         {"company": In(list(company_ids)), "started_by": BY_SCHEDULE, "next_attempt_at": Ne(None)},
         tenant_id=tenant_id,
     )
+    return bool(paused)
 
 
 async def open_run(

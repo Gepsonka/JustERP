@@ -79,6 +79,7 @@ fields:
         - Currency not offered
         - No company currency
         - Conflicting settings
+        - Rates being changed
         - Internal error
     read_only: true
     in_list_view: true

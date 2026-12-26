@@ -136,11 +136,29 @@ async def store_rates(
     }
     held: list[HeldBack] = []
     if not accept_changes:
-        wanted, held = hold_back(
-            wanted,
-            {key: rate.rate for key, rate in own.items()},
-            await _last_before(connection, tenant_id, base, since),
+        theirs = {key: wanted[key] for key in wanted if key in stored and key not in own}
+        entered = await service.persons_rates(
+            connection,
+            tenant_id=tenant_id,
+            to_currency=base,
+            since=since - _COMPARE_WITHIN,
+            until=until,
         )
+        last = await _last_before(connection, tenant_id, base, since)
+        fetched_before = last.keys() | {currency for currency, _ in own}
+        for rate in entered:
+            # A first automatic rate has only a person's to be compared with.
+            if rate.currency not in fetched_before:
+                last[rate.currency] = rate.rate
+        accepted, held = hold_back(
+            {key: wanted[key] for key in wanted if key not in theirs},
+            {key: rate.rate for key, rate in own.items()},
+            last,
+        )
+        # Where a person decided on the rate of the day, there is nothing to ask.
+        decided = {(rate.currency, rate.rate_date) for rate in entered}
+        held = [item for item in held if (item.currency, item.day) not in decided]
+        wanted = accepted | theirs
 
     counts = Counts()
     replaced: list[UUID] = []

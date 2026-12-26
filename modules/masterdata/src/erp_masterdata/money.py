@@ -19,8 +19,10 @@ from uuid import UUID
 from erp_masterdata.errors import MasterdataError, MissingRateError, UnknownCurrencyError
 from erp_masterdata.rates import (
     NewRate,
+    PersonsRate,
     StoredRate,
     currency_ids,
+    persons_rates,
     save_rates,
     stored_rates,
 )
@@ -112,8 +114,8 @@ async def _currency_or_raise(
     return {key: row[key] for key in row.keys()}  # noqa: SIM118
 
 
-#: How long a rate stored in the direction asked for stays in use against a
-#: newer automatic rate stored the other way round (see :func:`_in_use`).
+#: How long an automatic rate in the direction asked for stays in use against a
+#: newer automatic one stored the other way round (see :func:`_in_use`).
 OWN_DIRECTION_DAYS: Final = 7
 
 
@@ -157,12 +159,13 @@ def _in_use(rows: Sequence[Mapping[str, Any]]) -> Decimal | None:
     person's rate goes before an automatic one (a write without a user), and
     then the stored direction before the inverse.
 
-    One exception: a newer *automatic* rate stored the other way round does not
-    replace a rate in the direction asked for that is at most
+    One exception, between two *automatic* rates: a newer one stored the other
+    way round does not replace one in the direction asked for that is at most
     :data:`OWN_DIRECTION_DAYS` old. Banks close on different days, and a tenant
     may keep forint rates from one bank and euro rates from another: on a
     Hungarian holiday, euros into forints stay at the last forint rate instead
-    of borrowing the other bank's.
+    of borrowing the other bank's. A person's rate has no such privilege: it
+    counts until a newer rate arrives, from anybody and in either direction.
     """
     direct = next((row for row in rows if row["direct"]), None)
     opposite = next((row for row in rows if not row["direct"]), None)
@@ -174,7 +177,8 @@ def _in_use(rows: Sequence[Mapping[str, Any]]) -> Decimal | None:
         chosen = direct
     else:
         days = (opposite["rate_date"] - direct["rate_date"]).days
-        chosen = opposite if opposite["by_person"] or days > OWN_DIRECTION_DAYS else direct
+        both_automatic = not (opposite["by_person"] or direct["by_person"])
+        chosen = direct if both_automatic and days <= OWN_DIRECTION_DAYS else opposite
     if chosen is None:
         return None
     rate = Decimal(chosen["rate"])
@@ -407,6 +411,20 @@ class CurrencyService:
     ) -> list[StoredRate]:
         """Rates into one currency (see :func:`~erp_masterdata.rates.stored_rates`)."""
         return await stored_rates(
+            connection, tenant_id=tenant_id, to_currency=to_currency, since=since, until=until
+        )
+
+    async def persons_rates(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        to_currency: UUID,
+        since: date,
+        until: date,
+    ) -> list[PersonsRate]:
+        """People's own rates (see :func:`~erp_masterdata.rates.persons_rates`)."""
+        return await persons_rates(
             connection, tenant_id=tenant_id, to_currency=to_currency, since=since, until=until
         )
 

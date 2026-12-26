@@ -144,6 +144,17 @@ def test_an_ecb_day_without_rates_is_an_error() -> None:
         )
 
 
+def test_a_flaw_in_an_old_ecb_day_does_not_stop_todays_rates() -> None:
+    text = recorded("ecb_hist_90d.xml").decode()
+    oldest = text.index('<Cube time="2026-12-14">')
+    end = text.index("</Cube>", oldest)
+    flawed = text[:oldest] + '<Cube time="2026-12-14">' + text[end:]
+    query = RateQuery("Mid", date(2026, 12, 15), date(2026, 12, 24))
+    assert ECB.fetch(query, lambda _request: flawed.encode())[-1].day == date(2026, 12, 24)
+    with pytest.raises(ProviderError, match="no rates on 2026-12-14"):
+        ECB.fetch(DECEMBER, lambda _request: flawed.encode())
+
+
 def test_swapped_mnb_columns_are_noticed_by_their_names() -> None:
     page = recorded("mnb_table.html").decode()
     for found, put in ((">CHF<", ">???<"), (">EUR<", ">CHF<"), (">???<", ">EUR<")):

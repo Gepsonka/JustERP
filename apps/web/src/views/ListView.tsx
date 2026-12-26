@@ -127,6 +127,13 @@ export function formatCellValue(value: unknown): string {
   return String(value);
 }
 
+/** Cell text of a field: the labels of its choices, any other value as it is. */
+export function displayValue(field: FieldDef | undefined, value: unknown): string {
+  if (typeof value === "string") return choiceLabel(field, value);
+  if (Array.isArray(value)) return value.map((item) => displayValue(field, item)).join(", ");
+  return formatCellValue(value);
+}
+
 /** Surface the server message (notably 403 titles) in the error path. */
 function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
@@ -510,7 +517,7 @@ function ListTable({
               <StatusBadge tone={toneForStatus(value)}>{choiceLabel(spec.def, value)}</StatusBadge>
             );
           }
-          return formatCellValue(value);
+          return displayValue(spec.def, value);
         },
         enableSorting: spec.sortable,
       })),

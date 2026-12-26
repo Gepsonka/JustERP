@@ -104,6 +104,22 @@ async def test_a_rate_entered_the_other_way_round(office: Office, day: str) -> N
     assert {key: after[key] for key in rates} == rates
 
 
+async def test_an_own_rate_ends_with_the_next_bank_rate_in_both_directions(
+    office: Office,
+) -> None:
+    """Friday's own rate; Monday the bank publishes the other way round."""
+    await office.turn_on(await office.company(currency="EUR"))
+    await office.schedule("2026-12-18T16:20")
+    await office.enter_rate("EUR", "HUF", "2026-12-18", "400")
+    await office.schedule("2026-12-21T16:20")
+
+    assert await office.lookup("EUR", "HUF", "2026-12-20") == Decimal(400)
+    assert await office.lookup("HUF", "EUR", "2026-12-20") == Decimal(1) / 400
+    monday = (await office.rates("HUF", "EUR"))[date(2026, 12, 21)][0]
+    assert await office.lookup("HUF", "EUR", "2026-12-21") == monday
+    assert await office.lookup("EUR", "HUF", "2026-12-21") == 1 / monday
+
+
 async def test_a_rate_moved_to_another_day_leaves_nothing_behind(office: Office) -> None:
     await _fetched(office)
     before = await office.lookup("EUR", "HUF", "2026-12-21")
