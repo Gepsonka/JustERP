@@ -681,6 +681,32 @@ describe("a new record", () => {
   });
 });
 
+describe("a moment", () => {
+  const WHEN = "2026-07-15T10:00:07.250000+00:00";
+  const at: EntityMeta["fields"][number] = { name: "at", type: "datetime", label: "Pickup" };
+  const meta: EntityMeta = { ...requiredReference, fields: [...requiredReference.fields, at] };
+  const formView: CompiledView = {
+    ...orderFormView,
+    layout: [...orderFormView.layout, { field: { id: "f_at", field: "at" } }],
+  };
+
+  beforeEach(() => vi.stubEnv("TZ", "Europe/Budapest"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is shown in local time and goes back unchanged when only another field was edited", async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, at: WHEN };
+    openOrder({ meta, formView });
+    const pickup = await screen.findByLabelText<HTMLInputElement>("Pickup");
+    expect(pickup.value).toMatch(/^2026-07-15T12:00:07/);
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /Reference/ }), "!");
+    await save(user);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.at).toBe(WHEN);
+  });
+});
+
 describe("a field the person empties", () => {
   it("goes out as null, alone, and the notice of unsaved changes follows it", async () => {
     const user = userEvent.setup();

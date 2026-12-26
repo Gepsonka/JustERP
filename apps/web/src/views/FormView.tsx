@@ -4,6 +4,7 @@ import {
   fieldLabel,
   recordTitle,
   shouldShowField,
+  startOfLocalDay,
   Slot,
   placeInWorkflow,
   stateStyleTone,
@@ -223,7 +224,9 @@ function applyPrefill(
   for (const field of meta.fields) {
     if (!isEditable(field)) continue;
     const raw = params.get(field.name);
-    if (raw !== null && raw !== "") next[field.name] = raw;
+    if (raw === null || raw === "") continue;
+    // The calendar names the day, and means it where the person is.
+    next[field.name] = field.type === "datetime" ? (startOfLocalDay(raw) ?? raw) : raw;
   }
   return next;
 }

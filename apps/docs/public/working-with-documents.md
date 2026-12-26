@@ -85,6 +85,10 @@ request omits them until you type one explicitly. Change the fields and choose *
 write; if something is wrong the form shows the server message next to the
 offending field.
 
+A **date with a time** is shown in the time zone of your device, everywhere: in
+forms, lists, rows, the calendar and the activity. The system stores the moment
+itself, so a colleague in another time zone sees their own time for it.
+
 **To empty a field**, delete its text, or choose the **×** beside a date, a time
 or a link. A list of choices has **No value** at the top. With the keyboard,
 press `Backspace` or `Delete` on a closed date, choice or link; for a date with a

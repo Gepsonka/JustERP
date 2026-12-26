@@ -17,10 +17,10 @@ import { FormView } from "./FormView.js";
 
 const ENTITY = "test.Customer";
 
-function useBackend() {
+function useBackend(meta: EntityMeta = customerMeta) {
   server.use(
     ...fakeBackend(ENTITY, {
-      meta: customerMeta,
+      meta,
       formView: customerFormView,
       listView: customerListView,
       records: customerRecords,
@@ -86,6 +86,21 @@ describe("<FormView>", () => {
     await waitFor(() => expect(body).not.toBeNull());
     // status has default "Lead": the form shows and submits it.
     expect(body).toMatchObject({ status: "Lead", customer_name: "Defaultless" });
+  });
+
+  it("starts a new record at local midnight of the day chosen in the calendar", async () => {
+    vi.stubEnv("TZ", "Europe/Budapest");
+    const fields = customerMeta.fields.map((field) =>
+      field.name === "email" ? { ...field, type: "datetime" } : field,
+    );
+    useBackend({ ...customerMeta, fields });
+    renderWithProviders(<FormView entity={ENTITY} documentId={null} />, {
+      route: `/app/${ENTITY}/new?email=2026-07-15`,
+    });
+    expect(await screen.findByLabelText(/Email/, { selector: "input" })).toHaveValue(
+      "2026-07-15T00:00",
+    );
+    vi.unstubAllEnvs();
   });
 
   it("blocks an empty required field with a validation error", async () => {

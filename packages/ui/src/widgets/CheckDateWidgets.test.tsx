@@ -3,9 +3,10 @@ import "@testing-library/jest-dom/vitest";
 import type { FieldDef } from "@justerp/engine";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckWidget } from "./CheckWidget.js";
 import { DateTimeWidget, DateWidget, TimeWidget } from "./DateWidgets.js";
+import { formatFieldValue } from "./field-display.js";
 
 function def(overrides: Partial<FieldDef> = {}): FieldDef {
   return { name: "flag", type: "check", label: "Flag", ...overrides };
@@ -89,17 +90,38 @@ describe("DateWidget", () => {
 });
 
 describe("DateTimeWidget", () => {
-  it("writes back the picked timestamp", () => {
+  beforeEach(() => vi.stubEnv("TZ", "Europe/Budapest"));
+  afterEach(() => vi.unstubAllEnvs());
+  const at: FieldDef = { name: "at", type: "datetime", label: "At" };
+
+  it("shows local time and writes back the moment", () => {
     const onChange = vi.fn();
-    render(
-      <DateTimeWidget
-        def={{ name: "at", type: "datetime", label: "At" }}
-        value="2025-01-01T10:00"
-        onChange={onChange}
-      />,
+    render(<DateTimeWidget def={at} value="2025-01-01T10:00:00+00:00" onChange={onChange} />);
+    expect(screen.getByLabelText("At")).toHaveValue("2025-01-01T11:00");
+    expect(onChange).not.toHaveBeenCalled();
+    fireEvent.change(screen.getByLabelText("At"), { target: { value: "2025-07-01T09:30" } });
+    expect(onChange).toHaveBeenLastCalledWith("2025-07-01T07:30:00+00:00");
+    fireEvent.change(screen.getByLabelText("At"), { target: { value: "" } });
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("shows the seconds a value has, and keeps their place while they change", () => {
+    const { rerender } = render(
+      <DateTimeWidget def={at} value="2025-01-01T10:00:30.123456+00:00" onChange={vi.fn()} />,
     );
-    fireEvent.change(screen.getByLabelText("At"), { target: { value: "2025-03-01T09:30" } });
-    expect(onChange).toHaveBeenLastCalledWith("2025-03-01T09:30");
+    expect(screen.getByLabelText<HTMLInputElement>("At").value).toMatch(/^2025-01-01T11:00:30/);
+    expect(screen.getByLabelText("At")).toHaveAttribute("step", "1");
+    rerender(<DateTimeWidget def={at} value="2025-01-01T10:00:00+00:00" onChange={vi.fn()} />);
+    expect(screen.getByLabelText("At")).toHaveAttribute("step", "1");
+  });
+
+  it("shows the same time where it cannot be changed", () => {
+    const value = "2025-07-01T07:30:00+00:00";
+    render(<DateTimeWidget def={at} value={value} onChange={vi.fn()} readOnly locale="en" />);
+    expect(screen.getByLabelText("At")).toHaveTextContent("07/01/2025, 09:30 AM");
+    expect(formatFieldValue(at, value, { locale: "en", yes: "", no: "" })).toBe(
+      "07/01/2025, 09:30 AM",
+    );
   });
 });
 

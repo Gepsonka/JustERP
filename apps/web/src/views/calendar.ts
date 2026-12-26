@@ -1,4 +1,10 @@
-import type { CalendarConfig, Document, EntityMeta, LayoutNode } from "@justerp/engine";
+import {
+  parseMoment,
+  type CalendarConfig,
+  type Document,
+  type EntityMeta,
+  type LayoutNode,
+} from "@justerp/engine";
 
 /**
  * Calendar date math (issue #56).
@@ -52,9 +58,8 @@ export function eventDayKey(value: unknown): string | null {
   if (plain !== null && trimmed.length <= 10) {
     return `${plain[1]}-${plain[2]}-${plain[3]}`;
   }
-  const instant = new Date(trimmed);
-  if (Number.isNaN(instant.getTime())) return null;
-  return dayKeyOfDate(instant);
+  const moment = parseMoment(trimmed);
+  return moment === null ? null : dayKeyOfDate(moment);
 }
 
 export interface MonthCell {

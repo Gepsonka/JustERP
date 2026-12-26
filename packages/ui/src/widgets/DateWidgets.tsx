@@ -1,4 +1,11 @@
-import { type WidgetProps, fieldLabel, needsValue } from "@justerp/engine";
+import {
+  type WidgetProps,
+  fieldLabel,
+  fromLocalInput,
+  needsValue,
+  parseMoment,
+  toLocalInput,
+} from "@justerp/engine";
 import { CalendarIcon } from "lucide-react";
 import { type FocusEvent, type JSX, useRef, useState } from "react";
 import { cn } from "../cn.js";
@@ -24,10 +31,10 @@ export function formatDate(value: string, locale?: string): string {
   }).format(parsed);
 }
 
-/** Format an ISO datetime for read-only display in the caller's locale. */
+/** A stored moment as text: local time, in the caller's locale. */
 export function formatDateTime(value: string, locale?: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
+  const parsed = parseMoment(value);
+  if (parsed === null) return value;
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "2-digit",
@@ -48,6 +55,8 @@ export function dropHalfDate(event: FocusEvent<HTMLInputElement>): void {
 interface DateTimeParts {
   type: "datetime-local" | "time";
   format: (value: string, locale?: string) => string;
+  /** Smallest step in seconds; the browser hides the seconds without one. */
+  step?: number;
 }
 
 /** Parse an ISO date (`YYYY-MM-DD`) into a local Date, or null when invalid. */
@@ -184,6 +193,7 @@ export function DateTimeBase(
               ref={input}
               id={controlId}
               type={props.parts.type}
+              step={props.parts.step}
               value={text}
               required={needsValue(def)}
               aria-required={needsValue(def)}
@@ -212,9 +222,27 @@ export function DateTimeBase(
   );
 }
 
-/** `datetime` field default (ISO timestamp). */
+/**
+ * `datetime` field default. The value is the moment as the API stores it; the
+ * input shows and takes local time. Only an edit writes a value back.
+ */
 export function DateTimeWidget(props: WidgetProps & { locale?: string }): JSX.Element {
-  return <DateTimeBase {...props} parts={{ type: "datetime-local", format: formatDateTime }} />;
+  const { value, onChange } = props;
+  const moment = parseMoment(value);
+  // They stay on screen once there were any, or they would vanish while typing.
+  const [seconds, setSeconds] = useState(false);
+  if (!seconds && moment !== null && moment.getSeconds() !== 0) setSeconds(true);
+  const asText = props.readOnly === true || props.def.read_only === true;
+  return (
+    <DateTimeBase
+      {...props}
+      value={moment === null || asText ? value : toLocalInput(moment)}
+      onChange={(text: unknown) =>
+        onChange(typeof text === "string" ? fromLocalInput(text, value) : null)
+      }
+      parts={{ type: "datetime-local", format: formatDateTime, ...(seconds ? { step: 1 } : {}) }}
+    />
+  );
 }
 
 /** `time` field default (ISO `HH:MM`). */

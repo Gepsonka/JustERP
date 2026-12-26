@@ -59,7 +59,7 @@ export function RecordTable({
   onSelectAll,
   onOpen,
 }: RecordTableProps): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const columns = useMemo<ColumnDef<Document>[]>(
     () =>
       specs.map((spec) => ({
@@ -75,11 +75,11 @@ export function RecordTable({
               </StatusBadge>
             );
           }
-          return displayValue(spec.def, value);
+          return displayValue(spec.def, value, language);
         },
         enableSorting: spec.sortable,
       })),
-    [specs, workflow],
+    [specs, workflow, language],
   );
   const fields = useMemo(() => specs.flatMap(({ def }) => def ?? []), [specs]);
   const stored = useMemo(() => records.map(({ record }) => record), [records]);

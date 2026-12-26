@@ -162,9 +162,9 @@ selects and links refuse it with a `400`.
 
 ## Timestamps and JSON values
 
-- `datetime` fields store instants (`timestamptz`). A naive input (no
-  offset) and a date-only string (`"2026-05-06"`) both mean midnight
-  UTC (`"2026-05-06T00:00:00+00:00"`), identically on create and
+- `datetime` fields store instants (`timestamptz`). An input without an
+  offset is UTC, and a date-only string (`"2026-05-06"`) is midnight UTC
+  (`"2026-05-06T00:00:00+00:00"`), identically on create and
   `PATCH` and on every host — naive values never bind in the session
   timezone. An explicit offset is converted to UTC. An instant outside
   years 1–9999 (after conversion) is `400` naming the field.
