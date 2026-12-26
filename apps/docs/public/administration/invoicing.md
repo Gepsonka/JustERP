@@ -187,3 +187,80 @@ create, edit and lifecycle action lands in the activity timeline and
 the audit log. The ledger keeps the invoice as its voucher: posted
 entries never disappear, and a cancellation appends reversals that
 link the originals.
+
+## Upgrade notes: invoices without the order's discount
+
+Until issue #440 was fixed (December 2026), invoices made from a sales
+order or a delivery note left out the line discount: they billed the full
+price, and tax on it. An order of 3 × 40 less 10% plus 27% tax is 137.16;
+its invoice said 152.40. Purchase orders have no line discount, so purchase
+invoices were not affected.
+
+### Find invoices that billed more than their order
+
+A database from before December 2026 cannot be upgraded; it has to be created
+again. If you export its data first, look for affected invoices **in the old
+database, before you reset it**. The query below only reads, and covers every
+company in the database. Run it with `psql` or another SQL client, as the owner
+of the database, and keep the list with your export.
+
+```sql
+WITH billed AS (
+    SELECT
+        i.tenant_id, i.id AS invoice_id, o.name AS sales_order, l.amount AS net,
+        round(l.qty * ol.rate * (1 - ol.discount_percent / 100), scale(l.amount)) AS order_net,
+        ol.tax_rate, power(10::numeric, -scale(l.amount)) AS smallest_unit
+    FROM invoicing.sales_invoice_line AS l
+    JOIN invoicing.sales_invoice AS i ON i.id = l.parent_id AND i.tenant_id = l.tenant_id
+    LEFT JOIN sales.delivery_note_line AS dl
+        ON dl.id::text = l.delivery_note_line AND dl.tenant_id = l.tenant_id
+    JOIN sales.sales_order_line AS ol
+        ON ol.id::text = coalesce(l.sales_order_line, dl.sales_order_line::text)
+        AND ol.tenant_id = l.tenant_id
+    JOIN sales.sales_order AS o ON o.id = ol.parent_id AND o.tenant_id = ol.tenant_id
+    WHERE i.docstatus <> 2 AND i.deleted_at IS NULL AND l.deleted_at IS NULL
+        AND i.currency_code = o.currency_code
+)
+SELECT
+    i.tenant_id, t.name AS company, i.name AS invoice, b.sales_order, i.customer,
+    i.posting_date, i.status, i.currency_code,
+    count(*) AS overbilled_lines,
+    sum(b.net) AS billed_net,
+    sum(b.order_net) AS order_net,
+    sum(b.net - b.order_net) AS overbilled_net,
+    round(sum((b.net - b.order_net) * (1 + b.tax_rate / 100)), max(scale(b.net)))
+        AS overbilled_with_tax
+FROM billed AS b
+JOIN invoicing.sales_invoice AS i ON i.id = b.invoice_id AND i.tenant_id = b.tenant_id
+JOIN core.tenant AS t ON t.id = i.tenant_id
+WHERE b.net - b.order_net > 2 * b.smallest_unit
+GROUP BY i.tenant_id, t.name, i.id, b.sales_order
+ORDER BY t.name, i.posting_date, i.name;
+```
+
+The amounts are those of the over-billed lines only. Differences of up to two
+cents a line are rounding and are left out. The list also has invoices
+somebody raised on purpose, so compare each with its order. An invoice whose
+currency was changed after it was created from the order is not listed,
+because its amounts cannot be compared: check those by hand.
+
+Correct the invoices in the new installation, not in the old one, which would
+leave out the discount again:
+
+- A **Draft** was not billed yet. Don't take it over: create it again from the
+  order or delivery note.
+- For an **Unpaid** invoice, enter the order's discount on its lines when you
+  enter it in the new installation, and send the customer the corrected one.
+- For a **Paid** or **Partially Paid** invoice, agree a refund with the
+  customer. If the invoice was reported to a tax authority, ask your accountant
+  which correction it needs.
+
+:::warning Creating an invoice again from the order
+
+**Create Sales Invoice** on a sales order bills everything that is not invoiced
+yet, also what has not been delivered. If the old invoice billed a part of the
+order, lower the quantities on the new draft to what the old one billed before
+you submit it. To bill only what was delivered, create the invoice from the
+delivery note.
+
+:::

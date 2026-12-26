@@ -24,8 +24,8 @@ from erp_core.services import get_service_registry
 from erp_invoicing import api as invoicing_api
 from erp_invoicing import hooks as invoicing_hooks
 from erp_invoicing import ledger_currency
-from erp_invoicing.documents import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.hooks import entity_hooks
+from erp_invoicing.kinds import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.service import INVOICE_SERVICE, InvoiceService
 
 __all__ = ["InvoicingModule", "module"]

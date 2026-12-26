@@ -81,6 +81,12 @@ configured provider the built-in `simple` provider reproduces the old
 behaviour exactly: each line's own percentage on its net amount,
 rounded with the document currency's places.
 
+A line that bills an order or a delivery on the same terms takes its
+share of that line's amounts, tax included, so partial invoices add up to
+the source (`erp_invoicing.shares`, on `erp_core.line_amounts`). The share
+of the tax replaces the provider's figure only when the provider applied
+the source's rate; the difference is at most rounding.
+
 The module stores one child row per distinct tax code
 (`SalesInvoiceTax` / `PurchaseInvoiceTax`): code, category, rate,
 taxable base, tax amount, account, reverse-charge flag and exemption

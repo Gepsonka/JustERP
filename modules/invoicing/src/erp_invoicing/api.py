@@ -55,7 +55,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from erp_invoicing.currency import DEFAULT_CURRENCY, resolve_base_currency
-from erp_invoicing.documents import INVOICE_SETTINGS
+from erp_invoicing.kinds import INVOICE_SETTINGS
 from erp_invoicing.ledger_currency import ledger_has_entries
 from erp_invoicing.sources import (
     PURCHASE_ORDER,
@@ -174,6 +174,9 @@ def _line_payload(
         "qty": str(row["qty"]),
         "rate": str(row.get("rate") or 0),
     }
+    # Shown on the invoice line, so the customer sees what the order promised.
+    if row["discount_percent"]:
+        payload["discount_percent"] = str(row["discount_percent"])
     # A source order's default 0% is not a deliberate line override: omit it
     # so the tax provider (or the simple fallback) applies its own rules.
     tax_rate = row.get("tax_rate")

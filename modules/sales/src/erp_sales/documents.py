@@ -6,9 +6,14 @@ table after ``before_insert`` — so the line math cannot run in
 ``validate``. These helpers run from the module's ``after_insert`` /
 ``after_update`` hooks instead: they read the stored lines in the same
 transaction, fill empty rates from ``sales.pricing``, price every line
-through the owner controller's :meth:`compute_totals`, and persist the
-line amounts plus the header totals. Raising rolls the whole write back,
-so a refused document leaves no trace.
+with the same money rules as the owner controller's
+:meth:`compute_totals`, and persist the line amounts plus the header
+totals. Raising rolls the whole write back, so a refused document leaves
+no trace.
+
+An order delivered in parts is rounded once per delivery note. So that the
+notes add up to the order, a note line takes its share of the order line it
+delivers instead of being rounded on its own (:class:`_OrderShares`).
 """
 
 from __future__ import annotations
@@ -22,6 +27,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.line_amounts import LineAmounts, LinePart, part_amounts
 from erp_core.sdk import NOW, Table, update
 from erp_core.services import get_service_registry
 
@@ -30,8 +36,9 @@ from erp_sales.totals import (
     DEFAULT_DECIMAL_PLACES,
     DEFAULT_ROUNDING,
     Totals,
-    compute_totals,
     price_line,
+    stored_amounts,
+    sum_amounts,
 )
 
 __all__ = [
@@ -112,7 +119,16 @@ WRITE_TABLES: Final = {
                 "version",
             ),
         ),
-        Table(kind.line_table, columns=("rate", "amount", "version", "modified_at")),
+        Table(
+            kind.line_table,
+            columns=(
+                "rate",
+                "amount",
+                *(("discount_amount", "tax_amount") if kind.entity == DELIVERY_NOTE else ()),
+                "version",
+                "modified_at",
+            ),
+        ),
     )
 }
 
@@ -163,6 +179,98 @@ async def _pricing_service(services: Any) -> Any:
     return DefaultPricingService()
 
 
+@dataclass(frozen=True, slots=True)
+class _OrderLine:
+    """An order line, and what the delivery notes already took of it."""
+
+    terms: tuple[object, ...]
+    whole: LinePart
+    taken: list[LinePart]
+
+
+def _terms(row: Mapping[str, Any]) -> tuple[object, ...]:
+    """What a line is priced on; lines on other terms do not share amounts.
+
+    The tax rate is one of them, unlike on an invoice (``erp_invoicing.shares``):
+    a delivery note always taxes a line at the rate it states.
+    """
+    return (
+        row["currency_code"] or "USD",
+        row["rate"],
+        row["discount_percent"] or 0,
+        row["tax_rate"] or 0,
+    )
+
+
+class _OrderShares:
+    """The amounts a delivery note's lines take of their order lines."""
+
+    def __init__(self, orders: Mapping[UUID, _OrderLine], rule: tuple[int, str]) -> None:
+        self._orders = orders
+        self._places, self._rounding = rule
+
+    @classmethod
+    async def load(
+        cls,
+        connection: asyncpg.Connection,
+        tenant_id: UUID,
+        *,
+        note_id: UUID,
+        order_line_ids: Sequence[UUID],
+        rule: tuple[int, str],
+    ) -> _OrderShares:
+        """Read the order lines, and the other live delivery notes' lines for them.
+
+        The order lines stay locked until the note is saved: two notes saved
+        at once would otherwise not see each other's amounts.
+        """
+        places, rounding = rule
+        orders: dict[UUID, _OrderLine] = {}
+        for row in await connection.fetch(
+            "SELECT l.id, l.qty, l.rate, l.discount_percent, l.tax_rate, o.currency_code"
+            " FROM sales.sales_order_line l"
+            " JOIN sales.sales_order o ON o.id = l.parent_id AND o.tenant_id = l.tenant_id"
+            " WHERE l.tenant_id = $1 AND l.id = ANY($2::uuid[]) AND l.rate IS NOT NULL"
+            " AND l.deleted_at IS NULL ORDER BY l.id FOR UPDATE OF l",
+            tenant_id,
+            order_line_ids,
+        ):
+            whole = price_line(dict(row), decimal_places=places, rounding=rounding)
+            orders[row["id"]] = _OrderLine(_terms(row), LinePart(row["qty"], whole), [])
+        for row in await connection.fetch(
+            "SELECT l.sales_order_line, l.qty, l.rate, l.discount_percent, l.tax_rate,"
+            " l.amount, l.discount_amount, l.tax_amount, n.currency_code"
+            " FROM sales.delivery_note_line l"
+            " JOIN sales.delivery_note n ON n.id = l.parent_id AND n.tenant_id = l.tenant_id"
+            " WHERE l.tenant_id = $1 AND l.sales_order_line = ANY($2::uuid[]) AND n.id <> $3"
+            " AND n.docstatus <> 2"
+            " AND l.deleted_at IS NULL AND n.deleted_at IS NULL",
+            tenant_id,
+            list(orders),
+            note_id,
+        ):
+            order, amounts = orders[row["sales_order_line"]], stored_amounts(row)
+            if amounts is not None and _terms(row) == order.terms:
+                order.taken.append(LinePart(row["qty"], amounts))
+        return cls(orders, rule)
+
+    def take(self, row: Mapping[str, Any], own: LineAmounts) -> LineAmounts:
+        """``row``'s share of its order line; ``own`` when it is on other terms."""
+        order = self._orders.get(row["sales_order_line"])
+        if order is None or _terms(row) != order.terms:
+            return own
+        amounts = part_amounts(
+            row["qty"],
+            whole=order.whole,
+            taken=order.taken,
+            price=lambda qty: price_line(
+                {**row, "qty": qty}, decimal_places=self._places, rounding=self._rounding
+            ),
+        )
+        order.taken.append(LinePart(row["qty"], amounts))
+        return amounts
+
+
 async def recalculate_totals(
     connection: asyncpg.Connection,
     tenant_id: UUID,
@@ -190,9 +298,11 @@ async def recalculate_totals(
     )
     if parent is None:
         raise errors.NotFound(f"Unknown {kind.entity} document {document_id}")
+    delivery = kind.entity == DELIVERY_NOTE
     rows = await connection.fetch(
-        f"SELECT id, item, qty, rate, discount_percent, tax_rate"
-        f" FROM {kind.line_table}"
+        "SELECT id, item, qty, rate, discount_percent, tax_rate"
+        + (", sales_order_line" if delivery else "")
+        + f" FROM {kind.line_table}"
         " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
         " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
         tenant_id,
@@ -208,20 +318,24 @@ async def recalculate_totals(
         connection, tenant_id, features, currency_code, services
     )
     pricing = await _pricing_service(services)
-    customer = parent["customer"]
-    if kind.date_field:
-        priced_on = parent[kind.date_field]
-        pricing_date = priced_on if isinstance(priced_on, date) else (on_date or date.today())
-    else:
-        pricing_date = on_date or date.today()
-    if customer is not None:
-        try:
-            customer_id = customer if isinstance(customer, UUID) else UUID(str(customer))
-        except (ValueError, TypeError, AttributeError):
-            customer_id = None
-    else:
+    priced_on = parent[kind.date_field] if kind.date_field else None
+    pricing_date = priced_on if isinstance(priced_on, date) else (on_date or date.today())
+    try:
+        customer_id = UUID(str(parent["customer"]))
+    except ValueError:  # no customer
         customer_id = None
-    priced_lines: list[dict[str, Any]] = []
+    shares = (
+        await _OrderShares.load(
+            connection,
+            tenant_id,
+            note_id=document_id,
+            order_line_ids=[row["sales_order_line"] for row in rows if row["sales_order_line"]],
+            rule=(decimal_places, rounding),
+        )
+        if delivery
+        else None
+    )
+    priced_lines: list[LineAmounts] = []
     line_table = WRITE_TABLES[kind.line_table]
     for index, row in enumerate(rows):
         where = f"lines[{index}]"
@@ -287,11 +401,22 @@ async def recalculate_totals(
                 f"Invalid {kind.entity} document: {exc}",
                 field_errors=[{"field": where, "message": str(exc)}],
             ) from exc
-        priced_lines.append(line)
+        amounts: dict[str, Decimal] = {}
+        if shares is not None:
+            link = row["sales_order_line"]
+            priced = shares.take(
+                {**line, "sales_order_line": link, "currency_code": currency_code}, priced
+            )
+            amounts = {"discount_amount": priced.discount, "tax_amount": priced.tax}
+        priced_lines.append(priced)
         await update(
-            connection, line_table, row["id"], {"amount": priced.amount}, tenant_id=tenant_id
+            connection,
+            line_table,
+            row["id"],
+            {"amount": priced.total, **amounts},
+            tenant_id=tenant_id,
         )
-    totals = compute_totals(priced_lines, decimal_places=decimal_places, rounding=rounding)
+    totals = sum_amounts(priced_lines)
     await update(
         connection,
         WRITE_TABLES[kind.parent_table],
@@ -353,14 +478,14 @@ async def undelivered_lines(
 ) -> list[dict[str, Any]]:
     """Order lines with remaining quantity (non-cancelled notes allocate).
 
-    Returns ``order_line`` id, ``item``, ``rate`` and the remaining
-    ``qty`` for every line that still has something to deliver, in line
-    order. Fully delivered orders return an empty list. Completion
+    Returns ``order_line`` id, ``item``, ``rate``, ``discount_percent``,
+    ``tax_rate`` and the remaining ``qty`` for every line that still has
+    something to deliver, in line order. Fully delivered orders return an empty list. Completion
     checks pass ``submitted_only`` (drafts allocate, only submissions
     deliver); the cancel path excludes the note being cancelled.
     """
     lines = await connection.fetch(
-        "SELECT id, item, qty, rate FROM sales.sales_order_line"
+        "SELECT id, item, qty, rate, discount_percent, tax_rate FROM sales.sales_order_line"
         " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
         " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
         tenant_id,
@@ -383,6 +508,8 @@ async def undelivered_lines(
                     "order_line": line_id,
                     "item": UUID(str(line["item"])),
                     "rate": line["rate"],
+                    "discount_percent": line["discount_percent"],
+                    "tax_rate": line["tax_rate"],
                     "qty": left,
                 }
             )

@@ -47,14 +47,13 @@ from erp_invoicing.accounts import (
 )
 from erp_invoicing.currency import valid_currency_code
 from erp_invoicing.documents import (
-    InvoiceKind,
-    kind_for,
     load_invoice,
     load_lines,
     recalculate,
     stored_rate,
     to_date,
 )
+from erp_invoicing.kinds import InvoiceKind, kind_for
 from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import BASE_PLACES, MAX_AMOUNT, allocate_cents, to_decimal
 from erp_invoicing.source_validation import validate_sources, validation_source

@@ -7,10 +7,13 @@ order write recomputes each line amount and the header totals from
 never survive (the order hooks overwrite them on every write).
 
 Rounding goes through the ``masterdata.currency`` service when that
-module is enabled and falls back to plain 2-decimal half-up otherwise
-(``ARCHITECTURE.md`` §9.12): the manifest declares the feature as
-``uses`` with ``skip``, and :func:`resolve_rounder` degrades instead of
-failing when the provider is absent.
+module is enabled, with the order currency's own places and rule
+(:func:`currency_rule`), and falls back to plain 2-decimal half-up
+otherwise (``ARCHITECTURE.md`` §9.12): the manifest declares the feature
+as ``uses`` with ``skip``, and :func:`resolve_rounder` degrades instead
+of failing when the provider is absent. The steps are those of an invoice
+(:mod:`erp_core.line_amounts`), so an order and its invoice show the same
+totals (issue #440).
 
 The write path validates the parent before its child rows exist, so no
 controller or hook ever sees the final line set at validate time — the
@@ -24,6 +27,10 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
 from typing import Any, Final
+from uuid import UUID
+
+from erp_core.services import get_service_registry
+from erp_core.tax.types import ROUNDINGS
 
 __all__ = [
     "CENTS_PER_UNIT",
@@ -32,6 +39,7 @@ __all__ = [
     "OrderTotals",
     "compute_line_amount",
     "compute_order_totals",
+    "currency_rule",
     "resolve_rounder",
     "to_cents",
     "to_decimal",
@@ -45,6 +53,7 @@ CENTS_PER_UNIT: Final = 100
 
 #: Fallback money precision (2 decimals, e.g. USD) without masterdata.
 _FALLBACK_PLACES: Final = 2
+_FALLBACK_ROUNDING: Final = "half_up"
 
 
 def to_decimal(value: Any) -> Decimal:
@@ -61,18 +70,45 @@ def to_decimal(value: Any) -> Decimal:
         raise ValueError(f"Invalid money value {value!r}: not a decimal number.") from exc
 
 
+def _quantize(value: Decimal, places: int, rounding: str) -> Decimal:
+    """Round without the currency service."""
+    return value.quantize(Decimal(1).scaleb(-places), rounding=ROUNDINGS[rounding])
+
+
 def _quantize_2(value: Decimal) -> Decimal:
     """Round to 2 decimals, half-up (the no-masterdata fallback)."""
-    return value.quantize(Decimal("0.01"), rounding=ROUND_HALF_UP)
+    return _quantize(value, _FALLBACK_PLACES, _FALLBACK_ROUNDING)
 
 
-def resolve_rounder(services: Any) -> Callable[[Decimal], Decimal]:
+async def currency_rule(
+    connection: Any, *, tenant_id: UUID, features: Any, currency: object, services: Any = None
+) -> tuple[int, str]:
+    """Decimal places and rounding of ``currency``.
+
+    Two places half-up when Master data is not enabled for the company, or
+    does not know the currency.
+    """
+    if features is not None and await features.available(CURRENCY_SERVICE):
+        registry = services if services is not None else get_service_registry()
+        service = registry.optional(CURRENCY_SERVICE)
+        if service is not None:
+            code = str(currency or "").strip().upper()
+            rules = await service.active_currencies(connection, tenant_id=tenant_id, codes=[code])
+            rule = rules.get(code)
+            if rule is not None:
+                return int(rule.decimal_places), str(rule.rounding)
+    return _FALLBACK_PLACES, _FALLBACK_ROUNDING
+
+
+def resolve_rounder(
+    services: Any, *, places: int = _FALLBACK_PLACES, rounding: str = _FALLBACK_ROUNDING
+) -> Callable[[Decimal], Decimal]:
     """Money rounder honoring ``masterdata.currency`` when present.
 
-    Returns the currency service's own rounding (2 decimals) while that
-    module is enabled, else the plain 2-decimal half-up fallback. Never
-    raises: an absent or incompatible provider reads as unavailable, per
-    the ``skip`` fallback in the manifest.
+    Returns the currency service's own rounding while that module is
+    enabled, else the same rule applied here. Never raises: an absent or
+    incompatible provider reads as unavailable, per the ``skip`` fallback in
+    the manifest.
     """
     if services is not None:
         try:
@@ -84,10 +120,10 @@ def resolve_rounder(services: Any) -> Callable[[Decimal], Decimal]:
             if callable(rounder):
 
                 def _round(value: Decimal) -> Decimal:
-                    return to_decimal(rounder(value, decimal_places=_FALLBACK_PLACES))
+                    return to_decimal(rounder(value, decimal_places=places, rounding=rounding))
 
                 return _round
-    return _quantize_2
+    return lambda value: _quantize(value, places, rounding)
 
 
 @dataclass(frozen=True, slots=True)
@@ -136,12 +172,12 @@ def compute_order_totals(
     """Header totals over stored lines: pre-tax subtotal, tax, grand total.
 
     The subtotal sums rounded pre-tax line nets, the tax total sums
-    rounded per-line tax slices, and the grand total rounds their sum —
+    the rounded tax on each of those nets, and the grand total is their sum —
     one deterministic formula for every write path. ``approval_cents``
     is the grand total in minor units for the workflow threshold.
     """
-    subtotal = Decimal("0.00")
-    tax_total = Decimal("0.00")
+    subtotal = Decimal(0)
+    tax_total = Decimal(0)
     for line in lines:
         if isinstance(line, Mapping):
             qty = line["qty"]
@@ -149,8 +185,8 @@ def compute_order_totals(
             tax_rate = line.get("tax_rate") or 0
         else:
             qty, rate, tax_rate = line.qty, line.rate or 0, line.tax_rate or 0
-        net = to_decimal(qty) * to_decimal(rate)
-        subtotal += round_amount(net)
+        net = round_amount(to_decimal(qty) * to_decimal(rate))
+        subtotal += net
         tax_total += round_amount(net * to_decimal(tax_rate) / Decimal(100))
     grand_total = round_amount(subtotal + tax_total)
     return OrderTotals(

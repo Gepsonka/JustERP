@@ -36,6 +36,12 @@ fields:
     read_only: true
     column: { default: 0 }
 
+  - name: tax_amount
+    type: currency
+    label: Tax
+    description: Line tax as in the tax breakdown, computed by the server
+    read_only: true
+
   - name: expense_account
     type: link
     target: accounting.Account
@@ -70,6 +76,8 @@ checks:
     expression: rate >= 0 AND rate < 10000000000000000
   - name: ck_purchase_invoice_line_amount
     expression: amount >= 0 AND amount < 10000000000000000
+  - name: ck_purchase_invoice_line_tax_amount
+    expression: tax_amount >= 0 AND tax_amount < 10000000000000000
   - name: ck_purchase_invoice_line_tax_rate
     expression: tax_rate >= 0 AND tax_rate <= 100
 

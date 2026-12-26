@@ -248,3 +248,8 @@ async def quote_rate(
     if rate <= 0:
         return None
     return rate.quantize(Decimal(1).scaleb(-RATE_PLACES), rounding="ROUND_HALF_UP")
+
+
+def normalize_currency(value: object) -> str:
+    """Uppercase ISO currency code, an empty value reading as the default."""
+    return valid_currency_code(value) or DEFAULT_CURRENCY

@@ -18,7 +18,7 @@ package (§9.11): the currency reads are feature-gated SQL.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
@@ -26,103 +26,42 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.line_amounts import NOTHING, LineAmounts, price_amounts
 from erp_core.sdk import NOW, Table, update
 from erp_core.tax import (
     TaxBreakdown,
     TaxContext,
     TaxLineInput,
+    build_breakdown,
     calculate_for_tenant,
     text_or_none,
 )
 
 from erp_invoicing.currency import (
-    DEFAULT_CURRENCY,
     RATE_PLACES,
     base_currency,
     currency_info,
+    normalize_currency,
     quote_rate,
     valid_currency_code,
 )
+from erp_invoicing.kinds import INVOICE_KINDS, InvoiceKind
 from erp_invoicing.money import (
     DEFAULT_PLACES,
     DEFAULT_ROUNDING,
     MAX_AMOUNT,
-    InvoiceTotals,
-    price_lines,
     to_decimal,
 )
+from erp_invoicing.shares import SourceShares
 from erp_invoicing.tax import optional_rate, store_tax_lines
 
 __all__ = [
-    "INVOICE_KINDS",
-    "PURCHASE_INVOICE",
-    "PURCHASE_INVOICE_LINE",
-    "SALES_INVOICE",
-    "SALES_INVOICE_LINE",
-    "InvoiceKind",
-    "kind_for",
     "load_invoice",
     "load_lines",
-    "normalize_currency",
     "recalculate",
     "stored_rate",
     "to_date",
 ]
-
-#: Entity keys owned by this module.
-SALES_INVOICE: Final = "invoicing.SalesInvoice"
-SALES_INVOICE_LINE: Final = "invoicing.SalesInvoiceLine"
-PURCHASE_INVOICE: Final = "invoicing.PurchaseInvoice"
-PURCHASE_INVOICE_LINE: Final = "invoicing.PurchaseInvoiceLine"
-INVOICE_SETTINGS: Final = "invoicing.InvoiceSettings"
-
-
-@dataclass(frozen=True, slots=True)
-class InvoiceKind:
-    """How one invoice entity maps to its tables and account column."""
-
-    entity: str
-    parent_table: str
-    line_table: str
-    party_field: str
-    party_type: str
-    line_account_field: str
-    header_sources: tuple[str, ...]
-    line_sources: tuple[str, ...]
-    receivable: bool
-
-
-#: The two invoice documents and where their rows live.
-INVOICE_KINDS: Final = {
-    SALES_INVOICE: InvoiceKind(
-        entity=SALES_INVOICE,
-        parent_table="invoicing.sales_invoice",
-        line_table="invoicing.sales_invoice_line",
-        party_field="customer",
-        party_type="Customer",
-        line_account_field="income_account",
-        header_sources=("sales_order", "delivery_note"),
-        line_sources=("sales_order_line", "delivery_note_line"),
-        receivable=True,
-    ),
-    PURCHASE_INVOICE: InvoiceKind(
-        entity=PURCHASE_INVOICE,
-        parent_table="invoicing.purchase_invoice",
-        line_table="invoicing.purchase_invoice_line",
-        party_field="supplier",
-        party_type="Supplier",
-        line_account_field="expense_account",
-        header_sources=("purchase_order", "purchase_receipt"),
-        line_sources=("purchase_order_line", "purchase_receipt_line"),
-        receivable=False,
-    ),
-}
-
-
-def kind_for(entity: str) -> InvoiceKind:
-    """The mapping for ``entity`` (``KeyError`` is a wiring bug)."""
-    return INVOICE_KINDS[entity]
-
 
 #: Write-layer tables of the invoice headers and lines, by table name.
 INVOICE_WRITE_TABLES: Final = {
@@ -136,6 +75,7 @@ INVOICE_WRITE_TABLES: Final = {
                 "base_currency",
                 "exchange_rate",
                 "subtotal",
+                *(("discount_total",) if kind.discounts else ()),
                 "tax_total",
                 "grand_total",
                 "outstanding_amount",
@@ -144,7 +84,16 @@ INVOICE_WRITE_TABLES: Final = {
                 "version",
             ),
         ),
-        Table(kind.line_table, columns=("amount", "version", "modified_at")),
+        Table(
+            kind.line_table,
+            columns=(
+                "amount",
+                *(("discount_amount",) if kind.discounts else ()),
+                "tax_amount",
+                "version",
+                "modified_at",
+            ),
+        ),
     )
 }
 
@@ -157,11 +106,6 @@ def parent_write_table(kind: InvoiceKind) -> Table:
 def line_write_table(kind: InvoiceKind) -> Table:
     """The write-layer :class:`Table` of ``kind``'s line rows."""
     return INVOICE_WRITE_TABLES[kind.line_table]
-
-
-def normalize_currency(value: object) -> str:
-    """Uppercase ISO currency code, an empty value reading as the default."""
-    return valid_currency_code(value) or DEFAULT_CURRENCY
 
 
 def stored_rate(value: object, *, field: str = "exchange_rate") -> Decimal | None:
@@ -238,10 +182,10 @@ def _line_error(where: str, field: str, message: str) -> errors.ValidationError:
     )
 
 
-def _validate_and_price_lines(
+def _price_lines(
     lines: Sequence[Mapping[str, Any]], *, places: int, rounding: str
-) -> tuple[Decimal, ...]:
-    """Validate stored lines and round their amounts within database bounds.
+) -> list[LineAmounts]:
+    """Validate stored lines and price each within database bounds, tax excluded.
 
     The money checks mirror the column CHECK constraints (finite values
     below 1e16) so a hostile quantity or rate is a 400 naming the line
@@ -249,12 +193,19 @@ def _validate_and_price_lines(
     here: the engine's validated breakdown owns it and its total is
     bounds-checked after the call.
     """
+    priced: list[LineAmounts] = []
     for index, line in enumerate(lines):
         where = f"lines[{index}]"
         qty = to_decimal(line.get("qty"))
         rate = to_decimal(line.get("rate"))
+        discount = to_decimal(line.get("discount_percent"))
         tax_rate = to_decimal(line.get("tax_rate"))
-        for value, field in ((qty, "qty"), (rate, "rate"), (tax_rate, "tax_rate")):
+        for value, field in (
+            (qty, "qty"),
+            (rate, "rate"),
+            (discount, "discount_percent"),
+            (tax_rate, "tax_rate"),
+        ):
             if not value.is_finite():
                 raise _line_error(where, field, "must be a finite number")
         if qty <= 0:
@@ -265,13 +216,19 @@ def _validate_and_price_lines(
             raise _line_error(where, "rate", "must not be negative")
         if rate >= MAX_AMOUNT:
             raise _line_error(where, "rate", "is too large")
+        if discount < 0 or discount > 100:
+            raise _line_error(where, "discount_percent", "must be between 0 and 100")
         if tax_rate < 0 or tax_rate > 100:
             raise _line_error(where, "tax_rate", "must be between 0 and 100")
-    amounts = price_lines(lines, places=places, rounding=rounding)
-    for index, amount in enumerate(amounts):
-        if not amount.is_finite() or amount >= MAX_AMOUNT:
-            raise _line_error(f"lines[{index}]", "rate", "the line amount is too large")
-    return amounts
+        if qty * rate >= MAX_AMOUNT:
+            raise _line_error(where, "rate", "the line amount is too large")
+        amounts = price_amounts(
+            qty, rate, discount_percent=discount, places=places, rounding=rounding
+        )
+        if amounts.gross >= MAX_AMOUNT:  # rounded up to the bound
+            raise _line_error(where, "rate", "the line amount is too large")
+        priced.append(amounts)
+    return priced
 
 
 async def _tax_context(
@@ -326,6 +283,38 @@ async def _tax_breakdown(
     )
 
 
+async def _currency_rule(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    kind: InvoiceKind,
+    currency: str,
+    features: Any,
+    services: Any,
+) -> tuple[int, str]:
+    """Decimal places and rounding of the invoice currency; unknown ones are a 400."""
+    info = await currency_info(
+        connection, tenant_id=tenant_id, features=features, code=currency, services=services
+    )
+    if info is None:
+        enabled = features is not None and await features.available("masterdata.currency")
+        if enabled:
+            raise errors.ValidationError(
+                f"Invalid {kind.entity} document: unknown currency {currency}",
+                field_errors=[
+                    {
+                        "field": "currency_code",
+                        "code": "invoicing.error.unknown_currency",
+                        "message": "no active master data currency",
+                    }
+                ],
+                code="invoicing.error.unknown_currency",
+                params={"currency": currency},
+            )
+        return DEFAULT_PLACES, DEFAULT_ROUNDING
+    return info
+
+
 async def recalculate(
     connection: asyncpg.Connection,
     *,
@@ -337,15 +326,17 @@ async def recalculate(
     provided_fields: set[str] | frozenset[str] | None = None,
     stated_base: str | None = None,
     clear_old_rate: bool = False,
-) -> InvoiceTotals:
+) -> None:
     """Recompute one draft invoice's rates, line amounts and totals.
 
     Runs in the document's transaction after the row and its child rows
     exist. Resolves the tenant's base currency and, for a foreign
     currency, the posting-date quote when the document carries no rate;
     then prices every line with the invoice currency's own places and
-    persists the amounts plus the header totals. At least one line is
-    required: an invoice with nothing on it is never valid.
+    persists the amounts plus the header totals. A line that bills an
+    order or a delivery takes its share of that line
+    (:mod:`erp_invoicing.shares`). At least one line is required: an
+    invoice with nothing on it is never valid.
 
     ``stated_base`` is the base currency the row's rate was stated
     against, for a new row that does not say it: an amendment copies the
@@ -373,27 +364,14 @@ async def recalculate(
     rebase = stored_base is None or stored_base != effective_base
     base = effective_base if rebase else (stored_base or effective_base)
     currency = normalize_currency(header.get("currency_code"))
-    info = await currency_info(
-        connection, tenant_id=tenant_id, features=features, code=currency, services=services
+    places, rounding = await _currency_rule(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        currency=currency,
+        features=features,
+        services=services,
     )
-    if info is None:
-        enabled = features is not None and await features.available("masterdata.currency")
-        if enabled:
-            raise errors.ValidationError(
-                f"Invalid {kind.entity} document: unknown currency {currency}",
-                field_errors=[
-                    {
-                        "field": "currency_code",
-                        "code": "invoicing.error.unknown_currency",
-                        "message": "no active master data currency",
-                    }
-                ],
-                code="invoicing.error.unknown_currency",
-                params={"currency": currency},
-            )
-        places, rounding = DEFAULT_PLACES, DEFAULT_ROUNDING
-    else:
-        places, rounding = info
     rate = stored_rate(header.get("exchange_rate"))
     rate_explicit = "exchange_rate" in provided
     if currency == base:
@@ -450,10 +428,21 @@ async def recalculate(
                 code="invoicing.error.missing_exchange_rate",
                 params={"currency": currency, "base": base},
             )
-    line_amounts = _validate_and_price_lines(lines, places=places, rounding=rounding)
-    line_table = line_write_table(kind)
-    for line, amount in zip(lines, line_amounts, strict=True):
-        await update(connection, line_table, line["id"], {"amount": amount}, tenant_id=tenant_id)
+    priced = _price_lines(lines, places=places, rounding=rounding)
+    source = await SourceShares.load(
+        connection,
+        tenant_id=tenant_id,
+        kind=kind,
+        invoice_id=invoice_id,
+        lines=lines,
+        currency=currency,
+        places=places,
+        rounding=rounding,
+        features=features,
+        services=services,
+    )
+    shares = [source.take(line) for line in lines]
+    priced = [share.amounts if share else own for share, own in zip(shares, priced, strict=True)]
     context = await _tax_context(
         connection,
         tenant_id=tenant_id,
@@ -463,7 +452,7 @@ async def recalculate(
         rounding=rounding,
     )
     inputs = []
-    for line, amount in zip(lines, line_amounts, strict=True):
+    for line, amounts in zip(lines, priced, strict=True):
         category = (
             str(line["tax_category"]).strip()
             if line.get("tax_category") not in (None, "")
@@ -479,7 +468,7 @@ async def recalculate(
             line_rate = None
         inputs.append(
             TaxLineInput(
-                net_amount=amount,
+                net_amount=amounts.net,
                 tax_rate=line_rate,
                 tax_category=category,
                 item=str(line.get("item")) if line.get("item") is not None else None,
@@ -493,8 +482,23 @@ async def recalculate(
         features=features,
         services=services,
     )
-    subtotal = sum(line_amounts, Decimal(0))
-    grand_total = subtotal + breakdown.tax_total
+    # The provider taxes each invoice on its own; a part of an order takes its
+    # share of the order's tax when the provider applied the order's rate.
+    taxes = [
+        replace(result, tax_amount=share.amounts.tax)
+        if share is not None and share.tax_rate == result.rate
+        else result
+        for share, result in zip(shares, breakdown.lines, strict=True)
+    ]
+    breakdown = build_breakdown(breakdown.provider, taxes, context)
+    line_table = line_write_table(kind)
+    for line, amounts, tax in zip(lines, priced, taxes, strict=True):
+        values = {"amount": amounts.net, "tax_amount": tax.tax_amount}
+        if kind.discounts:
+            values["discount_amount"] = amounts.discount
+        await update(connection, line_table, line["id"], values, tenant_id=tenant_id)
+    total = sum(priced, NOTHING)
+    grand_total = total.net + breakdown.tax_total
     for field, value in (("tax_total", breakdown.tax_total), ("grand_total", grand_total)):
         if not value.is_finite() or value >= MAX_AMOUNT:
             raise errors.ValidationError(
@@ -508,12 +512,6 @@ async def recalculate(
         invoice_id=invoice_id,
         totals=breakdown.totals,
     )
-    result = InvoiceTotals(
-        subtotal=subtotal,
-        tax_total=breakdown.tax_total,
-        grand_total=grand_total,
-        line_amounts=line_amounts,
-    )
     await update(
         connection,
         parent_write_table(kind),
@@ -522,11 +520,11 @@ async def recalculate(
             "currency_code": currency,
             "base_currency": base,
             "exchange_rate": rate,
-            "subtotal": result.subtotal,
-            "tax_total": result.tax_total,
-            "grand_total": result.grand_total,
+            "subtotal": total.gross,
+            **({"discount_total": total.discount} if kind.discounts else {}),
+            "tax_total": breakdown.tax_total,
+            "grand_total": grand_total,
             "modified_at": NOW,
         },
         tenant_id=tenant_id,
     )
-    return result

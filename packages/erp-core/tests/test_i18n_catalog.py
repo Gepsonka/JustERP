@@ -165,6 +165,29 @@ def test_resolve_label_prefers_overrides_then_catalogs_then_default() -> None:
     assert isinstance(catalogs, list)
 
 
+def test_table_columns_are_labeled_as_the_child_entitys_fields() -> None:
+    from typing import Any
+
+    columns = [{"name": "discount_percent", "label": "Discount %"}, {"name": "x", "label": "X"}]
+    document: dict[str, Any] = {
+        "fields": [
+            {
+                "name": "lines",
+                "label": "Lines",
+                "type": "table",
+                "target": "invoicing.SalesInvoiceLine",
+                "options": {"fields": columns},
+            }
+        ]
+    }
+    localized = localize_compiled_entity(
+        document, entity_key="invoicing.SalesInvoice", language="hu"
+    )
+    labels = [column["label"] for column in localized["fields"][0]["options"]["fields"]]
+    assert labels == ["Kedvezmény %", "X"]
+    assert columns[0]["label"] == "Discount %"
+
+
 def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:
     from typing import Any
 
