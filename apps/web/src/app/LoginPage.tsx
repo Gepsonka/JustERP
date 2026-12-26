@@ -4,7 +4,7 @@ import { Navigate, useLocation, useNavigate, useSearchParams } from "react-route
 import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
 import { useAuth } from "./auth.js";
-import { NoTenantError } from "./session.js";
+import { isUnanswered, NoTenantError } from "./session.js";
 
 interface LocationState {
   from?: string;
@@ -43,9 +43,11 @@ export function LoginPage(): JSX.Element {
       setError(
         caught instanceof NoTenantError
           ? t("auth.sign_in.no_tenant")
-          : caught instanceof Error
-            ? caught.message
-            : t("auth.sign_in.failed"),
+          : isUnanswered(caught)
+            ? t("auth.session.unavailable_request")
+            : caught instanceof Error
+              ? caught.message
+              : t("auth.sign_in.failed"),
       );
     } finally {
       setPending(false);

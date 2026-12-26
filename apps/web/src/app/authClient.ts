@@ -42,13 +42,25 @@ export interface AuthClient {
   acceptInvitation(token: string, newPassword: string): Promise<AuthUser>;
 }
 
+/** A refusal or failure of the sidecar, or of the proxy in front of it. */
+export class AuthServiceError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AuthServiceError";
+    this.status = status;
+  }
+}
+
 interface Failure {
+  status: number;
   message?: string | undefined;
   statusText?: string | undefined;
 }
 
 function raise(error: Failure, fallback: string): never {
-  throw new Error(error.message ?? error.statusText ?? fallback);
+  throw new AuthServiceError(error.status, error.message ?? error.statusText ?? fallback);
 }
 
 /** The payload of a JWT (no verification: the API verifies; the app only reads). */

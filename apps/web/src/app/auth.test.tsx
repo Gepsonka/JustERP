@@ -113,6 +113,33 @@ describe("auth shell", () => {
     );
   });
 
+  it("does not ask for a password while the sign-in service is away", async () => {
+    sidecar.signedIn = true;
+    server.use(http.get("*/auth/get-session", () => HttpResponse.error()));
+    const user = userEvent.setup();
+    renderAppRoutes("/app/test.Customer");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent("Service briefly unavailable");
+    expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
+
+    server.use(...sidecar.handlers());
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    expect(await screen.findByRole("heading", { name: "Customer" })).toBeVisible();
+  });
+
+  it("says that nobody answered instead of blaming the password", async () => {
+    server.use(http.post("*/auth/sign-in/email", () => new HttpResponse("", { status: 502 })));
+    const user = userEvent.setup();
+    renderAppRoutes("/login");
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled();
+    });
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/briefly unavailable/);
+  });
+
   it("restores an existing sidecar session on load", async () => {
     sidecar.signedIn = true;
     renderAppRoutes("/app/test.Customer");

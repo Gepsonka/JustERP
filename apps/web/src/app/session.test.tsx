@@ -373,6 +373,91 @@ describe("an API that refuses every token", () => {
   });
 });
 
+describe("a sign-in service that does not answer", () => {
+  const UNAVAILABLE = "Service briefly unavailable";
+
+  /** Nothing listens, or the proxy or the API says that nobody can tell. */
+  const OUTAGES: [string, () => Response][] = [
+    ["is out of reach", () => HttpResponse.error()],
+    ["is behind a proxy that can not reach it", () => new HttpResponse("", { status: 502 })],
+  ];
+
+  function takeAway(answer: () => Response): void {
+    server.use(http.get("*/auth/get-session", answer), http.get("*/auth/token", answer));
+  }
+
+  it.each(OUTAGES)("ends nothing when it %s, and says so", async (_what, answer) => {
+    const user = await openEditedForm();
+    const before = useSessionStore.getState().accessToken;
+    takeAway(answer);
+    await act(() => refreshAccessToken().catch(() => undefined));
+
+    const notice = await screen.findByText(UNAVAILABLE);
+    expect(name()).toHaveValue("Acme edited");
+    expect(useSessionStore.getState().accessToken).toBe(before);
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+
+    server.use(...sidecar.handlers());
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(useSessionStore.getState().accessToken).not.toBe(before);
+    expect(name()).toHaveValue("Acme edited");
+  });
+
+  it("goes on saying so while the API can not check the new token either", async () => {
+    await openEditedForm();
+    const away = (): Response => HttpResponse.json({}, { status: 503 });
+    takeAway(away);
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+
+    server.use(...sidecar.handlers(), http.get("/api/v1/me", away));
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+  });
+
+  it("tells whoever saves with an expired token to try again", async () => {
+    const user = await openEditedForm();
+    const { saved } = refuseOldTokens();
+    takeAway(() => HttpResponse.error());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText(/service is briefly unavailable\. .*try again/i),
+    ).toBeInTheDocument();
+    expect(name()).toHaveValue("Acme edited");
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+
+    server.use(...sidecar.handlers());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toEqual(["Acme edited"]));
+  });
+
+  it("keeps the input when a save is answered with 503", async () => {
+    const user = await openEditedForm();
+    const title = "Service briefly unavailable";
+    server.use(
+      http.patch(RECORD, () =>
+        HttpResponse.json({ type: "service_unavailable", title, status: 503 }, { status: 503 }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findAllByText(new RegExp(title))).length).toBeGreaterThan(0);
+    expect(name()).toHaveValue("Acme edited");
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+  });
+
+  it("does not hide that the session is over", async () => {
+    await openEditedForm();
+    sidecar.signedIn = false;
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(await screen.findByText("Your session has ended")).toBeInTheDocument();
+    takeAway(() => HttpResponse.error());
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(screen.getByText("Your session has ended")).toBeInTheDocument();
+  });
+});
+
 describe("switching the tenant with unsaved input", () => {
   it("asks first, and goes ahead only after a yes", async () => {
     const switches: unknown[] = [];
