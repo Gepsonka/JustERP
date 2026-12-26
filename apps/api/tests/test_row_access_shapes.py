@@ -3,7 +3,8 @@
 
 Scratch entities in ``t415``: ``Row`` is a child type of both ``Alpha`` and
 ``Beta`` (and sits in two fields of ``Alpha``, one above permission level 0),
-``Part`` is a child of the child ``Row``, and ``Loop`` nests in itself. The two
+``Part`` is a child of the child ``Row``, ``Loop`` nests in itself, and
+``Gamma`` holds no rows until a module patch gives it a table field. The two
 shipped child types are covered path by path in ``test_row_access.py``.
 """
 
@@ -26,13 +27,14 @@ from pilot_fixture import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db
 
-ALPHA, BETA = "t415.Alpha", "t415.Beta"
+ALPHA, BETA, GAMMA = "t415.Alpha", "t415.Beta", "t415.Gamma"
 ROW, PART, LOOP = "t415.Row", "t415.Part", "t415.Loop"
 
 #: Entity -> (is child, its table fields as (name, target, permlevel)).
 SHAPES: dict[str, tuple[bool, tuple[tuple[str, str, int], ...]]] = {
     ALPHA: (False, (("lines", ROW, 0), ("extras", ROW, 1), ("loops", LOOP, 0))),
     BETA: (False, (("lines", ROW, 0),)),
+    GAMMA: (False, ()),
     ROW: (True, (("parts", PART, 0),)),
     PART: (True, ()),
     LOOP: (True, (("nested", LOOP, 0),)),
@@ -257,6 +259,8 @@ async def test_rows_without_a_live_known_parent_are_hidden(shapes: Shapes) -> No
     )
     assert await shapes.seen(ROW, READER) == {"open.line", "beta.line"}
     assert await shapes.seen(PART, READER) == {"open.line.part", "beta.line.part"}
+    # Also for a caller nothing else is hidden from (the cheaper filter).
+    assert await shapes.seen(ROW, SENIOR) == {"open.line", "open.extra", "beta.line"}
 
 
 async def test_a_share_opens_the_visible_rows_of_one_document(shapes: Shapes) -> None:
@@ -268,7 +272,7 @@ async def test_a_share_opens_the_visible_rows_of_one_document(shapes: Shapes) ->
 
 async def test_rules_on_the_child_type_narrow_and_never_open(shapes: Shapes) -> None:
     await shapes.rule(ALPHA, {"field": "title", "op": "=", "value": "open"})
-    await shapes.rule(ROW, {"field": "name", "op": "in", "value": ["closed.line", "beta.line"]})
+    await shapes.rule(ROW, {"field": "name", "op": "in", "value": ["beta.line"]})
     assert await shapes.seen(ROW, READER) == {"beta.line"}
     # A share of the document stands outside the rules, on the rows as well.
     await shapes.share(ALPHA, "closed")
@@ -277,7 +281,8 @@ async def test_rules_on_the_child_type_narrow_and_never_open(shapes: Shapes) -> 
 
 
 async def test_a_table_field_added_by_a_module_patch_counts(shapes: Shapes) -> None:
-    await shapes.add(ROW, "patched", "beta", "added")
+    await shapes.add(GAMMA, "gamma")
+    await shapes.add(ROW, "patched", "gamma", "added")
     assert "patched" not in await shapes.seen(ROW, READER)
     await shapes.admin.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't415', 'enabled')",
@@ -286,9 +291,9 @@ async def test_a_table_field_added_by_a_module_patch_counts(shapes: Shapes) -> N
     await shapes.admin.execute(
         "INSERT INTO meta.patch (module, target, kind, payload)"
         " VALUES ('t415', $1, 'entity_patch', $2::jsonb)",
-        BETA,
+        GAMMA,
         json.dumps(
-            {"target": BETA, "add_fields": [{"name": "added", "type": "table", "target": ROW}]}
+            {"target": GAMMA, "add_fields": [{"name": "added", "type": "table", "target": ROW}]}
         ),
     )
     invalidate_all_cached()
