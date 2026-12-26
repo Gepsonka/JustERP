@@ -1218,8 +1218,11 @@ async def test_s3_delete_failure_keeps_key_and_reports(seed: dict[str, Any]) -> 
 
 
 async def test_execute_refuses_what_was_not_previewed(seed: dict[str, Any]) -> None:
-    """The person confirms what the page shows; another record or other
-    filters than the run's are refused, and the run stays usable."""
+    """Only what was previewed runs.
+
+    Another record or other filters than the run's are refused, and the run
+    stays usable.
+    """
     admin = await _admin()
     try:
         tenant_a = seed["tenant_a"]
