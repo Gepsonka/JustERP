@@ -163,17 +163,17 @@ async def test_document_operations_forward_to_the_engine(
 
 
 async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The rule itself is tested on documents in ``test_access_table.py``."""
     bundle = PermissionBundle(entity_key="t.W")
-    bundle_for = _Spy(bundle)
-    verdicts: list[dict[str, Any]] = []
+    asked: list[tuple[Any, ...]] = []
 
-    def judge(granted: PermissionBundle, **kwargs: Any) -> bool:
-        assert granted is bundle
-        verdicts.append(kwargs)
-        return bool(kwargs["right"] == "write")
+    async def held(*args: Any) -> bool:
+        asked.append(args)
+        return bool(args[-1] == "write")
 
-    monkeypatch.setattr(sdk_backend, "_bundle_for", bundle_for)
-    monkeypatch.setattr(sdk_backend, "can", judge)
+    monkeypatch.setattr(sdk_backend, "_bundle_for", _Spy(bundle))
+    monkeypatch.setattr(sdk_backend, "_read_spec", _Spy(("spec", "id")))
+    monkeypatch.setattr(sdk_backend, "right_held", held)
     engine = memory_engine(roles=("Sales User",))
     document = {"id": str(DOC_ID), "owner_id": str(engine.user_id)}
 
@@ -181,14 +181,10 @@ async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.Mon
     with pytest.raises(errors.PermissionDenied):
         await sdk.ensure_document_right(engine, "t.W", "submit", document)
 
-    assert bundle_for.calls == [((engine, "t.W"), {}), ((engine, "t.W"), {})]
-    assert verdicts[0] == {
-        "roles": ("Sales User",),
-        "user_id": str(engine.user_id),
-        "entity_key": "t.W",
-        "right": "write",
-        "doc": document,
-    }
+    assert asked == [
+        (engine, bundle, "spec", document, "write"),
+        (engine, bundle, "spec", document, "submit"),
+    ]
 
 
 async def test_validate_document_runs_the_pre_insert_checks(

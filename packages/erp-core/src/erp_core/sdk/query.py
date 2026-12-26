@@ -3,7 +3,8 @@
 Aggregates, dashboards and report builders (``erp_reporting``, the CRM
 customer summary) compose their own ``SELECT`` on ``tx.connection``; these
 blocks keep such a query inside the engine's rules: tenant and record-rule
-scope (:func:`record_clause`, :func:`compile_list_filter`), field
+scope (:func:`record_clause`, :func:`compile_list_filter`,
+:func:`sees_every_row`), field
 permissions (:func:`readable_names`, :func:`strip_unreadable`), validated
 identifiers from metadata only (:func:`read_spec`, :func:`split_table`,
 :func:`check_identifier`) and bound values (:func:`offset_placeholders`).
@@ -45,6 +46,7 @@ __all__ = [
     "resolve_measure_field",
     "resolve_sort",
     "row_to_document",
+    "sees_every_row",
     "split_table",
     "strip_unreadable",
     "text_label",
@@ -127,6 +129,16 @@ async def record_clause(
         roles=roles,
         user_id=user_id,
     )
+
+
+async def sees_every_row(engine: EngineHandle, entity_key: str) -> bool:
+    """Whether no access rule can hide a document of ``entity_key`` from the caller.
+
+    Ask this before a query that cannot carry :func:`record_clause` (an
+    aggregate over hand-written SQL) and refuse when it is ``False``. Rows of
+    a child type count as hidden when documents of a parent type can be.
+    """
+    return await engine_backend().sees_every_row(engine, entity_key)
 
 
 def readable_names(

@@ -249,14 +249,14 @@ repository, not for yours.
 
 ### Permissions and validation (`erp_core.sdk`)
 
-| Function                                                                   | What it does                                                                                   |
-| -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `ensure_document_right(engine, entity, right, document)`                   | `PermissionDenied` unless the caller holds `right` on this stored document (owner-only grants) |
-| `validate_document(engine, entity, values)`                                | Create-time validation without writing (types, links, `before_validate`/`validate` hooks)      |
-| `permission_bundle(engine, entity)`                                        | The caller's effective grants, for `erp_core.permissions.can` / `writable_fields`              |
-| `ensure_any_grant(bundle, *, engine, entity_key, right, document_id=None)` | Raise unless some role grants `right` (`NotFound` for a hidden document)                       |
-| `field_levels(compiled)`                                                   | `(field, permlevel)` pairs for the field-permission helpers                                    |
-| `reject_singleton_resource(engine, entity)`                                | Refuse generic access to a singleton (settings) entity                                         |
+| Function                                                                   | What it does                                                                                                                                                          |
+| -------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `ensure_document_right(engine, entity, right, document)`                   | `PermissionDenied` unless a role that lets the caller see this stored document grants `right` (owner-only grants for own documents), or a share of it carries `right` |
+| `validate_document(engine, entity, values)`                                | Create-time validation without writing (types, links, `before_validate`/`validate` hooks)                                                                             |
+| `permission_bundle(engine, entity)`                                        | The caller's effective grants, for `erp_core.permissions.can` / `writable_fields`                                                                                     |
+| `ensure_any_grant(bundle, *, engine, entity_key, right, document_id=None)` | Raise unless some role grants `right` (`NotFound` for a hidden document)                                                                                              |
+| `field_levels(compiled)`                                                   | `(field, permlevel)` pairs for the field-permission helpers                                                                                                           |
+| `reject_singleton_resource(engine, entity)`                                | Refuse generic access to a singleton (settings) entity                                                                                                                |
 
 ### Registries and errors (`erp_core.sdk`)
 
@@ -275,19 +275,22 @@ repository, not for yours.
 For aggregates, dashboards and report builders that compose their own
 `SELECT` on `tx.connection`. They keep such a query inside the engine's
 rules: identifiers come only from compiled metadata, values are bound, and
-record rules and field permissions apply.
+record rules and field permissions apply. For a child type the clause asks
+the parent documents, so always append it: a query without it needs an
+entry with a reason in `tools/ci/row_access_allowlist.toml`.
 
-| Function                                                                                                                 | What it does                                                               |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------- |
-| `read_spec(tx, tenant_id, entity)`                                                                                       | Compiled spec (`entity`, `spec`, `schema`, `table`) plus the `SELECT` list |
-| `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)         |
-| `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                             |
-| `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan (column or link subquery)               |
-| `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                    |
-| `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                |
-| `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)     |
-| `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                         |
-| `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                 |
+| Function                                                                                                                 | What it does                                                                                             |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
+| `read_spec(tx, tenant_id, entity)`                                                                                       | Compiled spec (`entity`, `spec`, `schema`, `table`) plus the `SELECT` list                               |
+| `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                                       |
+| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0) |
+| `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                                           |
+| `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan (column or link subquery)                                             |
+| `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                                  |
+| `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                                              |
+| `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)                                   |
+| `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                       |
+| `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                               |
 
 ### HTTP helpers (`erp_core.sdk.http`)
 
