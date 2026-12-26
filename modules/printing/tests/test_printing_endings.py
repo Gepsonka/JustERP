@@ -25,7 +25,7 @@ from erp_core.child_process import (
 )
 from erp_core.data import TenantConnection
 from erp_core.storage import get_s3_client, s3_settings_from_env
-from erp_printing import api, jobs, prints, rendering
+from erp_printing import api, jobs, prints
 from erp_printing.files import batch_zip_key, pdf_key, store_file
 from erp_printing.prints import WAIT_MINUTES, end_waiting, hold_off_anonymization
 from erp_printing.rendering import PdfLayoutError
@@ -758,7 +758,7 @@ async def test_a_layout_that_is_too_much_ends_the_print_at_once(
 ) -> None:
     job, _format, _customer = await _queued(shop, name=SECRET)
     misbehave(monkeypatch, how)
-    monkeypatch.setattr(rendering, "_PDF_MEMORY_BYTES", 256 * 1024 * 1024)
+    monkeypatch.setenv("PRINTING_PDF_MEMORY_MB", "256")
     if how == "loops":
         monkeypatch.setattr(jobs, "_PRINT_SECONDS", 2.0)
     with caplog.at_level(logging.DEBUG):
@@ -789,7 +789,7 @@ async def test_a_template_that_is_too_much_ends_the_same_way(
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == error
 
 
-async def test_a_print_without_a_place_is_tried_again(
+async def test_waiting_for_a_place_is_no_attempt(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job, _format, _customer = await _queued(shop)
@@ -799,8 +799,8 @@ async def test_a_print_without_a_place_is_tried_again(
 
     with monkeypatch.context() as busy:
         busy.setattr(jobs, "render_pdfs", _busy)
-        assert await attempt(shop.tenant_id, job["job_id"]) == "retry"
-    assert await attempt(shop.tenant_id, job["job_id"], attempts=1) == "ok"
+        assert await attempt(shop.tenant_id, job["job_id"], attempts=2) == "later"
+    assert await attempt(shop.tenant_id, job["job_id"], attempts=2) == "ok"
 
 
 async def test_a_missing_pdf_backend_ends_the_print_at_once(

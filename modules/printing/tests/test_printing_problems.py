@@ -49,7 +49,7 @@ async def test_every_way_to_stop_has_a_text_of_its_own(
 ) -> None:
     customer, made = await shop.customer(), await shop.format()
 
-    async def _stopped(*_args: Any) -> bytes:
+    async def _stopped(*_args: Any, **_values: Any) -> bytes:
         raise problem
 
     # Below everything of this module: the templates, and the cleaning of a preview.
@@ -74,7 +74,7 @@ async def test_cleaning_a_preview_can_be_stopped_too(
 ) -> None:
     customer, made = await shop.customer(), await shop.format()
 
-    async def _stopped(_html: str) -> str:
+    async def _stopped(_html: str, **_values: Any) -> str:
         raise ChildTooSlowError(INTERNAL)
 
     monkeypatch.setattr(api, "clean_preview", _stopped)

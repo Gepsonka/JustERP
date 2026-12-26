@@ -15,6 +15,7 @@ from uuid import UUID
 import asyncpg
 import httpx
 import pytest
+from erp_core.child_process import ChildCaller
 from erp_core.db import get_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
@@ -155,6 +156,10 @@ class Shop:
             )
             parts.extend(str(row["row"]) for row in rows)
         return "\n".join(parts)
+
+
+#: For work in a child process that no other tenant waits behind.
+CALLER: Final = ChildCaller(UUID(int=1), 60)
 
 
 def misbehave(monkeypatch: pytest.MonkeyPatch, how: str) -> None:

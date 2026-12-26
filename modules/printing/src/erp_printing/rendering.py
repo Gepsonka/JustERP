@@ -17,14 +17,18 @@ from collections.abc import Sequence
 from dataclasses import asdict
 from pathlib import Path
 from typing import Final
+from uuid import UUID
 
 from erp_core import errors
 from erp_core.child_process import (
     ChildBusyError,
+    ChildCaller,
     ChildError,
     ChildLimits,
     ChildOutOfMemoryError,
     ChildTooSlowError,
+    limit_from_env,
+    plain_text,
     run_child,
 )
 
@@ -38,13 +42,15 @@ __all__ = [
     "render_pdfs",
     "stop_reason",
     "stopped_problem",
+    "waiting_request",
 ]
 
 _PDF_CHILD: Final = Path(__file__).with_name("_pdf_child.py")
 _PREVIEW_CHILD: Final = Path(__file__).with_name("_preview_child.py")
 
 #: A combined batch of 500 invoices with 20 lines each needs a bit more than half.
-_PDF_MEMORY_BYTES: Final = 2 * 1024**3
+#: ``PRINTING_PDF_MEMORY_MB`` changes it.
+_PDF_MEMORY_MB: Final = 2048
 _PREVIEW_MEMORY_BYTES: Final = 512 * 1024**2
 #: Everything one child returns; the worker holds it in its own memory.
 _PDF_BYTES: Final = 200_000_000
@@ -57,25 +63,37 @@ _TEXTS: Final[dict[FailureReason, str]] = {
 }
 
 
+#: How long a person waits for a place, before the time their work takes itself.
+_REQUEST_WAIT_SECONDS: Final = 3.0
+
+
+def waiting_request(tenant_id: UUID) -> ChildCaller:
+    """The caller of a child process while a person waits for the answer."""
+    return ChildCaller(tenant_id, _REQUEST_WAIT_SECONDS)
+
+
 class PdfLayoutError(Exception):
     """The backend cannot lay out this HTML. The text is the type of its error."""
 
 
-async def render_pdfs(pages: Sequence[str], options: PageOptions, *, seconds: float) -> list[bytes]:
+async def render_pdfs(
+    pages: Sequence[str], options: PageOptions, *, seconds: float, caller: ChildCaller
+) -> list[bytes]:
     """One PDF for each HTML page; ``seconds`` is for all of them.
 
     Raises :class:`PdfLayoutError`, :class:`PdfUnavailableError` or, when the
     child was stopped or crashed, a :class:`ChildError`.
     """
     request = json.dumps({"pages": list(pages), "options": asdict(options)}).encode()
-    limits = ChildLimits(seconds, _PDF_MEMORY_BYTES, _PDF_BYTES)
-    answer = await run_child(_PDF_CHILD, request, limits, pdf_backend_name())
+    memory = limit_from_env("PRINTING_PDF_MEMORY_MB", _PDF_MEMORY_MB) * 1024**2
+    limits = ChildLimits(seconds, memory, _PDF_BYTES)
+    answer = await run_child(_PDF_CHILD, request, limits, pdf_backend_name(), caller=caller)
     start = answer.index(b"\n") + 1
     head = json.loads(answer[:start])
     if "unavailable" in head:
-        raise PdfUnavailableError(head["unavailable"])
+        raise PdfUnavailableError(plain_text(str(head["unavailable"])))
     if "layout" in head:
-        raise PdfLayoutError(head["layout"])
+        raise PdfLayoutError(plain_text(str(head["layout"])))
     pdfs = []
     for size in head["sizes"]:
         pdfs.append(answer[start : start + size])
@@ -83,10 +101,10 @@ async def render_pdfs(pages: Sequence[str], options: PageOptions, *, seconds: fl
     return pdfs
 
 
-async def clean_preview(html: str) -> str:
+async def clean_preview(html: str, *, caller: ChildCaller) -> str:
     """``html`` without anything active or fetched (:mod:`erp_printing.sanitize`)."""
     limits = ChildLimits(RENDER_TIMEOUT_SECONDS, _PREVIEW_MEMORY_BYTES, _PREVIEW_BYTES)
-    return (await run_child(_PREVIEW_CHILD, html.encode(), limits)).decode()
+    return (await run_child(_PREVIEW_CHILD, html.encode(), limits, caller=caller)).decode()
 
 
 def stop_reason(error: ChildError | TemplateStoppedError) -> FailureReason:

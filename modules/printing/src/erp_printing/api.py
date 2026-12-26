@@ -68,6 +68,7 @@ from erp_printing.formats import (
     load_version,
     new_format_name,
 )
+from erp_printing.late import LateResponse
 from erp_printing.prints import (
     PRINT_BATCH,
     PRINT_JOB,
@@ -76,7 +77,7 @@ from erp_printing.prints import (
     hold_off_anonymization,
     keep_input,
 )
-from erp_printing.rendering import clean_preview, stopped_problem
+from erp_printing.rendering import clean_preview, stopped_problem, waiting_request
 from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, TemplateStoppedError
 from erp_printing.sanitize import PREVIEW_CSP
 from erp_printing.service import (
@@ -702,16 +703,14 @@ async def _template_context(
     )
 
 
-async def _render_preview_html(
-    engine: EngineHandle,
-    format_row: Mapping[str, Any],
-    entity_key: str,
-    document: Mapping[str, Any],
+async def _page_on_screen(
+    format_row: Mapping[str, Any], context: Mapping[str, Any], tenant_id: UUID
 ) -> str:
-    """The cleaned page a person sees on the screen."""
-    context = await _template_context(engine, format_row, entity_key, document)
+    """The cleaned page a person sees on the screen. Needs no database."""
+    caller = waiting_request(tenant_id)
     try:
-        return await clean_preview(await render_format_page(format_row, context))
+        page = await render_format_page(format_row, context, caller=caller)
+        return await clean_preview(page, caller=caller)
     except (TemplateStoppedError, ChildError, ChildBusyError) as exc:
         raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
@@ -784,7 +783,7 @@ async def create_format(
     ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate
 ) -> PrintFormatOut:
     """Create a tenant format (Tenant Admin; validates geometry and compiles)."""
-    await check_format(body.model_dump())
+    await check_format(body.model_dump(), tenant_id=UUID(ctx.tenant_id))
     try:
         await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity)
     except errors.NotFound as exc:
@@ -893,7 +892,7 @@ async def update_format(
             "custom_height_mm": row["custom_height_mm"],
             **updates,
         }
-    await check_format(to_check)
+    await check_format(to_check, tenant_id=UUID(ctx.tenant_id))
     updated = await _change_format(tx, ctx, format_id, updates)
     return _row_to_out(updated)
 
@@ -934,15 +933,14 @@ async def preview_format(
     registries: RegistriesContext,
     format_id: UUID,
     body: PreviewRequest,
-) -> PreviewResponse:
+) -> LateResponse:
     """Render HTML for the editor preview (sanitised, with a strict CSP).
 
     Pass ``document_id`` for real data (the document's ``read`` grant
     applies; hidden rows read as 404) or ``sample: true`` for generated
     placeholder data. Disabled formats still preview: the editor edits
-    them before re-enabling.
+    them before re-enabling. Rendering stops when the caller hangs up.
     """
-    _ = ctx
     engine = _engine(ctx, tx, registries)
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if body.entity != str(format_row["entity_key"]):
@@ -953,8 +951,12 @@ async def preview_format(
         document = await _sample_document(tx, UUID(ctx.tenant_id), body.entity)
     else:
         raise errors.ValidationError("preview needs document_id or sample: true")
-    html = await _render_preview_html(engine, format_row, body.entity, document)
-    return PreviewResponse(html=html)
+    context = await _template_context(engine, format_row, body.entity, document)
+
+    async def preview() -> PreviewResponse:
+        return PreviewResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+
+    return LateResponse(preview)
 
 
 @router.post(
@@ -1145,7 +1147,7 @@ async def restore_version(
     except LookupError as exc:
         raise errors.NotFound(f"unknown version {body.version} for format {format_id}") from exc
     values = {name: version[name] for name in VERSIONED}
-    await check_format(values)
+    await check_format(values, tenant_id=UUID(ctx.tenant_id))
     return _row_to_out(await _change_format(tx, ctx, format_id, values))
 
 
@@ -1161,14 +1163,14 @@ async def format_html(
     registries: RegistriesContext,
     format_id: UUID,
     body: RenderRequest,
-) -> HtmlResponse:
+) -> LateResponse:
     """Full HTML for browser print (logged as ``html``; sanitised preview CSP).
 
     Requires ``read`` and ``print`` on the document: the same snapshot the
     worker would pin renders here, so the browser sees exactly what the
-    PDF would contain.
+    PDF would contain. The log is written first, as for a PDF, so it also has a
+    page that then could not be made.
     """
-    _ = ctx
     engine = _engine(ctx, tx, registries)
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if format_row["disabled"]:
@@ -1177,7 +1179,7 @@ async def format_html(
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
-    html = await _render_preview_html(engine, format_row, body.entity, document)
+    context = await _template_context(engine, format_row, body.entity, document)
     await _write_print_log(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
@@ -1188,7 +1190,11 @@ async def format_html(
         output_kind="html",
         requested_by=UUID(ctx.user_id),
     )
-    return HtmlResponse(html=html)
+
+    async def page() -> HtmlResponse:
+        return HtmlResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+
+    return LateResponse(page)
 
 
 @router.get(

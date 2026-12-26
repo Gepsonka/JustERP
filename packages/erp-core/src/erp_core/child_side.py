@@ -59,6 +59,8 @@ _CPU_MARGIN: Final = 5
 #: Audit events of Python for the network, other programs and changes to files.
 _FORBIDDEN: Final = (
     "socket.",
+    "sqlite3.",
+    "ctypes.",
     "subprocess.",
     "os.system",
     "os.exec",
@@ -67,6 +69,8 @@ _FORBIDDEN: Final = (
     "os.spawn",
     "os.startfile",
     "pty.",
+    "os.chmod",
+    "os.chown",
     "os.mkdir",
     "os.remove",
     "os.rename",
@@ -161,8 +165,9 @@ def _close_the_door() -> None:
     """From now on Python opens nothing but its own code and data, and only to read.
 
     The work needs no more, so this catches a gap in the rules of a template
-    language or a typesetter. It is no wall against machine code: libraries
-    written in C, such as the one that reads the fonts, are not asked.
+    language or a typesetter. It is no wall against code that runs in the child:
+    Python code can get around it, and libraries written in C, such as the one
+    that reads the fonts, are not asked.
     """
     if resource is not None:
         with contextlib.suppress(OSError, ValueError):
@@ -172,16 +177,30 @@ def _close_the_door() -> None:
     readable = tuple(os.path.realpath(path) + os.sep for path in code if Path(path).is_absolute())
     writing = os.O_WRONLY | os.O_RDWR | os.O_CREAT | os.O_TRUNC | os.O_APPEND
 
+    def is_code(path: Any) -> bool:
+        return (os.path.realpath(os.fsdecode(path)) + os.sep).startswith(readable)
+
+    def may_open(path: Any, _mode: Any, flags: int | None) -> bool:
+        already_open = isinstance(path, int)
+        return already_open or (not (flags or 0) & writing and is_code(path))
+
+    def may_look_into(folder: Any) -> bool:  # as every import does
+        return isinstance(folder, (str, bytes)) and is_code(folder)
+
+    def may_signal(process: int, _signal: int) -> bool:
+        return process in (0, os.getpid())  # itself: see _end_with_the_parent
+
+    allowed: dict[str, Callable[..., bool]] = {
+        "open": may_open,
+        "os.listdir": may_look_into,
+        "os.scandir": may_look_into,
+        "os.kill": may_signal,
+        "os.killpg": may_signal,
+    }
+
     def check(event: str, args: tuple[Any, ...]) -> None:
-        if event == "open":
-            path, _mode, flags = args
-            if isinstance(path, int):
-                return  # already open
-            if (flags or 0) & writing or not os.path.realpath(os.fsdecode(path)).startswith(
-                readable
-            ):
-                raise PermissionError("files are out of reach here")
-        elif event.startswith(_FORBIDDEN):
+        rule = allowed.get(event)
+        if event.startswith(_FORBIDDEN) if rule is None else not rule(*args):
             raise PermissionError(f"{event} is out of reach here")
 
     sys.addaudithook(check)

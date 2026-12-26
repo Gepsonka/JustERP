@@ -27,6 +27,7 @@ from collections.abc import Mapping
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core.child_process import ChildCaller
 from erp_core.sdk import Table, audit_table, register_document_rules
 
 from erp_printing.pdf import PageOptions
@@ -473,6 +474,7 @@ async def render_format_page(
     format_row: Mapping[str, Any],
     context: Mapping[str, Any],
     *,
+    caller: ChildCaller,
     timeout: float = RENDER_TIMEOUT_SECONDS,
     body: str | None = None,
 ) -> str:
@@ -489,7 +491,7 @@ async def render_format_page(
     if filled:
         # Together: starting a process for each part would take most of the time.
         rendered = await render_parts_async(
-            [parts[part] for part in filled], context, timeout=timeout
+            [parts[part] for part in filled], context, caller=caller, timeout=timeout
         )
         parts.update(zip(filled, rendered, strict=True))
     return wrap_document_html(
@@ -512,6 +514,7 @@ async def render_job_html(
     *,
     tenant_id: UUID,
     tenant_name: str,
+    caller: ChildCaller,
     document_version: int = 1,
     timeout: float = RENDER_TIMEOUT_SECONDS,
     theme: Mapping[str, Any] | None,
@@ -535,7 +538,7 @@ async def render_job_html(
         theme=theme,
         language=language,
     )
-    return await render_format_page(format_row, context, timeout=timeout)
+    return await render_format_page(format_row, context, caller=caller, timeout=timeout)
 
 
 async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUID) -> UUID:

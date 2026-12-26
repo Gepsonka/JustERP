@@ -40,7 +40,7 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.child_process import ChildError
+from erp_core.child_process import ChildBusyError, ChildCaller, ChildError
 from erp_core.data import Table
 from erp_core.error_text import error_text, error_traceback
 from erp_core.events import TryLaterError, WorkerEvent, on_event
@@ -108,8 +108,10 @@ _BATCH_SECONDS: Final = 800.0
 _STORE_SECONDS: Final = SILENCE_SECONDS
 _PRINT_ATTEMPTS: Final = 3
 _BATCH_ATTEMPTS: Final = 2
-#: An anonymization usually ends sooner than this.
-_ANONYMIZING_SECONDS: Final = 15.0
+#: Behind an anonymization, or without a place for a child process.
+_LATER_SECONDS: Final = 15.0
+#: Waiting for a place holds up the queue.
+_PLACE_SECONDS: Final = 5.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -122,6 +124,10 @@ class _Claimed:
     content: Any
     #: How long one attempt may take.
     seconds: float
+
+    @property
+    def caller(self) -> ChildCaller:
+        return ChildCaller(self.tenant_id, _PLACE_SECONDS)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +161,7 @@ async def _claim(ctx: Any, table: Table, print_id: UUID, *, seconds: float) -> _
     try:
         taken = await claim_print(ctx.connection, table, print_id=print_id, tenant_id=tenant_id)
     except AnonymizingError as exc:
-        raise TryLaterError(_ANONYMIZING_SECONDS) from exc
+        raise TryLaterError(_LATER_SECONDS) from exc
     if taken is None:
         logger.info("print %s for tenant %s already claimed or finished", print_id, tenant_id)
         return None
@@ -181,8 +187,8 @@ async def _finish(
     except PrintStoppedError:
         reason = "expired"
         logger.info("print %s was stopped", claimed.id)
-    except AnonymizingError as exc:
-        raise TryLaterError(_ANONYMIZING_SECONDS) from exc
+    except (AnonymizingError, ChildBusyError) as exc:
+        raise TryLaterError(_LATER_SECONDS) from exc
     except TimeoutError:
         reason = "too_heavy"
         logger.warning("print %s took longer than %d s", claimed.id, claimed.seconds)
@@ -253,13 +259,16 @@ async def _render_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         snapshot,
         tenant_id=tenant_id,
         tenant_name=await _tenant_name(ctx.connection, tenant_id),
+        caller=claimed.caller,
         document_version=row["document_version"],
         theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, {}),
         language=await resolve_print_language(
             ctx.connection, tenant_id=tenant_id, document=snapshot
         ),
     )
-    [pdf] = await render_pdfs([html], page_options_from_format(format_row), seconds=claimed.seconds)
+    [pdf] = await render_pdfs(
+        [html], page_options_from_format(format_row), seconds=claimed.seconds, caller=claimed.caller
+    )
     key = pdf_key(tenant_id, claimed.id)
     await _store(ctx, claimed, key, pdf, content_type="application/pdf")
     return _Finished({"pdf_key": key, "pdf_size": len(pdf)}, pdf_backend_name())
@@ -323,7 +332,7 @@ async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
             ctx.connection, batch_id=claimed.id, tenant_id=tenant_id, done_count=done
         )
     page = wrap_list_html(rows, columns, title=title)
-    [pdf] = await render_pdfs([page], PageOptions(), seconds=claimed.seconds)
+    [pdf] = await render_pdfs([page], PageOptions(), seconds=claimed.seconds, caller=claimed.caller)
     key = batch_pdf_key(tenant_id, claimed.id)
     await _store(ctx, claimed, key, pdf, content_type="application/pdf")
     return _stored_batch(key, pdf, "application/pdf", len(rows))
@@ -376,13 +385,18 @@ async def _combined(
     async for _start, chunk in _chunks(ctx, claimed, snapshots):
         for snapshot in chunk:
             template = str(format_row.get("template") or "")
-            bodies.append(await render_html_async(template, await context_of(snapshot)))
+            bodies.append(
+                await render_html_async(template, await context_of(snapshot), caller=claimed.caller)
+            )
     page = await render_format_page(
         format_row,
         await context_of(snapshots[0] if snapshots else {}),
+        caller=claimed.caller,
         body='<div style="break-after: page;"></div>'.join(bodies) or "<p>No documents</p>",
     )
-    [pdf] = await render_pdfs([page], page_options_from_format(format_row), seconds=claimed.seconds)
+    [pdf] = await render_pdfs(
+        [page], page_options_from_format(format_row), seconds=claimed.seconds, caller=claimed.caller
+    )
     key = batch_pdf_key(claimed.tenant_id, claimed.id)
     await _store(ctx, claimed, key, pdf, content_type="application/pdf")
     return _stored_batch(key, pdf, "application/pdf", len(snapshots))
@@ -400,9 +414,10 @@ async def _zipped(
     named: list[tuple[str, bytes]] = []
     async for start, chunk in _chunks(ctx, claimed, snapshots):
         pages = [
-            await render_format_page(format_row, await context_of(snapshot)) for snapshot in chunk
+            await render_format_page(format_row, await context_of(snapshot), caller=claimed.caller)
+            for snapshot in chunk
         ]
-        pdfs = await render_pdfs(pages, options, seconds=claimed.seconds)
+        pdfs = await render_pdfs(pages, options, seconds=claimed.seconds, caller=claimed.caller)
         for number, (snapshot, pdf) in enumerate(zip(chunk, pdfs, strict=True), start=start + 1):
             label = str(snapshot.get("name") or f"doc-{number}").replace("/", "-")[:60]
             named.append((f"{number:04d}-{label}.pdf", pdf))

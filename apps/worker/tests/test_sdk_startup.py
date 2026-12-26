@@ -10,7 +10,13 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from erp_core.modules.features import features_for, set_feature_manifests, set_feature_registry
+from erp_core.modules.features import (
+    features_for,
+    get_feature_manifests,
+    get_feature_registry,
+    set_feature_manifests,
+    set_feature_registry,
+)
 from erp_core.modules.registration import Module, RegistrationContext
 from erp_core.services import get_service_registry, set_service_registry
 from erp_worker import main, shutdown
@@ -77,12 +83,13 @@ async def test_the_worker_starts_modules_like_the_api_does(
     for name in ("_run_meta_listener", "run_forever", "run_forever_scheduler"):
         monkeypatch.setattr(main, name, idle)
     monkeypatch.setattr(main, "run_forever_runner", job)
+    before = get_feature_registry(), get_feature_manifests(), get_service_registry()
     try:
         await main.run()
     finally:
-        set_feature_registry(None)
-        set_feature_manifests(None)
-        set_service_registry(None)
+        set_feature_registry(before[0])
+        set_feature_manifests(before[1])
+        set_service_registry(before[2])
 
     assert seen == [True, True]
 

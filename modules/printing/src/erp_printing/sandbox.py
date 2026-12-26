@@ -47,8 +47,10 @@ from datetime import date, datetime, time
 from decimal import Decimal
 from pathlib import Path
 from typing import Any, Final
+from uuid import UUID
 
 from erp_core.child_process import (
+    ChildCaller,
     ChildError,
     ChildLimits,
     ChildOutOfMemoryError,
@@ -897,6 +899,8 @@ _CHILD_SCRIPT: Final = Path(__file__).with_name("_render_child.py")
 #: bomb, proving no orphaned process remains).
 _ACTIVE_CHILDREN: Final = live_children
 
+#: For scripts and tests, which nobody waits behind.
+_NO_TENANT: Final = ChildCaller(UUID(int=0), 60)
 #: Python and Jinja plus legitimate renders fit comfortably.
 _CHILD_MEMORY_BYTES: Final[int] = 512 * 1024 * 1024
 #: UTF-8 and the escapes of JSON make a character this long at most.
@@ -908,6 +912,7 @@ async def _run_child(
     context: Mapping[str, Any] | None,
     *,
     timeout: float,
+    caller: ChildCaller,
     max_output: int = MAX_RENDER_OUTPUT,
 ) -> list[str]:
     """Render ``templates`` in one child, or only compile them without a ``context``."""
@@ -922,7 +927,8 @@ async def _run_child(
         answer_bytes=(max_output * len(templates) + 1000) * _BYTES_PER_CHARACTER,
     )
     try:
-        answer = json.loads(await run_child(_CHILD_SCRIPT, json.dumps(asked).encode(), limits))
+        request = json.dumps(asked).encode()
+        answer = json.loads(await run_child(_CHILD_SCRIPT, request, limits, caller=caller))
     except ChildTooSlowError as exc:
         text = f"template render exceeded {timeout:g}s and its process was killed"
         raise TemplateStoppedError(text, exc) from exc
@@ -948,6 +954,7 @@ async def render_parts_async(
     sources: Sequence[str],
     context: Mapping[str, Any],
     *,
+    caller: ChildCaller,
     timeout: float = RENDER_TIMEOUT_SECONDS,
     max_output: int = MAX_RENDER_OUTPUT,
 ) -> list[str]:
@@ -957,18 +964,21 @@ async def render_parts_async(
     ``max_output`` for each. The event loop is never blocked, and no thread or
     process keeps running afterwards, also when the caller is cancelled.
     """
-    return await _run_child(sources, context, timeout=timeout, max_output=max_output)
+    return await _run_child(sources, context, timeout=timeout, caller=caller, max_output=max_output)
 
 
 async def render_html_async(
     source: str,
     context: Mapping[str, Any],
     *,
+    caller: ChildCaller,
     timeout: float = RENDER_TIMEOUT_SECONDS,
     max_output: int = MAX_RENDER_OUTPUT,
 ) -> str:
     """:func:`render_parts_async` for one template."""
-    [html] = await render_parts_async([source], context, timeout=timeout, max_output=max_output)
+    [html] = await render_parts_async(
+        [source], context, caller=caller, timeout=timeout, max_output=max_output
+    )
     return html
 
 
@@ -980,21 +990,25 @@ def render_html(
     timeout: float = RENDER_TIMEOUT_SECONDS,
 ) -> str:
     """:func:`render_html_async` for scripts and tests without an event loop."""
-    return asyncio.run(render_html_async(source, context, max_output=max_output, timeout=timeout))
+    return asyncio.run(
+        render_html_async(
+            source, context, caller=_NO_TENANT, max_output=max_output, timeout=timeout
+        )
+    )
 
 
-async def validate_templates_async(*templates: str) -> None:
+async def validate_templates_async(*templates: str, caller: ChildCaller) -> None:
     """Compile-check templates in the child (save-time checks for the API).
 
     Raises the template error for the first bad template. Bombs pass
     compilation (nothing evaluates at compile time) and fail at render.
     """
-    await _run_child(templates, None, timeout=RENDER_TIMEOUT_SECONDS)
+    await _run_child(templates, None, timeout=RENDER_TIMEOUT_SECONDS, caller=caller)
 
 
 def validate_templates(*templates: str) -> None:
     """:func:`validate_templates_async` for scripts and tests without an event loop."""
-    asyncio.run(validate_templates_async(*templates))
+    asyncio.run(validate_templates_async(*templates, caller=_NO_TENANT))
 
 
 def describe_value(value: Any) -> str:

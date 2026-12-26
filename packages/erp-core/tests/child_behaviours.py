@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import ctypes
 import importlib
 import json
 import os
 import signal
 import socket
+import sqlite3
 import subprocess
 import sys
 import time
@@ -37,6 +39,13 @@ def _reach_out(_request: bytes) -> bytes:
         "start a program": lambda: subprocess.run(["true"], check=True),
         "start a shell": lambda: os.system("true"),  # noqa: S605
         "fork": os.fork,
+        "read a database": lambda: sqlite3.connect(":memory:"),
+        "call the system itself": lambda: ctypes.CDLL(None),
+        "list a folder": lambda: list(Path("/etc").iterdir()),
+        "walk a folder": lambda: next(os.scandir("/etc")),
+        "list where it is": os.listdir,
+        "change a mode": lambda: here.chmod(0o644),
+        "signal its parent": lambda: os.kill(os.getppid(), 0),
     }
     return json.dumps({name: _refused(attempt) for name, attempt in tried.items()}).encode()
 
@@ -61,6 +70,11 @@ def _sleep(_request: bytes) -> bytes:
 
 def _fail(request: bytes) -> bytes:
     raise ValueError(request)
+
+
+def _forge(_request: bytes) -> bytes:
+    """Fail with a name that would write lines of its own into a log."""
+    raise type("Gone\n2026-01-01 ERROR \x1b[31mforged\u2028" * 1000, (Exception,), {})
 
 
 def _crash(request: bytes) -> bytes:
@@ -99,6 +113,7 @@ _WORK: dict[str, Work] = {
     "loop": _loop,
     "sleep": _sleep,
     "fail": _fail,
+    "forge": _forge,
     "crash": _crash,
     "own code": _own_code,
     "wait for": _wait_for,
@@ -112,7 +127,7 @@ def _load() -> Work:
         return lambda _request: found
     if len(sys.argv) > 3:
         # Before the door closes: a helper of its own, and who they are.
-        helper = subprocess.Popen(["sleep", "600"])
+        helper = subprocess.Popen(["sleep", "600"], start_new_session=len(sys.argv) > 4)
         Path(sys.argv[3]).write_text(f"{os.getpid()} {helper.pid}\n")
     return _WORK[sys.argv[2]]
 

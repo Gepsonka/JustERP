@@ -222,10 +222,12 @@ export function createPrintingClient(fetchImpl: typeof fetch = fetch, token: str
     async previewFormat(
       id: string,
       input: { entity: string; document_id?: string; sample?: boolean },
+      signal?: AbortSignal,
     ): Promise<PreviewResult> {
       return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/preview`, {
         method: "POST",
         body: JSON.stringify(input),
+        ...(signal === undefined ? {} : { signal }),
       })) as PreviewResult;
     },
     async renderDocument(id: string, entity: string, documentId: string): Promise<PrintJob> {

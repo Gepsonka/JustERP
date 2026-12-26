@@ -9,17 +9,19 @@ import signal
 import sys
 import time
 from pathlib import Path
+from typing import Any
+from uuid import UUID
 
 import pytest
 from erp_core import child_process
 from erp_core.child_process import (
     ChildBusyError,
+    ChildCaller,
     ChildCrashedError,
     ChildLimits,
     ChildOutOfMemoryError,
     ChildTooSlowError,
     live_children,
-    run_child,
 )
 
 pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="signals and process groups")
@@ -27,12 +29,20 @@ pytestmark = pytest.mark.skipif(sys.platform == "win32", reason="signals and pro
 SCRIPT = Path(__file__).with_name("child_behaviours.py")
 #: Long enough for the slowest machine; no test waits for it when all is well.
 PATIENCE = 120.0
+#: A killed process is gone at once; also on a slow machine not later than this.
+GONE = 20.0
+SOMEBODY = UUID(int=1)
 
 
 def limits(
     *, seconds: float = PATIENCE, megabytes: int = 512, answer_bytes: int = 100_000
 ) -> ChildLimits:
     return ChildLimits(seconds, megabytes * 1024 * 1024, answer_bytes)
+
+
+async def run_child(*args: Any, wait_seconds: float = PATIENCE, tenant: UUID = SOMEBODY) -> bytes:
+    """The real one, for a tenant that does not matter to most tests."""
+    return await child_process.run_child(*args, caller=ChildCaller(tenant, wait_seconds))
 
 
 def _written(told: Path) -> str:
@@ -57,7 +67,7 @@ def _dead(pid: int) -> bool:
 
 
 async def _gone(pid: int) -> bool:
-    end = time.monotonic() + PATIENCE
+    end = time.monotonic() + GONE
     while time.monotonic() < end:
         try:
             os.kill(pid, 0)
@@ -143,9 +153,11 @@ async def test_a_child_ends_when_its_parent_is_killed(tmp_path: Path) -> None:
     told = tmp_path / "pids"
     program = (
         "import asyncio, sys; from pathlib import Path\n"
-        "from erp_core.child_process import ChildLimits, run_child\n"
+        "from uuid import UUID\n"
+        "from erp_core.child_process import ChildCaller, ChildLimits, run_child\n"
         "asyncio.run(run_child(Path(sys.argv[1]), b'?',"
-        f" ChildLimits({PATIENCE}, 2**29, 10), 'loop', sys.argv[2]))"
+        f" ChildLimits({PATIENCE}, 2**29, 10), 'loop', sys.argv[2],"
+        " caller=ChildCaller(UUID(int=1), 1)))"
     )
     parent = await asyncio.create_subprocess_exec(
         sys.executable, "-c", program, str(SCRIPT), str(told)
@@ -184,23 +196,99 @@ async def test_an_answer_can_be_too_big() -> None:
         await run_child(SCRIPT, b"x" * 101, limits(answer_bytes=100), "echo")
 
 
-async def test_only_a_few_children_run_at_once(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+async def test_a_name_from_the_child_cannot_forge_a_log() -> None:
+    with pytest.raises(ChildCrashedError) as failed:
+        await run_child(SCRIPT, b"?", limits(), "forge")
+    text = str(failed.value)
+    assert len(text) < 130
+    assert text.isascii()
+    assert text.isprintable()
+
+
+async def test_a_helper_that_left_the_group_does_not_hold_the_call(tmp_path: Path) -> None:
+    """It has the pipes of the child, and asyncio waits for the end of those."""
+    told, seconds = tmp_path / "pids", 1.0
+    started = time.monotonic()
+    while not _written(told):
+        with pytest.raises(ChildTooSlowError):
+            await run_child(SCRIPT, b"?", limits(seconds=seconds), "loop", str(told), "leave")
+        seconds *= 2
+    child, helper = await _pids(told)
+    try:
+        assert time.monotonic() - started < PATIENCE  # the helper sleeps for ten minutes
+        assert await _gone(child)
+        os.kill(helper, 0)
+    finally:
+        os.kill(helper, signal.SIGKILL)
+
+
+async def _running(count: int) -> None:
+    async with asyncio.timeout(PATIENCE):
+        while len(live_children) < count:  # noqa: ASYNC110 -- a set tells nobody
+            await asyncio.sleep(0.01)
+
+
+async def test_three_children_run_at_once_and_one_for_each_tenant(tmp_path: Path) -> None:
     go_on = tmp_path / "go on"
-    at_once = child_process._AT_ONCE
-    tasks = [
-        asyncio.create_task(run_child(SCRIPT, str(go_on).encode(), limits(), "wait for"))
-        for _ in range(at_once + 2)
-    ]
-    while len(live_children) < at_once:  # noqa: ASYNC110 -- a set tells nobody
-        await asyncio.sleep(0.01)
-    # Whoever comes now does not wait for ever, and starts nothing.
-    with monkeypatch.context() as patched:
-        patched.setattr(child_process, "_WAIT_SECONDS", 0.05)
-        with pytest.raises(ChildBusyError):
-            await run_child(SCRIPT, b"?", limits(), "echo")
-    assert len(live_children) == at_once
+    a, b, c, d = (UUID(int=number) for number in range(1, 5))
+
+    def ask(tenant: UUID, *, wait_seconds: float = PATIENCE) -> asyncio.Task[bytes]:
+        request = str(go_on).encode()
+        work = run_child(
+            SCRIPT, request, limits(), "wait for", tenant=tenant, wait_seconds=wait_seconds
+        )
+        return asyncio.create_task(work)
+
+    # However much one tenant asks for, the others find a place at once.
+    tasks = [ask(a) for _ in range(6)]
+    await _running(1)
+    with pytest.raises(ChildBusyError):
+        await ask(a, wait_seconds=0.05)
+    assert len(live_children) == 1
+    assert await run_child(SCRIPT, b"mine", limits(), "echo", tenant=b, wait_seconds=60) == b"mine"
+    # Three tenants fill the process. Whoever comes now starts nothing.
+    tasks += [ask(b), ask(c)]
+    await _running(3)
+    with pytest.raises(ChildBusyError):
+        await ask(d, wait_seconds=0.05)
+    assert len(live_children) == 3
     go_on.touch()
     assert await asyncio.gather(*tasks) == [b"done"] * len(tasks)
     assert not live_children
+
+
+async def test_a_tenant_that_gave_up_leaves_its_place_free(tmp_path: Path) -> None:
+    go_on = str(tmp_path / "go on").encode()
+    others = [
+        asyncio.create_task(run_child(SCRIPT, go_on, limits(), "wait for", tenant=UUID(int=n)))
+        for n in (1, 2, 3)
+    ]
+    await _running(3)
+    with pytest.raises(ChildBusyError):
+        await run_child(SCRIPT, b"?", limits(), "echo", tenant=UUID(int=4), wait_seconds=0.05)
+    (tmp_path / "go on").touch()
+    await asyncio.gather(*others)
+    assert await run_child(SCRIPT, b"x", limits(), "echo", tenant=UUID(int=4)) == b"x"
+
+
+@pytest.mark.parametrize(
+    ("given", "limit"), [("1", 1), (" 12 ", 12), ("", 3), ("0", 3), ("-2", 3), ("many", 3)]
+)
+def test_a_limit_can_be_set_and_a_mistake_does_no_harm(
+    monkeypatch: pytest.MonkeyPatch, given: str, limit: int
+) -> None:
+    monkeypatch.setenv("CHILD_PROCESSES", given)
+    assert child_process.limit_from_env("CHILD_PROCESSES", 3) == limit
+
+
+async def test_the_number_of_places_can_be_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("CHILD_PROCESSES", "1")
+    go_on = str(tmp_path / "go on").encode()
+    first = asyncio.create_task(run_child(SCRIPT, go_on, limits(), "wait for"))
+    await _running(1)
+    with pytest.raises(ChildBusyError):
+        await run_child(SCRIPT, b"?", limits(), "echo", tenant=UUID(int=2), wait_seconds=0.05)
+    (tmp_path / "go on").touch()
+    assert await first == b"done"

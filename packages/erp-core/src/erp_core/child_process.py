@@ -19,36 +19,44 @@ from __future__ import annotations
 import asyncio
 import contextlib
 import json
+import logging
 import math
 import os
 import re
 import signal
 import sys
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Final
-from weakref import WeakKeyDictionary
+from uuid import UUID
+from weakref import WeakKeyDictionary, WeakValueDictionary
 
 from erp_core.child_side import ANSWER, HEAD_BYTES, OUT_OF_MEMORY, OUT_OF_MEMORY_EXIT
 
 __all__ = [
     "ChildBusyError",
+    "ChildCaller",
     "ChildCrashedError",
     "ChildError",
     "ChildLimits",
     "ChildOutOfMemoryError",
     "ChildTooSlowError",
+    "limit_from_env",
     "live_children",
+    "plain_text",
     "run_child",
 ]
 
-#: Children of one process at a time. The others wait: several heavy ones
-#: together would take the whole machine.
-_AT_ONCE: Final = 2
-#: Whoever waits longer for a place gives up; it may hold a database connection.
-_WAIT_SECONDS: Final = 15.0
+logger = logging.getLogger(__name__)
+
+#: How many children one process runs at a time, unless ``CHILD_PROCESSES`` says
+#: otherwise: several heavy ones together would take the whole machine. A tenant
+#: gets one of these places, so it waits for itself and not everybody for it.
+_PLACES: Final = 3
+#: A killed child is gone at once. Only a disk or a driver that hangs can hold it.
+_END_SECONDS: Final = 5.0
 #: Of what a child writes to its standard error, for finding out why it ended.
 _LAST_WORDS_BYTES: Final = 2_000
 #: How C libraries end when they get no memory: they say so and abort.
@@ -90,7 +98,7 @@ class ChildCrashedError(ChildError):
 
 
 class ChildBusyError(Exception):
-    """No child was started, because too many others run. Try again later."""
+    """No child was started: the tenant's place, or all places, are taken. Try again later."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,24 +110,56 @@ class ChildLimits:
     answer_bytes: int
 
 
+@dataclass(frozen=True, slots=True)
+class ChildCaller:
+    """For whom a child works, and how long they wait for a place."""
+
+    tenant_id: UUID
+    wait_seconds: float
+
+
 #: The process ids of the children that run now.
 live_children: Final[set[int]] = set()
 
-# Per event loop, because a semaphore belongs to one.
-_places: Final[WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore]] = (
-    WeakKeyDictionary()
-)
+
+class _Places:
+    """The places of one event loop, because a semaphore belongs to one."""
+
+    def __init__(self) -> None:
+        self.all = asyncio.Semaphore(limit_from_env("CHILD_PROCESSES", _PLACES))
+        # A tenant's place is forgotten when nobody holds it or waits for it.
+        self.of_tenants: WeakValueDictionary[UUID, asyncio.Semaphore] = WeakValueDictionary()
 
 
-async def run_child(script: Path, request: bytes, limits: ChildLimits, *args: str) -> bytes:
+_places: Final[WeakKeyDictionary[asyncio.AbstractEventLoop, _Places]] = WeakKeyDictionary()
+
+
+def limit_from_env(name: str, default: int) -> int:
+    """The whole number above zero in an environment variable, or ``default``."""
+    given = os.environ.get(name, "").strip()
+    if given.isdecimal() and int(given) > 0:
+        return int(given)
+    if given:
+        logger.warning("%s is not a whole number above zero: using %d", name, default)
+    return default
+
+
+def plain_text(text: str) -> str:
+    """What a child says of itself, fit for a log: short, on one line, in ASCII."""
+    return re.sub(r"[^A-Za-z0-9 _.,:()'/-]+", " ", text)[:100]
+
+
+async def run_child(
+    script: Path, request: bytes, limits: ChildLimits, *args: str, caller: ChildCaller
+) -> bytes:
     """Give ``request`` to a new process that runs ``script``, and return its answer.
 
     The script calls :func:`erp_core.child_side.serve`; it finds ``args`` in
     ``sys.argv[2:]``. Raises a :class:`ChildError` when there is no answer, and
-    :class:`ChildBusyError` when there was no place for a child. The time limit
-    starts when the child does, not while it waits for a place.
+    :class:`ChildBusyError` when the ``caller`` got no place for a child. The time
+    limit starts when the child does, not while it waits for a place.
     """
-    async with _place():
+    async with _place(caller):
         process = await asyncio.create_subprocess_exec(
             sys.executable,
             "-I",
@@ -141,23 +181,26 @@ async def run_child(script: Path, request: bytes, limits: ChildLimits, *args: st
         finally:
             _kill(process)
             try:
-                await process.wait()
+                await _gone(process)
             finally:
                 live_children.discard(process.pid)
 
 
 @asynccontextmanager
-async def _place() -> AsyncIterator[None]:
-    places = _places.setdefault(asyncio.get_running_loop(), asyncio.Semaphore(_AT_ONCE))
+async def _place(caller: ChildCaller) -> AsyncIterator[None]:
+    loop = asyncio.get_running_loop()
+    places = _places.get(loop) or _places.setdefault(loop, _Places())
+    own = places.of_tenants.setdefault(caller.tenant_id, asyncio.Semaphore(1))
     try:
-        async with asyncio.timeout(_WAIT_SECONDS):
-            await places.acquire()
+        async with asyncio.timeout(caller.wait_seconds), AsyncExitStack() as taken:
+            # The own one first: who waits for that keeps no other tenant waiting.
+            await taken.enter_async_context(own)
+            await taken.enter_async_context(places.all)
+            held = taken.pop_all()
     except TimeoutError as exc:
-        raise ChildBusyError(f"no place within {_WAIT_SECONDS:g} s") from exc
-    try:
+        raise ChildBusyError(f"no place within {caller.wait_seconds:g} s") from exc
+    async with held:
         yield
-    finally:
-        places.release()
 
 
 def _settings(limits: ChildLimits) -> str:
@@ -209,7 +252,7 @@ async def _ask(process: asyncio.subprocess.Process, request: bytes, most: int) -
     finally:
         last_words.cancel()
     if head[:1] != ANSWER:
-        raise ChildCrashedError(f"failed with {answer.decode(errors='replace')}")
+        raise ChildCrashedError(f"failed with {plain_text(answer.decode(errors='replace'))}")
     return answer
 
 
@@ -231,6 +274,28 @@ def _how_it_ended(code: int, last_words: bytes) -> ChildError:
     ):
         return ChildOutOfMemoryError(f"ended without memory (exit {code})")
     return ChildCrashedError(f"ended with exit {code}")
+
+
+async def _gone(process: asyncio.subprocess.Process) -> None:
+    """Wait for the end of a killed child, not for what may have escaped with its pipes.
+
+    A process that left the group is not killed. asyncio waits until nobody holds
+    the other end of the pipes, so this end has to be closed first.
+    """
+    transport: asyncio.SubprocessTransport = process._transport  # type: ignore[attr-defined]  # noqa: SLF001 -- no public way
+    for number in (0, 1, 2):
+        pipe = transport.get_pipe_transport(number)
+        if pipe is None or pipe.is_closing():
+            continue
+        if isinstance(pipe, asyncio.WriteTransport):
+            pipe.abort()  # close() would first wait for the rest to be read
+        else:
+            pipe.close()
+    try:
+        async with asyncio.timeout(_END_SECONDS):
+            await process.wait()
+    except TimeoutError:
+        logger.warning("child process %d was killed and does not end", process.pid)
 
 
 def _kill(process: asyncio.subprocess.Process) -> None:
