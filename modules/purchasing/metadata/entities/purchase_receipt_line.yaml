@@ -32,7 +32,7 @@ fields:
     required: true
 
   - name: rate
-    type: decimal
+    type: currency
     label: Rate
     options: { in_grid: true }
 

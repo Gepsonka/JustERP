@@ -25,7 +25,7 @@ fields:
     required: true
 
   - name: rate
-    type: decimal
+    type: currency
     label: Rate
 
   - name: tax_rate
@@ -33,7 +33,7 @@ fields:
     label: Tax rate (%)
 
   - name: amount
-    type: decimal
+    type: currency
     label: Amount
 
 checks:
