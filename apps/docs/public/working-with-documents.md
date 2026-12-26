@@ -157,6 +157,17 @@ delivery and receipt style documents use the lifecycle.
   keeps your edits and offers **Retry** with the same action, so it
   replays instead of duplicating.
 
+## Deleting a record
+
+You can delete a record that nothing refers to. If other records link to it, the
+delete is refused with **other records still link to it**: a supplier with
+purchase orders, an item with stock entries or an account with postings stays, so
+that no document ever points at something that is gone. Delete or change the
+linking records first, or disable the record if it has a setting for that.
+
+A linking record may be one you do not see in its list: one that was cancelled and
+deleted, or one of an app that is switched off, still counts.
+
 ## Approval workflows
 
 Some document types move through an approval flow instead of a single
@@ -168,9 +179,12 @@ but the mechanics are the same everywhere:
   _Pending Approval_), styled by the module. The list shows the same
   badge in a State column.
 - **Transition buttons.** Below Save, the form offers one button per
-  step you may take now — only your allowed steps show. Steps that need
+  step you may take now — only your allowed steps show. They replace
+  **Submit**, and **Cancel** if the flow has a cancelled stage. Steps that need
   a comment open a small dialog first; the comment is stored with the
   record.
+- **Amend.** An amended draft starts at the first stage and needs its
+  approvals again.
 - **Locked fields.** A stage can lock the whole record (nothing is
   editable while it is pending) or single fields (for example the total
   cannot change while under approval). Locked controls say why

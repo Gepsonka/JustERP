@@ -27,3 +27,5 @@ apps/api/src/erp_api/static/redoc.standalone.js
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+# Recorded answers of the banks, kept as they were served.
+modules/exchange_rates/tests/fixtures/

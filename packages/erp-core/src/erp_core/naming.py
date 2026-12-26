@@ -43,8 +43,9 @@ from uuid import UUID
 import asyncpg
 
 from erp_core.data.connection import TenantConnection
-from erp_core.data.writes import Increment, Table, upsert
+from erp_core.data.writes import Increment, upsert
 from erp_core.errors import IntegrationError, ValidationError
+from erp_core.kernel.schema.writes import kernel_table
 
 __all__ = [
     "ALLOCATION_TIMEOUT_SECONDS",
@@ -54,6 +55,7 @@ __all__ = [
     "SeriesPattern",
     "SeriesToken",
     "allocate_name",
+    "allocate_names",
     "allocate_series_value",
     "counter_key",
     "is_fixed_series",
@@ -379,7 +381,7 @@ def counter_key(
     )
 
 
-NAMING_COUNTER: Final = Table("core.naming_counter", columns=("last_value",), key=("series_key",))
+NAMING_COUNTER: Final = kernel_table("core.naming_counter")
 
 
 async def allocate_series_value(
@@ -387,8 +389,9 @@ async def allocate_series_value(
     *,
     tenant_id: UUID,
     series_key: str,
+    count: int = 1,
 ) -> int:
-    """Atomically take the next counter value for one tenant and series key.
+    """Atomically take the next ``count`` counter values; return the last one.
 
     One upsert creates the counter row and bumps it, returning the new
     ``last_value``. Runs inside whatever transaction the caller opened: on
@@ -398,9 +401,9 @@ async def allocate_series_value(
     row = await upsert(
         connection,
         NAMING_COUNTER,
-        {"series_key": series_key, "last_value": 1},
+        {"series_key": series_key, "last_value": count},
         conflict=["series_key"],
-        update={"last_value": Increment(1)},
+        update={"last_value": Increment(count)},
         tenant_id=tenant_id,
     )
     if row is None:  # unreachable: an upsert that updates always yields a row
@@ -413,6 +416,7 @@ async def _allocate_in_request(
     *,
     tenant_id: UUID,
     series_key: str,
+    count: int = 1,
 ) -> int:
     """Bump the counter inside the request transaction (``gap_free``).
 
@@ -420,7 +424,9 @@ async def _allocate_in_request(
     it until commit, so concurrent creates of this series serialize and a
     rolled-back document burns no number.
     """
-    return await allocate_series_value(connection, tenant_id=tenant_id, series_key=series_key)
+    return await allocate_series_value(
+        connection, tenant_id=tenant_id, series_key=series_key, count=count
+    )
 
 
 async def _allocate_separate(
@@ -429,6 +435,7 @@ async def _allocate_separate(
     series_key: str,
     pool: asyncpg.Pool | None,
     timeout_seconds: float,
+    count: int = 1,
 ) -> int:
     """Bump the counter in its own short transaction on the dedicated pool.
 
@@ -447,7 +454,10 @@ async def _allocate_separate(
     async def _run() -> int:
         async with resolved_pool.acquire() as connection, connection.transaction():
             return await allocate_series_value(
-                TenantConnection(connection, tenant_id), tenant_id=tenant_id, series_key=series_key
+                TenantConnection(connection, tenant_id),
+                tenant_id=tenant_id,
+                series_key=series_key,
+                count=count,
             )
 
     try:
@@ -478,6 +488,37 @@ async def allocate_name(
     (``pool``, defaulting to the process pool); ``gap_free=True`` allocates
     on ``connection`` — the request transaction — which is required.
     """
+    names = await allocate_names(
+        connection,
+        count=1,
+        tenant_id=tenant_id,
+        series=series,
+        series_key=series_key,
+        fields=fields,
+        gap_free=gap_free,
+        pool=pool,
+        now=now,
+        timeout_seconds=timeout_seconds,
+    )
+    return names[0]
+
+
+async def allocate_names(
+    connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy | None = None,
+    *,
+    count: int,
+    tenant_id: UUID,
+    series: str,
+    series_key: str | None = None,
+    fields: Mapping[str, Any] | None = None,
+    gap_free: bool = False,
+    pool: asyncpg.Pool | None = None,
+    now: datetime | None = None,
+    timeout_seconds: float = ALLOCATION_TIMEOUT_SECONDS,
+) -> list[str]:
+    """:func:`allocate_name` for ``count`` documents at once, in one statement."""
+    if count < 1:
+        return []
     pattern = parse_series(series)
     moment = now if now is not None else _utcnow()
     key = (
@@ -494,19 +535,25 @@ async def allocate_name(
     if gap_free:
         if connection is None:
             raise IntegrationError("gap_free naming needs the request transaction connection")
-        value = await _allocate_in_request(connection, tenant_id=tenant_id, series_key=key)
+        last = await _allocate_in_request(
+            connection, tenant_id=tenant_id, series_key=key, count=count
+        )
     else:
-        value = await _allocate_separate(
+        last = await _allocate_separate(
             tenant_id=tenant_id,
             series_key=key,
             pool=pool,
             timeout_seconds=timeout_seconds,
+            count=count,
         )
-    return render_series(
-        pattern.source,
-        value,
-        year=moment.year,
-        month=moment.month,
-        day=moment.day,
-        fields=fields,
-    )
+    return [
+        render_series(
+            pattern.source,
+            value,
+            year=moment.year,
+            month=moment.month,
+            day=moment.day,
+            fields=fields,
+        )
+        for value in range(last - count + 1, last + 1)
+    ]

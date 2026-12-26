@@ -96,7 +96,7 @@ sent. `GET /api/v1/session/tenants` lists the ids of your tenants.
 | `doc_create`          | Creates a document. Types that can be submitted start as a draft; others, such as customers and prices, are in use at once. A repeated call with the same key returns the first document. |
 | `doc_update`          | Changes fields of a document.                                                                                                                                                             |
 | `doc_submit`          | Submits a draft, which makes it final. Refused for types with an approval workflow.                                                                                                       |
-| `doc_cancel`          | Cancels a submitted document. Refused for types with an approval workflow.                                                                                                                |
+| `doc_cancel`          | Cancels a submitted document. Refused if the approval workflow has its own step to cancel.                                                                                                |
 | `doc_workflow_action` | Runs a workflow action such as an approval.                                                                                                                                               |
 
 The server also has a few read-only tools for developers, which describe the

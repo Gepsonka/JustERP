@@ -178,6 +178,9 @@ async def platform_env(
                 "('plat_widget', 'plat_gadget', 'plat_sysdep', 'plat_pydep', 'plat_broken')"
             )
             for name in ("plat_gadget", "plat_widget", "plat_sysdep", "plat_pydep", "plat_broken"):
+                await admin.execute("DELETE FROM meta.patch WHERE module = $1", name)
+                await admin.execute("DELETE FROM meta.field WHERE module = $1", name)
+                await admin.execute("DELETE FROM meta.entity WHERE module = $1", name)
                 await admin.execute("DELETE FROM meta.module_migrations WHERE module = $1", name)
                 await admin.execute("DELETE FROM meta.installed_module WHERE name = $1", name)
                 await admin.execute(f"DROP SCHEMA IF EXISTS {name} CASCADE")
@@ -774,6 +777,60 @@ async def test_platform_concurrent_operation_is_refused(platform_env: dict[str, 
             await admin.execute("DELETE FROM core.platform_job WHERE state = 'queued'")
     finally:
         await admin.close()
+
+
+async def test_platform_install_checks_patches_before_the_first_migration(
+    platform_env: dict[str, Any],
+) -> None:
+    """A patch that breaks the rules leaves the modules before it uninstalled too."""
+    modules_dir = Path(platform_env["modules_dir"])
+    entity = modules_dir / "plat_widget" / "metadata" / "entities" / "widget.yaml"
+    entity.parent.mkdir(parents=True)
+    entity.write_text(
+        "entity: Widget\nmodule: plat_widget\ntable: plat_widget.widget\n"
+        "label: Widget\nfields: []\n"
+    )
+    _write_scratch_module(modules_dir, "plat_broken", depends="depends: [plat_widget]\n")
+
+    def write_patch(module: str, field: str) -> None:
+        path = modules_dir / module / "metadata" / "patches" / "widget.yaml"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f"target: plat_widget.Widget\nadd_fields:\n  - {field}\n")
+
+    app = _platform_app()
+
+    async def install(module: str) -> dict[str, Any]:
+        posted = await _request(app, "POST", f"/api/v1/platform/modules/{module}/install", json={})
+        assert posted.status_code == 202, posted.text
+        return await _wait_job(app, posted.json()["id"])
+
+    async def migrated() -> set[str]:
+        admin = await asyncpg.connect(ADMIN_DSN)
+        try:
+            rows = await admin.fetch(
+                "SELECT module FROM meta.module_migrations WHERE module LIKE 'plat\\_%'"
+            )
+        finally:
+            await admin.close()
+        return {str(row["module"]) for row in rows}
+
+    write_patch("plat_gadget", "{ name: points, type: int, required: true }")
+    refused = await install("plat_gadget")
+    assert refused["state"] == "failed", refused
+    assert "must be nullable or have a default" in refused["error"]
+    assert await migrated() == set()
+
+    write_patch("plat_gadget", "{ name: points, type: int }")
+    assert (await install("plat_gadget"))["state"] == "succeeded"
+    # The column is there now, whichever of the two is installed first.
+    write_patch("plat_broken", "{ name: points, type: int }")
+    refused = await install("plat_broken")
+    assert refused["state"] == "failed", refused
+    assert (
+        "modules 'plat_gadget' and 'plat_broken' both add the column plat_widget.widget.points"
+        in refused["error"]
+    )
+    assert await migrated() == {"plat_widget", "plat_gadget"}
 
 
 async def test_platform_invalid_module_name_is_rejected(platform_env: dict[str, Any]) -> None:

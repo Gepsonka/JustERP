@@ -128,7 +128,7 @@ async def send_job(
     """Enqueue a job on ``queue`` from any (engine or worker) connection.
 
     Same body shape as the runner's ``enqueue_job`` so the consumers are
-    interchangeable. The queue comes from platform migration 0008. ``payload`` follows the
+    interchangeable. The queue is one of the kernel's. ``payload`` follows the
     runner convention: the job runs as ``fn(ctx, *payload["args"],
     **payload["kwargs"])``.
     """

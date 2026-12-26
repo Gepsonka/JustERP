@@ -45,6 +45,6 @@ fields:
     description: True for the rows this pack seeds on install
 
 indexes:
-  - name: ux_tax_hu_category_code
+  - name: ux_tax_category_code
     columns: [{ expression: lower(code) }]
     unique: true

@@ -1,8 +1,10 @@
 import {
+  choiceLabel,
   fieldLabel,
   recordTitle,
   shouldShowField,
   Slot,
+  placeInWorkflow,
   stateStyleTone,
   useI18n,
   useWidget,
@@ -339,11 +341,14 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   const initial = blank;
   const version = typeof doc?.version === "number" ? doc.version : null;
   // Workflow state for the header badge and transition bar: the stored
-  // `workflow_state`, falling back to the flow's initial state for new
-  // documents and pre-workflow rows. Unrelated to the `status` select.
+  // `workflow_state` where the workflow knows it, the initial state for new
+  // documents and other drafts. Unrelated to the `status` select.
   const storedWorkflowState =
     doc !== undefined && typeof doc.workflow_state === "string" ? doc.workflow_state : null;
-  const workflowState = storedWorkflowState ?? meta.workflow?.initial_state ?? null;
+  const workflowState =
+    meta.workflow == null
+      ? null
+      : placeInWorkflow(meta.workflow, docStatusOf(doc) ?? 0, storedWorkflowState);
   const workflowStyle =
     workflowState === null
       ? null
@@ -584,6 +589,9 @@ function FormBody({
 }: FormBodyProps): JSX.Element {
   const { t } = useI18n();
   const [rowOpen, setRowOpen] = useState(false);
+  // A workflow state is no field value: only a plain `status` has choices.
+  const statusField =
+    workflowState === null ? meta.fields.find((field) => field.name === "status") : undefined;
   const actions = useDocumentActions({
     entity,
     meta,
@@ -764,8 +772,8 @@ function FormBody({
       </Button>
       {/* Document lifecycle (§11): Submit / Cancel / Amend for
                 saved drafts of submittable entities, gated on the
-                caller rights from entity metadata. Workflow transitions
-                render next to them with the same error handling. */}
+                caller rights from entity metadata. Under a workflow its
+                transitions take the place of Submit and Cancel. */}
       {/* eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime */}
       {showLifecycle && lifecycleStatus !== null && documentId !== null && (
         <LifecycleButtons
@@ -827,9 +835,9 @@ function FormBody({
             <StatusBadge
               // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
               tone={statusTone ?? toneForStatus(statusValue ?? "")}
-              title={`Status: ${statusValue}`}
+              title={`Status: ${choiceLabel(statusField, statusValue)}`}
             >
-              {statusValue}
+              {choiceLabel(statusField, statusValue)}
             </StatusBadge>
           )}
         </div>

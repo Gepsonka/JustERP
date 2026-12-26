@@ -67,11 +67,16 @@ async def _ensure_many(
     CLI and the API cannot diverge. The CLI keeps its direct database path
     (it must work when the API is down); only the engine is shared.
     """
-    from erp_core.platform.modules import PlatformModuleError, ensure_modules
+    from erp_core.platform.modules import (
+        PlatformModuleError,
+        check_before_migrating,
+        ensure_modules,
+    )
 
     conn = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         try:
+            await check_before_migrating(conn, names, manifests_or_error(root), root / "modules")
             shared, warnings = await ensure_modules(conn, names, root / "modules")
         except PlatformModuleError as exc:
             raise MetadataError(str(exc)) from exc
@@ -205,12 +210,16 @@ def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) ->
     # The kernel syncs separately (``erp kernel sync``): installing modules
     # never writes a ``core`` row. ``install --all`` also ensures the kernel
     # metadata is present, so a fresh database serves kernel entities.
+    from erp_core.schema import SchemaError
+
     if len(ordered) > 1 or (ordered and ordered != ["core"]):
         _run_kernel_sync(database_url, root)
     try:
         outcomes, warnings = asyncio.run(_ensure_many(ordered, database_url, root))
     except MigrationChecksumError as exc:
         # Tampered migration: non-zero exit naming module, file, both hashes.
+        raise typer.BadParameter(str(exc)) from exc
+    except SchemaError as exc:
         raise typer.BadParameter(str(exc)) from exc
     except MetadataError as exc:
         raise typer.BadParameter(f"metadata sync failed: {exc}") from exc
@@ -330,7 +339,11 @@ def check(
     """
     from erp_core.modules.errors import DuplicateFeatureError
     from erp_core.modules.features import build_degradation, format_degradation
-    from erp_core.schema import SchemaError, check_module_links, load_entity_catalog
+    from erp_core.schema import (
+        SchemaError,
+        check_modules,
+        load_schema_catalog,
+    )
 
     root = _repo_root(repo_root_opt)
     manifests = manifests_or_error(root)
@@ -343,9 +356,12 @@ def check(
     else:
         selected = dict(manifests)
     try:
-        catalog = load_entity_catalog(root, sorted(selected))
-        for manifest in selected.values():
-            check_module_links(manifest, catalog)
+        # With what they depend on: a patch names another module's entity.
+        needed = {need.name for item in selected.values() for need in item.requirements}
+        catalog = load_schema_catalog(root, sorted(set(selected) | needed & set(manifests)))
+        check_modules(
+            {name: (selected[name], root / "modules" / name) for name in sorted(selected)}, catalog
+        )
     except (MetadataError, SchemaError) as exc:
         raise typer.BadParameter(str(exc)) from exc
     try:

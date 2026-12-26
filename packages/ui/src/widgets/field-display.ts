@@ -1,7 +1,6 @@
-import type { FieldDef } from "@justerp/engine";
+import { choiceLabel, type FieldDef } from "@justerp/engine";
 import { formatDate, formatDateTime } from "./DateWidgets.js";
 import { formatNumber, type NumberKind } from "./NumberWidget.js";
-import { choiceList } from "./SelectWidget.js";
 
 /** The number format of a field type, or null for other types. */
 export function decimalKind(type: string): NumberKind | null {
@@ -39,10 +38,7 @@ export function formatFieldValue(
   if (typeof value === "string") {
     if (def.type === "date") return formatDate(value, locale);
     if (def.type === "datetime") return formatDateTime(value, locale);
-    if (def.type === "select") {
-      return choiceList(def).find((choice) => choice.value === value)?.label ?? value;
-    }
-    return value;
+    return choiceLabel(def, value);
   }
   if (typeof value === "number") return new Intl.NumberFormat(locale).format(value);
   if (Array.isArray(value)) {

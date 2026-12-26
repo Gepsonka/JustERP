@@ -50,6 +50,12 @@ Surface:
   addresses of a tenant's role holders, in one lookup
   (:mod:`erp_core.kernel.directory`). Modules read sign-in data only through
   it, never through :mod:`erp_core.identity`;
+- **documents under an approval workflow** (since 1.6.0) —
+  ``skip_workflow="reason"`` on :func:`submit_document` and
+  :func:`cancel_document`, for documents the system derives itself;
+- **what a hook knows of a new document** (since 1.7.0) — ``provided_fields``
+  (on an amendment, the copied ones) and ``amended_from`` on
+  :class:`HookContext`, which also declares ``features`` and ``services``;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -206,7 +212,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.5.0"
+SDK_VERSION = "1.7.0"
 
 
 # ---------------------------------------------------------------------------
@@ -265,17 +271,44 @@ async def patch_document(
 
 
 async def submit_document(
-    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    body: dict[str, Any],
+    *,
+    skip_workflow: str | None = None,
 ) -> dict[str, Any]:
-    """Submit a draft document; ``body`` carries ``version`` (and allowed edits)."""
-    return await document_backend().submit_document(engine, entity_key, document_id, body)
+    """Submit a draft document; ``body`` carries ``version``.
+
+    While the entity has an approval workflow this is refused
+    (``ValidationError``), because only the workflow's transitions submit.
+    ``skip_workflow`` is for documents the system itself derives from one
+    that is already approved, such as the stock entry of a receipt. Pass the
+    reason as a literal, never user input: it goes into the audit trail
+    (action ``workflow_skip``). The caller's ``submit`` right still applies,
+    and without a workflow the option does nothing.
+    """
+    return await document_backend().submit_document(
+        engine, entity_key, document_id, body, skip_workflow=skip_workflow
+    )
 
 
 async def cancel_document(
-    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    body: dict[str, Any],
+    *,
+    skip_workflow: str | None = None,
 ) -> dict[str, Any]:
-    """Cancel a submitted document; ``body`` carries ``version``."""
-    return await document_backend().cancel_document(engine, entity_key, document_id, body)
+    """Cancel a submitted document; ``body`` carries ``version``.
+
+    Refused while the entity's approval workflow has a transition into a
+    cancelled state; ``skip_workflow`` as in :func:`submit_document`.
+    """
+    return await document_backend().cancel_document(
+        engine, entity_key, document_id, body, skip_workflow=skip_workflow
+    )
 
 
 # ---------------------------------------------------------------------------

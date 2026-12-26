@@ -1,4 +1,4 @@
-import { useI18n, type Document, type WorkflowDefinition } from "@justerp/engine";
+import { choiceLabel, useI18n, type Document, type WorkflowDefinition } from "@justerp/engine";
 import {
   Card,
   CardContent,
@@ -26,6 +26,7 @@ import { ArrowDown, ArrowUp, MoreHorizontal } from "lucide-react";
 import { useMemo, type JSX } from "react";
 import {
   badgeTone,
+  displayValue,
   formatCellValue,
   initialsOf,
   recordName,
@@ -67,9 +68,13 @@ export function RecordTable({
         cell: (info) => {
           const value = info.getValue();
           if (spec.type === "select" && typeof value === "string") {
-            return <StatusBadge tone={badgeTone(spec, value, workflow)}>{value}</StatusBadge>;
+            return (
+              <StatusBadge tone={badgeTone(spec, value, workflow)}>
+                {choiceLabel(spec.def, value)}
+              </StatusBadge>
+            );
           }
-          return formatCellValue(value);
+          return displayValue(spec.def, value);
         },
         enableSorting: spec.sortable,
       })),

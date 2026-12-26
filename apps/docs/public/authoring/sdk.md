@@ -216,6 +216,37 @@ decimals and dates as strings).
 | `patch_document(engine, entity, id, body)`                                                           | Update; `body["version"]` is the optimistic lock (`ConflictError` when stale)             |
 | `submit_document(engine, entity, id, body)` / `cancel_document(...)`                                 | Lifecycle transitions; `body` carries `version`                                           |
 
+#### Documents under an approval workflow
+
+While an entity has an approval workflow, `submit_document` raises a
+`ValidationError` that names the caller's workflow actions, and so does
+`cancel_document` if the workflow has a cancelled state. Let that refusal
+through when a person asked for the action.
+
+If your module posts a document it derived from one that is already approved,
+say so with a literal reason (since SDK 1.6.0):
+
+```python
+await sdk.submit_document(
+    engine,
+    "inventory.StockEntry",
+    entry_id,
+    {"version": version},
+    skip_workflow="stock entry posted by a submitted purchase receipt",
+)
+```
+
+The document takes the workflow's first submitted (or cancelled) state, and
+the audit trail records the reason under the action `workflow_skip`. The
+caller still needs the `submit` or `cancel` right. Without a workflow the
+option does nothing.
+
+A blank reason is refused, but the engine cannot tell where a reason comes
+from. Keeping user input out is up to your module: write the option and its
+reason out in the call, and never spread a request into the arguments of
+these two functions. JustERP's own CI checks this for the modules in its
+repository, not for yours.
+
 ### Permissions and validation (`erp_core.sdk`)
 
 | Function                                                                   | What it does                                                                                   |
@@ -234,6 +265,10 @@ decimals and dates as strings).
 `FeaturesView`, `EngineTransaction`, `TenantConnection`, and `errors`
 (`erp_core.errors`: raise `ValidationError`, `NotFound`, `ConflictError`,
 `PermissionDenied`; the API maps each to its problem response).
+
+`HookContext` declares `provided_fields`, `amended_from`, `features` and
+`services` since SDK 1.7.0; see
+[Lifecycle hooks](../extensions/lifecycle-hooks.md#defaults-for-new-documents).
 
 ### SQL building blocks (`erp_core.sdk.query`)
 
@@ -348,7 +383,8 @@ tenant_in_conflict=...)`. They return the stored rows as dicts
   before yours (a kernel re-check after yours judges and bumps again what
   your before hook assigned): submitted and cancelled documents change only their
   `allow_on_submit` fields, `workflow_state` and bookkeeping, and only
-  drafts are deleted; child rows change only under a draft parent of the
+  drafts are deleted; under an approval workflow your code cannot write
+  `docstatus` or `workflow_state` at all; child rows change only under a draft parent of the
   same tenant (the parents are locked `FOR SHARE`); ledger entries are
   append-only; tree parents stay live, same-tenant, acyclic and within
   `max_depth`; and an update or upsert that changes content without
@@ -474,6 +510,10 @@ async def test_checks_are_tenant_scoped(docs: InMemoryDocuments) -> None:
     with pytest.raises(errors.NotFound):
         await sdk.read_document(tenant_b, "quality.QualityCheck", UUID(check["id"]))
 ```
+
+Pass `workflows={entity: definition}` (the shape of the workflow YAML) to
+test code that submits under an approval workflow; `workflow_skips` then
+lists each `skip_workflow` reason.
 
 The double keeps documents per tenant (another tenant's id is `NotFound`),
 assigns `id`, `name`, `version` and `docstatus`, and raises the engine's

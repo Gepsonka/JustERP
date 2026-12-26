@@ -28,7 +28,7 @@ i18n:
 key set, and rejects anything outside the module's namespace. A catalog
 marked `_meta.completeness: partial` may omit keys while it falls back to
 English. It also checks metadata labels: every entity title, field label,
-select choice and explicit view-node label in `metadata/` needs an English
+help text (`options.help`), select choice and explicit view-node label in `metadata/` needs an English
 catalog key (and a translation in every complete language). Navigation is
 covered too: every `section:` a module declares and the title used by
 automatic entity rows needs `<module>.nav.section.<slug>` in English and
@@ -43,7 +43,8 @@ you add the field or menu, not after the first missing label report.
   `crm.lead.convert_action`.
 - Metadata labels: the metadata path — for example
   `crm.Customer.fields.customer_name.label`, option values as
-  `crm.Customer.fields.kind.options.Company`. The compiled source text
+  `crm.Customer.fields.kind.options.Company`, and the help text below a
+  field as `crm.Customer.fields.kind.help`. The compiled source text
   stays the default; catalogs only override.
 - User-facing errors: `<module>.error.<code>`, for example
   `tax_hu.error.unknown_category`; raise
@@ -72,6 +73,18 @@ import { defineFrontendModule, registerModuleCatalogs } from "@justerp/engine";
 registerModuleCatalogs("crm", import.meta.glob("../../src/erp_crm/i18n/*.json"));
 
 export default defineFrontendModule({ name: "crm" /* … */ });
+```
+
+A select stores its value and shows its label. The metadata API returns a
+choice as `{ value: "Company", label: "Unternehmen" }` when the user's language
+calls it something else, and as the plain string `"Company"` otherwise, so read
+both forms. Show a stored value with `choiceLabel` and always save and filter
+with the value:
+
+```tsx
+import { choiceLabel } from "@justerp/engine";
+
+<Badge>{choiceLabel(field, record.kind)}</Badge>;
 ```
 
 Messages resolve per key (requested → base → English); missing keys

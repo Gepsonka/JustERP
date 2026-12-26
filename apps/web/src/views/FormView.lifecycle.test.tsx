@@ -939,7 +939,73 @@ describe("<FormView> lifecycle with workflow", () => {
     },
   });
 
-  it("shows transitions next to lifecycle actions and reloads on conflict", async () => {
+  it.each([
+    { cancels: true, plain: false },
+    { cancels: false, plain: true },
+  ])("offers one Cancel on a submitted document (workflow cancels: $cancels)", async (kind) => {
+    const base = WORKFLOW_META.workflow;
+    if (base == null) throw new Error("the fixture has a workflow");
+    const workflow = {
+      ...base,
+      states: [
+        ...base.states,
+        { name: "Approved", docstatus: 1 as const },
+        ...(kind.cancels ? [{ name: "Void", docstatus: 2 as const }] : []),
+      ],
+      transitions: [
+        ...base.transitions,
+        { name: "Approve", from: "Pending Approval", to: "Approved", roles: ["Sales Manager"] },
+        ...(kind.cancels
+          ? [{ name: "Void it", from: "Approved", to: "Void", roles: ["Sales User"] }]
+          : []),
+      ],
+    };
+    useOrderBackend(freshState(1, { workflow_state: "Approved" }), {
+      meta: { ...WORKFLOW_META, workflow },
+    });
+    renderForm("rec-1");
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+      roles: ["Sales User"],
+    });
+
+    expect(
+      await screen.findByRole("button", { name: kind.plain ? "Cancel" : "Void it" }),
+    ).toBeInTheDocument();
+    expect(screen.queryAllByRole("button", { name: "Cancel" })).toHaveLength(kind.plain ? 1 : 0);
+  });
+
+  it("shows a draft in a removed state as being in the initial state", async () => {
+    const base = WORKFLOW_META.workflow;
+    if (base == null) throw new Error("the fixture has a workflow");
+    // Nobody edits the first state, so the lock shows which state applies.
+    const states = base.states.map((state) =>
+      state.name === base.initial_state ? { ...state, edit_roles: [] } : state,
+    );
+    useOrderBackend(freshState(0, { workflow_state: "Gone" }), {
+      meta: { ...WORKFLOW_META, workflow: { ...base, states } },
+    });
+    renderForm("rec-1");
+    useSessionStore.getState().setSession({
+      tenantId: "tenant-1",
+      userId: "user-1",
+      email: "test@example.com",
+      accessToken: "test-token",
+      roles: ["Sales User"],
+    });
+
+    expect(await screen.findByRole("button", { name: "Send for Approval" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Save" })).toHaveAttribute(
+      "title",
+      "Read-only in Draft.",
+    );
+    expect(screen.queryByText("Gone")).not.toBeInTheDocument();
+  });
+
+  it("shows the transitions instead of Submit and reloads on conflict", async () => {
     const state = freshState(0, { workflow_state: "Draft" });
     state.failNextAction = {
       status: 409,
@@ -956,9 +1022,9 @@ describe("<FormView> lifecycle with workflow", () => {
       roles: ["Sales User"],
     });
 
-    // Lifecycle and workflow actions sit side by side.
-    expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Send for Approval" })).toBeInTheDocument();
+    // The server would refuse the plain Submit, so the form has none.
+    expect(await screen.findByRole("button", { name: "Send for Approval" })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
 
     await user.click(screen.getByRole("button", { name: "Send for Approval" }));
     expect(
@@ -1034,7 +1100,7 @@ describe("<FormView> lifecycle with workflow", () => {
     expect(state.actions).toHaveLength(1);
   });
 
-  it("shows no transition without the role but keeps allowed lifecycle actions", async () => {
+  it("offers neither a transition nor Submit without the role", async () => {
     const state = freshState(0, { workflow_state: "Draft" });
     useOrderBackend(state, { meta: WORKFLOW_META });
     renderForm("rec-1");
@@ -1046,8 +1112,9 @@ describe("<FormView> lifecycle with workflow", () => {
       roles: [],
     });
 
-    // The caller may submit (rights) but may not send for approval (roles).
-    expect(await screen.findByRole("button", { name: "Submit" })).toBeInTheDocument();
+    // The submit right alone does nothing under a workflow.
+    expect(await screen.findByTitle("Document state: Draft")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Submit" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Send for Approval" })).not.toBeInTheDocument();
   });
 

@@ -32,10 +32,26 @@ Tenants can add rows (for example supranational units) but never have to.
 
 One quote per currency pair and day: how many **to** units one **from**
 unit buys on **rate date**, plus where the quote came from (**source**,
-for example `ECB`). History is append-only — correcting a quote means
-adding a newer row, and conversion always uses the latest quote on or
-before the document date. Tenants only store the direction they receive:
-a stored USD → EUR quote also answers EUR → USD with its inverse.
+for example `ECB`). A pair has one quote per day; to correct one, change it, and
+its history keeps the old value.
+
+A document uses the newest quote on or before its date. You only store the
+direction you receive: a USD → EUR quote also answers EUR → USD with its
+inverse. When both directions have quotes:
+
+- the newer one counts;
+- on the same day, a quote a person entered goes before an automatic one, and
+  then the direction asked for;
+- between two **automatic** quotes only: a newer one in the opposite direction
+  does not replace one in the direction asked for that is at most a week old.
+  Banks close on different days: on a Hungarian holiday, euros into forints
+  stay at the last forint rate instead of switching to another bank's rate for
+  the day. A quote a person entered counts until any newer one arrives.
+
+The optional [Exchange Rates](../administration/exchange-rates.md) module fills
+this table every business day from a central bank. It never changes a rate you
+entered; a correction by the bank replaces the automatic rate of that day in
+place, and the history of the rate keeps the old value.
 
 ## Units of measure
 
@@ -138,6 +154,10 @@ a build leaves masterdata out.
   `UomCategoryError`, `UnknownCurrencyError`, `UnknownUomError`), and
   hide or skip the feature instead of failing the request. See
   [Optional modules](optional-modules.md) for the rules.
+- A module that brings rates in uses the service too: `currency_ids`,
+  `stored_rates`, `new_rate` and `save_rates`. A new rate names the row it
+  replaces, and `save_rates` leaves it out when somebody changed that row
+  meanwhile. Rates written this way count as automatic.
 - Money stays `Decimal`: `round_currency(amount, decimal_places,
 rounding)` for per-currency rounding, `convert_currency(...)` for the
   rate-table lookup, `convert_uom(...)` for chained unit conversion.

@@ -45,6 +45,8 @@ __all__ = [
     "RECEIPT_LINE",
     "STOCK_ENTRY",
     "cancel_order_on_cancel",
+    "draft_order_status_before_insert",
+    "drop_receipt_stock_link_before_insert",
     "guard_order_status_before_update",
     "lock_order",
     "recompute_order_totals_after_insert",
@@ -355,6 +357,20 @@ def _items_service(services: Any) -> Any:
     return service
 
 
+async def draft_order_status_before_insert(doc: Any, ctx: Any) -> None:
+    """A new order is Draft; an amendment would copy the Cancelled status (#436)."""
+    del ctx
+    if isinstance(doc, dict):
+        doc["status"] = "Draft"
+
+
+async def drop_receipt_stock_link_before_insert(doc: Any, ctx: Any) -> None:
+    """A new receipt has posted no stock; an amendment would copy the link (#436)."""
+    del ctx
+    if isinstance(doc, dict):
+        doc["stock_entry"] = None
+
+
 async def guard_order_status_before_update(doc: Any, ctx: Any) -> None:
     """Refuse direct client edits of the fulfillment status.
 
@@ -650,7 +666,11 @@ async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
         },
     )
     await submit_document(
-        ctx.engine, STOCK_ENTRY, UUID(str(created["id"])), {"version": int(created["version"])}
+        ctx.engine,
+        STOCK_ENTRY,
+        UUID(str(created["id"])),
+        {"version": int(created["version"])},
+        skip_workflow="stock entry posted by a submitted purchase receipt",
     )
     await update(
         connection,
@@ -693,5 +713,9 @@ async def reverse_receipt_on_cancel(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{RECEIPT} {document_id} has no posted stock entry")
     entry = await ctx.get(STOCK_ENTRY, receipt["stock_entry"])
     await cancel_document(
-        ctx.engine, STOCK_ENTRY, UUID(str(entry["id"])), {"version": int(entry["version"])}
+        ctx.engine,
+        STOCK_ENTRY,
+        UUID(str(entry["id"])),
+        {"version": int(entry["version"])},
+        skip_workflow="stock entry reversed by a cancelled purchase receipt",
     )

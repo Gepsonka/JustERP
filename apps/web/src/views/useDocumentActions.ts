@@ -4,6 +4,7 @@ import {
   ApiError,
   availableTransitions,
   buildZodSchema,
+  cancelsByTransition,
   canEditInState,
   lockedFieldsForState,
   newIdempotencyKey,
@@ -338,8 +339,8 @@ export function useDocumentActions({
     () =>
       workflow === null || documentId === null
         ? []
-        : availableTransitions(workflow, workflowState ?? undefined, docForConditions, roles),
-    [workflow, documentId, workflowState, docForConditions, roles],
+        : availableTransitions(workflow, docForConditions, roles),
+    [workflow, documentId, docForConditions, roles],
   );
   const allowOnSubmit = useMemo(
     () =>
@@ -352,7 +353,7 @@ export function useDocumentActions({
     const locked = new Set<string>();
     let lockReason: string | null = null;
     if (workflow !== null && documentId !== null) {
-      for (const name of lockedFieldsForState(workflow, workflowState ?? undefined)) {
+      for (const name of lockedFieldsForState(workflow, workflowState)) {
         locked.add(name);
       }
       if (locked.size > 0 && workflowState !== null) {
@@ -380,15 +381,18 @@ export function useDocumentActions({
     () =>
       (workflow === null ||
         documentId === null ||
-        canEditInState(workflow, workflowState ?? undefined, roles)) &&
+        canEditInState(workflow, workflowState, roles)) &&
       (!isSubmittable || documentId === null || lifecycleStatus !== 2),
     [workflow, documentId, workflowState, roles, isSubmittable, lifecycleStatus],
   );
   // Caller rights from entity metadata (issue #272): absent on older
   // backends and unstubbed fixtures, which keep today's behavior.
   const callerRights = meta.caller_rights ?? null;
-  const canSubmit = callerRights?.submit ?? true;
-  const canCancel = callerRights?.cancel ?? true;
+  // The server refuses the plain Submit under a workflow, and the plain
+  // Cancel when the workflow cancels: its transitions are the buttons then.
+  const canSubmit = workflow === null && (callerRights?.submit ?? true);
+  const canCancel =
+    (workflow === null || !cancelsByTransition(workflow)) && (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
 
   function adoptSaved(saved: Document, fallbackVersion: number): void {

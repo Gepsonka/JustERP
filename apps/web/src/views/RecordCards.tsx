@@ -1,4 +1,5 @@
 import {
+  choiceLabel,
   recordTitle,
   useI18n,
   type Document,
@@ -109,7 +110,9 @@ export function RecordCards({
                     )}
                   </span>
                   {status !== undefined && typeof state === "string" && state !== "" && (
-                    <StatusBadge tone={badgeTone(status, state, workflow)}>{state}</StatusBadge>
+                    <StatusBadge tone={badgeTone(status, state, workflow)}>
+                      {choiceLabel(status.def, state)}
+                    </StatusBadge>
                   )}
                 </span>
                 {details.map((spec) => {

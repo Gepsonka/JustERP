@@ -124,7 +124,5 @@ checks:
     expression: unallocated_amount >= 0 AND unallocated_amount <= amount
 
 indexes:
-  - name: ix_payment_entry_party
-    columns: [party]
   - name: ix_payment_entry_posting_date
     columns: [{ column: posting_date, descending: true }]

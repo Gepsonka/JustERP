@@ -152,12 +152,10 @@ NULLABLE_TENANT_TABLES: frozenset[str] = frozenset({"core.managed_index"})
 TENANT_FUNCTIONS: dict[str, int] = {}
 
 #: Schema-qualified SQL functions that read or write no tenant rows: the
-#: tree DDL helpers and the id generator. Any other schema-qualified function outside
+#: id generator. Any other schema-qualified function outside
 #: :data:`GLOBAL_SCHEMAS` is refused wherever it appears.
 GLOBAL_FUNCTIONS: frozenset[str] = frozenset(
     {
-        "core.apply_tree_standards",
-        "core.drop_tree_standards",
         "core.uuid_v7",
     }
 )

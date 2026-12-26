@@ -70,6 +70,30 @@ before_update -> [UPDATE] -> after_update
 before_delete -> [DELETE] -> after_delete
 ```
 
+## Defaults for new documents
+
+A `before_insert` hook runs for every new document: a create, a conversion,
+an import and an **amendment**. `doc` is the document as it will be stored,
+without its server-managed (`read_only`) fields, and may already hold a
+field's metadata default.
+
+A default may fill only a field that is not in `ctx.provided_fields`: the
+fields the new document already has a value for. On a create these are the
+ones the request sent; on an amendment, the ones copied from the original,
+child tables with rows included.
+
+```python
+async def default_cost_center(doc, ctx):
+    if "cost_center" not in ctx.provided_fields:
+        doc["cost_center"] = "HQ"
+```
+
+On an amendment `ctx.amended_from` is the header of the cancelled original
+(`None` otherwise). Test it when a copied value must be treated unlike an
+entered one, and read it for what is not copied: server-managed fields.
+Reset a writable field that must start over, such as a status your hooks
+maintain, on every new document.
+
 ## Rules
 
 - Raise `DomainError` (usually `ValidationError`) to reject a document.
@@ -112,13 +136,13 @@ submitted.
 
 Workflow transitions whose target state moves `docstatus` run the same
 submit/cancel hooks, and the form lists every transition the caller may
-take from the current state next to the lifecycle actions — no frontend
-code needed. Transitions run immediately (only ones needing a comment
+take from the current state — no frontend code needed. Transitions run immediately (only ones needing a comment
 open a dialog); buttons beyond the lifecycle (module-contributed actions)
 are a separate planned extension point (ticket #273).
 
-Submit and Cancel act purely on `docstatus`: they never consult a
-workflow. A workflow whose states carry `docstatus` moves it only
-through its own transitions — plain `submit` on such an entity would
-bypass the approval flow, so gate it with transition roles instead of
-relying on the lifecycle buttons.
+While an entity has a workflow, the plain `submit` is refused and the form
+does not show it: the workflow's transitions submit instead. The plain
+`cancel` is refused too if the workflow has a cancelled state. A hook or a
+write of your own cannot change `docstatus` or `workflow_state` either. If
+your module posts a document it derived from an approved one, see
+[`skip_workflow`](../authoring/sdk.md#documents-under-an-approval-workflow).

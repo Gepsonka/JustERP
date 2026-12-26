@@ -16,6 +16,8 @@ platform: ">=0.1,<0.2"
 modules:
   - name: masterdata
     source: builtin
+  - name: exchange_rates
+    source: builtin
   - name: webhooks
     source: builtin
   - name: import_export

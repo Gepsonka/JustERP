@@ -30,6 +30,7 @@ from erp_core.filters import (
     compile_filter,
     compile_to_sql,
 )
+from erp_core.testing.schema import create_entity_table
 
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -79,13 +80,11 @@ def _make_module(tmp_path: Path, name: str) -> Path:
 
 
 @pytest.mark.db
-async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
-    """The sync is the engine DDL path for tree entities (issue #263).
+async def test_sync_registers_and_drops_the_tree_rule(tmp_path: Path) -> None:
+    """Syncing a ``tree`` block registers the kernel's tree rule; removing it drops the rule.
 
-    With the table present, syncing a ``tree`` declaration installs the
-    index and registers the kernel tree rule; removing the block drops the
-    index and the rule again. Metadata-only sync callers (table missing)
-    are skipped, never failed.
+    The sync makes no index for the parent: the link's foreign key brings one
+    with the table (ADR 0013).
     """
     from erp_core.kernel.document_guards import (
         TreeRule,
@@ -100,7 +99,7 @@ async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
     conn = await _connect()
     try:
         await conn.execute("CREATE SCHEMA IF NOT EXISTS treemod")
-        await conn.execute("SELECT core.create_entity_table('treemod', 'node', false)")
+        await create_entity_table(conn, "treemod", "node")
         await conn.execute(
             "ALTER TABLE treemod.node ADD COLUMN IF NOT EXISTS title text,"
             " ADD COLUMN IF NOT EXISTS parent uuid"
@@ -109,13 +108,11 @@ async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
         spec = registered_document_table("treemod.node")
         assert spec is not None
         assert spec.tree == TreeRule("parent", 5)
-        assert (
-            await conn.fetchval(
-                "select count(*) from pg_indexes"
-                " where schemaname = 'treemod' and indexname = 'ix_node_parent'"
-            )
-            == 1
+        on_parent = await conn.fetchval(
+            "select count(*) from pg_indexes where schemaname = 'treemod'"
+            " and indexdef like '%parent%'"
         )
+        assert on_parent == 0
         # Re-syncing the same declaration changes nothing.
         await sync_module_metadata("treemod", conn=conn, repo_root=tmp_path)
         assert registered_document_table("treemod.node") == spec
@@ -124,13 +121,6 @@ async def test_sync_wires_and_unwires_tree_standards(tmp_path: Path) -> None:
         unwired = registered_document_table("treemod.node")
         assert unwired is not None
         assert unwired.tree is None
-        assert (
-            await conn.fetchval(
-                "select count(*) from pg_indexes"
-                " where schemaname = 'treemod' and indexname = 'ix_node_parent'"
-            )
-            == 0
-        )
     finally:
         unregister_document_table("treemod.node")
         try:
@@ -155,12 +145,14 @@ async def tree_db() -> AsyncIterator[dict[str, Any]]:
     tenant_a = uuid.uuid4()
     tenant_b = uuid.uuid4()
     await conn.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await conn.execute("SELECT core.create_entity_table('t99', 'node', false)")
+    await create_entity_table(conn, "t99", "node")
     await conn.execute(
         "ALTER TABLE t99.node ADD COLUMN IF NOT EXISTS title text,"
         " ADD COLUMN IF NOT EXISTS parent uuid"
     )
-    await conn.execute("SELECT core.apply_tree_standards('t99', 'node', 'parent', 32)")
+    await conn.execute(
+        "CREATE INDEX IF NOT EXISTS ix_node_parent ON t99.node (tenant_id, parent, id)"
+    )
     root = uuid.uuid4()
     child_a = uuid.uuid4()
     grandchild = uuid.uuid4()

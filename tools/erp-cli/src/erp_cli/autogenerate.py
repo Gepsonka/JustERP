@@ -16,7 +16,7 @@ from __future__ import annotations
 
 import io
 import re
-from collections.abc import Collection, Iterable, Iterator, Sequence
+from collections.abc import Collection, Iterable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from typing import Final
 
@@ -24,7 +24,7 @@ import sqlalchemy as sa
 from alembic.autogenerate import produce_migrations
 from alembic.operations import Operations, ops
 from alembic.runtime.migration import MigrationContext
-from erp_core.schema import DIALECT, SchemaSnapshot
+from erp_core.schema import DIALECT, SchemaSnapshot, owned_schemas
 from sqlalchemy.ext.asyncio import create_async_engine
 from sqlalchemy.pool import NullPool
 
@@ -43,10 +43,13 @@ async def generate_migration(
     database_url: str,
     metadata: sa.MetaData,
     *,
-    actual: SchemaSnapshot,
-    expected: SchemaSnapshot,
+    actual: Mapping[str, SchemaSnapshot],
+    expected: Mapping[str, SchemaSnapshot],
 ) -> GeneratedMigration:
-    """Generate the step from ``actual`` (the database) to ``expected`` (``metadata``)."""
+    """Generate the step from ``actual`` (the database) to ``expected`` (``metadata``).
+
+    Both hold a snapshot of every schema that ``metadata`` owns.
+    """
     engine = create_async_engine(
         sa.make_url(database_url).set(drivername="postgresql+asyncpg"), poolclass=NullPool
     )
@@ -55,14 +58,25 @@ async def generate_migration(
             table_ops = await connection.run_sync(lambda sync: _table_operations(sync, metadata))
     finally:
         await engine.dispose()
-    drops, creates = _constraint_operations(metadata, actual, expected)
-    added = {(op.table_name, op.column.name) for op in table_ops if isinstance(op, ops.AddColumnOp)}
+    drops: list[ops.MigrateOperation] = []
+    creates: list[tuple[bool, ops.MigrateOperation]] = []
+    rule_notes: list[str] = []
+    for schema in owned_schemas(metadata):
+        have, want = actual[schema], expected[schema]
+        schema_drops, schema_creates = _constraint_operations(metadata, schema, have, want)
+        drops += schema_drops
+        creates += schema_creates
+        added = {
+            (op.table_name, op.column.name)
+            for op in table_ops
+            if isinstance(op, ops.AddColumnOp) and op.schema == schema
+        }
+        rule_notes += _constraint_notes(metadata, schema, have, want, added)
+    # Foreign keys last, over every schema: each needs the index it references.
+    ordered = [operation for _, operation in sorted(creates, key=lambda item: item[0])]
     return GeneratedMigration(
-        statements=tuple(_render([*drops, *table_ops, *creates])),
-        review=(
-            *_table_notes(table_ops),
-            *_constraint_notes(metadata, actual, expected, added),
-        ),
+        statements=tuple(_render([*drops, *table_ops, *ordered])),
+        review=(*_table_notes(table_ops), *rule_notes),
     )
 
 
@@ -70,16 +84,23 @@ def _table_operations(
     connection: sa.Connection, metadata: sa.MetaData
 ) -> list[ops.MigrateOperation]:
     """Alembic's table and column differences, flattened, in its order."""
-    schema = metadata.schema
+    schemas = owned_schemas(metadata)
 
     def include_name(name: str | None, kind: str, _parents: object) -> bool:
-        return kind != "schema" or name == schema
+        return kind != "schema" or name in schemas
+
+    partitions = set(connection.execute(_PARTITIONS).scalars())
 
     def include_object(
         item: sa.schema.SchemaItem, _name: str | None, kind: str, *_: object
     ) -> bool:
-        # Stubs of other modules' tables are only there to be referenced.
-        return kind != "table" or (isinstance(item, sa.Table) and item.schema == schema)
+        # Stubs of other modules' tables are only there to be referenced, and
+        # a partition is part of its table.
+        return kind != "table" or (
+            isinstance(item, sa.Table)
+            and item.schema in schemas
+            and item.fullname not in partitions
+        )
 
     context = MigrationContext.configure(
         connection,
@@ -110,6 +131,12 @@ def _table_operations(
     ]
 
 
+_PARTITIONS: Final = sa.text(
+    "SELECT n.nspname || '.' || c.relname FROM pg_catalog.pg_class c"
+    " JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE c.relispartition"
+)
+
+
 def _create_table_order(item: sa.schema.SchemaItem) -> tuple[int, str]:
     """Columns as declared, the primary key, then constraints by name.
 
@@ -132,12 +159,13 @@ def _flatten(operations: Iterable[ops.MigrateOperation]) -> Iterator[ops.Migrate
 
 
 def _constraint_operations(
-    metadata: sa.MetaData, actual: SchemaSnapshot, expected: SchemaSnapshot
-) -> tuple[list[ops.MigrateOperation], list[ops.MigrateOperation]]:
+    metadata: sa.MetaData, schema: str, actual: SchemaSnapshot, expected: SchemaSnapshot
+) -> tuple[list[ops.MigrateOperation], list[tuple[bool, ops.MigrateOperation]]]:
     """``(drops, creates)`` for every constraint and index that is missing, extra or different.
 
-    Constraints are dropped before indexes (the order of ``kind``) and foreign
-    keys are created last, because a foreign key needs the index it references.
+    Each create comes with whether it is a foreign key.
+
+    Constraints are dropped before indexes (the order of ``kind``).
     ``CREATE TABLE`` already holds a new table's other constraints, and
     ``DROP TABLE`` takes a dropped table's constraints and indexes with it.
     """
@@ -153,20 +181,20 @@ def _constraint_operations(
         is_foreign_key = (want or have or "").startswith("FOREIGN KEY")
         if have is not None and (table_name not in gone_tables or is_foreign_key):
             drops.append(
-                ops.DropIndexOp(name, table_name, schema=metadata.schema)
+                ops.DropIndexOp(name, table_name, schema=schema)
                 if kind == "index"
-                else ops.DropConstraintOp(name, table_name, schema=metadata.schema)
+                else ops.DropConstraintOp(name, table_name, schema=schema)
             )
         if want is None:
             continue
-        table = metadata.tables[f"{metadata.schema}.{table_name}"]
+        table = metadata.tables[f"{schema}.{table_name}"]
         if kind == "index":
             index = next(item for item in table.indexes if item.name == name)
             creates.append((False, ops.CreateIndexOp.from_index(index)))
         elif is_foreign_key or table_name not in new_tables:
             constraint = next(item for item in table.constraints if item.name == name)
             creates.append((is_foreign_key, ops.AddConstraintOp.from_constraint(constraint)))
-    return drops, [operation for _, operation in sorted(creates, key=lambda item: item[0])]
+    return drops, creates
 
 
 def _render(operations: Iterable[ops.MigrateOperation]) -> Iterator[str]:
@@ -220,6 +248,7 @@ def _altered_column_notes(op: ops.AlterColumnOp) -> Iterator[str]:
 
 def _constraint_notes(
     metadata: sa.MetaData,
+    schema: str,
     actual: SchemaSnapshot,
     expected: SchemaSnapshot,
     added: Collection[tuple[str, str]],
@@ -237,7 +266,7 @@ def _constraint_notes(
             continue
         # What a foreign key references is not a column of this table.
         rule = _LITERAL.sub("", want).partition(" REFERENCES ")[0]
-        columns = metadata.tables[f"{metadata.schema}.{table}"].columns.keys()
+        columns = metadata.tables[f"{schema}.{table}"].columns.keys()
         used = {c for c in columns if re.search(rf"\b{c}\b", rule)}
         if all((table, column) in added for column in used - {"tenant_id"}):
             continue  # a column added here holds no old values

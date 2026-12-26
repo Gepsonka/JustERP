@@ -15,6 +15,7 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext
 from erp_core.kernel.validation import validate_kernel_document
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.metadata.workflows import place_in_workflow
 from erp_core.modules.features import FeaturesView
 from erp_core.permissions import can, forbidden, writable_fields
 from erp_core.services import ServiceRegistry
@@ -109,7 +110,9 @@ def _workflow_edit_check(
     states = workflow.get("states", [])
     if not isinstance(states, list):
         return
-    current_state = current.get("workflow_state") or workflow.get("initial_state")
+    current_state = place_in_workflow(
+        workflow, docstatus=int(current["docstatus"]), stored=current.get("workflow_state")
+    )
     definition: dict[str, Any] | None = None
     for state in states:
         if isinstance(state, dict) and state.get("name") == current_state:
@@ -159,9 +162,12 @@ class RequestHookContext:
     user_id: UUID | None
     engine: EngineHandle
     document_id: UUID | None = None
-    #: Field names the client sent explicitly on a create (issue #64):
-    #: country-pack defaults may fill omitted fields, never these.
+    #: Field names the new document already has a value for: what the client
+    #: sent on a create (issue #64), or what an amendment copied, tables with
+    #: rows included (issue #436). A default may only fill the others.
     provided_fields: frozenset[str] = frozenset()
+    #: On an amendment, the header of the cancelled original as stored.
+    amended_from: Mapping[str, Any] | None = None
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
@@ -290,7 +296,7 @@ async def ensure_settings_document(
     caller's transaction and runs the create hooks, audit hook and the
     ``created`` outbox event exactly like a resource create. Concurrent
     first reads are idempotent: the insert is ``ON CONFLICT DO NOTHING``
-    on the ``(tenant_id)`` unique index from ``core.make_singleton`` and
+    on the ``(tenant_id)`` unique index of every singleton table and
     the loser reads the winner's row. The caller must hold ``right``
     (``read`` for GET, ``write`` for PATCH) before any row is created.
     """

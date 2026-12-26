@@ -11,48 +11,65 @@ import asyncio
 import re
 import secrets
 import signal
-from collections.abc import AsyncIterator, Coroutine, Mapping, Sequence
+from collections.abc import AsyncIterator, Coroutine, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
 
 import asyncpg
-import yaml
+import sqlalchemy as sa
 from erp_core.db import CheckedConnection
+from erp_core.kernel import KERNEL_NAME
+from erp_core.kernel.schema import KERNEL_SCHEMAS
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import (
     apply_module_migrations,
-    ensure_migrations_table,
     migration_files,
     read_applied,
 )
 from erp_core.schema import (
-    EntityCatalog,
+    PatchColumn,
+    SchemaCatalog,
     SchemaError,
     SchemaSnapshot,
-    check_module_links,
+    check_modules,
+    compile_kernel_schema,
     compile_module_schema,
     diff_snapshots,
-    load_entity_catalog,
+    load_schema_catalog,
+    owned_schemas,
     quote_identifier,
     read_all_schemas,
+    read_index_columns,
     read_schema,
     schema_ddl,
 )
-from erp_core.schema.fields import is_stored
 
-from erp_cli.db import apply_platform_migrations, database_of, with_database
+from erp_cli.db import (
+    apply_platform_migrations,
+    database_of,
+    ensure_tracking_table,
+    with_database,
+)
+
+type Snapshots = Mapping[str, SchemaSnapshot]
 
 __all__ = [
     "MigrationError",
     "ModuleDrift",
+    "Snapshots",
     "apply_module",
-    "expected_schema",
+    "changed_lines",
+    "compiled_schema",
+    "expected_schemas",
     "migrated_scratch",
     "missing_patch_columns",
+    "own_schemas",
+    "read_schemas",
     "run_with_cleanup",
     "schema_drift",
+    "without_partitions",
 ]
 
 
@@ -62,14 +79,14 @@ class MigrationError(Exception):
 
 @dataclass(frozen=True, slots=True)
 class ModuleDrift:
-    """What is wrong with one module's migrations (diff lines, empty when all is well)."""
+    """What is wrong with the migrations of one module, or of the kernel (empty: all is well)."""
 
-    #: The module's own schema against its metadata; ``None``: not compared.
-    own: list[str] | None
+    #: Its own schema against its metadata (diff lines).
+    own: list[str]
     #: What its migrations changed outside its own schema, beyond its patch columns.
     outside: list[str]
     #: Columns its patches declare on others' tables, but no migration adds.
-    missing_patch_columns: list[str]
+    missing_patch_columns: list[PatchColumn]
 
 
 def run_with_cleanup[T](work: Coroutine[Any, Any, T]) -> T:
@@ -96,12 +113,17 @@ def run_with_cleanup[T](work: Coroutine[Any, Any, T]) -> T:
 async def migrated_scratch(
     database_url: str, root: Path
 ) -> AsyncIterator[tuple[str, asyncpg.Connection]]:
-    """A throwaway database on the same server, holding the platform schema."""
+    """A throwaway database on the same server, holding the kernel's schema."""
+    async with _scratch(database_url) as (scratch_url, connection):
+        await apply_platform_migrations(connection, root / "db" / "migrations")
+        yield scratch_url, connection
+
+
+@asynccontextmanager
+async def _scratch(database_url: str) -> AsyncIterator[tuple[str, asyncpg.Connection]]:
     async with _scratch_database(database_url) as scratch_url:
         connection = await asyncpg.connect(scratch_url, connection_class=CheckedConnection)
         try:
-            await apply_platform_migrations(connection, root / "db" / "migrations")
-            await ensure_migrations_table(connection)
             yield scratch_url, connection
         finally:
             await connection.close()
@@ -149,20 +171,59 @@ async def apply_module(connection: asyncpg.Connection, module: str, root: Path) 
         raise MigrationError(f"{failed.relative_to(root)} does not apply: {exc}") from exc
 
 
-async def expected_schema(
-    connection: asyncpg.Connection, manifest: ModuleManifest, catalog: EntityCatalog
-) -> SchemaSnapshot:
+def own_schemas(name: str) -> tuple[str, ...]:
+    """The Postgres schemas of a module, or of the kernel."""
+    return KERNEL_SCHEMAS if name == KERNEL_NAME else (name,)
+
+
+def compiled_schema(
+    name: str, manifests: Mapping[str, ModuleManifest], catalog: SchemaCatalog
+) -> sa.MetaData:
+    """The tables the metadata of a module, or of the kernel, asks for."""
+    if name == KERNEL_NAME:
+        return compile_kernel_schema(catalog)
+    return compile_module_schema(manifests[name], catalog)
+
+
+async def read_schemas(connection: asyncpg.Connection, schemas: Iterable[str]) -> Snapshots:
+    """Snapshot each of ``schemas``; one that does not exist is empty."""
+    return {schema: await read_schema(connection, schema) for schema in schemas}
+
+
+async def expected_schemas(
+    connection: asyncpg.Connection, name: str, metadata: sa.MetaData, catalog: SchemaCatalog
+) -> Snapshots:
     """What the metadata compiles to, as this server prints it (built and rolled back)."""
-    transaction = connection.transaction()
-    await transaction.start()
-    try:
-        await connection.execute(f"DROP SCHEMA IF EXISTS {quote_identifier(manifest.name)} CASCADE")
-        for statement in schema_ddl(compile_module_schema(manifest, catalog)):
+    async with _rolled_back(connection):
+        for schema in owned_schemas(metadata):
+            await connection.execute(f"DROP SCHEMA IF EXISTS {quote_identifier(schema)} CASCADE")
+        for statement in schema_ddl(metadata):
             try:
                 await connection.execute(statement)
             except (asyncpg.SyntaxOrAccessError, asyncpg.DataError) as exc:
-                raise _metadata_mistake(exc, statement, manifest.name, catalog) from exc
-        return await read_schema(connection, manifest.name)
+                raise _metadata_mistake(exc, statement, name, catalog) from exc
+        built = await read_schemas(connection, owned_schemas(metadata))
+    return {
+        schema: SchemaSnapshot(
+            {
+                **snapshot.items,
+                **{
+                    _default_partition(table): "DEFAULT"
+                    for table in _partitioned(metadata)
+                    if table.schema == schema
+                },
+            }
+        )
+        for schema, snapshot in built.items()
+    }
+
+
+@asynccontextmanager
+async def _rolled_back(connection: asyncpg.Connection) -> AsyncIterator[None]:
+    transaction = connection.transaction()
+    await transaction.start()
+    try:
+        yield
     finally:
         if not connection.is_closed():  # lost: its own error says so
             await transaction.rollback()
@@ -174,13 +235,14 @@ _STATEMENT_TABLE: Final = re.compile(
 
 
 def _metadata_mistake(
-    exc: asyncpg.PostgresError, statement: str, module: str, catalog: EntityCatalog
+    exc: asyncpg.PostgresError, statement: str, module: str, catalog: SchemaCatalog
 ) -> SchemaError:
     """Blame the entity, and the check or index, whose SQL Postgres refused."""
-    where = [f"module {module}"]
+    where = ["the kernel" if module == KERNEL_NAME else f"module {module}"]
     if match := _STATEMENT_TABLE.match(statement):
         table = match["table"].replace('"', "")
-        where += [key for key, definition in catalog.items() if definition["table"] == table]
+        entities = [key for key, definition in catalog.items() if definition["table"] == table]
+        where += entities or [table]
         if match["index"]:
             where.append(match["index"])
         elif exc.position:
@@ -196,130 +258,211 @@ def _metadata_mistake(
 
 
 async def missing_patch_columns(
-    connection: asyncpg.Connection, root: Path, module: str, catalog: EntityCatalog
-) -> list[str]:
+    connection: asyncpg.Connection, columns: Sequence[PatchColumn]
+) -> list[PatchColumn]:
     """The columns a module's patches declare that its migrations have not added."""
-    columns = _patch_columns(root, module, catalog)
-    found = {schema: await read_schema(connection, schema) for schema, _, _ in columns}
+    found = await read_schemas(connection, {column.schema for column in columns})
     return [
-        f"{schema}.{table}.{column}"
-        for schema, table, column in sorted(columns)
-        if ("column", table, column) not in found[schema].items
+        column
+        for column in columns
+        if ("column", column.table, column.name) not in found[column.schema].items
     ]
 
 
 async def schema_drift(
-    database_url: str,
-    root: Path,
-    manifests: Mapping[str, ModuleManifest],
-    order: Sequence[str],
-    *,
-    hand_written: frozenset[str],
+    database_url: str, root: Path, manifests: Mapping[str, ModuleManifest], order: Sequence[str]
 ) -> dict[str, ModuleDrift]:
-    """Apply every module of ``order`` and report each one's drift.
+    """Migrate the kernel, then every module of ``order``, and report each one's drift.
 
     ``order`` is in dependency order and complete. The whole database is read
-    after each module. Its own schema must then match its metadata, and
+    after each step. The module's own schema must then match its metadata, and
     nothing else may have changed but the columns its patches declare. So
     every schema still matches once all modules are applied, and a later
-    module that touches an earlier one is itself named.
+    module that touches an earlier one is itself named. The kernel comes first,
+    under the same rules, as the step from an empty database.
     """
-    catalog = load_entity_catalog(root, sorted(manifests))
-    for name in order:
-        check_module_links(manifests[name], catalog)
+    catalog = load_schema_catalog(root, sorted(manifests))
+    patches = {
+        KERNEL_NAME: list[PatchColumn](),
+        **check_modules(
+            {name: (manifests[name], root / "modules" / name) for name in order}, catalog
+        ),
+    }
     drift: dict[str, ModuleDrift] = {}
-    async with migrated_scratch(database_url, root) as (_, connection):
-        before = await read_all_schemas(connection)
-        for name in order:
-            columns = _patch_columns(root, name, catalog)
-            await apply_module(connection, name, root)
+    async with _scratch(database_url) as (_, connection):
+        await ensure_tracking_table(connection)
+        before: Snapshots = await read_all_schemas(connection)
+        for name in (KERNEL_NAME, *order):
+            if name == KERNEL_NAME:
+                await apply_platform_migrations(connection, root / "db" / "migrations")
+                before = {**before, "extensions": _EXTENSIONS}
+            else:
+                await apply_module(connection, name, root)
             after = await read_all_schemas(connection)
-            own: list[str] | None = None
-            if name not in hand_written:
-                expected = await expected_schema(connection, manifests[name], catalog)
-                own = diff_snapshots(after.get(name, SchemaSnapshot()), expected)
+            metadata = compiled_schema(name, manifests, catalog)
+            missing = await missing_patch_columns(connection, patches[name])
+            added = [column for column in patches[name] if column not in missing]
             drift[name] = ModuleDrift(
-                own,
-                _outside_changes(name, before, after, columns),
-                await missing_patch_columns(connection, root, name, catalog),
+                own=changed_lines(
+                    without_partitions(after, metadata),
+                    await expected_schemas(connection, name, metadata, catalog),
+                    qualified=name == KERNEL_NAME,
+                ),
+                outside=await _outside_changes(connection, name, before, after, added),
+                missing_patch_columns=missing,
             )
             before = after
     return drift
 
 
-def _patch_columns(root: Path, module: str, catalog: EntityCatalog) -> set[tuple[str, str, str]]:
-    """``(schema, table, column)`` of every column the module's patches declare elsewhere."""
-    columns: set[tuple[str, str, str]] = set()
-    for path in sorted((root / "modules" / module / "metadata" / "patches").glob("*.yaml")):
-        file = path.relative_to(root)
-        patch = _read_patch(path, file)
-        for item in patch.get("add_fields") or []:
-            if not isinstance(item, dict) or not isinstance(item.get("name"), str):
-                raise SchemaError(f"{file}: every entry of 'add_fields' needs a 'name'")
-            if not is_stored(item):
-                continue
-            target = catalog.get(str(patch.get("target")))
-            if target is None:
-                raise SchemaError(f"{file}: unknown target entity {patch.get('target')!r}")
-            schema, _, table = str(target["table"]).partition(".")
-            columns.add((schema, table, str(item["name"])))
-    return columns
+#: The schema that ``db/migrations/0001_prerequisites.sql`` makes for the one
+#: extension, which issue #363 removes.
+_EXTENSIONS: Final = SchemaSnapshot({("object", "", "pgcrypto"): "extension"})
 
 
-def _read_patch(path: Path, file: Path) -> dict[str, Any]:
-    try:
-        patch = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-    except yaml.YAMLError as exc:
-        raise SchemaError(f"{file}: invalid YAML ({exc})") from exc
-    if not isinstance(patch, dict) or not isinstance(patch.get("add_fields") or [], list):
-        raise SchemaError(f"{file}: a patch is a mapping, and its 'add_fields' a list")
-    return patch
-
-
-def _outside_changes(
-    module: str,
-    before: Mapping[str, SchemaSnapshot],
-    after: Mapping[str, SchemaSnapshot],
-    patch_columns: set[tuple[str, str, str]],
-) -> list[str]:
-    """What a module's migrations did outside its schema, beyond its patch columns."""
+def changed_lines(actual: Snapshots, expected: Snapshots, *, qualified: bool) -> list[str]:
+    """The differences in the schemas of ``expected``, ``qualified`` with the schema's name."""
     lines: list[str] = []
-    for schema in sorted((set(before) | set(after)) - {module}):
-        if schema not in before:
-            lines.append(f"- schema {schema}")
-        if schema not in after:
-            lines.append(f"+ schema {schema}")
-        patched = {(table, column) for owner, table, column in patch_columns if owner == schema}
-        now = after.get(schema, SchemaSnapshot())
-        then = before.get(schema, SchemaSnapshot())
-        kept = _without_additions(now, then, patched)
-        for line in diff_snapshots(kept, then):
-            sign, kind, rest = line.split(" ", 2)
-            lines.append(f"{sign} {kind} {schema}.{rest}")
+    for schema, want in expected.items():
+        found = diff_snapshots(actual.get(schema, SchemaSnapshot()), want)
+        lines += _with_schema(found, schema) if qualified else found
     return lines
 
 
-def _without_additions(
-    now: SchemaSnapshot, then: SchemaSnapshot, columns: set[tuple[str, str]]
-) -> SchemaSnapshot:
-    """``now`` without the added ``(table, column)`` pairs and the new rules built on them.
+def _with_schema(lines: Iterable[str], schema: str) -> Iterable[str]:
+    for line in lines:
+        sign, kind, rest = line.split(" ", 2)
+        # An object of a schema, a table's part or a table: all start with their name.
+        yield f"{sign} {kind} {schema}.{rest}"
 
-    What ``then`` already had stays: a patch may index its own column, not
-    change the owner's index.
+
+def without_partitions(schemas: Snapshots, metadata: sa.MetaData) -> Snapshots:
+    """``schemas`` without the partitions of the tables that ``metadata`` partitions.
+
+    The migrations and the worker create them, by month. Two things stay: what
+    a partition has of its own (settings, another default or index), and
+    whether the table has a DEFAULT partition, without which an insert fails
+    once no month matches. :func:`expected_schemas` asks for that one.
     """
+    parents = {f"partition of {table.fullname}": table for table in _partitioned(metadata)}
+    kept = {schema: dict[tuple[str, str, str], str]() for schema in schemas}
+    for schema, snapshot in schemas.items():
+        for key, text in snapshot.items.items():
+            parent = parents.get(key[2])
+            if parent is None:
+                kept[schema][key] = text
+            elif text == "DEFAULT":
+                kept[str(parent.schema)][_default_partition(parent)] = text
+    return {schema: SchemaSnapshot(items) for schema, items in kept.items()}
 
-    def is_addition(key: tuple[str, str, str], definition: str) -> bool:
-        kind, table, name = key
-        return key not in then.items and any(
-            table == patched
-            and (
-                name == column
-                if kind == "column"
-                else re.search(rf"\b{re.escape(column)}\b", definition) is not None
-            )
-            for patched, column in columns
-        )
 
-    return SchemaSnapshot(
-        {key: text for key, text in now.items.items() if not is_addition(key, text)}
-    )
+def _partitioned(metadata: sa.MetaData) -> list[sa.Table]:
+    return [
+        table
+        for table in metadata.tables.values()
+        if table.dialect_options["postgresql"]["partition_by"]
+    ]
+
+
+def _default_partition(table: sa.Table) -> tuple[str, str, str]:
+    """The snapshot key that stands for the DEFAULT partition of ``table``."""
+    return ("object", table.name, "default partition")
+
+
+async def _outside_changes(
+    connection: asyncpg.Connection,
+    module: str,
+    before: Snapshots,
+    after: Snapshots,
+    added: Sequence[PatchColumn],
+) -> list[str]:
+    """What a module's migrations did outside its schema, beyond its patch columns.
+
+    Each patch column must be exactly what the patch compiles to: type, NOT
+    NULL, default, checks, foreign key and indexes.
+    """
+    others = sorted((set(before) | set(after)) - set(own_schemas(module)))
+    lines = [f"- schema {schema}" for schema in others if schema not in before]
+    lines += [f"+ schema {schema}" for schema in others if schema not in after]
+    expected = await _with_patch_columns(connection, before, added)
+    extra = await _extra_patch_indexes(connection, after, expected, added)
+    for schema in others:
+        now = after.get(schema, SchemaSnapshot()).items
+        kept = {key: text for key, text in now.items() if (schema, *key) not in extra}
+        want = expected.get(schema, SchemaSnapshot())
+        lines += _with_schema(diff_snapshots(SchemaSnapshot(kept), want), schema)
+    return lines
+
+
+async def _with_patch_columns(
+    connection: asyncpg.Connection, before: Snapshots, added: Sequence[PatchColumn]
+) -> Snapshots:
+    """``before`` plus the patch columns, as this server prints them (built and rolled back)."""
+    if not added:
+        return before
+    schemas = sorted({column.schema for column in added})
+    async with _rolled_back(connection):
+        for column in added:
+            await connection.execute(f"{_alter(column)} DROP COLUMN {_name(column)} CASCADE")
+        without = await read_schemas(connection, schemas)
+        for column in added:
+            for statement in column.ddl:
+                try:
+                    await connection.execute(statement)
+                except (asyncpg.SyntaxOrAccessError, asyncpg.DataError) as exc:
+                    raise SchemaError(f"the patch column {column.key}: {exc}") from exc
+        built = await read_schemas(connection, schemas)
+    expected = dict(before)
+    for schema in schemas:
+        new = {
+            key: text
+            for key, text in built[schema].items.items()
+            if key not in without[schema].items
+        }
+        expected[schema] = SchemaSnapshot({**before[schema].items, **new})
+    return expected
+
+
+def _alter(column: PatchColumn) -> str:
+    return f"ALTER TABLE {quote_identifier(column.schema)}.{quote_identifier(column.table)}"
+
+
+def _name(column: PatchColumn) -> str:
+    return quote_identifier(column.name)
+
+
+async def _extra_patch_indexes(
+    connection: asyncpg.Connection,
+    after: Snapshots,
+    expected: Snapshots,
+    added: Sequence[PatchColumn],
+) -> set[tuple[str, str, str, str]]:
+    """The schema and snapshot key of the hand-written indexes that only serve patch columns.
+
+    A module may index its own columns as it likes: an index refuses no row.
+    One that is unique does, and one that reads the owner's columns is the
+    owner's business, so neither counts.
+    """
+    if not added:
+        return set()
+    reads = await read_index_columns(connection, sorted({column.schema for column in added}))
+    extra: set[tuple[str, str, str, str]] = set()
+    for column in added:
+        own = {
+            other.name
+            for other in added
+            if (other.schema, other.table) == (column.schema, column.table)
+        }
+        for kind, table, name in after[column.schema].items:
+            if kind != "index" or table != column.table:
+                continue
+            # An index on a constant reads no column at all.
+            columns, is_unique = reads.get((column.schema, name), (frozenset(), False))
+            if (
+                (kind, table, name) not in expected[column.schema].items
+                and not is_unique
+                and columns & own
+                and columns <= own | {"tenant_id", "id"}
+            ):
+                extra.add((column.schema, kind, table, name))
+    return extra

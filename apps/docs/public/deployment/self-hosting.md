@@ -197,7 +197,7 @@ matter when pointing at a real stack:
   connect to the identity database only. The migrations take care of
   that: the identity migration revokes `PUBLIC`'s `CONNECT` on the identity
   database and grants it to `erp_auth`, and platform migration
-  `0071_main_database_connect.sql` revokes `PUBLIC`'s `CONNECT` on the main
+  `0005_privileges.sql` revokes `PUBLIC`'s `CONNECT` on the main
   database and grants it to the application role. Which part of the backend may reach which tables is enforced
   in the backend, not by Postgres grants.
 - The passwords in `.env.example` (the application role's and `erp_auth`'s)

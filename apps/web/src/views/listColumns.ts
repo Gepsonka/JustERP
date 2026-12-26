@@ -1,4 +1,5 @@
 import {
+  choiceLabel,
   fieldLabel,
   stateStyleTone,
   type Document,
@@ -68,7 +69,7 @@ export function columnSpecs(meta: EntityMeta, layout: LayoutNode[] | null): Colu
     }));
 }
 
-/** Generic cell text: no per-field special cases, select values stay plain. */
+/** Generic cell text: no per-field special cases. */
 export function formatCellValue(value: unknown): string {
   if (value === null || value === undefined) return "—";
   if (typeof value === "boolean") return value ? "Yes" : "No";
@@ -76,6 +77,13 @@ export function formatCellValue(value: unknown): string {
   if (typeof value === "object") return JSON.stringify(value);
   // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
   return String(value);
+}
+
+/** Cell text of a field: the labels of its choices, any other value as it is. */
+export function displayValue(field: FieldDef | undefined, value: unknown): string {
+  if (typeof value === "string") return choiceLabel(field, value);
+  if (Array.isArray(value)) return value.map((item) => displayValue(field, item)).join(", ");
+  return formatCellValue(value);
 }
 
 /**

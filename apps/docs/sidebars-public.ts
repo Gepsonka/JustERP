@@ -34,6 +34,7 @@ const sidebars: SidebarsConfig = {
         "administration/invoicing",
         "administration/payments",
         "administration/tax",
+        "administration/exchange-rates",
       ],
     },
     {
@@ -78,6 +79,7 @@ const sidebars: SidebarsConfig = {
         "authoring/payments",
         "authoring/tax-engine",
         "authoring/country-packs",
+        "authoring/exchange-rate-providers",
       ],
     },
     {

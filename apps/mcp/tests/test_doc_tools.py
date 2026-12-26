@@ -560,6 +560,26 @@ async def test_a_type_with_a_workflow_is_not_submitted_or_cancelled_directly(
     assert [request.method for request in api.requests] == ["GET"]
 
 
+@pytest.mark.parametrize(
+    ("docstatus", "tool", "sent"),
+    [(1, "doc_cancel", True), (2, "doc_cancel", False), (1, "doc_submit", False)],
+)
+async def test_the_plain_cancel_is_left_when_the_workflow_has_none(
+    environment: pytest.MonkeyPatch, docstatus: int, tool: str, sent: bool
+) -> None:
+    """The API's own rule (#410): only a cancelled state takes the plain cancel away."""
+    states = [{"name": "Draft", "docstatus": 0}, {"name": "Last", "docstatus": docstatus}]
+    api = answering(200, {"id": "1", "workflow": {"states": states, "transitions": []}})
+    connect(environment, api)
+    if sent:
+        await call(tool, **TARGET)
+        assert api.requests[-1].url.path.endswith("/actions/cancel")
+    else:
+        with pytest.raises(ToolError, match="has a workflow"):
+            await call(tool, **TARGET)
+        assert [request.method for request in api.requests] == ["GET"]
+
+
 @pytest.mark.parametrize("tool", ["doc_submit", "doc_cancel"])
 async def test_an_unknown_workflow_stops_submit_and_cancel(
     environment: pytest.MonkeyPatch, tool: str

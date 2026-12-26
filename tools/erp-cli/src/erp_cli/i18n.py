@@ -187,7 +187,7 @@ def metadata_label_keys(metadata_dir: Path, module: str) -> set[str]:
     """Catalog label paths a metadata directory exposes (issue #64).
 
     Entity titles, every field label (the compiled default is the source
-    text when YAML omits one), select choices and explicit view-node labels.
+    text when YAML omits one), help texts, select choices and explicit view-node labels.
     Used by ``erp i18n check`` so a new field cannot ship without its
     English source key and, for a complete language, its translation.
     """
@@ -217,6 +217,8 @@ def metadata_label_keys(metadata_dir: Path, module: str) -> set[str]:
             name = field_def["name"]
             keys.add(f"{entity}.fields.{name}.label")
             options = field_def.get("options") or {}
+            if isinstance(options.get("help"), str):
+                keys.add(f"{entity}.fields.{name}.help")
             choices = options.get("choices", options.get("options", []))
             if isinstance(choices, list):
                 for choice in choices:

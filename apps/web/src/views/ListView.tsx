@@ -1,11 +1,11 @@
 import {
   Slot,
+  choiceList,
   fieldLabel,
   useI18n,
   frontendRegistry,
   type FrontendRegistry,
   type EntityMeta,
-  type FieldDef,
   type LayoutNode,
   type WorkflowDefinition,
 } from "@justerp/engine";
@@ -47,20 +47,6 @@ import { RecordTable } from "./RecordTable.js";
 /** Surface the server message (notably 403 titles) in the error path. */
 function queryErrorMessage(error: unknown): string {
   return error instanceof Error ? error.message : "Unknown error";
-}
-
-interface ChoiceOption {
-  value: string;
-  label: string;
-}
-
-/** Normalize `options.choices`: entries may be bare strings or {value,label}. */
-function choiceOptions(field: FieldDef): ChoiceOption[] {
-  return (field.options?.choices ?? []).map((choice) =>
-    typeof choice === "string"
-      ? { value: choice, label: choice }
-      : { value: choice.value, label: choice.label ?? choice.value },
-  );
 }
 
 /** Quick filters (`in_filter`): selects match exactly, everything else contains. */
@@ -279,7 +265,7 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__all">All</SelectItem>
-                    {choiceOptions(field).map((choice) => (
+                    {choiceList(field).map((choice) => (
                       <SelectItem key={choice.value} value={choice.value}>
                         {choice.label}
                       </SelectItem>

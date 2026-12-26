@@ -1,6 +1,8 @@
 import {
   type FieldDef,
   type WidgetProps,
+  choiceLabel,
+  choiceList,
   decimalEditText,
   decimalStringFromValue,
   fieldLabel,
@@ -273,7 +275,9 @@ function CellControl(props: CellEditorProps & { messageId?: string }): JSX.Eleme
           : "No"
         : decimalKind(column.type) !== null
           ? displayDecimal(column, value, locale, documentCurrency)
-          : cellText(value);
+          : typeof value === "string"
+            ? choiceLabel(column, value)
+            : cellText(value);
     return (
       <span className="text-sm text-foreground tabular-nums">{text.length > 0 ? text : "—"}</span>
     );
@@ -331,7 +335,6 @@ function CellControl(props: CellEditorProps & { messageId?: string }): JSX.Eleme
     );
   }
   if (column.type === "select") {
-    const choices = Array.isArray(column.options?.choices) ? column.options.choices : [];
     return (
       <Select
         value={typeof value === "string" ? value : ""}
@@ -342,15 +345,11 @@ function CellControl(props: CellEditorProps & { messageId?: string }): JSX.Eleme
           <SelectValue placeholder="—" />
         </SelectTrigger>
         <SelectContent>
-          {choices.map((choice) => {
-            const option = typeof choice === "string" ? choice : choice.value;
-            const text = typeof choice === "string" ? choice : (choice.label ?? choice.value);
-            return (
-              <SelectItem key={option} value={option}>
-                {text}
-              </SelectItem>
-            );
-          })}
+          {choiceList(column).map((choice) => (
+            <SelectItem key={choice.value} value={choice.value}>
+              {choice.label}
+            </SelectItem>
+          ))}
         </SelectContent>
       </Select>
     );
