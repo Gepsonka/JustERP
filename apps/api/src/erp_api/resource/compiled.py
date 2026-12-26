@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 from uuid import UUID
 
@@ -259,6 +259,69 @@ async def _role_rules(
     if node is None or user_node is None:
         return user_node if node is None else node
     return {"and": [node, user_node]}
+
+
+async def action_allowed(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> bool:
+    """Whether the caller may use ``right`` on a document they can already read.
+
+    A role's right reaches the documents the role itself lets the caller
+    read; a document they see only because it was shared needs the right on
+    the share, so a read share never turns into a change. ``write`` also
+    keeps to the record rules set for it. Owner-only grants are not judged
+    here: the generic writes take them owner-blind (``internal/api/access.md``).
+    """
+    entity_key = bundle.entity_key
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+        right=right,
+        document_id=document_id,
+    ):
+        return True
+    granted = {name for row in bundle.for_roles(engine.roles) for name in row.rights}
+    if not {"read", right} <= granted:
+        return False
+    rules = [await _role_rules(engine, bundle, entity_key, "read", roles=engine.roles)]
+    if right == "write":
+        owner_blind = replace(bundle, permissions=())
+        rules.append(
+            await _role_rules(engine, owner_blind, entity_key, "write", roles=engine.roles)
+        )
+    nodes = [node for node in rules if node is not None]
+    if not nodes:
+        return True
+    clause, values = _compile_rule_node(
+        {"and": nodes}, request.spec, tenant_id=engine.tenant_id, offset=2, table_alias=None
+    )
+    found = await engine.tx.connection.fetchval(
+        f"SELECT 1 FROM {_qualified(request)}"  # noqa: S608 identifiers from metadata, values bound
+        f" WHERE id = $1 AND tenant_id = $2 AND {clause}",
+        document_id,
+        engine.tenant_id,
+        *values,
+    )
+    return found is not None
+
+
+async def _ensure_action_allowed(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> None:
+    """403 when the caller only sees the document but may not use ``right`` on it."""
+    if not await action_allowed(engine, bundle, request, document_id, right):
+        raise forbidden(bundle.entity_key, right)
 
 
 def _compile_rule_node(

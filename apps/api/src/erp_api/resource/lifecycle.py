@@ -38,6 +38,7 @@ from erp_api.resource.compiled import (
     CompiledRequest,
     _build_controller,
     _bundle_for,
+    _ensure_action_allowed,
     _ensure_any_grant,
     _flush_hook_side_effects,
     _insert_outbox,
@@ -125,7 +126,8 @@ async def _load_for_action(
 
     The first listed right is the action right; every right is enforced
     through :func:`_ensure_any_grant`, then the row loads under the read
-    record clause so foreign or hidden rows read as 404, never 403.
+    record clause so foreign or hidden rows read as 404, never 403. A row
+    visible only through a share needs the action right on the share (403).
     """
     _check_entity_key(entity_key)
     try:
@@ -163,6 +165,7 @@ async def _load_for_action(
     row = await engine.tx.connection.fetchrow(query, *params)
     if row is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    await _ensure_action_allowed(engine, grants, bundle, document_id, rights[0])
     return bundle, _row_to_document(row)
 
 

@@ -287,7 +287,8 @@ async def ensure_document_right(
     """Raise ``PermissionDenied`` unless the caller holds ``right`` on ``document``.
 
     ``document`` is a stored document (as read): owner-only grants
-    (``if_owner``) judge its ``owner_id``.
+    (``if_owner``) judge its ``owner_id``. A document the caller sees only
+    because it was shared needs ``right`` on the share.
     """
     await document_backend().ensure_document_right(engine, entity_key, right, document)
 

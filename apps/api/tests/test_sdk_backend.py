@@ -172,6 +172,10 @@ async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.Mon
 
     monkeypatch.setattr(sdk_backend, "_bundle_for", bundle_for)
     monkeypatch.setattr(sdk_backend, "can", judge)
+    monkeypatch.setattr(sdk_backend, "share_allows", _Spy(False))
+    monkeypatch.setattr(sdk_backend, "_read_spec", _Spy(("spec", "id")))
+    reached = _Spy(None)
+    monkeypatch.setattr(sdk_backend, "_ensure_action_allowed", reached)
     engine = memory_engine(roles=("Sales User",))
     document = {"id": str(DOC_ID), "owner_id": str(engine.user_id)}
 
@@ -180,6 +184,7 @@ async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.Mon
         await sdk.ensure_document_right(engine, "t.W", "submit", document)
 
     assert bundle_for.calls == [((engine, "t.W"), {}), ((engine, "t.W"), {})]
+    assert reached.calls == [((engine, bundle, "spec", DOC_ID, "write"), {})]
     assert verdicts[0] == {
         "roles": ("Sales User",),
         "user_id": str(engine.user_id),

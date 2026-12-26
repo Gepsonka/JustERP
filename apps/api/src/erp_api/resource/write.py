@@ -46,6 +46,7 @@ from erp_api.resource.compiled import (
     CompiledRequest,
     _build_controller,
     _bundle_for,
+    _ensure_action_allowed,
     _ensure_any_grant,
     _field_levels,
     _flush_hook_side_effects,
@@ -627,6 +628,7 @@ async def patch_document(
     reject_ledger_write(entity_key, compiled, action="patch")
     _require_parent_entity(bundle, entity_key, "patch")
     current = await read_document(engine, entity_key, document_id)
+    await _ensure_action_allowed(engine, grants, bundle, document_id, "write")
     _workflow_edit_check(entity_key, compiled, current, body, roles=engine.roles)
     status = int(current["docstatus"])
     if status == 2:
