@@ -1,6 +1,6 @@
-import { useI18n } from "@justerp/engine";
+import { ApiError, useI18n } from "@justerp/engine";
 import { useEffect, useRef, useState } from "react";
-import { type FailureReason, FAILURE_REASONS, PrintingApiError } from "./printingApi.js";
+import { type FailureReason, FAILURE_REASONS } from "./printingApi.js";
 
 /** What a single print and a batch have in common. */
 interface Progress {
@@ -23,6 +23,13 @@ function download(url: string): void {
   anchor.remove();
 }
 
+/** Why a request of a print was refused, in the person's language. */
+export function refusalText(caught: unknown, t: (key: string) => string): string {
+  if (!(caught instanceof ApiError)) return t("printing.jobs.request_failed");
+  if (caught.details?.reason === "anonymizing") return t("printing.error.anonymizing");
+  return caught.message;
+}
+
 export interface Print<T extends Progress> {
   /** `waiting`: still not ready, and no longer asking. */
   phase: "idle" | "working" | "waiting" | "failed";
@@ -31,8 +38,12 @@ export interface Print<T extends Progress> {
   message: string | null;
   /** Queue a print, follow it and download the file. */
   start: (queue: () => Promise<T>) => Promise<void>;
+  /** Hand the page to something else that prints it, such as the browser. */
+  hand: (over: () => Promise<void>) => Promise<void>;
   /** Ask about the same print again. */
   checkAgain: () => Promise<void>;
+  /** Drop what an ended print said, for a new choice. */
+  forget: () => void;
 }
 
 /** Follow a queued print until it ends, for a limited time, and download it. */
@@ -81,22 +92,20 @@ export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>):
     end("waiting", t("printing.jobs.still_waiting"));
   }
 
-  async function run(first: () => Promise<T>): Promise<void> {
+  async function run(work: () => Promise<void>): Promise<void> {
     setPhase("working");
     setMessage(null);
     try {
-      const print = await first();
-      setCurrent(print);
-      await follow(print);
+      await work();
     } catch (caught) {
-      if (!(caught instanceof PrintingApiError)) {
-        end("failed", t("printing.jobs.request_failed"));
-      } else if (caught.reason === "anonymizing") {
-        end("failed", t("printing.error.anonymizing"));
-      } else {
-        end("failed", caught.message);
-      }
+      end("failed", refusalText(caught, t));
     }
+  }
+
+  async function followFrom(first: () => Promise<T>): Promise<void> {
+    const print = await first();
+    setCurrent(print);
+    await follow(print);
   }
 
   return {
@@ -105,10 +114,21 @@ export function usePrint<T extends Progress>(refresh: (print: T) => Promise<T>):
     message,
     start: async (queue) => {
       setCurrent(null);
-      await run(queue);
+      await run(() => followFrom(queue));
+    },
+    hand: async (over) => {
+      setCurrent(null);
+      await run(async () => {
+        await over();
+        end("idle", null);
+      });
     },
     checkAgain: async () => {
-      if (current !== null) await run(() => refresh(current));
+      if (current !== null) await run(() => followFrom(() => refresh(current)));
+    },
+    forget: () => {
+      setCurrent(null);
+      end("idle", null);
     },
   };
 }

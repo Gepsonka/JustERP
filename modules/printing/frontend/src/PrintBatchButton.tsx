@@ -1,54 +1,124 @@
-import { useI18n } from "@justerp/engine";
-import type { JSX } from "react";
-import { PrintControls } from "./PrintControls.js";
-import { createPrintingClient, type PrintBatch } from "./printingApi.js";
+/**
+ * "Print" for the rows selected in a list (issue #490): one PDF with all of
+ * them, or a ZIP with one PDF each. The worker makes the file, so without PDF
+ * printing there is nothing to offer here.
+ */
+import { useFeature, useI18n, type RowActionSlotProps } from "@justerp/engine";
+import { Label, RadioGroup, RadioGroupItem } from "@justerp/ui";
+import { type JSX, useId, useRef, useState } from "react";
+import { PrintDialog } from "./PrintDialog.js";
+import { type BatchMode, createPrintingClient, type PrintBatch } from "./printingApi.js";
+import { PrintOpener } from "./PrintOpener.js";
+import { useFormatChoices } from "./useFormatChoices.js";
 import { usePrint } from "./usePrint.js";
 
-export interface PrintBatchButtonProps {
-  /** Entity key of the documents, e.g. `crm.Customer`. */
-  entity: string;
-  /** Document ids to print (at most 500; split larger selections). */
-  documentIds: string[];
-  /** `combined` (one PDF) or `zip` (one PDF per document). */
-  mode?: "combined" | "zip";
+const MODES: readonly BatchMode[] = ["combined", "zip"];
+
+export function PrintBatchButton({ entity, documentIds }: RowActionSlotProps): JSX.Element | null {
+  const { available } = useFeature("printing.render");
+  if (!available || typeof entity !== "string") return null;
+  if (documentIds === undefined || documentIds.length === 0) return null;
+  return <PrintDocuments entity={entity} documentIds={documentIds} />;
 }
 
-/**
- * Batch print button (slice 1): many documents into one PDF, or one PDF
- * per document as a ZIP, as a worker job with progress.
- *
- * Queues with 202 immediately, then polls the batch status for a while
- * (toast-style `role="status"` text) and downloads the finished file. Without the
- * notifications module there is no inbox notice — the status line is the
- * notification; with it the worker also sends one best-effort.
- */
-export function PrintBatchButton({
+function PrintDocuments({
   entity,
   documentIds,
-  mode = "combined",
-}: PrintBatchButtonProps): JSX.Element {
+}: {
+  entity: string;
+  documentIds: string[];
+}): JSX.Element | null {
   const { t } = useI18n();
+  const choices = useFormatChoices(entity);
   const print = usePrint<PrintBatch>((batch) => createPrintingClient().getBatch(batch.batch_id));
-  const batch = print.current;
+  const [mode, setMode] = useState<BatchMode>("combined");
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const { chosen } = choices;
+  const [first] = documentIds;
+  if (chosen === undefined || first === undefined) return null;
 
-  const label =
-    print.phase === "failed"
-      ? t("printing.jobs.retry")
-      : print.phase === "working" && batch !== null
-        ? t("printing.jobs.progress", { done: batch.done, total: batch.total })
-        : t("printing.jobs.print_documents", { count: documentIds.length });
-
+  const count = documentIds.length;
+  const { current } = print;
+  const progress =
+    print.phase === "working" && current !== null
+      ? t("printing.jobs.progress", { done: current.done, total: current.total })
+      : print.message;
   return (
-    <PrintControls
-      name={t("printing.jobs.print_batch", { entity })}
-      label={label}
-      disabled={documentIds.length === 0}
-      state={print}
-      onPrint={() =>
-        void print.start(() =>
-          createPrintingClient().renderBatch({ entity, document_ids: documentIds, mode }),
-        )
-      }
-    />
+    <>
+      <PrintOpener
+        ref={opener}
+        variant="secondary"
+        size="sm"
+        print={print}
+        open={open}
+        onClick={() => setOpen(true)}
+      />
+      {open ? (
+        <PrintDialog
+          title={t("printing.jobs.print_documents", { count })}
+          description={t("printing.jobs.describe_batch", { count })}
+          entity={entity}
+          documentId={first}
+          choices={choices}
+          print={{ ...print, message: progress }}
+          submitLabel={t(mode === "zip" ? "printing.jobs.download_zip" : "printing.jobs.download")}
+          onPrint={() =>
+            void print.start(() =>
+              createPrintingClient().renderBatch({
+                entity,
+                document_ids: documentIds,
+                mode,
+                format_id: chosen.id,
+              }),
+            )
+          }
+          onClose={() => setOpen(false)}
+          opener={opener}
+        >
+          {count > 1 ? (
+            <ModeChoice
+              mode={mode}
+              disabled={print.phase === "working"}
+              onChange={(next) => {
+                setMode(next);
+                print.forget();
+              }}
+            />
+          ) : null}
+        </PrintDialog>
+      ) : null}
+    </>
+  );
+}
+
+function ModeChoice({
+  mode,
+  disabled,
+  onChange,
+}: {
+  mode: BatchMode;
+  disabled: boolean;
+  onChange: (mode: BatchMode) => void;
+}): JSX.Element {
+  const { t } = useI18n();
+  const id = useId();
+  return (
+    <RadioGroup
+      aria-label={t("printing.jobs.output")}
+      value={mode}
+      disabled={disabled}
+      onValueChange={(value) => {
+        const next = MODES.find((known) => known === value);
+        if (next !== undefined) onChange(next);
+      }}
+    >
+      {MODES.map((value) => (
+        <div key={value} className="flex items-center gap-2">
+          <RadioGroupItem id={`${id}-${value}`} value={value} />
+          <Label htmlFor={`${id}-${value}`}>{t(`printing.jobs.output_${value}`)}</Label>
+        </div>
+      ))}
+    </RadioGroup>
   );
 }

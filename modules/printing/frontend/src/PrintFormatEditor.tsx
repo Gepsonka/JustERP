@@ -21,7 +21,6 @@ import { type JSX, useCallback, useEffect, useRef, useState } from "react";
 import { useParams } from "react-router-dom";
 import {
   createPrintingClient,
-  PrintingApiError,
   type FormatField,
   type FormatVersion,
   type PrintFormat,
@@ -31,7 +30,6 @@ const PAPER_SIZES = ["A3", "A4", "A5", "Letter", "Legal", "Custom"] as const;
 const ORIENTATIONS = ["portrait", "landscape"] as const;
 
 function errorMessage(caught: unknown): string {
-  if (caught instanceof PrintingApiError) return caught.message;
   return caught instanceof Error ? caught.message : "Something went wrong";
 }
 
