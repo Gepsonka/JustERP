@@ -109,6 +109,9 @@ class NavigationEntry:
     entity: str | None = None
     path: str | None = None
     section: str | None = None
+    #: Only members holding one of these roles see the entry; empty is everybody.
+    #: It filters the menu only: the module's routes check access themselves.
+    roles: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -481,8 +484,18 @@ def _navigation(value: object, source: Path) -> tuple[NavigationEntry, ...]:
         section = raw.get("section")
         if section is not None and not isinstance(section, str):
             raise ManifestError(f"{where} 'section' must be a string.")
+        roles = raw.get("roles", [])
+        if not isinstance(roles, list) or not all(isinstance(role, str) and role for role in roles):
+            raise ManifestError(f"{where} 'roles' must be a list of role names.")
         entries.append(
-            NavigationEntry(label=label, icon=icon, entity=entity, path=path, section=section)
+            NavigationEntry(
+                label=label,
+                icon=icon,
+                entity=entity,
+                path=path,
+                section=section,
+                roles=tuple(roles),
+            )
         )
     return tuple(entries)
 

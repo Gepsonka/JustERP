@@ -19,8 +19,24 @@ uses:
   - feature: config.export
     fallback: skip
     reason: Tenant customizations join the full export as config-as-code when config_as_code is enabled
-# No backend navigation: export jobs and anonymization runs are plain module
-# tables, not metadata entities, so no entity navigation target exists. The
-# frontend module registers the Administration / Compliance section itself.
+# Export jobs and anonymization runs are plain module tables, so the menu
+# links the module's own pages. The server also reads this list to decide
+# whether the web app mounts them: without an entry they are "not found".
+navigation:
+  - label: Data exports
+    icon: ShieldCheck
+    path: /compliance/exports
+    section: Administration
+    roles: [Tenant Admin]
+  - label: Anonymization
+    icon: EyeOff
+    path: /compliance/anonymization
+    section: Administration
+    roles: [Tenant Admin]
+  - label: Subject request
+    icon: FileDown
+    path: /compliance/subject
+    section: Administration
+    roles: [Tenant Admin]
 i18n:
   languages: [hu]

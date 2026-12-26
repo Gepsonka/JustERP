@@ -59,5 +59,8 @@
   "compliance.exports.kind.subject": "Data-subject export",
   "compliance.exports.refresh": "Refresh",
   "compliance.exports.loading": "Loading exports…",
-  "compliance.exports.create_full": "New full export"
+  "compliance.exports.create_full": "New full export",
+  "compliance.nav.compliance.exports": "Data exports",
+  "compliance.nav.compliance.anonymization": "Anonymization",
+  "compliance.nav.compliance.subject": "Subject request"
 }

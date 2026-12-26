@@ -321,6 +321,8 @@ async def build_navigation(
         title = manifest.title if manifest is not None and manifest.title else module
         for entry in manifest.navigation if manifest is not None else ():
             section = entry.section or title
+            if entry.roles and role_set.isdisjoint(entry.roles):
+                continue
             if entry.entity is not None:
                 row = by_key.get(entry.entity)
                 if row is None or str(row["module"]) != module:

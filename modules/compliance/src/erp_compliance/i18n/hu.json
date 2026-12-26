@@ -59,5 +59,8 @@
   "compliance.exports.kind.subject": "Érintetti export",
   "compliance.exports.refresh": "Frissítés",
   "compliance.exports.loading": "Exportok betöltése…",
-  "compliance.exports.create_full": "Új teljes export"
+  "compliance.exports.create_full": "Új teljes export",
+  "compliance.nav.compliance.exports": "Adatexportok",
+  "compliance.nav.compliance.anonymization": "Anonimizálás",
+  "compliance.nav.compliance.subject": "Érintetti kérés"
 }
