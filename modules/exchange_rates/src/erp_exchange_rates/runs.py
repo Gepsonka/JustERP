@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Any, Final
 from uuid import UUID
 
@@ -225,7 +225,7 @@ async def record(
             "expected_date": expected,
             "latest_date": outcome.latest_date,
             "attempts": attempts,
-            "finished_at": now,
+            "finished_at": datetime.now(UTC),
             "next_attempt_at": now + pause - _SLACK if retry else None,
             "problem": outcome.problem,
             "details": outcome.details[:_MAX_DETAILS] if outcome.details else None,
