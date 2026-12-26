@@ -40,8 +40,9 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors, naming
-from erp_core.data import NOW, Increment, Table, insert, update
+from erp_core.data import NOW, Increment, insert, update
 from erp_core.engine import EngineHandle
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import emit_event
 
 from erp_api.resource.common import (
@@ -435,24 +436,7 @@ async def _notify_mentioned(
 
 _COMMENT_COLUMNS = "id, created_by, created_at, edited_at, body, mentions::text AS mentions"
 
-COMMENT = Table(
-    "core.comment",
-    columns=(
-        "name",
-        "owner_id",
-        "created_by",
-        "modified_by",
-        "modified_at",
-        "version",
-        "deleted_at",
-        "reference_entity",
-        "reference_id",
-        "body",
-        "mentions",
-        "edited_at",
-        "custom",
-    ),
-)
+COMMENT = kernel_table("core.comment")
 
 
 async def _load_comment(

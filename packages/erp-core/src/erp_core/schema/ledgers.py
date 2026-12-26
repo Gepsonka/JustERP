@@ -10,9 +10,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Final
 
-from erp_core.metadata.indexes import bounded_identifier
+from erp_core.kernel.schema.field_types import is_stored
+from erp_core.kernel.schema.names import bounded_identifier
 from erp_core.schema.errors import SchemaError
-from erp_core.schema.fields import is_stored
 
 __all__ = ["balance_table", "balance_table_name", "posting_link_columns", "posting_link_indexes"]
 

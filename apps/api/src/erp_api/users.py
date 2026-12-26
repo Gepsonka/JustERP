@@ -32,7 +32,6 @@ from erp_core.data import (
     Excluded,
     NotIn,
     NowPlus,
-    Table,
     TenantConnection,
     delete_where,
     insert,
@@ -55,6 +54,7 @@ from erp_core.kernel.invitations import (
     count_pending_invitations,
     pending_invitations,
 )
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.tables import (
     CHANGE_LOG,
     TENANT_MEMBER,
@@ -74,23 +74,7 @@ from erp_api.ratelimit import require_rate_limit
 
 logger = logging.getLogger(__name__)
 
-INVITATION = Table(
-    "core.invitation",
-    columns=(
-        "email",
-        "role_ids",
-        "role_profile_id",
-        "module_profile_id",
-        "user_type",
-        "status",
-        "auth_user_id",
-        "invited_by",
-        "expires_at",
-        "accepted_at",
-        "revoked_at",
-        "preexisting_auth_user",
-    ),
-)
+INVITATION = kernel_table("core.invitation")
 
 router = APIRouter(prefix="/api/v1", tags=["users"], dependencies=[Depends(require_rate_limit)])
 

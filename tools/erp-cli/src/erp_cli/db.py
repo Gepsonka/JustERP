@@ -37,11 +37,15 @@ from typing import Final
 from urllib.parse import parse_qs, urlsplit, urlunsplit
 
 import asyncpg
+import sqlalchemy as sa
 import typer
-from erp_core.data import Table, insert
+from erp_core.data import insert
 from erp_core.data.publish import publishing_transaction
 from erp_core.db import CheckedConnection, resolve_database_url
 from erp_core.identity import IDENTITY_DATABASE_SUFFIX, identity_database_url
+from erp_core.kernel.schema.writes import write_table
+from erp_core.schema import DIALECT
+from sqlalchemy.schema import CreateTable
 
 from erp_cli.common import repo_root
 
@@ -72,9 +76,19 @@ __all__ = [
 PLATFORM_MIGRATION_LOCK_KEY: Final[int] = 939406
 
 #: The tracking table every applied platform migration is recorded in.
-PLATFORM_MIGRATIONS: Final = Table(
-    "migrations.platform_migrations", columns=("name", "checksum"), key=("version",)
+_TRACKING_TABLE: Final = sa.Table(
+    "platform_migrations",
+    sa.MetaData(),
+    sa.Column("version", sa.Text, primary_key=True),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("checksum", sa.Text, nullable=False),
+    sa.Column(
+        "applied_at", sa.DateTime(timezone=True), nullable=False, server_default=sa.text("now()")
+    ),
+    sa.CheckConstraint("checksum ~ '^[0-9a-f]{64}$'", name="ck_platform_migrations_checksum"),
+    schema="migrations",
 )
+PLATFORM_MIGRATIONS: Final = write_table(_TRACKING_TABLE)
 
 #: Hosts ``erp db reset`` accepts: the local machine only.
 LOCAL_HOSTS: Final[frozenset[str]] = frozenset({"localhost", "127.0.0.1", "::1"})
@@ -90,18 +104,13 @@ _FILENAME_RE: Final[re.Pattern[str]] = re.compile(
 )
 _SAFE_DATABASE_RE: Final[re.Pattern[str]] = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 
-_TRACKING_DDL: Final[str] = """
-create schema if not exists migrations;
-revoke all on schema migrations from public;
-create table if not exists migrations.platform_migrations (
-  version text primary key,
-  name text not null,
-  checksum text not null
-    constraint ck_platform_migrations_checksum check (checksum ~ '^[0-9a-f]{64}$'),
-  applied_at timestamptz not null default now()
-);
-revoke all on table migrations.platform_migrations from public;
-"""
+#: Created before the first file runs, so it is no migration of its own.
+_TRACKING_DDL: Final[tuple[str, ...]] = (
+    "create schema if not exists migrations",
+    "revoke all on schema migrations from public",
+    str(CreateTable(_TRACKING_TABLE, if_not_exists=True).compile(dialect=DIALECT)),
+    "revoke all on table migrations.platform_migrations from public",
+)
 
 db_app = typer.Typer(
     name="db",
@@ -185,7 +194,8 @@ def discover_platform_migrations(migrations_dir: Path) -> list[PlatformMigration
 
 async def ensure_tracking_table(conn: asyncpg.Connection) -> None:
     """Create ``migrations.platform_migrations`` (owner-only, no grants)."""
-    await conn.execute(_TRACKING_DDL)
+    for statement in _TRACKING_DDL:
+        await conn.execute(statement)
 
 
 async def read_applied(conn: asyncpg.Connection) -> dict[str, tuple[str, str]]:
@@ -229,7 +239,8 @@ def _refuse_changed(
         if name != migration.name:
             raise PlatformMigrationError(
                 f"migration version {migration.version} was applied as {name!r} but the file"
-                f" is now {migration.path.name!r}; refusing to apply anything"
+                f" is now {migration.path.name!r}; refusing to apply anything. Recreate a"
+                " development database with `erp db reset`."
             )
         current = migration.checksum
         if checksum != current:

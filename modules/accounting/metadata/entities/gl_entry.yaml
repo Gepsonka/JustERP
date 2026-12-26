@@ -116,7 +116,3 @@ checks:
       OR (is_reversal AND ((debit < 0 AND credit = 0) OR (credit < 0 AND debit = 0)))
   - name: ck_gl_entry_reversal_link
     expression: NOT is_reversal OR reversal_of IS NOT NULL
-
-indexes:
-  - name: ix_gl_entry_posting_date
-    columns: [posting_date]

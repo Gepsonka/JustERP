@@ -25,6 +25,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -114,9 +115,9 @@ async def insp_seed() -> AsyncIterator[dict[str, Any]]:
         await admin.execute("DELETE FROM meta.field WHERE entity_key = $1", key)
         await admin.execute("DELETE FROM meta.entity WHERE key = $1", key)
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t92")
-    await admin.execute("SELECT core.create_entity_table('t92', 'insporg', false)")
+    await create_entity_table(admin, "t92", "insporg")
     await admin.execute("ALTER TABLE t92.insporg ADD COLUMN org_name text NOT NULL")
-    await admin.execute("SELECT core.create_entity_table('t92', 'inspdoc', false)")
+    await create_entity_table(admin, "t92", "inspdoc")
     await admin.execute(
         "ALTER TABLE t92.inspdoc ADD COLUMN title text NOT NULL, ADD COLUMN org uuid"
     )

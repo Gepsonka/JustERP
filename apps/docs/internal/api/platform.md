@@ -67,7 +67,7 @@ slice deliberately offers no data-destroying step. `core` cannot be
 uninstalled. Module names are whitelisted (`^[a-z][a-z0-9_]*$`, must be a
 discovered manifest) before reaching the filesystem or SQL.
 
-## Job model (`core.platform_job`, migration `0038`)
+## Job model (`core.platform_job`)
 
 One row per operation is the job record, the progress report, the safe log,
 and the audit trail (`requested_by`, timestamps, operation, result):

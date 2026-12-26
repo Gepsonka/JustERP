@@ -44,11 +44,15 @@ from functools import cache
 from typing import Any, Final
 
 import asyncpg
+from sqlalchemy.dialects import postgresql
+from sqlalchemy.schema import CreateTable
 
 from erp_core.data.components import Component, check_queue_operation, current_component
 from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import Table, raw_write, upsert
 from erp_core.data.writes import delete as delete_row
+from erp_core.kernel.schema.queue import queue_tables
+from erp_core.kernel.schema.writes import kernel_table, write_table
 
 __all__ = [
     "MAX_QUEUE_NAME_LENGTH",
@@ -71,9 +75,9 @@ MAX_QUEUE_NAME_LENGTH: Final = 47
 _NAME: Final = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 
 #: The registry of known queues.
-QUEUES: Final = Table("queue.queues", columns=("created_at",), key=("name",), tenant_column=None)
+QUEUES: Final = kernel_table("queue.queues")
 
-_MESSAGE_COLUMNS: Final = ("read_ct", "enqueued_at", "vt", "message")
+_DIALECT: Final = postgresql.asyncpg.dialect()  # type: ignore[no-untyped-call]
 
 
 class QueueError(ValueError):
@@ -120,16 +124,8 @@ def _checked(name: str) -> str:
 @cache
 def _tables(name: str) -> tuple[Table, Table]:
     """The message and archive tables of the (well-formed) queue ``name``."""
-    messages = Table(
-        f"queue.q_{name}", columns=_MESSAGE_COLUMNS, key=("msg_id",), tenant_column=None
-    )
-    archived = Table(
-        f"queue.a_{name}",
-        columns=(*_MESSAGE_COLUMNS, "archived_at"),
-        key=("msg_id",),
-        tenant_column=None,
-    )
-    return messages, archived
+    messages, archived = queue_tables(name)
+    return write_table(messages), write_table(archived)
 
 
 @contextmanager
@@ -166,25 +162,10 @@ async def create_queue(connection: Any, name: str) -> None:
     """
     _allowed(connection, "create")
     _checked(name)
-    messages, archived = _tables(name)
     await upsert(connection, QUEUES, {"name": name}, conflict=["name"], update=None)
-    await connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {messages.qualified} ("
-        " msg_id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,"
-        " read_ct integer NOT NULL DEFAULT 0,"
-        " enqueued_at timestamptz NOT NULL DEFAULT now(),"
-        " vt timestamptz NOT NULL,"
-        " message jsonb)"
-    )
-    await connection.execute(
-        f"CREATE TABLE IF NOT EXISTS {archived.qualified} ("
-        " msg_id bigint PRIMARY KEY,"
-        " read_ct integer NOT NULL DEFAULT 0,"
-        " enqueued_at timestamptz NOT NULL DEFAULT now(),"
-        " archived_at timestamptz NOT NULL DEFAULT now(),"
-        " vt timestamptz NOT NULL,"
-        " message jsonb)"
-    )
+    for table in queue_tables(name):
+        create = CreateTable(table, if_not_exists=True)
+        await connection.execute(str(create.compile(dialect=_DIALECT)))
 
 
 async def send(

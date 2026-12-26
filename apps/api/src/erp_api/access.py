@@ -39,7 +39,6 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.data import (
-    Table,
     delete,
     insert,
     update,
@@ -48,6 +47,7 @@ from erp_core.data import (
 )
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
@@ -70,18 +70,7 @@ router = APIRouter(
     prefix="/api/v1/access", tags=["access"], dependencies=[Depends(require_rate_limit)]
 )
 
-USER_PERMISSION = Table(
-    "core.user_permission",
-    columns=(
-        "user_id",
-        "entity_key",
-        "value",
-        "apply_to_all",
-        "entities",
-        "is_default",
-        "created_by",
-    ),
-)
+USER_PERMISSION = kernel_table("core.user_permission")
 
 #: Roles allowed to manage access (legacy seed plus #92 standards).
 ADMIN_ROLES: Final = frozenset({"Tenant Admin", "Administrator", "System Manager"})

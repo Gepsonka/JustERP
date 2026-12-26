@@ -44,6 +44,7 @@ from erp_core.metadata.compiler import (
     get_compiled_entity,
     invalidate_all_cached,
 )
+from erp_core.testing.schema import create_entity_table
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENGINE_DSN = os.environ.get(
@@ -102,7 +103,7 @@ async def _ensure_ledger(admin: asyncpg.Connection) -> None:
     """Create the scratch ledger catalog rows, tables and balance caches."""
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
     for table in ("flow", "flow_open"):
-        await admin.execute(f"SELECT core.create_entity_table('t99', '{table}', false)")
+        await create_entity_table(admin, "t99", table, ledger=True)
         await admin.execute(
             f"ALTER TABLE t99.{table}"
             " ADD COLUMN IF NOT EXISTS region text,"
@@ -110,8 +111,7 @@ async def _ensure_ledger(admin: asyncpg.Connection) -> None:
             " ADD COLUMN IF NOT EXISTS qty numeric,"
             " ADD COLUMN IF NOT EXISTS amount numeric"
         )
-        await admin.execute(f"SELECT core.apply_ledger_standards('t99', '{table}')")
-        await admin.execute(f"SELECT core.create_entity_table('t99', '{table}_balance', false)")
+        await create_entity_table(admin, "t99", f"{table}_balance")
         await admin.execute(
             f"ALTER TABLE t99.{table}_balance"
             " ADD COLUMN IF NOT EXISTS region text,"
@@ -801,15 +801,14 @@ _EXTRA_DEFINITION: dict[str, Any] = {
 
 async def _ensure_extra_ledger(admin: asyncpg.Connection) -> None:
     """Scratch ledger with one voucher-detail column (`memo`, issue #59)."""
-    await admin.execute("SELECT core.create_entity_table('t99', 'flow_note', false)")
+    await create_entity_table(admin, "t99", "flow_note", ledger=True)
     await admin.execute(
         "ALTER TABLE t99.flow_note"
         " ADD COLUMN IF NOT EXISTS region text,"
         " ADD COLUMN IF NOT EXISTS qty numeric,"
         " ADD COLUMN IF NOT EXISTS memo text"
     )
-    await admin.execute("SELECT core.apply_ledger_standards('t99', 'flow_note')")
-    await admin.execute("SELECT core.create_entity_table('t99', 'flow_note_balance', false)")
+    await create_entity_table(admin, "t99", "flow_note_balance")
     await admin.execute(
         "ALTER TABLE t99.flow_note_balance"
         " ADD COLUMN IF NOT EXISTS region text,"

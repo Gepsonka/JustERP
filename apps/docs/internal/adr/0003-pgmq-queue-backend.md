@@ -31,8 +31,7 @@ dispatcher that reads and fans out to handlers.
 
 - Queue semantics (ordering, at-least-once delivery, retries) are pgmq's;
   handlers must be idempotent — the runtime helps via
-  `events.handler_deliveries` and `events.dead_letters` (migrations 0008,
-  0017), but "runs exactly once" is never promised.
+  `events.handler_deliveries` and `events.dead_letters`, but "runs exactly once" is never promised.
 - Local development and CI need the pgmq extension in Postgres (it ships
   with the Supabase stack used here).
 - Swapping backends later is contained: only the dispatcher and the send

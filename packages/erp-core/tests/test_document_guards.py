@@ -61,6 +61,7 @@ from erp_core.modules.activation import EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.lifecycle import apply_enable_plan, run_upgrade_for_tenant
 from erp_core.modules.registration import Module, TenantContext
+from erp_core.testing.schema import create_entity_table
 
 pytestmark = pytest.mark.db
 
@@ -106,15 +107,15 @@ NODE = Table("t358.node", columns=("name", "parent", "deleted_at", "version", "m
 _TABLES = (
     (
         "doc",
-        False,
+        "",
         (
             "ADD COLUMN title text, ADD COLUMN amount numeric(18, 2),"
             " ADD COLUMN note text, ADD COLUMN secret text"
         ),
     ),
-    ("doc_line", True, "ADD COLUMN qty numeric(18, 3), ADD COLUMN contact text"),
-    ("entry", False, "ADD COLUMN amount numeric(18, 2)"),
-    ("node", False, "ADD COLUMN parent uuid"),
+    ("doc_line", "doc", "ADD COLUMN qty numeric(18, 3), ADD COLUMN contact text"),
+    ("entry", "", "ADD COLUMN amount numeric(18, 2)"),
+    ("node", "", "ADD COLUMN parent uuid"),
 )
 _ENTITIES: tuple[tuple[str, str, bool, dict[str, Any]], ...] = (
     (
@@ -149,9 +150,8 @@ async def catalog() -> AsyncIterator[None]:
         await admin.execute("DELETE FROM meta.entity WHERE module = 't358'")
         await admin.execute("DROP SCHEMA IF EXISTS t358 CASCADE")
         await admin.execute("CREATE SCHEMA t358")
-        for table, child, columns in _TABLES:
-            await admin.execute("SELECT core.create_entity_table('t358', $1, $2)", table, child)
-            await admin.execute("SELECT core.apply_entity_standards('t358', $1, $2)", table, child)
+        for table, parent, columns in _TABLES:
+            await create_entity_table(admin, "t358", table, parent=parent)
             await admin.execute(f"ALTER TABLE t358.{table} {columns}")
         for key, table, child, definition in _ENTITIES:
             await admin.execute(
@@ -501,7 +501,7 @@ async def test_orphan_and_foreign_child_rows_are_refused(
 
 async def test_unmapped_parent_fields_stay_permissive(conn: TenantConnection) -> None:
     """A child row under a parent field no entity declares (module mid-install)."""
-    row = await insert(conn, LINE, {**_line({"id": uuid.uuid4()}), "parent_field": "unknown"})
+    row = await insert(conn, LINE, {**_line(await _doc(conn)), "parent_field": "unknown"})
     assert row["parent_field"] == "unknown"
 
 
@@ -796,8 +796,9 @@ async def test_kernel_rules_run_before_module_hooks(
     hooks = [
         registration.module for registration in write_hooks.registrations("t358.doc", "before")
     ]
-    # Lifecycle, workflow and version bump, the judged mark, the module, the re-check.
-    assert hooks == [None, None, None, None, "t358", None]
+    # The audit of the child rows a delete takes along, lifecycle, workflow and version
+    # bump, the judged mark, the module, the re-check.
+    assert hooks == [None, None, None, None, None, "t358", None]
     await conn.execute(
         "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't358', 'enabled')",
         conn.tenant_id,

@@ -385,9 +385,15 @@ def test_check_metadata_bad_patch_targets(tmp_path: Path) -> None:
     with pytest.raises(BuildError, match=r"unknown entity 'notes\.Missing'"):
         check_metadata(fetched)
     (base / "notes" / "metadata" / "patches" / "extra.yaml").write_text(
-        "target: notes.Note\nadd_fields:\n  - name: mood\n    type: text\n", encoding="utf-8"
+        "target: notes.Note\nmodify_fields:\n  - name: title\n    required: true\n",
+        encoding="utf-8",
     )
     check_metadata(fetched)
+    (base / "notes" / "metadata" / "patches" / "extra.yaml").write_text(
+        "target: notes.Note\nadd_fields:\n  - name: mood\n    type: text\n", encoding="utf-8"
+    )
+    with pytest.raises(BuildError, match=r"extra\.yaml: 'notes\.Note' is the module's own entity"):
+        check_metadata(fetched)
     (base / "notes" / "metadata" / "patches" / "extra.yaml").write_text(
         "target: notes.Note.card\noperations: []\n", encoding="utf-8"
     )
@@ -427,7 +433,7 @@ def run_demo_build(tmp_path: Path, *, extra_args: list[str] | None = None) -> di
         entities={"thing.yaml": "entity: Thing\nmodule: gamma\n"},
         views={"thing.list.yaml": "view: Thing.list\nmodule: gamma\n"},
         patches={
-            "tweak.yaml": "target: gamma.Thing\nadd_fields:\n  - name: mood\n    type: text\n"
+            "tweak.yaml": "target: gamma.Thing\nmodify_fields:\n  - name: mood\n    label: M\n"
         },
     )
     frontend_src = gamma_dir / "frontend" / "src"
@@ -1415,6 +1421,56 @@ def test_links_to_undeclared_modules_fail_the_build(
         return
     with pytest.raises(BuildError, match=r"notes\.Note\.customer: links to 'clients\.Client'"):
         check_metadata(fetched)
+
+
+def test_a_patch_link_follows_the_rule_of_the_patching_module(
+    runner: CliRunner, tmp_path: Path
+) -> None:
+    """The build and ``modules check`` hold it to the patching module's dependencies."""
+    repo = tmp_path / "repo"
+    shutil.copytree(repo_root() / "schemas", repo / "schemas")
+    base = repo / "modules"
+    client = "entity: Client\nmodule: clients\ntable: clients.client\nlabel: Client\n"
+    patch = "target: clients.Client\nadd_fields:\n  - { name: ref, type: link, target: %s }\n"
+    write_module(base, "clients", entities={"client.yaml": client})
+    for target, allowed in (("clients.Client", True), ("elsewhere.Thing", False)):
+        shutil.rmtree(base / "notes", ignore_errors=True)
+        write_module(base, "notes", depends=("clients",), patches={"p.yaml": patch % target})
+        fetched = _fetched(base, "clients", "notes")
+        result = runner.invoke(
+            app, ["modules", "check", "--repo-root", str(repo), "--modules", "notes"]
+        )
+        if allowed:
+            check_metadata(fetched)
+            assert result.exit_code == 0, result.output
+            continue
+        with pytest.raises(BuildError, match=r"p\.yaml: clients\.Client\.ref: links to 'elsewhere"):
+            check_metadata(fetched)
+        assert result.exit_code == 2
+
+
+def test_two_modules_that_patch_in_the_same_column_fail_the_build(
+    runner: CliRunner, tmp_path: Path, clean: Callable[[str | None], str]
+) -> None:
+    """The migration of the second would find the column there."""
+    repo = tmp_path / "repo"
+    shutil.copytree(repo_root() / "schemas", repo / "schemas")
+    base = repo / "modules"
+    client = "entity: Client\nmodule: clients\ntable: clients.client\nlabel: Client\n"
+    patch = "target: clients.Client\nadd_fields:\n  - { name: points, type: int }\n"
+    write_module(base, "clients", entities={"client.yaml": client})
+    for name in ("la", "lb"):
+        write_module(base, name, depends=("clients",), patches={"p.yaml": patch})
+    message = "modules 'la' and 'lb' both add the column clients.client.points"
+    with pytest.raises(BuildError, match=message):
+        check_metadata(_fetched(base, "clients", "la", "lb"))
+    check = ["modules", "check", "--repo-root", str(repo)]
+    result = runner.invoke(app, check)
+    assert result.exit_code == 2
+    assert message in clean(result.output)
+    # One of them alone is fine.
+    check_metadata(_fetched(base, "clients", "la"))
+    assert runner.invoke(app, [*check, "--modules", "clients,la"]).exit_code == 0
 
 
 def test_links_of_a_table_without_an_entity_fail_the_build(tmp_path: Path) -> None:

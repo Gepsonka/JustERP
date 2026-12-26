@@ -23,15 +23,16 @@ from datetime import datetime
 from uuid import UUID
 
 import asyncpg
-from erp_core.data import Table, upsert
+from erp_core.data import upsert
 from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection
 from erp_core.jobs import ScheduleRegistry, cron_next_after
+from erp_core.kernel.schema.writes import kernel_table
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 from erp_worker.runner import SCHEDULER_LOCK_KEY, enqueue_job, scheduled_tick_id, utcnow
 
-SCHEDULE_STATE = Table("events.schedule_state", columns=("last_enqueued_at",), key=("schedule",))
+SCHEDULE_STATE = kernel_table("events.schedule_state")
 
 logger = logging.getLogger(__name__)
 

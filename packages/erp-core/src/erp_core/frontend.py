@@ -42,7 +42,8 @@ from typing import TYPE_CHECKING, Any, Final
 from packaging.specifiers import SpecifierSet
 from packaging.version import InvalidVersion, Version
 
-from erp_core.data.writes import NOW, Excluded, Table, delete, upsert
+from erp_core.data.writes import NOW, Excluded, delete, upsert
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.platform import is_valid_module_name
 
 if TYPE_CHECKING:
@@ -613,9 +614,7 @@ _BUNDLE_COLUMNS: Final = (
     "key_id",
     "manifest",
 )
-FRONTEND_BUNDLE: Final = Table(
-    "meta.frontend_bundle", columns=(*_BUNDLE_COLUMNS, "installed_at"), key=("module",)
-)
+FRONTEND_BUNDLE: Final = kernel_table("meta.frontend_bundle")
 
 
 async def upsert_bundle_row(conn: asyncpg.Connection, manifest: BundleManifest) -> None:

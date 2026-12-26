@@ -1,10 +1,9 @@
--- pgTAP: tenant integrity in the schema (migration 0070, issue #343).
+-- pgTAP: tenant integrity in the schema (issue #343).
 --
 -- Tenant isolation lives in the engine, but the database still refuses a
 -- row that points at another tenant's row: composite (tenant_id, <ref>)
 -- foreign keys for the kernel and module references and a unique
--- (tenant_id, id) index on every entity table, plus the child-row parent
--- lookup in the lifecycle trigger (011_child_tables_test.sql).
+-- (tenant_id, id) index on every entity table.
 -- Everything is seeded as the table owner and rolled back.
 begin;
 select plan(7);
@@ -57,9 +56,9 @@ select ok(
 insert into core.tenant (id, name, slug) values
   ('55555555-aaaa-4000-8000-000000000001', 'T55 A', 't55a'),
   ('55555555-bbbb-4000-8000-000000000002', 'T55 B', 't55b');
-insert into core.company (id, tenant_id, name) values
-  ('c5c5c5c5-aaaa-4000-8000-000000000001', '55555555-aaaa-4000-8000-000000000001', 'COMP-55-A'),
-  ('c5c5c5c5-bbbb-4000-8000-000000000002', '55555555-bbbb-4000-8000-000000000002', 'COMP-55-B');
+insert into core.company (id, tenant_id, name, company_name) values
+  ('c5c5c5c5-aaaa-4000-8000-000000000001', '55555555-aaaa-4000-8000-000000000001', 'COMP-55-A', 'A'),
+  ('c5c5c5c5-bbbb-4000-8000-000000000002', '55555555-bbbb-4000-8000-000000000002', 'COMP-55-B', 'B');
 
 -- Composite FK: an asset cannot name another tenant's company.
 select throws_ok(
