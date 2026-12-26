@@ -5,6 +5,7 @@ import {
   useIsTenantAdmin,
   useSessionStore,
   useUiStore,
+  leaveSafely,
   type NavigationSection,
 } from "@justerp/engine";
 import {
@@ -57,7 +58,6 @@ import { CommandPalette } from "./CommandPalette.js";
 import { NavigationGuard } from "./NavigationGuard.js";
 import { SessionNotice } from "./SessionNotice.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
-import { leaveSafely } from "./unsavedChanges.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
 
 type ThemeMode = "light" | "dark" | "system";

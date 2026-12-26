@@ -1337,10 +1337,17 @@ async def test_statement_import_writes_its_lines_in_one_statement(
         registration.remove()
 
 
-async def test_a_payment_from_a_line_does_not_pass_an_approval_workflow(
+PAYMENT_WORKFLOW = {
+    "workflow": "Payment approval",
+    "states": [{"name": "New", "docstatus": 0}, {"name": "Posted", "docstatus": 1}],
+    "transitions": [{"name": "Post", "from": "New", "to": "Posted", "roles": ["Tenant Admin"]}],
+}
+
+
+async def test_a_payment_from_a_line_waits_for_its_approval_workflow(
     payments_tenants: dict[str, Any],
 ) -> None:
-    """Refused like a registered payment, and nothing is left behind (issue #410)."""
+    """A draft, and the line stays open until the payment is approved (#410, #424)."""
     tenants = payments_tenants
     tenant_id = tenants["tenant_id"]
     app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
@@ -1349,34 +1356,148 @@ async def test_a_payment_from_a_line_does_not_pass_an_approval_workflow(
     await _import(app, bank["id"])
     listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
     line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
-    workflow = {
-        "workflow": "Payment approval",
-        "states": [{"name": "New", "docstatus": 0}, {"name": "Posted", "docstatus": 1}],
-        "transitions": [{"name": "Post", "from": "New", "to": "Posted", "roles": ["Boss"]}],
-    }
     admin = await connect_admin()
     try:
         await admin.execute(
             "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
             " VALUES ($1, 'payments.PaymentEntry', 'workflow', $2::jsonb)",
             tenant_id,
-            json.dumps(workflow),
+            json.dumps(PAYMENT_WORKFLOW),
         )
-        refused = await api_request(
+        path = f"/api/v1/payments/statement-lines/{line['id']}"
+        made = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+        assert made.status_code == 200, made.text
+        payment = made.json()["payment"]
+        assert (payment["docstatus"], payment["workflow_state"]) == (0, "New")
+        assert (made.json()["line"]["status"], made.json()["line"]["payment_entry"]) == (
+            "Unmatched",
+            None,
+        )
+        match = {"payment_entry": payment["id"]}
+        early = await api_request(app, "POST", f"{path}/match", json=match)
+        assert early.status_code == 400, early.text
+        # A second click must not create a second payment for the line.
+        again = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+        assert again.status_code == 409, again.text
+        assert payment["name"] in again.json()["detail"]
+        approved = await api_request(
             app,
             "POST",
-            f"/api/v1/payments/statement-lines/{line['id']}/create-payment",
-            json={"party": "ACME"},
+            f"/api/v1/resource/payments.PaymentEntry/{payment['id']}/actions/Post",
+            json={"version": payment["version"]},
         )
-        assert refused.status_code == 400, refused.text
-        assert "Create a payment entry" in refused.json()["detail"]
-        left = await admin.fetchval(
-            "SELECT count(*) FROM payments.payment_entry WHERE tenant_id = $1", tenant_id
+        assert approved.status_code == 200, approved.text
+        # The approved payment is matched, not created again.
+        again = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+        assert again.status_code == 409, again.text
+        assert f"{payment['name']} was already created" in again.json()["detail"]
+        # An identical line of the statement has a payment of its own.
+        twin = await admin.fetchval(
+            "INSERT INTO payments.bank_statement_line (tenant_id, name, bank_account, statement,"
+            " line_date, description, amount, currency_code, reference, fingerprint)"
+            " SELECT tenant_id, 'BSL-TWIN', bank_account, statement, line_date, description,"
+            " amount, currency_code, reference, 'twin' FROM payments.bank_statement_line"
+            " WHERE id = $1 RETURNING id",
+            UUID(line["id"]),
         )
-        assert left == 0
+        twin_path = f"/api/v1/payments/statement-lines/{twin}"
+        own = await api_request(app, "POST", f"{twin_path}/create-payment", json={"party": "ACME"})
+        assert own.status_code == 200, own.text
+        # Once another line took the payment, this one is free for a new one.
+        taken = await api_request(app, "POST", f"{twin_path}/match", json=match)
+        assert taken.json()["line"]["status"] == "Matched", taken.text
+        free = await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+        assert free.status_code == 200, free.text
+        undone = await api_request(app, "POST", f"{twin_path}/unmatch")
+        assert undone.status_code == 200, undone.text
+        matched = await api_request(app, "POST", f"{path}/match", json=match)
+        assert matched.json()["line"]["status"] == "Matched", matched.text
     finally:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
         await admin.close()
+
+
+async def test_two_clicks_at_once_make_one_payment(payments_tenants: dict[str, Any]) -> None:
+    """Under an approval workflow only the line's lock stands between them (#424)."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    await _import(app, bank["id"])
+    listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
+    line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 'payments.PaymentEntry', 'workflow', $2::jsonb)",
+            tenants["tenant_id"],
+            json.dumps(PAYMENT_WORKFLOW),
+        )
+        async with admin.transaction():
+            await admin.fetchrow(
+                "SELECT id FROM payments.bank_statement_line WHERE id = $1 FOR NO KEY UPDATE",
+                UUID(line["id"]),
+            )
+            clicks = [
+                asyncio.create_task(
+                    api_request(
+                        app,
+                        "POST",
+                        f"/api/v1/payments/statement-lines/{line['id']}/create-payment",
+                        json={"party": "ACME"},
+                    )
+                )
+                for _ in range(2)
+            ]
+            done, _ = await asyncio.wait(clicks, timeout=1)
+            assert not done, "both wait for the line"
+        answers = await asyncio.wait_for(asyncio.gather(*clicks), timeout=30)
+        assert sorted(answer.status_code for answer in answers) == [200, 409]
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", tenants["tenant_id"]
+        )
+        await admin.close()
+
+
+async def test_an_amendment_still_belongs_to_its_statement_line(
+    payments_tenants: dict[str, Any],
+) -> None:
+    """Else the line could be paid again beside the amendment (#424)."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    await _import(app, bank["id"])
+    listed = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
+    line = next(row for row in listed.json()["items"] if Decimal(row["amount"]) > 0)
+    path = f"/api/v1/payments/statement-lines/{line['id']}"
+
+    async def pay() -> Any:
+        return await api_request(app, "POST", f"{path}/create-payment", json={"party": "ACME"})
+
+    async def act(payment: dict[str, Any], action: str) -> Any:
+        return await api_request(
+            app,
+            "POST",
+            f"/api/v1/resource/payments.PaymentEntry/{payment['id']}/actions/{action}",
+            json={"version": payment["version"]},
+        )
+
+    original = (await pay()).json()["payment"]
+    assert (await api_request(app, "POST", f"{path}/unmatch")).status_code == 200
+    cancelled = (await act(original, "cancel")).json()
+    amended = await act(cancelled, "amend")
+    assert amended.status_code == 200, amended.text
+    assert amended.json()["statement_line"] == line["id"]
+    # One payment for the line: no new one, and no second amendment.
+    for second in (await pay(), await act(cancelled, "amend")):
+        assert second.status_code == 409, second.text
+        assert amended.json()["name"] in second.json()["detail"]
+    submitted = await act(amended.json(), "submit")
+    assert submitted.status_code == 200, submitted.text
+    assert (await pay()).status_code == 409
 
 
 async def test_matching_does_not_wait_for_a_foreign_key(payments_tenants: dict[str, Any]) -> None:

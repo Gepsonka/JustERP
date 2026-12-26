@@ -1,0 +1,104 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Label stock (issue #90): the physical labels, as measured with a ruler. A
+# roll feeds a label printer; a sheet is a page with a grid of labels. The
+# `validate` hook (erp_labels.store) checks that the grid fits the page.
+entity: LabelStock
+module: labels
+table: labels.label_stock
+label: Label Stock
+submittable: false
+naming:
+  series: "LST-.#####"
+title_field: title
+search_fields: [name, title]
+fields:
+  - name: title
+    type: data
+    label: Title
+    required: true
+    unique: true
+    in_list_view: true
+    in_filter: true
+  - name: kind
+    type: select
+    label: Kind
+    options: { choices: [roll, sheet] }
+    default: roll
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: width_mm
+    type: decimal
+    label: Label width (mm)
+    required: true
+    in_list_view: true
+  - name: height_mm
+    type: decimal
+    label: Label height (mm)
+    required: true
+    in_list_view: true
+  - name: columns
+    type: int
+    label: Labels side by side
+    default: 1
+    required: true
+    in_list_view: true
+  - name: orientation
+    type: select
+    label: Orientation
+    options:
+      choices: [portrait, landscape]
+      help: Landscape turns the print by 90 degrees, for labels that are read sideways
+    default: portrait
+    required: true
+  - name: gap_mm
+    type: decimal
+    label: Gap between labels (mm)
+    default: 3
+    depends_on: doc.kind == "roll"
+  - name: page_size
+    type: select
+    label: Sheet size
+    options: { choices: [A4, Letter] }
+    default: A4
+    depends_on: doc.kind == "sheet"
+  - name: rows
+    type: int
+    label: Rows
+    default: 1
+    depends_on: doc.kind == "sheet"
+  - name: margin_top_mm
+    type: decimal
+    label: Top margin (mm)
+    default: 0
+    depends_on: doc.kind == "sheet"
+  - name: margin_left_mm
+    type: decimal
+    label: Left margin (mm)
+    default: 0
+    depends_on: doc.kind == "sheet"
+  - name: pitch_x_mm
+    type: decimal
+    label: Horizontal pitch (mm)
+    options: { help: From the left edge of a label to the left edge of the next one }
+    default: 0
+    depends_on: doc.kind == "sheet"
+  - name: pitch_y_mm
+    type: decimal
+    label: Vertical pitch (mm)
+    options: { help: From the top edge of a label to the top edge of the next one }
+    default: 0
+    depends_on: doc.kind == "sheet"
+  - name: disabled
+    type: check
+    label: Disabled
+    options: { help: Not offered when printing }
+    default: false
+    in_filter: true
+checks:
+  - name: ck_label_stock_title_length
+    expression: char_length(title) BETWEEN 1 AND 200
+  - name: ck_label_stock_size
+    expression: width_mm > 0 AND height_mm > 0
+  - name: ck_label_stock_grid
+    expression: columns >= 1 AND rows >= 1

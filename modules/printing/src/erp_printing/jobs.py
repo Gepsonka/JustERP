@@ -50,7 +50,14 @@ from erp_printing.batches import (
     build_zip_bytes,
     update_batch_progress,
 )
-from erp_printing.files import batch_pdf_key, batch_zip_key, delete_files, pdf_key, store_file
+from erp_printing.files import (
+    SILENCE_SECONDS,
+    batch_pdf_key,
+    batch_zip_key,
+    delete_files,
+    pdf_key,
+    store_file,
+)
 from erp_printing.formats import load_version
 from erp_printing.pdf import PageOptions, PdfUnavailableError, get_pdf_renderer
 from erp_printing.prints import (
@@ -90,8 +97,8 @@ _schedules = ScheduleRegistry()
 #: runner's own timeout, which could only roll the attempt back.
 _PRINT_SECONDS: Final = 150.0
 _BATCH_SECONDS: Final = 800.0
-#: Storage that stays silent for this long fails the attempt.
-_STORE_SECONDS: Final = 30.0
+#: An upload that takes longer fails the attempt, also when the storage answers.
+_STORE_SECONDS: Final = SILENCE_SECONDS
 _PRINT_ATTEMPTS: Final = 3
 _BATCH_ATTEMPTS: Final = 2
 

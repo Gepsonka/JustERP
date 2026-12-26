@@ -632,7 +632,7 @@ async def test_workflow_customization_endpoints(members: dict[str, Any]) -> None
         "workflow": "Widget Approval",
         "states": [
             *WORKFLOW["states"],
-            {"name": "On Hold", "docstatus": 0},
+            {"name": "On Hold", "docstatus": 0, "edit_roles": []},
         ],
         "transitions": [
             *WORKFLOW["transitions"],
@@ -710,7 +710,7 @@ async def test_workflow_ceiling_enforced_on_put(members: dict[str, Any]) -> None
 
     bypass = attempt(
         lambda payload: (
-            payload["states"].append({"name": "On Hold", "docstatus": 0}),
+            payload["states"].append({"name": "On Hold", "docstatus": 0, "edit_roles": []}),
             payload["transitions"].append(
                 {
                     "name": "Hold",

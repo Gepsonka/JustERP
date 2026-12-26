@@ -246,6 +246,31 @@ def test_upload_without_storage_is_actionable() -> None:
         store_file(settings, "k", b"pdf", content_type="application/pdf")
 
 
+def test_a_silent_storage_is_asked_once_and_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """boto3 would try for minutes, and the thread of the upload with it."""
+    import socket
+
+    from botocore.exceptions import ReadTimeoutError
+    from erp_core.storage import S3Settings
+    from erp_printing import files
+
+    monkeypatch.setattr(files, "SILENCE_SECONDS", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        silent.settimeout(1)
+        settings = S3Settings(
+            endpoint_url=f"http://127.0.0.1:{silent.getsockname()[1]}",
+            access_key="test",
+            secret_key="test",  # noqa: S106 - no real storage
+            bucket="b",
+            region="us-east-1",
+        )
+        with pytest.raises(ReadTimeoutError):
+            files.store_file(settings, "k", b"pdf", content_type="application/pdf")
+        silent.accept()[0].close()
+        with pytest.raises(TimeoutError):
+            silent.accept()
+
+
 class _CountingConnection(_FakeConnection):
     """Counts theme-layer reads to prove per-company memoization."""
 

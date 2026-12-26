@@ -52,6 +52,9 @@ function selectionsFromDoc(doc: unknown): LineSelection[] {
     });
 }
 
+/** The states of an order without its approval; the server decides. */
+const NOT_APPROVED = new Set(["", "Draft", "Pending Approval", "Rejected"]);
+
 /**
  * "Create Receipt" button for the `purchasing.PurchaseOrder.form.actions`
  * slot (issue #273). Opens a dialog over the approved order: a target
@@ -70,7 +73,8 @@ export function MakeReceiptButton(props: RecordActionSlotProps): JSX.Element | n
   const documentId = props.documentId;
   if (entity !== "purchasing.PurchaseOrder" || typeof documentId !== "string") return null;
   if (props.canWrite === false || props.docstatus !== 1) return null;
-  if (props.workflowState !== "Approved") return null;
+  // A company may add stages after the approval, so any other state counts.
+  if (NOT_APPROVED.has(props.workflowState ?? "")) return null;
 
   return (
     <>

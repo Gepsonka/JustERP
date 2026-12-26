@@ -195,6 +195,13 @@ _TYPE_VALUES: dict[str, Callable[[], Any]] = {
 #: Columns whose module accepts only certain values, which no CHECK tells.
 _REAL_VALUES: dict[str, dict[str, Any]] = {
     "printing.print_format": {"entity_key": "core.Company", "template": "<p>{{ doc.name }}</p>"},
+    "labels.label_stock": {"width_mm": Decimal(50), "height_mm": Decimal(30)},
+    "labels.label_template": {
+        "entity_key": "core.Company",
+        "content": json.dumps(
+            {"elements": [{"id": "n", "type": "field", "value": "doc.name", "width": 9}]}
+        ),
+    },
 }
 
 

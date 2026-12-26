@@ -3,6 +3,9 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
 import {
+  approvalKanbanView,
+  approvalMeta,
+  approvalRecords,
   customerKanbanView,
   customerListView,
   customerMeta,
@@ -78,6 +81,25 @@ describe("<KanbanView>", () => {
       const lead = screen.getByRole("region", { name: /Lead/ });
       expect(within(lead).getByText("Globex")).toBeInTheDocument();
     });
+  });
+
+  it("groups by the workflow state, which no field lists, and moves nothing", async () => {
+    server.use(
+      ...fakeBackend(ENTITY, {
+        meta: approvalMeta,
+        listView: customerListView,
+        kanbanView: approvalKanbanView,
+        records: approvalRecords,
+      }),
+    );
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+
+    const approved = await screen.findByRole("region", { name: /Approved/ });
+    expect(await within(approved).findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    const headings = screen.getAllByRole("heading", { level: 2 }).map((node) => node.textContent);
+    expect(headings.slice(0, 3)).toEqual(["Approved", "Draft", "On Hold"]);
+    expect(screen.queryByRole("button", { name: /to another column/ })).not.toBeInTheDocument();
   });
 
   it("shows an alert when the board is misconfigured", async () => {

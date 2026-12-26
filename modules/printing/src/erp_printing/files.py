@@ -16,6 +16,7 @@ from erp_printing.pdf import PdfUnavailableError
 
 __all__ = [
     "LINK_SECONDS",
+    "SILENCE_SECONDS",
     "batch_pdf_key",
     "batch_zip_key",
     "delete_files",
@@ -26,6 +27,9 @@ __all__ = [
 
 #: How long a download link works: it is a file without a question of rights.
 LINK_SECONDS: Final = 300
+#: A storage that stays silent for this long fails the call, which also frees its
+#: thread. Not repeated: a print has its own attempts.
+SILENCE_SECONDS: Final = 30.0
 #: S3 deletes at most this many objects at once.
 _DELETE_AT_ONCE: Final = 1000
 
@@ -56,14 +60,14 @@ def store_file(settings: S3Settings, key: str, data: bytes, *, content_type: str
             "PDF storage is not configured (S3_ENDPOINT_URL/S3_BUCKET are empty):"
             " the print cannot be stored."
         )
-    get_s3_client(settings).put_object(
+    get_s3_client(settings, timeout_seconds=SILENCE_SECONDS).put_object(
         Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type
     )
 
 
 def delete_files(settings: S3Settings, keys: Sequence[str]) -> None:
     """Delete the files that exist; a key without one is no error."""
-    client = get_s3_client(settings)
+    client = get_s3_client(settings, timeout_seconds=SILENCE_SECONDS)
     for start in range(0, len(keys), _DELETE_AT_ONCE):
         chunk = keys[start : start + _DELETE_AT_ONCE]
         answer = client.delete_objects(

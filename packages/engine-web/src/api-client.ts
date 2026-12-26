@@ -51,23 +51,31 @@ import type {
 /**
  * Typed HTTP error for the generic resource and metadata APIs.
  * `fieldErrors` carries 400 `errors: [{ field, message }]`; `details`
- * carries 409 `details` (notably `current_version`).
+ * carries 409 `details` (notably `current_version`). `detail` is the server's
+ * own explanation in the reader's language, where `message` may only be the
+ * title of the error ("Invalid request") or its field errors.
  */
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: FieldValidationError[];
   readonly details: ConflictDetails | null;
+  readonly detail: string | null;
 
   constructor(
     status: number,
     message: string,
-    options?: { fieldErrors?: FieldValidationError[]; details?: ConflictDetails | null },
+    options?: {
+      fieldErrors?: FieldValidationError[];
+      details?: ConflictDetails | null;
+      detail?: string | null;
+    },
   ) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.fieldErrors = options?.fieldErrors ?? [];
     this.details = options?.details ?? null;
+    this.detail = options?.detail ?? null;
   }
 
   isNotFound(): boolean {
@@ -486,6 +494,12 @@ function fieldErrorsFrom(body: unknown): FieldValidationError[] {
   });
 }
 
+function detailFrom(body: unknown): string | null {
+  if (typeof body !== "object" || body === null) return null;
+  const detail = (body as Record<string, unknown>).detail;
+  return typeof detail === "string" && detail !== "" ? detail : null;
+}
+
 function detailsFrom(body: unknown): ConflictDetails | null {
   if (typeof body !== "object" || body === null) return null;
   const details = (body as Record<string, unknown>).details;
@@ -582,7 +596,9 @@ export function createApiClient(opts: ApiClientOptions) {
     if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
     if (res.status === 403) {
       const body = await parseBody(res);
-      throw new ApiError(403, errorMessage(body, "Request failed: 403"));
+      throw new ApiError(403, errorMessage(body, "Request failed: 403"), {
+        detail: detailFrom(body),
+      });
     }
     if (res.status === 409) {
       const body = await parseBody(res);
@@ -591,7 +607,11 @@ export function createApiClient(opts: ApiClientOptions) {
         fieldErrors.length > 0
           ? fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ")
           : errorMessage(body, "Conflict — reload and retry");
-      throw new ApiError(409, message, { fieldErrors, details: detailsFrom(body) });
+      throw new ApiError(409, message, {
+        fieldErrors,
+        details: detailsFrom(body),
+        detail: detailFrom(body),
+      });
     }
     if (res.status === 400) {
       const body = await parseBody(res);
@@ -600,14 +620,16 @@ export function createApiClient(opts: ApiClientOptions) {
         fieldErrors.length > 0
           ? fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ")
           : errorMessage(body, `Request failed: ${res.status}`);
-      throw new ApiError(400, message, { fieldErrors });
+      throw new ApiError(400, message, { fieldErrors, detail: detailFrom(body) });
     }
     if (!res.ok) {
       // 422, 5xx and friends: surface the server title so the form can
       // show it (issue #272); only a real network failure (no response)
       // gets the retry treatment.
       const body = await parseBody(res);
-      throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
+      throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`), {
+        detail: detailFrom(body),
+      });
     }
     return (await parseBody(res)) as T;
   }
