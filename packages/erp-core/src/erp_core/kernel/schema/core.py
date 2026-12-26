@@ -475,7 +475,7 @@ sa.Table(
     sa.Column("series_key", sa.Text, nullable=False),
     sa.Column("last_value", sa.BigInteger, nullable=False, server_default=sa.text("1")),
     sa.PrimaryKeyConstraint("tenant_id", "series_key"),
-    sa.CheckConstraint("last_value >= 1", name="last_value"),
+    sa.CheckConstraint("last_value >= 0", name="last_value"),
     schema="core",
 )
 

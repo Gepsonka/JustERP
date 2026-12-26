@@ -34,7 +34,7 @@ from __future__ import annotations
 import asyncio
 import functools
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any, Final, Literal
@@ -43,7 +43,7 @@ from uuid import UUID
 import asyncpg
 
 from erp_core.data.connection import TenantConnection
-from erp_core.data.writes import Increment, upsert
+from erp_core.data.writes import Increment, upsert, upsert_many
 from erp_core.errors import IntegrationError, ValidationError
 from erp_core.kernel.schema.writes import kernel_table
 
@@ -59,6 +59,7 @@ __all__ = [
     "allocate_series_value",
     "counter_key",
     "is_fixed_series",
+    "lock_counters",
     "parse_series",
     "render_series",
     "validate_naming_rule",
@@ -409,6 +410,28 @@ async def allocate_series_value(
     if row is None:  # unreachable: an upsert that updates always yields a row
         raise IntegrationError(f"Naming allocation for {series_key!r} returned no counter row")
     return int(row["last_value"])
+
+
+async def lock_counters(
+    connection: asyncpg.Connection | asyncpg.pool.PoolConnectionProxy,
+    *,
+    tenant_id: UUID,
+    series_keys: Iterable[str],
+) -> None:
+    """Lock the counters of gap-free series until the commit, taking no number.
+
+    For a request that creates several documents (issue #502). One statement
+    takes them in the order of their keys, so two requests cannot wait for
+    each other's counters. A new counter starts at 0: no number taken yet.
+    """
+    await upsert_many(
+        connection,
+        NAMING_COUNTER,
+        [{"series_key": key, "last_value": 0} for key in sorted(set(series_keys))],
+        conflict=["series_key"],
+        update={"last_value": Increment(0)},
+        tenant_id=tenant_id,
+    )
 
 
 async def _allocate_in_request(

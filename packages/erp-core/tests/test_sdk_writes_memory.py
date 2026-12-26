@@ -64,13 +64,15 @@ def test_sdk_version_announces_the_write_api() -> None:
     # 1.8.0 ``query.sees_every_row``, 1.9.0 the
     # ``before_transition`` hook, 1.10.0 ``order_sql`` on the sort plan,
     # 1.11.0 ``new_rows`` on the hook context, 1.12.0 ``read_spec(alias=...)``
-    # and ``query.resolve_link_column``.
-    assert sdk.SDK_VERSION == "1.12.0"
+    # and ``query.resolve_link_column``, 1.13.0 the ``lock_sources`` hook and
+    # ``lock_new_documents``.
+    assert sdk.SDK_VERSION == "1.13.0"
     assert isinstance(sdk.SortPlan.order_sql, property)
     for member in ("provided_fields", "amended_from", "new_rows", "features", "services"):
         assert isinstance(getattr(sdk.HookContext, member), property), member
     assert "sees_every_row" in sdk_query.__all__
     assert "before_transition" in HOOK_EVENTS
+    assert "lock_sources" in HOOK_EVENTS
     assert sdk.member_emails is directory.member_emails
     assert sdk.queue_send is job_queue.send
     assert sdk.QueueError is job_queue.QueueError

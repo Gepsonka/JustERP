@@ -533,6 +533,7 @@ async def create_document(
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
+    await hooks.dispatch(entity_key, "lock_sources", None, ctx)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
     if "name" in doc:
         raise errors.ValidationError(

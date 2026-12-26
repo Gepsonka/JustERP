@@ -70,6 +70,8 @@ Surface:
   alias=...)``, whose filters and sorts then use that name, and
   :func:`erp_core.sdk.query.resolve_link_column` for the field of a linked
   document as a column;
+- **several documents in one request** (since 1.13.0) — the hook
+  ``lock_sources`` (:mod:`erp_core.hooks`) and :func:`lock_new_documents`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -80,7 +82,7 @@ unit tests swap the documents half for the in-memory double in
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from erp_core import errors
@@ -206,6 +208,7 @@ __all__ = [
     "insert",
     "insert_many",
     "list_documents",
+    "lock_new_documents",
     "member_emails",
     "patch_document",
     "permission_bundle",
@@ -226,7 +229,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.12.0"
+SDK_VERSION = "1.13.0"
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +278,19 @@ async def create_document(
 ) -> dict[str, Any]:
     """Create one document through the full write lifecycle; return it as stored."""
     return await document_backend().create_document(engine, entity_key, values)
+
+
+async def lock_new_documents(
+    engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+) -> None:
+    """Take the locks that creating ``documents`` will need, before the first one.
+
+    For a request that creates several documents of one entity: otherwise it
+    can deadlock with other requests over the rows they bill or deliver and a
+    gap-free number. Call it with the same values as :func:`create_document`.
+    A document that cannot be created is refused by its create, not here.
+    """
+    await document_backend().lock_new_documents(engine, entity_key, documents)
 
 
 async def patch_document(
