@@ -35,12 +35,14 @@ from erp_purchasing.totals import CURRENCY_SERVICE, to_decimal
 
 __all__ = [
     "DEFAULT_LIMIT",
+    "DEFAULT_TOLERANCE",
     "DIRECTOR_ONLY",
     "SETTINGS",
     "Approval",
-    "approval_limit_cents",
+    "Settings",
     "base_currency",
     "limit_cents",
+    "load_settings",
     "order_approval",
     "order_rate",
     "positive_total",
@@ -58,8 +60,8 @@ DIRECTOR_ONLY: Final = -1
 #: Largest value stored: JSON readers (the browser) keep integers exact up to here.
 _MAX_CENTS: Final = 2**53 - 1
 
-#: How far an entered rate may be from the latest quote.
-RATE_TOLERANCE: Final = Decimal("0.1")
+#: How far, in percent, an entered rate may be from the latest quote by default.
+DEFAULT_TOLERANCE: Final = Decimal(10)
 
 #: Exchange rates carry six decimals, like invoices and payments.
 _RATE_QUANTUM: Final = Decimal("0.000001")
@@ -80,6 +82,14 @@ class Approval:
     approval_limit_cents: int
 
 
+@dataclass(frozen=True, slots=True)
+class Settings:
+    """What the company decides (:data:`SETTINGS`)."""
+
+    limit_cents: int
+    rate_tolerance: Decimal
+
+
 def positive_total(lines: Iterable[Mapping[str, Any]], round_amount: Any) -> Decimal:
     """The lines with a positive amount, tax included, rounded as on the order."""
     total = Decimal(0)
@@ -96,17 +106,19 @@ def _cents(value: Decimal) -> int:
     return int(min((value * 100).to_integral_value(rounding=ROUND_CEILING), Decimal(_MAX_CENTS)))
 
 
-async def approval_limit_cents(connection: Any, *, tenant_id: UUID) -> int:
-    """The company's limit from Purchasing Settings, in cents.
+async def load_settings(connection: Any, *, tenant_id: UUID) -> Settings:
+    """The company's Purchasing Settings, or the defaults.
 
     Read directly: whoever saves an order may not be allowed to read settings.
     """
-    limit = await connection.fetchval(
-        "SELECT approval_limit FROM purchasing.purchasing_settings"
+    row = await connection.fetchrow(
+        "SELECT approval_limit, rate_tolerance_percent FROM purchasing.purchasing_settings"
         " WHERE tenant_id = $1 AND deleted_at IS NULL",
         tenant_id,
     )
-    return limit_cents(limit)
+    if row is None:
+        return Settings(limit_cents(None), DEFAULT_TOLERANCE)
+    return Settings(limit_cents(row["approval_limit"]), to_decimal(row["rate_tolerance_percent"]))
 
 
 def limit_cents(limit: Any) -> int:
@@ -157,6 +169,7 @@ async def order_rate(
     currency: str,
     base: str,
     entered: Any,
+    tolerance: Decimal,
     carried_over: bool = False,
 ) -> tuple[Decimal | None, bool]:
     """The order's rate to the base currency, and whether a quote confirms it.
@@ -164,7 +177,7 @@ async def order_rate(
     ``carried_over``: nobody entered the rate on this document (an amendment
     copied it), so the latest quote replaces it. ``None`` for an order in the
     base currency. Refuses a missing rate without a quote to fill it, a rate that is not
-    positive, and one more than :data:`RATE_TOLERANCE` from the latest quote.
+    positive, and one more than ``tolerance`` percent from the latest quote.
     """
     if currency == base:
         return None, True
@@ -182,11 +195,12 @@ async def order_rate(
         raise _rate_error("invalid_exchange_rate", currency=currency, base=base)
     if quote is None:
         return rate, False
-    if abs(rate - quote) > quote * RATE_TOLERANCE:
+    if abs(rate - quote) > quote * tolerance / 100:
         raise _rate_error(
             "implausible_exchange_rate",
             currency=currency,
             base=base,
+            percent=f"{tolerance.normalize():f}",
             rate=f"{rate.normalize():f}",
             quote=f"{quote.quantize(_RATE_QUANTUM).normalize():f}",
         )
@@ -211,7 +225,7 @@ _RATE_MESSAGES: Final[Mapping[str, str]] = {
     ),
     "invalid_exchange_rate": "the {currency} to {base} exchange rate must be greater than zero",
     "implausible_exchange_rate": (
-        "the exchange rate {rate} for {currency} to {base} is more than 10% away"
+        "the exchange rate {rate} for {currency} to {base} is more than {percent}% away"
         " from the latest rate {quote}: correct it"
     ),
 }

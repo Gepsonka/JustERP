@@ -7,6 +7,7 @@ receiving or invoicing an order that never got its approval.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
@@ -108,13 +109,13 @@ async def _who_approves(shop: dict[str, Any], order: dict[str, Any]) -> str:
     return "director"
 
 
-async def _set_limit(shop: dict[str, Any], limit: str) -> None:
+async def _set_limit(shop: dict[str, Any], limit: str, **more: str) -> None:
     stored = await api_request(shop["owner"], "GET", SETTINGS)
     saved = await api_request(
         shop["owner"],
         "PATCH",
         SETTINGS,
-        json={"version": stored.json()["version"], "approval_limit": limit},
+        json={"version": stored.json()["version"], "approval_limit": limit, **more},
     )
     assert saved.status_code == 200, saved.text
 
@@ -264,13 +265,18 @@ async def test_whoever_approves_cannot_raise_the_limit(shop: dict[str, Any]) -> 
             app, "PATCH", SETTINGS, json={"version": 1, "approval_limit": "999999999"}
         )
         assert refused.status_code == 403, refused.text
-    for limit in ("-1", "1000000000001"):
+    for field, value in (
+        ("approval_limit", "-1"),
+        ("approval_limit", "1000000000001"),
+        ("rate_tolerance_percent", "-1"),
+        ("rate_tolerance_percent", "51"),
+    ):
         stored = await api_request(shop["owner"], "GET", SETTINGS)
         refused = await api_request(
             shop["owner"],
             "PATCH",
             SETTINGS,
-            json={"version": stored.json()["version"], "approval_limit": limit},
+            json={"version": stored.json()["version"], field: value},
         )
         assert refused.status_code == 400, refused.text
 
@@ -322,6 +328,19 @@ async def test_an_implausible_rate_is_refused(shop: dict[str, Any], rate: str) -
     assert order["approval_cents"] == 10_710_000
     changed = await _patch(shop, order, exchange_rate=rate)
     assert changed.status_code == 400, changed.text
+
+
+async def test_the_company_sets_the_tolerance(shop: dict[str, Any]) -> None:
+    await _quote(shop, "EUR", "1.0")
+    line, euro = _line(shop, "1", "100"), {"currency_code": "EUR"}
+    await _set_limit(shop, "100000", rate_tolerance_percent="2.5")
+    assert (await _try_order(shop, line, **euro, exchange_rate="0.975")).status_code == 201
+    refused = await _try_order(shop, line, **euro, exchange_rate="0.974")
+    assert refused.status_code == 400, refused.text
+    assert "more than 2.5% away" in refused.json()["detail"]
+    await _set_limit(shop, "100000", rate_tolerance_percent="0")
+    assert (await _try_order(shop, line, **euro, exchange_rate="1.0001")).status_code == 400
+    assert (await _try_order(shop, line, **euro)).status_code == 201
 
 
 async def test_the_order_date_does_not_choose_the_rate(shop: dict[str, Any]) -> None:
@@ -408,6 +427,42 @@ async def test_an_unapproved_order_cannot_be_received(
         "SELECT count(*) FROM inventory.stock_entry WHERE tenant_id = $1", shop["tenant_id"]
     )
     assert received == 0
+
+
+async def test_a_receipt_waits_for_an_order_being_cancelled(shop: dict[str, Any]) -> None:
+    """The order is locked before it is judged, so a cancel in progress counts."""
+    order = await _approve(shop["manager"], await _order(shop, _line(shop, "1", "5")))
+    made = await api_request(
+        shop["manager"],
+        "POST",
+        MAKE_RECEIPT.format(id=order["id"]),
+        json={"warehouse": shop["masters"]["warehouse"]["id"]},
+    )
+    receipt = made.json()["receipt"]["id"]
+    async with shop["admin"].transaction():
+        await shop["admin"].execute(
+            "UPDATE purchasing.purchase_order SET docstatus = 2, workflow_state = 'Cancelled'"
+            " WHERE id = $1",
+            UUID(order["id"]),
+        )
+        submit = asyncio.create_task(_transition(shop["manager"], RECEIPT, receipt, "submit", 1))
+        await _until_blocked(shop["admin"])
+        assert not submit.done()
+    submitted = await asyncio.wait_for(submit, timeout=30)
+    assert submitted.status_code == 400, submitted.text
+    assert "not approved" in submitted.text
+
+
+async def _until_blocked(admin: asyncpg.Connection) -> None:
+    """Wait until another session waits for a lock this one holds."""
+    for _ in range(200):
+        if await admin.fetchval(
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity"
+            " WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        ):
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError("nothing waits for the order")
 
 
 async def test_an_unapproved_order_reads_as_not_submitted_to_invoicing(

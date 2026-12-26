@@ -6,3 +6,4 @@ layout:
   - section: { id: sec_approval, label: Approval }
     children:
       - field: { id: f_approval_limit, field: approval_limit }
+      - field: { id: f_rate_tolerance_percent, field: rate_tolerance_percent }

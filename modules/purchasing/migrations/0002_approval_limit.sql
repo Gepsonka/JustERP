@@ -21,8 +21,10 @@ CREATE TABLE purchasing.purchasing_settings (
     custom JSONB DEFAULT '{}' NOT NULL,
     deleted_at TIMESTAMP WITH TIME ZONE,
     approval_limit NUMERIC DEFAULT 100000 NOT NULL,
+    rate_tolerance_percent NUMERIC DEFAULT 10 NOT NULL,
     CONSTRAINT purchasing_settings_pkey PRIMARY KEY (id),
     CONSTRAINT ck_purchasing_settings_approval_limit_finite CHECK (approval_limit > '-Infinity' AND approval_limit < 'Infinity'),
+    CONSTRAINT ck_purchasing_settings_rate_tolerance_percent_finite CHECK (rate_tolerance_percent > '-Infinity' AND rate_tolerance_percent < 'Infinity'),
     CONSTRAINT purchasing_settings_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT purchasing_settings_docstatus_check CHECK (docstatus IN (0, 1, 2)),
     CONSTRAINT purchasing_settings_tenant_id_name_key UNIQUE (tenant_id, name)

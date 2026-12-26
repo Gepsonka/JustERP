@@ -79,7 +79,8 @@ The value compared with the limit can differ from the grand total:
   count, because goods can be received without the discount.
 - **Other currencies are converted** at the order's exchange rate. Leave the
   rate empty to use the latest Currency Rate from Master data. A rate you enter
-  may differ from the latest one by at most 10%. An order without any rate
+  may differ from the latest one by at most 10%; a Tenant Admin can change this
+  in Purchasing Settings. An order without any rate
   cannot be saved.
 - **A rate nobody can check** needs the Director, whatever the amount. This
   happens when Master data has no rate for the currency.

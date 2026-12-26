@@ -17,3 +17,11 @@ fields:
     description: >-
       The Purchase Manager approves orders up to this amount, tax included, in the
       base currency. Above it the Director approves.
+
+  - name: rate_tolerance_percent
+    type: percent
+    label: Exchange rate tolerance (%)
+    default: 10
+    description: >-
+      How far the exchange rate entered on an order may be from the latest
+      Currency Rate. The value of the order, and so who approves it, depends on it.

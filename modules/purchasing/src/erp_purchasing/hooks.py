@@ -248,6 +248,7 @@ async def _apply_order_totals(
         order_id,
         tenant_id,
     )
+    settings = await approval.load_settings(connection, tenant_id=tenant_id)
     rate, checked = await approval.order_rate(
         ctx,
         connection,
@@ -255,12 +256,13 @@ async def _apply_order_totals(
         currency=str(header["currency_code"]),
         base=await approval.base_currency(ctx, connection, tenant_id=tenant_id),
         entered=header["exchange_rate"],
+        tolerance=settings.rate_tolerance,
         carried_over=carried_over,
     )
     basis = approval.order_approval(
         approval.positive_total(lines, round_amount),
         rate=rate,
-        limit=await approval.approval_limit_cents(connection, tenant_id=tenant_id),
+        limit=settings.limit_cents,
         rate_checked=checked,
     )
     stored = {
@@ -430,7 +432,7 @@ async def _check_approval_basis(
             now = approval.order_approval(
                 approval.positive_total(lines, resolve_rounder(ctx.services)),
                 rate=rate,
-                limit=await approval.approval_limit_cents(connection, tenant_id=tenant_id),
+                limit=(await approval.load_settings(connection, tenant_id=tenant_id)).limit_cents,
                 rate_checked=True,
             )
             if now.approval_cents <= now.approval_limit_cents:
@@ -444,18 +446,15 @@ async def _check_approval_basis(
 
 
 async def validate_purchasing_settings(doc: Any, ctx: Any) -> None:
-    """The approval limit is an amount from zero up to a trillion."""
+    """The limit is an amount up to a trillion, the tolerance at most 50 percent."""
     del ctx
-    limit = doc.get("approval_limit") if isinstance(doc, dict) else None
-    if limit is None:
-        return
-    if not 0 <= to_decimal(limit) <= 10**12:
-        raise errors.ValidationError(
-            f"Invalid {approval.SETTINGS} document: approval_limit is out of range",
-            field_errors=[
-                {"field": "approval_limit", "message": "must be between 0 and 1000000000000"}
-            ],
-        )
+    for field, highest in (("approval_limit", 10**12), ("rate_tolerance_percent", 50)):
+        value = doc.get(field) if isinstance(doc, dict) else None
+        if value is not None and not 0 <= to_decimal(value) <= highest:
+            raise errors.ValidationError(
+                f"Invalid {approval.SETTINGS} document: {field} is out of range",
+                field_errors=[{"field": field, "message": f"must be between 0 and {highest}"}],
+            )
 
 
 async def reroute_open_orders(doc: Any, ctx: Any) -> None:

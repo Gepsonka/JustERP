@@ -89,7 +89,8 @@ Director:
   else the country pack's currency, else USD.
 - The rate is compared with **today's** quote, never the one of the order
   date, because the buyer chooses that date. An amendment takes the latest
-  quote. Without a quote `approval_limit_cents` is `-1` (`DIRECTOR_ONLY`).
+  quote. `rate_tolerance_percent` of the settings is how far they may differ.
+  Without a quote `approval_limit_cents` is `-1` (`DIRECTOR_ONLY`).
 - The limit is `purchasing.PurchasingSettings.approval_limit`. Only the Tenant
   Admin may write it. `reroute_open_orders` copies a new limit to all drafts,
   so they get a new version and an approval in flight answers 409.
