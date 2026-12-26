@@ -275,6 +275,16 @@ describe("typing into a number field", () => {
     expect(onChange).not.toHaveBeenCalled();
   });
 
+  it("does not make one whole number of two pasted cells", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<IntWidget def={def({ type: "int" })} value={5} onChange={onChange} />);
+    await user.click(screen.getByLabelText("Amount"));
+    await user.paste("1\t2");
+    expect(onChange).not.toHaveBeenCalled();
+    expect(screen.getByRole("status")).toHaveTextContent(/Several cells were copied/);
+  });
+
   it("follows a value that changes from outside while the field has the focus", async () => {
     const user = userEvent.setup();
     const field = (value: string) => (

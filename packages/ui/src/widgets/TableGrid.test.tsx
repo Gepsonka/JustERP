@@ -168,6 +168,7 @@ describe("entering rows with the keyboard", () => {
     await user.keyboard("{Shift>}{Tab}{/Shift}");
     expect(cell("Item", 1)).toHaveFocus();
     await user.keyboard("{Enter}");
+    expect(cell("Item", 1)).toHaveAttribute("aria-expanded", "true");
     await user.keyboard("oak");
     expect(await screen.findByRole("option", { name: /Oak desk/ })).toBeInTheDocument();
     await user.keyboard("{Escape}");

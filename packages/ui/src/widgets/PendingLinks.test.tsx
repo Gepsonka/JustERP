@@ -179,9 +179,10 @@ describe("a name typed faster than the search answers", () => {
     const { user, search, links, latest } = setupGrid([RED, BLUE]);
     await typeItem(user, 1, "bolt{Tab}");
     await user.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+    // Gone at once: a text nobody can see must not hold up the save.
+    expect(links.all().size).toBe(0);
     await search.answer();
     expect(latest.rows).toEqual([BLUE]);
-    expect(links.all().size).toBe(0);
   });
 
   it("writes nothing over a cell that changed meanwhile", async () => {
@@ -232,7 +233,10 @@ describe("taking a typed name back", () => {
   it("typing again takes over from the first search", async () => {
     const { user, search, latest } = setupGrid([]);
     await typeItem(user, 1, "bolt{Tab}{Shift>}{Tab}{/Shift}");
-    await user.keyboard("widget blue{Tab}");
+    await user.keyboard("widget blue");
+    await search.answer();
+    expect(latest.rows).toEqual([]);
+    await user.keyboard("{Tab}");
     await search.answer();
     expect(latest.rows).toEqual([{ item: "i-blue" }]);
   });
@@ -292,8 +296,10 @@ describe("links of the form's header, and phones", () => {
   function setupField() {
     const search = heldSearch();
     const onChange = vi.fn();
+    const outside: { set: (value: unknown) => void } = { set: () => undefined };
     function Harness() {
       const [value, setValue] = useState<unknown>(null);
+      outside.set = setValue;
       return (
         <>
           <LinkWidget
@@ -311,7 +317,7 @@ describe("links of the form's header, and phones", () => {
       );
     }
     render(<Harness />);
-    return { user: userEvent.setup(), search, onChange };
+    return { user: userEvent.setup(), search, onChange, outside };
   }
 
   it("the header link leaves the focus where the person went", async () => {
@@ -323,6 +329,15 @@ describe("links of the form's header, and phones", () => {
     expect(onChange).toHaveBeenCalledExactlyOnceWith("i-bolt");
     expect(screen.getByLabelText("Reference")).toHaveValue("PO-78");
     expect(screen.getByRole("combobox", { name: "Customer" })).toHaveTextContent("Bolt");
+  });
+
+  it("the header link writes nothing over a value that changed meanwhile", async () => {
+    const { user, search, onChange, outside } = setupField();
+    await user.tab();
+    await user.keyboard("bolt{Tab}");
+    act(() => outside.set("i-red"));
+    await search.answer();
+    expect(onChange).not.toHaveBeenCalled();
   });
 
   it("the header link says under the field what is wrong", async () => {
@@ -369,5 +384,19 @@ describe("links of the form's header, and phones", () => {
     expect(row).toHaveTextContent("bolt");
     await search.answer();
     expect(latest.rows).toEqual([{ item: "i-bolt" }]);
+  });
+
+  it("a phone's closed row that changed meanwhile forgets the typed name", async () => {
+    onPhone();
+    const { user, search, links, latest } = setupGrid([RED]);
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    await user.click(screen.getByRole("combobox", { name: /Item/ }));
+    await user.type(screen.getByRole("combobox", { name: "Search Item" }), "bolt{Enter}");
+    await user.click(await screen.findByRole("button", { name: "Done" }));
+    expect(links.all().size).toBe(1);
+    act(() => latest.replace([{ ...RED, item: "i-blue" }]));
+    expect(links.all().size).toBe(0);
+    await search.answer();
+    expect(latest.rows).toEqual([RED]);
   });
 });

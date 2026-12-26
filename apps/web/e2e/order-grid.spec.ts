@@ -116,6 +116,26 @@ test("a refused row says so once, at the cell", async ({ page }) => {
   await expectAccessible(page, FORM);
 });
 
+test("rows take the whole width of a section with two columns", async ({ page }) => {
+  await installOrders(page, "light", { signedIn: true });
+  // What a form without a view of its own looks like: every field in one section.
+  const children = ["reference", "currency_code", "lines"].map((field) => ({
+    field: { id: `f_${field}`, field },
+  }));
+  await page.route(`**/api/v1/meta/${ORDER}/views/form**`, (route) =>
+    route.fulfill({
+      json: { ...orderFormView, layout: [{ section: { id: "s", columns: 2 }, children }] },
+    }),
+  );
+  await page.goto(`/app/${ORDER}/order-1`);
+  const widthOf = async (name: string): Promise<number> =>
+    (await page.getByLabel(name, { exact: true }).boundingBox())?.width ?? 0;
+  await expect(page.getByRole("grid", { name: "Lines" })).toBeVisible();
+  expect(await widthOf("Lines")).toBeGreaterThan(
+    (await widthOf("Reference")) + (await widthOf("Currency")),
+  );
+});
+
 test("typing goes on while the item search still runs, and Save waits for it", async ({ page }) => {
   const backend = await installOrders(page, "light", { signedIn: true });
   await showItemFirst(page);

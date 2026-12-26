@@ -228,9 +228,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
   function handleKey(event: KeyboardEvent<HTMLTableElement>, place: CellPlace): boolean {
     const command = rowCommand(event);
     if (command !== null) {
-      if (place.row !== startedKey || command === "open" || command === "remove") {
-        run(command, place.row);
-      }
+      run(command, place.row);
       return true;
     }
     if (event.altKey || event.ctrlKey || event.metaKey) return false;
