@@ -18,8 +18,8 @@ import {
 } from "../components/ui/select.js";
 import { useUiText } from "../text.js";
 import { decimalKind, formatFieldValue } from "./field-display.js";
+import { FieldText } from "./FieldText.js";
 import { formatInt, parseTypedInt, toInteger } from "./IntWidget.js";
-import { useLinkLabel } from "./link-labels.js";
 import { LinkCombobox, type LinkWidgetExtra } from "./LinkWidget.js";
 import { NumberNotice } from "./NumberNotice.js";
 import { parseTypedDecimal } from "./NumberWidget.js";
@@ -103,33 +103,21 @@ export function GridCellText({
   currency,
   columnExtras,
 }: CellContext & { column: FieldDef; value: unknown }): JSX.Element {
-  const { t } = useUiText();
-  if (column.type === "link" && typeof value === "string" && value !== "") {
-    return <LinkText id={value} loadLabel={columnExtras?.(column).loadLabel} />;
-  }
-  const text = formatFieldValue(column, column.type === "rich_text" ? plainText(value) : value, {
-    yes: t("ui.value.yes"),
-    no: t("ui.value.no"),
-    ...(locale === undefined ? {} : { locale }),
-    ...(currency === undefined ? {} : { currency }),
-  });
-  return <>{text === "" ? "—" : text}</>;
+  return (
+    <FieldText
+      def={column}
+      value={column.type === "rich_text" ? plainText(value) : value}
+      empty="—"
+      locale={locale}
+      currency={currency}
+      loadLabel={columnExtras?.(column).loadLabel}
+    />
+  );
 }
 
 function plainText(html: unknown): unknown {
   if (typeof html !== "string") return html;
   return new DOMParser().parseFromString(html, "text/html").body.textContent;
-}
-
-/** The title of a linked record. */
-export function LinkText({
-  id,
-  loadLabel,
-}: {
-  id: string;
-  loadLabel: LinkWidgetExtra["loadLabel"];
-}): JSX.Element {
-  return <>{useLinkLabel(id, loadLabel)}</>;
 }
 
 function CheckCell({ value, label, invalid, describedBy, onChange }: GridCellProps): JSX.Element {

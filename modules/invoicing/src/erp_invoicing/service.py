@@ -37,7 +37,8 @@ from erp_core.sdk import NOW, update
 
 from erp_invoicing.accounts import accounts_service
 from erp_invoicing.currency import base_currency, currency_info, quote_rate
-from erp_invoicing.documents import INVOICE_WRITE_TABLES, PURCHASE_INVOICE, SALES_INVOICE
+from erp_invoicing.documents import INVOICE_WRITE_TABLES
+from erp_invoicing.kinds import PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.money import to_decimal
 
 __all__ = [

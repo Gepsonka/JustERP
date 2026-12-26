@@ -27,6 +27,7 @@ layout:
               - column: { id: c_line_item, field: item }
               - column: { id: c_line_qty, field: qty }
               - column: { id: c_line_rate, field: rate }
+              - column: { id: c_line_discount_percent, field: discount_percent }
               - column: { id: c_line_tax_rate, field: tax_rate }
               - column: { id: c_line_amount, field: amount }
       - section: { id: sec_tax, label: Tax breakdown }
@@ -40,6 +41,7 @@ layout:
       - section: { id: sec_totals, label: Totals }
         children:
           - field: { id: f_subtotal, field: subtotal }
+          - field: { id: f_discount_total, field: discount_total }
           - field: { id: f_tax_total, field: tax_total }
           - field: { id: f_grand_total, field: grand_total }
           - field: { id: f_outstanding_amount, field: outstanding_amount }

@@ -44,6 +44,8 @@
   "sales.DeliveryNoteLine.fields.sales_order_line.label": "Sales order line",
   "sales.DeliveryNoteLine.fields.discount_percent.label": "Discount %",
   "sales.DeliveryNoteLine.fields.tax_rate.label": "Tax rate %",
+  "sales.DeliveryNoteLine.fields.discount_amount.label": "Discount",
+  "sales.DeliveryNoteLine.fields.tax_amount.label": "Tax",
   "sales.DeliveryNoteLine.fields.amount.label": "Amount",
   "sales.ItemPrice.label": "Item Price",
   "sales.ItemPrice.fields.item.label": "Item",

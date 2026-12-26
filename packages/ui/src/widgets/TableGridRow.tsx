@@ -148,6 +148,8 @@ function TableGridRowInner({
               className={cn(
                 "h-9 border-e border-border p-0",
                 isNumberColumn(def) && "text-end tabular-nums",
+                // The server fills it in: shaded, so that nobody tries to type there.
+                !locked && readOnly && "bg-muted",
               )}
             >
               <CellBox narrow={isNarrowColumn(def)} width={width}>

@@ -22,6 +22,7 @@ from uuid import UUID
 import pytest
 import pytest_asyncio
 from access_world import (
+    ADMIN,
     DOC,
     DOCS_ONLY,
     EVERYTHING,
@@ -358,6 +359,94 @@ async def test_saving_a_row_keeps_the_custom_values_not_sent(world: World, share
         assert saved.status_code == 200, saved.text
         stored = await world.admin.fetchval("SELECT custom FROM t415m.line WHERE id = $1", row_id)
         assert json.loads(stored) == {"memo": memo, "hint": "hush"}
+
+
+_CELLS = {"qty": 7, "cost": 3, "rate": 9, "memo": "old", "hint": "hush"}
+
+
+async def _add_with_cells(world: World, share: Share) -> tuple[str, UUID]:
+    """The path of a new document, and its row with a value in every cell."""
+    document_id, row_id = await world.add(
+        Traits(mine=False, rule_ok=True, permitted=True, share=share)
+    )
+    await world.admin.execute(
+        "UPDATE t415m.line SET rate = 9, custom = $2::jsonb WHERE id = $1",
+        row_id,
+        json.dumps({"memo": "old", "hint": "hush"}),
+    )
+    return f"/api/v1/resource/{DOC}/{document_id}", row_id
+
+
+async def _cells(world: World, row_id: UUID) -> dict[str, Any]:
+    row = await world.admin.fetchrow(
+        "SELECT qty, cost, rate, custom FROM t415m.line WHERE id = $1", row_id
+    )
+    cells = dict(row)
+    return {**json.loads(cells.pop("custom")), **cells}
+
+
+_LEVEL_0, _LEVEL_1 = ("qty", "memo"), ("cost", "rate", "hint")
+_READS_ROWS = Caller("all", "all", "read", gap="row write")
+_WRITES_LEVEL_1 = Caller("all", "all", "write", gap="row write")
+
+
+@pytest.mark.parametrize(
+    ("who", "share", "writable"),
+    [
+        (_READS_ROWS, "no", ()),
+        (_WRITES_LEVEL_1, "no", ()),
+        (EVERYTHING, "no", _LEVEL_0),
+        (GUEST, "full", _LEVEL_0),
+        (ADMIN, "no", _LEVEL_0 + _LEVEL_1),
+    ],
+)
+async def test_emptying_a_cell_needs_the_right_to_change_it(
+    world: World, who: Caller | str, share: Share, writable: tuple[str, ...]
+) -> None:
+    """``null`` in a column or custom field is a write like any other.
+
+    ``rate`` cannot be empty: it goes back to its default, under the same rule.
+    A grant for level 1 alone writes nothing, as for other values.
+    """
+    if who == _WRITES_LEVEL_1:
+        await grant(world.admin, LINE, _WRITES_LEVEL_1.role, "write", level=1)
+        invalidate_all_cached()
+    path, row_id = await _add_with_cells(world, share)
+    app = world.app(who)
+
+    async def empty(*names: str, added: int = 0) -> Any:
+        cells = dict.fromkeys(names)
+        lines = [{"id": str(row_id), **cells}, *([cells] * added)]
+        return await api_request(app, "PATCH", path, json={"version": 1, "lines": lines})
+
+    for name in _CELLS.keys() - set(writable):
+        refused = await empty(name, *writable)
+        assert refused.status_code == 400, (name, refused.text)
+        assert [item["field"] for item in refused.json()["errors"]] == [f"lines[0].{name}"]
+        assert await _cells(world, row_id) == _CELLS
+    saved = await empty(*writable, added=1 if writable else 0)
+    assert saved.status_code == 200, saved.text
+    # What the user cannot write stays, hidden custom fields among them.
+    emptied = {name: 5 if name == "rate" else None for name in writable}
+    assert await _cells(world, row_id) == {**_CELLS, **emptied}
+    for line in saved.json()["lines"][1:]:
+        assert {name: line[name] for name in writable} == emptied
+
+
+@pytest.mark.parametrize(("who", "share"), [(ADMIN, "no"), (GUEST, "full")])
+async def test_a_read_only_cell_cannot_be_emptied(
+    world: World, who: Caller | str, share: Share
+) -> None:
+    path, row_id = await _add_with_cells(world, share)
+    async with world.read_only(LINE, *_LEVEL_0):
+        for name in _LEVEL_0:
+            line = {"id": str(row_id), name: None}
+            refused = await api_request(
+                world.app(who), "PATCH", path, json={"version": 1, "lines": [line]}
+            )
+            assert refused.status_code == 400, refused.text
+            assert [item["field"] for item in refused.json()["errors"]] == [f"lines[0].{name}"]
+    assert await _cells(world, row_id) == _CELLS
 
 
 async def test_deleting_a_cancelled_document_shows_only_readable_fields(world: World) -> None:

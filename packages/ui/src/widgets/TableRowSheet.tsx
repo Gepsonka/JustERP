@@ -8,7 +8,8 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../components/ui/s
 import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
 import { DataWidget } from "./DataWidget.js";
-import { ShowFieldLabels } from "./field.js";
+import { FieldShell, ShowFieldLabels } from "./field.js";
+import { FieldText } from "./FieldText.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
 import { cardColumns } from "./table-columns.js";
 import type { RowViewProps } from "./TableCards.js";
@@ -44,6 +45,7 @@ export function TableRowSheet({
   columns,
   locked,
   locale,
+  currency,
   formValues,
   columnExtras,
   onCell,
@@ -99,7 +101,9 @@ export function TableRowSheet({
                 column={column}
                 value={row?.[column.name] ?? null}
                 error={errors?.[column.name]}
-                onChange={(cell) => onCell(column.name, cell)}
+                // Text widgets write "" when they are emptied; a cell is empty as `null`.
+                onChange={(cell) => onCell(column.name, cell === "" ? null : cell)}
+                currency={currency}
                 readOnly={locked || column.read_only === true}
                 formValues={{ ...formValues, ...row }}
                 {...(locale === undefined ? {} : { locale })}
@@ -125,12 +129,39 @@ export function TableRowSheet({
 }
 
 type RowFieldProps = Omit<WidgetProps, "def"> &
-  LinkWidgetExtra & { entity: string; column: FieldDef };
+  LinkWidgetExtra & { entity: string; column: FieldDef; currency?: string };
 
-/** One column in the sheet: the widget a form would show for it. */
-function RowField({ entity, column, ...widgetProps }: RowFieldProps): JSX.Element {
+/**
+ * One column in the sheet: the widget a form would show for it. A read-only
+ * column is text, unless a module brings a widget of its own for it.
+ */
+function RowField({ entity, column, currency, ...widgetProps }: RowFieldProps): JSX.Element {
   const type = TEXT_ONLY_TYPES.has(column.type) ? "data" : column.type;
   const widget = useWidget(entity, column.name, type) ?? DataWidget;
+  const defaultWidget = useWidget("", "", type) ?? DataWidget;
+  if (column.read_only === true && widget === defaultWidget) {
+    return (
+      <FieldShell def={column} error={widgetProps.error}>
+        {(controlId, describedBy) => (
+          <output
+            id={controlId}
+            aria-describedby={describedBy}
+            aria-live="off"
+            className="text-base tabular-nums"
+          >
+            <FieldText
+              def={column}
+              value={widgetProps.value}
+              empty="—"
+              locale={widgetProps.locale}
+              currency={currency}
+              loadLabel={widgetProps.loadLabel}
+            />
+          </output>
+        )}
+      </FieldShell>
+    );
+  }
   return (
     <ErrorBoundary name={`row-field:${column.name}`} resetKeys={[column.name]}>
       <WidgetOutlet {...widgetProps} def={column} widget={widget} />

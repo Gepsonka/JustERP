@@ -18,12 +18,17 @@ Record names are assigned automatically (`SINV-2026-00001`,
 A sales invoice has a customer, a posting date and an optional due
 date, a currency and its exchange rate, item lines and the server-side
 totals. Each line carries an item name (free text, plus an optional
-item id), a quantity, a rate and a tax rate; its amount is
-`quantity × rate`, rounded with the currency's own places. The
-document total is the sum of those lines, plus the tax each line
-contributes at its own rate. Amounts are always computed by the server
-— a value a client sends in `amount`, `subtotal`, `tax_total` or
-`grand_total` never survives a save.
+item id), a quantity, a rate, a discount percent and a tax rate. The
+server computes the rest, and every step is rounded with the currency's
+own places:
+
+- **Discount** is that percentage of `quantity × rate`.
+- **Amount** is what is left after the discount, before tax.
+- **Tax** is the line's tax on that amount.
+
+The document shows the subtotal before discounts, the discount total, the
+tax total and the grand total. A value a client sends for any of these
+never survives a save.
 
 Create a sales invoice in either of two ways:
 
@@ -38,6 +43,14 @@ Create a sales invoice in either of two ways:
   prefilled. Only the quantities that are not invoiced yet are billed:
   a partially delivered order can be invoiced in pieces, and invoicing
   the order first also closes the matching delivery quantities.
+
+The invoice bills what its source says: the same rate, discount and tax
+rate, and the same totals. Invoices for parts of an order add up to the
+order exactly. Three units at 33.335 are 100.01 on the order, so the three
+single invoices are 33.34, 33.33 and 33.34 rather than three times 33.34.
+A line whose rate or discount you change on the invoice is billed as you
+entered it. Purchase orders have no line discount, and neither do purchase
+invoices.
 
 Nothing is invoiced twice. Every invoice line that names a source line
 counts against that line's quantity (drafts allocate too; a cancelled

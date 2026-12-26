@@ -153,9 +153,10 @@ def localize_compiled_entity(
 ) -> dict[str, Any]:
     """Return a copy of a dumped compiled entity with labels resolved.
 
-    Entity label, field labels and help texts, select option labels and view
-    layout node labels resolve through :func:`resolve_label`; everything else
-    passes through untouched. A select choice keeps its value and gains a label
+    Entity label, field labels and help texts, the columns of table fields,
+    select option labels and view layout node labels resolve through
+    :func:`resolve_label`; everything else passes through untouched. A select
+    choice keeps its value and gains a label
     (``{"value": ..., "label": ...}``) where the two differ. The input document
     is never mutated, so the shared compiled cache stays language-neutral.
     """
@@ -195,7 +196,7 @@ def localize_compiled_entity(
                 **item["options"],
                 "help": label(label_path_for_help(entity_key, name), help_text),
             }
-        fields.append(item)
+        fields.append(_localize_columns(item, language=language, overrides=overrides))
     localized["fields"] = fields
     views = localized.get("views", {}) or {}
     if isinstance(views, dict):
@@ -204,6 +205,19 @@ def localize_compiled_entity(
             for view_type, view in views.items()
         }
     return localized
+
+
+def _localize_columns(
+    field: dict[str, Any], *, language: str, overrides: dict[str, str] | None
+) -> dict[str, Any]:
+    """Label the columns of a table field as the child entity's fields."""
+    target, options = field.get("target"), field.get("options")
+    if not isinstance(target, str) or not isinstance(options, dict) or "fields" not in options:
+        return field
+    child = localize_compiled_entity(
+        {"fields": options["fields"]}, entity_key=target, language=language, overrides=overrides
+    )
+    return {**field, "options": {**options, "fields": child["fields"]}}
 
 
 def _localize_view(view: Any, entity_key: str, view_type: str, label: Any) -> Any:

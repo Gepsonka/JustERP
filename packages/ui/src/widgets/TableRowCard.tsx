@@ -10,10 +10,9 @@ import {
   DropdownMenuTrigger,
 } from "../components/ui/dropdown-menu.js";
 import { useUiText } from "../text.js";
-import { formatFieldValue } from "./field-display.js";
+import { FieldText } from "./FieldText.js";
 import { cardColumns, visibleDetails } from "./table-columns.js";
 import type { RowViewProps } from "./TableCards.js";
-import { LinkText } from "./TableGridCell.js";
 import type { ChildRow } from "./useTableRows.js";
 
 export interface TableRowCardProps extends RowViewProps {
@@ -131,23 +130,20 @@ function RowSummary({
 }): JSX.Element {
   const { t } = useUiText();
   const { title, details } = cardColumns(columns);
-  const display = {
-    yes: t("ui.value.yes"),
-    no: t("ui.value.no"),
-    ...(locale === undefined ? {} : { locale }),
-    ...(currency === undefined ? {} : { currency }),
-  };
-  const show = (column: FieldDef): JSX.Element | string =>
-    column.type === "link" && typeof row[column.name] === "string" ? (
-      <LinkText id={row[column.name] as string} loadLabel={columnExtras?.(column).loadLabel} />
-    ) : (
-      formatFieldValue(column, row[column.name], display)
-    );
-  const heading = title === undefined ? "" : show(title);
+  const show = (column: FieldDef, empty?: string): JSX.Element => (
+    <FieldText
+      def={column}
+      value={row[column.name]}
+      empty={empty}
+      locale={locale}
+      currency={currency}
+      loadLabel={columnExtras?.(column).loadLabel}
+    />
+  );
   return (
     <>
       <span className="block truncate text-sm font-medium">
-        {heading === "" ? t("ui.table.untitled") : heading}
+        {title === undefined ? t("ui.table.untitled") : show(title, t("ui.table.untitled"))}
       </span>
       <span className="mt-1 flex flex-wrap gap-x-4 gap-y-1 text-sm">
         {visibleDetails(details, row).map((column) => (
