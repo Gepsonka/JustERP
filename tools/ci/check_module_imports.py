@@ -28,7 +28,8 @@ reports:
   (parity checks, enabling a country pack).
 
 - in module sources, a ``skip_workflow=`` whose value is not a literal
-  reason (issue #410): it lets system code submit past an approval
+  reason, or a ``**`` spread on ``submit_document`` or ``cancel_document``
+  that could carry it (issue #410): the option lets system code submit past an approval
   workflow, so nothing a user sent may ever reach it.
 
 Module tests that need the app take it from ``erp_core.testing``
@@ -74,6 +75,8 @@ NAME_KEYWORDS = frozenset({"name", "modname"})
 #: The SDK option that submits or cancels past an approval workflow.
 SYSTEM_OPTION = "skip_workflow"
 SYSTEM_OPTION_REASON = "takes a literal reason only, so no user input can skip a workflow"
+#: The calls that take it: their keywords are written out, never spread.
+SYSTEM_OPTION_CALLS = frozenset({"submit_document", "cancel_document"})
 #: Why another module's package is out of reach.
 CROSS_MODULE_REASON = (
     "another module's package; use the service or feature it provides (ctx.services, ctx.features)"
@@ -160,6 +163,7 @@ class _Bindings(ast.NodeVisitor):
     def __init__(self) -> None:
         self.kernel: set[str] = set()
         self.importers: set[str] = set(DYNAMIC_IMPORTS)
+        self.system_calls: set[str] = set()
 
     def visit_Import(self, node: ast.Import) -> None:
         for alias in node.names:
@@ -173,6 +177,8 @@ class _Bindings(ast.NodeVisitor):
             local = alias.asname or alias.name
             if _within(node.module, KERNEL_PACKAGE):
                 self.kernel.add(local)
+                if alias.name in SYSTEM_OPTION_CALLS:
+                    self.system_calls.add(local)
             elif alias.name in DYNAMIC_IMPORTS:
                 self.importers.add(local)
 
@@ -202,7 +208,24 @@ def _call_target(node: ast.Call, importers: set[str]) -> str | None:
 
 
 def _is_reason(node: ast.expr) -> bool:
-    return isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(node.value)
+    return (
+        isinstance(node, ast.Constant) and isinstance(node.value, str) and bool(node.value.strip())
+    )
+
+
+def _system_option_findings(node: ast.Call, bindings: _Bindings) -> Iterator[tuple[str, str]]:
+    """``skip_workflow=`` without a literal reason, or a spread that could hide one."""
+    func = node.func
+    name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", None)
+    takes_option = name in SYSTEM_OPTION_CALLS or name in bindings.system_calls
+    for keyword in node.keywords:
+        if keyword.arg == SYSTEM_OPTION and not _is_reason(keyword.value):
+            yield SYSTEM_OPTION, SYSTEM_OPTION_REASON
+        elif keyword.arg is None and takes_option:
+            yield (
+                f"{name}(**...)",
+                f"write its arguments out: {SYSTEM_OPTION} {SYSTEM_OPTION_REASON}",
+            )
 
 
 def check_source(
@@ -242,11 +265,7 @@ def check_source(
         ):
             hits.append((_dotted(node), "private kernel name; use a public erp_core name"))
         if isinstance(node, ast.Call) and not tests:
-            hits.extend(
-                (SYSTEM_OPTION, SYSTEM_OPTION_REASON)
-                for keyword in node.keywords
-                if keyword.arg == SYSTEM_OPTION and not _is_reason(keyword.value)
-            )
+            hits.extend(_system_option_findings(node, bindings))
         findings.extend(
             Finding(path=path, line=getattr(node, "lineno", 0), target=target, reason=reason)
             for target, reason in hits
