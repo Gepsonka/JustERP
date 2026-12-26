@@ -58,7 +58,7 @@ async def test_the_explained_query_is_the_engines(monkeypatch: pytest.MonkeyPatc
     monkeypatch.setattr(bench, "list_documents", list_documents)
 
     params = {"limit": 20, "order_by": "email", "filters": {"field": "status"}}
-    plan = await bench.explain_list(admin, TENANT, params)  # type: ignore[arg-type]
+    plan = await bench.explain_list(admin, TENANT, params)
 
     assert plan == "plan"
     assert admin.fetched == [(f"EXPLAIN (ANALYZE, BUFFERS) {ENGINE_SQL}", (TENANT, 21))]

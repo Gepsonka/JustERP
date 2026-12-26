@@ -757,8 +757,10 @@ async def _column_plan(
     and paging would skip the rows whose NULLs it does not expect.
     """
     not_null = await engine.tx.connection.fetchval(
-        "SELECT attnotnull FROM pg_attribute WHERE attrelid = to_regclass($1) AND attname = $2",
-        _qualified(bundle),
+        "SELECT attnotnull FROM pg_attribute"
+        " WHERE attrelid = to_regclass(format('%I.%I', $1::text, $2::text)) AND attname = $3",
+        bundle.schema,
+        bundle.table,
         column,
     )
     return _SortPlan(
