@@ -116,7 +116,10 @@ async def offered_fields(
         table = document.fields.get(rows)
         if table is None or table.type != "table" or not table.target:
             raise errors.NotFound(f"{entity} has no rows called {rows!r}")
-        await _add_fields(offered, reader, table.target, prefix="doc", label="", language=language)
+        if document.allows(rows):  # Rows follow their document: a hidden table hides them.
+            await _add_fields(
+                offered, reader, table.target, prefix="doc", label="", language=language
+            )
         name = module_translate(
             "labels", "labels.editor.document", language=language, default="Document"
         )

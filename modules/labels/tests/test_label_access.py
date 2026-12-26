@@ -96,6 +96,67 @@ async def test_document_hidden_by_a_record_rule_does_not_exist(shop: Shop) -> No
     await call(shop.worker, "POST", f"{API}/rows", status=404, json=picked)
 
 
+async def test_lines_follow_their_document(shop: Shop) -> None:
+    rows = [{"document_id": shop.entry, "row_id": shop.lines[0]}]
+    picked = {**ENTRY, "document_ids": [shop.entry]}
+    job = await queued(shop, **ENTRY, rows=rows)
+    await run_job(shop.tenant_id, job)
+    condition = {"field": "entry_type", "op": "=", "value": "Issue"}
+    await shop.hide_rows("inventory.StockEntry", "Stock User", condition)
+    for route in ("preview", "jobs"):
+        request = shop.request(**ENTRY, rows=rows)
+        await call(shop.worker, "POST", f"{API}/{route}", status=404, json=request)
+    await call(shop.worker, "POST", f"{API}/rows", status=404, json=picked)
+    listed = await call(shop.worker, "POST", f"{API}/rows", status=200, json=ENTRY)
+    assert listed["rows"] == []
+    await call(shop.worker, "GET", f"{API}/jobs/{job}/file", status=404)
+
+    # A share opens this one document, and its lines with it.
+    await shop.admin_connection.execute(
+        "INSERT INTO core.doc_share"
+        " (tenant_id, entity_key, document_id, shared_with_user_id)"
+        " VALUES ($1, 'inventory.StockEntry', $2, $3)",
+        shop.tenant_id,
+        uuid.UUID(shop.entry),
+        shop.worker["user_id"],
+    )
+    found = await call(shop.worker, "POST", f"{API}/rows", status=200, json=picked)
+    assert [row["row_id"] for row in found["rows"]] == shop.lines
+    data = await print_file(shop, shop.worker, **ENTRY, rows=rows)
+    assert "Tűzőkapocs" in pdf_text(data)
+    await call(shop.worker, "GET", f"{API}/jobs/{job}/file", status=200)
+
+
+async def test_hidden_table_hides_its_lines(shop: Shop) -> None:
+    fields = {"entity": "inventory.StockEntry", "rows": "lines"}
+    before = await call(shop.boss, "GET", f"{API}/fields", status=200, params=fields)
+    assert "doc.qty" in [field["path"] for field in before["fields"]]
+    rows = [{"document_id": shop.entry, "row_id": shop.lines[0]}]
+    job = await queued(shop, **ENTRY, rows=rows)
+    await run_job(shop.tenant_id, job)
+
+    await shop.hide_field("inventory.StockEntry", "lines")
+    for route in ("preview", "jobs"):
+        request = shop.request(**ENTRY, rows=rows)
+        await call(shop.worker, "POST", f"{API}/{route}", status=403, json=request)
+    picked = {**ENTRY, "document_ids": [shop.entry]}
+    await call(shop.worker, "POST", f"{API}/rows", status=403, json=picked)
+    await call(shop.worker, "GET", f"{API}/jobs/{job}/file", status=404)
+    template = await call(shop.boss, "GET", f"{API}/templates/inventory.stock_entry", status=200)
+    editor = {
+        "entity": "inventory.StockEntry",
+        "definition": template["definition"],
+        "stock_id": shop.stocks["roll-50x30"],
+        "document_id": shop.entry,
+    }
+    await call(shop.boss, "POST", f"{API}/templates/preview", status=403, json=editor)
+    after = await call(shop.boss, "GET", f"{API}/fields", status=200, params=fields)
+    assert after["tables"] == []
+    paths = [field["path"] for field in after["fields"]]
+    assert paths
+    assert all(path.startswith("doc.parent.") for path in paths)
+
+
 async def test_reading_is_not_enough_to_print(shop: Shop) -> None:
     await shop.set_rights("inventory.Item", "Stock User", "read")
     for route in ("preview", "jobs"):

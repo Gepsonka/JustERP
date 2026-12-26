@@ -275,6 +275,7 @@ async def drop_tenant(admin: asyncpg.Connection, tenant_id: UUID) -> None:
         "meta.customization",
         "core.user_role",
         "core.role",
+        "core.doc_share",
         "core.tenant_member",
         "audit.change_log",
     ):
