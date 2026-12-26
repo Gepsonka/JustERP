@@ -31,6 +31,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 from uuid import UUID
 
@@ -45,6 +46,7 @@ from erp_core.metadata.indexes import (
     custom_field_index_name,
     custom_field_stats_name,
     drop_custom_field_index,
+    drop_custom_field_index_if_unused,
     drop_field_index,
     drop_orphan_custom_field_indexes,
     ensure_custom_field_index,
@@ -1050,3 +1052,41 @@ async def test_proposals_are_written_once_per_pending_candidate(
         tenant,
         TABLE,
     )
+
+
+# ---------------------------------------------------------------------------
+# A field that is deleted, or created again with another type (issue #482)
+# ---------------------------------------------------------------------------
+async def test_the_index_of_a_deleted_field_goes_at_once(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    drop = partial(drop_custom_field_index_if_unused, conn, "tst", TABLE, "tier", tenant)
+    assert await drop() is None  # the field is there
+    assert await _has_index(conn, name)
+    await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    assert await drop() == name
+    assert await _leftovers(conn) == []
+    assert await _managed(conn) == []
+    assert await drop() is None
+
+
+async def test_an_index_of_another_type_is_replaced(conn: asyncpg.Connection, tenant: UUID) -> None:
+    """It was returned as it is, and no filter could use it."""
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier", "int")
+    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
+    await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    await _flag(conn, tenant, "tier", "data")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
+    assert "bigint" not in definition
+    listed = await list_custom_field_indexes(conn, tenant)
+    assert [(item["name"], item["fieldtype"]) for item in listed] == [(name, "data")]
+    assert sorted(await _leftovers(conn)) == sorted(
+        [f"tst.{name}", custom_field_stats_name(TABLE, "tier")]
+    )
+    # The clean-up of the old field's index comes late and leaves the new one.
+    assert await drop_custom_field_index_if_unused(conn, "tst", TABLE, "tier", tenant) is None

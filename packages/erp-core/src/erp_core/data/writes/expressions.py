@@ -29,6 +29,7 @@ __all__ = [
     "InRows",
     "Increment",
     "JsonbMerge",
+    "JsonbWithout",
     "Like",
     "Lt",
     "Ne",
@@ -303,6 +304,30 @@ class JsonbMerge(Expr):
         value = current.get(column)
         base = json.loads(value) if isinstance(value, str) else dict(value or {})
         return _jsonb_text({**base, **json.loads(self.value)})
+
+
+class JsonbWithout(Expr):
+    """``column - $n::text``: take a key out of a JSON object."""
+
+    __slots__ = ("key",)
+    allowed = frozenset({"update"})
+
+    def __init__(self, key: str) -> None:
+        self.key = key
+
+    @override
+    def render(self, column: str, bind: Binder, qualifier: str = "") -> str:
+        return f"{_ref(column, qualifier)} - {bind(self.key)}::text"
+
+    @override
+    def evaluate(
+        self, column: str, current: Mapping[str, Any], proposed: Mapping[str, Any], now: datetime
+    ) -> Any:
+        value = current.get(column)
+        if value is None:
+            return None
+        base = json.loads(value) if isinstance(value, str) else value
+        return _jsonb_text({key: item for key, item in base.items() if key != self.key})
 
 
 class Excluded(Expr):

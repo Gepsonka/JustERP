@@ -352,3 +352,28 @@ sa.Table(
     ),
     schema="meta",
 )
+
+#: The type of each custom field a tenant deleted, as long as the name is free:
+#: the values are still in the records, and another field of that name must not
+#: read them as something else. ``clearing_records`` says that they are being
+#: removed, and how many there were (:mod:`erp_core.metadata.custom_fields`).
+sa.Table(
+    "deleted_custom_field",
+    KERNEL_METADATA,
+    id_column(),
+    tenant_column(),
+    sa.Column("target", sa.Text, nullable=False),
+    sa.Column("name", sa.Text, nullable=False),
+    # NULL when nobody recorded it: the field was deleted by other means.
+    sa.Column("fieldtype", sa.Text),
+    sa.Column("clearing_records", sa.BigInteger),
+    timestamp("deleted_at"),
+    sa.Column("deleted_by", sa.Uuid),
+    sa.PrimaryKeyConstraint("id"),
+    sa.UniqueConstraint(
+        "tenant_id", "target", "name", name="uq_deleted_custom_field_tenant_id_target_name"
+    ),
+    tenant_key(),
+    user_key("deleted_by"),
+    schema="meta",
+)

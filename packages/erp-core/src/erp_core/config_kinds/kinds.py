@@ -37,7 +37,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal
@@ -529,6 +529,36 @@ async def _validate_customization(
     return None
 
 
+async def _custom_field_type_changed(
+    ctx: ApplyContext, entity_key: str, *, old: Iterable[Any], new: Mapping[str, Any] | None = None
+) -> None:
+    """Hold an apply to the rule for the values of a deleted or retyped custom field.
+
+    ``old`` are the stored definitions it takes away, ``new`` the one it writes.
+    """
+    from erp_core.metadata.custom_fields import check_new_field, field_deleted
+
+    before = {(str(item.get("name")), str(item.get("type"))) for item in map(_coerce_json, old)}
+    after = set() if new is None else {(str(new["name"]), str(new["type"]))}
+    for name, fieldtype in sorted(before - after):
+        await field_deleted(
+            ctx.connection,
+            tenant_id=ctx.tenant_id,
+            entity_key=entity_key,
+            name=name,
+            fieldtype=fieldtype,
+            actor=ctx.actor,
+        )
+    for name, fieldtype in after - before:
+        await check_new_field(
+            ctx.connection,
+            tenant_id=ctx.tenant_id,
+            entity_key=entity_key,
+            name=name,
+            fieldtype=fieldtype,
+        )
+
+
 async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
     target = str(data["target"])
     kind = str(data["kind"])
@@ -560,6 +590,10 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
             await delete_where(
                 ctx.connection, CUSTOMIZATION, {"id": In(doomed)}, tenant_id=ctx.tenant_id
             )
+            if kind == "custom_field":
+                await _custom_field_type_changed(
+                    ctx, target, old=[row["payload"] for row in rows if row["id"] in doomed]
+                )
         from erp_core.metadata.compiler import invalidate_cached_entity
 
         entity_key = _resolve_entity(target, catalog.entities)
@@ -603,6 +637,10 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
             CUSTOMIZATION,
             {"id": In([row["id"] for row in matched])},
             tenant_id=ctx.tenant_id,
+        )
+    if kind == "custom_field":
+        await _custom_field_type_changed(
+            ctx, target, old=[row["payload"] for row in matched], new=payload
         )
     await insert(
         ctx.connection,
@@ -932,6 +970,21 @@ async def _singleton_tables(connection: EngineConnection) -> list[dict[str, Any]
     return [{"key": str(row["key"]), "table": str(row["table_name"])} for row in rows]
 
 
+async def _deleted_custom_fields(
+    connection: EngineConnection, tenant_id: UUID, entity_key: str
+) -> set[str]:
+    """The deleted custom fields whose values an entity's rows may still have.
+
+    They are no settings: an export leaves them out, an apply leaves them alone.
+    """
+    rows = await connection.fetch(
+        "select name from meta.deleted_custom_field where tenant_id = $1 and target = $2",
+        tenant_id,
+        entity_key,
+    )
+    return {str(row["name"]) for row in rows}
+
+
 async def _export_settings(connection: EngineConnection, tenant_id: UUID) -> list[dict[str, Any]]:
     items: list[dict[str, Any]] = []
     for singleton in await _singleton_tables(connection):
@@ -966,6 +1019,9 @@ async def _export_settings(connection: EngineConnection, tenant_id: UUID) -> lis
                         f"Stored settings column {name!r} is not valid JSON"
                     ) from exc
             values[name] = _normalize_setting_value(raw)
+        if isinstance(values.get("custom"), Mapping):
+            gone = await _deleted_custom_fields(connection, tenant_id, singleton["key"])
+            values["custom"] = {k: v for k, v in values["custom"].items() if k not in gone}
         items.append({"entity": singleton["key"], "values": values})
     return items
 
@@ -1242,7 +1298,12 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
     assignments: dict[str, Any] = {}
     for name, value in values.items():
         if str(name) == "custom":
-            assignments["custom"] = json.dumps(dict(value), sort_keys=True, default=str)
+            stored = await ctx.connection.fetchval(
+                f'select custom from "{schema}"."{table}" where tenant_id = $1', ctx.tenant_id
+            )
+            gone = await _deleted_custom_fields(ctx.connection, ctx.tenant_id, entity_key)
+            kept = {k: v for k, v in (_coerce_json(stored) or {}).items() if k in gone}
+            assignments["custom"] = json.dumps({**kept, **value}, sort_keys=True, default=str)
             continue
         if str(name) not in column_types or str(name) in _SETTINGS_VOLATILE_COLUMNS:
             raise errors.ValidationError(

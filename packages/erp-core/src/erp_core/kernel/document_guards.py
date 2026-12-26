@@ -44,11 +44,13 @@ Rules, per kind of entity table:
   UPDATE``), so two concurrent re-parentings that together form a cycle
   cannot both commit: the second one sees the first.
 
-Anonymization (section 19, issue #71) stays the only exception to
-immutability: when the transaction-local ``app.anonymize_entity`` setting
+Anonymization (section 19, issue #71) stays the only exception to the
+immutability of what a document shows: when the transaction-local ``app.anonymize_entity`` setting
 names the written entity, a submitted or cancelled row (or the child row of
 one) may change exactly its ``personal_data`` columns and custom keys plus
-bookkeeping, with ``docstatus`` pinned.
+bookkeeping, with ``docstatus`` pinned. The values of custom fields the tenant
+deleted are no part of the document: they may be removed from any document or
+child row (:mod:`erp_core.metadata.custom_fields`, issue #482).
 
 Which tables are entity tables comes from the catalog (``meta.entity``).
 This module registers a catalog loader with
@@ -642,6 +644,44 @@ async def _anonymizing(event: WriteEvent, entity: str) -> bool:
     return bool(setting == entity)
 
 
+async def _beyond_deleted_fields[T](
+    event: WriteEvent, entity: str, writes: Sequence[T], rows: Callable[[T], tuple[Any, Any]]
+) -> list[T]:
+    """The ``writes`` that do more than remove values of deleted custom fields.
+
+    No field shows such a value, so removing it changes no document. Without
+    this, one cancelled document would keep a field's name taken for good.
+    """
+    json_columns = await _json_columns_of(event)
+    deleted: frozenset[str] | None = None
+    beyond: list[T] = []
+    for write in writes:
+        old, new = rows(write)
+        if old is not None and new is not None:
+            removed = _custom(old).keys() - _custom(new).keys()
+            if removed and deleted is None:
+                deleted = await _deleted_fields(event, entity)
+            if (
+                removed
+                and removed <= (deleted or frozenset())
+                and _only_changes(old, new, json_columns, columns=BOOKKEEPING, custom=removed)
+            ):
+                continue
+        beyond.append(write)
+    return beyond
+
+
+async def _deleted_fields(event: WriteEvent, entity: str) -> frozenset[str]:
+    if event.tenant_id is None:
+        return frozenset()
+    rows = await event.connection.fetch(
+        "SELECT name FROM meta.deleted_custom_field WHERE tenant_id = $1 AND target = $2",
+        event.tenant_id,
+        entity,
+    )
+    return frozenset(str(row["name"]) for row in rows)
+
+
 async def _personal_fields(event: WriteEvent, entity: str, *, tenant_custom: bool) -> _Fields:
     """``personal_data`` fields, plus the tenant's personal custom fields if asked."""
     _, fields = await _flagged_fields(event, entity)
@@ -730,6 +770,9 @@ async def _check_lifecycle(
         ]
         if not frozen:
             return
+    frozen = await _beyond_deleted_fields(event, spec.entity, frozen, lambda pair: pair)
+    if not frozen:
+        return
     editable, _ = await _flagged_fields(event, spec.entity)
     for old, new in frozen:
         _check_frozen(spec, old, new, json_columns, editable)
@@ -889,6 +932,10 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
             blocked.append(write)
     if blocked and event.op != "delete" and await _anonymizing(event, spec.entity):
         blocked = await _beyond_personal_data(event, spec, blocked)
+    if blocked and event.op == "update":
+        blocked = await _beyond_deleted_fields(
+            event, spec.entity, blocked, lambda write: (write.old, write.new)
+        )
     if not blocked:
         return
     if blocked[0].new is None:

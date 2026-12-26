@@ -111,6 +111,7 @@ KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
     "core.invitation": frozenset(),
     "core.tenant_asset": frozenset({"data"}),
     "meta.customization": frozenset(),
+    "meta.deleted_custom_field": frozenset(),
     "meta.permission": frozenset(),
     "meta.record_rule": frozenset(),
 }

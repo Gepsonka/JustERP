@@ -137,7 +137,7 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/metadata/indexes.py"
-scope = "drop_custom_field_index"
+scope = "_drop_managed_custom"
 reason = "Platform index maintenance: whether any managed index still uses a statistics object shared by every tenant of the table."
 findings = 1
 

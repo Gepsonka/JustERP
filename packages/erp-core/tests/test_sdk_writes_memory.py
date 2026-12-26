@@ -18,7 +18,7 @@ import asyncpg
 import pytest
 from erp_core import queue as job_queue
 from erp_core import sdk
-from erp_core.data import Expr, Predicate, publish
+from erp_core.data import Expr, JsonbWithout, Predicate, publish
 from erp_core.hooks import HOOK_EVENTS
 from erp_core.kernel import directory
 from erp_core.sdk import query as sdk_query
@@ -436,6 +436,7 @@ _SAMPLES: dict[str, object] = {
     "Cast": sdk.Cast("x", "text"),
     "Increment": sdk.Increment(1),
     "JsonbMerge": sdk.JsonbMerge({"a": 1}),
+    "JsonbWithout": JsonbWithout("a"),  # the kernel's own
     "Excluded": sdk.Excluded(),
     "AddExcluded": sdk.AddExcluded(),
     "Column": sdk.Column("qty"),
@@ -459,7 +460,9 @@ def test_every_expression_and_predicate_evaluates_in_memory() -> None:
         sample = _SAMPLES[cls.__name__]
         assert type(sample) is cls
         if isinstance(sample, Expr):
-            column = "tags" if isinstance(sample, sdk.JsonbMerge | sdk.Append) else "qty"
+            column = (
+                "tags" if isinstance(sample, sdk.JsonbMerge | JsonbWithout | sdk.Append) else "qty"
+            )
             sample.evaluate(column, row, {column: 2}, now)
         else:
             assert isinstance(sample, Predicate)

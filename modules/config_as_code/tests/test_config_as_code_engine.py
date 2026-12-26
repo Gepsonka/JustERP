@@ -658,3 +658,53 @@ async def test_export_directory_round_trip(env: SimpleNamespace, tmp_path: Path)
     assert not plan.has_changes, [
         (action.kind, action.identifier, action.action) for action in plan.actions
     ]
+
+
+# ---------------------------------------------------------------------------
+# Custom fields that change their type (issue #482)
+# ---------------------------------------------------------------------------
+def _grade(fieldtype: str | None) -> dict[str, Any]:
+    items = []
+    if fieldtype is not None:
+        payload = {"name": "x_grade", "type": fieldtype, "label": "Grade"}
+        items = [{"target": "crm.Customer", "kind": "custom_field", "payload": payload}]
+    return {"format_version": 1, "kinds": {"customizations": items}}
+
+
+async def _apply_grade(env: SimpleNamespace, tenant_id: UUID, fieldtype: str | None) -> Any:
+    plan = await plan_for_apply(
+        env.engine, tenant_id=tenant_id, desired=parse_desired(_grade(fieldtype)), prune=True
+    )
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan, prune=True)
+    stored = await env.owner.fetchval(
+        "SELECT payload ->> 'type' FROM meta.customization"
+        " WHERE tenant_id = $1 AND kind = 'custom_field'",
+        tenant_id,
+    )
+    return report, stored
+
+
+async def test_an_apply_changes_a_type_only_when_no_record_has_a_value(
+    env: SimpleNamespace,
+) -> None:
+    tenant_id = await env.make_tenant("retype")
+    report, stored = await _apply_grade(env, tenant_id, "data")
+    assert (report.ok, stored) == (True, "data"), report.errors
+    report, stored = await _apply_grade(env, tenant_id, "int")
+    assert (report.ok, stored) == (True, "int"), report.errors
+
+    await env.owner.execute(
+        "INSERT INTO crm.customer (tenant_id, name, customer_name, custom)"
+        " VALUES ($1, 'C-1', 'Graded', '{\"x_grade\": 5}')",
+        tenant_id,
+    )
+    report, stored = await _apply_grade(env, tenant_id, "data")
+    assert (report.ok, stored) == (False, "int")
+    assert "1 record(s)" in report.errors[0]
+    # Deleted and created again is no way around it, and the same type is an undo.
+    report, stored = await _apply_grade(env, tenant_id, None)
+    assert (report.ok, stored) == (True, None), report.errors
+    report, stored = await _apply_grade(env, tenant_id, "data")
+    assert (report.ok, stored) == (False, None)
+    report, stored = await _apply_grade(env, tenant_id, "int")
+    assert (report.ok, stored) == (True, "int"), report.errors

@@ -53,6 +53,7 @@ __all__ = [
     "custom_field_index_name",
     "custom_field_stats_name",
     "drop_custom_field_index",
+    "drop_custom_field_index_if_unused",
     "drop_field_index",
     "drop_orphan_custom_field_indexes",
     "ensure_custom_field_index",
@@ -345,7 +346,7 @@ async def _managed(conn: Any, qualified: str) -> Any:
 async def _managed_custom(conn: Any, schema: str, table: str, field: str, tenant_id: UUID) -> Any:
     """The registry row of one tenant's index on one custom field, or ``None``."""
     return await conn.fetchrow(
-        "SELECT index_name, short_name, stats_name FROM core.managed_index"
+        "SELECT index_name, short_name, stats_name, fieldtype FROM core.managed_index"
         " WHERE tenant_id = $1 AND kind = 'custom' AND schema_name = $2"
         " AND table_name = $3 AND field_name = $4",
         tenant_id,
@@ -521,7 +522,10 @@ async def _ensure_custom_field_index(
         )
     row = await _managed_custom(conn, schema, table, field, tenant_id)
     if row is not None:
-        return str(row["short_name"]), str(row["stats_name"])
+        if row["fieldtype"] == fieldtype:
+            return str(row["short_name"]), str(row["stats_name"])
+        # Left from a deleted field of the same name with another type.
+        await _drop_managed_custom(conn, schema, row, tenant_id)
     name = custom_field_index_name(table, field, tenant_id)
     qualified = f"{schema}.{name}"
     if await _index_exists(conn, schema, name):
@@ -593,19 +597,48 @@ async def drop_custom_field_index(
                 f"the index on {schema}.{table} custom field {field} of tenant {tenant_id}"
                 " is not engine-managed; refusing to drop"
             )
-        name, qualified = str(row["short_name"]), str(row["index_name"])
-        await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
-        await delete(conn, MANAGED_INDEX, qualified, tenant_id=tenant_id)
-        stats = row["stats_name"]
-        # A statistics name is unique per schema only, like the object itself.
-        if stats is not None and not await conn.fetchval(
-            "SELECT EXISTS (SELECT 1 FROM core.managed_index"
-            " WHERE stats_name = $1 AND schema_name = $2)",
-            stats,
-            schema,
+        return await _drop_managed_custom(conn, schema, row, tenant_id)
+
+
+async def _drop_managed_custom(conn: Any, schema: str, row: Any, tenant_id: UUID) -> str:
+    """Drop the index of the registry row ``row`` and what belongs to it; returns its name."""
+    name = str(row["short_name"])
+    await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
+    await delete(conn, MANAGED_INDEX, str(row["index_name"]), tenant_id=tenant_id)
+    stats = row["stats_name"]
+    # A statistics name is unique per schema only, like the object itself.
+    if stats is not None and not await conn.fetchval(
+        "SELECT EXISTS (SELECT 1 FROM core.managed_index"
+        " WHERE stats_name = $1 AND schema_name = $2)",
+        stats,
+        schema,
+    ):
+        await conn.execute(f"DROP STATISTICS IF EXISTS {_quoted(schema)}.{_quoted(stats)}")
+    return name
+
+
+async def drop_custom_field_index_if_unused(
+    conn: Any, schema: str, table: str, field: str, tenant_id: UUID
+) -> str | None:
+    """Drop a tenant's index on ``field`` unless the field is there and filterable.
+
+    Returns the dropped name, or ``None`` if there is nothing to drop (any more).
+    """
+    validate_identifier(schema, "schema")
+    validate_identifier(table, "table")
+    validate_identifier(field, "custom field")
+    row = await _managed_custom(conn, schema, table, field, tenant_id)
+    if row is None:
+        return None
+    async with _all_or_nothing(conn, f"{schema}.{table}"):
+        # Again, now that no other request changes the indexes: one may have
+        # dropped it, or built it anew for a field that was created again.
+        row = await _managed_custom(conn, schema, table, field, tenant_id)
+        if row is None or await _custom_field_flagged(
+            conn, schema, table, field, row["fieldtype"], tenant_id
         ):
-            await conn.execute(f"DROP STATISTICS IF EXISTS {_quoted(schema)}.{_quoted(stats)}")
-        return name
+            return None
+        return await _drop_managed_custom(conn, schema, row, tenant_id)
 
 
 #: Flagged custom fields on big active entity tables that have no managed
