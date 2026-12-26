@@ -56,6 +56,9 @@ Surface:
 - **what a hook knows of a new document** (since 1.7.0) — ``provided_fields``
   (on an amendment, the copied ones) and ``amended_from`` on
   :class:`HookContext`, which also declares ``features`` and ``services``;
+- **whether anything is hidden from the caller** (since 1.8.0) —
+  :func:`erp_core.sdk.query.sees_every_row`, for SQL that cannot carry the
+  record clause;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -212,7 +215,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.7.0"
+SDK_VERSION = "1.8.0"
 
 
 # ---------------------------------------------------------------------------

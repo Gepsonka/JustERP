@@ -251,7 +251,7 @@ repository, not for yours.
 
 | Function                                                                   | What it does                                                                                   |
 | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
-| `ensure_document_right(engine, entity, right, document)`                   | `PermissionDenied` unless the caller holds `right` on this stored document (owner-only grants) |
+| `ensure_document_right(engine, entity, right, document)`                   | `PermissionDenied` unless a role that lets the caller see this stored document grants `right` (owner-only grants for own documents), or a share of it carries `right` |
 | `validate_document(engine, entity, values)`                                | Create-time validation without writing (types, links, `before_validate`/`validate` hooks)      |
 | `permission_bundle(engine, entity)`                                        | The caller's effective grants, for `erp_core.permissions.can` / `writable_fields`              |
 | `ensure_any_grant(bundle, *, engine, entity_key, right, document_id=None)` | Raise unless some role grants `right` (`NotFound` for a hidden document)                       |
@@ -283,7 +283,7 @@ entry with a reason in `tools/ci/row_access_allowlist.toml`.
 | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------- |
 | `read_spec(tx, tenant_id, entity)`                                                                                       | Compiled spec (`entity`, `spec`, `schema`, `table`) plus the `SELECT` list             |
 | `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                     |
-| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause |
+| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0) |
 | `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                         |
 | `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan (column or link subquery)                           |
 | `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                |
