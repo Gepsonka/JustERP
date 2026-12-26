@@ -1,4 +1,4 @@
-import type { FieldDef } from "@justerp/engine";
+import type { FieldDef, LayoutNode } from "@justerp/engine";
 
 const TEXT_TYPES = new Set(["data", "text", "select", "dynamic_link"]);
 const MAX_DETAILS = 4;
@@ -10,10 +10,10 @@ export interface CardColumns {
 }
 
 /**
- * Which child column names a row and which ones describe it. Compiled
- * metadata lists the columns alphabetically, so importance comes from the
- * column itself: a link (the item, the account) names the row, required
- * columns and amounts come before the rest.
+ * Which child column names a row on a card and which ones describe it. A card
+ * has room for a few, so importance comes from the column itself: a link (the
+ * item, the account) names the row, required columns and amounts come before
+ * the rest.
  */
 export function cardColumns(columns: FieldDef[]): CardColumns {
   const candidates = [
@@ -53,9 +53,60 @@ export function isEmptyRow(row: Record<string, unknown> | undefined): boolean {
   );
 }
 
+/** Copy of a list with one element more. */
+export function insertItem<TItem>(items: readonly TItem[], at: number, item: TItem): TItem[] {
+  return [...items.slice(0, at), item, ...items.slice(at)];
+}
+
 /** Copy of a list with one element moved. */
 export function moveItem<TItem>(items: readonly TItem[], from: number, to: number): TItem[] {
   const next = [...items];
   next.splice(to, 0, ...next.splice(from, 1));
   return next;
+}
+
+/** A column the grid shows. */
+export interface GridColumn {
+  def: FieldDef;
+  /** Width in pixels at the browser's normal text size; without one the type decides. */
+  width?: number;
+}
+
+function positiveWidth(raw: unknown): number | undefined {
+  return typeof raw === "number" && Number.isFinite(raw) && raw > 0 ? raw : undefined;
+}
+
+/**
+ * Which columns the grid shows, in which order. The form view decides with
+ * `column` nodes below its table field, else the child entity with
+ * `options.in_grid` on its fields; without either all columns show. The row's
+ * sheet always has every column.
+ */
+export function gridColumns(columns: FieldDef[], view: readonly LayoutNode[] = []): GridColumn[] {
+  const chosen = view.flatMap((node) => {
+    if (!("column" in node) || node.column.hidden === true) return [];
+    const def = columns.find((column) => column.name === node.column.field);
+    if (def === undefined) return [];
+    const { label, width } = node.column;
+    return [toGridColumn(label === undefined ? def : { ...def, label }, positiveWidth(width))];
+  });
+  if (chosen.length > 0) return chosen;
+  const marked = columns.filter((column) => column.options?.in_grid === true);
+  return (marked.length > 0 ? marked : columns).map((column) => toGridColumn(column));
+}
+
+function toGridColumn(def: FieldDef, viewWidth?: number): GridColumn {
+  const width = viewWidth ?? positiveWidth(def.options?.width);
+  return width === undefined ? { def } : { def, width };
+}
+
+/** What a person entered into a row: no id, no place, nothing the server computes. */
+export function copyRow(
+  columns: FieldDef[],
+  row: Record<string, unknown>,
+): Record<string, unknown> {
+  const entered = columns.filter(
+    (column) => column.read_only !== true && row[column.name] !== undefined,
+  );
+  return Object.fromEntries(entered.map((column) => [column.name, row[column.name]]));
 }

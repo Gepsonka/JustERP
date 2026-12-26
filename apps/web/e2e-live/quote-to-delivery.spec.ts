@@ -3,8 +3,7 @@
  *
  * Pilot tenant seeded by the global setup (strict modules, masters via
  * the API). The quotation is created in the real form (login, lists,
- * line items with the seeded item id — table link cells are plain text
- * inputs, so the id is typed directly). Status changes (`Sent` /
+ * line items with the seeded item picked by name). Status changes (`Sent` /
  * `Accepted`) go through the form's own Status field, conversion
  * (`Create Sales Order`) and delivery (`Create Delivery Note`) through
  * the module buttons in the `{entity}.form.actions` slot, and the order
@@ -17,6 +16,7 @@
 import { expect, test } from "@playwright/test";
 import {
   binQty,
+  pickItem,
   pilotEmail,
   pilotPassword,
   readPilot,
@@ -31,7 +31,7 @@ test("pilot quote to delivery", async ({ page }) => {
   const pilot = readPilot();
   test.skip(pilot.skipped, "live stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
-  if (pilot.item_a_id === undefined || pilot.warehouse_id === undefined) {
+  if (pilot.item_a_name === undefined || pilot.warehouse_id === undefined) {
     throw new Error("pilot masters missing");
   }
 
@@ -54,7 +54,7 @@ test("pilot quote to delivery", async ({ page }) => {
     .first()
     .click();
   await page.getByRole("button", { name: "Add row" }).click();
-  await page.getByLabel("Item row 1").fill(pilot.item_a_id);
+  await pickItem(page, 1, pilot.item_a_name);
   await page.getByLabel("Quantity row 1").fill("3");
   await page.getByRole("button", { name: "Save" }).click();
   // The rate defaulted from the price list; header totals are exact
@@ -88,7 +88,7 @@ test("pilot quote to delivery", async ({ page }) => {
   await submitThroughUi(page);
 
   // Relative stock assertion so a retry against consumed stock passes.
-  const beforeQty = await binQty(page, pilot.item_a_id);
+  const beforeQty = await binQty(page, pilot.item_a_name);
 
   // Deliver through the module button: the dialog ships everything
   // still open, and creation navigates to the new draft note.
@@ -108,6 +108,6 @@ test("pilot quote to delivery", async ({ page }) => {
   await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
     "Completed",
   );
-  const afterQty = await binQty(page, pilot.item_a_id);
+  const afterQty = await binQty(page, pilot.item_a_name);
   expect(afterQty).toBe(beforeQty - 3);
 });

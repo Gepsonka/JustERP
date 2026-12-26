@@ -21,6 +21,7 @@ VALID: dict[str, Any] = {
         {"name": "ref", "type": "link", "target": "shop.Doc", "on_delete": "set_null"},
         {"name": "total", "type": "currency", "column": {"default": 0, "nullable": True}},
         {"name": "code", "type": "data", "column": {"default": None}},
+        {"name": "price", "type": "currency", "options": {"in_grid": True, "width": 90.5}},
         {"name": "ref_id", "type": "data", "column": {"type": "uuid"}},
     ],
     "internal_columns": [
@@ -61,6 +62,11 @@ def _field(**extra: Any) -> dict[str, Any]:
         (_field(column={"nulable": True}), "'nulable' was unexpected"),
         (_field(column={"nullable": "yes"}), "fields/0/column/nullable: 'yes' is not of type"),
         (_field(column={"type": "text"}), "fields/0/column/type: 'text' is not one of"),
+        (_field(options=["a"]), "fields/0/options: .* is not of type 'object'"),
+        (_field(options={"in_grid": "true"}), "fields/0/options/in_grid: 'true' is not of type"),
+        (_field(options={"width": "220"}), "fields/0/options/width: '220' is not of type"),
+        (_field(options={"width": 0}), "fields/0/options/width: 0 is less than or equal"),
+        (_field(options={"unit_price": 1}), "fields/0/options/unit_price: 1 is not of type"),
         ({"internal_columns": [{"name": "a", "type": "table"}]}, "'table' is not one of"),
         (
             {"internal_columns": [{"name": "a", "type": "data", "label": "A"}]},

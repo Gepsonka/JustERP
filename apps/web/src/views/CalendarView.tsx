@@ -17,6 +17,7 @@ import {
   weekDays,
   type CalendarMode,
 } from "./calendar.js";
+import { useTitledRecords } from "./useTitledRecords.js";
 
 const PAGE_LIMIT = 200;
 
@@ -266,10 +267,15 @@ interface BodyProps {
 }
 
 function CalendarBody({ entity, meta, config, anchor, mode, records }: BodyProps): JSX.Element {
+  const titleFields = useMemo(
+    () => meta.fields.filter(({ name }) => [config.title_field, meta.title_field].includes(name)),
+    [meta, config],
+  );
+  const titled = useTitledRecords(titleFields, records);
   const navigate = useNavigate();
   const groups = useMemo(
-    () => groupEventsByDay(records, config.date_field),
-    [records, config.date_field],
+    () => groupEventsByDay(titled, config.date_field),
+    [titled, config.date_field],
   );
 
   function createOn(day: Date): void {

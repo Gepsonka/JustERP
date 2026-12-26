@@ -1,22 +1,27 @@
 import { type FieldDef, type WidgetProps, fieldLabel, useWidget } from "@justerp/engine";
 import { Trash2 } from "lucide-react";
 import type { ComponentType, JSX } from "react";
+import { cn } from "../cn.js";
 import { ErrorBoundary } from "../components/error-boundary.js";
 import { Button } from "../components/ui/button.js";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../components/ui/sheet.js";
 import { useUiText } from "../text.js";
+import { useIsCompact } from "../use-media-query.js";
 import { DataWidget } from "./DataWidget.js";
 import { FieldShell, ShowFieldLabels } from "./field.js";
 import { FieldText } from "./FieldText.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { LinkRow } from "./PendingLinksScope.js";
 import { cardColumns } from "./table-columns.js";
-import type { ChildRow, RowViewProps } from "./TableCards.js";
+import type { RowViewProps } from "./TableCards.js";
+import type { ChildRow } from "./useTableRows.js";
 
 /** Column types whose widget needs more of the document than one cell: edited as text. */
 const TEXT_ONLY_TYPES = new Set(["dynamic_link", "attachment", "image"]);
 
 export interface TableRowSheetProps extends RowViewProps {
   def: FieldDef;
+  rowKey: string;
   /** The open row; the sheet is closed without one. */
   row: ChildRow | undefined;
   index: number;
@@ -35,6 +40,7 @@ export interface TableRowSheetProps extends RowViewProps {
 /** All columns of one child row, each with the widget a form would show. */
 export function TableRowSheet({
   def,
+  rowKey,
   row,
   index,
   count,
@@ -51,8 +57,11 @@ export function TableRowSheet({
   onClosed,
 }: TableRowSheetProps): JSX.Element {
   const { t } = useUiText();
+  const compact = useIsCompact();
+  // On a phone the most important field comes first, like on the card; next to
+  // the grid the order is the grid's.
   const { title, details } = cardColumns(columns);
-  const columnOrder = title === undefined ? details : [title, ...details];
+  const columnOrder = !compact ? columns : title === undefined ? details : [title, ...details];
   return (
     <Sheet
       open={row !== undefined}
@@ -61,7 +70,7 @@ export function TableRowSheet({
       }}
     >
       <SheetContent
-        side="bottom"
+        side={compact ? "bottom" : "right"}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
           // Focusing the first field would open the keyboard over the sheet;
@@ -72,7 +81,10 @@ export function TableRowSheet({
           (invalid instanceof HTMLElement ? invalid : event.currentTarget).focus();
         }}
         onCloseAutoFocus={onClosed}
-        className="flex max-h-[90dvh] flex-col gap-0 rounded-t-lg p-0"
+        className={cn(
+          "flex flex-col gap-0 p-0",
+          compact ? "max-h-[90dvh] rounded-t-lg" : "sm:max-w-md",
+        )}
       >
         <SheetHeader className="border-b border-border p-4 text-start">
           <SheetTitle>
@@ -84,24 +96,26 @@ export function TableRowSheet({
           </SheetTitle>
         </SheetHeader>
         <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto overscroll-contain p-4">
-          <ShowFieldLabels>
-            {columnOrder.map((column) => (
-              <RowField
-                key={column.name}
-                entity={def.target ?? ""}
-                column={column}
-                value={row?.[column.name] ?? null}
-                error={errors?.[column.name]}
-                // Text widgets write "" when they are emptied; a cell is empty as `null`.
-                onChange={(cell) => onCell(column.name, cell === "" ? null : cell)}
-                currency={currency}
-                readOnly={locked || column.read_only === true}
-                formValues={{ ...formValues, ...row }}
-                {...(locale === undefined ? {} : { locale })}
-                {...columnExtras?.(column)}
-              />
-            ))}
-          </ShowFieldLabels>
+          <LinkRow table={def.name} rowKey={rowKey}>
+            <ShowFieldLabels>
+              {columnOrder.map((column) => (
+                <RowField
+                  key={column.name}
+                  entity={def.target ?? ""}
+                  column={column}
+                  value={row?.[column.name] ?? null}
+                  error={errors?.[column.name]}
+                  // Text widgets write "" when they are emptied; a cell is empty as `null`.
+                  onChange={(cell) => onCell(column.name, cell === "" ? null : cell)}
+                  currency={currency}
+                  readOnly={locked || column.read_only === true}
+                  formValues={{ ...formValues, ...row }}
+                  {...(locale === undefined ? {} : { locale })}
+                  {...columnExtras?.(column)}
+                />
+              ))}
+            </ShowFieldLabels>
+          </LinkRow>
         </div>
         <div className="flex gap-2 border-t border-border p-4 pb-[max(1rem,env(safe-area-inset-bottom))]">
           {locked ? null : (

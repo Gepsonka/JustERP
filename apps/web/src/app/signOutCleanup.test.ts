@@ -1,6 +1,7 @@
-import { useUiStore, hasUnsavedChanges, useUnsavedChanges } from "@justerp/engine";
+import { I18nProvider, hasUnsavedChanges, useUiStore, useUnsavedChanges } from "@justerp/engine";
+import { useLinkLabel } from "@justerp/ui";
 import { QueryClient } from "@tanstack/react-query";
-import { renderHook } from "@testing-library/react";
+import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyTenantTheme } from "../theme/tenantTheme.js";
 import { clearUserTraces } from "./signOutCleanup.js";
@@ -27,6 +28,19 @@ describe("clearUserTraces", () => {
     await late;
 
     expect(client.getQueryCache().getAll()).toEqual([]);
+  });
+
+  it("forgets the names of linked records", async () => {
+    const title = (loaded: string) =>
+      renderHook(() => useLinkLabel("customer-1", () => Promise.resolve(loaded)), {
+        wrapper: I18nProvider,
+      }).result;
+    const seen = title("Secret Ltd");
+    await waitFor(() => expect(seen.current).toBe("Secret Ltd"));
+
+    await clearUserTraces(new QueryClient());
+
+    expect(title("Not available").current).toBe("…");
   });
 
   it("removes the company theme and per-user choices, keeps the device's mode and language", async () => {
