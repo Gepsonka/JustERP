@@ -430,7 +430,7 @@ async def test_a_second_signal_cancels_without_waiting(
     assert re.search(JOB_RUNNER_CANCELLED, worker.log), worker.log
     assert "did not finish in time" not in worker.log
     # A shutdown's cancellation is not reported as a failing job.
-    assert "failed for tenant" not in worker.log
+    assert f"for tenant {probes.tenant_id} failed" not in worker.log
     # The cancelled job keeps its lease; the one behind it does not.
     await probes.assert_kept_for_retry(queue, msg_id, released=(unstarted,))
 
@@ -485,7 +485,7 @@ async def test_a_cancelled_event_handler_neither_commits_nor_fails(
     assert await probes.committed() == []
     assert await probes.deliveries() == 0
     if mode == "pass":
-        assert "failed for event" not in caplog.text
+        assert f"for event {event.event_id} failed" not in caplog.text
 
 
 async def test_a_crash_during_the_drain_is_reported_past_a_stuck_handler(
