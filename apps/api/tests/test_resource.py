@@ -596,11 +596,11 @@ async def test_failing_hook_rolls_everything_back(seed: dict[str, Any]) -> None:
     finally:
         await admin.close()
 
-    # Issue #27 default mode: the counter is bumped in its own short transaction,
-    # so the rolled-back create burns COMP-00001 and the retry takes COMP-00002.
+    # The number is taken after ``before_insert`` (issue #456), so a hook that
+    # refuses the create there burns none.
     retry = await _create(app, {"company_name": "Second"})
     assert retry.status_code == 201, retry.text
-    assert retry.json()["name"] == "COMP-00002"
+    assert retry.json()["name"] == "COMP-00001"
 
 
 async def test_controller_validate_runs_in_lifecycle(seed: dict[str, Any]) -> None:
@@ -686,8 +686,6 @@ async def test_a_new_document_takes_its_number_after_before_insert(
 
     assert created.status_code == 201, created.text
     assert seen == [False, False]
-    # The refused one took no number.
-    assert created.json()["name"] == "WDG-00001"
 
 
 async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) -> None:

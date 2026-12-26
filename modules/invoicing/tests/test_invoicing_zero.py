@@ -165,10 +165,17 @@ async def test_a_free_item_in_partial_deliveries(
     assert (await _get(app, ORDER, order["id"]))["status"] == "Completed"
 
 
+@pytest.mark.parametrize("currency", ["USD", "JPY"])
 async def test_a_free_purchase(
-    purchasing_tenant: dict[str, Any], admin: asyncpg.Connection
+    purchasing_tenant: dict[str, Any],
+    fx_tenant: dict[str, Any],
+    admin: asyncpg.Connection,
+    currency: str,
 ) -> None:
-    """A supplier's free goods: ordered at a rate of zero, billed by receipt."""
+    """A supplier's free goods: ordered at a rate of zero, billed by receipt.
+
+    The receipt has no currency of its own; the order's counts.
+    """
     app = _app(purchasing_tenant)
     [item], warehouse = await _items(app, 1)
     supplier = await create_doc(app, "purchasing.Supplier", {"supplier_name": "ACME Supply"})
@@ -178,6 +185,7 @@ async def test_a_free_purchase(
         {
             "supplier": supplier["id"],
             "order_date": "2026-02-01",
+            "currency_code": currency,
             "lines": [{"item": item, "qty": "5", "rate": "0", "tax_rate": "27"}],
         },
     )
@@ -194,6 +202,7 @@ async def test_a_free_purchase(
     receipt = await _receive(app, order)
 
     invoice = await _invoice(app, "purchase-receipts", receipt["id"])
+    assert invoice["currency_code"] == currency
     invoice = await _submit(app, PURCHASE_INVOICE, invoice)
 
     await _is_paid_without_entries(admin, purchasing_tenant, PURCHASE_INVOICE, invoice)
