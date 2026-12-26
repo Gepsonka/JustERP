@@ -4,7 +4,7 @@
  * every other module client; errors surface as `ReportingApiError` with
  * the HTTP status so pages can render 403/404 states.
  */
-import { useSessionStore } from "@justerp/engine";
+import { sendModuleRequest } from "@justerp/engine";
 
 /** Plain-object headers only: they are spread into the merged header object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
@@ -24,16 +24,11 @@ export class ReportingApiError extends Error {
   }
 }
 
-export async function apiFetch(path: string, init?: ApiRequestInit): Promise<Response> {
-  const token = useSessionStore.getState().accessToken;
-  return fetch(path, {
+/** The session's request, JSON even where there is no body to say so. */
+export function apiFetch(path: string, init?: ApiRequestInit): Promise<Response> {
+  return sendModuleRequest(path, {
     ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(init?.headers ?? {}),
-
-      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-    },
+    headers: { "content-type": "application/json", ...(init?.headers ?? {}) },
   });
 }
 

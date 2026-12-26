@@ -1,19 +1,4 @@
-import { useSessionStore } from "@justerp/engine";
-
-/** Plain-object headers only: they are spread into the merged header object. */
-type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
-
-async function apiFetch(path: string, init?: ApiRequestInit): Promise<Response> {
-  const token = useSessionStore.getState().accessToken;
-  return fetch(path, {
-    ...init,
-    headers: {
-      ...(init?.headers ?? {}),
-
-      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-}
+import { sendModuleRequest } from "@justerp/engine";
 
 /** A lead as the generic resource API returns it (flat document). */
 export interface LeadDocument {
@@ -52,7 +37,7 @@ function problemMessage(body: Record<string, unknown>, fallback: string): string
 }
 
 export async function fetchLead(leadId: string, signal?: AbortSignal): Promise<LeadDocument> {
-  const response = await apiFetch(`/api/v1/resource/crm.Lead/${encodeURIComponent(leadId)}`, {
+  const response = await sendModuleRequest(`/api/v1/resource/crm.Lead/${encodeURIComponent(leadId)}`, {
     signal,
   });
   if (!response.ok) throw new Error(`lead: HTTP ${response.status}`);
@@ -60,7 +45,7 @@ export async function fetchLead(leadId: string, signal?: AbortSignal): Promise<L
 }
 
 export async function convertLead(leadId: string): Promise<ConvertLeadResult> {
-  const response = await apiFetch(`/api/v1/m/crm/leads/${encodeURIComponent(leadId)}/convert`, {
+  const response = await sendModuleRequest(`/api/v1/m/crm/leads/${encodeURIComponent(leadId)}/convert`, {
     method: "POST",
     headers: { "content-type": "application/json" },
     body: JSON.stringify({}),

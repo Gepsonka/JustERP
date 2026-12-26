@@ -8,7 +8,7 @@
  * forms can never disagree. The shell owns auth — the bearer token comes
  * from the session store exactly like the notifications module client.
  */
-import { ApiError, useSessionStore } from "@justerp/engine";
+import { ApiError, sendModuleRequest } from "@justerp/engine";
 import type { LinkOption } from "@justerp/ui";
 
 /** Stable module mount (manifest `api_prefix`, issue #59). */
@@ -83,19 +83,10 @@ export interface FiscalYearStatus {
 /** Plain-object headers only: they are spread into the merged header object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const token = useSessionStore.getState().accessToken;
-  return {
-    ...(extra ?? {}),
-
-    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-  };
-}
-
 async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { ...init, headers: authHeaders(init?.headers) });
+    res = await sendModuleRequest(`${BASE}${path}`, init);
   } catch (error) {
     throw new ApiError(0, `Network error: ${String(error)}`);
   }
@@ -107,7 +98,7 @@ async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
 async function resourceRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers: authHeaders(init?.headers) });
+    res = await sendModuleRequest(path, init);
   } catch (error) {
     throw new ApiError(0, `Network error: ${String(error)}`);
   }
@@ -172,9 +163,9 @@ export async function fetchBalance(account: string): Promise<BalanceResponse> {
 async function post<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, {
+    res = await sendModuleRequest(`${BASE}${path}`, {
       method: "POST",
-      headers: authHeaders({ "content-type": "application/json" }),
+      headers: { "content-type": "application/json" },
     });
   } catch (error) {
     throw new ApiError(0, `Network error: ${String(error)}`);
@@ -490,9 +481,7 @@ export async function downloadStatementCsv(
   const query = statementSearch(options);
   let res: Response;
   try {
-    res = await fetch(`${BASE}/statements/${kind}/export${query ? `?${query}` : ""}`, {
-      headers: authHeaders(),
-    });
+    res = await sendModuleRequest(`${BASE}/statements/${kind}/export${query ? `?${query}` : ""}`);
   } catch (error) {
     throw new ApiError(0, `Network error: ${String(error)}`);
   }
