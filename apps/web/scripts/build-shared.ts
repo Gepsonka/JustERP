@@ -21,7 +21,7 @@
  * are all current it exits without running esbuild, so `pnpm dev` (which
  * runs it first) stays fast.
  */
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +34,7 @@ import {
   SHARED_SPECIFIERS,
   sharedEntries,
   sharedFilesExist,
+  sharedRouterProviderPlugin,
   smokeTestEsmFiles,
   spliceImportMap,
   renderVersionsModule,
@@ -136,7 +137,11 @@ async function buildEntry(entry: SharedEntry, externals: string[]): Promise<void
     // shims (with dynamic `require("react")` calls browsers reject)
     // survive dead-code elimination and break the shared file.
     define: { "process.env.NODE_ENV": '"production"' },
-    plugins: [exactExternalPlugin(externals), rewriteSharedRequiresPlugin(SHARED_SPECIFIERS)],
+    plugins: [
+      sharedRouterProviderPlugin(),
+      exactExternalPlugin(externals),
+      rewriteSharedRequiresPlugin(SHARED_SPECIFIERS),
+    ],
     outfile: join(SHARED_DIR, entry.file),
     logLevel: "warning",
   });
@@ -146,9 +151,33 @@ function readIndexHtml(): string {
   return readFileSync(INDEX_HTML, "utf8");
 }
 
+/** Sources of the shared workspace packages, whose version never changes with their code. */
+const WORKSPACE_SOURCES = [
+  join(REPO_ROOT, "packages", "engine-web", "src"),
+  join(REPO_ROOT, "packages", "ui", "src"),
+  join(REPO_ROOT, "packages", "erp-core", "src", "erp_core", "i18n", "catalogs"),
+  SCRIPTS_DIR,
+];
+
+/** True when no workspace source is newer than the files built from it. */
+function builtAfterLastEdit(entries: SharedEntry[]): boolean {
+  const oldestBuild = Math.min(
+    ...entries.map((entry) => statSync(join(SHARED_DIR, entry.file)).mtimeMs),
+  );
+  return WORKSPACE_SOURCES.every((directory) =>
+    readdirSync(directory, { recursive: true, withFileTypes: true })
+      .filter((entry) => entry.isFile())
+      .every((entry) => statSync(join(entry.parentPath, entry.name)).mtimeMs <= oldestBuild),
+  );
+}
+
 /** Incremental fast path: map, versions module and files all current. */
 function everythingCurrent(entries: SharedEntry[]): boolean {
-  return trackedFilesCurrent(entries) && sharedFilesExist(SHARED_DIR, entries);
+  return (
+    trackedFilesCurrent(entries) &&
+    sharedFilesExist(SHARED_DIR, entries) &&
+    builtAfterLastEdit(entries)
+  );
 }
 
 /** True when the committed tracked files already match a fresh resolution. */
@@ -203,7 +232,7 @@ async function main(): Promise<void> {
     return;
   }
   // Tracked files are current; only the (untracked) built files are
-  // missing: rebuild them without touching the tracked files so `dev`
+  // missing or older than the workspace sources: rebuild them without touching the tracked files so `dev`
   // and e2e runs leave the tree clean.
   await buildAll(entries);
   console.log(`built ${entries.length} shared modules into public/shared/`);

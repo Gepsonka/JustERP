@@ -252,7 +252,16 @@ export function LifecycleButtons({
             // Radix has no trigger to restore (controlled dialog): put
             // focus back on the opener, or leave the hook's status-region
             // focus alone when the button unmounted with the new state.
-            if (opener.current?.isConnected) {
+            const focused = document.activeElement;
+            if (
+              focused !== null &&
+              focused !== document.body &&
+              event.currentTarget instanceof HTMLElement &&
+              !event.currentTarget.contains(focused)
+            ) {
+              // The action failed and the focus is on the problem already.
+              event.preventDefault();
+            } else if (opener.current?.isConnected) {
               event.preventDefault();
               opener.current.focus();
             }
@@ -262,9 +271,11 @@ export function LifecycleButtons({
             <DialogTitle>{copy?.title}</DialogTitle>
             <DialogDescription>{copy?.body}</DialogDescription>
           </DialogHeader>
-          {shown === "submit" && isDirty && (
+          {isDirty && (shown === "submit" || shown === "cancel") && (
             <p className="text-sm text-muted-foreground">
-              {t("form.lifecycle.submit_confirm_dirty")}
+              {shown === "submit"
+                ? t("form.lifecycle.submit_confirm_dirty")
+                : t("form.lifecycle.cancel_confirm_dirty")}
             </p>
           )}
           {shown === "cancel" && (

@@ -41,10 +41,11 @@ them.
   the next attempt starts fresh.
 - `printing.print_format_version`: immutable per-save snapshot
   (`format_id`, `version_number`, title/template/headers/paper): every
-  create and every template/header/footer/first-page edit pins a row
-  (`ON CONFLICT DO NOTHING`); restores copy an old row forward as a new
-  version. Unique per `(tenant, format, version)`; deleted with the
-  format (`ON DELETE CASCADE`).
+  create and every template/header/footer/first-page edit pins a row;
+  restores copy an old row forward as a new version. Unique per
+  `(tenant, format, version)` and named `PRINTFVER-<format id>-v<n>`; a
+  save that would take an existing version number fails with `409` and
+  changes nothing. Removed with the format row (`ON DELETE CASCADE`).
 - `printing.print_log`: who rendered what (`entity_key`, nullable
   `document_id` for lists, nullable `format_id`, `format_version`,
   `output_kind` in `pdf|html|email`, `requested_by`). Written when a

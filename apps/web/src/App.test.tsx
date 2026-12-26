@@ -1,3 +1,4 @@
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { App } from "./App.js";
@@ -13,6 +14,15 @@ function setQuery(query: string): void {
   window.history.replaceState({}, "", query.length > 0 ? `/?${query}` : "/");
 }
 
+/** The app inside the query provider `main.tsx` mounts it in. */
+function renderApp(): void {
+  render(
+    <QueryClientProvider client={new QueryClient()}>
+      <App />
+    </QueryClientProvider>,
+  );
+}
+
 describe("App", () => {
   afterEach(() => {
     vi.unstubAllEnvs();
@@ -20,21 +30,21 @@ describe("App", () => {
   });
 
   it("redirects signed-out visitors to login", async () => {
-    render(<App />);
+    renderApp();
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeInTheDocument();
   });
 
   it("renders the gallery in dev with ?gallery", async () => {
     vi.stubEnv("DEV", true);
     setQuery("gallery");
-    render(<App />);
+    renderApp();
     expect(await screen.findByRole("heading", { name: "Field widgets" })).toBeInTheDocument();
   });
 
   it("never renders the gallery in production builds, even with ?gallery", async () => {
     vi.stubEnv("DEV", false);
     setQuery("gallery");
-    render(<App />);
+    renderApp();
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Field widgets" })).not.toBeInTheDocument();
   });

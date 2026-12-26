@@ -141,7 +141,7 @@ describe("selects whose labels differ from their values", () => {
     });
   });
 
-  it("shows the label of a second select in the detail line of a phone card", async () => {
+  it("shows the labels of a second select and a multi-select in the detail lines of a phone card", async () => {
     const segment: FieldDef = {
       name: "segment",
       type: "select",
@@ -149,17 +149,25 @@ describe("selects whose labels differ from their values", () => {
       in_list_view: true,
       options: { choices: [{ value: "Retail", label: "Kiskereskedelem" }] },
     };
+    const tags: FieldDef = {
+      name: "tags",
+      type: "multi_select",
+      label: "Tags",
+      in_list_view: true,
+      options: { choices: [{ value: "vip", label: "Kiemelt" }, "eu"] },
+    };
     const [name, ...others] = hungarianMeta.fields.filter((field) => field.name !== "email");
     if (name === undefined) throw new Error("the fixture has no fields");
     const status = others.filter((field) => field.name === "status");
     await onPhone(async () => {
-      useBackend([{ ...customerRecords[0], segment: "Retail" }], {
-        meta: { ...hungarianMeta, fields: [name, ...status, segment] },
+      useBackend([{ ...customerRecords[0], segment: "Retail", tags: ["vip", "eu"] }], {
+        meta: { ...hungarianMeta, fields: [name, ...status, segment, tags] },
         listView: undefined,
       });
       renderWithProviders(<ListView entity={ENTITY} />);
       const card = await screen.findByRole("link", { name: /Acme/ });
       expect(card).toHaveTextContent("Kiskereskedelem");
+      expect(card).toHaveTextContent("Kiemelt, eu");
     });
   });
 

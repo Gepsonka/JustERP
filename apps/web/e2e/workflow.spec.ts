@@ -256,7 +256,13 @@ test.describe("workflow transitions end to end (#44)", () => {
     await expect(page.getByText("Pending Approval", { exact: true })).toBeVisible();
 
     // require_comment opens a dialog; confirming runs the transition.
-    await page.getByRole("button", { name: "Reject", exact: true }).click();
+    // On phones several transitions share one menu.
+    if (width < 768) {
+      await page.getByRole("button", { name: "Workflow", exact: true }).click();
+      await page.getByRole("menuitem", { name: "Reject", exact: true }).click();
+    } else {
+      await page.getByRole("button", { name: "Reject", exact: true }).click();
+    }
     const dialog = page.getByRole("dialog", { name: "Reject" });
     await expect(dialog).toBeVisible();
     await dialog.getByLabel("Comment").fill("Too risky");
