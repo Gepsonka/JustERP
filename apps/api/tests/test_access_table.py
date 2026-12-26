@@ -272,6 +272,9 @@ async def test_the_routes_give_the_same_answers(world: World) -> None:
             )
             expected = done if acts(doc, who, right) else refused
             assert answer.status_code == expected, (doc, right, answer.text)
+            if answer.status_code == 403:
+                # They hold the right on the type, so the text speaks of the document.
+                assert f"{right} access to this document" in answer.json()["detail"]
 
 
 async def test_removing_files_asks_the_same(world: World) -> None:
@@ -487,3 +490,5 @@ async def test_rows_need_a_grant_on_their_own_type_or_a_share(world: World) -> N
     for role in (DOCS_ONLY, ROWS_ONLY):
         assert await world.listed(world.app(role), LINE, *both) == set()
         assert await world.listed(world.app(role, alone), LINE) == set()
+    # Asked about rows in general, too, for somebody without any share.
+    assert not (await world.inspected(ROWS_ONLY, LINE, None, "read", alone))["allowed"]

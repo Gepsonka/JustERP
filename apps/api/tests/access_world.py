@@ -560,10 +560,18 @@ class World:
         return {UUID(item["id"]) for item in response.json()["items"]}
 
     async def inspected(
-        self, who: Caller | str, entity: str, document_id: UUID | None, right: str
+        self,
+        who: Caller | str,
+        entity: str,
+        document_id: UUID | None,
+        right: str,
+        user: UUID | None = None,
     ) -> dict[str, Any]:
         """The inspector's answer for a user, who gets the role in the database first."""
-        role, user = (who, self.user) if isinstance(who, str) else (who.role, self.user_of(who))
+        if isinstance(who, str):
+            role, user = who, user or self.user
+        else:
+            role, user = who.role, user or self.user_of(who)
         await self.admin.execute(
             "UPDATE core.user_role SET role_id ="
             " (SELECT id FROM core.role WHERE tenant_id = $1 AND name = $3)"
