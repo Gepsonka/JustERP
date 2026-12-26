@@ -388,6 +388,10 @@ async def list_documents(
             )
         ),
     ]
+    # The cursor needs the sort value of the page's last row, also when the
+    # caller did not ask for that column; the projection below drops it.
+    if sort.column is not None and sort.column not in select_names:
+        select_names.append(sort.column)
     select_list = ", ".join(f'"{_check_identifier("column", name)}"' for name in select_names)
 
     params: list[Any] = [engine.tenant_id]
