@@ -356,6 +356,52 @@ describe("problems inside a row", () => {
   });
 });
 
+describe("a problem in a column the grid does not show", () => {
+  const itemsOnly: CompiledView = {
+    ...orderFormView,
+    layout: [
+      { field: { id: "f_reference", field: "reference" } },
+      {
+        field: { id: "f_lines", field: "lines" },
+        children: [{ column: { id: "c_item", field: "item" } }],
+      },
+    ],
+  };
+
+  async function expectShownOnce(user: UserEvent, text: string): Promise<void> {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open row 2" })).toHaveFocus());
+    expect(screen.getAllByText(new RegExp(text))).toHaveLength(1);
+    expect(await findProblem(text)).toBeVisible();
+    expect(screen.queryByText(/Not saved/)).not.toBeInTheDocument();
+    // From there the field is one key away.
+    await user.keyboard("{Enter}");
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("textbox", { name: /Quantity/ })).toBeInvalid();
+  }
+
+  it("is said once, at its row, when the server finds it", async () => {
+    failWith = {
+      status: 400,
+      body: { title: "Invalid", errors: [{ field: "lines[1].qty", message: "is too much" }] },
+    };
+    const user = userEvent.setup();
+    openOrder({ formView: itemsOnly });
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "X");
+    await save(user);
+    await expectShownOnce(user, "Row 2, Quantity: is too much");
+  });
+
+  it("is said once, at its row, when something required is missing", async () => {
+    stored = { ...stored, lines: [LINES[0], { ...LINES[1], qty: null }] };
+    const user = userEvent.setup();
+    openOrder({ formView: itemsOnly });
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "X");
+    await save(user);
+    await expectShownOnce(user, "Row 2: Quantity is required");
+    expect(saved).toEqual([]);
+  });
+});
+
 describe("where a server error shows", () => {
   async function saveFailing(errors: { field: string; message: string }[]): Promise<void> {
     failWith = { status: 400, body: { title: "Invalid test.Order document", errors } };
@@ -401,6 +447,56 @@ describe("where a server error shows", () => {
     await waitFor(() => expect(cell).toHaveFocus());
     expect(cell).toHaveAccessibleDescription(/Quantity is required/);
     expect(saved).toEqual([]);
+  });
+});
+
+describe("the totals below the rows", () => {
+  const openAmount: EntityMeta = {
+    ...orderMeta,
+    fields: [
+      ...orderMeta.fields,
+      {
+        name: "open_amount",
+        type: "currency",
+        label: "Open amount",
+        depends_on: "doc.status and doc.status != 'Draft'",
+      },
+    ],
+  };
+  const formView: CompiledView = {
+    ...orderFormView,
+    layout: [...orderFormView.layout, { field: { id: "f_open", field: "open_amount" } }],
+  };
+
+  it("leave out an amount that does not apply yet", async () => {
+    openOrder({ meta: openAmount, formView });
+    const totals = await screen.findByRole("region", { name: "Totals" });
+    expect(totals).toHaveTextContent(/^Tax total\$2.00Grand total\$1,026.90$/);
+  });
+
+  it("emphasise the grand total, not what comes last", async () => {
+    stored = { ...stored, status: "Completed", open_amount: "26.90" };
+    openOrder({ meta: openAmount, formView });
+    const totals = await screen.findByRole("region", { name: "Totals" });
+    expect(totals).toHaveTextContent("Open amount$26.90");
+    expect(
+      within(totals)
+        .getAllByRole("strong")
+        .map((text) => text.textContent),
+    ).toEqual(["Grand total", "$1,026.90"]);
+  });
+
+  it("show below the first table only", async () => {
+    const extra = { ...orderMeta.fields.find(({ name }) => name === "lines")!, name: "returns" };
+    openOrder({
+      meta: { ...orderMeta, fields: [...orderMeta.fields, { ...extra, label: "Returns" }] },
+      formView: {
+        ...orderFormView,
+        layout: [...orderFormView.layout, { field: { id: "f_returns", field: "returns" } }],
+      },
+    });
+    expect(await screen.findByRole("grid", { name: "Returns" })).toBeInTheDocument();
+    expect(screen.getAllByRole("region", { name: "Totals" })).toHaveLength(1);
   });
 });
 

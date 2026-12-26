@@ -6,6 +6,8 @@ import { formatFieldValue } from "./field-display.js";
 export interface TableTotalsProps {
   /** Amount fields of the parent document, in form order. */
   totals: FieldDef[];
+  /** Name of the one that counts: it stands out. */
+  headline?: string;
   values: Record<string, unknown>;
   currency?: string;
   locale?: string;
@@ -20,6 +22,7 @@ export interface TableTotalsProps {
  */
 export function TableTotals({
   totals,
+  headline,
   values,
   currency,
   locale,
@@ -38,16 +41,18 @@ export function TableTotals({
       aria-label={t("ui.table.totals")}
       className="rounded-md bg-muted p-3 text-sm md:min-w-72 md:self-end"
     >
-      <dl className="flex flex-col gap-1">
+      <dl className="flex flex-col gap-1 [&_strong]:font-semibold">
         {totals.map((field) => {
           const amount = formatFieldValue(field, values[field.name], options);
+          const Text = field.name === headline ? "strong" : "span";
           return (
-            <div
-              key={field.name}
-              className="flex flex-wrap justify-between gap-x-4 last:font-semibold"
-            >
-              <dt>{fieldLabel(field)}</dt>
-              <dd className="tabular-nums">{amount === "" ? "—" : amount}</dd>
+            <div key={field.name} className="flex flex-wrap justify-between gap-x-4">
+              <dt>
+                <Text>{fieldLabel(field)}</Text>
+              </dt>
+              <dd className="tabular-nums">
+                <Text>{amount === "" ? "—" : amount}</Text>
+              </dd>
             </div>
           );
         })}

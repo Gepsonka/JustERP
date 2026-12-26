@@ -30,8 +30,7 @@ import {
   Skeleton,
   StatusBadge,
   Textarea,
-  formatFieldValue,
-  useLinkLabel,
+  FieldText,
 } from "@justerp/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -416,7 +415,7 @@ function Change({
   );
 }
 
-/** A changed value as the form shows it: titles for links, labels for choices, the user's number format. */
+/** A changed value as the form shows it; a field the metadata does not know as plain text. */
 function ChangeValue({
   def,
   value,
@@ -428,18 +427,18 @@ function ChangeValue({
 }): JSX.Element {
   const { t, language } = useI18n();
   const linkExtras = useLinkExtras();
-  const linkId = def?.type === "link" && typeof value === "string" && value !== "" ? value : null;
-  const title = useLinkLabel(linkId, def === undefined ? undefined : linkExtras(def).loadLabel);
-  if (linkId !== null) return <>{title ?? "…"}</>;
   const empty = t("activity.empty_value");
   if (def === undefined) return <>{formatChangeValue(value, empty)}</>;
-  const text = formatFieldValue(def, value, {
-    locale: language,
-    yes: t("ui.value.yes"),
-    no: t("ui.value.no"),
-    ...(currency === undefined ? {} : { currency }),
-  });
-  return <>{text === "" ? empty : text}</>;
+  return (
+    <FieldText
+      def={def}
+      value={value}
+      empty={empty}
+      locale={language}
+      currency={currency}
+      loadLabel={linkExtras(def).loadLabel}
+    />
+  );
 }
 
 function CommentTombstone(_props: { item: TimelineItem }): JSX.Element {

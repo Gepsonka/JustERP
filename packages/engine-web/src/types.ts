@@ -89,7 +89,10 @@ export type LayoutNode =
       children?: LayoutNode[];
     }
   | {
-      /** A column of a list, or of the rows of the table field it stands below. */
+      /**
+       * A column of a list, or of the rows of the table field it stands below.
+       * Only the rows of a table field use `width`; a list sizes its own columns.
+       */
       column: { id: string; field: string; label?: string; width?: number; hidden?: boolean };
       children?: LayoutNode[];
     }

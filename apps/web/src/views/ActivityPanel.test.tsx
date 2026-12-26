@@ -1,4 +1,5 @@
 import {
+  formatMessage,
   useSessionStore,
   type CommentItem,
   type FieldDef,
@@ -13,7 +14,7 @@ import { actorDisplayName, authorDisplayName, isTimelineItem } from "../engine/a
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { ITEM, itemMeta, itemRecords } from "../test/orderFixtures.js";
-import { renderWithProviders } from "../test/render.js";
+import { renderWithProviders, testI18nMessages } from "../test/render.js";
 import {
   ActivityPanel,
   applyMentionPick,
@@ -589,18 +590,28 @@ describe("changed values", () => {
     const change = (await screen.findByText("Pieces")).closest("li");
     expect(change).toHaveTextContent(/^Unit: Pieces$/);
   });
+
+  it("shows a deleted record's values without an empty after", async () => {
+    server.use(...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }));
+    const removed = lineChange("l-1", "deleted", "delete", "unit", null);
+    removed.changes = [{ field: "unit", label: "unit", old: "pcs", new: null }];
+    useActivityStubs({ pages: [[removed]] });
+    renderWithProviders(<ActivityPanel entity={ENTITY} documentId={DOC} fields={fields} />);
+    const change = (await screen.findByText("Pieces")).closest("li");
+    expect(change).toHaveTextContent(/^Unit: Pieces$/);
+  });
 });
 
 describe("activity panel helpers", () => {
   it("formats relative times without raw timestamps", () => {
     const now = new Date("2026-10-31T12:00:00.000Z").getTime();
     const t = (key: string, params?: Record<string, unknown>): string =>
-      `${key}${params === undefined ? "" : ` ${String(params.count)}`}`;
+      formatMessage(testI18nMessages()[key] ?? key, "en", params);
     const format = (at: string): string => formatRelativeTime(at, { t, language: "en" }, now);
-    expect(format("2026-10-31T11:59:30.000Z")).toBe("activity.time.now");
-    expect(format("2026-10-31T11:58:00.000Z")).toBe("activity.time.minutes 2");
-    expect(format("2026-10-31T10:00:00.000Z")).toBe("activity.time.hours 2");
-    expect(format("2026-10-28T10:00:00.000Z")).toBe("activity.time.days 3");
+    expect(format("2026-10-31T11:59:30.000Z")).toBe("just now");
+    expect(format("2026-10-31T11:58:00.000Z")).toBe("2 min ago");
+    expect(format("2026-10-31T10:00:00.000Z")).toBe("2 hr ago");
+    expect(format("2026-10-28T10:00:00.000Z")).toBe("3 days ago");
     expect(format("not-a-date")).toBe("not-a-date");
   });
 

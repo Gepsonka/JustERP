@@ -1,10 +1,11 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import type { FieldDef, LayoutNode } from "@justerp/engine";
+import { type FieldDef, frontendRegistry, type LayoutNode } from "@justerp/engine";
 import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { type ComponentProps, useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { registerDefaultWidgets } from "./defaults.js";
 import { clearLinkLabelCache } from "./link-labels.js";
 import type { LinkOption } from "./LinkWidget.js";
 import { TableWidget } from "./TableWidget.js";
@@ -161,6 +162,59 @@ describe("entering rows with the keyboard", () => {
     expect(rows()).toEqual([{ ...DESK, rate: null, remark: null }]);
   });
 
+  it("opens the search with Enter on an empty item, and only there", async () => {
+    const { user } = setup([{ ...DESK, item: null }, CHAIR]);
+    await user.click(cell("Quantity", 1));
+    await user.keyboard("{Shift>}{Tab}{/Shift}");
+    expect(cell("Item", 1)).toHaveFocus();
+    await user.keyboard("{Enter}");
+    await user.keyboard("oak");
+    expect(await screen.findByRole("option", { name: /Oak desk/ })).toBeInTheDocument();
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("option")).not.toBeInTheDocument());
+
+    // An item that is there does not stand in the way of the next row.
+    await user.click(cell("Quantity", 2));
+    await user.keyboard("{Shift>}{Tab}{/Shift}{Enter}");
+    await waitFor(() => expect(cell("Item", 3)).toHaveFocus());
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+  });
+
+  it("leaves the arrows to a date", async () => {
+    const day: FieldDef = { name: "day", type: "date", label: "Day" };
+    const { user } = setup([{ day: "2026-03-01" }, { day: "2026-03-02" }], {
+      def: { ...LINES, options: { fields: [day] } },
+      viewColumns: [],
+    });
+    await user.click(cell("Day", 1));
+    await user.keyboard("{ArrowDown}");
+    expect(cell("Day", 1)).toHaveFocus();
+  });
+
+  it("opens the row for a text with line breaks, which a cell would swallow", async () => {
+    registerDefaultWidgets(frontendRegistry);
+    const text = "Handle with care.\nThis side up.";
+    const { user, onRows } = setup([{ ...DESK, remark: text }], { viewColumns: [] });
+    await user.click(cell("Remark", 1));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByLabelText("Remark")).toHaveValue(text);
+    expect(onRows).not.toHaveBeenCalled();
+  });
+
+  it("leaves Ctrl+Alt alone: AltGr types letters with it", async () => {
+    const { user, onRows } = setup([DESK, CHAIR]);
+    await user.click(cell("Quantity", 1));
+    await user.keyboard("{Control>}{Alt>}{ArrowDown}{Enter}{/Alt}{/Control}");
+    expect(onRows).not.toHaveBeenCalled();
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  });
+
+  it("tells screen readers which cells have to be filled in", () => {
+    setup([DESK]);
+    expect(cell("Quantity", 1)).toHaveAttribute("aria-required", "true");
+    expect(cell("Rate", 1)).not.toHaveAttribute("aria-required", "true");
+  });
+
   it("skips computed columns with Tab", async () => {
     const { user } = setup([DESK, CHAIR]);
     await user.click(cell("Rate", 1));
@@ -186,6 +240,23 @@ describe("undoing", () => {
     await user.click(cell("Quantity", 1));
     await user.keyboard("{Control>}a{/Control}5{Tab}{Shift>}{Tab}{/Shift}8{Escape}");
     expect(rows()?.[0]).toMatchObject({ qty: "5" });
+  });
+
+  it("takes no input while the document is saved, and does not go behind the save", async () => {
+    const onRows = vi.fn<(rows: Row[]) => void>();
+    const user = userEvent.setup();
+    const grid = (busy: boolean) => <Harness initial={[DESK]} onRows={onRows} disabled={busy} />;
+    const { rerender } = render(grid(false));
+    await user.click(cell("Quantity", 1));
+    await user.keyboard("{Control>}a{/Control}5");
+
+    rerender(grid(true));
+    expect(cell("Quantity", 1)).toBeDisabled();
+    rerender(grid(false));
+    expect(cell("Quantity", 1)).toBeEnabled();
+    // The browser keeps the focus in the cell or the form gives it back.
+    fireEvent.keyDown(cell("Quantity", 1), { key: "Escape" });
+    expect(onRows.mock.lastCall?.[0]).toEqual([{ ...DESK, qty: "5" }]);
   });
 
   it("takes an untouched new row away again", async () => {
@@ -227,6 +298,39 @@ describe("row commands", () => {
     await user.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
     expect(rows()).toEqual([]);
     expect(screen.getByRole("button", { name: "Add row" })).toHaveFocus();
+  });
+
+  it("keeps the focus in its row while rows without an id move and go", async () => {
+    const lines = ["1", "2", "3"].map((qty) => ({ item: "i-desk", qty }));
+    const { user, rows } = setup(lines);
+    // The control itself is the row's identity: a row that is known by its
+    // place would hand it to its neighbour.
+    const second = cell("Quantity", 2);
+    const third = cell("Quantity", 3);
+    await user.click(third);
+    await user.keyboard("{Alt>}{ArrowUp}{/Alt}");
+    expect(rows()?.map(({ qty }) => qty)).toEqual(["1", "3", "2"]);
+    expect(cell("Quantity", 2)).toBe(third);
+    expect(third).toHaveFocus();
+
+    await user.click(cell("Quantity", 1));
+    await user.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+    expect(rows()?.map(({ qty }) => qty)).toEqual(["3", "2"]);
+    expect(cell("Quantity", 1)).toBe(third);
+    expect(cell("Quantity", 2)).toBe(second);
+    expect(third).toHaveFocus();
+    expect(screen.getByText("Row 1 removed.")).toBeInTheDocument();
+  });
+
+  it("does nothing to a row that is not in the document yet but remove it", async () => {
+    const { user, onRows } = setup([DESK]);
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    await waitFor(() => expect(cell("Item", 2)).toHaveFocus());
+    await user.keyboard("{Control>}d{/Control}{Alt>}{ArrowUp}{/Alt}");
+    expect(cell("Item", 2)).toHaveFocus();
+    await user.keyboard("{Control>}{Shift>}{Backspace}{/Shift}{/Control}");
+    expect(screen.queryByLabelText("Item row 2")).not.toBeInTheDocument();
+    expect(onRows).not.toHaveBeenCalled();
   });
 
   it("offers the same commands in a menu, by mouse and with Shift+F10", async () => {
@@ -285,12 +389,34 @@ describe("what a row shows", () => {
     expect(screen.getByText("200")).toBeInTheDocument();
   });
 
-  it("marks computed cells as read-only, by shade and for screen readers", () => {
+  it("marks computed cells as read-only", () => {
     setup([DESK]);
-    const computed = screen.getByText("200").closest("td");
-    expect(computed).toHaveAttribute("aria-readonly", "true");
-    expect(computed).toHaveClass("bg-muted");
-    expect(cell("Rate", 1).closest("td")).not.toHaveClass("bg-muted");
+    expect(screen.getByRole("cell", { name: "200" })).toHaveAttribute("aria-readonly", "true");
+    expect(cell("Rate", 1).closest("td")).not.toHaveAttribute("aria-readonly");
+  });
+
+  it("shows amounts in the document's currency", () => {
+    const price: FieldDef = { name: "price", type: "currency", label: "Price" };
+    const fee: FieldDef = { ...price, name: "fee", label: "Fee", read_only: true };
+    setup([{ price: "12.5", fee: "3" }], {
+      def: { ...LINES, options: { fields: [price, fee] } },
+      viewColumns: [],
+      formValues: { currency_code: "EUR" },
+      locale: "en",
+    });
+    expect(cell("Price", 1)).toHaveValue("€12.50");
+    expect(screen.getByText("€3.00")).toBeInTheDocument();
+  });
+
+  it("lets the total that counts stand out, wherever it is", () => {
+    const totals = ["net", "grand", "open"].map((name) => ({
+      name,
+      type: "currency",
+      label: name,
+    }));
+    setup([DESK], { totals, headlineTotal: "grand", formValues: { grand: "7" } });
+    const region = within(screen.getByRole("region", { name: "Totals" }));
+    expect(region.getAllByRole("strong").map((text) => text.textContent)).toEqual(["grand", "7"]);
   });
 
   it("says so, neutrally, when the linked record may not be read", async () => {
@@ -317,6 +443,17 @@ describe("what a row shows", () => {
     expect(screen.getByText(/Row 2: Quantity is required/)).toBeInTheDocument();
     expect(screen.getByText(/Row 2, Remark: Too long/)).toBeInTheDocument();
     expect(cell("Quantity", 1)).not.toHaveAttribute("aria-invalid", "true");
+  });
+
+  it("leads from a problem without a cell of its own to the row's sheet", async () => {
+    const { user } = setup([DESK, CHAIR], {
+      rowErrors: [undefined, { qty: "Quantity is required", remark: "Too long" }],
+    });
+    // Row 1 has none, and the quantity can be corrected where it is.
+    await user.click(screen.getByRole("button", { name: "Open row 2" }));
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByLabelText("Remark")).toHaveValue("");
+    expect(within(sheet).getByText("Too long")).toBeInTheDocument();
   });
 });
 

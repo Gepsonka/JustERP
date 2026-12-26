@@ -360,6 +360,23 @@ describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (lan
       expect(screen.queryByText(/was read as/)).not.toBeInTheDocument();
     });
 
+    it("does not make one number of two pasted cells", async () => {
+      const user = userEvent.setup();
+      const { input, sent } = await places[place]!();
+      await user.click(input);
+      const before = (input as HTMLInputElement).value;
+      await user.paste("1\t2");
+      expect(sent()).toBeUndefined();
+      expect(input).toHaveValue(before);
+      expect(screen.getByText(/Several cells were copied/)).toBeInTheDocument();
+
+      // One cell comes with a line break at its end.
+      await user.clear(input);
+      await user.paste("12\r\n");
+      expect(sent()).toBe("12");
+      expect(screen.queryByText(/Several cells were copied/)).not.toBeInTheDocument();
+    });
+
     it("explains nothing while a number is typed", async () => {
       const user = userEvent.setup();
       const { input } = await places[place]!();

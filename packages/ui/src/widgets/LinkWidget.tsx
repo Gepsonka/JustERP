@@ -22,7 +22,7 @@ import {
 import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
-import { type LoadLabel, useLinkLabel, writeLinkLabelCache } from "./link-labels.js";
+import { type LoadLabel, linkTitleText, useLinkLabel, writeLinkLabelCache } from "./link-labels.js";
 import { moveFocus } from "./move-focus.js";
 import { linkProblem } from "./pending-links.js";
 import { PendingLinksScope, usePendingLink, usePendingLinks } from "./PendingLinksScope.js";
@@ -31,7 +31,7 @@ import { searchLocally, useLinkSearch } from "./useLinkSearch.js";
 /** One searchable target of a `link` field. */
 export interface LinkOption {
   id: string;
-  /** Display title (the target's title field, else `name`, else the id). */
+  /** Display title (the target's title field, else `name`), `""` for a record without one. */
   label: string;
   /** Naming-series `name` shown next to the title when it differs. */
   name?: string | null;
@@ -120,10 +120,10 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const storedLabel = useLinkLabel(selectedId, extra.loadLabel);
   const filled = selectedId !== null || typed !== null;
   const inCell = appearance === "cell";
+  const titleOf = (option: LinkOption): string => linkTitleText(t, { title: option.label });
+  const foundOption = options.find(({ id }) => id === selectedId);
   const selectedLabel =
-    selectedId === null
-      ? null
-      : (options.find((option) => option.id === selectedId)?.label ?? storedLabel ?? "…");
+    selectedId === null ? null : foundOption === undefined ? storedLabel : titleOf(foundOption);
 
   /** Searching again takes over from an answer that is still on its way. */
   function openWith(text: string): void {
@@ -307,7 +307,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
                 )}
                 aria-hidden="true"
               />
-              <span className="truncate">{option.label}</span>
+              <span className="truncate">{titleOf(option)}</span>
               {option.name !== undefined && option.name !== null && option.name !== "" && (
                 <span className="ml-auto shrink-0 text-xs text-muted-foreground">
                   {option.name}

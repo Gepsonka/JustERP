@@ -2,7 +2,13 @@
  * Titles of linked records, for every place that shows a link: form fields,
  * the rows of a table, lists, boards and the activity feed.
  */
-import { ApiError, recordTitle, type EntityMeta, type FieldDef } from "@justerp/engine";
+import {
+  ApiError,
+  recordTitle,
+  type Document,
+  type EntityMeta,
+  type FieldDef,
+} from "@justerp/engine";
 import type { QueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 import { entityMetaQuery } from "../engine/metadata.js";
@@ -30,6 +36,11 @@ export async function targetMeta(target: string, source: MetaSource): Promise<En
     entityMetaQuery(source.queryClient, target, source.language),
   );
   return cached.data;
+}
+
+/** What a linked record is called, `""` when it has no name: never its id. */
+export function linkTitle(meta: EntityMeta, record: Record<string, unknown>): string {
+  return recordTitle(meta, record as Document) ?? "";
 }
 
 /**
@@ -60,7 +71,7 @@ export async function fetchTitles(
     return new Map(
       pages.flatMap((page) =>
         page.items.flatMap((record) =>
-          typeof record.id === "string" ? [[record.id, recordTitle(meta, record) ?? ""]] : [],
+          typeof record.id === "string" ? [[record.id, linkTitle(meta, record)]] : [],
         ),
       ) as [string, string][],
     );

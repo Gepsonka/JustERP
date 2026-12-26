@@ -2,6 +2,7 @@ import { parseDecimalInput, type WidgetProps } from "@justerp/engine";
 import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
+import { NumberNotice } from "./NumberNotice.js";
 import { useNumberDraft } from "./useNumberDraft.js";
 
 /** Format an integer with locale grouping for display. */
@@ -45,23 +46,27 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <Input
-          id={controlId}
-          type="text"
-          inputMode="numeric"
-          value={input.text}
-          placeholder={def.options?.placeholder ?? undefined}
-          required={def.required}
-          aria-required={def.required}
-          aria-invalid={error !== undefined}
-          aria-describedby={describedBy}
-          disabled={locked}
-          readOnly={props.readOnly}
-          className={errorClass(error)}
-          onFocus={input.onFocus}
-          onChange={(event) => input.onType(event.target.value)}
-          onBlur={input.onBlur}
-        />
+        <>
+          <Input
+            id={controlId}
+            type="text"
+            inputMode="numeric"
+            value={input.text}
+            placeholder={def.options?.placeholder ?? undefined}
+            required={def.required}
+            aria-required={def.required}
+            aria-invalid={error !== undefined}
+            aria-describedby={describedBy}
+            disabled={locked}
+            readOnly={props.readOnly}
+            className={errorClass(error)}
+            onFocus={input.onFocus}
+            onChange={(event) => input.onType(event.target.value)}
+            onPaste={input.onPaste}
+            onBlur={input.onBlur}
+          />
+          <NumberNotice text={input.notice} />
+        </>
       )}
     </FieldShell>
   );

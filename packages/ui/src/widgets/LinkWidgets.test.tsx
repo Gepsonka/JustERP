@@ -1,12 +1,12 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
 import type { FieldDef } from "@justerp/engine";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
-import { clearLinkLabelCache, LINK_LABEL_TTL_MS } from "./link-labels.js";
+import { clearLinkLabelCache, LINK_LABEL_RETRY_MS, LINK_LABEL_TTL_MS } from "./link-labels.js";
 import { LinkWidget, type LinkOption } from "./LinkWidget.js";
 
 const customers: LinkOption[] = [
@@ -278,6 +278,65 @@ describe("LinkWidget", () => {
     expect(await screen.findByRole("combobox", { name: "Customer" })).toHaveTextContent(
       "Not available",
     );
+  });
+
+  it("says that a title could not be loaded, and tries again on its own", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      let working = false;
+      const loadLabel = vi.fn(() =>
+        working ? Promise.resolve("Resolved Co") : Promise.reject(new Error("500")),
+      );
+      const field = <LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />;
+      const { unmount } = render(field);
+      const shown = () => screen.getByRole("combobox", { name: "Customer" });
+      // Not "Not available": that would read as a question of rights.
+      await waitFor(() => expect(shown()).toHaveTextContent("Could not load"));
+
+      // The failure is not remembered: the next page asks at once.
+      unmount();
+      render(field);
+      await waitFor(() => expect(loadLabel).toHaveBeenCalledTimes(2));
+
+      working = true;
+      await act(() => vi.advanceTimersByTimeAsync(LINK_LABEL_RETRY_MS));
+      expect(shown()).toHaveTextContent("Resolved Co");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("stops asking for a title when the field is gone", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const loadLabel = vi.fn(() => Promise.reject(new Error("500")));
+      const { unmount } = render(
+        <LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />,
+      );
+      await screen.findByText("Could not load");
+      unmount();
+      await vi.advanceTimersByTimeAsync(LINK_LABEL_RETRY_MS * 10);
+      expect(loadLabel).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("calls a record without a name the same in the list and once it is picked", async () => {
+    const user = userEvent.setup();
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={() => {}}
+        onSearch={() => Promise.resolve([{ id: "c-blank", label: "" }])}
+        searchDelay={0}
+      />,
+    );
+    await user.click(screen.getByRole("combobox", { name: "Customer" }));
+    await user.keyboard("x");
+    expect(await screen.findByRole("option")).toHaveTextContent("No name");
+    expect(document.body).not.toHaveTextContent("c-blank");
   });
 
   it("is worked with the keyboard alone: type, Tab picks and moves on, Backspace clears", async () => {

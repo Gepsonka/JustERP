@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { useUiText } from "../text.js";
+import { type UiText, useUiText } from "../text.js";
 
 /** Resolves the title of a stored id: `null` when it cannot be read, `""` when it has none. */
 export type LoadLabel = (id: string, signal: AbortSignal) => Promise<string | null>;
@@ -38,46 +38,69 @@ export function writeLinkLabelCache(id: string, label: string | null): void {
   linkLabelCache.set(id, { label, at: Date.now() });
 }
 
+/** What came of looking up a title: the title as {@link LoadLabel} gives it, or none yet. */
+export type FoundTitle = { title: string | null } | "loading" | "failed";
+
 /**
- * Display title of a stored link id: `null` while it loads, a neutral text
- * when the record is gone, hidden from this user or has no name. The id itself
- * shows only where nobody can resolve it (no loader): it means nothing to people.
+ * The text for a linked record, the same wherever a link shows. Never its id:
+ * that means nothing to people.
+ */
+export function linkTitleText(t: UiText["t"], found: FoundTitle): string {
+  if (found === "loading") return "…";
+  if (found === "failed") return t("ui.link.title_failed");
+  if (found.title === null) return t("ui.link.unavailable");
+  return found.title === "" ? t("ui.link.unnamed") : found.title;
+}
+
+/** First wait before a failed look-up is repeated; it doubles every time. */
+export const LINK_LABEL_RETRY_MS = 2_000;
+
+/**
+ * Display title of a stored link id, `null` without an id. The id itself
+ * shows only where nobody can resolve it (no loader).
  */
 export function useLinkLabel(id: string | null, loadLabel: LoadLabel | undefined): string | null {
   const { t } = useUiText();
-  const [loaded, setLoaded] = useState<{ id: string; label: string | null } | null>(null);
+  const [loaded, setLoaded] = useState<{ id: string; found: FoundTitle } | null>(null);
   // The caller builds a fresh loader every render; only a new id reloads.
   const loader = useRef(loadLabel);
   useEffect(() => {
     loader.current = loadLabel;
   });
   useEffect(() => {
-    const load = loader.current;
-    if (id === null || load === undefined) return;
-    const cached = readLinkLabelCache(id);
+    if (id === null) return;
     const controller = new AbortController();
     const { signal } = controller;
-    const label =
-      cached !== undefined
-        ? Promise.resolve(cached)
-        : load(id, signal).then((found) => {
-            if (!signal.aborted) writeLinkLabelCache(id, found);
-            return found;
-          });
-    label
-      // A failed lookup is not remembered: the next mount asks again.
-      .catch(() => null)
-      .then((found) => {
-        if (!signal.aborted) setLoaded({ id, label: found });
-      })
-      .catch(() => undefined);
-    return () => controller.abort();
+    let retry: ReturnType<typeof setTimeout> | undefined;
+    const look = async (wait: number): Promise<void> => {
+      const load = loader.current;
+      if (load === undefined) return;
+      try {
+        let title = readLinkLabelCache(id);
+        if (title === undefined) {
+          title = await load(id, signal);
+          if (signal.aborted) return;
+          writeLinkLabelCache(id, title);
+        }
+        setLoaded({ id, found: { title } });
+      } catch {
+        if (signal.aborted) return;
+        // Not remembered: whoever asks next gets a new try, and so does this one.
+        setLoaded({ id, found: "failed" });
+        retry = setTimeout(() => void look(wait * 2), wait);
+      }
+    };
+    void look(LINK_LABEL_RETRY_MS);
+    return () => {
+      controller.abort();
+      clearTimeout(retry);
+    };
   }, [id]);
 
   if (id === null) return null;
+  if (loaded?.id === id) return linkTitleText(t, loaded.found);
   // The cache answers at once: a title known on the page never flashes in late.
-  const label = loaded?.id === id ? loaded.label : readLinkLabelCache(id);
-  if (label === undefined) return loadLabel === undefined ? id : null;
-  if (label === null) return t("ui.link.unavailable");
-  return label === "" ? t("ui.link.unnamed") : label;
+  const title = readLinkLabelCache(id);
+  if (title !== undefined) return linkTitleText(t, { title });
+  return loadLabel === undefined ? id : linkTitleText(t, "loading");
 }

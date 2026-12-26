@@ -31,6 +31,8 @@ export interface TableWidgetExtra {
   viewColumns?: LayoutNode[];
   /** Amount fields of the parent document to show below the rows. */
   totals?: FieldDef[];
+  /** Name of the total that stands out. */
+  headlineTotal?: string;
   /** Validation messages by row and column. */
   rowErrors?: RowErrors;
   /** Called when a row is opened for editing and when it is closed. */
@@ -133,6 +135,7 @@ function TableField(props: WidgetProps & TableWidgetExtra): JSX.Element {
             )}
             <TableTotals
               totals={props.totals ?? []}
+              headline={props.headlineTotal}
               values={props.formValues ?? {}}
               currency={currency}
               locale={props.locale}

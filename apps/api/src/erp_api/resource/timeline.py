@@ -35,12 +35,14 @@ from __future__ import annotations
 import base64
 import binascii
 import json
+from collections.abc import Mapping
 from datetime import datetime
 from typing import Any
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.engine import EngineHandle
+from erp_core.metadata.compiler import CompiledField
 
 from erp_api.models import READABLE_STANDARD_FIELDS
 from erp_api.resource.children import _child_request
@@ -116,19 +118,30 @@ def _is_empty(value: Any) -> bool:
     return value is None or value in ("", [], {})
 
 
+def _is_id(value: Any) -> bool:
+    if not isinstance(value, str) or len(value) != 36:
+        return False
+    try:
+        UUID(value)
+    except ValueError:
+        return False
+    return True
+
+
 def _change_entries(
     action: str,
     diff: dict[str, Any],
     *,
     readable: set[str],
-    labels: dict[str, str],
+    fields: Mapping[str, CompiledField],
 ) -> list[dict[str, Any]]:
     """Map one audit diff to visible ``changes`` entries.
 
     Inserts and deletes carry the full row (old ``None`` / new ``None``
     respectively); updates carry ``{field: {old, new}}`` pairs. ``custom``
-    is expanded to its own keys; system columns and fields that were empty
-    and still are stay out.
+    is expanded to its own keys. System columns stay out, and so do fields
+    that were empty and still are, and record ids that are no links: a client
+    can show the title of a link, but only the id of the others.
     """
 
     def visible(field: str) -> bool:
@@ -139,10 +152,17 @@ def _change_entries(
     def entry(field: str, old: Any, new: Any) -> dict[str, Any]:
         return {
             "field": field,
-            "label": labels.get(field) or _STANDARD_LABELS.get(field, field),
+            "label": fields[field].label if field in fields else _STANDARD_LABELS.get(field, field),
             "old": old,
             "new": new,
         }
+
+    def telling(change: dict[str, Any]) -> bool:
+        old, new = change["old"], change["new"]
+        if _is_empty(old) and _is_empty(new):
+            return False
+        field = fields.get(change["field"])
+        return (field is not None and field.type == "link") or not (_is_id(old) or _is_id(new))
 
     def expand_custom(old: Any, new: Any) -> list[dict[str, Any]]:
         old_map = old if isinstance(old, dict) else {}
@@ -164,7 +184,7 @@ def _change_entries(
                 changes.extend(expanded)
                 continue
             changes.append(entry(field, None if old_none else value, value if old_none else None))
-        return _telling(changes)
+        return [change for change in changes if telling(change)]
     for field, transition in diff.items():
         if field in _SYSTEM_COLUMNS or (field != "custom" and not visible(field)):
             continue
@@ -176,14 +196,7 @@ def _change_entries(
         if not isinstance(transition, dict):
             continue
         changes.append(entry(field, transition.get("old"), transition.get("new")))
-    return _telling(changes)
-
-
-def _telling(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """The changes without the fields that were empty and still are."""
-    return [
-        change for change in changes if not (_is_empty(change["old"]) and _is_empty(change["new"]))
-    ]
+    return [change for change in changes if telling(change)]
 
 
 async def read_timeline(
@@ -230,7 +243,7 @@ async def read_timeline(
     shared = str(shared_by) in await shared_document_ids(engine, entity_key=entity_key)
     if shared:
         readable |= level0_field_names(bundle.entity)
-    labels = {field.name: field.label for field in bundle.entity.fields}
+    fields = {field.name: field for field in bundle.entity.fields}
     schema_table = f"{bundle.schema}.{bundle.table}"
     show_system = _ADMIN_ROLE in engine.roles
 
@@ -269,7 +282,7 @@ async def read_timeline(
         changes = (
             []
             if row["action"] in _SYSTEM_ACTIONS
-            else _change_entries(row["action"], diff, readable=readable, labels=labels)
+            else _change_entries(row["action"], diff, readable=readable, fields=fields)
         )
         if kind == "updated" and not changes:
             continue  # every visible change is hidden: omit, don't show empty
@@ -303,7 +316,7 @@ async def read_timeline(
         ) | set(CHILD_LINK_COLUMNS)
         if shared:
             child_readable |= level0_field_names(child_bundle.entity)
-        child_labels = {field.name: field.label for field in child_bundle.entity.fields}
+        child_fields = {field.name: field for field in child_bundle.entity.fields}
         child_rows = await engine.tx.connection.fetch(
             "SELECT id, action, diff::text AS diff, actor, created_at, document_id"
             " FROM audit.change_log"
@@ -329,7 +342,7 @@ async def read_timeline(
                 else [
                     change
                     for change in _change_entries(
-                        row["action"], diff, readable=child_readable, labels=child_labels
+                        row["action"], diff, readable=child_readable, fields=child_fields
                     )
                     if change["field"] not in CHILD_LINK_COLUMNS
                 ]

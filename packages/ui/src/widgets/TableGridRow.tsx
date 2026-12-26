@@ -1,4 +1,4 @@
-import { fieldLabel } from "@justerp/engine";
+import { type FieldDef, fieldLabel } from "@justerp/engine";
 import {
   ArrowDown,
   ArrowUp,
@@ -140,7 +140,7 @@ function TableGridRowInner({
         </th>
         {columns.map(({ def, width }) => {
           const value = row[def.name];
-          const readOnly = locked || def.read_only === true || def.type === "computed";
+          const readOnly = locked || isComputed(def);
           const problem = errors[def.name];
           return (
             <TableCell
@@ -201,22 +201,49 @@ function TableGridRowInner({
         <TableRow className="hover:bg-transparent">
           <TableCell className="border-e border-border p-0" />
           <TableCell colSpan={columns.length + 1} className="px-2 pb-2 pt-1">
-            {problems.map(([column, message]) => (
-              <p
-                key={column}
-                id={messageId(column)}
-                role="alert"
-                className="flex items-center gap-1 text-sm text-destructive"
-              >
-                <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
-                {problemText(t, index + 1, view.labels[column] ?? column, message)}
-              </p>
-            ))}
+            {problems.map(([column, message]) => {
+              const text = (
+                <p
+                  key={column}
+                  id={messageId(column)}
+                  role="alert"
+                  className="flex items-center gap-1 text-sm text-destructive"
+                >
+                  <CircleAlert className="size-4 shrink-0" aria-hidden="true" />
+                  {problemText(t, index + 1, view.labels[column] ?? column, message)}
+                </p>
+              );
+              if (columns.some(({ def }) => def.name === column && !isComputed(def))) return text;
+              // No cell to correct it in: the way there is the row's sheet. A
+              // failed save finds this place by the attribute.
+              return (
+                <div
+                  key={column}
+                  data-form-problem=""
+                  className="flex flex-wrap items-center gap-2"
+                >
+                  {text}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => view.run("open", rowKey)}
+                  >
+                    {t("ui.table.open_row_number", { row: index + 1 })}
+                  </Button>
+                </div>
+              );
+            })}
           </TableCell>
         </TableRow>
       )}
     </LinkRow>
   );
+}
+
+/** The server fills it in. */
+function isComputed(column: FieldDef): boolean {
+  return column.read_only === true || column.type === "computed";
 }
 
 /** "Row 2, Rate: …", without naming the column twice when the message does. */

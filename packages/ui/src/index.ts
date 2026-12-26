@@ -169,7 +169,13 @@ export type { DynamicLinkValue, DynamicLinkWidgetExtra } from "./widgets/Dynamic
 export { IntWidget } from "./widgets/IntWidget.js";
 export { JsonWidget } from "./widgets/JsonWidget.js";
 export { LinkWidget } from "./widgets/LinkWidget.js";
-export { LINK_LABEL_TTL_MS, clearLinkLabelCache, useLinkLabel } from "./widgets/link-labels.js";
+export {
+  LINK_LABEL_TTL_MS,
+  clearLinkLabelCache,
+  linkTitleText,
+  useLinkLabel,
+} from "./widgets/link-labels.js";
+export type { FoundTitle } from "./widgets/link-labels.js";
 export type { LinkOption, LinkWidgetExtra } from "./widgets/LinkWidget.js";
 export { PendingLinks, linkProblem } from "./widgets/pending-links.js";
 export type { LinkPlace, PendingLink } from "./widgets/pending-links.js";
@@ -186,6 +192,8 @@ export { SelectWidget } from "./widgets/SelectWidget.js";
 export { TableWidget } from "./widgets/TableWidget.js";
 export type { TableWidgetExtra } from "./widgets/TableWidget.js";
 export type { RowErrors } from "./widgets/TableCards.js";
+export { FieldText } from "./widgets/FieldText.js";
+export type { FieldTextProps } from "./widgets/FieldText.js";
 export { formatFieldValue } from "./widgets/field-display.js";
 export type { FieldDisplayOptions } from "./widgets/field-display.js";
 export { ChartCardShell, ChartDataTable } from "./components/charts/ChartCardShell.js";

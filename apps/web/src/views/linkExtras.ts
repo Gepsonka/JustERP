@@ -1,9 +1,9 @@
-import { useI18n, type FieldDef } from "@justerp/engine";
+import { useI18n, type EntityMeta, type FieldDef } from "@justerp/engine";
 import type { DynamicLinkWidgetExtra, LinkOption, LinkWidgetExtra } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback } from "react";
 import { getApi } from "../app/api.js";
-import { linkTarget, loadLinkTitle, targetMeta, type MetaSource } from "./linkTitles.js";
+import { linkTarget, linkTitle, loadLinkTitle, targetMeta, type MetaSource } from "./linkTitles.js";
 
 export type LinkExtras = Partial<LinkWidgetExtra> & Partial<DynamicLinkWidgetExtra>;
 
@@ -13,19 +13,13 @@ function targetList(def: FieldDef): string[] {
   return raw.filter((item): item is string => typeof item === "string");
 }
 
-/** Display title for one search hit: the target title field, else `name`, else the id. */
-function toLinkOption(
-  item: Record<string, unknown>,
-  titleField: string | null | undefined,
-): LinkOption {
-  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-  const id = String(item.id ?? "");
-  const name = typeof item.name === "string" ? item.name : null;
-  const title = titleField !== undefined && titleField !== null ? item[titleField] : undefined;
+/** One search hit, under the name it will have once it is picked. */
+function toLinkOption(meta: EntityMeta, item: Record<string, unknown>): LinkOption {
+  const { id, name } = item;
   return {
-    id,
-    label: typeof title === "string" && title !== "" ? title : (name ?? id),
-    ...(name !== null ? { name } : {}),
+    id: typeof id === "string" ? id : "",
+    label: linkTitle(meta, item),
+    ...(typeof name === "string" ? { name } : {}),
   };
 }
 
@@ -36,9 +30,8 @@ async function searchTarget(
   signal: AbortSignal,
 ): Promise<LinkOption[]> {
   const meta = await targetMeta(target, source);
-  const titleField = meta.title_field ?? meta.search_fields?.[0];
   const result = await getApi().searchLinks(target, query, { signal });
-  return result.items.map((item) => toLinkOption(item, titleField));
+  return result.items.map((item) => toLinkOption(meta, item));
 }
 
 /**

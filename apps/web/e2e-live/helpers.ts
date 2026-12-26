@@ -106,8 +106,11 @@ export async function pickItem(page: Page, row: number, itemName: string): Promi
 export async function binQty(page: Page, itemName: string): Promise<number> {
   await page.goto("/app/inventory.Bin");
   await expect(page.getByRole("columnheader", { name: "Quantity" })).toBeVisible();
-  // Linked records show "…" until their names have arrived.
-  await expect(page.getByRole("table")).not.toContainText("…");
+  // Counting before the items have their names would take a slow (or failed)
+  // answer for "no stock".
+  const cell = page.getByRole("table").getByRole("cell");
+  await expect(cell.first()).toBeVisible();
+  await expect(cell.filter({ hasText: /^(…|Could not load)$/ })).toHaveCount(0);
   const row = page.getByRole("row").filter({ hasText: itemName });
   // No row yet (e.g. an item never received): the balance is zero.
   if ((await row.count()) === 0) return 0;

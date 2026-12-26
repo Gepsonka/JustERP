@@ -1367,7 +1367,10 @@ function FieldControlInner({
   const linkExtras = useLinkExtras();
   const values = watch();
   const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
-  if (!shouldShowField(def.depends_on ?? null, values, { user: null, today })) return null;
+  const applies = (field: FieldDef): boolean =>
+    shouldShowField(field.depends_on ?? null, values, { user: null, today });
+  if (!applies(def)) return null;
+  const shownTotals = totals.filter(applies);
   if (Widget === undefined) {
     return (
       <p role="note" className="text-sm text-muted-foreground">
@@ -1416,7 +1419,7 @@ function FieldControlInner({
             </>
           );
         }
-        return (
+        const control = (
           <>
             <Resolved
               def={def}
@@ -1445,7 +1448,8 @@ function FieldControlInner({
                     viewColumns: columns,
                     // Phones repeat them below every table, where the next
                     // section is far away; one place is enough beside a grid.
-                    totals: compact || def.name === totalsTable ? totals : [],
+                    totals: compact || def.name === totalsTable ? shownTotals : [],
+                    headlineTotal: headlineTotal(shownTotals)?.name,
                     totalsStale: fieldState.isDirty,
                     rowErrors: rowErrors(fieldState.error),
                     onEditingChange: onRowOpenChange,
@@ -1454,6 +1458,12 @@ function FieldControlInner({
             />
             {lockNote}
           </>
+        );
+        // Rows need the width of the whole section, also in a form without a view.
+        return def.type === "table" ? (
+          <div className="col-span-full min-w-0">{control}</div>
+        ) : (
+          control
         );
       }}
     />

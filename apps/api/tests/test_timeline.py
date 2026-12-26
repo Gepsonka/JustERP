@@ -657,7 +657,14 @@ async def test_history_leaves_out_bookkeeping_but_keeps_the_events(
         app,
         "POST",
         f"/api/v1/resource/{PARENT}",
-        json={"title": "Desk", "lines": [{"item_code": "OAK", "qty": 2}]},
+        json={
+            "title": "Desk",
+            "lines": [
+                {"item_code": "OAK", "qty": 2},
+                # A record id in a field that is no link: nobody can read it.
+                {"item_code": str(uuid.uuid4()), "qty": 3},
+            ],
+        },
     )
     doc = created.json()
     submitted = await _request(
@@ -672,11 +679,9 @@ async def test_history_leaves_out_bookkeeping_but_keeps_the_events(
 
     [creation] = [item for item in items if item["kind"] == "created" and "child" not in item]
     assert {change["label"] for change in creation["changes"]} == {"Name", "Title"}
-    [row] = [item for item in items if "child" in item]
-    assert {(change["label"], change["new"]) for change in row["changes"]} == {
-        ("Item", "OAK"),
-        ("Qty", 2),
-    }
+    rows = [item["changes"] for item in items if "child" in item]
+    shown = [{(change["label"], change["new"]) for change in changes} for changes in rows]
+    assert sorted(shown, key=len) == [{("Qty", 3)}, {("Item", "OAK"), ("Qty", 2)}]
     [submission] = [item for item in items if item["kind"] == "submitted"]
     assert submission["changes"] == []
 

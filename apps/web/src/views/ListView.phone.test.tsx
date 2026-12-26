@@ -181,6 +181,16 @@ describe("<ListView> on a phone", () => {
     expect(card(/ORD-0001/)).not.toHaveTextContent("Order date");
   });
 
+  it("says when titles could not be loaded", async () => {
+    server.use(
+      http.get(`/api/v1/resource/${ITEM}`, () => HttpResponse.json({}, { status: 500 })),
+      ...fakeBackend(ITEM, { meta: itemMeta, records: [] }),
+    );
+    renderWithProviders(<ListView entity={ORDER} />);
+    await screen.findByRole("link", { name: /ORD-0001/ });
+    await waitFor(() => expect(card(/ORD-0001/)).toHaveTextContent("Main itemCould not load"));
+  });
+
   it("colours the workflow state the way the workflow says", async () => {
     const workflow = {
       workflow: "W",
