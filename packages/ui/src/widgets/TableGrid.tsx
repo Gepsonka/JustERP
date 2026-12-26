@@ -18,7 +18,7 @@ import { useUiText } from "../text.js";
 import { type RowCommand, arrowsLeaveControl, opensMenu, rowCommand } from "./grid-keys.js";
 import type { GridColumn } from "./table-columns.js";
 import type { RowErrors } from "./TableCards.js";
-import { type CellContext, isNumberColumn } from "./TableGridCell.js";
+import { type CellContext, isNarrowColumn, isNumberColumn } from "./TableGridCell.js";
 import { type GridView, TableGridRow } from "./TableGridRow.js";
 import type { ChildRow, TableRows } from "./useTableRows.js";
 
@@ -310,6 +310,8 @@ export function TableGrid(props: TableGridProps): JSX.Element {
                   className={cn(
                     "border-e border-border px-2",
                     isNumberColumn(column) && "text-end",
+                    // Still grows with its content; what is left goes to names and texts.
+                    isNarrowColumn(column) && "w-24",
                   )}
                 >
                   {fieldLabel(column)}
