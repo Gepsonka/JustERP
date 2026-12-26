@@ -1,9 +1,10 @@
 """Default print formats shipped as module data (issue #51, §1 of scope).
 
 ``ensure_default_formats`` is idempotent: it inserts the module formats
-a tenant does not already have (matched by ``(entity_key, title)``) and
-never touches tenant rows — edited copies and disables survive
-upgrades. It only seeds formats for entities that exist for the tenant
+a tenant does not already have and never touches the rows it has — new
+titles, edits, copies and disables survive upgrades. A shipped format is
+known by its ``key``, never by its title or name, which are the tenant's
+(issue #454). It only seeds formats for entities that exist for the tenant
 (``meta.entity``): printing never depends on another business module, so
 the CRM default appears only where CRM is enabled. Enabling CRM later
 does not retro-seed; the administrator copies the documented template
@@ -16,13 +17,14 @@ so the format and version tables stay Printing's own (issue #348).
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Mapping
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core.sdk import insert_many
 
-from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION, format_version_name
+from erp_printing.formats import new_format_name
+from erp_printing.service import PRINT_FORMAT
 
 __all__ = [
     "DEFAULT_FORMATS",
@@ -35,8 +37,10 @@ __all__ = [
 #: Service (and feature) other modules seed their default formats through.
 FORMATS_SERVICE: Final = "printing.formats"
 
-#: ``(entity_key, title, template, header, footer)``: one shipped default format.
-type DefaultFormat = tuple[str, str, str, str, str]
+#: One shipped format: ``key``, ``entity_key``, ``title``, ``template``,
+#: ``header_html`` and ``footer_html``. The key, ``<module>.<document>.<name>``,
+#: is for ever: change it, and every tenant gets the format once more.
+type DefaultFormat = Mapping[str, str]
 
 DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 <p>Customer record {{ doc.name }} &mdash; printed {{ now()|format_datetime }}</p>
@@ -56,15 +60,15 @@ DEFAULT_CUSTOMER_FOOTER: Final[str] = (
     """<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"""
 )
 
-#: ``(entity_key, title, template, header, footer)`` module defaults.
-DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
-    (
-        "crm.Customer",
-        "Standard Customer",
-        DEFAULT_CUSTOMER_TEMPLATE,
-        DEFAULT_CUSTOMER_HEADER,
-        DEFAULT_CUSTOMER_FOOTER,
-    ),
+DEFAULT_FORMATS: Final[tuple[DefaultFormat, ...]] = (
+    {
+        "key": "printing.customer.standard",
+        "entity_key": "crm.Customer",
+        "title": "Standard Customer",
+        "template": DEFAULT_CUSTOMER_TEMPLATE,
+        "header_html": DEFAULT_CUSTOMER_HEADER,
+        "footer_html": DEFAULT_CUSTOMER_FOOTER,
+    },
 )
 
 
@@ -80,61 +84,44 @@ async def seed_formats(
 
     Returns the titles that were inserted (empty when everything already
     exists or no listed entity is active). Rows are marked ``is_system``:
-    the API refuses to delete them (disable or copy). Each new format
-    gets its version 1 row, like a tenant save.
+    they cannot be deleted (disable or copy). A title the tenant already uses
+    for the entity gets a number, and a format becomes the default only where
+    the tenant has none, so an update changes nothing people print today.
     """
     existing = await connection.fetch(
-        "SELECT entity_key, title FROM printing.print_format"
+        "SELECT entity_key, title, shipped_key, is_default FROM printing.print_format"
         " WHERE tenant_id = $1 AND deleted_at IS NULL",
         tenant_id,
     )
-    have = {(row["entity_key"], row["title"]) for row in existing}
+    shipped = {row["shipped_key"] for row in existing}
+    titles = {(row["entity_key"], row["title"]) for row in existing}
+    with_default = {row["entity_key"] for row in existing if row["is_default"]}
     entity_rows = await connection.fetch(
         "SELECT key FROM meta.entity WHERE is_active AND table_name IS NOT NULL"
     )
     available = {row["key"] for row in entity_rows}
-    missing = [
-        {
-            "name": f"SYS-{entity_key}-{title}",
-            "entity_key": entity_key,
-            "title": title,
-            "template": template,
-            "header_html": header,
-            "footer_html": footer,
-            "paper_size": "A4",
-            "orientation": "portrait",
-            "is_default": True,
-            "disabled": False,
-            "is_system": True,
-            "template_version": 1,
-        }
-        for entity_key, title, template, header, footer in formats
-        if entity_key in available and (entity_key, title) not in have
-    ]
-    rows = await insert_many(connection, PRINT_FORMAT, missing, tenant_id=tenant_id)
-    # Pin version 1 so upgrades and renders share the same history shape
-    # as tenant formats (slice 1: every save is a version). The formats are
-    # new, so no version of theirs can exist yet.
-    await insert_many(
-        connection,
-        PRINT_FORMAT_VERSION,
-        [
+    missing: list[dict[str, Any]] = []
+    for item in formats:
+        entity_key = item["entity_key"]
+        if entity_key not in available or item["key"] in shipped:
+            continue
+        title, number = item["title"], 2
+        while (entity_key, title) in titles:
+            title, number = f"{item['title']} ({number})", number + 1
+        missing.append(
             {
-                "name": format_version_name(row["id"], 1),
-                "format_id": row["id"],
-                "version_number": 1,
-                "entity_key": row["entity_key"],
-                "title": row["title"],
-                "template": row["template"],
-                "header_html": row["header_html"],
-                "footer_html": row["footer_html"],
-                "paper_size": "A4",
-                "orientation": "portrait",
+                **{name: item[name] for name in ("template", "header_html", "footer_html")},
+                "name": new_format_name(),
+                "shipped_key": item["key"],
+                "entity_key": entity_key,
+                "title": title,
+                "is_default": entity_key not in with_default,
+                "is_system": True,
             }
-            for row in rows
-        ],
-        tenant_id=tenant_id,
-    )
+        )
+        titles.add((entity_key, title))
+        with_default.add(entity_key)
+    rows = await insert_many(connection, PRINT_FORMAT, missing, tenant_id=tenant_id)
     return [str(row["title"]) for row in rows]
 
 

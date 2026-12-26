@@ -337,9 +337,14 @@ never shows, filters, exports or writes it; the module's own code does:
 ```yaml
 internal_columns:
   - { name: format_id, type: link, target: printing.PrintFormat, required: true }
-  - { name: document_snapshot, type: json, default: {} }
+  - { name: shown_fields, type: json, default: [] }
   - { name: requested_by, type: uuid }
 ```
+
+The change history records internal columns like any other column of the row,
+and keeps them for ever. A copy of a document's values does not belong there:
+put it in a table of its own that is not audited, and delete it when the work is
+done (`printing.print_input` is an example).
 
 **A table that is no entity** (a job record, a log, a secret) gets a file of its
 own, `metadata/tables/<name>.yaml`, validated by `schemas/table.schema.json`:

@@ -6,7 +6,7 @@
 -- and composite tenant keys between tenants. Follows the 030 masterdata
 -- suite shape.
 begin;
-select plan(36);
+select plan(41);
 
 -- Tables
 select has_table('printing', 'print_format', 'printing.print_format exists');
@@ -35,7 +35,8 @@ select has_column('printing', 'print_job', 'entity_key', 'job has entity_key');
 select has_column('printing', 'print_job', 'document_id', 'job has document_id');
 select has_column('printing', 'print_job', 'document_version', 'job has document_version');
 select has_column('printing', 'print_job', 'format_version', 'job has format_version');
-select has_column('printing', 'print_job', 'document_snapshot', 'job has document_snapshot');
+select hasnt_column('printing', 'print_job', 'document_snapshot', 'a job, which is audited, does not keep the document');
+select has_column('printing', 'print_job', 'shown_fields', 'job has shown_fields');
 select has_column('printing', 'print_job', 'status', 'job has status');
 select has_column('printing', 'print_job', 'requested_by', 'job has requested_by');
 select has_column('printing', 'print_job', 'pdf_key', 'job has pdf_key');
@@ -43,7 +44,14 @@ select has_column('printing', 'print_job', 'pdf_size', 'job has pdf_size');
 select has_column('printing', 'print_job', 'error', 'job has error');
 select has_column('printing', 'print_job', 'finished_at', 'job has finished_at');
 
+-- What a waiting print shows
+select has_table('printing', 'print_input', 'printing.print_input exists');
+select col_is_pk('printing', 'print_input', array['tenant_id', 'print_id'], 'one input per print');
+
 -- Grants
+select ok(not has_table_privilege('public', 'printing.print_input',
+  'select, insert, update, delete, truncate, references, trigger'),
+  'public has no privileges on inputs');
 select ok(not has_table_privilege('public', 'printing.print_format',
   'select, insert, update, delete, truncate, references, trigger'),
   'public has no privileges on formats');
@@ -72,6 +80,14 @@ select throws_ok(
   $$insert into printing.print_format (tenant_id, name, entity_key, title, template)
      values ('00000000-0000-0000-0000-00000000000a', 'T-2', 'crm.Customer', 'Std', '<p>y</p>')$$,
   '23505'::char(5), null::text, 'duplicate format titles are rejected');
+
+
+-- An error is one of the reasons, never the text of an exception
+select throws_ok(
+  $$insert into printing.print_job (tenant_id, name, format_id, entity_key, document_id, error)
+     select tenant_id, 'J-1', id, entity_key, id, 'KeyError: secret' from printing.print_format
+     where tenant_id = '00000000-0000-0000-0000-00000000000a'$$,
+  '23514'::char(5), null::text, 'free error texts are rejected');
 
 select * from finish();
 rollback;

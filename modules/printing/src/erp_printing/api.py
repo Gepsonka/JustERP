@@ -9,8 +9,8 @@ Format management is Tenant Admin work (``write`` on
 ``printing.PrintFormat``); members read. Rendering a document needs the
 document's own ``read`` and ``print`` grants — record rules and field
 permissions apply through the single read path (:func:`read_document`),
-so a hidden or foreign-tenant document reads as 404, and the pinned
-snapshot contains exactly what the caller was allowed to see. Module
+so a hidden or foreign-tenant document reads as 404, and what is printed
+contains exactly what the caller was allowed to see. Module
 formats (``is_system``) follow the customization layering rule: disable
 or copy, never delete.
 
@@ -25,7 +25,7 @@ from __future__ import annotations
 
 import json
 import uuid
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from typing import Annotated, Any
 from uuid import UUID
@@ -40,45 +40,49 @@ from erp_core.sdk import (
     EngineHandle,
     EngineRegistries,
     Increment,
-    Ne,
-    ensure_any_grant,
     get_engine_registries,
     insert,
     insert_many,
     list_documents,
-    permission_bundle,
     read_document,
     update,
-    update_where,
 )
 from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
+from erp_printing.access import may_still_see, require_print, shown_fields
 from erp_printing.batches import (
     MAX_BATCH_DOCUMENTS,
     MAX_LIST_ROWS,
-    PRINT_BATCH,
-    download_url_for_batch,
     emit_batch_requested,
 )
-from erp_printing.sandbox import (
-    MAX_TEMPLATE_SIZE,
-    PrintTemplateError,
-    render_html_async,
-    validate_templates_async,
+from erp_printing.files import download_url
+from erp_printing.formats import (
+    ONE_DEFAULT,
+    PRINT_FORMAT_KEY,
+    VERSIONED,
+    check_format,
+    default_taken,
+    load_version,
+    new_format_name,
 )
+from erp_printing.prints import (
+    PRINT_BATCH,
+    PRINT_JOB,
+    FailureReason,
+    end_overdue,
+    hold_off_anonymization,
+    keep_input,
+)
+from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, render_html_async
 from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     PRINT_FORMAT,
-    PRINT_FORMAT_VERSION,
-    PRINT_JOB,
     PRINT_LOG,
     build_template_context,
-    download_url_for_job,
     emit_render_requested,
-    format_version_name,
     load_format_for_render,
     load_theme_for_print,
     page_options_from_format,
@@ -92,7 +96,7 @@ from erp_printing.service import (
 __all__ = ["router"]
 
 
-FORMAT = "printing.PrintFormat"
+FORMAT = PRINT_FORMAT_KEY
 JOB = "printing.PrintJob"
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
@@ -195,7 +199,7 @@ class PrintFormatCreate(BaseModel):
 
 
 class PrintFormatUpdate(BaseModel):
-    """Patch a format; template edits bump ``template_version``."""
+    """Patch a format; what changes the print bumps ``template_version``."""
 
     title: str | None = Field(default=None, min_length=1, max_length=200)
     template: str | None = Field(default=None, min_length=1, max_length=MAX_TEMPLATE_SIZE)
@@ -240,7 +244,10 @@ class RenderRequest(BaseModel):
 
 
 class JobOut(BaseModel):
-    """One print job: status now, presigned download when done."""
+    """One print job: status now, presigned download when done.
+
+    ``error`` is the reason of a failure, never the text of an exception.
+    """
 
     job_id: UUID
     status: str
@@ -249,7 +256,7 @@ class JobOut(BaseModel):
     format_id: UUID
     format_version: int
     document_version: int
-    error: str | None = None
+    error: FailureReason | None = None
     download_url: str | None = None
     pdf_size: int | None = None
 
@@ -263,15 +270,25 @@ class FieldInfo(BaseModel):
 
 
 class FormatVersionOut(BaseModel):
-    """One immutable format version (every save pins a row)."""
+    """One immutable format version: everything that decides what a print looks like."""
 
     version: int
     title: str
     template: str
     header_html: str
     footer_html: str
+    header_first_page_html: str
+    footer_first_page_html: str
     paper_size: str
     orientation: str
+    margin_top_mm: int
+    margin_bottom_mm: int
+    margin_left_mm: int
+    margin_right_mm: int
+    custom_width_mm: int | None = None
+    custom_height_mm: int | None = None
+    show_page_numbers: bool
+    show_watermark: bool
     created_at: datetime | None = None
 
 
@@ -321,7 +338,7 @@ class ListRenderRequest(BaseModel):
 
 
 class BatchOut(BaseModel):
-    """One batch/list job: progress now, download when done."""
+    """One batch/list job: progress now, download when done; ``error`` as on a print job."""
 
     batch_id: UUID
     status: str
@@ -329,7 +346,7 @@ class BatchOut(BaseModel):
     mode: str
     total: int
     done: int
-    error: str | None = None
+    error: FailureReason | None = None
     download_url: str | None = None
     result_size: int | None = None
     result_mime: str | None = None
@@ -338,9 +355,6 @@ class BatchOut(BaseModel):
 # --------------------------------------------------------------------------
 # Helpers
 # --------------------------------------------------------------------------
-
-_PAPER_SIZES = ("A3", "A4", "A5", "Letter", "Legal", "Custom")
-_ORIENTATIONS = ("portrait", "landscape")
 
 
 def _engine(
@@ -353,39 +367,6 @@ def _engine(
         user_id=UUID(ctx.user_id),
         roles=tuple(ctx.roles),
     )
-
-
-async def _validate_templates(*templates: str) -> None:
-    """Compile-check templates in the killable child (save-time validation).
-
-    Bombs pass compilation (nothing evaluates at compile time) and fail
-    at render; syntax errors and blocked constructs fail here with a 400.
-    """
-    try:
-        await validate_templates_async(*[source for source in templates if source])
-    except PrintTemplateError as exc:
-        raise errors.ValidationError(f"invalid template: {exc}") from exc
-
-
-def _check_paper(
-    paper_size: str | None,
-    orientation: str | None,
-    *,
-    custom_width_mm: int | None = None,
-    custom_height_mm: int | None = None,
-) -> None:
-    if paper_size is not None and paper_size not in _PAPER_SIZES:
-        raise errors.ValidationError(
-            f"invalid paper_size {paper_size!r}: expected one of {list(_PAPER_SIZES)}"
-        )
-    if orientation is not None and orientation not in _ORIENTATIONS:
-        raise errors.ValidationError(
-            f"invalid orientation {orientation!r}: expected one of {list(_ORIENTATIONS)}"
-        )
-    if paper_size == "Custom" and (custom_width_mm is None or custom_height_mm is None):
-        raise errors.ValidationError(
-            "Custom paper needs custom_width_mm and custom_height_mm (50-2000)"
-        )
 
 
 def _row_to_out(row: Any) -> PrintFormatOut:
@@ -433,16 +414,28 @@ async def _load_format_or_404(tx: TransactionContext, ctx: CurrentContext, forma
         raise errors.NotFound(f"unknown print format {format_id}") from exc
 
 
-async def _clear_other_defaults(
-    tx: TransactionContext, ctx: CurrentContext, *, entity_key: str, keep_id: UUID
-) -> None:
-    await update_where(
-        tx.connection,
-        PRINT_FORMAT,
-        {"is_default": False, "modified_at": NOW, "version": Increment(1)},
-        {"entity_key": entity_key, "id": Ne(keep_id), "is_default": True, "deleted_at": None},
-        tenant_id=UUID(ctx.tenant_id),
-    )
+async def _change_format(
+    tx: TransactionContext, ctx: CurrentContext, format_id: UUID, values: Mapping[str, Any]
+) -> Any:
+    """Store changed values of a format; the write hooks keep the version."""
+    try:
+        updated = await update(
+            tx.connection,
+            PRINT_FORMAT,
+            format_id,
+            {**values, "modified_at": NOW, "version": Increment(1)},
+            where={"deleted_at": None},
+            tenant_id=UUID(ctx.tenant_id),
+        )
+    except asyncpg.UniqueViolationError as exc:
+        if exc.constraint_name == ONE_DEFAULT:
+            raise default_taken() from exc
+        raise errors.ConflictError(
+            f"another print format of this entity is titled {values.get('title')!r}"
+        ) from exc
+    if updated is None:
+        raise errors.NotFound(f"unknown print format {format_id}")
+    return updated
 
 
 async def _read_document_snapshot(
@@ -455,57 +448,6 @@ async def _read_document_snapshot(
         raise
     except errors.DomainError as exc:
         raise errors.ValidationError(f"cannot print {entity_key}: {exc}") from exc
-
-
-async def _require_document_print(
-    engine: EngineHandle, entity_key: str, *, document_id: UUID | None = None
-) -> None:
-    """Require the ``print`` right on the document entity (403 without it).
-
-    Read runs first (hidden rows read as 404 through the single read
-    path); this gate only checks the caller holds ``print`` at all, so a
-    hidden row still reads as 404 and a visible row without the grant
-    reads as 403. Tenant Admin keeps the grant through module permissions.
-    """
-    bundle = await permission_bundle(engine, entity_key)
-    await ensure_any_grant(
-        bundle, engine=engine, entity_key=entity_key, right="print", document_id=document_id
-    )
-
-
-async def _write_format_version(connection: Any, *, tenant_id: UUID, format_row: Any) -> None:
-    """Pin one immutable version row for the current format state.
-
-    Every save takes its own version number, so a row that already exists
-    is a conflict: the whole save rolls back instead of skipping the row.
-    """
-    version = int(format_row["template_version"] or 1)
-    try:
-        await insert(
-            connection,
-            PRINT_FORMAT_VERSION,
-            {
-                "name": format_version_name(format_row["id"], version),
-                "format_id": format_row["id"],
-                "version_number": version,
-                "entity_key": str(format_row["entity_key"]),
-                "title": str(format_row["title"]),
-                "template": str(format_row["template"] or ""),
-                "header_html": str(format_row["header_html"] or ""),
-                "footer_html": str(format_row["footer_html"] or ""),
-                "header_first_page_html": str(format_row.get("header_first_page_html") or ""),
-                "footer_first_page_html": str(format_row.get("footer_first_page_html") or ""),
-                "paper_size": str(format_row.get("paper_size") or "A4"),
-                "orientation": str(format_row.get("orientation") or "portrait"),
-                "show_page_numbers": bool(format_row.get("show_page_numbers", True)),
-                "show_watermark": bool(format_row.get("show_watermark", True)),
-            },
-            tenant_id=tenant_id,
-        )
-    except asyncpg.UniqueViolationError as exc:
-        raise errors.ConflictError(
-            f"version {version} of this print format already exists; reload and save again"
-        ) from exc
 
 
 async def _write_print_log(
@@ -658,7 +600,7 @@ async def _collect_list_rows(
     return rows[:limit], selected
 
 
-def _batch_to_out(row: Any, *, download_url: str | None = None) -> BatchOut:
+def _batch_out(row: Any) -> BatchOut:
     return BatchOut(
         batch_id=row["id"],
         status=str(row["status"]),
@@ -667,20 +609,43 @@ def _batch_to_out(row: Any, *, download_url: str | None = None) -> BatchOut:
         total=int(row["total"] or 0),
         done=int(row["done_count"] or 0),
         error=row["error"],
-        download_url=download_url,
+        download_url=_download_link(row["status"], row["result_key"]),
         result_size=row["result_size"],
         result_mime=row["result_mime"],
     )
 
 
-async def _batch_response(tx: TransactionContext, row: Any) -> BatchOut:
-    download_url: str | None = None
-    if row["status"] == "done" and row["result_key"]:
-        try:
-            download_url = download_url_for_batch(s3_settings_from_env(), row["result_key"])
-        except Exception:
-            download_url = None
-    return _batch_to_out(row, download_url=download_url)
+def _download_link(status: str, key: str | None) -> str | None:
+    """A link to the file of a finished print; ``None`` when the storage gives none."""
+    if status != "done" or not key:
+        return None
+    try:
+        return download_url(s3_settings_from_env(), key)
+    except Exception:
+        return None
+
+
+async def _may_have(
+    engine: EngineHandle,
+    ctx: RequestContext,
+    row: Any,
+    document_ids: Sequence[UUID],
+    *,
+    columns: Sequence[str] | None = None,
+) -> bool:
+    """Whether the caller may know of this print: their own, or any as an admin.
+
+    A finished one only while they may still see what its file shows.
+    """
+    if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
+        return False
+    return row["status"] != "done" or await may_still_see(
+        engine,
+        str(row["entity_key"]),
+        document_ids,
+        json.loads(row["shown_fields"]),
+        columns=columns,
+    )
 
 
 async def _sample_document(
@@ -786,7 +751,7 @@ async def _render_preview_html(
     )
 
 
-def _job_to_out(row: Any, *, download_url: str | None = None) -> JobOut:
+def _job_out(row: Any) -> JobOut:
     return JobOut(
         job_id=row["id"],
         status=row["status"],
@@ -796,7 +761,7 @@ def _job_to_out(row: Any, *, download_url: str | None = None) -> JobOut:
         format_version=row["format_version"],
         document_version=row["document_version"],
         error=row["error"],
-        download_url=download_url,
+        download_url=_download_link(row["status"], row["pdf_key"]),
         pdf_size=row["pdf_size"],
     )
 
@@ -852,33 +817,17 @@ async def create_format(
     ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate
 ) -> PrintFormatOut:
     """Create a tenant format (Tenant Admin; validates geometry and compiles)."""
-    _ = ctx
-    _check_paper(
-        body.paper_size,
-        body.orientation,
-        custom_width_mm=body.custom_width_mm,
-        custom_height_mm=body.custom_height_mm,
-    )
-    await _validate_templates(
-        body.template,
-        body.header_html,
-        body.footer_html,
-        body.header_first_page_html,
-        body.footer_first_page_html,
-    )
+    await check_format(body.model_dump())
     try:
-        compiled, _etag = await get_compiled_entity(
-            tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity
-        )
+        await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity)
     except errors.NotFound as exc:
         raise errors.ValidationError(f"unknown entity {body.entity!r}") from exc
-    _ = compiled
     try:
         row = await insert(
             tx.connection,
             PRINT_FORMAT,
             {
-                "name": f"PRINTF-{body.title}",
+                "name": new_format_name(),
                 "entity_key": body.entity,
                 "title": body.title,
                 "template": body.template,
@@ -904,13 +853,11 @@ async def create_format(
             tenant_id=UUID(ctx.tenant_id),
         )
     except asyncpg.UniqueViolationError as exc:
+        if exc.constraint_name == ONE_DEFAULT:
+            raise default_taken() from exc
         raise errors.ConflictError(
             f"a print format titled {body.title!r} already exists for {body.entity}"
         ) from exc
-    await _write_format_version(tx.connection, tenant_id=UUID(ctx.tenant_id), format_row=row)
-    if body.is_default:
-        await _clear_other_defaults(tx, ctx, entity_key=body.entity, keep_id=row["id"])
-        row = await _load_format_or_404(tx, ctx, row["id"])
     return _row_to_out(row)
 
 
@@ -963,93 +910,24 @@ async def get_format(ctx: ReadFormat, tx: TransactionContext, format_id: UUID) -
 async def update_format(
     ctx: WriteFormat, tx: TransactionContext, format_id: UUID, body: PrintFormatUpdate
 ) -> PrintFormatOut:
-    """Patch a format; template edits bump ``template_version`` (render pins it)."""
-    _ = ctx
+    """Patch a format; what changes the print becomes a new version (renders pin it)."""
     row = await _load_format_or_404(tx, ctx, format_id)
-    updates: dict[str, Any] = {}
-    for field in (
-        "title",
-        "template",
-        "header_html",
-        "footer_html",
-        "header_first_page_html",
-        "footer_first_page_html",
-        "paper_size",
-        "orientation",
-        "margin_top_mm",
-        "margin_bottom_mm",
-        "margin_left_mm",
-        "margin_right_mm",
-        "custom_width_mm",
-        "custom_height_mm",
-        "show_page_numbers",
-        "show_watermark",
-        "is_default",
-        "disabled",
-    ):
-        value = getattr(body, field)
-        if value is not None:
-            updates[field] = value
+    updates = {
+        name: value
+        for name in (*VERSIONED, "is_default", "disabled")
+        if (value := getattr(body, name)) is not None
+    }
     if not updates:
         return _row_to_out(row)
-    template_changed = any(
-        key in updates
-        for key in (
-            "template",
-            "header_html",
-            "footer_html",
-            "header_first_page_html",
-            "footer_first_page_html",
-        )
-    )
-    if template_changed:
-        await _validate_templates(
-            *(
-                updates[key]
-                for key in (
-                    "template",
-                    "header_html",
-                    "footer_html",
-                    "header_first_page_html",
-                    "footer_first_page_html",
-                )
-                if key in updates
-            )
-        )
-    _check_paper(
-        updates.get("paper_size") if "paper_size" in updates else None,
-        updates.get("orientation") if "orientation" in updates else None,
-        custom_width_mm=updates.get("custom_width_mm")
-        if "custom_width_mm" in updates
-        else (row.get("custom_width_mm") if updates.get("paper_size") == "Custom" else None),
-        custom_height_mm=updates.get("custom_height_mm")
-        if "custom_height_mm" in updates
-        else (row.get("custom_height_mm") if updates.get("paper_size") == "Custom" else None),
-    )
-    values: dict[str, Any] = dict(updates)
-    if template_changed:
-        values["template_version"] = Increment(1)
-    values |= {"modified_at": NOW, "version": Increment(1)}
-    try:
-        updated = await update(
-            tx.connection,
-            PRINT_FORMAT,
-            format_id,
-            values,
-            where={"deleted_at": None},
-            tenant_id=UUID(ctx.tenant_id),
-        )
-    except asyncpg.UniqueViolationError as exc:
-        raise errors.ConflictError("that title is already used for this entity") from exc
-    assert updated is not None
-    if template_changed:
-        await _write_format_version(
-            tx.connection, tenant_id=UUID(ctx.tenant_id), format_row=updated
-        )
-    if updates.get("is_default"):
-        await _clear_other_defaults(
-            tx, ctx, entity_key=str(updated["entity_key"]), keep_id=updated["id"]
-        )
+    to_check = dict(updates)
+    if "paper_size" in updates:
+        to_check = {
+            "custom_width_mm": row["custom_width_mm"],
+            "custom_height_mm": row["custom_height_mm"],
+            **updates,
+        }
+    await check_format(to_check)
+    updated = await _change_format(tx, ctx, format_id, updates)
     return _row_to_out(updated)
 
 
@@ -1061,12 +939,7 @@ async def update_format(
 )
 async def delete_format(ctx: DeleteFormat, tx: TransactionContext, format_id: UUID) -> Response:
     """Delete a tenant format (module formats: disable or copy, never delete)."""
-    _ = ctx
-    row = await _load_format_or_404(tx, ctx, format_id)
-    if row["is_system"]:
-        raise errors.ConflictError(
-            "module print formats cannot be deleted: disable them or save an edited copy"
-        )
+    await _load_format_or_404(tx, ctx, format_id)
     await update(
         tx.connection,
         PRINT_FORMAT,
@@ -1135,10 +1008,11 @@ async def render_document(
 
     Requires ``read`` and ``print`` on the document's entity: ownership
     and record rules apply, and another tenant's document reads as 404.
-    The permission-filtered snapshot is pinned on the job row, so the
-    worker renders exactly what the caller saw. A live job for the same
-    (document, format, document version, template version) is returned
-    instead of rendering twice. Queuing writes the print log (``pdf``).
+    What the caller may see of the document waits apart from the job until
+    the worker made the file, then it is deleted; the job keeps no values.
+    The caller's own live job for the same document, format, versions and
+    readable fields is returned instead of rendering twice; one that waited
+    too long is given up first. Queuing writes the print log (``pdf``).
     """
     engine = _engine(ctx, tx, registries)
     format_row = await _load_format_or_404(tx, ctx, format_id)
@@ -1146,64 +1020,49 @@ async def render_document(
         raise errors.ConflictError("this print format is disabled")
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
+    tenant_id = UUID(ctx.tenant_id)
+    await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
-    await _require_document_print(engine, body.entity, document_id=body.document_id)
+    await require_print(engine, body.entity, document_id=body.document_id)
     if not snapshot_size_ok(document):
         raise errors.ValidationError(
             f"document snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot be pinned"
         )
     await _require_render_available(tx)
-    tenant_id = UUID(ctx.tenant_id)
     document_version = int(document.get("version") or 1)
     format_version = int(format_row["template_version"] or 1)
-    existing = await tx.connection.fetchrow(
-        "SELECT id, status, entity_key, document_id, format_id, format_version,"
-        " document_version, error, pdf_key, pdf_size FROM printing.print_job"
-        " WHERE tenant_id = $1 AND entity_key = $2 AND document_id = $3"
-        " AND format_id = $4 AND document_version = $5 AND format_version = $6"
-        " AND status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL",
-        tenant_id,
-        body.entity,
-        body.document_id,
-        format_id,
-        document_version,
-        format_version,
-    )
+    same = {
+        "entity_key": body.entity,
+        "document_id": body.document_id,
+        "format_id": format_id,
+        "document_version": document_version,
+        "format_version": format_version,
+        "requested_by": UUID(ctx.user_id),
+        "shown_fields": json.dumps(shown_fields([document])),
+    }
+    existing = await _live_job(tx, tenant_id, same)
+    if existing is not None and await end_overdue(
+        tx.connection, PRINT_JOB, tenant_id=tenant_id, print_id=existing["id"]
+    ):
+        existing = None
     if existing is not None:
-        return await _job_response(tx, existing)
+        return _job_out(existing)
     try:
         row = await insert(
             tx.connection,
             PRINT_JOB,
             {
+                **same,
                 "name": f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex}",
-                "format_id": format_id,
-                "entity_key": body.entity,
-                "document_id": body.document_id,
-                "document_version": document_version,
-                "format_version": format_version,
-                "document_snapshot": json.dumps(document, default=str),
                 "status": "queued",
-                "requested_by": UUID(ctx.user_id),
             },
             tenant_id=tenant_id,
         )
     except asyncpg.UniqueViolationError:
-        existing = await tx.connection.fetchrow(
-            "SELECT id, status, entity_key, document_id, format_id, format_version,"
-            " document_version, error, pdf_key, pdf_size FROM printing.print_job"
-            " WHERE tenant_id = $1 AND entity_key = $2 AND document_id = $3"
-            " AND format_id = $4 AND document_version = $5 AND format_version = $6"
-            " AND status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL",
-            tenant_id,
-            body.entity,
-            body.document_id,
-            format_id,
-            document_version,
-            format_version,
-        )
+        existing = await _live_job(tx, tenant_id, same)
         assert existing is not None
-        return await _job_response(tx, existing)
+        return _job_out(existing)
+    await keep_input(tx.connection, tenant_id=tenant_id, print_id=row["id"], content=document)
     await emit_render_requested(tx.connection, tenant_id=tenant_id, job_id=row["id"])
     await _write_print_log(
         tx.connection,
@@ -1215,17 +1074,27 @@ async def render_document(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return await _job_response(tx, row)
+    return _job_out(row)
 
 
-async def _job_response(tx: TransactionContext, row: Any) -> JobOut:
-    download_url: str | None = None
-    if row["status"] == "done" and row["pdf_key"]:
-        try:
-            download_url = download_url_for_job(s3_settings_from_env(), row["pdf_key"])
-        except Exception:
-            download_url = None
-    return _job_to_out(row, download_url=download_url)
+async def _live_job(tx: TransactionContext, tenant_id: UUID, same: Mapping[str, Any]) -> Any:
+    """The job a repeated request would only repeat, or ``None``."""
+    return await tx.connection.fetchrow(
+        "SELECT id, status, entity_key, document_id, format_id, format_version,"
+        " document_version, error, pdf_key, pdf_size FROM printing.print_job"
+        " WHERE tenant_id = $1 AND entity_key = $2 AND document_id = $3"
+        " AND format_id = $4 AND document_version = $5 AND format_version = $6"
+        " AND requested_by = $7 AND shown_fields = $8::jsonb"
+        " AND status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL",
+        tenant_id,
+        same["entity_key"],
+        same["document_id"],
+        same["format_id"],
+        same["document_version"],
+        same["format_version"],
+        same["requested_by"],
+        same["shown_fields"],
+    )
 
 
 @router.get(
@@ -1234,20 +1103,26 @@ async def _job_response(tx: TransactionContext, row: Any) -> JobOut:
     summary="Print job status",
     operation_id="printing_get_job",
 )
-async def get_job(ctx: ReadJob, tx: TransactionContext, job_id: UUID) -> JobOut:
-    """Job status with a presigned download when done (own jobs, admins all)."""
+async def get_job(
+    ctx: ReadJob, tx: TransactionContext, registries: RegistriesContext, job_id: UUID
+) -> JobOut:
+    """Job status with a presigned download when done (own jobs, admins all).
+
+    A finished job is found only by who may still read and print what the
+    file shows.
+    """
     row = await tx.connection.fetchrow(
         "SELECT id, status, entity_key, document_id, format_id, format_version,"
-        " document_version, error, pdf_key, pdf_size, requested_by"
+        " document_version, error, pdf_key, pdf_size, requested_by, shown_fields"
         " FROM printing.print_job WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         job_id,
         UUID(ctx.tenant_id),
     )
-    if row is None:
+    if row is None or not await _may_have(
+        _engine(ctx, tx, registries), ctx, row, [row["document_id"]]
+    ):
         raise errors.NotFound(f"unknown print job {job_id}")
-    if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
-        raise errors.NotFound(f"unknown print job {job_id}")
-    return await _job_response(tx, row)
+    return _job_out(row)
 
 
 # --------------------------------------------------------------------------
@@ -1268,26 +1143,14 @@ async def list_versions(
     _ = ctx
     await _load_format_or_404(tx, ctx, format_id)
     rows = await tx.connection.fetch(
-        "SELECT version_number, title, template, header_html, footer_html,"
-        " paper_size, orientation, created_at FROM printing.print_format_version"
+        f"SELECT version_number AS version, {', '.join(VERSIONED)}, created_at"
+        " FROM printing.print_format_version"
         " WHERE tenant_id = $1 AND format_id = $2 AND deleted_at IS NULL"
         " ORDER BY version_number DESC",
         UUID(ctx.tenant_id),
         format_id,
     )
-    return [
-        FormatVersionOut(
-            version=int(row["version_number"]),
-            title=str(row["title"]),
-            template=str(row["template"]),
-            header_html=str(row["header_html"] or ""),
-            footer_html=str(row["footer_html"] or ""),
-            paper_size=str(row["paper_size"]),
-            orientation=str(row["orientation"]),
-            created_at=row["created_at"],
-        )
-        for row in rows
-    ]
+    return [FormatVersionOut(**dict(row)) for row in rows]
 
 
 @router.post(
@@ -1299,43 +1162,24 @@ async def list_versions(
 async def restore_version(
     ctx: WriteFormat, tx: TransactionContext, format_id: UUID, body: RestoreRequest
 ) -> PrintFormatOut:
-    """Copy an old version into the format as a new version (history kept)."""
-    _ = ctx
-    row = await _load_format_or_404(tx, ctx, format_id)
-    version = await tx.connection.fetchrow(
-        "SELECT title, template, header_html, footer_html, paper_size, orientation"
-        " FROM printing.print_format_version"
-        " WHERE tenant_id = $1 AND format_id = $2 AND version_number = $3"
-        " AND deleted_at IS NULL",
-        UUID(ctx.tenant_id),
-        format_id,
-        body.version,
-    )
-    if version is None:
-        raise errors.NotFound(f"unknown version {body.version} for format {format_id}")
-    await _validate_templates(str(version["template"]))
-    updated = await update(
-        tx.connection,
-        PRINT_FORMAT,
-        format_id,
-        {
-            "title": str(version["title"]),
-            "template": str(version["template"]),
-            "header_html": str(version["header_html"] or ""),
-            "footer_html": str(version["footer_html"] or ""),
-            "paper_size": str(version["paper_size"]),
-            "orientation": str(version["orientation"]),
-            "template_version": Increment(1),
-            "modified_at": NOW,
-            "version": Increment(1),
-        },
-        where={"deleted_at": None},
-        tenant_id=UUID(ctx.tenant_id),
-    )
-    assert updated is not None
-    await _write_format_version(tx.connection, tenant_id=UUID(ctx.tenant_id), format_row=updated)
-    _ = row
-    return _row_to_out(updated)
+    """Copy an old version into the format as a new version (history kept).
+
+    Everything a version holds comes back, the title too: when another format
+    of the entity has that title by now, the answer is a 409.
+    """
+    await _load_format_or_404(tx, ctx, format_id)
+    try:
+        version = await load_version(
+            tx.connection,
+            tenant_id=UUID(ctx.tenant_id),
+            format_id=format_id,
+            version=body.version,
+        )
+    except LookupError as exc:
+        raise errors.NotFound(f"unknown version {body.version} for format {format_id}") from exc
+    values = {name: version[name] for name in VERSIONED}
+    await check_format(values)
+    return _row_to_out(await _change_format(tx, ctx, format_id, values))
 
 
 @router.post(
@@ -1365,7 +1209,7 @@ async def format_html(
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
-    await _require_document_print(engine, body.entity, document_id=body.document_id)
+    await require_print(engine, body.entity, document_id=body.document_id)
     html = await _render_preview_html(engine, format_row, body.entity, document)
     await _write_print_log(
         tx.connection,
@@ -1431,12 +1275,14 @@ async def render_list(
     caller saw.
     """
     engine = _engine(ctx, tx, registries)
-    await _require_document_print(engine, body.entity)
+    await require_print(engine, body.entity)
     if body.mode if hasattr(body, "mode") else False:  # pragma: no cover - guard
         raise errors.ValidationError("unknown list mode")
     if body.columns is not None and len(body.columns) > 50:
         raise errors.ValidationError("at most 50 columns per list print")
     await _require_render_available(tx)
+    tenant_id = UUID(ctx.tenant_id)
+    await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     rows, columns = await _collect_list_rows(
         engine,
         body.entity,
@@ -1445,7 +1291,6 @@ async def render_list(
         columns=body.columns,
         limit=body.limit,
     )
-    tenant_id = UUID(ctx.tenant_id)
     batch = await insert(
         tx.connection,
         PRINT_BATCH,
@@ -1458,19 +1303,18 @@ async def render_list(
             "status": "queued",
             "total": len(rows),
             "done_count": 0,
-            "document_ids": [],
-            "list_params": json.dumps(
-                {
-                    "filters": body.filters,
-                    "order_by": body.order_by,
-                    "title": body.title or body.entity,
-                }
-            ),
-            "document_snapshots": json.dumps(rows, default=str),
+            "document_ids": [UUID(str(row["id"])) for row in rows],
+            "shown_fields": json.dumps(shown_fields(rows)),
             "list_columns": json.dumps(columns),
             "requested_by": UUID(ctx.user_id),
         },
         tenant_id=tenant_id,
+    )
+    await keep_input(
+        tx.connection,
+        tenant_id=tenant_id,
+        print_id=batch["id"],
+        content={"title": body.title or body.entity, "rows": rows},
     )
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
     await _write_print_log(
@@ -1483,7 +1327,7 @@ async def render_list(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return await _batch_response(tx, batch)
+    return _batch_out(batch)
 
 
 @router.post(
@@ -1536,8 +1380,10 @@ async def render_batch(
     if default_format is None:
         raise errors.ConflictError(f"no enabled print format for {body.entity}")
     engine = _engine(ctx, tx, registries)
-    await _require_document_print(engine, body.entity)
+    await require_print(engine, body.entity)
     await _require_render_available(tx)
+    tenant_id = UUID(ctx.tenant_id)
+    await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     snapshots: list[dict[str, Any]] = []
     for document_id in body.document_ids:
         snapshot = await _read_document_snapshot(engine, body.entity, document_id)
@@ -1546,7 +1392,6 @@ async def render_batch(
                 f"document {document_id} exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot print"
             )
         snapshots.append(snapshot)
-    tenant_id = UUID(ctx.tenant_id)
     format_id: UUID = default_format["id"]
     format_version = int(default_format["template_version"] or 1)
     batch = await insert(
@@ -1562,12 +1407,14 @@ async def render_batch(
             "total": len(snapshots),
             "done_count": 0,
             "document_ids": list(body.document_ids),
-            "list_params": "{}",
-            "document_snapshots": json.dumps(snapshots, default=str),
+            "shown_fields": json.dumps(shown_fields(snapshots)),
             "list_columns": "[]",
             "requested_by": UUID(ctx.user_id),
         },
         tenant_id=tenant_id,
+    )
+    await keep_input(
+        tx.connection, tenant_id=tenant_id, print_id=batch["id"], content={"rows": snapshots}
     )
     await emit_batch_requested(tx.connection, tenant_id=tenant_id, batch_id=batch["id"])
     log_rows: list[dict[str, Any]] = []
@@ -1588,7 +1435,7 @@ async def render_batch(
             )
         )
     await insert_many(tx.connection, PRINT_LOG, log_rows, tenant_id=tenant_id)
-    return await _batch_response(tx, batch)
+    return _batch_out(batch)
 
 
 @router.get(
@@ -1597,17 +1444,27 @@ async def render_batch(
     summary="Batch job status",
     operation_id="printing_get_batch",
 )
-async def get_batch(ctx: ReadJob, tx: TransactionContext, batch_id: UUID) -> BatchOut:
-    """Batch progress with a presigned download when done (own jobs, admins all)."""
+async def get_batch(
+    ctx: ReadJob, tx: TransactionContext, registries: RegistriesContext, batch_id: UUID
+) -> BatchOut:
+    """Batch progress with a presigned download when done (own jobs, admins all).
+
+    A finished batch is found only by who may still read and print all of it.
+    """
     row = await tx.connection.fetchrow(
         "SELECT id, status, entity_key, mode, total, done_count, error,"
-        " result_key, result_size, result_mime, requested_by"
+        " result_key, result_size, result_mime, requested_by,"
+        " document_ids, shown_fields, list_columns"
         " FROM printing.print_batch WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         batch_id,
         UUID(ctx.tenant_id),
     )
-    if row is None:
+    if row is None or not await _may_have(
+        _engine(ctx, tx, registries),
+        ctx,
+        row,
+        row["document_ids"],
+        columns=json.loads(row["list_columns"]) if row["mode"] == "list" else None,
+    ):
         raise errors.NotFound(f"unknown print batch {batch_id}")
-    if "Tenant Admin" not in ctx.roles and row["requested_by"] != UUID(ctx.user_id):
-        raise errors.NotFound(f"unknown print batch {batch_id}")
-    return await _batch_response(tx, row)
+    return _batch_out(row)
