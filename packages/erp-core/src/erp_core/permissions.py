@@ -45,6 +45,7 @@ from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.service_accounts import AccountAccess, Guarantor, Scope
 
 __all__ = [
+    "ADMIN_ROLES",
     "RIGHTS",
     "DocumentShareRow",
     "PermissionBundle",
@@ -70,6 +71,9 @@ __all__ = [
     "user_permission_filter",
     "writable_fields",
 ]
+
+#: The roles that administer a tenant: access, accounts and companies.
+ADMIN_ROLES: Final = frozenset({"Tenant Admin", "Administrator", "System Manager"})
 
 #: Rights the engine checks, in canonical order (§15.2, issue #92).
 RIGHTS: Final = (

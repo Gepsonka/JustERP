@@ -99,6 +99,37 @@ def test_load_rejects_mismatched_entity_module(tmp_path: Path) -> None:
         load_module_metadata("testmod", tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("line", "roles", "accepted"),
+    [
+        ("", ["Tenant Admin", "System Manager"], False),
+        ("people_only: true\n", ["Tenant Admin"], True),
+        ("people_only: false\n", ["Tenant Admin"], True),
+        ("", ["Tenant Admin", "Sales User"], True),
+        ("singleton: true\n", ["Tenant Admin"], True),
+        ("is_child: true\n", ["Tenant Admin"], True),
+        ("", [], True),
+    ],
+)
+def test_types_only_administrators_write_say_who_may_use_them(
+    tmp_path: Path, line: str, roles: list[str], accepted: bool
+) -> None:
+    """Such a type may configure the system, so nobody forgets service accounts."""
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
+        f"entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n{line}"
+    )
+    grants = [{"entity": "testmod.Thing", "role": role, "write": True} for role in roles]
+    # Whoever only reads changes nothing about the question.
+    grants.append({"entity": "testmod.Thing", "role": "All", "read": True})
+    (module_dir / "metadata" / "permissions.yaml").write_text(json.dumps({"permissions": grants}))
+    if accepted:
+        assert load_module_metadata("testmod", tmp_path).entities
+        return
+    with pytest.raises(MetadataValidationError, match=r"testmod\.Thing.*people_only"):
+        load_module_metadata("testmod", tmp_path)
+
+
 def test_load_rejects_view_for_unknown_entity(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "views").mkdir(parents=True)

@@ -3,6 +3,7 @@ entity: CurrencyRate
 module: masterdata
 table: masterdata.currency_rate
 label: Currency Rate
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: FX-.YYYY.-.#####

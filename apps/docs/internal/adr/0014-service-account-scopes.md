@@ -200,8 +200,11 @@ take away.
   when they create an account.
 - To link a customer or an item, an account needs `read` on those types, as a
   person does. A typical order integration has a handful of scopes.
-- A new record type that configures the system needs `people_only: true`. Nothing
-  can detect that by itself; the module guide and review have to.
+- A new record type that configures the system needs `people_only: true`. Where
+  only administrators may write, loading the metadata asks for a choice: without
+  `people_only` set to `true` or `false` it is an error. A type that other roles
+  write as well (label templates, reports) still depends on the module guide and
+  on review.
 - Opening a route to accounts is one line plus an entry in the test. Its handler
   must take its rights from the engine and not from role names.
 - The rights that accounts can't have yet (`import`, `print`, `email`) and the

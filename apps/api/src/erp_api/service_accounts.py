@@ -20,7 +20,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.kernel import KERNEL_NAME, account_admin
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import PermissionStore, granted_permlevels
+from erp_core.permissions import ADMIN_ROLES, PermissionStore, granted_permlevels
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.service_accounts import (
     MAX_LIMIT_VALUES,
@@ -192,8 +192,6 @@ class ScopeOptionsOut(BaseModel):
 # ---------------------------------------------------------------------------
 def _administer(ctx: CurrentContext) -> tuple[UUID, UUID]:
     """The tenant and the person, for administrators only."""
-    from erp_api.access import ADMIN_ROLES
-
     if not set(ctx.roles) & ADMIN_ROLES:
         raise errors.PermissionDenied("service accounts", "administer")
     return UUID(ctx.tenant_id), UUID(ctx.user_id)
