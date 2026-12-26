@@ -18,7 +18,7 @@ package (§9.11): the currency reads are feature-gated SQL.
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final
@@ -38,95 +38,30 @@ from erp_core.tax import (
 )
 
 from erp_invoicing.currency import (
-    DEFAULT_CURRENCY,
     RATE_PLACES,
     base_currency,
     currency_info,
+    normalize_currency,
     quote_rate,
     valid_currency_code,
 )
+from erp_invoicing.kinds import INVOICE_KINDS, InvoiceKind
 from erp_invoicing.money import (
     DEFAULT_PLACES,
     DEFAULT_ROUNDING,
     MAX_AMOUNT,
     to_decimal,
 )
+from erp_invoicing.shares import SourceShares
 from erp_invoicing.tax import optional_rate, store_tax_lines
 
 __all__ = [
-    "INVOICE_KINDS",
-    "PURCHASE_INVOICE",
-    "PURCHASE_INVOICE_LINE",
-    "SALES_INVOICE",
-    "SALES_INVOICE_LINE",
-    "InvoiceKind",
-    "kind_for",
     "load_invoice",
     "load_lines",
-    "normalize_currency",
     "recalculate",
     "stored_rate",
     "to_date",
 ]
-
-#: Entity keys owned by this module.
-SALES_INVOICE: Final = "invoicing.SalesInvoice"
-SALES_INVOICE_LINE: Final = "invoicing.SalesInvoiceLine"
-PURCHASE_INVOICE: Final = "invoicing.PurchaseInvoice"
-PURCHASE_INVOICE_LINE: Final = "invoicing.PurchaseInvoiceLine"
-INVOICE_SETTINGS: Final = "invoicing.InvoiceSettings"
-
-
-@dataclass(frozen=True, slots=True)
-class InvoiceKind:
-    """How one invoice entity maps to its tables and account column."""
-
-    entity: str
-    parent_table: str
-    line_table: str
-    party_field: str
-    party_type: str
-    line_account_field: str
-    header_sources: tuple[str, ...]
-    line_sources: tuple[str, ...]
-    receivable: bool
-    #: Whether lines have a discount (purchase orders have none to bill).
-    discounts: bool
-
-
-#: The two invoice documents and where their rows live.
-INVOICE_KINDS: Final = {
-    SALES_INVOICE: InvoiceKind(
-        entity=SALES_INVOICE,
-        parent_table="invoicing.sales_invoice",
-        line_table="invoicing.sales_invoice_line",
-        party_field="customer",
-        party_type="Customer",
-        line_account_field="income_account",
-        header_sources=("sales_order", "delivery_note"),
-        line_sources=("sales_order_line", "delivery_note_line"),
-        receivable=True,
-        discounts=True,
-    ),
-    PURCHASE_INVOICE: InvoiceKind(
-        entity=PURCHASE_INVOICE,
-        parent_table="invoicing.purchase_invoice",
-        line_table="invoicing.purchase_invoice_line",
-        party_field="supplier",
-        party_type="Supplier",
-        line_account_field="expense_account",
-        header_sources=("purchase_order", "purchase_receipt"),
-        line_sources=("purchase_order_line", "purchase_receipt_line"),
-        receivable=False,
-        discounts=False,
-    ),
-}
-
-
-def kind_for(entity: str) -> InvoiceKind:
-    """The mapping for ``entity`` (``KeyError`` is a wiring bug)."""
-    return INVOICE_KINDS[entity]
-
 
 #: Write-layer tables of the invoice headers and lines, by table name.
 INVOICE_WRITE_TABLES: Final = {
@@ -171,11 +106,6 @@ def parent_write_table(kind: InvoiceKind) -> Table:
 def line_write_table(kind: InvoiceKind) -> Table:
     """The write-layer :class:`Table` of ``kind``'s line rows."""
     return INVOICE_WRITE_TABLES[kind.line_table]
-
-
-def normalize_currency(value: object) -> str:
-    """Uppercase ISO currency code, an empty value reading as the default."""
-    return valid_currency_code(value) or DEFAULT_CURRENCY
 
 
 def stored_rate(value: object, *, field: str = "exchange_rate") -> Decimal | None:
@@ -467,9 +397,6 @@ async def recalculate(
                 code="invoicing.error.missing_exchange_rate",
                 params={"currency": currency, "base": base},
             )
-    # Imported here: the sources describe themselves with this module's kinds.
-    from erp_invoicing.shares import SourceShares
-
     priced = _price_lines(lines, places=places, rounding=rounding)
     source = await SourceShares.load(
         connection,

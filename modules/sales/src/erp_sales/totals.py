@@ -25,6 +25,7 @@ __all__ = [
     "Totals",
     "compute_totals",
     "price_line",
+    "stored_amounts",
     "sum_amounts",
 ]
 
@@ -101,6 +102,17 @@ def price_line(
         places=decimal_places,
         rounding=rounding,
     )
+
+
+def stored_amounts(row: Mapping[str, Any]) -> LineAmounts | None:
+    """What a saved delivery note line says; ``None`` when it states no amounts.
+
+    Its ``amount`` includes the tax.
+    """
+    if row["tax_amount"] is None:
+        return None
+    net = row["amount"] - row["tax_amount"]
+    return LineAmounts(net + row["discount_amount"], row["discount_amount"], row["tax_amount"])
 
 
 def sum_amounts(lines: Iterable[LineAmounts]) -> Totals:

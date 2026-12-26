@@ -216,3 +216,87 @@ async def test_a_delivery_at_another_price_is_priced_on_its_own(
     # another price does not count.
     rest = await _deliver(app, order, warehouse)
     assert rest["lines"][1]["amount"] == "42.33"
+
+
+async def _one_line_order(app: Any) -> tuple[dict[str, Any], str]:
+    """3 x 33.335 plus 27%: a single unit is 33.34, all three are 100.01."""
+    customer = await _create(app, "crm.Customer", {"customer_name": "One Co"})
+    item = await _create(app, "inventory.Item", {"item_code": "ONE", "item_name": "One"})
+    warehouse = await _create(app, "inventory.Warehouse", {"warehouse_name": "One Main"})
+    stock = await _create(
+        app,
+        "inventory.StockEntry",
+        {
+            "entry_type": "Receipt",
+            "posting_date": "2026-02-01",
+            "lines": [{"item": item["id"], "qty": "10", "target_warehouse": warehouse["id"]}],
+        },
+    )
+    await _act(app, "inventory.StockEntry", stock, "submit")
+    order = await _create(
+        app,
+        ORDER,
+        {
+            "customer": customer["id"],
+            "order_date": "2026-02-01",
+            "lines": [{"item": item["id"], "qty": "3", "rate": "33.335", "tax_rate": "27"}],
+        },
+    )
+    return await _act(app, ORDER, order, "submit"), warehouse["id"]
+
+
+async def _note(
+    app: Any, order: Mapping[str, Any], warehouse: str, *quantities: str
+) -> dict[str, Any]:
+    """A delivery note with one row for each of ``quantities``."""
+    [line] = order["lines"]
+    return await _create(
+        app,
+        DELIVERY,
+        {
+            "customer": order["customer"],
+            "sales_order": order["id"],
+            "posting_date": "2026-02-02",
+            "warehouse": warehouse,
+            "lines": [
+                {
+                    "item": line["item"],
+                    "qty": qty,
+                    "rate": line["rate"],
+                    "tax_rate": line["tax_rate"],
+                    "sales_order_line": line["id"],
+                }
+                for qty in quantities
+            ],
+        },
+    )
+
+
+async def test_a_cancelled_delivery_takes_nothing(sales_tenants: dict[str, Any]) -> None:
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    order, warehouse = await _one_line_order(app)
+    note = await _act(app, DELIVERY, await _note(app, order, warehouse, "1"), "submit")
+    await _act(app, DELIVERY, note, "cancel")
+    assert _totals(await _deliver(app, order, warehouse)) == _totals(order)
+
+
+async def test_a_saved_again_delivery_does_not_count_itself(
+    sales_tenants: dict[str, Any],
+) -> None:
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    order, warehouse = await _one_line_order(app)
+    note = await _note(app, order, warehouse, "1")
+    saved = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{DELIVERY}/{note['id']}",
+        json={"version": note["version"], "posting_date": "2026-02-03"},
+    )
+    assert saved.status_code == 200, saved.text
+    assert _totals(saved.json()) == _totals(note)
+
+
+async def test_rows_for_one_order_line_share_it(sales_tenants: dict[str, Any]) -> None:
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    order, warehouse = await _one_line_order(app)
+    assert _totals(await _note(app, order, warehouse, "1", "1", "1")) == _totals(order)

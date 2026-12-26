@@ -50,15 +50,18 @@ fields:
     type: currency
     label: Discount
     description: Line discount in the note's currency, computed by the server
+    read_only: true
 
   - name: tax_amount
     type: currency
     label: Tax
     description: Line tax in the note's currency, computed by the server
+    read_only: true
 
   - name: amount
     type: currency
     label: Amount
+    read_only: true
 
 checks:
   - name: ck_delivery_note_line_qty_positive

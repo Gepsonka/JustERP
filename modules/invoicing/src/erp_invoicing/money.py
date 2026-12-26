@@ -1,14 +1,12 @@
-"""Invoice money math: line amounts, legacy tax parity and allocation (issue #60).
+"""Invoice money math: rounding and allocation (issue #60).
 
 Pure functions over :class:`~decimal.Decimal` — never float. Rounding
 follows the invoice currency's own decimal places and rule (from
 ``masterdata.currency`` when that optional module is enabled, else two
 places half-up); the caller resolves those and passes them in.
 
-The tax engine (``erp_core.tax``) owns tax calculation. :func:`compute_totals`
-is kept as the legacy parity reference for the built-in simple provider and
-shares its percentage rule with the kernel; the document path prices lines
-with :mod:`erp_core.line_amounts` and stores the engine breakdown.
+Lines are priced with :mod:`erp_core.line_amounts`, and the tax engine
+(``erp_core.tax``) owns tax calculation.
 
 The general-ledger base legs always carry two decimals
 (``erp_accounting.rules.BASE_PLACES``), so :func:`allocate_cents`
@@ -18,12 +16,10 @@ and guarantees the legs add up exactly.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Sequence
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Final
 
-from erp_core.tax import simple_tax_amount
 from erp_core.tax.types import ROUNDINGS
 
 __all__ = [
@@ -32,9 +28,7 @@ __all__ = [
     "DEFAULT_ROUNDING",
     "MAX_AMOUNT",
     "ROUNDINGS",
-    "InvoiceTotals",
     "allocate_cents",
-    "compute_totals",
     "round_money",
     "to_decimal",
 ]
@@ -68,58 +62,6 @@ def round_money(value: Decimal, *, places: int, rounding: str = DEFAULT_ROUNDING
     except KeyError:
         mode = ROUND_HALF_UP
     return value.quantize(Decimal(1).scaleb(-places), rounding=mode)
-
-
-@dataclass(frozen=True, slots=True)
-class InvoiceTotals:
-    """Server-computed invoice amounts in the invoice currency."""
-
-    subtotal: Decimal
-    tax_total: Decimal
-    grand_total: Decimal
-    line_amounts: tuple[Decimal, ...]
-
-
-def compute_totals(
-    lines: Sequence[Mapping[str, object]],
-    *,
-    places: int,
-    rounding: str = DEFAULT_ROUNDING,
-) -> InvoiceTotals:
-    """Legacy parity helper: price lines and apply the simple percentage rule.
-
-    ``lines`` entries carry ``qty``, ``rate`` and ``tax_rate``. The tax uses
-    the kernel's one simple-provider formula (an unquantized percentage),
-    so this helper and the engine cannot drift. The document path uses
-    :mod:`erp_core.line_amounts` plus the engine breakdown instead.
-    """
-    amounts = tuple(
-        round_money(
-            to_decimal(line.get("qty")) * to_decimal(line.get("rate")),
-            places=places,
-            rounding=rounding,
-        )
-        for line in lines
-    )
-    tax_total = sum(
-        (
-            simple_tax_amount(
-                amount,
-                to_decimal(line.get("tax_rate")),
-                places=places,
-                rounding=rounding,
-            )
-            for line, amount in zip(lines, amounts, strict=True)
-        ),
-        Decimal(0),
-    )
-    subtotal = sum(amounts, Decimal(0))
-    return InvoiceTotals(
-        subtotal=subtotal,
-        tax_total=tax_total,
-        grand_total=subtotal + tax_total,
-        line_amounts=amounts,
-    )
 
 
 def allocate_cents(weights: Sequence[Decimal], total_cents: int) -> list[int]:

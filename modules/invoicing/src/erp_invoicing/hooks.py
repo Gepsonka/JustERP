@@ -43,12 +43,11 @@ from erp_invoicing.currency import (
     valid_currency_code,
 )
 from erp_invoicing.documents import (
-    InvoiceKind,
-    kind_for,
     parent_write_table,
     recalculate,
     to_date,
 )
+from erp_invoicing.kinds import InvoiceKind, kind_for
 from erp_invoicing.money import to_decimal
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]

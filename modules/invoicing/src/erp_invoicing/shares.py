@@ -23,15 +23,16 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
-from erp_core.line_amounts import LineAmounts, LinePart, part_amounts, price_amounts
+from erp_core.line_amounts import NOTHING, LineAmounts, LinePart, part_amounts, price_amounts
 
-from erp_invoicing.documents import InvoiceKind, normalize_currency
+from erp_invoicing.currency import normalize_currency
+from erp_invoicing.kinds import InvoiceKind
 from erp_invoicing.money import to_decimal
 from erp_invoicing.sources import (
-    SOURCES,
     SourceLevel,
     SourceSpec,
     billed_lines,
+    document_source,
     parse_id,
     source_service,
 )
@@ -49,7 +50,14 @@ class Share:
 
 @dataclass(frozen=True, slots=True)
 class _Terms:
-    """What a line is priced on before tax."""
+    """What a line is priced on before tax; only lines on the same terms share amounts.
+
+    The tax rate is not one of them, unlike on a delivery note
+    (``erp_sales.documents``): an invoice's tax comes from the tax provider,
+    which can apply another rate than the order's. Such a line still counts
+    towards the order's net, and ``_Source.tax_shared`` says whether the tax
+    can be shared too.
+    """
 
     currency: str
     rate: Decimal
@@ -76,8 +84,7 @@ class _Source:
 
     def add(self, line: Mapping[str, Any], amounts: LineAmounts) -> None:
         """Count an invoice line on this source's terms."""
-        # Without a rate on the source, the tax provider applies its own.
-        if self.tax_rate == 0 or to_decimal(line.get("tax_rate")) != self.tax_rate:
+        if to_decimal(line.get("tax_rate")) != self.tax_rate:
             self.tax_shared = False
         self.taken.append(LinePart(to_decimal(line.get("qty")), amounts))
 
@@ -94,6 +101,13 @@ class _Source:
             places=self.places,
             rounding=self.rounding,
         )
+
+    def left(self, qty: Decimal) -> LineAmounts | None:
+        """What ``qty`` more can take; ``None`` once more than the line is billed."""
+        if sum((part.qty for part in self.taken), qty) > self.qty:
+            return None
+        whole = self.amounts or self.price(self.qty)
+        return (whole - sum((part.amounts for part in self.taken), NOTHING)).at_least(NOTHING)
 
     def share(self, qty: Decimal) -> Share:
         """What ``qty`` more units take."""
@@ -121,13 +135,21 @@ def _link(line: Mapping[str, Any], name: str) -> UUID | None:
 class SourceShares:
     """The source lines of one invoice. Lines of an invoice are taken in order."""
 
-    def __init__(self, spec: SourceSpec, currency: str) -> None:
+    def __init__(
+        self,
+        spec: SourceSpec,
+        currency: str,
+        *,
+        orders: Mapping[UUID, _Source] | None = None,
+        documents: Mapping[UUID, _Source] | None = None,
+        order_of: Mapping[UUID, UUID] | None = None,
+    ) -> None:
+        """``order_of`` is the order line each delivery/receipt line fulfils."""
         self._spec = spec
         self._currency = currency
-        self._orders: dict[UUID, _Source] = {}
-        self._documents: dict[UUID, _Source] = {}
-        #: The order line each delivery/receipt line fulfils.
-        self._order_of: dict[UUID, UUID] = {}
+        self._orders = orders or {}
+        self._documents = documents or {}
+        self._order_of = order_of or {}
 
     @classmethod
     async def load(
@@ -149,14 +171,14 @@ class SourceShares:
         The source lines stay locked until the invoice is saved: two
         invoices saved at once would otherwise not see each other's amounts.
         """
-        spec = SOURCES["delivery-note" if kind.receivable else "purchase-receipt"]
-        shares = cls(spec, currency)
-        links = [shares._links(line) for line in lines]
+        spec = document_source(kind)
+        unlinked = cls(spec, currency)
+        links = [unlinked._links(line) for line in lines]
         document_ids = [document for _, document in links if document is not None]
         if not any(order or document for order, document in links):
-            return shares
+            return unlinked
         if features is None or not await features.available(spec.feature):
-            return shares
+            return unlinked
         service = source_service(spec, services)
 
         async def read(level: SourceLevel, ids: Sequence[UUID]) -> dict[UUID, Any]:
@@ -189,30 +211,32 @@ class SourceShares:
                 if row.parent_id in headers
             }
 
-        documents = await read("document", document_ids)
-        shares._order_of = {
-            line_id: row.order_line for line_id, row in documents.items() if row.order_line
+        document_rows = await read("document", document_ids)
+        order_of = {
+            line_id: row.order_line for line_id, row in document_rows.items() if row.order_line
         }
-        order_ids = sorted({order for line in lines if (order := shares._links(line)[0])})
+        linked = cls(spec, currency, order_of=order_of)
+        order_ids = sorted({order for line in lines if (order := linked._links(line)[0])})
         await service.lock_lines(connection, tenant_id=tenant_id, level="order", ids=order_ids)
         await service.lock_lines(
             connection, tenant_id=tenant_id, level="document", ids=document_ids
         )
-        shares._orders = await sources("order", await read("order", order_ids))
+        orders = await sources("order", await read("order", order_ids))
         # A receipt has no amounts of its own: its lines take from the order's.
-        shares._documents = await sources(
-            "document", {key: row for key, row in documents.items() if row.amounts is not None}
+        documents = await sources(
+            "document", {key: row for key, row in document_rows.items() if row.amounts is not None}
         )
+        shares = cls(spec, currency, orders=orders, documents=documents, order_of=order_of)
         for billed in await billed_lines(
             connection,
             tenant_id=tenant_id,
             spec=spec,
-            order_ids=list(shares._orders),
-            document_ids=list(shares._documents),
+            order_ids=list(orders),
+            document_ids=list(documents),
             exclude_invoice=invoice_id,
             services=services,
         ):
-            shares._count(billed.row, billed.order, billed.document)
+            shares.count(billed.row, billed.order, billed.document)
         return shares
 
     def _links(self, line: Mapping[str, Any]) -> tuple[UUID | None, UUID | None]:
@@ -224,7 +248,7 @@ class SourceShares:
             order = self._order_of.get(document)
         return order, document
 
-    def _count(
+    def count(
         self, row: Mapping[str, Any], order_id: UUID | None, document_id: UUID | None
     ) -> None:
         """Count another invoice's line against its sources."""
@@ -233,32 +257,49 @@ class SourceShares:
         amounts = LineAmounts(row["amount"] + discount, discount, to_decimal(tax))
         terms = _Terms.of(row, currency=normalize_currency(row["currency_code"]))
         for source in self._on_terms(terms, order_id, document_id):
-            source.add(row, amounts)
-            if tax is None:
-                source.tax_shared = False
+            if source is not None:
+                source.add(row, amounts)
+                if tax is None:  # from before the upgrade: how much is not known
+                    source.tax_shared = False
 
     def _on_terms(
         self, terms: _Terms, order_id: UUID | None, document_id: UUID | None
-    ) -> list[_Source]:
-        found = [
-            self._orders.get(order_id) if order_id is not None else None,
-            self._documents.get(document_id) if document_id is not None else None,
-        ]
-        return [source for source in found if source is not None and source.terms == terms]
+    ) -> tuple[_Source | None, _Source | None]:
+        """The order line and the delivery line, each only if it has these ``terms``."""
+        order = self._orders.get(order_id) if order_id is not None else None
+        document = self._documents.get(document_id) if document_id is not None else None
+        return (
+            order if order is not None and order.terms == terms else None,
+            document if document is not None and document.terms == terms else None,
+        )
 
     def take(self, line: Mapping[str, Any]) -> Share | None:
         """``line``'s share, or ``None`` when it bills no source line on its terms.
 
         The line that completes the order takes what is left of the order.
         Otherwise a delivery note's line counts before the order's, because
-        the invoice then shows what that delivery note shows.
+        the invoice then shows what that delivery note shows, unless the
+        note has another tax rate, such as none. It takes no more than the
+        order has left, which direct invoices of the order can have reduced.
         """
         qty = to_decimal(line.get("qty"))
-        sources = self._on_terms(_Terms.of(line, currency=self._currency), *self._links(line))
-        if not sources:
+        terms = _Terms.of(line, currency=self._currency)
+        order, document = self._on_terms(terms, *self._links(line))
+        if document is not None and (
+            order is None
+            or not (order.completes(qty) or document.tax_rate != to_decimal(line.get("tax_rate")))
+        ):
+            share = document.share(qty)
+            left = order.left(qty) if order is not None else None
+            if order is not None and left is not None:
+                if not (order.tax_shared and order.tax_rate == document.tax_rate):
+                    left = replace(left, tax=share.amounts.tax)
+                share = replace(share, amounts=share.amounts.at_most(left))
+        elif order is not None:
+            share = order.share(qty)
+        else:
             return None
-        order_first = len(sources) == 1 or sources[0].completes(qty)
-        share = sources[0 if order_first else -1].share(qty)
-        for source in sources:
-            source.add(line, share.amounts)
+        for source in (order, document):
+            if source is not None:
+                source.add(line, share.amounts)
         return share

@@ -57,6 +57,22 @@ class LineAmounts:
             self.gross - other.gross, self.discount - other.discount, self.tax - other.tax
         )
 
+    def at_most(self, other: LineAmounts) -> LineAmounts:
+        """The smaller net, discount and tax of the two."""
+        return self._each(min, other)
+
+    def at_least(self, other: LineAmounts) -> LineAmounts:
+        """The larger net, discount and tax of the two."""
+        return self._each(max, other)
+
+    def _each(self, pick: Callable[[Decimal, Decimal], Decimal], other: LineAmounts) -> LineAmounts:
+        discount = pick(self.discount, other.discount)
+        return LineAmounts(
+            gross=pick(self.net, other.net) + discount,
+            discount=discount,
+            tax=pick(self.tax, other.tax),
+        )
+
 
 #: The sum of no lines.
 NOTHING: Final = LineAmounts(Decimal(0), Decimal(0), Decimal(0))
@@ -97,16 +113,23 @@ def part_amounts(
     """Price ``qty`` units of ``whole``, of which ``taken`` are already priced.
 
     ``price`` prices any quantity on the line's own terms. The part that
-    completes the line takes exactly what is left of ``whole``. A part is
-    never negative: when earlier parts already took more than their share
-    (they were cancelled and replaced in another order), it is priced on its
-    own.
+    completes the line takes exactly what is left of ``whole``.
+
+    Until then the parts together never take more than ``whole``, nor does a
+    part take less than nothing: ``whole`` can be a share itself, worth less
+    than its own arithmetic, and earlier parts can hold more than the quantity
+    so far is worth after some were cancelled and billed again. Net, discount
+    and tax are limited separately, so the last part always finds what it needs.
+    Beyond the whole quantity, a part has its own price.
     """
     reached, before = qty, NOTHING
     for part in taken:
         reached += part.qty
         before += part.amounts
-    amounts = (whole.amounts if reached == whole.qty else price(reached)) - before
-    if min(amounts.gross, amounts.discount, amounts.net, amounts.tax) < 0:
-        return price(qty)
-    return amounts
+    if reached == whole.qty:
+        target = whole.amounts
+    elif reached < whole.qty:
+        target = price(reached).at_most(whole.amounts)
+    else:
+        target = price(reached)
+    return (target - before).at_least(NOTHING)

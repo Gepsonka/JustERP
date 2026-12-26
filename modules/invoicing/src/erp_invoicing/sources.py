@@ -37,7 +37,7 @@ import asyncpg
 from erp_core import errors
 from erp_core.services import get_service_registry
 
-from erp_invoicing.documents import (
+from erp_invoicing.kinds import (
     INVOICE_KINDS,
     PURCHASE_INVOICE,
     SALES_INVOICE,
@@ -59,6 +59,7 @@ __all__ = [
     "SourceSpec",
     "billed_lines",
     "billed_quantities",
+    "document_source",
     "item_names",
     "open_lines",
     "parse_id",
@@ -135,7 +136,7 @@ class SourceSpec:
         """
         if self.document is not None:
             return self
-        return SOURCES[_DOCUMENT_SOURCE[self.invoice_kind.entity]]
+        return document_source(self.invoice_kind)
 
 
 _SALES_KIND = INVOICE_KINDS[SALES_INVOICE]
@@ -232,6 +233,11 @@ def source_service(spec: SourceSpec, services: Any = None) -> Any:
             f"{spec.feature} is not registered; is {spec.module_label} installed?"
         )
     return service
+
+
+def document_source(kind: InvoiceKind) -> SourceSpec:
+    """The delivery/receipt spec of ``kind``, which knows both source levels."""
+    return SOURCES[_DOCUMENT_SOURCE[kind.entity]]
 
 
 def source_for(name: str) -> SourceSpec:
@@ -460,19 +466,24 @@ async def billed_lines(
 
 
 def _open_line(line: Any, *, order: Any | None, remaining: Decimal) -> dict[str, object]:
-    """One line to bill, on its own terms; what it does not state is the order line's."""
+    """One line to bill, on its own terms; what it does not state is the order line's.
 
-    def term(name: str) -> Decimal:
+    A tax rate of 0 is a line's default and states nothing. Neither does a
+    discount of 0 on a line without amounts of its own.
+    """
+
+    def term(name: str, *, zero_is_stated: bool = True) -> Decimal:
         value = getattr(line, name)
-        return to_decimal(getattr(order, name) if value is None and order is not None else value)
+        stated = value is not None and (zero_is_stated or value != 0)
+        return to_decimal(value if stated or order is None else getattr(order, name))
 
     return {
         "id": line.id,
         "item": line.item,
         "qty": to_decimal(line.qty),
         "rate": term("rate"),
-        "discount_percent": term("discount_percent"),
-        "tax_rate": term("tax_rate"),
+        "discount_percent": term("discount_percent", zero_is_stated=line.amounts is not None),
+        "tax_rate": term("tax_rate", zero_is_stated=False),
         "remaining": remaining,
     }
 
@@ -520,8 +531,9 @@ async def _document_lines(
     delivery/receipt line itself and what is unbilled on the order line
     it fulfils, so invoicing the order first also closes the matching
     delivery/receipt quantity (and vice versa). A delivery note line is
-    billed at its own rate, discount and tax rate; a receipt line states
-    only a rate, so the rest is the order line's.
+    billed at its own rate, discount and tax rate, or at the order line's
+    tax rate when it has none; a receipt line states only a rate, so the
+    rest is the order line's.
     """
     service = source_service(spec, services)
     lines = await service.lines_of(

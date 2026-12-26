@@ -37,6 +37,7 @@ from erp_sales.totals import (
     DEFAULT_ROUNDING,
     Totals,
     price_line,
+    stored_amounts,
     sum_amounts,
 )
 
@@ -188,7 +189,11 @@ class _OrderLine:
 
 
 def _terms(row: Mapping[str, Any]) -> tuple[object, ...]:
-    """What a line is priced on; lines on other terms do not share amounts."""
+    """What a line is priced on; lines on other terms do not share amounts.
+
+    The tax rate is one of them, unlike on an invoice (``erp_invoicing.shares``):
+    a delivery note always taxes a line at the rate it states.
+    """
     return (
         row["currency_code"] or "USD",
         row["rate"],
@@ -238,18 +243,14 @@ class _OrderShares:
             " FROM sales.delivery_note_line l"
             " JOIN sales.delivery_note n ON n.id = l.parent_id AND n.tenant_id = l.tenant_id"
             " WHERE l.tenant_id = $1 AND l.sales_order_line = ANY($2::uuid[]) AND n.id <> $3"
-            " AND n.docstatus <> 2 AND l.tax_amount IS NOT NULL"
+            " AND n.docstatus <> 2"
             " AND l.deleted_at IS NULL AND n.deleted_at IS NULL",
             tenant_id,
             list(orders),
             note_id,
         ):
-            order = orders[row["sales_order_line"]]
-            if _terms(row) == order.terms:
-                net = row["amount"] - row["tax_amount"]
-                amounts = LineAmounts(
-                    net + row["discount_amount"], row["discount_amount"], row["tax_amount"]
-                )
+            order, amounts = orders[row["sales_order_line"]], stored_amounts(row)
+            if amounts is not None and _terms(row) == order.terms:
                 order.taken.append(LinePart(row["qty"], amounts))
         return cls(orders, rule)
 

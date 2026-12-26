@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Iterable, Mapping, Sequence
-from decimal import Decimal
+from decimal import ROUND_DOWN, Decimal
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -60,7 +60,9 @@ PARTS = (
     ("1", "11", "18"),
 )
 
-UPGRADE_NOTES = Path(__file__).parents[3] / "apps/docs/public/administration/invoicing.md"
+DOCS = Path(__file__).parents[3] / "apps/docs"
+#: The queries of the administrators' guide are only there in the whole repository.
+in_the_repository = pytest.mark.skipif(not DOCS.is_dir(), reason="needs the documentation")
 
 
 def _app(tenant: Mapping[str, Any]) -> Any:
@@ -626,10 +628,20 @@ async def test_a_full_receipt_invoice_totals_the_purchase_order(
 
 def _query(heading: str) -> str:
     """The SQL block under ``heading`` in the administrators' upgrade notes."""
-    section = UPGRADE_NOTES.read_text().split(heading, 1)[1]
+    section = (DOCS / "public/administration/invoicing.md").read_text().split(heading, 1)[1]
     found = re.search(r"```sql\n(.*?)```", section, re.DOTALL)
     assert found is not None
     return found.group(1)
+
+
+async def _overbilled(tenant: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """What the guide's query lists for this company."""
+    admin = await connect_admin()
+    try:
+        rows = await admin.fetch(_query("### Find invoices that billed more than their order"))
+    finally:
+        await admin.close()
+    return [dict(row) for row in rows if row["tenant_id"] == tenant["tenant_id"]]
 
 
 async def _make_like_before(app: Any, order: Mapping[str, Any]) -> dict[str, Any]:
@@ -658,6 +670,7 @@ async def _make_like_before(app: Any, order: Mapping[str, Any]) -> dict[str, Any
     )
 
 
+@in_the_repository
 async def test_the_upgrade_notes_find_overbilled_invoices(
     fx_tenant: dict[str, Any], sales_tenant: dict[str, Any]
 ) -> None:
@@ -666,15 +679,7 @@ async def test_the_upgrade_notes_find_overbilled_invoices(
     damaged = await _submit(app, SALES_INVOICE, await _make_like_before(app, order))
     assert damaged["grand_total"] == "152.40"
 
-    async def found() -> list[dict[str, Any]]:
-        admin = await connect_admin()
-        try:
-            rows = await admin.fetch(_query("### Find invoices that billed more than their order"))
-        finally:
-            await admin.close()
-        return [dict(row) for row in rows if row["tenant_id"] == sales_tenant["tenant_id"]]
-
-    [row] = await found()
+    [row] = await _overbilled(sales_tenant)
     assert (row["invoice"], row["sales_order"]) == (damaged["name"], order["name"])
     assert (row["billed_net"], row["order_net"]) == (Decimal("120.00"), Decimal("108.00"))
     assert (row["overbilled_net"], row["overbilled_with_tax"]) == (
@@ -685,12 +690,13 @@ async def test_the_upgrade_notes_find_overbilled_invoices(
     # Correct it as the notes say, and it is no longer listed.
     cancelled = await cancel_doc(app, SALES_INVOICE, damaged)
     assert cancelled.status_code == 200, cancelled.text
-    assert await found() == []
+    assert await _overbilled(sales_tenant) == []
     corrected = await _invoice(app, "sales-orders", order["id"])
     assert corrected["grand_total"] == "137.16"
-    assert await found() == []
+    assert await _overbilled(sales_tenant) == []
 
 
+@in_the_repository
 @pytest.mark.parametrize("currency", CURRENCIES)
 async def test_the_upgrade_notes_do_not_list_correct_invoices(
     fx_tenant: dict[str, Any], sales_tenant: dict[str, Any], currency: str
@@ -701,23 +707,66 @@ async def test_the_upgrade_notes_do_not_list_correct_invoices(
     for part in (1, 2):
         note = await _deliver(app, order, part)
         await _invoice(app, "delivery-notes", note["id"])
-    admin = await connect_admin()
-    try:
-        for heading in (
-            "### Find invoices that billed more than their order",
-            "### Find delivery notes without the order's discount or tax",
-        ):
-            rows = await admin.fetch(_query(heading))
-            assert [row for row in rows if row["tenant_id"] == sales_tenant["tenant_id"]] == []
-    finally:
-        await admin.close()
+    assert await _overbilled(sales_tenant) == []
 
 
-async def test_the_upgrade_notes_find_delivery_notes_without_the_discount(
-    sales_tenant: dict[str, Any],
+@in_the_repository
+async def test_the_upgrade_notes_compare_line_by_line(sales_tenant: dict[str, Any]) -> None:
+    """A lowered line, or many correct ones, don't hide an over-billed line."""
+    app = _app(sales_tenant)
+    order = await _order(
+        app, [("1", "3.60", "10", "0"), ("1", "100", "0", "0"), *[("1", "5", "0", "0")] * 18]
+    )
+    draft = await _make_like_before(app, order)
+    lowered = await patch_doc(
+        app,
+        SALES_INVOICE,
+        draft,
+        {
+            "lines": [
+                {"id": line["id"], **({"rate": "85"} if line["rate"] == "100" else {})}
+                for line in draft["lines"]
+            ]
+        },
+    )
+    assert lowered.status_code == 200, lowered.text
+    [row] = await _overbilled(sales_tenant)
+    assert (row["overbilled_lines"], row["overbilled_net"]) == (1, Decimal("0.36"))
+
+
+@in_the_repository
+async def test_the_upgrade_notes_follow_delivery_notes_in_the_orders_currency(
+    fx_tenant: dict[str, Any], sales_tenant: dict[str, Any]
 ) -> None:
     app = _app(sales_tenant)
     order = await _order(app, LINES[:1])
+    note = await _deliver(app, order)
+    draft = await create_doc(
+        app,
+        SALES_INVOICE,
+        {
+            "customer": "ACME",
+            "posting_date": "2026-02-01",
+            "delivery_note": note["id"],
+            "lines": [
+                {
+                    "item": "Widget",
+                    "qty": "3",
+                    "rate": "40",
+                    "delivery_note_line": note["lines"][0]["id"],
+                }
+            ],
+        },
+    )
+    [row] = await _overbilled(sales_tenant)
+    assert (row["sales_order"], row["overbilled_net"]) == (order["name"], Decimal("12.00"))
+    changed = await patch_doc(app, SALES_INVOICE, draft, {"currency_code": "KWD"})
+    assert changed.status_code == 200, changed.text
+    assert await _overbilled(sales_tenant) == []
+
+
+async def _note_without_tax(app: Any, order: Mapping[str, Any], *, discount: str) -> dict[str, Any]:
+    """A delivery note entered by a client that states no tax rate."""
     note = await create_doc(
         app,
         DELIVERY,
@@ -731,18 +780,213 @@ async def test_the_upgrade_notes_find_delivery_notes_without_the_discount(
                     "item": line["item"],
                     "qty": line["qty"],
                     "rate": line["rate"],
+                    "discount_percent": discount,
                     "sales_order_line": line["id"],
                 }
                 for line in order["lines"]
             ],
         },
     )
+    return await _submit(app, DELIVERY, note)
+
+
+@pytest.mark.parametrize(
+    ("discount", "total"), [("10", "137.16"), ("20", "121.92"), ("0", "152.40")]
+)
+async def test_a_delivery_note_without_tax_is_billed_at_the_orders_rate(
+    sales_tenant: dict[str, Any], discount: str, total: str
+) -> None:
+    """Its discount is its own, 0 included: the note shows that price."""
+    app = _app(sales_tenant)
+    order = await _order(app, LINES[:1])
+    note = await _note_without_tax(app, order, discount=discount)
+    assert note["tax_total"] == "0.00"
+    invoice = await _submit(app, SALES_INVOICE, await _invoice(app, "delivery-notes", note["id"]))
+    assert invoice["grand_total"] == total
+    _check_arithmetic(invoice)
+
+
+async def test_parts_of_a_note_without_tax_add_up_to_the_order(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """A tax of 0.0054 a piece is 0.01 on each invoice, but 0.03 on all five."""
+    app = _app(sales_tenant)
+    order = await _order(app, [("5", "0.02", "0", "27")])
+    note = await _note_without_tax(app, order, discount="0")
+    line = note["lines"][0]["id"]
+    parts = [
+        await _invoice(app, "delivery-notes", note["id"], [{"line": line, "qty": "1"}])
+        for _ in range(5)
+    ]
+    assert _sum(parts) == _totals(order)
+
+
+async def test_a_note_from_before_the_upgrade_is_billed_like_its_order(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """Old notes lost the order's discount and tax, and have no amounts per line."""
+    app = _app(sales_tenant)
+    order = await _order(app, LINES[:1])
+    note = await _note_without_tax(app, order, discount="0")
     admin = await connect_admin()
     try:
-        rows = await admin.fetch(
-            _query("### Find delivery notes without the order's discount or tax")
+        await admin.execute(
+            "UPDATE sales.delivery_note_line SET discount_amount = NULL, tax_amount = NULL"
+            " WHERE tenant_id = $1 AND parent_id = $2",
+            sales_tenant["tenant_id"],
+            UUID(note["id"]),
         )
     finally:
         await admin.close()
-    [row] = [row for row in rows if row["tenant_id"] == sales_tenant["tenant_id"]]
-    assert (row["delivery_note"], row["sales_order"]) == (note["name"], order["name"])
+    invoice = await _submit(app, SALES_INVOICE, await _invoice(app, "delivery-notes", note["id"]))
+    assert _totals(invoice) == _totals(order)
+
+
+async def test_an_invoice_from_before_the_upgrade_keeps_the_rest_taxed_alone(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """Its lines state no tax, so the rest cannot make up for it: 2 x 40 is 21.60 tax."""
+    app = _app(sales_tenant)
+    order = await _order(app, [("3", "40", "0", "27")])
+    line = order["lines"][0]["id"]
+    first = await _invoice(app, "sales-orders", order["id"], [{"line": line, "qty": "1"}])
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE invoicing.sales_invoice_line SET tax_amount = NULL"
+            " WHERE tenant_id = $1 AND parent_id = $2",
+            sales_tenant["tenant_id"],
+            UUID(first["id"]),
+        )
+    finally:
+        await admin.close()
+    rest = await _invoice(app, "sales-orders", order["id"])
+    assert (rest["subtotal"], rest["tax_total"]) == ("80.00", "21.60")
+
+
+async def _rounds_down(app: Any, tenant: Mapping[str, Any]) -> str:
+    """A currency that drops what is below a cent."""
+    franc = await create_doc(
+        app,
+        "masterdata.Currency",
+        {"code": "CHF", "currency_name": "Franc", "decimal_places": 2, "rounding": "down"},
+    )
+    await create_doc(
+        app,
+        "masterdata.CurrencyRate",
+        {
+            "from_currency": franc["id"],
+            "to_currency": str(tenant["currencies"]["USD"]),
+            "rate_date": "2026-02-01",
+            "rate": "1.1",
+        },
+    )
+    return "CHF"
+
+
+async def test_discount_and_tax_follow_the_currencys_rounding(
+    fx_tenant: dict[str, Any], sales_tenant: dict[str, Any]
+) -> None:
+    """99.99 less 12.49875 is 87.50, and its tax 23.625: half-up is a cent more on each."""
+    app = _app(sales_tenant)
+    order = await _order(
+        app, [("3", "33.33", "12.5", "27")], currency=await _rounds_down(app, fx_tenant)
+    )
+    expected = dict(zip(TOTALS, map(Decimal, ("99.99", "12.49", "23.62", "111.12")), strict=True))
+    assert _totals(order) == expected
+    note = await _deliver(app, order)
+    assert _totals(note) == expected
+    assert _totals(await _invoice(app, "delivery-notes", note["id"])) == expected
+
+
+async def test_purchase_tax_follows_the_currencys_rounding(
+    fx_tenant: dict[str, Any], purchasing_tenant: dict[str, Any]
+) -> None:
+    app = _app(purchasing_tenant)
+    order = await _purchase_order(app, currency=await _rounds_down(app, fx_tenant))
+    line_totals = [
+        (Decimal(qty) * Decimal(rate)).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        for qty, rate, _, _ in LINES
+    ]
+    taxes = [
+        (net * Decimal(tax) / 100).quantize(Decimal("0.01"), rounding=ROUND_DOWN)
+        for net, (*_, tax) in zip(line_totals, LINES, strict=True)
+    ]
+    assert Decimal(order["subtotal"]) == sum(line_totals)
+    assert Decimal(order["tax_total"]) == sum(taxes)
+    invoice = await _invoice(app, "purchase-orders", order["id"])
+    assert _totals(invoice, PURCHASE_TOTALS) == _totals(order, PURCHASE_TOTALS)
+
+
+async def test_cancelled_and_rebilled_parts_add_up(sales_tenant: dict[str, Any]) -> None:
+    """The review's worst case: many tiny parts, half of them deleted and billed again."""
+    app = _app(sales_tenant)
+    order = await _order(app, [("20", "0.005", "0", "0")])
+    line = order["lines"][0]["id"]
+
+    async def bill() -> dict[str, Any]:
+        return await _invoice(app, "sales-orders", order["id"], [{"line": line, "qty": "1"}])
+
+    drafts = [await bill() for _ in range(20)]
+    for draft in drafts[1::2]:
+        deleted = await api_request(
+            app,
+            "DELETE",
+            f"/api/v1/resource/{SALES_INVOICE}/{draft['id']}",
+            json={"version": draft["version"]},
+        )
+        assert deleted.status_code in (200, 204), deleted.text
+    parts = drafts[::2] + [await bill() for _ in range(10)]
+    assert _sum(parts) == _totals(order)
+
+
+@pytest.mark.parametrize("by_hand", [False, True])
+async def test_a_saved_row_can_be_sent_back_and_cleared(
+    sales_tenant: dict[str, Any], by_hand: bool
+) -> None:
+    """What the form does: the row as read, without the read-only columns."""
+    app = _app(sales_tenant)
+    order = await _order(app, LINES[:1])
+    if by_hand:
+        draft = await create_doc(
+            app,
+            SALES_INVOICE,
+            {
+                "customer": "ACME",
+                "posting_date": "2026-02-10",
+                "lines": [{"item": "Work", "qty": "3", "rate": "40", "tax_rate": "27"}],
+            },
+        )
+    else:
+        draft = await _invoice(app, "sales-orders", order["id"])
+    computed = {"amount", "discount_amount", "tax_amount"}
+    row = {name: value for name, value in draft["lines"][0].items() if name not in computed}
+    assert None in row.values()
+
+    saved = await patch_doc(
+        app, SALES_INVOICE, draft, {"lines": [{**row, "discount_percent": "20"}]}
+    )
+    assert saved.status_code == 200, saved.text
+    assert saved.json()["grand_total"] == "121.92"
+
+    # The discount has a default, so an empty cell is no discount; the tax
+    # rate does not, so it is empty and the provider's own rule applies.
+    cleared = await patch_doc(
+        app,
+        SALES_INVOICE,
+        saved.json(),
+        {"lines": [{**row, "discount_percent": None, "tax_rate": None}]},
+    )
+    assert cleared.status_code == 200, cleared.text
+    [line] = cleared.json()["lines"]
+    assert (line["discount_percent"], line["tax_rate"]) == ("0", None)
+    assert cleared.json()["grand_total"] == "120.00"
+
+    refused = await patch_doc(
+        app, SALES_INVOICE, cleared.json(), {"lines": [{**row, "qty": None, "rate": None}]}
+    )
+    assert refused.status_code == 400
+    assert [(entry["field"], entry["code"]) for entry in refused.json()["errors"]] == [
+        ("lines[0].qty", "required"),
+        ("lines[0].rate", "required"),
+    ]

@@ -28,8 +28,8 @@ except ImportError:  # pragma: no cover - provider modules not installed
         allow_module_level=True,
     )
 
-from erp_invoicing.documents import INVOICE_KINDS, SALES_INVOICE
-from erp_invoicing.money import BASE_PLACES, compute_totals, round_money
+from erp_invoicing.kinds import INVOICE_KINDS, SALES_INVOICE
+from erp_invoicing.money import BASE_PLACES, round_money
 from erp_invoicing.posting import PostingLeg, TaxPostingLine, _build_legs
 
 KIND = INVOICE_KINDS[SALES_INVOICE]
@@ -107,20 +107,21 @@ def test_voucher_legs_pass_the_accounting_validator(
 @pytest.mark.parametrize("places", [0, 2, 3])
 @pytest.mark.parametrize("rule", ROUNDING_RULES)
 @pytest.mark.parametrize("rate", ["7.5", "12.5", "7.545"])
-async def test_fractional_rates_match_the_legacy_totals_exactly(
+async def test_the_simple_provider_taxes_like_the_shared_line_pricing(
     places: int, rule: str, rate: str
 ) -> None:
-    """The dormant engine and the old helper agree on fractional percentages."""
+    """A manual line and an order's line get the same tax, fractional rates included."""
     from datetime import date
     from uuid import UUID
 
     from erp_core.tax import SimpleTaxProvider, TaxContext, TaxLineInput, calculate
 
     lines = [
-        {"qty": "1", "rate": "1000", "tax_rate": rate},
-        {"qty": "3", "rate": "333.33", "tax_rate": rate},
+        price_amounts(
+            Decimal(qty), Decimal(price), tax_rate=Decimal(rate), places=places, rounding=rule
+        )
+        for qty, price in (("1", "1000"), ("3", "333.33"))
     ]
-    legacy = compute_totals(lines, places=places, rounding=rule)
     context = TaxContext(
         tenant_id=UUID(int=0),
         transaction_kind="sale",
@@ -131,9 +132,8 @@ async def test_fractional_rates_match_the_legacy_totals_exactly(
     )
     engine = await calculate(
         context,
-        [TaxLineInput(net_amount=amount, tax_rate=Decimal(rate)) for amount in legacy.line_amounts],
+        [TaxLineInput(net_amount=line.net, tax_rate=Decimal(rate)) for line in lines],
         provider=SimpleTaxProvider(),
     )
-    assert str(engine.tax_total) == str(legacy.tax_total)
+    assert [str(line.tax_amount) for line in engine.lines] == [str(line.tax) for line in lines]
     assert str(engine.lines[0].rate) == rate
-    assert str(engine.tax_total) == str(legacy.tax_total)

@@ -31,6 +31,8 @@ from erp_core import errors
 from erp_core.line_amounts import LineAmounts
 from erp_core.services import get_service_registry
 
+from erp_sales.totals import stored_amounts
+
 if TYPE_CHECKING:
     import asyncpg
 
@@ -107,14 +109,6 @@ def _header(row: Any, *, order_column: str | None) -> SourceHeader:
     )
 
 
-def _amounts(row: Any) -> LineAmounts | None:
-    """The stored amounts of a delivery note line (an order line has none)."""
-    if row["tax_amount"] is None:
-        return None
-    net = row["amount"] - row["tax_amount"]
-    return LineAmounts(net + row["discount_amount"], row["discount_amount"], row["tax_amount"])
-
-
 def _line(row: Any) -> SourceLine:
     return SourceLine(
         id=UUID(str(row["id"])),
@@ -124,7 +118,7 @@ def _line(row: Any) -> SourceLine:
         rate=_decimal(row["rate"]),
         discount_percent=_decimal(row["discount_percent"]),
         tax_rate=_decimal(row["tax_rate"]),
-        amounts=_amounts(row),
+        amounts=stored_amounts(row),
         order_line=_uuid(row["order_line"], field="sales_order_line"),
     )
 

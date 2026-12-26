@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import random
+from collections.abc import Callable
 from decimal import Decimal
 
 import pytest
@@ -89,10 +90,49 @@ def test_the_last_part_takes_what_the_whole_document_shows() -> None:
     assert (first.gross, last.gross) == (D("33.34"), D("33.32"))
 
 
-def test_a_part_after_more_than_its_share_is_priced_on_its_own() -> None:
+def test_a_part_after_more_than_its_share_is_free() -> None:
     def price(qty: Decimal) -> LineAmounts:
         return price_amounts(qty, D("0.01"), places=2, rounding="half_up")
 
     taken = [LinePart(D(1), LineAmounts(D("0.05"), D(0), D(0)))]
     part = part_amounts(D(1), whole=LinePart(D(9), price(D(9))), taken=taken, price=price)
-    assert part.gross == D("0.01")
+    assert part == NOTHING
+
+
+def test_cancelled_and_rebilled_parts_still_add_up() -> None:
+    """Many small parts, some cancelled and billed again in another split."""
+    rng = random.Random(446)
+    for _ in range(1500):
+        rate = D(rng.randrange(1, 3000)) / 1000
+        discount = rng.choice([D(0), D("0.5"), D("12.5"), D("99.5")])
+        tax = rng.choice([D(0), D(5), D(27)])
+
+        def price(
+            qty: Decimal, rate: Decimal = rate, discount: Decimal = discount, tax: Decimal = tax
+        ) -> LineAmounts:
+            return price_amounts(
+                qty, rate, discount_percent=discount, tax_rate=tax, places=2, rounding="half_up"
+            )
+
+        count = rng.randrange(2, 25)
+        whole = LinePart(D(count), price(D(count)))
+        taken: list[LinePart] = []
+
+        def bill(
+            qty: Decimal,
+            taken: list[LinePart] = taken,
+            whole: LinePart = whole,
+            price: Callable[[Decimal], LineAmounts] = price,
+        ) -> None:
+            part = part_amounts(qty, whole=whole, taken=taken, price=price)
+            assert min(part.gross, part.discount, part.net, part.tax) >= 0
+            taken.append(LinePart(qty, part))
+
+        for _ in range(count):
+            bill(D(1))
+        for _ in range(rng.randrange(1, 4)):
+            cancelled = rng.sample(range(count), rng.randrange(1, count + 1))
+            taken[:] = [part for index, part in enumerate(taken) if index not in cancelled]
+            for _ in cancelled:
+                bill(D(1))
+        assert sum((part.amounts for part in taken), NOTHING) == whole.amounts
