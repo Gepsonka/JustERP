@@ -13,12 +13,18 @@ currency, amount and rate; the counter-legs are base amounts. The base
 total is distributed across accounts in smallest units, so the voucher
 always balances to the cent whatever the currency's rounding does.
 
+An invoice may be worth zero when it bills an order, a delivery or a
+receipt at that document's own price: a free item, or the last piece of a
+line whose parts already add up to its amount (issue #456). It writes no
+ledger entries and is paid at once.
+
 All functions take the request transaction's connection and never
 commit: a refusal rolls the whole submit/cancel back.
 """
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -160,6 +166,21 @@ class TaxPostingLine:
     counter_account: UUID | None = None
 
 
+def _counter_legs(
+    accounts: Sequence[UUID], cents: Sequence[int], *, receivable: bool
+) -> list[PostingLeg]:
+    """The legs opposite the party's, one per account that gets any money."""
+    return [
+        PostingLeg(
+            account=account,
+            debit=Decimal(0) if receivable else Decimal(share) / (10**BASE_PLACES),
+            credit=Decimal(share) / (10**BASE_PLACES) if receivable else Decimal(0),
+        )
+        for account, share in zip(accounts, cents, strict=True)
+        if share > 0
+    ]
+
+
 def _build_legs(
     *,
     kind: InvoiceKind,
@@ -183,8 +204,9 @@ def _build_legs(
     exactly when several rates or a foreign currency round differently.
     Reverse-charge purchase rows add both sides (input debit, output
     credit) without changing the document total. Zero-cent legs are
-    dropped, and the net must stay positive — an invoice that converts to
-    nothing cannot post its party leg.
+    dropped, so an invoice worth zero has none. An invoice that is worth
+    something but converts to nothing is refused: the ledger could not show
+    what the party owes.
     """
     total_cents = _cents(total, rate=rate)
     tax_cents = _cents(tax_total, rate=rate) if tax_total > 0 else 0
@@ -194,54 +216,43 @@ def _build_legs(
             f"Invalid {kind.entity} {invoice_name}: the base total is too large",
             field_errors=[{"field": "grand_total", "message": "the base amount is too large"}],
         )
-    if total_cents <= 0 or net_cents <= 0:
+    if total > 0 and total_cents <= 0:
         raise errors.ValidationError(
             f"Invalid {kind.entity} {invoice_name}: the total converts to {total_cents / 100}"
             f" {base_currency}",
             field_errors=[
-                {"field": "grand_total", "message": "the base amount must be greater than zero"}
+                {
+                    "field": "grand_total",
+                    "code": "invoicing.error.below_base_unit",
+                    "message": "the base amount must be greater than zero",
+                }
             ],
+            code="invoicing.error.below_base_unit",
+            params={"currency": base_currency},
         )
     weights = [groups[account] for account in groups]
     shares = allocate_cents(weights, net_cents)
     base_total = Decimal(total_cents) / (10**BASE_PLACES)
-    legs: list[PostingLeg] = [
-        PostingLeg(
-            account=party_account,
-            debit=base_total if receivable else Decimal(0),
-            credit=Decimal(0) if receivable else base_total,
-            transaction_currency=None if currency == base_currency else currency,
-            transaction_amount=None if currency == base_currency else total,
-            exchange_rate=None if currency == base_currency else rate,
-            party_type=kind.party_type,
-            party=party,
-        )
-    ]
-    for account, cents in zip(groups, shares, strict=True):
-        if cents <= 0:
-            continue
-        base = Decimal(cents) / (10**BASE_PLACES)
+    legs: list[PostingLeg] = []
+    if total_cents > 0:
         legs.append(
             PostingLeg(
-                account=account,
-                debit=Decimal(0) if receivable else base,
-                credit=base if receivable else Decimal(0),
+                account=party_account,
+                debit=base_total if receivable else Decimal(0),
+                credit=Decimal(0) if receivable else base_total,
+                transaction_currency=None if currency == base_currency else currency,
+                transaction_amount=None if currency == base_currency else total,
+                exchange_rate=None if currency == base_currency else rate,
+                party_type=kind.party_type,
+                party=party,
             )
         )
-
+    legs.extend(_counter_legs(list(groups), shares, receivable=receivable))
     charged = [line for line in tax_lines if not line.self_assessed and line.amount > 0]
     tax_shares = allocate_cents([line.amount for line in charged], tax_cents)
-    for line, cents in zip(charged, tax_shares, strict=True):
-        if cents <= 0:
-            continue
-        base = Decimal(cents) / (10**BASE_PLACES)
-        legs.append(
-            PostingLeg(
-                account=line.account,
-                debit=Decimal(0) if receivable else base,
-                credit=base if receivable else Decimal(0),
-            )
-        )
+    legs.extend(
+        _counter_legs([line.account for line in charged], tax_shares, receivable=receivable)
+    )
     self_assessed = [line for line in tax_lines if line.self_assessed and line.amount > 0]
     self_cents = _cents(sum((line.amount for line in self_assessed), Decimal(0)), rate=rate)
     for line, cents in zip(
@@ -487,8 +498,14 @@ async def _build_posting_plan(
     lines: list[dict[str, Any]],
     services: ServiceRegistry | None,
     features: Any = None,
+    zero_allowed: bool = False,
 ) -> PostingPlan:
-    """Resolve accounts and build the balanced legs for one validated draft."""
+    """Resolve accounts and build the balanced legs for one validated draft.
+
+    ``zero_allowed`` is for an invoice that bills its sources at their own
+    price: a free item, or the last piece of a line worth less than a cent.
+    Any other total of zero is a price somebody forgot.
+    """
     currency = valid_currency_code(header.get("currency_code"))
     base = valid_currency_code(header.get("base_currency"))
     if currency is None or base is None:
@@ -538,14 +555,15 @@ async def _build_posting_plan(
         default_account=default_account,
         services=services,
     )
-    if not groups:
+    if total == 0 and not zero_allowed:
         raise errors.ValidationError(
             f"Invalid {kind.entity} document: the total is zero",
             field_errors=[
                 {
                     "field": "grand_total",
                     "code": "invoicing.error.total_not_positive",
-                    "message": "must be greater than zero",
+                    "message": "must be greater than zero, unless every line bills an order or"
+                    " a delivery at its price",
                 }
             ],
             code="invoicing.error.total_not_positive",
@@ -623,7 +641,7 @@ async def prepare_invoice(
     lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
     _check_dates(header, kind)
     source = validation_source(kind)
-    await validate_sources(
+    on_source_terms = await validate_sources(
         connection,
         tenant_id=tenant_id,
         spec=source,
@@ -640,17 +658,15 @@ async def prepare_invoice(
         lines=lines,
         services=services,
         features=features,
+        zero_allowed=on_source_terms,
     )
 
 
-async def post_invoice(
-    connection: asyncpg.Connection, *, tenant_id: UUID, plan: PostingPlan, services: Any
-) -> list[UUID]:
-    """Post the plan through the accounting posting service (same transaction)."""
+def _posting_service(services: Any, *, action: str) -> Any:
     service = services.optional(POSTING_SERVICE) if services is not None else None
     if service is None:
         raise errors.ValidationError(
-            "Invoice cannot be submitted: the accounting posting service is unavailable",
+            f"Invoice cannot be {action}: the accounting posting service is unavailable",
             field_errors=[
                 {
                     "field": "docstatus",
@@ -658,6 +674,22 @@ async def post_invoice(
                 }
             ],
         )
+    return service
+
+
+async def post_invoice(
+    connection: asyncpg.Connection, *, tenant_id: UUID, plan: PostingPlan, services: Any
+) -> list[UUID]:
+    """Post the plan through the accounting posting service (same transaction).
+
+    An invoice worth zero writes no entries, but its date must be open too.
+    """
+    service = _posting_service(services, action="submitted")
+    if not plan.legs:
+        await service.check_posting_date(
+            connection, tenant_id=tenant_id, posting_date=plan.posting_date
+        )
+        return []
     posted: list[UUID] = await service.post_voucher(
         connection,
         tenant_id=tenant_id,
@@ -684,13 +716,31 @@ async def post_invoice(
 
 
 async def reverse_invoice(
-    connection: asyncpg.Connection, *, tenant_id: UUID, entity: str, invoice_id: UUID
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    entity: str,
+    invoice_id: UUID,
+    total: Decimal,
+    posting_date: date,
+    services: Any,
 ) -> None:
-    """Append reversing ledger entries for a cancelled invoice (same transaction)."""
+    """Append reversing ledger entries for a cancelled invoice (same transaction).
+
+    An invoice worth zero may have posted nothing. Then there is nothing to
+    reverse, but its date must be open, as for every other invoice.
+    """
     try:
-        await reverse_entries(
-            connection, tenant_id=tenant_id, source_entity=entity, source_id=invoice_id
-        )
+        try:
+            await reverse_entries(
+                connection, tenant_id=tenant_id, source_entity=entity, source_id=invoice_id
+            )
+        except errors.NotFound:
+            if total != 0:
+                raise
+            await _posting_service(services, action="cancelled").check_posting_date(
+                connection, tenant_id=tenant_id, posting_date=posting_date
+            )
     except (asyncpg.PostgresError, errors.ValidationError) as exc:
         # A ledger guard (accounting's write hook, or a database error)
         # refusing the reversal: the cancel names it on ``docstatus``.

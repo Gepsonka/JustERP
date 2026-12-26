@@ -26,10 +26,13 @@ import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.resource import children, lifecycle
+from erp_core.controllers import ControllerRegistry
 from erp_core.data import insert
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
@@ -342,6 +345,32 @@ async def test_parent_children_round_trip_with_ordering(
         "WIDGET",
         "GADGET",
     ]
+
+
+async def test_before_insert_sees_the_new_rows_but_cannot_change_them(
+    order_seed: dict[str, Any],
+) -> None:
+    """They are validated by then, so a change would be stored unchecked (issue #456)."""
+    seen: list[Any] = []
+
+    async def meddle(doc: Any, ctx: Any) -> None:
+        rows = ctx.new_rows["lines"]
+        with pytest.raises(TypeError):
+            rows[0]["qty"] = 7
+        seen.extend((row["item_code"], row["qty"]) for row in rows)
+
+    hooks = HookRegistry()
+    hooks.register(PARENT, "before_insert", meddle)
+    hooks.freeze(module_order=["core"])
+    app = _app_for(order_seed["member"])
+    app.state.engine_registries = EngineRegistries(
+        controllers=ControllerRegistry(), hooks=hooks, order=("core",), dependencies={"core": ()}
+    )
+
+    created = await _create_order(app)
+
+    assert seen == [("WIDGET", 2), ("GADGET", 1), ("SPRING", 5)]
+    assert [line["qty"] for line in created["lines"]] == [2, 1, 5]
 
 
 async def test_patch_diff_updates_inserts_and_deletes_rows(

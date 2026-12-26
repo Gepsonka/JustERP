@@ -267,7 +267,7 @@ repository, not for yours.
 `PermissionDenied`; the API maps each to its problem response).
 
 `HookContext` declares `provided_fields`, `amended_from`, `features` and
-`services` since SDK 1.7.0; see
+`services` since SDK 1.7.0, and `new_rows` since 1.11.0; see
 [Lifecycle hooks](../extensions/lifecycle-hooks.md#defaults-for-new-documents).
 
 ### SQL building blocks (`erp_core.sdk.query`)

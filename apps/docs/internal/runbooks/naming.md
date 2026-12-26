@@ -60,12 +60,16 @@ restart at 1. Rules:
   transaction, so a rolled-back document burns no number — at the cost of
   serializing concurrent creates of that series on the counter row.
 
-A failed save burns a number unless the series is `gap_free`: if the
-request rolls back after the counter was bumped — a validation error, a
-409 conflict, a failing hook — the next document skips the burned number.
+A save that fails after the number was taken burns it, unless the series is
+`gap_free`: after a 409 conflict on the insert or a failing `after_insert`
+hook, the next document skips that number. A validation error or a failing
+hook before the insert burns none.
 Set `gap_free: true` for legally sequential documents (invoices) where
 the numbers must have no gaps. The cost is throughput: creates of that
 series serialize on the counter row, so use the default everywhere else.
+The number is taken after the `before_insert` hooks, right before the insert.
+A hook that locks other rows for a new document must do so by then, see
+"Locks before a new document" in the public page on lifecycle hooks.
 The allocation always times out after a few seconds rather than hanging a
 request on a contended series row.
 

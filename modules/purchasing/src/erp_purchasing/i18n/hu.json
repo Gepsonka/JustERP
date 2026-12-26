@@ -7,6 +7,9 @@
     "namespace": "purchasing",
     "cldr": "47"
   },
+  "purchasing.error.nothing_to_receive": "{document}: nincs több átvehető mennyiség.{taken_by, select, drafts { Piszkozatok foglalják le: {drafts}.} some { Piszkozatok foglalják le: {drafts} és továbbiak.} others { Más bizonylatok foglalják le.} other {}}",
+  "purchasing.error.over_received": "A mennyiség több, mint amennyi a beszerzési rendelés soráról még átvehető: {left}.{taken_by, select, drafts { Piszkozatok foglalják le: {drafts}.} some { Piszkozatok foglalják le: {drafts} és továbbiak.} others { Más bizonylatok foglalják le.} other {}}",
+  "purchasing.error.only_left": "Még átvehető: {left}.",
   "purchasing.receipt.create_action": "Átvétel létrehozása",
   "purchasing.receipt.dialog_title": "Beszerzési átvétel létrehozása",
   "purchasing.receipt.dialog_description": "Vegye át a beszerzési rendelés nyitott mennyiségeit.",
