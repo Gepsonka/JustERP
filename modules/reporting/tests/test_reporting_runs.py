@@ -10,6 +10,7 @@ reads the id as 404. Formula-injection cells stay inert in CSV.
 
 from __future__ import annotations
 
+import json
 from datetime import timedelta
 from typing import Any
 from uuid import UUID
@@ -42,9 +43,9 @@ async def _request(
 ) -> httpx.Response:
     transport = httpx.ASGITransport(app=app)
     async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        if method == "POST":
-            return await client.post(path, json=payload or {})
-        return await client.get(path)
+        if method == "GET":
+            return await client.get(path)
+        return await client.request(method, path, json=payload or {})
 
 
 def _definition() -> dict[str, Any]:
@@ -339,7 +340,8 @@ async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
                 definition={"fields": ["widget_name"], "limit": 50},
                 requested_by=seed["seller"]["user_id"],
             )
-            rendered = await reporting_service.execute_run(engine, claimed)
+            source = await reporting_service.source_of(engine, claimed)
+            rendered = await reporting_service.execute_run(engine, claimed, source)
         import csv as _csv
         import io as _io
 
@@ -705,3 +707,259 @@ async def test_a_finished_file_is_gone_with_the_rights_it_needs(seed: dict[str, 
         await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
         invalidate_all_cached()
         await admin.close()
+
+
+async def test_editing_the_saved_report_does_not_open_a_finished_file(
+    seed: dict[str, Any],
+) -> None:
+    """The file is judged by what it shows, not by what the report shows now."""
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    admin = await _admin()
+    try:
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        await make_widget(admin, tenant_id, "Acme")
+        app = app_for(seed["tenant_a"])
+        saved = await _request(
+            app,
+            "POST",
+            "/api/v1/resource/reporting.Report",
+            {
+                "title": f"Widgets {tenant_id}",
+                "kind": "builder",
+                "entity_key": WIDGET,
+                "definition": _definition(),
+                "allowed_roles": [],
+            },
+        )
+        assert saved.status_code == 201, saved.text
+        report = saved.json()
+        run_id = await _finished_run(admin, app, tenant_id, {"report_id": report["id"]})
+        await admin.execute(
+            "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'status'",
+            WIDGET,
+        )
+        invalidate_all_cached()
+        assert not await _can_download(app, run_id)
+        edited = await _request(
+            app,
+            "PATCH",
+            f"/api/v1/resource/reporting.Report/{report['id']}",
+            {"definition": {"fields": ["widget_name"]}, "version": report["version"]},
+        )
+        assert edited.status_code == 200, edited.text
+        assert not await _can_download(app, run_id)
+        # Ordered again, the report leaves the field out.
+        again = await _finished_run(admin, app, tenant_id, {"report_id": report["id"]})
+        assert await _can_download(app, again)
+        # Whom the report is closed to has no file of it either.
+        await admin.execute(
+            "UPDATE reporting.report SET allowed_roles = '[\"Sales Manager\"]' WHERE id = $1",
+            UUID(report["id"]),
+        )
+        assert not await _can_download(app, again)
+    finally:
+        await admin.execute("UPDATE meta.field SET permlevel = 0 WHERE entity_key = $1", WIDGET)
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_the_file_holds_the_report_whose_rights_were_checked(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The worker looks the report up once: an edit in between changes nothing."""
+    from erp_reporting import access
+
+    admin = await _admin()
+    try:
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        await make_widget(admin, tenant_id, "Acme", status="Active")
+        app = app_for(seed["tenant_a"])
+        saved = await _request(
+            app,
+            "POST",
+            "/api/v1/resource/reporting.Report",
+            {
+                "title": f"Widgets {tenant_id}",
+                "kind": "builder",
+                "entity_key": WIDGET,
+                "definition": {"fields": ["widget_name"]},
+                "allowed_roles": [],
+            },
+        )
+        assert saved.status_code == 201, saved.text
+        check = access.require_export
+
+        async def _checked_then_edited(engine: Any, source: Any) -> None:
+            await check(engine, source)
+            await admin.execute(
+                "UPDATE reporting.report SET definition = $2 WHERE id = $1",
+                UUID(saved.json()["id"]),
+                '{"fields": ["status"]}',
+            )
+
+        ordered = await _request(
+            app,
+            "POST",
+            RUNS,
+            {"kind": "export", "format": "csv", "report_id": saved.json()["id"]},
+        )
+        assert ordered.status_code == 202, ordered.text
+        run_id = UUID(ordered.json()["run_id"])
+        monkeypatch.setattr(access, "require_export", _checked_then_edited)
+        files: list[bytes] = []
+        outcome = await _render(admin, tenant_id, run_id, files)
+        assert outcome["status"] == "done", outcome
+        assert files[0].decode("utf-8-sig").splitlines() == ["widget_name", "Acme"]
+        shown = await admin.fetchval(
+            "SELECT shown->'definition' FROM reporting.report_run WHERE id = $1", run_id
+        )
+        assert json.loads(shown) == {"fields": ["widget_name"]}
+    finally:
+        await admin.close()
+
+
+async def test_runs_are_not_changed_or_read_by_others_through_the_record_api(
+    seed: dict[str, Any],
+) -> None:
+    """The reporting API and the worker write them; the record API shows one's own."""
+    maker = app_for(seed["seller"], ("Sales Manager",))
+    colleague = app_for(seed["tenant_a"], ("Sales Manager",))
+    administrator = app_for(seed["tenant_a"])
+    ordered = await _request(
+        maker,
+        "POST",
+        RUNS,
+        {"kind": "export", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+    )
+    assert ordered.status_code == 202, ordered.text
+    records = "/api/v1/resource/reporting.ReportRun"
+    record = f"{records}/{ordered.json()['run_id']}"
+
+    assert (await _request(maker, "GET", record)).status_code == 200
+    assert (await _request(administrator, "GET", record)).status_code == 200
+    assert (await _request(colleague, "GET", record)).status_code == 404
+    assert (await _request(colleague, "GET", records)).json()["items"] == []
+    version = (await _request(maker, "GET", record)).json()["version"]
+    for app in (maker, colleague, administrator):
+        changed = await _request(
+            app, "PATCH", record, {"entity_key": "crm.Customer", "version": version}
+        )
+        assert changed.status_code in (403, 404), changed.text
+        gone = await _request(app, "DELETE", record, {"version": version})
+        assert gone.status_code in (403, 404), gone.text
+        made = await _request(app, "POST", records, {"entity_key": WIDGET, "kind": "run"})
+        assert made.status_code == 403, made.text
+
+
+async def test_a_right_to_export_own_records_gives_no_report_file(seed: dict[str, Any]) -> None:
+    """A report has no way to stop at them, at the order and at the download."""
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    admin = await _admin()
+    try:
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        await make_widget(admin, tenant_id, "Theirs")
+        # Reads everything by one role, exports only what is theirs by the other.
+        app = app_for(seed["seller"], ("Sales User", "Sales Manager"))
+        await admin.execute(
+            "UPDATE core.role SET name = 'Sales Manager' WHERE id IN"
+            " (SELECT role_id FROM core.user_role WHERE user_id = $1)",
+            seed["seller"]["user_id"],
+        )
+        order = {"entity_key": WIDGET, "definition": _definition()}
+        run_id = await _finished_run(admin, app, tenant_id, order)
+        assert await _can_download(app, run_id)
+        await admin.execute(
+            "UPDATE meta.permission SET if_owner = TRUE"
+            " WHERE entity_key = $1 AND role = 'Sales Manager'",
+            WIDGET,
+        )
+        invalidate_all_cached()
+        refused = await _request(app, "POST", RUNS, {"kind": "export", "format": "csv", **order})
+        assert refused.status_code == 403, refused.text
+        assert not await _can_download(app, run_id)
+    finally:
+        await admin.execute(
+            "UPDATE meta.permission SET if_owner = FALSE WHERE entity_key = $1", WIDGET
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_a_query_report_needs_the_right_on_every_type_it_reads(
+    seed: dict[str, Any],
+) -> None:
+    from dataclasses import replace
+
+    from erp_core.controllers import ControllerRegistry
+    from erp_core.db import EngineTransaction
+    from erp_core.hooks import HookRegistry
+    from erp_core.sdk import EngineHandle, EngineRegistries
+    from erp_reporting import access
+    from erp_reporting.query_reports import load_query_report
+    from erp_reporting.sources import ReportSource
+
+    query = replace(
+        load_query_report("reporting.runs_by_status"),
+        entity="exchange_rates.FetchedRate",
+        reads=("exchange_rates.FetchedRate",),
+    )
+    admin = await _admin()
+    try:
+        async with admin.transaction():
+            engine = EngineHandle(
+                tx=EngineTransaction(admin, tenant_id=seed["tenant_a"]["tenant_id"]),
+                registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
+                tenant_id=seed["tenant_a"]["tenant_id"],
+                user_id=seed["seller"]["user_id"],
+                roles=("Accounts Manager",),
+            )
+            assert await access.may_export(engine, ReportSource(query.entity, query=query))
+            wider = replace(query, reads=(*query.reads, "masterdata.Currency"))
+            assert not await access.may_export(engine, ReportSource(wider.entity, query=wider))
+    finally:
+        await admin.close()
+
+
+async def test_who_left_the_tenant_gets_no_file(seed: dict[str, Any]) -> None:
+    """Their roles are still there; being a member is a question of its own."""
+    admin = await _admin()
+    try:
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        ordered = await _request(
+            app_for(seed["tenant_a"]),
+            "POST",
+            RUNS,
+            {"kind": "export", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        )
+        run_id = UUID(ordered.json()["run_id"])
+        await admin.execute(
+            "INSERT INTO core.tenant_member (tenant_id, user_id, is_active, deactivated_at)"
+            " VALUES ($1, $2, FALSE, now()) ON CONFLICT (tenant_id, user_id)"
+            " DO UPDATE SET is_active = FALSE, deactivated_at = now()",
+            tenant_id,
+            seed["tenant_a"]["user_id"],
+        )
+        files: list[bytes] = []
+        outcome = await _render(admin, tenant_id, run_id, files)
+        assert outcome["status"] == "failed", outcome
+        assert "no longer a member" in outcome["error"]
+        assert files == []
+    finally:
+        await admin.close()
+
+
+async def _render(
+    admin: asyncpg.Connection, tenant_id: UUID, run_id: UUID, files: list[bytes]
+) -> dict[str, Any]:
+    """Let the worker's code write the run's file into ``files`` instead of S3."""
+    from erp_reporting import jobs as reporting_jobs
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(reporting_jobs, "s3_settings_from_env", lambda: None)
+        patch.setattr(
+            reporting_jobs, "upload_result_bytes", lambda _s, _k, data, **_kw: files.append(data)
+        )
+        outcome, _features = await _run_handler(admin, tenant_id, run_id)
+    return outcome

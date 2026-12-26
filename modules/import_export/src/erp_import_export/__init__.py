@@ -22,12 +22,17 @@ class ImportExportModule(Module):
     def register(self, ctx: RegistrationContext) -> None:
         """Register the module's routes, jobs and services."""
         from erp_import_export import api as transfer_api
+        from erp_import_export import jobs
+        from erp_import_export.service import forget_files
 
         ctx.routers.add(transfer_api.router)
+        ctx.jobs.load(jobs)
         ctx.features.provide("import.csv")
         ctx.features.provide("import.xlsx")
         ctx.features.provide("export.csv")
         ctx.features.provide("export.xlsx")
+        # Compliance calls it when it anonymizes a person.
+        ctx.features.provide("import_export.forget_files", forget_files)
 
 
 module = ImportExportModule()

@@ -6,7 +6,7 @@ module available to the API and the worker. The platform never imports
 this package (``ARCHITECTURE.md`` §9.11); the API discovers it through
 entry points, mounts its routers under ``/api/v1/m/reporting`` plus the
 stable ``api_prefix`` (``/api/v1/reporting``), and the worker discovers
-its ``reporting.export_requested`` job the same way.
+its ``reporting.export_requested`` job and the clean-up the same way.
 
 The module provides ``reporting.builder``, ``reporting.query``,
 ``reporting.dashboards`` and ``reporting.export`` (availability: S3 file
@@ -36,9 +36,10 @@ class ReportingModule(Module):
     name = "reporting"
 
     def register(self, ctx: RegistrationContext) -> None:
-        """Mount the API router, expose the job, provide the features."""
+        """Mount the API router, expose the jobs, provide the features."""
         from erp_reporting import jobs as _jobs
         from erp_reporting.api import router
+        from erp_reporting.service import forget_files
 
         ctx.routers.add(router)
         ctx.jobs.load(_jobs)
@@ -46,6 +47,8 @@ class ReportingModule(Module):
         ctx.features.provide("reporting.query")
         ctx.features.provide("reporting.dashboards")
         ctx.features.provide("reporting.export", check=_storage_configured)
+        # Compliance calls it when it anonymizes a person.
+        ctx.features.provide("reporting.forget_files", forget_files)
 
 
 module = ReportingModule()

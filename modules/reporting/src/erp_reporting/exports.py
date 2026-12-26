@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import csv
 import io
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -36,6 +37,7 @@ __all__ = [
     "EXPORT_EVENT_TYPE",
     "EXPORT_MAX_ROWS",
     "ExportFile",
+    "delete_result_files",
     "download_url_for_run",
     "export_storage_key",
     "render_csv",
@@ -177,6 +179,17 @@ def upload_result_bytes(settings: S3Settings, key: str, data: bytes, *, content_
         )
     client = get_s3_client(settings)
     client.put_object(Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type)
+
+
+def delete_result_files(settings: S3Settings, keys: Sequence[str]) -> None:
+    """Delete report files, up to 1000; a key without one is no error."""
+    client = get_s3_client(settings, timeout_seconds=30.0)
+    answer = client.delete_objects(
+        Bucket=settings.bucket,
+        Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
+    )
+    if refused := answer.get("Errors"):
+        raise OSError(f"the storage kept {len(refused)} of {len(keys)} files")
 
 
 def download_url_for_run(

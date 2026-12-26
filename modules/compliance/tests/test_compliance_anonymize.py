@@ -19,7 +19,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
+from compliance_testkit import ADMIN_DSN, FakeS3, _enable, app_for, request, storage_key_for
 from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
@@ -692,6 +692,56 @@ async def test_a_failed_run_can_be_repeated_to_the_end(
         assert status == "deleted"
         assert key not in fake.objects
     finally:
+        await admin.close()
+
+
+async def test_files_that_can_show_the_person_go_with_the_run(seed: dict[str, Any]) -> None:
+    """Exports, uploads and report files are copies the run cannot rewrite."""
+    admin = await _admin()
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    user_id = seed["tenant_a"]["user_id"]
+    try:
+        await _enable(admin, tenant_id, "import_export", "reporting")
+        person_id = await _insert_person(admin, tenant_id, "PRS-FL", "file@example.com", "+31")
+        await admin.execute(
+            "INSERT INTO import_export.transfer_job (tenant_id, kind, entity_key, status,"
+            " requested_by, result_data, expires_at, created_at, updated_at) VALUES"
+            " ($1, 'export', 't71.Person', 'done', $2, 'file@example.com',"
+            " now() + interval '7 days', now(), now())",
+            tenant_id,
+            user_id,
+        )
+        await admin.execute(
+            "INSERT INTO reporting.report_run (tenant_id, name, entity_key, kind, format, status,"
+            " requested_by, result_key, expires_at) VALUES ($1, 'RPTR-1', 't71.Person', 'export',"
+            " 'csv', 'done', $2, 'k', now() + interval '7 days')",
+            tenant_id,
+            user_id,
+        )
+
+        async def _files() -> tuple[Any, Any, Any]:
+            job = await admin.fetchrow(
+                "SELECT status, result_data FROM import_export.transfer_job WHERE tenant_id = $1",
+                tenant_id,
+            )
+            run = await admin.fetchval(
+                "SELECT status FROM reporting.report_run WHERE tenant_id = $1", tenant_id
+            )
+            assert job is not None
+            return job["status"], job["result_data"], run
+
+        app = app_for(seed["tenant_a"], FakeS3())
+        scope = {"kind": "document", "entity": "t71.Person", "document_id": str(person_id)}
+        _, run = await _preview(app, scope)
+        assert await _files() == ("done", b"file@example.com", "done")
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert await _files() == ("expired", None, "expired")
+    finally:
+        await admin.execute(
+            "DELETE FROM import_export.transfer_job WHERE tenant_id = $1", tenant_id
+        )
+        await admin.execute("DELETE FROM reporting.report_run WHERE tenant_id = $1", tenant_id)
         await admin.close()
 
 

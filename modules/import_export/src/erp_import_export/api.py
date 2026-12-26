@@ -29,7 +29,7 @@ from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
-from erp_import_export import access, limits, service
+from erp_import_export import limits, service
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
 #: §10.6): authentication, tenant scoping, rate limits and the per-tenant
@@ -87,7 +87,7 @@ async def preview_import_file(
         400: {"description": "Bad mapping, options, or the import already ran"},
         403: {"description": "The caller may no longer create or change these records"},
         404: {"description": "Unknown import"},
-        409: {"description": "A row conflicts (atomic import)"},
+        409: {"description": "A row conflicts (atomic import), or data is being anonymized"},
     },
 )
 async def run_import_job(
@@ -140,10 +140,13 @@ async def import_job_status(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Poll one import job (progress rows while running, summary when done)."""
+    """Poll one import job (progress rows while running, summary when done).
+
+    ``available`` says whether the caller can download its error report now.
+    """
     del entity
     engine = _engine(ctx, tx, registries)
-    return JSONResponse(content=await access.visible_job(engine, job_id, kind="import"))
+    return JSONResponse(content=await service.job_status(engine, job_id, kind="import"))
 
 
 @router.get(
@@ -178,6 +181,7 @@ async def import_error_report(
         400: {"description": "Bad columns, filters, format or limit"},
         403: {"description": "The caller may not export these records"},
         404: {"description": "Unknown entity"},
+        409: {"description": "Personal data is being anonymized; try again"},
     },
 )
 async def start_export_job(
@@ -244,10 +248,14 @@ async def export_job_status(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Poll one export job (done carries the row count and truncation flag)."""
+    """Poll one export job (done carries the row count and truncation flag).
+
+    ``available`` says whether the caller can download the file now: not once
+    it expired, or shows something they may not have any more.
+    """
     del entity
     engine = _engine(ctx, tx, registries)
-    return JSONResponse(content=await access.visible_job(engine, job_id, kind="export"))
+    return JSONResponse(content=await service.job_status(engine, job_id, kind="export"))
 
 
 @router.get(

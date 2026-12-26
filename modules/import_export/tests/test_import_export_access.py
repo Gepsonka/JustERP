@@ -14,12 +14,15 @@ import json
 from collections.abc import AsyncIterator
 from fnmatch import fnmatch
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.sdk import list_documents
+from erp_import_export import service
 from fastapi import FastAPI
 from test_import_export_transfer import (
     ADMIN_DSN,
@@ -278,13 +281,97 @@ async def test_a_file_is_gone_with_a_field_or_record_it_shows(
     open_name = await _export(manager, columns=["widget_name"])
     assert _cells(await _download(manager, open_name)) == [{"widget_name": "Open"}]
 
-    # An administrator still reads everything in it, until a record is deleted.
+    # An administrator still reads everything in it, a deleted record included.
     assert (await _download(admin, names)).status_code == 200
     deleted = await _request(
         admin, "DELETE", f"{DOCS}/{secret['id']}", json={"version": secret["version"]}
     )
     assert deleted.status_code in (200, 204), deleted.text
-    assert (await _download(admin, names)).status_code == 404
+    assert _cells(await _download(admin, names)) == [
+        {"widget_name": "Open"},
+        {"widget_name": "Secret"},
+    ]
+    # Deleting it doesn't open it to somebody it was hidden from.
+    assert (await _download(manager, names)).status_code == 404
+
+
+async def test_a_file_is_gone_when_the_right_shrinks_to_own_records(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    await _add_widget(_app_for(seed["tenant_a"]), "Theirs")
+    both = _app_for(seed["viewer"], roles=("Visitor", "Sales Manager"))
+    await _add_widget(both, "Mine")
+    everything = await _export(both)
+    mine = await _export(
+        both, filters=json.dumps({"field": "widget_name", "op": "=", "value": "Mine"})
+    )
+    await _set_right(catalog, "Sales Manager", "export", True, own=True)
+    assert (await _download(both, everything)).status_code == 404
+    assert (await _download(both, mine)).status_code == 200
+
+
+async def test_the_status_says_whether_the_file_is_available(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _export(manager)
+
+    async def _available() -> bool:
+        status = await _request(manager, "GET", f"{EXPORT}/{job_id}")
+        assert (status.status_code, status.json()["status"]) == (200, "done"), status.text
+        available = status.json()["available"]
+        assert ((await _download(manager, job_id)).status_code == 200) is available
+        return bool(available)
+
+    assert await _available()
+    await _set_right(catalog, "Sales Manager", "export", False)
+    assert not await _available()
+    await _set_right(catalog, "Sales Manager", "export", True)
+    assert await _available()
+    await catalog.execute(
+        "UPDATE import_export.transfer_job SET expires_at = now() - interval '1 minute'"
+        " WHERE id = $1",
+        UUID(job_id),
+    )
+    assert not await _available()
+
+
+async def test_a_record_edited_during_the_export_is_in_the_file_once(
+    seed: dict[str, Any],  # noqa: F811
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Sorted by the time of the change, the edited record comes again at the end."""
+    admin = _app_for(seed["tenant_a"])
+    first = await _add_widget(admin, "First")
+    for name in ("Second", "Third"):
+        await _add_widget(admin, name)
+    pages = 0
+
+    async def _list_and_edit(*args: Any, **kwargs: Any) -> Any:
+        nonlocal pages
+        page = await list_documents(*args, **kwargs)
+        pages += 1
+        if pages == 1:
+            assert [str(item["id"]) for item in page["items"]] == [first["id"]]
+            edited = await _request(
+                admin,
+                "PATCH",
+                f"{DOCS}/{first['id']}",
+                json={"phone": "1", "version": first["version"]},
+            )
+            assert edited.status_code == 200, edited.text
+        return page
+
+    monkeypatch.setattr(service, "_EXPORT_PAGE_SIZE", 1)
+    monkeypatch.setattr(service, "list_documents", _list_and_edit)
+    job_id = await _export(admin, columns=["widget_name"], order_by="modified_at")
+    assert pages == 4  # The edited record came again, on a page of its own.
+    names = [row["widget_name"] for row in _cells(await _download(admin, job_id))]
+    assert names == ["First", "Second", "Third"]
+    summary = (await _request(admin, "GET", f"{EXPORT}/{job_id}")).json()["summary"]
+    assert (summary["rows"], summary["truncated"]) == (3, False)
 
 
 async def test_an_import_runs_with_the_rights_of_the_moment(

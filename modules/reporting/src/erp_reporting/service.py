@@ -17,13 +17,15 @@ exactly as in the list view.
 from __future__ import annotations
 
 import logging
+from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import NOW, Table, insert, update
+from erp_core.sdk import NOW, In, Lt, Ne, Table, insert, update, update_where
+from erp_core.sdk.files import wait_for_files
 
 from erp_reporting import access as _access
 from erp_reporting import builder as _builder
@@ -43,8 +45,12 @@ __all__ = [
     "claim_run",
     "create_run",
     "execute_run_payload",
+    "expired_with_file",
     "fail_run",
     "finish_run",
+    "forget_files",
+    "forget_runs",
+    "mark_files_gone",
     "notify_run_done",
     "run_now",
 ]
@@ -76,13 +82,15 @@ RUN_TABLE = Table(
         "requested_by",
         "params",
         "definition",
-        "row_access",
+        "shown",
         "result_key",
         "result_size",
         "total_rows",
         "error",
         "expires_at",
         "finished_at",
+        "file_gone_at",
+        "owner_id",
         "modified_at",
         "version",
     ),
@@ -368,6 +376,8 @@ async def create_run(
             "entity_key": source.entity_key,
             "status": "pending",
             "requested_by": engine.user_id,
+            # The record API shows a run to its owner.
+            "owner_id": engine.user_id,
             "params": _json.dumps(params or {}),
             "definition": _json.dumps(definition or {}),
             "expires_at": datetime.now(UTC) + RUN_RETENTION,
@@ -408,12 +418,12 @@ async def finish_run(
     result_key: str,
     result_size: int,
     total_rows: int,
-    row_access: dict[str, str],
+    shown: dict[str, Any],
 ) -> None:
     """Mark a run ``done`` with its S3 key (visible to the status poll).
 
-    ``row_access`` is the rule its rows were chosen by, compared when the
-    file is fetched (:func:`erp_reporting.access.may_still_see`).
+    ``shown`` is what the file shows (:func:`erp_reporting.access.shown_by`),
+    compared with the caller's rights when it is fetched.
     """
     import json as _json
 
@@ -426,7 +436,7 @@ async def finish_run(
             "result_key": result_key,
             "result_size": result_size,
             "total_rows": total_rows,
-            "row_access": _json.dumps(row_access),
+            "shown": _json.dumps(shown),
             "finished_at": NOW,
             "modified_at": NOW,
         },
@@ -443,6 +453,72 @@ async def fail_run(connection: Any, *, run_id: UUID, tenant_id: UUID, error: str
         {"status": "failed", "error": error[:2000], "finished_at": NOW, "modified_at": NOW},
         tenant_id=tenant_id,
     )
+
+
+async def forget_runs(connection: Any, *, tenant_id: UUID, overdue_only: bool) -> int:
+    """Expire the tenant's runs and empty them; return how many.
+
+    The row stays: who ran what, when, and how many rows it had. Its file is
+    deleted by the clean-up (:func:`expired_with_file`). ``overdue_only``
+    leaves the runs whose time isn't over.
+    """
+    where: dict[str, Any] = {"status": Ne("expired")}
+    if overdue_only:
+        where["expires_at"] = Lt(NOW)
+    forgotten = await update_where(
+        connection,
+        RUN_TABLE,
+        {
+            "status": "expired",
+            "params": "{}",
+            "definition": "{}",
+            "shown": "{}",
+            "error": None,
+            "expires_at": NOW,
+            "modified_at": NOW,
+        },
+        where,
+        tenant_id=tenant_id,
+    )
+    return len(forgotten)
+
+
+async def forget_files(connection: Any, *, tenant_id: UUID) -> None:
+    """Take back every report file of the tenant, whoever's it is.
+
+    For anonymization (the ``reporting.forget_files`` feature): a report can
+    show the person without naming them in its definition, so all of them go,
+    the ones that wait included. Nobody can fetch one from then on; the
+    clean-up deletes them from the storage once the caller's transaction is
+    through, because a deleted file doesn't come back when that fails. Files
+    under way are finished first, and new ones wait, so call this before
+    changing any record.
+    """
+    await wait_for_files(connection, tenant_id=tenant_id, module="reporting")
+    await forget_runs(connection, tenant_id=tenant_id, overdue_only=False)
+
+
+async def expired_with_file(connection: Any, *, tenant_id: UUID) -> list[tuple[UUID, str]]:
+    """``(id, format)`` of expired runs whose file may still be stored, a few hundred."""
+    rows = await connection.fetch(
+        "SELECT id, format FROM reporting.report_run"
+        " WHERE tenant_id = $1 AND status = 'expired' AND file_gone_at IS NULL"
+        " ORDER BY id LIMIT 300",
+        tenant_id,
+    )
+    return [(UUID(str(row["id"])), str(row["format"])) for row in rows]
+
+
+async def mark_files_gone(connection: Any, run_ids: Collection[UUID], *, tenant_id: UUID) -> None:
+    """Write down that the storage holds nothing of these runs any more."""
+    if run_ids:
+        await update_where(
+            connection,
+            RUN_TABLE,
+            {"file_gone_at": NOW, "result_key": None},
+            {"id": In(list(run_ids))},
+            tenant_id=tenant_id,
+        )
 
 
 async def _payload_for(
@@ -466,10 +542,10 @@ async def source_of(engine: Any, claimed: RunState) -> ReportSource:
 
 
 async def execute_run_payload(
-    engine: Any, claimed: RunState
+    engine: Any, claimed: RunState, source: ReportSource
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run the payload and return ``(columns, rows)`` capped for export."""
-    payload = await _payload_for(engine, await source_of(engine, claimed), claimed.params)
+    payload = await _payload_for(engine, source, claimed.params)
     columns = [str(column.get("name", "")) for column in payload.get("columns", [])]
     rows = list(payload.get("rows", []))
     if len(rows) > EXPORT_MAX_ROWS:
@@ -477,8 +553,12 @@ async def execute_run_payload(
     return columns, rows
 
 
-async def execute_run(engine: Any, claimed: RunState) -> RenderedRun:
-    """Run the payload and render the run's file (CSV/XLSX; PDF gated)."""
+async def execute_run(engine: Any, claimed: RunState, source: ReportSource) -> RenderedRun:
+    """Run ``source`` and render the run's file (CSV/XLSX; PDF gated).
+
+    The caller found the source (:func:`source_of`) and checked the rights on
+    it. It isn't looked up again: the saved report may have been edited since.
+    """
     if claimed.format == "pdf":
         available = await engine.features.available("printing.render")
         if not available:
@@ -491,7 +571,7 @@ async def execute_run(engine: Any, claimed: RunState) -> RenderedRun:
             " feature renders documents, not report tables (see the"
             " authoring guide for the follow-up)."
         )
-    columns, rows = await execute_run_payload(engine, claimed)
+    columns, rows = await execute_run_payload(engine, claimed, source)
     rendered: ExportFile = (
         render_xlsx(columns, rows) if claimed.format == "xlsx" else render_csv(columns, rows)
     )

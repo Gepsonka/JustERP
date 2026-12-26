@@ -11,17 +11,22 @@ with ``fallback="skip"``. PDF runs are rejected at enqueue in this
 slice (see ``create_run``); the worker keeps its deterministic failure
 for direct callers. The status claim makes
 the handler idempotent, so a redelivered event never renders twice.
+
+``reporting.delete_expired_files`` runs every ten minutes per tenant.
 """
 
 from __future__ import annotations
 
+import asyncio
 import logging
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineTransaction, current_roles_for, is_member_active
 from erp_core.events import WorkerEvent, on_event
+from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
+from erp_core.sdk.files import hold_off_erasure
 from erp_core.storage import s3_settings_from_env
 
 from erp_reporting import access as _access
@@ -29,13 +34,18 @@ from erp_reporting import service as _service
 from erp_reporting.exports import (
     CONTENT_TYPES,
     EXPORT_EVENT_TYPE,
+    delete_result_files,
     export_storage_key,
     upload_result_bytes,
 )
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["render_export"]
+__all__ = ["delete_expired_files", "render_export"]
+
+# Own registries: registering the module is what puts the job on the shared ones.
+_jobs: Final = JobRegistry()
+_schedules: Final = ScheduleRegistry()
 
 
 @on_event(EXPORT_EVENT_TYPE, timeout=300.0, retries=2)
@@ -46,6 +56,9 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     except (ValueError, AttributeError) as exc:
         raise RuntimeError(f"report event carries no run_id: {exc}") from exc
     tenant_id = UUID(str(ctx.tenant_id))
+    # Raises when an anonymization takes longer: the run stays pending and the
+    # next attempt reads the new values.
+    await hold_off_erasure(ctx.connection, tenant_id=tenant_id, module="reporting", wait="60s")
     claimed = await _service.claim_run(ctx.connection, run_id=run_id, tenant_id=tenant_id)
     if claimed is None:
         logger.info(
@@ -88,7 +101,7 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     )
     source = await _service.source_of(engine, claimed)
     await _access.require_export(engine, source)
-    result = await _service.execute_run(engine, claimed)
+    result = await _service.execute_run(engine, claimed, source)
     _, content_type = CONTENT_TYPES[claimed.format]
     key = export_storage_key(tenant_id, claimed.id, claimed.format)
     upload_result_bytes(s3_settings_from_env(), key, result.data, content_type=content_type)
@@ -99,7 +112,7 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         result_key=key,
         result_size=len(result.data),
         total_rows=result.total_rows,
-        row_access=await _access.row_access(engine, source),
+        shown=await _access.shown_by(engine, source),
     )
     await _service.notify_run_done(ctx, claimed)
     logger.info(
@@ -110,6 +123,47 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         claimed.format,
     )
     return {"run_id": str(claimed.id), "status": "done", "result_size": len(result.data)}
+
+
+@scheduled(
+    "*/10 * * * *",
+    name="reporting.delete_expired_files",
+    queue="default",
+    timeout=300.0,
+    retries=1,
+    registry=_jobs,
+    schedule_registry=_schedules,
+)
+async def delete_expired_files(ctx: Any) -> None:
+    """Empty the tenant's runs whose time is over, and delete the files of expired ones.
+
+    Every ten minutes, because an anonymization expires all runs and leaves
+    their files to this job.
+    """
+    tenant_id = UUID(str(ctx.tenant_id))
+    await _service.forget_runs(ctx.connection, tenant_id=tenant_id, overdue_only=True)
+    expired = await _service.expired_with_file(ctx.connection, tenant_id=tenant_id)
+    settings = s3_settings_from_env()
+    if not expired or not settings.endpoint_url or not settings.bucket:
+        return
+    # From the id, not from the row: an attempt that broke off after its
+    # upload left a file no row points to.
+    keys = [export_storage_key(tenant_id, run_id, suffix) for run_id, suffix in expired]
+    try:
+        await asyncio.to_thread(delete_result_files, settings, keys)
+    except Exception:
+        # Not marked, so the next run tries again. Raising would also undo
+        # what was emptied above.
+        logger.warning(
+            "could not delete the files of %d expired report run(s) of tenant %s",
+            len(expired),
+            tenant_id,
+            exc_info=True,
+        )
+        return
+    await _service.mark_files_gone(
+        ctx.connection, [run_id for run_id, _ in expired], tenant_id=tenant_id
+    )
 
 
 def _worker_registries() -> Any:

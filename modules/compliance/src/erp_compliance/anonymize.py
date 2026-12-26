@@ -752,6 +752,14 @@ async def _erase(
     s3_settings: Any,
 ) -> dict[str, Any]:
     """Everything a run erases (main transaction); returns the run's result."""
+    # Copies of the old values. First, before this run locks any record: they
+    # wait for transfers under way, which may need the same records.
+    await engine.features.call(
+        "import_export.forget_files", engine.tx.connection, tenant_id=engine.tenant_id
+    )
+    await engine.features.call(
+        "reporting.forget_files", engine.tx.connection, tenant_id=engine.tenant_id
+    )
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
