@@ -65,7 +65,7 @@ from erp_core.filters import (
     tree_scope_for_table,
 )
 from erp_core.kernel.document_guards import DocumentTable, register_document_table
-from erp_core.metadata.field_types import UNSTORED_TYPES
+from erp_core.kernel.schema.field_types import UNSTORED_TYPES
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity

@@ -39,9 +39,10 @@ Every entity table gets, in addition to the existing
   (`ix_<table>_tenant_id_<column>`; explicit `NULLS LAST` matches the
   engine's `ORDER BY ... ASC NULLS LAST` exactly).
 
-`core.create_entity_table`/`core.apply_entity_standards` create them for
-new tables; migration 0024 backfills existing tables by re-running
-`apply_entity_standards` over `meta.entity`. Module fields declared later
+The schema compiler gives them to every entity table (`add_standard_indexes`,
+[ADR 0013](0013-generated-module-schemas.md); until December 2026 a database
+function did). A singleton has a unique index on `tenant_id` instead of the
+plain one. Module fields declared later
 are indexed by a `core.ensure_field_index(schema, table, column)` function
 called from the metadata sync path (columns are guaranteed to exist:
 module migrations run before the sync). The function validates every
@@ -151,8 +152,7 @@ the benchmark setup, reported honestly even if one case misses.
 
 ## Consequences
 
-- New tables automatically carry the three index families; existing tables
-  are backfilled once by migration 0024.
+- New tables automatically carry the three index families.
 - Metadata sync performs idempotent `CREATE INDEX` per flagged field
   (fast on empty/small tables; large-module upgrades follow the runbook).
 - The worker proposes, the admin disposes: custom-field index coverage

@@ -96,7 +96,7 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
   `PUBLIC`) and DML on its identity tables only. It is the one login role and
   grant set the project keeps, an explicit exception to epic #364. The
   local-dev password is `postgres`; deployments create the role first with
-  their own. Platform migration `0071_main_database_connect.sql` revokes
+  their own. Platform migration `0005_privileges.sql` revokes
   `PUBLIC`'s `CONNECT` on the main database, so `erp_auth` cannot open it.
 - No backend component (engine, worker, platform, cli) connects to the
   identity database at run time; only `erp db migrate` / `reset` and the

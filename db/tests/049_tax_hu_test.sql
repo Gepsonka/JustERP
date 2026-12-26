@@ -34,9 +34,9 @@ select ok(not has_table_privilege('public', 'core.tax_settings',
 
 select has_index('core', 'tax_settings', 'ux_tax_settings_singleton_tenant',
   'kernel tax settings are one row per tenant');
-select has_index('tax_hu', 'tax_category', 'ux_tax_hu_category_code',
+select has_index('tax_hu', 'tax_category', 'ux_tax_category_code',
   'tax category codes are unique per tenant');
-select has_index('tax_hu', 'tax_rate', 'ux_tax_hu_rate_code_from',
+select has_index('tax_hu', 'tax_rate', 'ux_tax_rate_code_valid_from',
   'tax rate codes are unique per start date');
 
 select has_column('invoicing', 'sales_invoice', 'tax_number',

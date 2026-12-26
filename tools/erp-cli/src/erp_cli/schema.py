@@ -1,11 +1,13 @@
-"""``erp db revision`` and ``erp db check``: module migrations from metadata (ADR 0013).
+"""``erp db revision`` and ``erp db check``: migrations from metadata (ADR 0013).
 
 Both build a scratch database next to the one ``DATABASE_URL`` names
 (:mod:`erp_cli.drift`) and compare what the committed migrations leave there
-with the tables compiled from the entity YAML (:mod:`erp_core.schema`).
+with the tables compiled from the entity YAML and the kernel's definitions
+(:mod:`erp_core.schema`).
 
 - ``erp db revision <module>`` writes the difference as the module's next
-  migration file, for review.
+  migration file, for review. The kernel is ``core``: its files are the
+  platform migrations in ``db/migrations``.
 - ``erp db check`` fails when there is a difference: the metadata changed
   without a migration, or the other way round. CI runs it.
 """
@@ -22,16 +24,16 @@ from typing import Any, Final
 import asyncpg
 import typer
 from erp_core.db import resolve_database_url
+from erp_core.kernel import KERNEL_NAME
 from erp_core.metadata.sync import MetadataError
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import migration_files
 from erp_core.schema import (
+    PatchColumn,
     SchemaError,
-    compile_module_schema,
-    diff_snapshots,
-    load_entity_catalog,
+    load_patch_columns,
+    load_schema_catalog,
     quote_identifier,
-    read_schema,
 )
 
 from erp_cli.common import manifests_or_error, ordered_for, repo_root
@@ -40,21 +42,19 @@ from erp_cli.drift import (
     MigrationError,
     ModuleDrift,
     apply_module,
-    expected_schema,
+    changed_lines,
+    compiled_schema,
+    expected_schemas,
     migrated_scratch,
     missing_patch_columns,
+    own_schemas,
+    read_schemas,
     run_with_cleanup,
     schema_drift,
+    without_partitions,
 )
 
-__all__ = ["HAND_WRITTEN_MODULES", "check", "revision"]
-
-#: Modules whose migrations are hand-written SQL over
-#: ``core.create_entity_table``: their schema is not compared, only their
-#: links, and what they change outside their own schema, are checked. Every
-#: module is generated now; part 3 of issue #365 removes this set and the code
-#: behind it, together with the function.
-HAND_WRITTEN_MODULES: Final[frozenset[str]] = frozenset()
+__all__ = ["check", "revision"]
 
 #: The shell's exit code for a process ended by SIGTERM.
 _TERMINATED: Final = 143
@@ -67,10 +67,25 @@ _REVIEW: Final = "-- REVIEW, then remove these lines. This migration:"
 _HEADER: Final = """\
 -- {title}
 --
--- Generated from modules/{module}/metadata by `erp db revision {module}`
+-- Generated from {source} by `erp db revision {module}`
 -- (ADR 0013). Review it before you commit it; once applied it is
 -- checksummed and never edited.
 """
+
+#: Of a file that ``--empty`` makes for a step nobody generates.
+_HAND_WRITTEN_HEADER: Final = """\
+-- HAND-WRITTEN: say here why this step cannot be generated.
+--
+-- {title} (ADR 0013). Once applied it is checksummed and never edited.
+
+SET LOCAL lock_timeout = '5s';
+"""
+
+
+def _migrations_dir(root: Path, module: str) -> Path:
+    if module == KERNEL_NAME:
+        return root / "db" / "migrations"
+    return root / "modules" / module / "migrations"
 
 
 def _next_number(files: Iterable[Path]) -> int:
@@ -78,11 +93,15 @@ def _next_number(files: Iterable[Path]) -> int:
     return max(numbers, default=0) + 1
 
 
+def _title(module: str, slug: str) -> str:
+    return f"{module}: {slug.replace('_', ' ')}"
+
+
 def _migration_text(
     module: str, slug: str, statements: Sequence[str], review: Sequence[str]
 ) -> str:
-    title = f"{module}: {slug.replace('_', ' ')}"
-    lines = [_HEADER.format(title=title, module=module)]
+    source = "erp_core.kernel" if module == KERNEL_NAME else f"modules/{module}/metadata"
+    lines = [_HEADER.format(title=_title(module, slug), module=module, source=source)]
     if review:
         lines.append(_REVIEW)
         lines += [f"-- * {note}." for note in review]
@@ -97,7 +116,7 @@ def _unreviewed(root: Path, modules: Iterable[str]) -> list[Path]:
     return [
         file
         for module in modules
-        for file in migration_files(root / "modules" / module / "migrations")
+        for file in migration_files(_migrations_dir(root, module))
         if _REVIEW in map(str.strip, file.read_text(encoding="utf-8").splitlines())
     ]
 
@@ -110,7 +129,7 @@ class _Revision:
     path: Path | None
     #: Diff lines the generated statements do not cover.
     remaining: list[str]
-    missing_patch_columns: list[str]
+    missing_patch_columns: list[PatchColumn]
 
 
 async def _write_revision(
@@ -123,25 +142,32 @@ async def _write_revision(
     """Generate the next migration and apply it to see what it leaves different."""
     from erp_cli.autogenerate import generate_migration
 
-    catalog = load_entity_catalog(root, sorted(manifests))
-    directory = root / "modules" / module / "migrations"
+    catalog = load_schema_catalog(root, sorted(manifests))
+    directory = _migrations_dir(root, module)
     files = migration_files(directory)
-    metadata = compile_module_schema(manifests[module], catalog)
+    is_kernel = module == KERNEL_NAME
+    metadata = compiled_schema(module, manifests, catalog)
+    patches = (
+        []
+        if is_kernel
+        else load_patch_columns(manifests[module], root / "modules" / module, catalog)
+    )
     async with migrated_scratch(database_url, root) as (scratch_url, connection):
-        for name in ordered_for([module], dict(manifests)):
+        for name in [] if is_kernel else ordered_for([module], dict(manifests)):
             await apply_module(connection, name, root)
-        actual = await read_schema(connection, module)
-        expected = await expected_schema(connection, manifests[module], catalog)
-        difference = diff_snapshots(actual, expected)
-        unpatched = await missing_patch_columns(connection, root, module, catalog)
-        if not difference and (files or not expected.tables):
+        actual = without_partitions(await read_schemas(connection, own_schemas(module)), metadata)
+        expected = await expected_schemas(connection, module, metadata, catalog)
+        difference = changed_lines(actual, expected, qualified=is_kernel)
+        unpatched = await missing_patch_columns(connection, patches)
+        if not difference and (files or not any(want.tables for want in expected.values())):
             return _Revision(None, [], unpatched)
         generated = await generate_migration(
             scratch_url, metadata, actual=actual, expected=expected
         )
         statements = list(generated.statements)
         if not files:
-            statements.insert(0, f"CREATE SCHEMA IF NOT EXISTS {quote_identifier(module)};")
+            schemas = map(quote_identifier, own_schemas(module))
+            statements[:0] = [f"CREATE SCHEMA IF NOT EXISTS {schema};" for schema in schemas]
         if not statements:
             return _Revision(None, difference, unpatched)
         path = directory / f"{_next_number(files):04d}_{slug}.sql"
@@ -151,7 +177,8 @@ async def _write_revision(
         try:
             async with connection.transaction():
                 await connection.execute(text)
-            remaining = diff_snapshots(await read_schema(connection, module), expected)
+            now = without_partitions(await read_schemas(connection, own_schemas(module)), metadata)
+            remaining = changed_lines(now, expected, qualified=is_kernel)
         except asyncpg.PostgresError as exc:
             remaining = [f"it does not apply to an empty database: {exc}"]
         return _Revision(path, remaining, unpatched)
@@ -168,14 +195,14 @@ def _is_never_generated(lines: Sequence[str]) -> bool:
     )
 
 
-def _echo_missing_patch_columns(module: str, columns: Iterable[str]) -> None:
+def _echo_missing_patch_columns(module: str, columns: Iterable[PatchColumn]) -> None:
     for column in columns:
         typer.echo(
-            f"module {module}: its patch declares {column}, but no migration adds it. Write the"
-            " ALTER TABLE ... ADD COLUMN by hand, in a new file from"
-            f" `erp db revision {module} -m <what> --empty`",
+            f"module {module}: its patch declares {column.key}, but no migration adds it. Put"
+            f" this in a new file from `erp db revision {module} -m <what> --empty`:",
             err=True,
         )
+        _echo_lines(f"{statement};" for statement in column.ddl)
 
 
 _DATABASE_URL_OPTION = typer.Option(
@@ -226,8 +253,8 @@ def _report_revision(root: Path, module: str, result: _Revision) -> None:
             typer.echo("finish it by hand; still different ('-' database, '+' metadata):", err=True)
     elif _is_never_generated(result.remaining) and result.remaining:
         typer.echo(
-            f"wrote nothing: module {module} differs only in what is never generated. Take it"
-            " out of the migrations, or drop it in one written by hand (--empty):",
+            f"wrote nothing: module {module} differs only in what is never generated. Correct"
+            " the migrations, or undo the difference in one written by hand (--empty):",
             err=True,
         )
     elif result.remaining:
@@ -243,7 +270,7 @@ def _report_revision(root: Path, module: str, result: _Revision) -> None:
 
 
 def revision(
-    module: str = typer.Argument(..., help="Module name, e.g. crm"),
+    module: str = typer.Argument(..., help="Module name, e.g. crm; core is the kernel."),
     message: str = typer.Option(
         "",
         "--message",
@@ -256,16 +283,12 @@ def revision(
     database_url: str = _DATABASE_URL_OPTION,
     repo_root_opt: str = _REPO_ROOT_OPTION,
 ) -> None:
-    """Write a module's next migration from the changes in its entity metadata."""
+    """Write the next migration of a module, or of the kernel, from its metadata."""
     root = _root(repo_root_opt)
     manifests = manifests_or_error(root)
-    if module not in manifests:
+    if module != KERNEL_NAME and module not in manifests:
         raise typer.BadParameter(f"unknown module: {module!r}")
-    if module in HAND_WRITTEN_MODULES:
-        raise typer.BadParameter(
-            f"module {module!r} still has hand-written migrations (issue #365)"
-        )
-    directory = root / "modules" / module / "migrations"
+    directory = _migrations_dir(root, module)
     files = migration_files(directory)
     slug = message or ("" if files else "init")
     if not _SLUG.match(slug):
@@ -273,7 +296,7 @@ def revision(
     if empty:
         path = directory / f"{_next_number(files):04d}_{slug}.sql"
         directory.mkdir(parents=True, exist_ok=True)
-        path.write_text(_migration_text(module, slug, [], []), encoding="utf-8")
+        path.write_text(_HAND_WRITTEN_HEADER.format(title=_title(module, slug)), encoding="utf-8")
         typer.echo(f"wrote {path.relative_to(root)} (empty)")
         return
     result = _run(
@@ -285,39 +308,32 @@ def revision(
 
 
 def check(
-    module: str = typer.Argument("", help="Only this module and what it needs (default: all)."),
+    module: str = typer.Argument(
+        "", help="Only the kernel (core), or this module and what it needs (default: all)."
+    ),
     database_url: str = _DATABASE_URL_OPTION,
     repo_root_opt: str = _REPO_ROOT_OPTION,
 ) -> None:
-    """Fail when a module's migrations and its entity metadata disagree."""
+    """Fail when the migrations of the kernel or a module disagree with the metadata."""
     root = _root(repo_root_opt)
     manifests = manifests_or_error(root)
-    if module and module not in manifests:
+    if module and module != KERNEL_NAME and module not in manifests:
         raise typer.BadParameter(f"unknown module: {module!r}")
-    order = ordered_for([module] if module else sorted(manifests), manifests)
-    drift = _run(
-        schema_drift(
-            resolve_database_url(database_url),
-            root,
-            manifests,
-            order,
-            hand_written=HAND_WRITTEN_MODULES,
-        )
-    )
-    unreviewed = _unreviewed(root, order)
+    if module == KERNEL_NAME:
+        order: list[str] = []
+    else:
+        order = ordered_for([module] if module else sorted(manifests), manifests)
+    drift = _run(schema_drift(resolve_database_url(database_url), root, manifests, order))
+    unreviewed = _unreviewed(root, drift)
     for file in unreviewed:
         typer.echo(
             f"{file.relative_to(root)}: do what its REVIEW comment says, then remove the comment",
             err=True,
         )
-    drifted = [name for name in order if _report(name, drift[name])]
+    drifted = [name for name in drift if _report(name, drift[name])]
     if drifted or unreviewed:
         raise typer.Exit(1)
-    compared = [name for name in order if drift[name].own is not None]
-    skipped = [name for name in order if drift[name].own is None]
-    typer.echo(f"migrations match the metadata: {', '.join(compared) or 'nothing compared'}")
-    if skipped:
-        typer.echo(f"hand-written, not compared (issue #365): {', '.join(skipped)}")
+    typer.echo(f"migrations match the metadata: {', '.join(drift)}")
 
 
 def _report(module: str, drift: ModuleDrift) -> bool:
@@ -326,16 +342,24 @@ def _report(module: str, drift: ModuleDrift) -> bool:
         typer.echo(f"module {module}: migrations ('-') and metadata ('+') disagree:", err=True)
         _echo_lines(drift.own)
         if _is_never_generated(drift.own):
-            advice = "take these out of the migrations: they are never generated"
+            advice = (
+                "correct these in the migrations, by hand: take out what is '-', put back what"
+                " is '+'. They are never generated"
+            )
         else:
             advice = f"run `erp db revision {module} -m <what_changed>`"
         typer.echo(f"  {advice}", err=True)
     if drift.outside:
         typer.echo(
             f"module {module}: its migrations change what belongs to others"
-            " ('-' added, '+' removed):",
+            " ('-' migrations, '+' metadata):",
             err=True,
         )
         _echo_lines(drift.outside)
+        typer.echo(
+            "  take this out of its migrations; for a column of its own patch, make the"
+            " migration add what the patch says",
+            err=True,
+        )
     _echo_missing_patch_columns(module, drift.missing_patch_columns)
     return bool(drift.own or drift.outside or drift.missing_patch_columns)

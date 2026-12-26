@@ -31,15 +31,6 @@ the [platform API](platform-api.md) (`POST
 `GET /api/v1/platform/jobs/{id}`) — use the CLI when the API is down,
 the API when scripting.
 
-## Localization upgrade note (issue #64)
-
-Platform migration `0067` makes Tax Settings store “no explicit provider” as
-an empty value. Its back-fill clears `simple` rows whose `created_at` equals
-`modified_at` (the lazy auto-created row). The heuristic cannot recognize an
-explicit **first** save of `simple` with no later edit, so such a row also
-becomes empty and starts using its country pack’s suggested provider. This
-limitation is documented on the column and checked by pgTAP `052`.
-
 ## Amended foreign-currency invoices (issue #436)
 
 Before this fix, amending a cancelled invoice in a foreign currency gave a

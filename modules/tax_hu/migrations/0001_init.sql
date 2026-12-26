@@ -94,11 +94,11 @@ CREATE UNIQUE INDEX ix_tax_category_tenant_id_id ON tax_hu.tax_category (tenant_
 
 CREATE INDEX ix_tax_category_tenant_id_modified ON tax_hu.tax_category (tenant_id, modified_at DESC, id);
 
-CREATE UNIQUE INDEX ux_tax_hu_category_code ON tax_hu.tax_category (tenant_id, (lower(code)));
-
-CREATE INDEX ix_tax_hu_rate_lookup ON tax_hu.tax_rate (tenant_id, category, valid_from DESC) WHERE active AND deleted_at IS NULL;
+CREATE UNIQUE INDEX ux_tax_category_code ON tax_hu.tax_category (tenant_id, (lower(code)));
 
 CREATE INDEX ix_tax_rate_category_fk ON tax_hu.tax_rate (tenant_id, category, id);
+
+CREATE INDEX ix_tax_rate_lookup ON tax_hu.tax_rate (tenant_id, category, valid_from DESC) WHERE active AND deleted_at IS NULL;
 
 CREATE INDEX ix_tax_rate_tenant_id ON tax_hu.tax_rate (tenant_id);
 
@@ -106,9 +106,7 @@ CREATE UNIQUE INDEX ix_tax_rate_tenant_id_id ON tax_hu.tax_rate (tenant_id, id);
 
 CREATE INDEX ix_tax_rate_tenant_id_modified ON tax_hu.tax_rate (tenant_id, modified_at DESC, id);
 
-CREATE UNIQUE INDEX ux_tax_hu_rate_code_from ON tax_hu.tax_rate (tenant_id, code, valid_from);
-
-CREATE INDEX ix_tax_settings_tenant_id ON tax_hu.tax_settings (tenant_id);
+CREATE UNIQUE INDEX ux_tax_rate_code_valid_from ON tax_hu.tax_rate (tenant_id, code, valid_from);
 
 CREATE UNIQUE INDEX ix_tax_settings_tenant_id_id ON tax_hu.tax_settings (tenant_id, id);
 

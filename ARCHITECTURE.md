@@ -226,10 +226,11 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 ### 6.3 Generated table definitions
 
-The entity YAML (7.3) is the only description of a module's tables (ADR 0013). `erp_core.schema.compiler` turns it into SQLAlchemy Core tables under `MetaData(schema="<module>")`, with no ORM classes and no database, and `erp db revision <module>` writes the difference to the committed migrations as the next SQL file:
+The entity YAML (7.3) is the only description of a module's tables, and `erp_core.kernel.schema` that of the kernel's own (ADR 0013). `erp_core.schema.compiler` turns it into SQLAlchemy Core tables under `MetaData(schema="<module>")`, with no ORM classes and no database, and `erp db revision <module>` writes the difference to the committed migrations as the next SQL file:
 
 ```bash
 erp db revision sales -m add_currency   # modules/sales/migrations/0002_add_currency.sql, for review
+erp db revision core -m add_x           # the kernel: db/migrations/NNNN_add_x.sql
 erp db check                            # CI: metadata and migrations must agree
 ```
 
@@ -238,10 +239,10 @@ erp db check                            # CI: metadata and migrations must agree
 - **Columns no user sees** are listed under the entity's `internal_columns`; **tables without an entity** (job records, logs, secrets) are declared in `metadata/tables/*.yaml`. Both use one column grammar (`schemas/table.schema.json`).
 - **Ledgers** (Section 20): the `ledger` block generates the posting-link columns and the `<table>_balance` cache.
 - **Links** follow the dependency between the modules (9.12): the module itself, the kernel and `depends` get a composite foreign key `(tenant_id, <field>)` with an explicit `on_delete` (`restrict` by default) and an index `(tenant_id, <field>, id)` that also serves filters and paging (or a declared one that starts with the field), `uses` gets none, and anything else fails the build.
-- **The drift check** builds both sides, the migrated schema and the compiled one, on a scratch database and compares what Postgres prints for every column, constraint and index, so CHECK and default changes count. Database objects the metadata does not know (functions, triggers, policies, extra columns) fail it too, and so does a module that changes anything outside its own schema except the columns its patches add.
+- **The drift check** builds both sides, the migrated schema and the compiled one, on a scratch database and compares what Postgres prints for every column, constraint and index, so CHECK and default changes count. Database objects the metadata does not know (functions, triggers, policies, views, extra columns) fail it too, compared by their full definition, and so does a module that changes anything outside its own schema except the columns its patches add. A patch column is compiled like a field of its own table and must match exactly: type, `NOT NULL`, default, checks, foreign key and indexes.
 - **Custom fields** stay in the `custom` JSONB column (6.5): tenants never change the DDL.
 
-Every module is generated. Until part 3 of issue #365 the kernel's own tables and the `notes` example still use hand-written SQL over the helper `core.create_entity_table`.
+**The kernel follows the same rules.** Its tables (`core`, `meta`, `events`, `queue`, `audit`) are SQLAlchemy Core definitions in `erp_core.kernel.schema`, one file per schema, and its entities (Company, Comment, Tax Settings, User View Settings) are YAML that goes through the module compiler. `erp db revision core` writes the platform migrations and `erp db check` compares them. The write layer (`erp_core.data.Table`) takes its columns and keys from the same definitions, so no column list exists twice. What a definition cannot express is in four short hand-written files in `db/migrations`, marked `HAND-WRITTEN`: the schemas, extension and id function (`0001`), the audit partitions (`0003`), the first rows (`0004`) and the privileges (`0005`).
 
 ### 6.4 Tenant isolation in the engine
 
@@ -259,7 +260,7 @@ await tx.connection.fetch(
 - **Proof, not convention.** `erp_core.data.analyze()` (sqlglot) proves that each tenant-table reference is anchored: `alias.tenant_id = $n`, a join to an anchored table, `USING (tenant_id)`, or an `INSERT` whose `tenant_id` comes from `$n`. `core."user"` is reachable only by `id = $n` or through an anchored membership table; `core.tenant` is keyed by `id`. `GLOBAL_TABLES` lists the relations without tenant data (a test keeps it in sync with the catalogue).
 - **Runtime guard.** The connection checks every statement: the analysis must prove it, and every tenant predicate must be bound to the connection's tenant. `ERP_TENANT_SQL_GUARD` decides what a failure does: `log` (the default in production and everywhere outside tests) emits a structured `tenant_sql_guard` warning with the statement fingerprint and the reason, never a parameter value, and lets the statement run; `enforce` (every pytest run, through the `erp_core.pytest_plugin` plugin) raises `TenantScopeError`; `off` is an explicit opt-out.
 - **CI guard.** `tools/ci/check_tenant_sql.py` runs the same analysis on every SQL literal in runtime Python (kernel, apps, modules, CLI) and fails on module code that bypasses the tenant connection (`get_pool()`, `asyncpg.connect()`, `unscoped`). What it cannot prove (dynamic SQL built from scoped pieces, deliberate cross-tenant platform work) is listed per function, with a reason, in `tools/ci/tenant_sql_allowlist.toml`; a stale entry fails.
-- **Integrity stays in the schema.** Every entity table has a unique `(tenant_id, id)` index, references between tenant tables are composite `(tenant_id, x)` foreign keys (`0070_tenant_integrity.sql`, module migrations), and the kernel references without one (a grant's role, a bundle's role and profile, a profile assignment, a document share's users) are checked by kernel write hooks (`erp_core.kernel.access_guards`, #360). Metadata links to the own module, the kernel or a `depends` module are such foreign keys, generated from the metadata (6.3); a link to a module that is only used (`uses`) is a plain `uuid` column, because its target may be absent. The engine validates every link in the tenant.
+- **Integrity stays in the schema.** Every entity table has a unique `(tenant_id, id)` index, references between tenant tables are composite `(tenant_id, x)` foreign keys (`erp_core.kernel.schema`, module metadata), and the kernel references without one (a grant's role, a bundle's role and profile, a profile assignment, a document share's users) are checked by kernel write hooks (`erp_core.kernel.access_guards`, #360). Metadata links to the own module, the kernel or a `depends` module are such foreign keys, generated from the metadata (6.3); a link to a module that is only used (`uses`) is a plain `uuid` column, because its target may be absent. The engine validates every link in the tenant.
 - **Actor context.** Each engine transaction carries its user as the audit actor in Python context (`erp_core.kernel.audit`), never a session setting. It grants nothing.
 - **One application role.** The API, the worker and the CLI connect with one URL, `DATABASE_URL`, the role that owns the database and runs the migrations (#362). Which part of the backend may reach which tables is declared and enforced in the data layer (6.8), not by Postgres grants. The sign-in sidecar's data lives in a separate identity database on the same instance (15.1, ADR 0012); the sidecar keeps its own login, `erp_auth`, which may connect to that database only.
 - **Only the engine reads or writes business tables.** Business data is reachable only by engine code: the worker's own connections, the outbox dispatcher and maintenance reach no module schema (6.8), and no client ever connects to the database: the API is the only way in. Direct reads would let a caller see every column of a tenant's rows, skipping field permissions and record rules (Section 15.4).
@@ -911,7 +912,7 @@ Directive: `core` is **not a module**. It is the registry: the platform itself, 
 - the module system itself: discovery, loading, dependency and feature resolution, the Apps catalog, the Platform API and module install, upgrade and uninstall jobs;
 - jobs, the outbox and events; the API conventions (problem+json, idempotency, rate limits, ETag, the OpenAPI contract).
 
-The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the `core` schema, are defined by the kernel, and have no manifest. They cannot be enabled, disabled or uninstalled, and `core` is never listed in `modules:` of a distribution or counted among the installed modules. Every module may rely on the kernel; the kernel never imports, mentions or requires a module.
+The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the `core` schema, are defined by the kernel's YAML, and have no manifest; its other tables are defined in `erp_core.kernel.schema` (6.3). They cannot be enabled, disabled or uninstalled, and `core` is never listed in `modules:` of a distribution or counted among the installed modules. Every module may rely on the kernel; the kernel never imports, mentions or requires a module.
 
 **What is a module.** Webhooks, notifications, import and export, configuration as code, reporting, printing, integrations and the business applications (CRM, sales, inventory, accounting, HR, ...) are modules, as is shared master data (Currency, UOM, Country in a `masterdata` module).
 
@@ -1008,11 +1009,12 @@ modify_fields:
     required: true # tightening only
 ```
 
-Patched fields from modules are **real columns**, added by the patching module's migration:
+Patched fields from modules are **real columns**, added by the patching module's migration. `erp db revision` prints the statements and `erp db check` compares the column with the patch:
 
 ```sql
 -- modules/loyalty/migrations/0001_init.sql
-alter table crm.customer add column loyalty_tier text default 'Bronze';
+ALTER TABLE crm.customer ADD COLUMN loyalty_tier TEXT DEFAULT 'Bronze' NOT NULL;
+ALTER TABLE crm.customer ADD CONSTRAINT ck_customer_loyalty_tier CHECK (loyalty_tier IN ('Bronze', 'Silver', 'Gold'));
 ```
 
 The column is owned by the `loyalty` module (`meta.field.module = 'loyalty'`), so disabling Loyalty for a tenant hides it, and uninstalling Loyalty from the database (only possible once no tenant has it enabled, see 9.7) drops it.
@@ -1485,7 +1487,7 @@ An admin registers it (`erp modules register-remote <url>`); the core stores it,
 - **Remote → core:** generic REST API with a short-lived JWT from the module's service account (scoped, tenant-bound; the secret is rotated by the platform admin).
 - **Validation hooks:** called synchronously during `validate` with a strict timeout. `on_failure: allow | deny` decides what happens if the remote is down. Default is `allow` for non-critical checks.
 - **Data storage:** remote modules store their own data in their own database, or in **managed entities** they define via metadata. Managed entities live in the core database and are written only through the core API.
-- **Managed entity tables:** remote modules never send SQL. When a remote module is registered or upgraded, the core generates the DDL itself from the entity metadata: `core.create_entity_table` plus one typed column per field, using the field type map in 7.2. Tables go in a dedicated schema per remote module (`rm_<module>`). Only additive changes are applied automatically (new tables, new nullable columns). Type changes, removals, and new required fields wait for platform admin approval and follow the expand/contract rule (9.6). The DDL plan is shown to the admin at registration together with the requested scopes.
+- **Managed entity tables:** remote modules never send SQL. When a remote module is registered or upgraded, the core generates the DDL itself from the entity metadata, with the compiler that generates a module's tables (6.3): the standard columns plus one typed column per field, using the field type map in 7.2. Tables go in a dedicated schema per remote module (`rm_<module>`). Only additive changes are applied automatically (new tables, new nullable columns). Type changes, removals, and new required fields wait for platform admin approval and follow the expand/contract rule (9.6). The DDL plan is shown to the admin at registration together with the requested scopes.
 
 ### 14.4 Remote module SDK (Python)
 
@@ -2062,10 +2064,10 @@ The tables come from the entity YAML of step 2:
 erp db revision quality   # writes modules/quality/migrations/0001_init.sql
 ```
 
-`quality` depends on `inventory`, so its links to `inventory.Item` and `inventory.StockEntry` become foreign keys. The column that the patch of step 3 adds to Item is a hand-written step at the end of the file:
+`quality` depends on `inventory`, so its links to `inventory.Item` and `inventory.StockEntry` become foreign keys. The column that the patch of step 3 adds to Item goes at the end of the file. The command prints the statement, and `erp db check` fails until the column is there and is what the patch says:
 
 ```sql
-ALTER TABLE inventory.item ADD COLUMN inspection_required BOOLEAN DEFAULT false NOT NULL;
+ALTER TABLE inventory.item ADD COLUMN inspection_required BOOLEAN DEFAULT FALSE NOT NULL;
 ```
 
 ### Step 5: Hook on another module's entity

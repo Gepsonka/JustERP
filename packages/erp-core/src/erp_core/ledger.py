@@ -59,7 +59,7 @@ from erp_core.data.writes import (
 )
 from erp_core.db import EngineConnection
 from erp_core.kernel.audit import current_actor
-from erp_core.metadata.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
+from erp_core.kernel.schema.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
 
 __all__ = [
     "LedgerEntry",

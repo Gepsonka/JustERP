@@ -1,7 +1,7 @@
 """The index-management rules, formerly SQL security-definer functions (issue #362).
 
 ``core.ensure_field_index`` and its siblings were SECURITY DEFINER functions
-in migration 0024 with their rules asserted by pgTAP
+with their rules asserted by pgTAP
 (``db/tests/019_entity_indexes_test.sql``). They are Python now
 (:mod:`erp_core.metadata.indexes`); every rule those functions enforced has
 a test here that fails when the rule is removed:
@@ -39,6 +39,7 @@ from erp_core.metadata.indexes import (
     ensure_field_index,
     propose_custom_field_indexes,
 )
+from erp_core.testing.schema import create_entity_table
 
 pytestmark = pytest.mark.db
 
@@ -57,7 +58,7 @@ async def conn() -> AsyncIterator[asyncpg.Connection]:
     except (OSError, asyncpg.PostgresError) as exc:
         pytest.skip(f"no live database: {exc}")
     await connection.execute("create schema if not exists tst")
-    await connection.execute(f"select core.create_entity_table('tst', '{TABLE}', false)")
+    await create_entity_table(connection, "tst", TABLE)
     await connection.execute(f"alter table tst.{TABLE} add column if not exists colour text")
     await connection.execute(f"alter table tst.{TABLE} add column if not exists payload jsonb")
     try:

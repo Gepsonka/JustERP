@@ -8,7 +8,7 @@ order, with the same names.
 
 Entities, ledger balance caches and tables without an entity all arrive as a
 :class:`~erp_core.schema.specs.TableSpec`. Documents get the standard shape
-(:mod:`erp_core.schema.standard`). Fields (:mod:`erp_core.schema.fields`) add
+(:mod:`erp_core.kernel.schema.standard`). Fields (:mod:`erp_core.schema.fields`) add
 their column, NOT NULL and default, a CHECK for ``options.choices``, one that
 refuses NaN and Infinity in every ``numeric``, a unique index for ``unique``
 and a composite foreign key for a link (:mod:`erp_core.schema.links`). What
@@ -30,12 +30,15 @@ from typing import Any, Final
 
 import sqlalchemy as sa
 
-from erp_core.kernel.sync import load_kernel_metadata
-from erp_core.metadata.indexes import (
-    MAX_IDENTIFIER_BYTES,
-    bounded_identifier,
-    field_index_name,
+from erp_core.kernel.schema.names import MAX_IDENTIFIER_BYTES, bounded_identifier
+from erp_core.kernel.schema.standard import (
+    add_plain_key,
+    add_standard_indexes,
+    plain_columns,
+    standard_columns,
 )
+from erp_core.kernel.sync import load_kernel_metadata
+from erp_core.metadata.indexes import field_index_name
 from erp_core.metadata.sync import load_module_metadata
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.constraints import (
@@ -53,25 +56,26 @@ from erp_core.schema.sql import (
     quote_literal,
     raw_sql,
 )
-from erp_core.schema.standard import (
-    add_plain_key,
-    add_standard_indexes,
-    plain_columns,
-    standard_columns,
-)
 from erp_core.schema.tables import load_module_tables
 
-__all__ = ["EntityCatalog", "compile_module_schema", "load_entity_catalog"]
+__all__ = [
+    "SchemaCatalog",
+    "compile_added_column",
+    "compile_module_schema",
+    "compile_table",
+    "compile_tables",
+    "load_schema_catalog",
+]
 
 #: Entity key (``crm.Customer``) to its YAML definition, for every module of
 #: the build and the kernel, and ``schema.table`` to the declaration of every
 #: module table without an entity.
-type EntityCatalog = Mapping[str, Mapping[str, Any]]
+type SchemaCatalog = Mapping[str, Mapping[str, Any]]
 
 _ON_DELETE: Final = {"restrict": "RESTRICT", "cascade": "CASCADE", "set_null": "SET NULL"}
 
 
-def load_entity_catalog(repo_root: Path, modules: Sequence[str]) -> dict[str, dict[str, Any]]:
+def load_schema_catalog(repo_root: Path, modules: Sequence[str]) -> dict[str, dict[str, Any]]:
     """The validated entities and declared tables of ``modules``, and the kernel's entities."""
     loaded = [load_module_metadata(name, repo_root=repo_root) for name in modules]
     loaded.append(load_kernel_metadata(repo_root=repo_root))
@@ -86,7 +90,7 @@ def load_entity_catalog(repo_root: Path, modules: Sequence[str]) -> dict[str, di
     return catalog
 
 
-def compile_module_schema(manifest: ModuleManifest, catalog: EntityCatalog) -> sa.MetaData:
+def compile_module_schema(manifest: ModuleManifest, catalog: SchemaCatalog) -> sa.MetaData:
     """Every table of one module, as ``MetaData(schema=<module>)``.
 
     Tables of other modules that a foreign key references appear as stubs
@@ -94,6 +98,12 @@ def compile_module_schema(manifest: ModuleManifest, catalog: EntityCatalog) -> s
     :class:`SchemaError` for metadata that has no valid schema.
     """
     metadata = sa.MetaData(schema=manifest.name)
+    compile_tables(manifest, catalog, metadata)
+    return metadata
+
+
+def compile_tables(manifest: ModuleManifest, catalog: SchemaCatalog, metadata: sa.MetaData) -> None:
+    """Add every table of one module to ``metadata``."""
     own = {
         key: definition
         for key, definition in sorted(catalog.items())
@@ -108,7 +118,49 @@ def compile_module_schema(manifest: ModuleManifest, catalog: EntityCatalog) -> s
     for spec in specs:
         _TableCompiler(manifest, catalog, metadata, spec).build()
     _refuse_duplicate_indexes(metadata, manifest.name)
-    return metadata
+
+
+def compile_table(manifest: ModuleManifest, catalog: SchemaCatalog, spec: TableSpec) -> sa.Table:
+    """One table alone; whatever its foreign keys reference is a stub in its metadata."""
+    metadata = sa.MetaData(schema=manifest.name)
+    _TableCompiler(manifest, catalog, metadata, spec, builds_module=False).build()
+    return metadata.tables[spec.table]
+
+
+def compile_added_column(
+    manifest: ModuleManifest,
+    catalog: SchemaCatalog,
+    target: str,
+    field: Mapping[str, Any],
+    *,
+    where: str,
+) -> sa.Table:
+    """The column a patch of ``manifest``'s module adds to the entity ``target``.
+
+    The result is the target's table reduced to its standard columns plus the
+    new one, with the constraints and indexes of the new one only
+    (:func:`~erp_core.schema.sql.added_column_ddl` renders them).
+    """
+    schema, name = _split_table(target, str(catalog[target]["table"]))
+    is_child = bool(catalog[target].get("is_child", False))
+    standard = [
+        item for item in standard_columns(name, is_child=is_child) if isinstance(item, sa.Column)
+    ]
+    metadata = sa.MetaData()
+    table = sa.Table(name, metadata, *standard, schema=schema)
+    column = ColumnSpec(field, is_field=True)
+    spec = TableSpec(key=where, table=f"{schema}.{name}", shape=TableShape.DOCUMENT, columns=())
+    compiler = _TableCompiler(manifest, catalog, metadata, spec, builds_module=False)
+    compiler.add_column(table, column)
+    if not table.c[column.name].nullable and table.c[column.name].server_default is None:
+        raise SchemaError(
+            f"{where}.{column.name}: a column added to another module's table must be nullable or"
+            " have a default, because that module inserts rows without it. Give the field a"
+            " default, or 'column: {nullable: true}' (the form still requires it)"
+        )
+    if field["type"] == "link":
+        compiler.add_link(table, column)
+    return table
 
 
 def _refuse_duplicate_indexes(metadata: sa.MetaData, schema: str) -> None:
@@ -145,9 +197,11 @@ class _TableCompiler:
     """Builds one table in ``metadata``."""
 
     manifest: ModuleManifest
-    catalog: EntityCatalog
+    catalog: SchemaCatalog
     metadata: sa.MetaData
     spec: TableSpec
+    #: Whether ``metadata`` gets every table of the module, so none needs a stub.
+    builds_module: bool = True
 
     def build(self) -> None:
         """Compile the table: columns first, then what refers to them."""
@@ -162,15 +216,12 @@ class _TableCompiler:
                 if plain
                 else standard_columns(name, is_child=child)
             ),
+            schema=self.manifest.name,
         )
         if not plain:
-            add_standard_indexes(table, is_child=child)
-        if spec.singleton:
-            sa.Index(
-                bounded_identifier(f"ux_{name}_singleton_tenant"), table.c.tenant_id, unique=True
-            )
+            add_standard_indexes(table, is_child=child, singleton=spec.singleton)
         for column in spec.columns:
-            self._add_column(table, column)
+            self.add_column(table, column)
         if plain:
             self._check_primary_key(table)
             add_plain_key(table, spec.primary_key)
@@ -180,7 +231,7 @@ class _TableCompiler:
             self._add_index(table, index)
         for column in spec.columns:
             if column.definition["type"] == "link":
-                self._add_link(table, column)
+                self.add_link(table, column)
         if child and len(spec.parents) == 1:
             # A child of several parent entities has no single table to reference.
             self._add_foreign_key(table, "parent_id", spec.parents[0], "CASCADE")
@@ -195,7 +246,8 @@ class _TableCompiler:
                 raise SchemaError(f"{self.spec.key}.primary_key: {name!r} must be 'required'")
 
     # -- Columns ----------------------------------------------------------
-    def _add_column(self, table: sa.Table, column: ColumnSpec) -> None:
+    def add_column(self, table: sa.Table, column: ColumnSpec) -> None:
+        """Add the column with its own checks and unique index."""
         name, field = column.name, column.definition
         where = f"{self.spec.key}.{name}"
         kind = column_type(field, where=where, declared=not column.is_field)
@@ -266,7 +318,7 @@ class _TableCompiler:
     # -- Entity-level constraints and indexes -------------------------------
     def _add_check(self, table: sa.Table, check: Mapping[str, Any]) -> None:
         where = f"{self.spec.key}.checks"
-        name = explicit_name(check, ("ck_",), where)
+        name = explicit_name(check, ("ck_",), table.name, where)
         if name in {constraint.name for constraint in table.constraints}:
             raise SchemaError(f"{where}: {name!r} is defined twice")
         expression = checked_expression(table, check.get("expression"), f"{where}.{name}")
@@ -275,7 +327,7 @@ class _TableCompiler:
     def _add_index(self, table: sa.Table, index: Mapping[str, Any]) -> None:
         where = f"{self.spec.key}.indexes"
         unique = bool(index.get("unique", False))
-        name = explicit_name(index, ("uq_", "ux_") if unique else ("ix_",), where)
+        name = explicit_name(index, ("uq_", "ux_") if unique else ("ix_",), table.name, where)
         where = f"{where}.{name}"
         if name in {existing.name for existing in table.indexes}:
             raise SchemaError(f"{where}: the index already exists")
@@ -297,7 +349,8 @@ class _TableCompiler:
         )
 
     # -- Foreign keys -------------------------------------------------------
-    def _add_link(self, table: sa.Table, column: ColumnSpec) -> None:
+    def add_link(self, table: sa.Table, column: ColumnSpec) -> None:
+        """Add the foreign key of a link column, if its target has one, and the key's index."""
         name, target = column.name, str(column.definition.get("target") or "")
         where = f"{self.spec.key}.{name}"
         kind = classify_link(self.manifest, target, source=where)
@@ -367,7 +420,8 @@ class _TableCompiler:
                 f"{self.spec.key}.{column}: {target!r} has its own 'primary_key' and no id to link"
             )
         schema, name = _split_table(target, str(referenced["table"]))
-        if schema != self.manifest.name and f"{schema}.{name}" not in self.metadata.tables:
+        is_built = self.builds_module and schema == self.manifest.name
+        if not is_built and f"{schema}.{name}" not in self.metadata.tables:
             sa.Table(
                 name,
                 self.metadata,

@@ -16,6 +16,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core.metadata.sync import load_module_metadata, sync_module_metadata
+from erp_core.testing.schema import create_entity_table
 
 SETTINGS = "t37.Settings"
 TICKET = "t37.Ticket"
@@ -103,14 +104,13 @@ def write_module(root: Path) -> None:
 async def create_tables(admin: asyncpg.Connection) -> None:
     """Create the scratch tables and the singleton uniqueness index."""
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t37")
-    await admin.execute("SELECT core.create_entity_table('t37', 'settings', false)")
+    await create_entity_table(admin, "t37", "settings", singleton=True)
     await admin.execute(
         "ALTER TABLE t37.settings ADD COLUMN IF NOT EXISTS mode text,"
         " ADD COLUMN IF NOT EXISTS max_open integer,"
         " ADD COLUMN IF NOT EXISTS note text"
     )
-    await admin.execute("SELECT core.make_singleton('t37', 'settings')")
-    await admin.execute("SELECT core.create_entity_table('t37', 'ticket', false)")
+    await create_entity_table(admin, "t37", "ticket")
     await admin.execute("ALTER TABLE t37.ticket ADD COLUMN IF NOT EXISTS title text")
 
 

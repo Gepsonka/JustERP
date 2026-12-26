@@ -37,7 +37,6 @@ from erp_core import errors
 from erp_core.data import (
     NOW,
     Append,
-    Table,
     insert,
     raw_write,
     update,
@@ -45,6 +44,7 @@ from erp_core.data import (
 )
 from erp_core.db import CheckedConnection, CommitOutcomeUnknownError, settled_transaction
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
 from erp_core.modules.errors import ModuleActivationError
@@ -54,6 +54,7 @@ from erp_core.modules.registration import Module
 from erp_core.platform import PLATFORM_MODULE_LOCK_KEY, is_valid_module_name
 from erp_core.platform.modules import (
     PlatformModuleError,
+    check_before_migrating,
     ensure_modules,
     ordered_closure,
 )
@@ -84,20 +85,7 @@ _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 #: silently (each task logs and records its own failure on its job row).
 _PLATFORM_TASKS: set[asyncio.Task[None]] = set()
 
-PLATFORM_JOB = Table(
-    "core.platform_job",
-    columns=(
-        "operation",
-        "module",
-        "state",
-        "requested_by",
-        "progress",
-        "log",
-        "error",
-        "updated_at",
-        "finished_at",
-    ),
-)
+PLATFORM_JOB = kernel_table("core.platform_job")
 
 
 # ---------------------------------------------------------------------------
@@ -1379,6 +1367,7 @@ async def _run_ensure(
     if module not in manifests:
         raise PlatformModuleError(f"unknown module: {module!r}")
     ordered = ordered_closure([module], manifests)
+    await check_before_migrating(conn, ordered, manifests, modules_dir)
     await _validate_runtime_system_dependencies(conn, job_id, ordered, manifests)
     await _install_runtime_python_requirements(conn, job_id, ordered, modules_dir, manifests)
     old_versions: dict[str, str | None] = {}

@@ -126,7 +126,7 @@ async def _compile_all(
             "select distinct tenant_id, target from meta.customization"
         )
         orphans = await owner.fetch(
-            "select t.slug, c.target, c.kind, c.orphan_reason"
+            "select c.tenant_id, t.slug, c.target, c.kind, c.orphan_reason"
             " from meta.customization c join core.tenant t on t.id = c.tenant_id"
             " where c.is_orphaned order by t.slug, c.target, c.kind"
         )

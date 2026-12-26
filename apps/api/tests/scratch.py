@@ -16,13 +16,13 @@ from __future__ import annotations
 import json
 
 import asyncpg
+from erp_core.testing.schema import create_entity_table
 
 SCHEMA = "t99"
 ENTITY = "t99.Widget"
 TABLE = "t99.widget"
 MODULE = "t99"
 
-_CREATE_TABLE = "SELECT core.create_entity_table('t99', 'widget', false)"
 
 _COLUMNS = """ALTER TABLE t99.widget
   ADD COLUMN widget_name text NOT NULL,
@@ -94,7 +94,7 @@ _PERMISSION_ROWS = """INSERT INTO meta.permission
 async def ensure_widget(admin: asyncpg.Connection) -> None:
     """Create the ``t99.Widget`` catalog rows, table, and grants."""
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute(_CREATE_TABLE)
+    await create_entity_table(admin, "t99", "widget")
     await admin.execute(_COLUMNS)
     await admin.execute(_UNIQUE_INDEX)
     await admin.execute(_ENTITY_ROW, _NAMING_RULE, _DEFINITION)
@@ -138,7 +138,6 @@ NODE = "t99.Node"
 NODE_TABLE = "t99.node"
 NODE_MODULE = "t99"
 
-_CREATE_NODE_TABLE = "SELECT core.create_entity_table('t99', 'node', false)"
 
 _NODE_COLUMNS = """ALTER TABLE t99.node
   ADD COLUMN title text,
@@ -180,14 +179,15 @@ _NODE_PERMISSION_ROWS = """INSERT INTO meta.permission
 async def ensure_node(admin: asyncpg.Connection) -> None:
     """Create the scratch ``t99.Node`` tree catalog rows, table, and guard.
 
-    A neutral hierarchy (title plus a self-link parent) wired with
-    ``core.apply_tree_standards`` the way a module migration wires a
-    tree table; the sync DDL path is covered by the erp-core suite.
+    A neutral hierarchy (title plus a self-link parent) with the index a
+    generated migration gives the parent link.
     """
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute(_CREATE_NODE_TABLE)
+    await create_entity_table(admin, "t99", "node")
     await admin.execute(_NODE_COLUMNS)
-    await admin.execute("SELECT core.apply_tree_standards('t99', 'node', 'parent', 32)")
+    await admin.execute(
+        "CREATE INDEX IF NOT EXISTS ix_node_parent ON t99.node (tenant_id, parent, id)"
+    )
     await admin.execute(
         "INSERT INTO meta.entity"
         " (key, module, table_name, label, is_submittable, definition)"
@@ -214,7 +214,6 @@ async def delete_node_rows(admin: asyncpg.Connection, tenant_id: object) -> None
 GAUGE = "t99.Gauge"
 GAUGE_LINE = "t99.GaugeLine"
 
-_CREATE_GAUGE_TABLE = "SELECT core.create_entity_table('t99', 'gauge', false)"
 
 _GAUGE_COLUMNS = """ALTER TABLE t99.gauge
   ADD COLUMN title text,
@@ -223,7 +222,6 @@ _GAUGE_COLUMNS = """ALTER TABLE t99.gauge
   ADD COLUMN note text,
   ADD COLUMN kind text"""
 
-_CREATE_GAUGE_LINE_TABLE = "SELECT core.create_entity_table('t99', 'gauge_line', true)"
 
 _GAUGE_LINE_COLUMNS = """ALTER TABLE t99.gauge_line
   ADD COLUMN label text,
@@ -322,9 +320,9 @@ async def ensure_gauge(admin: asyncpg.Connection) -> None:
     and a read-only column on the child (``weight``).
     """
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute(_CREATE_GAUGE_TABLE)
+    await create_entity_table(admin, "t99", "gauge")
     await admin.execute(_GAUGE_COLUMNS)
-    await admin.execute(_CREATE_GAUGE_LINE_TABLE)
+    await create_entity_table(admin, "t99", "gauge_line", parent="gauge")
     await admin.execute(_GAUGE_LINE_COLUMNS)
     await admin.execute(
         "INSERT INTO meta.entity (key, module, table_name, label, is_submittable,"

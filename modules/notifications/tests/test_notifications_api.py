@@ -34,6 +34,7 @@ from erp_core.testing import (
     create_identity_user,
     delete_identity_user,
 )
+from erp_core.testing.schema import create_entity_table
 from erp_notifications import config as notify_config
 from erp_notifications import delivery
 from erp_notifications import service as notify_service
@@ -131,7 +132,7 @@ async def notify_seed() -> AsyncIterator[dict[str, Any]]:
     outsider = await _make_member(admin, "stranger", ["Tenant Admin"])
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t54")
     await admin.execute("DROP TABLE IF EXISTS t54.note")
-    await admin.execute("SELECT core.create_entity_table('t54', 'note', false)")
+    await create_entity_table(admin, "t54", "note")
     await admin.execute("ALTER TABLE t54.note ADD COLUMN title text")
     await admin.execute(
         "INSERT INTO meta.entity"

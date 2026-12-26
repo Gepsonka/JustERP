@@ -28,6 +28,7 @@ from erp_core.testing import (
     create_identity_user,
     delete_identity_user,
 )
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -96,7 +97,7 @@ async def disabled_seed() -> AsyncIterator[dict[str, Any]]:
     # but the scratch keeps this suite hermetic like the transfer suite).
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t225")
     await admin.execute("DROP TABLE IF EXISTS t225.note")
-    await admin.execute("SELECT core.create_entity_table('t225', 'note', false)")
+    await create_entity_table(admin, "t225", "note")
     await admin.execute("ALTER TABLE t225.note ADD COLUMN title text")
     await admin.execute(
         "INSERT INTO meta.entity"

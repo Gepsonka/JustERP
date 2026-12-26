@@ -26,6 +26,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.schema import create_entity_table
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -58,7 +59,7 @@ _DEFINITION = json.dumps(
 async def _ensure_flow(admin: asyncpg.Connection) -> None:
     """Scratch ``t99.Flow`` catalog rows and table (no business meaning)."""
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute("SELECT core.create_entity_table('t99', 'flow', false)")
+    await create_entity_table(admin, "t99", "flow", ledger=True)
     await admin.execute(
         "ALTER TABLE t99.flow"
         " ADD COLUMN IF NOT EXISTS region text,"
@@ -66,7 +67,6 @@ async def _ensure_flow(admin: asyncpg.Connection) -> None:
         " ADD COLUMN IF NOT EXISTS qty numeric,"
         " ADD COLUMN IF NOT EXISTS amount numeric"
     )
-    await admin.execute("SELECT core.apply_ledger_standards('t99', 'flow')")
     await admin.execute(
         "INSERT INTO meta.entity"
         " (key, module, table_name, label, is_submittable, definition)"

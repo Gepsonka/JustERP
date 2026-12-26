@@ -924,6 +924,7 @@
   "core.Comment.fields.reference_id.label": "⟦Ŕêf̃ēr̅ĕṅc̈ẻ d̊őčȕm̽én̂t̃~~~~~~⟧",
   "core.Comment.fields.body.label": "⟦B́ôd̃ȳ~~⟧",
   "core.Comment.fields.mentions.label": "⟦Ḿêñt̄i̅ŏṅs̈~~⟧",
+  "core.Comment.fields.edited_at.label": "⟦Éd̂ĩt̄e̅d̆ ȧẗ~~~⟧",
   "core.Company.label": "⟦Ćôm̃p̄a̅n̆ẏ~~⟧",
   "core.Company.fields.company_name.label": "⟦Ćôm̃p̄a̅n̆ẏ n̈ảm̊e̋~~~~⟧",
   "core.Company.fields.country.label": "⟦Ćôũn̄t̅r̆ẏ~~⟧",
