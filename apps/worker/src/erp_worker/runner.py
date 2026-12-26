@@ -15,7 +15,8 @@ flat shape (``event_type`` present); direct job enqueues carry ``handler``::
 Delivery is at least once. A claimed message is leased: the claim is checked
 before each message starts and the lease is renewed while its handlers run, so
 two workers run the same message only when a worker dies, blocks its event loop
-or loses the database for longer than the lease (:class:`Lease`).
+or loses the database for longer than the lease (:class:`Lease`). A queue
+connection that breaks is replaced (:class:`QueueConnection`).
 
 Idempotency is keyed by ``event_id``: the ``(tenant, handler, event)``
 delivery row is inserted in the same transaction as the handler's side
@@ -32,7 +33,7 @@ archived and re-sent with ``delay_seconds``. Exhausted messages land in
 
 A handler that outlives its timeout is cancelled. One that ignores that for
 :data:`CANCEL_SECONDS` is abandoned: Python cannot kill it, so it keeps running
-without its database connection while the queue goes on.
+without a database connection while the queue goes on.
 
 A ``CancelledError`` means two things. The worker cancels a consumer when it
 shuts down (``Task.cancelling()`` is then set): the attempt is undone and the
@@ -48,8 +49,16 @@ import contextlib
 import json
 import logging
 import uuid
-from collections.abc import AsyncIterator, Callable, Coroutine, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import (
+    AsyncIterator,
+    Awaitable,
+    Callable,
+    Coroutine,
+    Iterable,
+    Mapping,
+    Sequence,
+)
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
@@ -65,10 +74,11 @@ from erp_core.db import (
     DEFAULT_DATABASE_URL,
     CheckedConnection,
     EngineTransaction,
+    NoFreeConnectionError,
     cancel_requested,
     engine_transaction_for_job,
 )
-from erp_core.error_text import error_text
+from erp_core.error_text import error_text, error_traceback
 from erp_core.events import EventHandlerRegistry, WorkerEvent
 from erp_core.jobs import (
     JobRegistry,
@@ -93,6 +103,8 @@ VISIBILITY_TIMEOUT_SECONDS: Final[int] = 60
 CANCEL_SECONDS: Final = 10.0
 #: How long the connection of a handler that did not may take to close.
 CLOSE_SECONDS: Final = 5.0
+#: How long a handler transaction waits for a connection of the engine pool.
+ACQUIRE_SECONDS: Final = 30.0
 
 #: Advisory lock key for scheduler leadership (``pg_try_advisory_lock``).
 SCHEDULER_LOCK_KEY: Final[int] = 939472
@@ -160,7 +172,11 @@ class HandlerContext:
         return get_service_registry()
 
 
-@dataclass(frozen=True, slots=True)
+class HandlerTimeoutError(TimeoutError):
+    """A handler was still running when its timeout ended."""
+
+
+@dataclass(slots=True)
 class DetachedContext:
     """What a ``transaction=False`` job receives: the tenant, no connection.
 
@@ -171,16 +187,50 @@ class DetachedContext:
     tenant_id: UUID
     event_id: UUID | None
     engine_pool: asyncpg.Pool
+    _open: set[asyncpg.Connection] = field(default_factory=set, init=False, repr=False)
+    _abandoned: bool = field(default=False, init=False, repr=False)
 
     @contextlib.asynccontextmanager
     async def transaction(self) -> AsyncIterator[HandlerContext]:
         """One tenant-scoped engine transaction, committed when the block ends."""
-        async with engine_transaction_for_job(
-            tenant_id=self.tenant_id, pool=self.engine_pool
-        ) as tx:
-            yield HandlerContext(
-                tenant_id=self.tenant_id, event_id=self.event_id, connection=tx.connection
-            )
+        await self._refuse_if_abandoned()
+        connection: asyncpg.Connection | None = None
+        try:
+            async with engine_transaction_for_job(
+                tenant_id=self.tenant_id, pool=self.engine_pool, acquire_timeout=ACQUIRE_SECONDS
+            ) as tx:
+                await self._refuse_if_abandoned()  # while it waited for the connection
+                connection = tx.connection.unscoped
+                self._open.add(connection)
+                yield HandlerContext(
+                    tenant_id=self.tenant_id, event_id=self.event_id, connection=tx.connection
+                )
+        finally:
+            self._open.discard(connection)
+
+    async def abandon(self) -> None:
+        """Take the database from a job that will not stop (issue #403)."""
+        self._abandoned = True
+        await _close(self._open)
+
+    async def _refuse_if_abandoned(self) -> None:
+        if self._abandoned:
+            # A job that ignores this as well must not spin the event loop.
+            await asyncio.sleep(1)
+            raise HandlerTimeoutError("the job timed out and may open no more transactions")
+
+
+async def _close(connections: Iterable[asyncpg.Connection]) -> None:
+    """Close the connections of an abandoned handler, which rolls its work back.
+
+    Unlike ``terminate()``, this also ends the statement it waits for.
+    """
+
+    async def close(connection: asyncpg.Connection) -> None:
+        with contextlib.suppress(asyncpg.InterfaceError, asyncpg.PostgresError, OSError):
+            await connection.close(timeout=CLOSE_SECONDS)
+
+    await asyncio.gather(*(close(connection) for connection in connections))
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,10 +344,6 @@ def _raise_if_cancelled() -> None:
         raise asyncio.CancelledError
 
 
-class HandlerTimeoutError(TimeoutError):
-    """A handler was still running when its timeout ended."""
-
-
 #: Handlers that ignored their cancellation: the event loop holds its tasks weakly.
 _abandoned: Final[set[asyncio.Task[object]]] = set()
 
@@ -307,7 +353,7 @@ async def _run_handler(
     timeout_seconds: float,
     *,
     name: str,
-    connection: asyncpg.Connection | None = None,
+    on_abandon: Callable[[], Awaitable[None]],
 ) -> None:
     """Run one handler call in a task of its own, bounded by its timeout.
 
@@ -316,8 +362,8 @@ async def _run_handler(
     request behind, affects its own attempt and never the consumer's.
 
     A timed-out handler has failed, whatever it makes of the cancellation. One
-    that keeps running is abandoned (issue #403); closing its transaction's
-    ``connection`` rolls that back and refuses whatever it does there later.
+    that keeps running is abandoned (issue #403): ``on_abandon`` closes its
+    connections, which rolls its work back and refuses what it does there later.
     """
     task = asyncio.create_task(call)
     try:
@@ -336,10 +382,7 @@ async def _run_handler(
         cause = None if task.cancelled() else task.exception()
         raise HandlerTimeoutError(f"timed out after {timeout_seconds}s") from cause
     _abandon(task, name)
-    if connection is not None:
-        # Unlike terminate(), this also ends the statement the handler waits for.
-        with contextlib.suppress(asyncpg.InterfaceError, asyncpg.PostgresError, OSError):
-            await connection.close(timeout=CLOSE_SECONDS)
+    await on_abandon()
     raise HandlerTimeoutError(f"timed out after {timeout_seconds}s and ignored its cancellation")
 
 
@@ -379,8 +422,12 @@ def _failed_attempt(
     name: str, exc: BaseException, policy: RetryPolicy, failed_attempt: int
 ) -> HandlerOutcome:
     """Log a failed attempt and decide what follows, both without row values."""
-    text = str(exc) if isinstance(exc, HandlerTimeoutError) else error_text(exc)
-    logger.warning("%s failed: %s", name, text)
+    if isinstance(exc, HandlerTimeoutError):
+        text = str(exc)
+        logger.warning("%s failed: %s", name, text)
+    else:
+        text = error_text(exc)
+        logger.warning("%s failed: %s\n%s", name, text, error_traceback(exc))
     return _retry_or_dead(policy, failed_attempt, text)
 
 
@@ -406,11 +453,16 @@ async def run_event_handler(
             tenant_id=event.tenant_id, event_id=event.event_id, connection=tx.connection
         )
         await _run_handler(
-            fn(event, ctx), timeout_seconds, name=name, connection=tx.connection.unscoped
+            fn(event, ctx),
+            timeout_seconds,
+            name=name,
+            on_abandon=lambda: _close([tx.connection.unscoped]),
         )
 
     try:
-        async with engine_transaction_for_job(tenant_id=event.tenant_id, pool=engine_pool) as tx:
+        async with engine_transaction_for_job(
+            tenant_id=event.tenant_id, pool=engine_pool, acquire_timeout=ACQUIRE_SECONDS
+        ) as tx:
             claim = await _claim_delivery(
                 tx.connection,
                 tenant_id=event.tenant_id,
@@ -429,6 +481,8 @@ async def run_event_handler(
                 (handler_name, event.event_id),
                 {"finished_at": NOW},
             )
+    except NoFreeConnectionError:
+        raise  # the handler never started: the caller gives the message back
     except (Exception, asyncio.CancelledError) as exc:
         if isinstance(exc, asyncio.CancelledError) and cancel_requested():
             raise
@@ -458,7 +512,7 @@ async def _run_detached(
         if finished is not None:
             call.close()
             return HandlerOutcome(disposition="skipped_done")
-    await _run_handler(call, timeout_seconds, name=name)
+    await _run_handler(call, timeout_seconds, name=name, on_abandon=ctx.abandon)
     if ctx.event_id is not None:
         async with ctx.transaction() as tx:
             await upsert(
@@ -508,7 +562,7 @@ async def run_job_handler(
             fn(ctx, *args, **kwargs),
             timeout_seconds,
             name=name,
-            connection=tx.connection.unscoped,
+            on_abandon=lambda: _close([tx.connection.unscoped]),
         )
 
     tx: EngineTransaction | None = None
@@ -525,7 +579,9 @@ async def run_job_handler(
                 attempts=attempts_made + 1,
                 timeout_seconds=timeout_seconds,
             )
-        async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        async with engine_transaction_for_job(
+            tenant_id=tenant_id, pool=engine_pool, acquire_timeout=ACQUIRE_SECONDS
+        ) as tx:
             if event_id is not None:
                 claim = await _claim_delivery(
                     tx.connection,
@@ -553,6 +609,8 @@ async def run_job_handler(
                 # caller archives the message, or the job would run again.
                 return HandlerOutcome(disposition="ok")
             raise
+        if transaction and isinstance(exc, NoFreeConnectionError):
+            raise  # the job never started: the caller gives the message back
         return _failed_attempt(name, exc, policy, attempts_made + 1)
     return HandlerOutcome(disposition="ok")
 
@@ -571,6 +629,76 @@ def _parse_event(body: Mapping[str, Any]) -> WorkerEvent:
     )
 
 
+class QueueConnection:
+    """A consumer's connection to its queue, replaced from ``pool`` when it breaks.
+
+    A step that has no answer after ``step_seconds`` counts as broken too: a
+    connection can die without anybody being told.
+    """
+
+    def __init__(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        pool: asyncpg.Pool | None = None,
+        step_seconds: float | None = None,
+    ) -> None:
+        self.current = connection
+        self._pool = pool
+        self._step_seconds = step_seconds
+
+    async def run[T](self, step: Callable[[asyncpg.Connection], Awaitable[T]]) -> T:
+        """Run ``step``, and once more on a fresh connection when this one broke.
+
+        The first try may have gone through all the same, so ``step`` must be
+        safe to repeat.
+        """
+        try:
+            return await self._attempt(step)
+        except Exception as exc:
+            if self._pool is None or not _is_closed(self.current):
+                raise
+            logger.warning("lost a queue connection (%s); opening another", error_text(exc))
+        self.current = await self._pool.acquire(timeout=self._step_seconds)
+        return await self._attempt(step)
+
+    async def _attempt[T](self, step: Callable[[asyncpg.Connection], Awaitable[T]]) -> T:
+        if self._step_seconds is None:
+            return await step(self.current)
+        # Cancelling the step instead would wait for the dead server in turn.
+        limit = asyncio.get_running_loop().call_later(self._step_seconds, _cut, self.current)
+        try:
+            return await step(self.current)
+        finally:
+            limit.cancel()
+
+
+def _is_closed(connection: asyncpg.Connection) -> bool:
+    try:
+        return bool(connection.is_closed())
+    except asyncpg.InterfaceError:  # the pool has taken the broken connection back
+        return True
+
+
+def _cut(connection: asyncpg.Connection) -> None:
+    with contextlib.suppress(asyncpg.InterfaceError):
+        connection.terminate()
+
+
+@contextlib.asynccontextmanager
+async def _queue_connection(
+    pool: asyncpg.Pool, *, lease_seconds: int
+) -> AsyncIterator[QueueConnection]:
+    """One connection of ``pool`` for a batch, or the ones that replaced it."""
+    # A renewal starts a third into the lease. A dead connection, a new one and
+    # the second try then still fit into the rest.
+    connection = QueueConnection(await pool.acquire(), pool=pool, step_seconds=lease_seconds / 5)
+    try:
+        yield connection
+    finally:
+        await pool.release(connection.current)
+
+
 @dataclass(frozen=True, slots=True)
 class Lease:
     """The claim on one message, over the consumer's own connection.
@@ -581,14 +709,18 @@ class Lease:
     handlers run, whose timeouts are usually longer than the lease.
     """
 
-    connection: asyncpg.Connection
+    connection: QueueConnection
     queue: str
     message: job_queue.QueueMessage
     seconds: int
 
     async def renew(self) -> bool:
         """Start the lease again; ``False`` when another worker has the message."""
-        return await job_queue.extend(self.connection, self.queue, self.message, vt=self.seconds)
+        return await self.connection.run(self.still_ours)
+
+    async def still_ours(self, connection: asyncpg.Connection) -> bool:
+        """:meth:`renew` as a step on ``connection``, which locks the message."""
+        return await job_queue.extend(connection, self.queue, self.message, vt=self.seconds)
 
     @contextlib.asynccontextmanager
     async def held(self) -> AsyncIterator[None]:
@@ -625,7 +757,7 @@ class Lease:
 
 
 async def process_message(
-    worker_connection: asyncpg.Connection,
+    worker_connection: asyncpg.Connection | QueueConnection,
     engine_pool: asyncpg.Pool,
     *,
     queue: str,
@@ -640,6 +772,8 @@ async def process_message(
     The message is archived in one transaction with what replaces it, so a
     crash never leaves two copies. ``lease`` is renewed while handlers run.
     """
+    if not isinstance(worker_connection, QueueConnection):
+        worker_connection = QueueConnection(worker_connection)
     try:
         is_job = "handler" in body and "event_type" not in body
         if is_job:
@@ -648,7 +782,7 @@ async def process_message(
             _parse_event(body)
     except (KeyError, ValueError) as exc:
         logger.warning("malformed body on %s; archiving: %s", queue, exc)
-        await job_queue.archive(worker_connection, queue, queue_msg_id)
+        await _archive(worker_connection, queue, queue_msg_id)
         return
     if is_job:
         await _process_job_message(
@@ -681,42 +815,62 @@ class _DeadLetter:
     last_error: str
 
 
+async def _archive(connection: QueueConnection, queue: str, queue_msg_id: int) -> None:
+    await connection.run(lambda current: job_queue.archive(current, queue, queue_msg_id))
+
+
 async def _settle(
-    connection: asyncpg.Connection,
+    connection: QueueConnection,
     *,
     queue: str,
     queue_msg_id: int,
     body: Mapping[str, Any],
+    lease: Lease | None,
     dead_letters: Sequence[_DeadLetter] = (),
     retry_body: Mapping[str, Any] | None = None,
     retry_delay: float = 0.0,
 ) -> None:
     """Archive a message together with its dead letters and its next attempt.
 
-    A message that is gone was finished by another worker, which had claimed it
-    after the lease ran out here: its outcome stands, and nothing is added.
+    Another worker may have claimed the message meanwhile, because the lease ran
+    out here. What was done here is done, so a success archives the message all
+    the same: the other worker then does not start it, or finds it gone at its
+    own end. A failure changes nothing: the outcome is the other worker's.
     """
-    async with connection.transaction():
-        if not await job_queue.archive(connection, queue, queue_msg_id):
-            logger.warning("message %d on %s was finished by another worker", queue_msg_id, queue)
-            return
-        for letter in dead_letters:
-            await _file_dead_letter(
-                connection,
-                queue=queue,
-                handler=letter.handler,
-                tenant_id=letter.tenant_id,
-                event_id=letter.event_id,
-                message=body,
-                attempts=letter.attempts,
-                last_error=letter.last_error,
-            )
-        if retry_body is not None:
-            await job_queue.send(connection, queue, retry_body, delay_seconds=int(retry_delay))
+    failed = bool(dead_letters) or retry_body is not None
+
+    async def settle(current: asyncpg.Connection) -> None:
+        async with current.transaction():
+            if failed and lease is not None and not await lease.still_ours(current):
+                logger.warning(
+                    "message %d on %s is finished or claimed by another worker;"
+                    " its failure here is not counted",
+                    queue_msg_id,
+                    queue,
+                )
+                return
+            if not await job_queue.archive(current, queue, queue_msg_id):
+                logger.warning("message %d on %s was already finished", queue_msg_id, queue)
+                return
+            for letter in dead_letters:
+                await _file_dead_letter(
+                    current,
+                    queue=queue,
+                    handler=letter.handler,
+                    tenant_id=letter.tenant_id,
+                    event_id=letter.event_id,
+                    message=body,
+                    attempts=letter.attempts,
+                    last_error=letter.last_error,
+                )
+            if retry_body is not None:
+                await job_queue.send(current, queue, retry_body, delay_seconds=int(retry_delay))
+
+    await connection.run(settle)
 
 
 async def _process_event_message(
-    worker_connection: asyncpg.Connection,
+    worker_connection: QueueConnection,
     engine_pool: asyncpg.Pool,
     *,
     queue: str,
@@ -730,7 +884,7 @@ async def _process_event_message(
     entries = handlers.handlers_for(event.event_type)
     if not entries:
         logger.info("no handlers for %s; archiving", event.event_type)
-        await job_queue.archive(worker_connection, queue, queue_msg_id)
+        await _archive(worker_connection, queue, queue_msg_id)
         return
     retry_bodies: list[tuple[str, float]] = []
     dead_letters: list[_DeadLetter] = []
@@ -783,6 +937,7 @@ async def _process_event_message(
         queue=queue,
         queue_msg_id=queue_msg_id,
         body=body,
+        lease=lease,
         dead_letters=dead_letters,
         retry_body=new_body,
         retry_delay=max((delay for _, delay in retry_bodies), default=0.0),
@@ -790,7 +945,7 @@ async def _process_event_message(
 
 
 async def _process_job_message(
-    worker_connection: asyncpg.Connection,
+    worker_connection: QueueConnection,
     engine_pool: asyncpg.Pool,
     *,
     queue: str,
@@ -804,7 +959,7 @@ async def _process_job_message(
         spec, fn = jobs.get(handler_name)
     except UnknownJobError:
         logger.warning("unknown job %s; archiving", handler_name)
-        await job_queue.archive(worker_connection, queue, queue_msg_id)
+        await _archive(worker_connection, queue, queue_msg_id)
         return
     attempts_made = int(body.get("attempts", 0))
     tenant_id = UUID(str(body["tenant_id"]))
@@ -842,6 +997,7 @@ async def _process_job_message(
         queue=queue,
         queue_msg_id=queue_msg_id,
         body=body,
+        lease=lease,
         dead_letters=dead_letters,
         retry_body=new_body,
         retry_delay=outcome.delay_seconds,
@@ -870,9 +1026,11 @@ async def consume_queue(
     while not stop_event.is_set():
         claimed = 0
         try:
-            async with worker_pool.acquire() as connection:
+            async with _queue_connection(
+                worker_pool, lease_seconds=visibility_timeout_seconds
+            ) as connection:
                 rows = await job_queue.read(
-                    connection, queue, vt=visibility_timeout_seconds, qty=batch_size
+                    connection.current, queue, vt=visibility_timeout_seconds, qty=batch_size
                 )
                 claimed = len(rows)
                 await _consume_batch(
@@ -897,7 +1055,7 @@ async def consume_queue(
 
 
 async def _consume_batch(
-    connection: asyncpg.Connection,
+    connection: QueueConnection,
     engine_pool: asyncpg.Pool,
     rows: Sequence[job_queue.QueueMessage],
     *,
@@ -926,7 +1084,7 @@ async def _consume_batch(
                     body = json.loads(row.message or "")
                 except (TypeError, ValueError):
                     logger.warning("unparseable body on %s; archiving", queue)
-                    await job_queue.archive(connection, queue, row.msg_id)
+                    await _archive(connection, queue, row.msg_id)
                     continue
                 await process_message(
                     connection,
@@ -938,6 +1096,10 @@ async def _consume_batch(
                     jobs=jobs,
                     lease=lease,
                 )
+            except NoFreeConnectionError as exc:
+                # Not the message's fault, and another worker may have one free.
+                logger.warning("message %d on %s was not started: %s", row.msg_id, queue, exc)
+                await _release(connection, queue, [row])
             except Exception:
                 # Never let one poison message kill the consumer; the
                 # message is delivered again when its lease runs out.
@@ -948,13 +1110,13 @@ async def _consume_batch(
 
 
 async def _release(
-    connection: asyncpg.Connection, queue: str, rows: Sequence[job_queue.QueueMessage]
+    connection: QueueConnection, queue: str, rows: Sequence[job_queue.QueueMessage]
 ) -> None:
     """Hand claimed, unstarted messages back; on failure their lease runs out instead."""
     if not rows:
         return
     try:
-        released = await job_queue.release(connection, queue, rows)
+        released = await connection.run(lambda current: job_queue.release(current, queue, rows))
     except Exception:
         logger.warning("could not release %d message(s) on %s", len(rows), queue, exc_info=True)
     else:

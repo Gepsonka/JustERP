@@ -53,6 +53,7 @@ __all__ = [
     "EngineTransaction",
     "MembershipRevokedError",
     "MissingDatabaseUrlError",
+    "NoFreeConnectionError",
     "TransactionRolledBackError",
     "cancel_requested",
     "close_pool",
@@ -119,6 +120,10 @@ class MembershipRevokedError(ValueError):
     def __init__(self, message: str, *, code: str = "membership_revoked") -> None:
         super().__init__(message)
         self.code = code
+
+
+class NoFreeConnectionError(TimeoutError):
+    """The pool had no connection to give within the caller's time limit."""
 
 
 class EngineSettings(BaseSettings):
@@ -494,6 +499,7 @@ async def engine_transaction_for_job(
     tenant_id: UUID | str,
     user_id: str | None = None,
     pool: asyncpg.Pool | None = None,
+    acquire_timeout: float | None = None,
 ) -> AsyncIterator[EngineTransaction]:
     """Open one tenant-scoped transaction for a worker job or handler.
 
@@ -502,10 +508,18 @@ async def engine_transaction_for_job(
     no live user session, so there is **no membership check**: the message
     was enqueued from an authorized context (request, schedule, or another
     job) that already proved access. ``user_id`` records the actor of the
-    audit rows when the message carries one; ``None`` records none.
+    audit rows when the message carries one; ``None`` records none. Waiting
+    longer than ``acquire_timeout`` seconds for a connection raises
+    :class:`NoFreeConnectionError`.
     """
     resolved_pool = pool if pool is not None else await get_pool()
-    connection = await resolved_pool.acquire()
+    try:
+        connection = await resolved_pool.acquire(timeout=acquire_timeout)
+    except TimeoutError as exc:
+        raise NoFreeConnectionError(
+            f"no database connection within {acquire_timeout:g}s"
+            f" ({resolved_pool.get_size()} open, at most {resolved_pool.get_max_size()})"
+        ) from exc
     try:
         transaction = connection.transaction()
         await transaction.start()

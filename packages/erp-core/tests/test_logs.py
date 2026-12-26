@@ -70,6 +70,11 @@ def test_the_level_can_be_raised() -> None:
     assert _stderr(_CONFIGURE, level="ERROR") == ""
 
 
+@pytest.mark.parametrize("level", ["", " ", " info "])
+def test_an_empty_level_is_the_default(level: str) -> None:
+    assert "INFO: erp_worker.probe: info from erp_worker.probe" in _stderr(_CONFIGURE, level=level)
+
+
 def test_an_unknown_level_stops_the_process() -> None:
     with pytest.raises(AssertionError, match="log_level"):
         _stderr(_CONFIGURE, level="chatty")
@@ -97,6 +102,8 @@ try:
 except RuntimeError as exc:
     logging.getLogger("elsewhere").warning("refused: %s", exc)
     logging.getLogger("elsewhere").exception("traceback:")
+    logging.getLogger("elsewhere").error(exc)
+    logging.getLogger("elsewhere").error("named: %(error)s", {"error": exc})
 """
 
 
@@ -104,5 +111,7 @@ def test_no_handler_shows_row_values_of_a_database_error() -> None:
     log = _stderr(_CONFIGURE + _LEAK)
 
     assert log.count("refused: import failed: null value in column") == 2
+    assert log.count("named: import failed: null value in column") == 2
+    assert log.count("ERROR: elsewhere: import failed: null value in column") == 1
     assert log.count("asyncpg.exceptions.NotNullViolationError: null value in column") == 2
     assert "Jane" not in log

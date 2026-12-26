@@ -35,6 +35,8 @@ from erp_worker import runner
 from erp_worker.runner import (
     DetachedContext,
     HandlerContext,
+    HandlerTimeoutError,
+    QueueConnection,
     consume_queue,
     enqueue_job,
     process_message,
@@ -756,6 +758,12 @@ async def test_scheduler_tick_enqueues_once_per_tenant(
 
 @pytest_asyncio.fixture
 async def private_queue(admin: asyncpg.Connection) -> AsyncIterator[str]:
+    async with _created_queue(admin) as name:
+        yield name
+
+
+@contextlib.asynccontextmanager
+async def _created_queue(admin: asyncpg.Connection) -> AsyncIterator[str]:
     """A queue only this test reads, so a real consumer can run on it."""
     name = f"t399_{uuid.uuid4().hex[:12]}"
     await job_queue.create_queue(admin, name)
@@ -1226,6 +1234,146 @@ async def test_the_lease_is_renewed_while_a_handler_runs(
     assert await seed.dead_letters(tenant_id) == []
 
 
+async def _cut_the_queue_connection(admin: asyncpg.Connection, queue: str) -> None:
+    cut = await admin.fetch(
+        "SELECT pg_terminate_backend(pid, 5000) AS gone FROM pg_stat_activity"
+        " WHERE pid <> pg_backend_pid() AND query LIKE '%' || $1 || '%'",
+        f"q_{queue}",
+    )
+    assert [row["gone"] for row in cut] == [True]
+
+
+async def test_a_lost_queue_connection_costs_neither_the_lease_nor_the_outcome(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    jobs = JobRegistry()
+    running, finish = asyncio.Event(), asyncio.Event()
+    runs: list[str] = []
+
+    @job(name="t403.long", transaction=False, retries=0, registry=jobs)
+    async def long(ctx: DetachedContext) -> None:
+        runs.append("run")
+        running.set()
+        await finish.wait()
+
+    await enqueue_job(admin, queue=private_queue, handler="t403.long", tenant_id=seed.new_tenant())
+
+    async def leased_again() -> bool:
+        return [visible for _, visible in await _queued(admin, private_queue)] == [False]
+
+    async def archived() -> bool:
+        return await _queued(admin, private_queue) == []
+
+    async with _consuming(private_queue, engine_pool, jobs=jobs, lease_seconds=3) as consumer:
+        async with asyncio.timeout(10):
+            await running.wait()
+        await _cut_the_queue_connection(admin, private_queue)
+        await _let_the_leases_run_out(admin, private_queue)
+        await _until(consumer, leased_again)
+        with acting_as(Component.WORKER):  # a second worker gets nothing
+            assert await job_queue.read(admin, private_queue, vt=60, qty=10) == []
+        await _cut_the_queue_connection(admin, private_queue)
+        finish.set()
+        await _until(consumer, archived)
+
+    assert runs == ["run"]
+    assert "runner bug" not in caplog.text
+
+
+async def test_a_queue_connection_that_never_answers_is_replaced() -> None:
+    tried: list[int] = []
+
+    async def step(connection: asyncpg.Connection) -> int:
+        tried.append(connection.get_server_pid())
+        if len(tried) == 1:
+            await connection.execute("SELECT pg_sleep(600)")
+        return len(tried)
+
+    async with asyncpg.create_pool(WORKER_DSN, min_size=1, max_size=1) as pool:
+        connection = QueueConnection(await pool.acquire(), pool=pool, step_seconds=1)
+        async with asyncio.timeout(10):
+            assert await connection.run(step) == 2
+        await pool.release(connection.current)
+
+    assert len(set(tried)) == 2
+
+
+@pytest.mark.parametrize("ending", ["dead", "retry", "success"])
+async def test_only_a_success_counts_once_another_worker_has_the_message(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    ending: str,
+) -> None:
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    done = asyncio.Event()
+
+    @job(name="t403.overtaken", retries=1 if ending == "retry" else 0, registry=jobs)
+    async def overtaken(ctx: HandlerContext) -> None:
+        with acting_as(Component.WORKER):
+            await _let_the_leases_run_out(admin, private_queue)
+            assert len(await job_queue.read(admin, private_queue, vt=3600, qty=1)) == 1
+        done.set()
+        if ending != "success":
+            raise RuntimeError("too late")
+
+    await enqueue_job(admin, queue=private_queue, handler="t403.overtaken", tenant_id=tenant_id)
+    ((body, _),) = await _queued(admin, private_queue)
+    async with _consuming(private_queue, engine_pool, jobs=jobs):
+        async with asyncio.timeout(10):
+            await done.wait()
+
+    # After a failure the message is the other worker's, as it claimed it.
+    left = [] if ending == "success" else [(body, False)]
+    assert await _queued(admin, private_queue) == left
+    assert await seed.dead_letters(tenant_id) == []
+
+
+async def test_a_message_goes_back_uncounted_when_no_connection_is_free(
+    admin: asyncpg.Connection,
+    private_queue: str,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    monkeypatch.setattr(runner, "ACQUIRE_SECONDS", 0.05)
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    ran = asyncio.Event()
+
+    @job(name="t403.waits", retries=0, registry=jobs)
+    async def waits(ctx: HandlerContext) -> None:
+        ran.set()
+
+    async def reported() -> bool:
+        return "was not started: no database connection within 0.05s" in caplog.text
+
+    async def has_run() -> bool:
+        return ran.is_set()
+
+    async with asyncpg.create_pool(
+        ENGINE_DSN,
+        min_size=1,
+        max_size=1,
+        statement_cache_size=0,
+        connection_class=CheckedConnection,
+    ) as full_pool:
+        busy = await full_pool.acquire()
+        await enqueue_job(admin, queue=private_queue, handler="t403.waits", tenant_id=tenant_id)
+        async with _consuming(private_queue, full_pool, jobs=jobs) as consumer:
+            await _until(consumer, reported)
+            await full_pool.release(busy)
+            await _until(consumer, has_run)
+
+    assert await seed.dead_letters(tenant_id) == []
+
+
 @pytest.mark.parametrize("retries", [0, 1], ids=["dead", "retry"])
 async def test_a_failure_does_not_bring_back_a_message_another_worker_finished(
     admin: asyncpg.Connection,
@@ -1305,9 +1453,7 @@ async def test_a_handler_that_ignores_its_timeout_does_not_hold_the_queue(
     refused: list[asyncpg.InterfaceError] = []
 
     async def keep_running(ctx: HandlerContext | DetachedContext) -> None:
-        while not release.is_set():
-            with contextlib.suppress(asyncio.CancelledError):
-                await release.wait()
+        await _ignore_cancellation_until(release)
         if isinstance(ctx, HandlerContext):
             try:
                 await _leave_a_trace(ctx)
@@ -1372,21 +1518,88 @@ async def test_a_handler_that_ignores_its_timeout_does_not_hold_the_queue(
     assert await seed.traces(tenant_id) == 0
 
 
+async def _ignore_cancellation_until(release: asyncio.Event) -> None:
+    while not release.is_set():
+        with contextlib.suppress(asyncio.CancelledError):
+            await release.wait()
+
+
+async def test_abandoned_jobs_leave_the_pool_to_the_other_queues(
+    admin: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    private_queue: str,
+    seed: RunnerSeed,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """More of them than the pool has connections, each inside a transaction."""
+    monkeypatch.setattr(runner, "CANCEL_SECONDS", 0.01)
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+    attempts: int = engine_pool.get_max_size() + 1
+    release, ran = asyncio.Event(), asyncio.Event()
+    refused: list[Exception] = []
+
+    async def write(ctx: DetachedContext) -> None:
+        async with ctx.transaction() as tx:
+            await _leave_a_trace(tx)
+
+    @job(name="t403.holds", timeout=0.01, retries=0, transaction=False, registry=jobs)
+    async def holds(ctx: DetachedContext) -> None:
+        # The commit fails: the connection is closed.
+        with contextlib.suppress(asyncpg.InterfaceError):
+            async with ctx.transaction():
+                await _ignore_cancellation_until(release)
+        try:
+            await write(ctx)
+        except HandlerTimeoutError as exc:
+            refused.append(exc)
+
+    @job(name="t403.good", registry=jobs)
+    async def good(ctx: HandlerContext) -> None:
+        ran.set()
+
+    async def all_abandoned() -> bool:
+        return len(await seed.dead_letters(tenant_id)) == attempts
+
+    async def good_ran() -> bool:
+        return ran.is_set()
+
+    async def all_refused() -> bool:
+        return len(refused) == attempts
+
+    for _ in range(attempts):
+        await enqueue_job(admin, queue=private_queue, handler="t403.holds", tenant_id=tenant_id)
+    async with _created_queue(admin) as other_queue:
+        await enqueue_job(admin, queue=other_queue, handler="t403.good", tenant_id=tenant_id)
+        async with _consuming(private_queue, engine_pool, jobs=jobs) as bad:
+            try:
+                await _until(bad, all_abandoned)
+                async with _consuming(other_queue, engine_pool, jobs=jobs) as consumer:
+                    await _until(consumer, good_ran)
+            finally:
+                release.set()
+            await _until(bad, all_refused)
+
+    assert await seed.traces(tenant_id) == 0
+
+
+@pytest.mark.parametrize("kind", ["job", "detached job", "event"])
 async def test_a_handler_left_behind_during_a_query_is_reported_as_timed_out(
     admin: asyncpg.Connection,
     worker: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
     seed: RunnerSeed,
     monkeypatch: pytest.MonkeyPatch,
+    kind: str,
 ) -> None:
     """Its transaction cannot be rolled back over a connection it is using."""
     monkeypatch.setattr(runner, "CANCEL_SECONDS", 0.2)
     tenant_id = seed.new_tenant()
     jobs = JobRegistry()
+    handlers = EventHandlerRegistry()
     lost = asyncio.Event()
     statement = f"SELECT pg_sleep(600) /* {tenant_id} */"
 
-    @job(name="t403.querying", timeout=0.2, retries=0, registry=jobs)
     async def querying(ctx: HandlerContext) -> None:
         try:
             while True:
@@ -1397,14 +1610,30 @@ async def test_a_handler_left_behind_during_a_query_is_reported_as_timed_out(
         finally:
             lost.set()
 
-    msg_id = await enqueue_job(
-        worker, queue="default", handler="t403.querying", tenant_id=tenant_id
-    )
-    body = (await _only_msg(seed, "default"))[1]
+    async def querying_detached(ctx: DetachedContext) -> None:
+        async with ctx.transaction() as tx:
+            await querying(tx)
+
+    async def querying_event(event: WorkerEvent, ctx: HandlerContext) -> None:
+        await querying(ctx)
+
+    if kind == "event":
+        spec = EventHandlerSpec(event_type="t.Querying", max_attempts=1, timeout_seconds=0.2)
+        handlers.register(spec, querying_event)
+        body = _event_body(tenant_id, uuid.uuid4(), "t.Querying")
+    else:
+        in_transaction = kind == "job"
+        job(
+            name="t403.querying",
+            timeout=0.2,
+            retries=0,
+            transaction=in_transaction,
+            registry=jobs,
+        )(querying if in_transaction else querying_detached)
+        body = {"handler": "t403.querying", "tenant_id": str(tenant_id)}
+    msg_id = await job_queue.send(worker, "default", body)
     async with asyncio.timeout(10):
-        await _process_msg(
-            worker, engine_pool, "default", msg_id, body, EventHandlerRegistry(), jobs
-        )
+        await _process_msg(worker, engine_pool, "default", msg_id, body, handlers, jobs)
         await lost.wait()
 
     (letter,) = await seed.dead_letters(tenant_id)
@@ -1421,16 +1650,17 @@ async def test_a_handler_left_behind_during_a_query_is_reported_as_timed_out(
 async def test_a_handler_that_hides_its_timeout_has_failed(
     worker: asyncpg.Connection, engine_pool: asyncpg.Pool, seed: RunnerSeed, on_timeout: str
 ) -> None:
-    """What it did before the timeout is half done: it must not be committed."""
+    """What it did is half done: it must not be committed."""
     tenant_id = seed.new_tenant()
     jobs = JobRegistry()
 
     @job(name="t403.hides", timeout=0.01, retries=0, registry=jobs)
     async def hides(ctx: HandlerContext) -> None:
-        await _leave_a_trace(ctx)
+        # Nothing slow before the wait: the timeout always ends the wait.
         try:
             await asyncio.Event().wait()
         except asyncio.CancelledError:
+            await _leave_a_trace(ctx)
             if on_timeout == "raise":
                 raise RuntimeError("something else") from None
 
@@ -1453,7 +1683,8 @@ async def _violate_a_constraint(ctx: HandlerContext) -> None:
 
 
 async def _pass_a_bad_argument(ctx: HandlerContext) -> None:
-    await ctx.connection.fetchval("SELECT $1::int", "Jane Roe")
+    value = "Jane Roe"  # tracebacks show the source
+    await ctx.connection.fetchval("SELECT $1::int", value)
 
 
 async def _repeat_the_error(ctx: HandlerContext) -> None:
@@ -1494,6 +1725,7 @@ async def test_no_row_value_reaches_the_log_or_the_dead_letter(
     for text in (letter["last_error"], caplog.text):
         assert "[left out]" in text
         assert "Jane" not in text
+    assert fail.__name__ in caplog.text  # where it failed
 
 
 async def test_an_error_text_postgres_cannot_store_is_still_dead_lettered(

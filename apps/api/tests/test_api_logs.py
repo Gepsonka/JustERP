@@ -27,6 +27,13 @@ AUTH = {
     "JWT_ISS": "https://auth.invalid",
 }
 
+WEBSOCKET = {
+    "Connection": "Upgrade",
+    "Upgrade": "websocket",
+    "Sec-WebSocket-Version": "13",
+    "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ==",
+}
+
 APP = """
 from collections.abc import AsyncIterator
 
@@ -120,6 +127,9 @@ async def test_every_line_shows_once_and_without_request_data(start_api: StartAp
         await client.get("/health", params={"search": "jane@example.com"})
         rejected = await client.get("/api/v1/me", headers={"Authorization": "Bearer jane.s3cret"})
         assert rejected.status_code == 401
+        # No such route: uvicorn refuses it, with a request line of its own.
+        socket = await client.get("/socket", params={"search": "jane"}, headers=WEBSOCKET)
+        assert socket.status_code == 403
         assert (await client.get("/t403/boom")).status_code == 500
     # A new connection: uvicorn closes the one of a failed request.
     async with httpx.AsyncClient(base_url=api.base_url) as client:
@@ -134,6 +144,7 @@ async def test_every_line_shows_once_and_without_request_data(start_api: StartAp
         "Application startup complete",
         '"GET /health HTTP/1.1" 200',
         '"GET /t403/broken-stream HTTP/1.1" 200',
+        '"WebSocket /socket" 403',
     ):
         assert log.count(line) == 1, f"{line}:\n{log}"
     # Two failed requests, two tracebacks: uvicorn does not repeat them.

@@ -21,6 +21,7 @@ def configure_api_logging() -> None:
     """Set up logging for the process that serves the API."""
     configure_logging()
     logging.getLogger("uvicorn.access").addFilter(_without_query)
+    logging.getLogger("uvicorn.error").addFilter(_without_query)
     logging.getLogger("uvicorn.error").addFilter(_not_logged_yet)
 
 
@@ -35,6 +36,8 @@ def _without_query(record: logging.LogRecord) -> bool:
     match record.args:
         case (client, method, str(path), version, status):
             record.args = (client, method, path.partition("?")[0], version, status)
+        case (client, str(path), *status) if '"WebSocket %s"' in str(record.msg):
+            record.args = (client, path.partition("?")[0], *status)
     return True
 
 

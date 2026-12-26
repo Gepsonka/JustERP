@@ -7,12 +7,18 @@ dead letter or any other stored or shown error text, so use these functions
 instead of ``str(exc)`` there:
 
 - :func:`error_message` for ``str(exc)``;
-- :func:`error_text` for ``Type: message``;
+- :func:`error_text` for ``Type: message``, with the SQLSTATE of a database error;
 - :func:`error_traceback` for the formatted traceback.
 
-They also clean the text of an exception that repeats a database error it was
-raised from (``raise RuntimeError(f"import failed: {exc}") from exc``). They
-cannot recognise a value that reached the text any other way.
+What tells the cause stays: the constraint and column, a data error's text up
+to the value (the type or the argument's number), and the traceback.
+
+They also clean the text of an exception that repeats a database error it is
+linked to (``raise … from exc``, or raised while handling it), whole, cut at
+the end or as its ``repr``. They cannot recognise a value that reached the text
+any other way: cut at the start, changed, taken out of the error on its own, in
+a ``repr`` of a ``repr``, or in an exception raised later without a link. Nor do
+they know the values in errors that are not Postgres's.
 """
 
 from __future__ import annotations
@@ -20,7 +26,7 @@ from __future__ import annotations
 import re
 import traceback
 from collections.abc import Iterator
-from typing import Final
+from typing import Final, NamedTuple
 
 import asyncpg
 
@@ -29,9 +35,22 @@ __all__ = ["LEFT_OUT", "error_message", "error_text", "error_traceback", "has_ro
 #: Stands where a row value was.
 LEFT_OUT: Final = "[left out]"
 
-#: SQLSTATE classes whose message itself quotes values: data exceptions
-#: (asyncpg raises its own for a bad argument) and errors raised by SQL code.
-_QUOTING_CLASSES: Final = ("22", "P0")
+#: SQLSTATE class of data exceptions, whose message quotes the value. asyncpg
+#: raises its own for an argument it cannot encode.
+_DATA_EXCEPTION: Final = "22"
+#: Errors raised by SQL code, with a text of its own.
+_RAISED: Final = "P0"
+_SYNTAX_ERROR: Final = "42601"
+#: Server files that parse values and not SQL, but call it a syntax error.
+_VALUE_PARSERS: Final = ("tsquery", "tsvector", "jsonpath")
+
+#: Where a value may start in a message, whatever quotes the server's language uses.
+_VALUE_START: Final = re.compile(
+    "[\"'`\\u00ab\\u00bb\\u2018-\\u201f\\u2039\\u203a\\u300c-\\u300f]|[:\\uff1a]\\s*"
+)
+
+#: So many characters of a text identify it when its end was cut off.
+_RECOGNISED: Final = 8
 
 
 def error_message(exc: BaseException) -> str:
@@ -41,7 +60,8 @@ def error_message(exc: BaseException) -> str:
 
 def error_text(exc: BaseException) -> str:
     """``Type: message`` of ``exc`` without row values."""
-    return f"{type(exc).__name__}: {error_message(exc)}"
+    state = f" ({exc.sqlstate})" if isinstance(exc, asyncpg.PostgresError) and exc.sqlstate else ""
+    return f"{type(exc).__name__}{state}: {error_message(exc)}"
 
 
 def error_traceback(exc: BaseException) -> str:
@@ -52,21 +72,65 @@ def error_traceback(exc: BaseException) -> str:
 
 def has_row_values(exc: BaseException) -> bool:
     """Whether the text of ``exc`` or of an exception behind it can hold row values."""
-    return any(True for _ in _values(exc))
+    return any(True for _ in _unsafe_texts(exc))
 
 
-def _values(exc: BaseException) -> Iterator[str]:
-    """The parts of the exceptions behind ``exc`` that can hold row values."""
+class _Unsafe(NamedTuple):
+    """A text with row values after its first ``safe`` characters."""
+
+    text: str
+    safe: int = 0
+
+
+def _unsafe_texts(exc: BaseException) -> Iterator[_Unsafe]:
+    """The texts behind ``exc`` that can hold row values."""
     for error in _chain(exc):
         if not isinstance(error, asyncpg.PostgresError):
             continue
+        message = str(error.args[0]) if error.args else ""
+        safe = _safe_length(error, message)
         if error.detail:
-            yield error.detail
-        if (error.sqlstate or "").startswith(_QUOTING_CLASSES):
-            yield from (part for part in (str(error.args[0]), error.hint) if part)
-            # The conversion error behind a rejected argument quotes it too.
-            if error.__cause__ is not None:
-                yield from filter(None, map(str, _chain(error.__cause__)))
+            # As str() has it: a cut detail is recognised by the message before it.
+            before = f"{message}\nDETAIL:  "
+            yield _Unsafe(before + error.detail, len(before) if safe == len(message) else safe)
+            yield _Unsafe(error.detail)
+        if safe < len(message):
+            yield _Unsafe(message, safe)
+        if error.hint and _quotes_values(error):
+            yield _Unsafe(error.hint)
+        # The conversion error behind a rejected argument quotes it too.
+        if _quotes_values(error) and error.__cause__ is not None:
+            for cause in map(str, _chain(error.__cause__)):
+                if (start := _value_start(cause)) < len(cause):
+                    yield _Unsafe(cause, start)
+
+
+def _safe_length(error: asyncpg.PostgresError, message: str) -> int:
+    """How much of ``message`` holds no value."""
+    if _is_raised(error):
+        return 0
+    return _value_start(message) if _quotes_values(error) else len(message)
+
+
+def _is_raised(error: asyncpg.PostgresError) -> bool:
+    """Whether SQL code raised it: any text, under any SQLSTATE."""
+    raised_by = getattr(error, "server_source_function", None)
+    return raised_by == "exec_stmt_raise" or (error.sqlstate or "").startswith(_RAISED)
+
+
+def _quotes_values(error: asyncpg.PostgresError) -> bool:
+    state = error.sqlstate or ""
+    if state == _SYNTAX_ERROR:
+        return (getattr(error, "server_source_filename", None) or "").startswith(_VALUE_PARSERS)
+    return state.startswith(_DATA_EXCEPTION) or _is_raised(error)
+
+
+def _value_start(message: str) -> int:
+    start = _VALUE_START.search(message)
+    if start is None:
+        return len(message)
+    # "type uuid: " stays whole, a quote belongs to the value.
+    return start.end() if start.group()[0] in ":\uff1a" else start.start()
 
 
 def _chain(exc: BaseException) -> Iterator[BaseException]:
@@ -85,12 +149,54 @@ def _chain(exc: BaseException) -> Iterator[BaseException]:
 
 
 def _without_values(text: str, exc: BaseException) -> str:
-    # Longest first: one part may contain another.
-    for part in sorted(set(_values(exc)), key=len, reverse=True):
-        # A traceback indents every line of an exception group ("  | ").
-        lines = (re.escape(line) for line in part.splitlines(keepends=True))
-        text = re.sub(r"[ |]*".join(lines), LEFT_OUT, text)
+    # Longest first: one text may contain another.
+    for unsafe in sorted(set(_unsafe_texts(exc)), key=lambda part: len(part.text), reverse=True):
+        for units in (_as_it_is, _in_a_repr):
+            text = _leave_out(
+                text, units(unsafe.text[: unsafe.safe]), units(unsafe.text[unsafe.safe :])
+            )
     return text
+
+
+#: One character, or a line break (group 1) with the indent that a traceback adds
+#: to every line of an exception group ("  | ").
+_UNIT: Final = re.compile("(\r\n|[\n\r\x0b\x0c\x1c-\x1e\x85\u2028\u2029])[ |]*|[^\n]")
+
+
+def _as_it_is(text: str) -> list[str]:
+    return [
+        re.escape(unit[1]) + "[ |]*" if unit[1] else re.escape(unit[0])
+        for unit in _UNIT.finditer(text)
+    ]
+
+
+def _in_a_repr(text: str) -> list[str]:
+    # Which quote is escaped depends on the text around it.
+    return [rf"\\?{char}" if char in "'\"" else re.escape(repr(char)[1:-1]) for char in text]
+
+
+def _leave_out(text: str, safe: list[str], values: list[str]) -> str:
+    """Replace ``values`` where ``text`` has them after ``safe``, also cut short."""
+    units = [*safe, *values]
+    head = re.compile("".join(units[:_RECOGNISED]))
+    kept: list[str] = []
+    position = 0
+    while start := head.search(text, position):
+        end = value_start = start.start()
+        for index, unit in enumerate(units):
+            if index == len(safe):
+                value_start = end
+            if (match := re.compile(unit).match(text, end)) is None:
+                break
+            end = match.end()
+        else:
+            index = len(units)
+        if index > len(safe):
+            kept += [text[position:value_start], LEFT_OUT]
+        else:
+            kept.append(text[position:end])
+        position = end
+    return "".join([*kept, text[position:]])
 
 
 def _storable(text: str) -> str:

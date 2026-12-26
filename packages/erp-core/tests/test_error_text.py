@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+
 import asyncpg
 import pytest
 from erp_core.error_text import error_message, error_text, error_traceback, has_row_values
@@ -45,16 +47,111 @@ def test_no_row_value_is_left(error: Exception, wrapped: str | None) -> None:
         assert "jane@" not in text
 
 
-def test_what_helps_to_find_the_error_is_kept() -> None:
-    assert error_text(_not_null()) == (
-        'NotNullViolationError: null value in column "name" violates not-null\nDETAIL:  [left out]'
-    )
+def _postgres(error: asyncpg.PostgresError, **fields: str) -> asyncpg.PostgresError:
+    """``error`` with fields that the server sends."""
+    for name, value in fields.items():
+        setattr(error, name, value)
+    return error
+
+
+@pytest.mark.parametrize(
+    "error",
+    [
+        _postgres(asyncpg.RaiseError("no such customer: Jane"), hint="Did you mean Jane Doe?"),
+        _postgres(
+            asyncpg.CheckViolationError("Jane is locked"), server_source_function="exec_stmt_raise"
+        ),
+        _postgres(
+            asyncpg.InvalidTextRepresentationError("bad date"), hint='Try "Jane" as an ISO date'
+        ),
+        _postgres(
+            asyncpg.PostgresSyntaxError('syntax error in tsquery: "Jane &"'),
+            server_source_filename="tsquery.c",
+        ),
+    ],
+    ids=["raised", "raised under another state", "hint", "tsquery"],
+)
+def test_texts_that_quote_values_are_left_out(error: asyncpg.PostgresError) -> None:
+    text = error_text(error)
+
+    assert "[left out]" in text
+    assert "Jane" not in text
+
+
+@pytest.mark.parametrize("error", [_not_null(), _bad_argument()], ids=["detail", "argument"])
+@pytest.mark.parametrize(
+    "quote",
+    [
+        str,
+        repr,
+        lambda error: str(error)[:-9],
+        lambda error: repr(str(error)[:-9]),
+        lambda error: repr(RuntimeError(f"refused: {error}")),
+    ],
+    ids=["whole", "repr", "cut", "repr of cut", "repr of wrapped"],
+)
+def test_an_error_raised_while_handling_one_repeats_no_value(
+    error: Exception, quote: Callable[[Exception], str]
+) -> None:
+    """No ``from``: only ``__context__`` links the two."""
+    later = RuntimeError(f"import failed: {quote(error)}, row 7")
+    later.__context__ = error
+
+    text = error_text(later)
+    assert "Jane" not in text
+    assert text.startswith("RuntimeError: import failed: ")
+    assert text.endswith(", row 7")
+
+
+@pytest.mark.parametrize(
+    ("error", "text"),
+    [
+        (
+            _not_null(),
+            (
+                'NotNullViolationError (23502): null value in column "name" violates not-null\n'
+                "DETAIL:  [left out]"
+            ),
+        ),
+        (
+            _bad_argument(),
+            "DataError (22000): invalid input for query argument $1: [left out]",
+        ),
+        (
+            asyncpg.InvalidTextRepresentationError('invalid syntax for type uuid: "Jane"'),
+            "InvalidTextRepresentationError (22P02): invalid syntax for type uuid: [left out]",
+        ),
+        (
+            asyncpg.InvalidTextRepresentationError("érvénytelen szintaxis: „Jane”"),
+            "InvalidTextRepresentationError (22P02): érvénytelen szintaxis: [left out]",
+        ),
+        (
+            asyncpg.StringDataRightTruncationError("value too long for type character varying(5)"),
+            "StringDataRightTruncationError (22001): value too long for type character varying(5)",
+        ),
+        (
+            _postgres(
+                asyncpg.PostgresSyntaxError('syntax error at or near "FRM"'),
+                server_source_filename="scan.l",
+            ),
+            'PostgresSyntaxError (42601): syntax error at or near "FRM"',
+        ),
+    ],
+)
+def test_what_helps_to_find_the_error_is_kept(error: Exception, text: str) -> None:
+    assert error_text(error) == text
+
+
+def test_the_traceback_is_kept() -> None:
     wrapped = _raised(RuntimeError(f"import failed: {_bad_argument()}"), _bad_argument())
+
     trace = error_traceback(wrapped)
+
+    kept = "invalid input for query argument $1: [left out]"
     assert trace.startswith("Traceback (most recent call last):")
     assert "test_error_text.py" in trace
-    assert "asyncpg.exceptions.DataError: [left out]" in trace
-    assert trace.endswith("RuntimeError: import failed: [left out]")
+    assert f"asyncpg.exceptions.DataError: {kept}" in trace
+    assert trace.endswith(f"RuntimeError: import failed: {kept}")
 
 
 def test_other_errors_are_unchanged() -> None:

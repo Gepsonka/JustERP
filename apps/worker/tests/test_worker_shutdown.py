@@ -53,7 +53,7 @@ from pathlib import Path
 
 from erp_core.data import NOW, Table, insert
 from erp_core.jobs import ScheduleRegistry, job
-from erp_worker import main, shutdown
+from erp_worker import main, runner, shutdown
 
 # The database is shared: no module handlers, no schedules, and a dispatcher
 # scoped to a tenant that has no outbox rows.
@@ -111,6 +111,14 @@ async def probe(ctx, mode, tag):
         await asyncio.to_thread(time.sleep, 600)
 
 
+@job(name="abandoned_probe", retries=0, timeout=0.01)
+async def abandoned(ctx):
+    while True:
+        with contextlib.suppress(asyncio.CancelledError):
+            await asyncio.sleep(600)
+
+
+runner.CANCEL_SECONDS = 0.01
 main.main()
 """
 
@@ -410,6 +418,21 @@ async def test_a_thread_that_cannot_be_cancelled_does_not_hold_the_process(
     assert await worker.exit_code() == 0, worker.log
     assert "did not finish in time" in worker.log
     await probes.assert_kept_for_retry(queue, msg_id)
+
+
+async def test_an_abandoned_handler_does_not_use_up_the_grace_period(
+    probes: Probes, start_worker: StartWorker
+) -> None:
+    queue = await probes.queue()
+    await enqueue_job(
+        probes.admin, queue=queue, handler="abandoned_probe", tenant_id=probes.tenant_id
+    )
+    worker = await start_worker([queue], LONG_GRACE, cleanup=SHORT_CLEANUP)
+    await worker.logged("ignored the cancellation at its timeout")
+
+    worker.send(signal.SIGTERM)
+
+    assert await worker.exit_code() == 0, worker.log
 
 
 async def test_a_second_signal_cancels_without_waiting(
