@@ -462,10 +462,10 @@ async def run_job_handler(
                     event_id=event_id,
                     attempts=attempts_made + 1,
                 )
-                if claim == "done":
-                    return HandlerOutcome(disposition="skipped_done")
-                if claim == "inflight":
-                    return HandlerOutcome(disposition="skipped_inflight")
+                if claim != "run":
+                    return HandlerOutcome(
+                        disposition="skipped_done" if claim == "done" else "skipped_inflight"
+                    )
             await _invoke(tx.connection)
             if event_id is not None:
                 await update(
