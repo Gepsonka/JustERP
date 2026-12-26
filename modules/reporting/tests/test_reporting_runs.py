@@ -381,6 +381,24 @@ async def test_notify_run_done_uses_notifications_send() -> None:
     assert kwargs.get("fallback") == "skip"
 
 
+async def test_a_refused_notification_leaves_a_finished_run_alone() -> None:
+    """The report is done; nobody may see it as failed because of the message."""
+    from types import SimpleNamespace
+
+    from erp_core import errors
+    from erp_reporting import service as _service
+
+    class Refusing:
+        async def call(self, *_args: Any, **_kwargs: Any) -> None:
+            raise errors.ValidationError("Unknown notification template")
+
+    holder = SimpleNamespace(connection=None, features=Refusing())
+    claimed = SimpleNamespace(
+        id=UUID(int=1), tenant_id=UUID(int=2), requested_by=UUID(int=3), format="csv"
+    )
+    await _service.notify_run_done(holder, claimed, link="http://files.example/r.csv")  # type: ignore[arg-type]
+
+
 def test_export_key_is_tenant_namespaced(seed: dict[str, Any]) -> None:
     key = reporting_exports.export_storage_key(seed["tenant_a"]["tenant_id"], UUID(int=1), "csv")
     assert key.startswith(f"reporting/{seed['tenant_a']['tenant_id']}/")

@@ -6,9 +6,13 @@ and only :func:`erp_worker.main.main` may end a process by force (issue #399).
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
+from erp_core.modules.features import features_for, set_feature_manifests, set_feature_registry
+from erp_core.modules.registration import Module, RegistrationContext
+from erp_core.services import get_service_registry, set_service_registry
 from erp_worker import main, shutdown
 
 
@@ -26,6 +30,61 @@ async def test_unresolvable_backend_stops_the_worker_before_discovery(
 
     with pytest.raises(RuntimeError, match="reserved for the engine"):
         await main.run()
+
+
+class _Shelf(Module):
+    name = "probe_shelf"
+
+
+class _Label(Module):
+    """Hooks on the shelf module's entity and offers a service."""
+
+    name = "probe_label"
+
+    def register(self, ctx: RegistrationContext) -> None:
+        async def check(_doc: object, _ctx: object) -> None: ...
+
+        ctx.hooks.register("probe_shelf.Book", "validate", check)
+        ctx.services.provide("probe_label.printer", SimpleNamespace(ready=True))
+
+
+async def test_the_worker_starts_modules_like_the_api_does(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    """With their manifests, and with features and services jobs can ask for.
+
+    A hook on another module's entity needs the declared dependency; without
+    the manifest the worker did not even start.
+    """
+    for name, extra in (
+        ("probe_shelf", ""),
+        ("probe_label", "depends: [probe_shelf]\nprovides: { features: [probe_label.print] }\n"),
+    ):
+        (tmp_path / name).mkdir()
+        (tmp_path / name / "module.yaml").write_text(f"name: {name}\nversion: 1.0.0\n{extra}")
+    monkeypatch.setenv("JUSTERP_MODULES_DIR", str(tmp_path))
+    modules = {"probe_label": _Label(), "probe_shelf": _Shelf()}
+    monkeypatch.setattr(main, "discover_modules", lambda: modules)
+    seen: list[object] = []
+
+    async def job(*_: object, **__: object) -> None:
+        features = features_for("tenant", enabled={"probe_label", "probe_shelf"})
+        seen.append(await features.available("probe_label.print"))
+        seen.append(get_service_registry().get("probe_label.printer").ready)
+
+    async def idle(*_: object, **__: object) -> None: ...
+
+    for name in ("_run_meta_listener", "run_forever", "run_forever_scheduler"):
+        monkeypatch.setattr(main, name, idle)
+    monkeypatch.setattr(main, "run_forever_runner", job)
+    try:
+        await main.run()
+    finally:
+        set_feature_registry(None)
+        set_feature_manifests(None)
+        set_service_registry(None)
+
+    assert seen == [True, True]
 
 
 async def test_the_sidecar_client_is_closed_when_the_loops_end(

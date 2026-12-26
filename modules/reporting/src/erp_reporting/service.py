@@ -587,20 +587,26 @@ async def run_now(
 
 
 async def notify_run_done(features_holder: Any, claimed: RunState, *, link: str) -> None:
-    """Notify the requester through ``notifications.send`` (skip when absent)."""
+    """Notify the requester through ``notifications.send`` (skip when absent).
+
+    A refused message is logged: the report is finished and stays so.
+    """
     features = features_holder.features
     recipients = [str(claimed.requested_by)] if claimed.requested_by is not None else []
     if not recipients:
         return
-    await features.call(
-        "notifications.send",
-        features_holder.connection,
-        tenant_id=claimed.tenant_id,
-        template="reporting_run_done",
-        context={"run_id": str(claimed.id), "format": claimed.format, "link": link},
-        recipients=recipients,
-        channels=["in_app"],
-        link_entity=RUN,
-        link_id=claimed.id,
-        fallback="skip",
-    )
+    try:
+        await features.call(
+            "notifications.send",
+            features_holder.connection,
+            tenant_id=claimed.tenant_id,
+            template="reporting_run_done",
+            context={"run_id": str(claimed.id), "format": claimed.format, "link": link},
+            recipients=recipients,
+            channels=["in_app"],
+            link_entity=RUN,
+            link_id=claimed.id,
+            fallback="skip",
+        )
+    except errors.DomainError as exc:
+        logger.warning("could not announce report run %s: %s", claimed.id, exc)

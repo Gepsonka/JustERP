@@ -101,6 +101,8 @@ def test_worker_run_registers_store_module(tmp_path: Path) -> None:
         "        event_handlers = {}\n"
         "        jobs_registry = None\n"
         "        schedules = None\n"
+        "        features = services = None\n"
+        "        manifests = {}\n"
         "    return Result()\n"
         "\n"
         "async def no_listener():\n"
