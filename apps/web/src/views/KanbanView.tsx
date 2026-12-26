@@ -1,9 +1,11 @@
 import {
   ApiError,
+  choiceLabel,
   resourceKeys,
   useUiStore,
   type Document,
   type EntityMeta,
+  type FieldDef,
   type KanbanConfig,
 } from "@justerp/engine";
 import {
@@ -34,7 +36,7 @@ import {
   orderColumns,
   parseKanbanConfig,
 } from "./kanban.js";
-import { formatCellValue } from "./ListView.js";
+import { displayValue } from "./ListView.js";
 
 /** Status tone mirrors the list's select cells (keyword-based, neutral fallback). */
 function toneForValue(value: string): "success" | "info" | "danger" | "neutral" {
@@ -43,6 +45,11 @@ function toneForValue(value: string): "success" | "info" | "danger" | "neutral" 
   if (/pending|lead|new|trial|draft|progress/.test(normalized)) return "info";
   if (/fail|error|overdue|cancel|block|bann/.test(normalized)) return "danger";
   return "neutral";
+}
+
+/** A field by name, for the labels of its choices. */
+function fieldOf(meta: EntityMeta, name: string): FieldDef | undefined {
+  return meta.fields.find((field) => field.name === name);
 }
 
 function columnFilters(groupBy: string, column: string): Record<string, unknown> {
@@ -334,18 +341,20 @@ function BoardColumn({
           },
         };
 
+  const columnLabel = choiceLabel(fieldOf(meta, config.group_by), columnKey);
+
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- drag-and-drop drop zone; the handlers only accept drops
     <section
-      aria-label={`${columnKey}, ${items.length} cards`}
+      aria-label={`${columnLabel}, ${items.length} cards`}
       onDragOver={dropTarget.onDragOver}
       onDrop={dropTarget.onDrop}
       className="w-70 shrink-0 snap-start rounded-xl border border-border bg-muted/40 p-2"
     >
       <header className="flex items-center justify-between px-1 py-1.5">
-        <h2 className="truncate text-sm font-semibold">{columnKey}</h2>
+        <h2 className="truncate text-sm font-semibold">{columnLabel}</h2>
         <span
-          aria-label={`${items.length} cards in ${columnKey}`}
+          aria-label={`${items.length} cards in ${columnLabel}`}
           className="rounded-full bg-muted px-2 py-0.5 text-xs tabular-nums text-muted-foreground"
         >
           {loaded ? items.length : "…"}
@@ -354,7 +363,7 @@ function BoardColumn({
       {listQuery.isPending && previousPages.length === 0 ? (
         <Card>
           <CardContent className="flex flex-col gap-2 p-3" role="status">
-            <span className="sr-only">Loading {columnKey}…</span>
+            <span className="sr-only">Loading {columnLabel}…</span>
             <Skeleton className="h-16 w-full" />
             <Skeleton className="h-16 w-full" />
           </CardContent>
@@ -374,7 +383,7 @@ function BoardColumn({
         </div>
       ) : (
         <>
-          <ol aria-label={`${columnKey} cards`} className="flex flex-col gap-2">
+          <ol aria-label={`${columnLabel} cards`} className="flex flex-col gap-2">
             {items.map((record) => (
               <BoardCard
                 key={String(record.id)}
@@ -448,6 +457,7 @@ function BoardCard({
   const title = cardTitle(record, meta, config);
   const cardFields = config.card_fields ?? [];
   const badgeFields = config.badge_fields ?? [];
+  const groupField = fieldOf(meta, config.group_by);
 
   return (
     <li>
@@ -486,7 +496,7 @@ function BoardCard({
                     .filter((target) => target !== renderedColumn)
                     .map((target) => (
                       <DropdownMenuItem key={target} onSelect={() => onMove(record, target)}>
-                        Move to {target}
+                        Move to {choiceLabel(groupField, target)}
                       </DropdownMenuItem>
                     ))}
                 </DropdownMenuContent>
@@ -498,7 +508,7 @@ function BoardCard({
             if (value === null || value === undefined || value === "") return null;
             return (
               <p key={field} className="truncate text-sm text-muted-foreground">
-                {formatCellValue(value)}
+                {displayValue(fieldOf(meta, field), value)}
               </p>
             );
           })}
@@ -509,7 +519,7 @@ function BoardCard({
                 if (typeof value !== "string" || value === "") return null;
                 return (
                   <StatusBadge key={field} tone={toneForValue(value)}>
-                    {value}
+                    {choiceLabel(fieldOf(meta, field), value)}
                   </StatusBadge>
                 );
               })}
@@ -517,11 +527,11 @@ function BoardCard({
           )}
           {optimisticColumn !== undefined && (
             <p className="text-xs text-muted-foreground" role="status">
-              Moving to {optimisticColumn}…
+              Moving to {choiceLabel(groupField, optimisticColumn)}…
             </p>
           )}
           <span className="sr-only">
-            In column {renderedColumn}
+            In column {choiceLabel(groupField, renderedColumn)}
             {readOnly ? ". Moving is disabled: the group field is read-only." : "."}
           </span>
         </CardContent>

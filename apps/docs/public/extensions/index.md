@@ -159,6 +159,11 @@ async def notify_on_submit(event: object, ctx: object) -> None: ...
 
 - `@job` runs on demand (queues: `default`, `long`, `events`,
   `webhooks`).
+- A job normally runs inside one database transaction (`ctx.connection`).
+  A job that waits for another server declares `transaction=False`: it holds no
+  connection and opens short transactions with
+  `async with ctx.transaction() as tx`. What it committed stays when it fails
+  later and is retried, so make it idempotent.
 - `@scheduled` parses its cron expression at import time — a bad
   expression fails the install, not the night shift.
 - `@on_event` subscribes to outbox events (retries with backoff, so
