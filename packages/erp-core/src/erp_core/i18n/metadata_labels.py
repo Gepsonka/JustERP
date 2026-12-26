@@ -21,6 +21,7 @@ __all__ = [
     "label_catalogs",
     "label_path_for_entity",
     "label_path_for_field",
+    "label_path_for_help",
     "label_path_for_option",
     "label_path_for_view_node",
     "localize_compiled_entity",
@@ -51,6 +52,11 @@ def label_path_for_view_node(entity_key: str, view_type: str, node_id: str) -> s
 def label_path_for_option(entity_key: str, field_name: str, value: str) -> str:
     """Catalog key of a select option's label."""
     return f"{entity_key}.fields.{field_name}.options.{value}"
+
+
+def label_path_for_help(entity_key: str, field_name: str) -> str:
+    """Catalog key of the help text shown below a field (``options.help``)."""
+    return f"{entity_key}.fields.{field_name}.help"
 
 
 def label_catalogs(entity_key: str, language: str) -> list[dict[str, str]]:
@@ -128,6 +134,15 @@ def _choices_of(field: dict[str, Any]) -> list[str]:
     return []
 
 
+def _choice(value: str, label: str) -> str | dict[str, str]:
+    """A choice for the client: the value, with its label where that differs.
+
+    The value is what documents store and filters compare, so a translation
+    never takes its place.
+    """
+    return value if label == value else {"value": value, "label": label}
+
+
 def localize_compiled_entity(
     document: dict[str, Any],
     *,
@@ -138,10 +153,11 @@ def localize_compiled_entity(
 ) -> dict[str, Any]:
     """Return a copy of a dumped compiled entity with labels resolved.
 
-    Entity label, field labels (+ select option labels) and view layout
-    node labels resolve through :func:`resolve_label`; everything else
-    passes through untouched. The input document is never mutated, so the
-    shared compiled cache stays language-neutral.
+    Entity label, field labels and help texts, select option labels and view
+    layout node labels resolve through :func:`resolve_label`; everything else
+    passes through untouched. A select choice keeps its value and gains a label
+    (``{"value": ..., "label": ...}``) where the two differ. The input document
+    is never mutated, so the shared compiled cache stays language-neutral.
     """
     resolved_catalogs = catalogs if catalogs is not None else label_catalogs(entity_key, language)
 
@@ -166,11 +182,19 @@ def localize_compiled_entity(
             item["label"] = label(label_path_for_field(entity_key, name), item["label"])
         choices = _choices_of(item)
         if choices:
-            options = dict(item["options"])
-            options["choices"] = [
-                label(label_path_for_option(entity_key, name, choice), choice) for choice in choices
-            ]
-            item["options"] = options
+            item["options"] = {
+                **item["options"],
+                "choices": [
+                    _choice(choice, label(label_path_for_option(entity_key, name, choice), choice))
+                    for choice in choices
+                ],
+            }
+        help_text = item["options"].get("help") if isinstance(item.get("options"), dict) else None
+        if isinstance(help_text, str):
+            item["options"] = {
+                **item["options"],
+                "help": label(label_path_for_help(entity_key, name), help_text),
+            }
         fields.append(item)
     localized["fields"] = fields
     views = localized.get("views", {}) or {}
@@ -195,20 +219,20 @@ def _localize_view(view: Any, entity_key: str, view_type: str, label: Any) -> An
 
 
 def _localize_node(node: Any, entity_key: str, view_type: str, label: Any) -> Any:
-    if not isinstance(node, dict) or len(node) != 1:
+    """One layout element: ``{kind: {id, label, ...}, children: [...]}``."""
+    if not isinstance(node, dict):
         return node
-    kind, body = next(iter(node.items()))
-    if not isinstance(body, dict):
-        return node
-    localized_body = dict(body)
-    node_id = body.get("id")
-    if isinstance(node_id, str) and isinstance(body.get("label"), str):
-        localized_body["label"] = label(
-            label_path_for_view_node(entity_key, view_type, node_id), body["label"]
-        )
-    children = body.get("children")
-    if isinstance(children, list):
-        localized_body["children"] = [
-            _localize_node(child, entity_key, view_type, label) for child in children
-        ]
-    return {kind: localized_body}
+    localized: dict[str, Any] = {}
+    for key, body in node.items():
+        if key == "children" and isinstance(body, list):
+            localized[key] = [_localize_node(child, entity_key, view_type, label) for child in body]
+        elif (
+            isinstance(body, dict)
+            and isinstance(body.get("id"), str)
+            and isinstance(body.get("label"), str)
+        ):
+            path = label_path_for_view_node(entity_key, view_type, body["id"])
+            localized[key] = {**body, "label": label(path, body["label"])}
+        else:
+            localized[key] = body
+    return localized

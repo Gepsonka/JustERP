@@ -1,0 +1,23 @@
+# FetchedRate form view (ARCHITECTURE.md §7.4).
+view: FetchedRate.form
+entity: exchange_rates.FetchedRate
+type: form
+layout:
+  - tab: { id: tab_details, label: Details }
+    children:
+      - section: { id: sec_main, columns: 2 }
+        children:
+          - field: { id: f_from_currency, field: from_currency }
+          - field: { id: f_to_currency, field: to_currency }
+          - field: { id: f_rate_date, field: rate_date }
+          - field: { id: f_rate, field: rate }
+      - section: { id: sec_origin, label: Origin, columns: 2 }
+        children:
+          - field: { id: f_provider, field: provider }
+          - field: { id: f_rate_type, field: rate_type }
+          - field: { id: f_published, field: published }
+          - field: { id: f_method, field: method }
+          - field: { id: f_fetched_at, field: fetched_at }
+          - field: { id: f_replaced_by_person, field: replaced_by_person }
+          - field: { id: f_currency_rate, field: currency_rate }
+          - field: { id: f_rate_fetch, field: rate_fetch }

@@ -197,7 +197,10 @@ def test_every_module_matches_its_metadata(admin_dsn: str, clean: Clean) -> None
     assert result.exit_code == 0, result.output
     shipped = {path.parent.name for path in (repo_root() / "modules").glob("*/module.yaml")}
     assert "accounting" in shipped
-    assert f"migrations match the metadata: core, {', '.join(sorted(shipped))}" in result.output
+    # Listed in dependency order, which need not be alphabetical.
+    matching = re.search(r"migrations match the metadata: ([a-z_, ]+)", result.output)
+    assert matching is not None
+    assert set(matching[1].strip().split(", ")) == shipped | {"core"}
 
 
 def test_initial_migrations_match_and_leave_no_database_behind(
