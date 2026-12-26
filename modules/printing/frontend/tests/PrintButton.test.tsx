@@ -116,6 +116,26 @@ describe("PrintButton", () => {
     expect(await screen.findByTitle("Print preview")).toHaveAttribute("srcdoc", "<p>mended</p>");
   });
 
+  it("gives up a preview nobody waits for any more", async () => {
+    printing();
+    const answered = globalThis.fetch;
+    const previews: AbortSignal[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (!url.endsWith("/preview") || !init?.signal) return answered(url, init);
+        previews.push(init.signal);
+        return new Promise<Response>(() => {});
+      }),
+    );
+    show(button);
+    await userEvent.click(await screen.findByRole("button", { name: "Print" }));
+    await waitFor(() => expect(previews).toHaveLength(1));
+    expect(previews[0]?.aborted).toBe(false);
+    await userEvent.keyboard("{Escape}");
+    await waitFor(() => expect(previews[0]?.aborted).toBe(true));
+  });
+
   it("offers no format to choose when there is one", async () => {
     printing();
     show(button);

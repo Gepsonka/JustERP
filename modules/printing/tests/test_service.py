@@ -21,6 +21,7 @@ from erp_printing.service import (
     theme_for_snapshot,
     wrap_document_html,
 )
+from printing_helpers import CALLER
 
 
 def test_wrap_includes_page_css_and_running_elements() -> None:
@@ -360,6 +361,7 @@ async def test_worker_render_job_html_receives_the_document_language() -> None:
         {"date": "2026-03-04", "amount": 301.5, "currency": "HUF"},
         tenant_id=uuid.uuid4(),
         tenant_name="Acme",
+        caller=CALLER,
         theme=None,
         language="hu",
     )

@@ -32,6 +32,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.child_process import ChildBusyError, ChildError
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.permissions import PermissionStore, require_module_allowed, require_permission
@@ -69,6 +70,7 @@ from erp_printing.formats import (
     load_version,
     new_format_name,
 )
+from erp_printing.late import LateResponse
 from erp_printing.prints import (
     PRINT_BATCH,
     PRINT_JOB,
@@ -77,8 +79,9 @@ from erp_printing.prints import (
     hold_off_anonymization,
     keep_input,
 )
-from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, render_html_async
-from erp_printing.sanitize import PREVIEW_CSP, sanitize_preview_html
+from erp_printing.rendering import clean_preview, stopped_problem, waiting_request
+from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, TemplateStoppedError
+from erp_printing.sanitize import PREVIEW_CSP
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     PRINT_FORMAT,
@@ -87,12 +90,10 @@ from erp_printing.service import (
     emit_render_requested,
     load_format_for_render,
     load_theme_for_print,
-    page_options_from_format,
+    render_format_page,
     resolve_print_language,
     snapshot_company_id,
     snapshot_size_ok,
-    watermark_for_snapshot,
-    wrap_document_html,
 )
 
 __all__ = ["router"]
@@ -126,34 +127,22 @@ Printer = Annotated[RequestContext, Depends(_may_use_printing)]
 
 
 async def _require_render_available(tx: TransactionContext) -> None:
-    """Raise 503 with the computed reason when ``printing.render`` is off.
+    """Raise 503 when ``printing.render`` is off.
 
-    The feature probe imports the configured backend: without Pango or
-    WeasyPrint it returns the backend's actionable message, without S3 it
-    reports the missing storage. Surfacing ``status.reason`` names the
-    actual cause so a bare-metal install degrades with a clear message.
-    A final ``get_pdf_renderer()`` call guards the render itself in case
-    the backend broke after the status was computed.
+    The person reads that PDF printing is not set up. The actual cause, such as
+    a missing Pango or storage, is in ``details.reason`` for the administrator.
     """
-    from erp_printing.pdf import PdfUnavailableError, get_pdf_renderer
-
     status = await tx.features.status("printing.render")
-    if not status.available:
-        raise errors.FeatureUnavailable(
-            f"PDF rendering is unavailable: {status.reason}",
-            feature="printing.render",
-            provider="printing",
-            reason=status.reason,
-        )
-    try:
-        get_pdf_renderer()
-    except PdfUnavailableError as exc:
-        raise errors.FeatureUnavailable(
-            f"PDF rendering is unavailable: {exc}",
-            feature="printing.render",
-            provider="printing",
-            reason=str(exc),
-        ) from exc
+    if status.available:
+        return
+    unavailable = errors.FeatureUnavailable(
+        "PDF printing is not set up on this system. Ask an administrator.",
+        feature="printing.render",
+        provider="printing",
+        reason=status.reason,
+    )
+    unavailable.code = "printing.jobs.error.unavailable"
+    raise unavailable
 
 
 router = APIRouter()
@@ -768,44 +757,21 @@ async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> None:
         await require_print(engine, body.entity, document_id=body.document_id)
 
 
-async def _render_preview_html(
-    engine: EngineHandle,
-    format_row: Mapping[str, Any],
-    entity_key: str,
-    document: Mapping[str, Any],
+async def _page_on_screen(
+    format_row: Mapping[str, Any], context: Mapping[str, Any], tenant_id: UUID
 ) -> str:
-    context = await _template_context(engine, format_row, entity_key, document)
+    """The cleaned page a person sees on the screen. Needs no database."""
+    caller = waiting_request(tenant_id)
     try:
-        body = await render_html_async(str(format_row.get("template") or ""), context)
-        header_source = str(format_row.get("header_html") or "")
-        footer_source = str(format_row.get("footer_html") or "")
-        header_first_source = str(format_row.get("header_first_page_html") or "")
-        footer_first_source = str(format_row.get("footer_first_page_html") or "")
-        header = await render_html_async(header_source, context) if header_source else ""
-        footer = await render_html_async(footer_source, context) if footer_source else ""
-        header_first = (
-            await render_html_async(header_first_source, context) if header_first_source else ""
-        )
-        footer_first = (
-            await render_html_async(footer_first_source, context) if footer_first_source else ""
-        )
+        page = await render_format_page(format_row, context, caller=caller)
+        return await clean_preview(page, caller=caller)
+    except (TemplateStoppedError, ChildError, ChildBusyError) as exc:
+        raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
         unfit = errors.ValidationError(f"template error: {exc}")
         # The editor shows the technical text, a Print window its own.
         unfit.details = {"reason": "template_error"}
         raise unfit from exc
-    page = page_options_from_format(format_row)
-    watermark = watermark_for_snapshot(document, show=bool(format_row.get("show_watermark", True)))
-    return wrap_document_html(
-        body,
-        header_html=header,
-        footer_html=footer,
-        header_first_html=header_first,
-        footer_first_html=footer_first,
-        watermark=watermark,
-        options=page,
-        title=str(format_row.get("title") or ""),
-    )
 
 
 def _job_out(row: Any) -> JobOut:
@@ -874,7 +840,7 @@ async def create_format(
     ctx: WriteFormat, tx: TransactionContext, body: PrintFormatCreate
 ) -> PrintFormatOut:
     """Create a tenant format (Tenant Admin; validates geometry and compiles)."""
-    await check_format(body.model_dump())
+    await check_format(body.model_dump(), tenant_id=UUID(ctx.tenant_id))
     try:
         await get_compiled_entity(tx, tenant_id=UUID(ctx.tenant_id), entity_key=body.entity)
     except errors.NotFound as exc:
@@ -1013,7 +979,7 @@ async def update_format(
             "custom_height_mm": row["custom_height_mm"],
             **updates,
         }
-    await check_format(to_check)
+    await check_format(to_check, tenant_id=UUID(ctx.tenant_id))
     updated = await _change_format(tx, ctx, format_id, updates)
     return _row_to_out(updated)
 
@@ -1054,14 +1020,15 @@ async def preview_format(
     registries: RegistriesContext,
     format_id: UUID,
     body: PreviewRequest,
-) -> PreviewResponse:
+) -> LateResponse:
     """Render HTML for the editor preview (sanitised, with a strict CSP).
 
     Pass ``document_id`` for real data (the document's ``read`` grant
     applies; hidden rows read as 404) or ``sample: true`` for generated
     placeholder data. Disabled formats still preview: the editor edits
     them before re-enabling. Who may read formats may preview; so may who
-    may print the document, for they see the same page on paper.
+    may print the document, for they see the same page on paper. Rendering
+    stops when the caller hangs up.
     """
     engine = _engine(ctx, tx, registries)
     await _require_preview(engine, body)
@@ -1074,8 +1041,12 @@ async def preview_format(
         document = await _sample_document(tx, UUID(ctx.tenant_id), body.entity)
     else:
         raise errors.ValidationError("preview needs document_id or sample: true")
-    html = await _render_preview_html(engine, format_row, body.entity, document)
-    return PreviewResponse(html=sanitize_preview_html(html))
+    context = await _template_context(engine, format_row, body.entity, document)
+
+    async def preview() -> PreviewResponse:
+        return PreviewResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+
+    return LateResponse(preview)
 
 
 @router.post(
@@ -1266,7 +1237,7 @@ async def restore_version(
     except LookupError as exc:
         raise errors.NotFound(f"unknown version {body.version} for format {format_id}") from exc
     values = {name: version[name] for name in VERSIONED}
-    await check_format(values)
+    await check_format(values, tenant_id=UUID(ctx.tenant_id))
     return _row_to_out(await _change_format(tx, ctx, format_id, values))
 
 
@@ -1282,14 +1253,14 @@ async def format_html(
     registries: RegistriesContext,
     format_id: UUID,
     body: RenderRequest,
-) -> HtmlResponse:
+) -> LateResponse:
     """Full HTML for browser print (logged as ``html``; sanitised preview CSP).
 
     Requires ``read`` and ``print`` on the document: the same snapshot the
     worker would pin renders here, so the browser sees exactly what the
-    PDF would contain.
+    PDF would contain. The log is written first, as for a PDF, so it also has a
+    page that then could not be made.
     """
-    _ = ctx
     engine = _engine(ctx, tx, registries)
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if format_row["disabled"]:
@@ -1298,7 +1269,7 @@ async def format_html(
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
-    html = await _render_preview_html(engine, format_row, body.entity, document)
+    context = await _template_context(engine, format_row, body.entity, document)
     await _write_print_log(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
@@ -1309,7 +1280,11 @@ async def format_html(
         output_kind="html",
         requested_by=UUID(ctx.user_id),
     )
-    return HtmlResponse(html=sanitize_preview_html(html))
+
+    async def page() -> HtmlResponse:
+        return HtmlResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+
+    return LateResponse(page)
 
 
 @router.get(

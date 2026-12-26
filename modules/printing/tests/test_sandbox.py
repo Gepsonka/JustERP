@@ -13,6 +13,7 @@ from __future__ import annotations
 import ast
 import asyncio
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -33,9 +34,11 @@ from erp_printing.sandbox import (
     format_time,
     render_html,
     render_html_async,
+    render_parts_async,
     validate_templates,
     validate_templates_async,
 )
+from printing_helpers import CALLER
 
 
 def test_renders_variables_and_filters() -> None:
@@ -153,11 +156,11 @@ async def test_render_timeout_bounded() -> None:
     nested = "{% for i in range(1000) %}{% for j in range(1000) %}{{ i }}{{ j }}"
     nested += "{% endfor %}{% endfor %}"
     with pytest.raises(TemplateRenderError, match="exceeded"):
-        await render_html_async(nested, {"doc": {}}, timeout=0.05)
+        await render_html_async(nested, {"doc": {}}, caller=CALLER, timeout=0.05)
 
 
 async def test_async_renders_normally() -> None:
-    out = await render_html_async("Hi {{ doc.name }}", {"doc": {"name": "Acme"}})
+    out = await render_html_async("Hi {{ doc.name }}", {"doc": {"name": "Acme"}}, caller=CALLER)
     assert out == "Hi Acme"
 
 
@@ -292,7 +295,7 @@ async def test_triple_nested_loops_killed_with_no_orphans() -> None:
         "{% for k in range(1000) %}{% endfor %}{% endfor %}{% endfor %}"
     )
     start = time.monotonic()
-    task = asyncio.create_task(render_html_async(nested, {"doc": {}}, timeout=3))
+    task = asyncio.create_task(render_html_async(nested, {"doc": {}}, caller=CALLER, timeout=3))
     await asyncio.sleep(0.5)
     live = set(_ACTIVE_CHILDREN)
     assert live, "expected a live render child mid-flight"
@@ -316,7 +319,7 @@ async def test_runaway_output_out_of_memory_reported_clearly() -> None:
         "{% for k in range(1000) %}.{% endfor %}{% endfor %}{% endfor %}"
     )
     with pytest.raises(TemplateRenderError, match="out of memory"):
-        await render_html_async(nested, {"doc": {}}, timeout=60)
+        await render_html_async(nested, {"doc": {}}, caller=CALLER, timeout=60)
     _assert_no_children_remain()
 
 
@@ -368,14 +371,14 @@ def test_validate_templates_ok_and_bad() -> None:
 
 
 async def test_validate_templates_async_ok_and_bad() -> None:
-    await validate_templates_async("Hello {{ doc.name }}")
+    await validate_templates_async("Hello {{ doc.name }}", caller=CALLER)
     with pytest.raises(TemplateSyntaxError):
-        await validate_templates_async("Hello {{ doc.name ")
+        await validate_templates_async("Hello {{ doc.name ", caller=CALLER)
     _assert_no_children_remain()
 
 
 def test_sandbox_module_has_no_relative_or_package_imports() -> None:
-    """The child loads ``sandbox.py`` by path: any relative or ``erp_*``
+    """The child loads ``sandbox.py`` without its package: any relative or ``erp_*``
     import would silently re-enter the package (API, engine, settings).
     """
     source = Path(__file__).resolve().parents[1] / "src" / "erp_printing" / "sandbox.py"
@@ -383,10 +386,56 @@ def test_sandbox_module_has_no_relative_or_package_imports() -> None:
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
             assert node.level == 0, f"relative import in sandbox.py: {ast.dump(node)}"
-            # The pure CLDR helper is the one allowed package import.
-            if node.module == "erp_core.i18n.formats":
+            # Pure: neither the engine nor settings come with them (see below).
+            if node.module in ("erp_core.i18n.formats", "erp_core.child_process"):
                 continue
             assert not (node.module or "").startswith("erp_"), f"package import: {node.module}"
         if isinstance(node, ast.Import):
             for alias in node.names:
                 assert not alias.name.startswith("erp_"), f"package import: {alias.name}"
+
+
+def test_the_child_loads_neither_the_engine_nor_settings() -> None:
+    package = Path(__file__).resolve().parents[1] / "src" / "erp_printing" / "__init__.py"
+    program = (
+        "import sys; from erp_core.child_side import bare_package\n"
+        f"bare_package('erp_printing', {str(package)!r})\n"
+        "import erp_printing.sandbox\n"
+        "print(*sys.modules)"
+    )
+    loaded = subprocess.run(
+        [sys.executable, "-I", "-c", program], capture_output=True, text=True, check=True
+    ).stdout.split()
+    assert "erp_printing.sandbox" in loaded
+    for name in ("erp_core.db", "erp_core.settings", "asyncpg", "fastapi", "erp_printing.api"):
+        assert name not in loaded
+
+
+async def test_a_cancelled_render_leaves_no_child() -> None:
+    nested = "{% for i in range(1000) %}" * 4 + "{% endfor %}" * 4
+    task = asyncio.create_task(render_html_async(nested, {"doc": {}}, caller=CALLER, timeout=60))
+    while not _ACTIVE_CHILDREN:  # noqa: ASYNC110 -- a set tells nobody
+        await asyncio.sleep(0.01)
+    task.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await task
+    _assert_no_children_remain()
+
+
+async def test_the_parts_of_a_format_share_a_child() -> None:
+    parts = ["{{ doc.name }}", "", "{{ 1.5|format_number }}"]
+    assert await render_parts_async(parts, {"doc": {"name": "Ő"}}, caller=CALLER) == [
+        "Ő",
+        "",
+        "1.50",
+    ]
+    with pytest.raises(TemplateRenderError, match="unknown name"):
+        await render_parts_async(["fine", "{{ missing.x }}"], {"doc": {}}, caller=CALLER)
+
+
+async def test_a_full_page_of_accents_fits() -> None:
+    """The limit counts characters, however many bytes they take on the way."""
+    html = await render_html_async(
+        "{{ 'ű' * 1000 }}{{ '\\\\' * 1000 }}", {}, caller=CALLER, max_output=2000
+    )
+    assert len(html) == 2000

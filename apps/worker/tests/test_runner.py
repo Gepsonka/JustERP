@@ -35,7 +35,12 @@ from erp_core.db import (
     NoFreeConnectionError,
     engine_transaction_for_job,
 )
-from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
+from erp_core.events import (
+    EventHandlerRegistry,
+    EventHandlerSpec,
+    TryLaterError,
+    WorkerEvent,
+)
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_worker import runner
 from erp_worker.runner import (
@@ -334,6 +339,47 @@ async def test_retry_then_succeed_runs_side_effect_once(
     await _process_msg(worker, engine_pool, "events", redeliver_id, redeliver_body, handlers, jobs)
     assert [c for c in calls if c.startswith("ran:")] == [f"ran:{event_id}"]
     assert await seed.table_bodies("events") == []
+
+
+@pytest.mark.parametrize("kind", ["event", "job"])
+async def test_coming_back_later_is_no_attempt(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+    kind: str,
+) -> None:
+    """Something is in the way; that says nothing about the work (issue #477)."""
+    tenant_id, event_id = seed.new_tenant(), uuid.uuid4()
+    seen: list[int] = []
+    handlers, jobs = EventHandlerRegistry(), JobRegistry()
+
+    async def not_yet(event: WorkerEvent, ctx: HandlerContext) -> None:
+        seen.append(event.attempts)
+        await _leave_a_trace(ctx)
+        raise TryLaterError(600)
+
+    @job(name="t477.not_yet", retries=0, registry=jobs)
+    async def job_not_yet(ctx: HandlerContext) -> None:
+        await not_yet(WorkerEvent(event_id, tenant_id, "", None, None, {}), ctx)
+
+    handlers.register(EventHandlerSpec(event_type="t477.asked", max_attempts=1), not_yet)
+    if kind == "event":
+        body = _event_body(tenant_id, event_id, "t477.asked")
+    else:
+        body = {"handler": "t477.not_yet", "tenant_id": str(tenant_id), "event_id": str(event_id)}
+    await seed.send_event_body(worker, body)
+    for _ in range(3):  # more often than either may be tried
+        msg_id, body = await _only_msg(seed, "events")
+        await _process_msg(worker, engine_pool, "events", msg_id, body, handlers, jobs)
+        assert not body.get("attempts")
+    assert seen == [0, 0, 0]
+    assert await seed.dead_letters(tenant_id) == []
+    assert await seed.traces(tenant_id) == 0
+    msg_id, _body_left = await _only_msg(seed, "events")
+    assert await admin.fetchval(
+        "SELECT vt > now() + interval '5 minutes' FROM queue.q_events WHERE msg_id = $1", msg_id
+    )
 
 
 async def test_exhausted_handler_goes_to_dead_letter(
