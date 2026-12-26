@@ -12,7 +12,20 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from erp_core.controllers import ControllerRegistry
+from erp_core.db import engine_transaction_for_job
+from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.sdk import EngineHandle, EngineRegistries, permission_bundle
+from erp_core.sdk.query import (
+    compile_list_filter,
+    offset_placeholders,
+    qualified,
+    read_spec,
+    record_clause,
+    resolve_link_column,
+    resolve_sort,
+)
 from links_world import (
     LINE,
     PLACE,
@@ -378,6 +391,60 @@ async def test_without_a_right_on_the_linked_type_its_fields_are_refused(
         {"fields": ["place.title"]},
     ):
         assert (await report(seller, VISIT, **definition)).status_code == 403
+
+
+@pytest.mark.parametrize("sort", ["-amount", "place.title"])
+async def test_a_query_may_join_the_table_it_renames(world: dict[str, Any], sort: str) -> None:
+    """Every condition names the spec's alias, so a second visit in the query confuses nothing."""
+    tenant_id, admin = world["tenant_a"]["tenant_id"], world["admin"]
+    small = {"field": "amount", "op": "<", "value": 50}
+    await admin.execute(
+        "INSERT INTO meta.record_rule (entity_key, module, roles, apply_to, filter, is_active)"
+        " VALUES ($1, 't97', ARRAY['Sales User'], ARRAY['read'], $2::jsonb, TRUE)",
+        VISIT,
+        json.dumps(small),
+    )
+    invalidate_all_cached()
+    own = {"field": "kind", "op": "=", "value": "Call"}
+    linked = {"field": "place.size", "op": ">", "value": 1}
+    async with engine_transaction_for_job(tenant_id=tenant_id) as tx:
+        engine = EngineHandle(
+            tx=tx,
+            registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
+            tenant_id=tenant_id,
+            user_id=world["seller"]["user_id"],
+            roles=("Sales User",),
+        )
+        spec, _ = await read_spec(tx, tenant_id, VISIT, alias="mine")
+        grants = await permission_bundle(engine, VISIT)
+        params: list[Any] = [tenant_id]
+        filters, values = await compile_list_filter(
+            engine, bundle=spec, grants=grants, filters=json.dumps({"and": [own, linked]})
+        )
+        where = offset_placeholders(str(filters), len(params))
+        params += values
+        rule, values = await record_clause(
+            *(engine, grants, spec.spec, VISIT, "read"),
+            offset=len(params),
+            table_alias=spec.alias,
+        )
+        params += values
+        title, values = await resolve_link_column(
+            engine, bundle=spec, grants=grants, name="other_place.title"
+        )
+        title = offset_placeholders(title, len(params))
+        params += values
+        plan = await resolve_sort(engine, bundle=spec, grants=grants, order_by=sort)
+        order = offset_placeholders(plan.order_sql, len(params))
+        params += plan.expr_params
+        rows = await tx.connection.fetch(
+            f"SELECT mine.label, {title} AS title FROM {qualified(spec)} AS mine"  # noqa: S608
+            f" LEFT JOIN {qualified(spec)} AS before"
+            " ON before.id = mine.previous AND before.tenant_id = $1"
+            f" WHERE mine.tenant_id = $1 AND {where} AND {rule} ORDER BY {order}",
+            *params,
+        )
+    assert [tuple(row) for row in rows] == [("v2", "Mill"), ("v1", "Dock")]
 
 
 # ---------------------------------------------------------------------------
