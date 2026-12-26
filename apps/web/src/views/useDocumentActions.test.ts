@@ -34,4 +34,28 @@ describe("documentValues", () => {
     expect(values.computed).toBeUndefined();
     expect(submitPayload(meta, values)).toEqual({ editable: "yes" });
   });
+
+  it("sends table rows without their read-only columns", () => {
+    const invoice: EntityMeta = {
+      ...meta,
+      fields: [
+        {
+          name: "lines",
+          label: "Lines",
+          type: "table",
+          options: {
+            fields: [
+              { name: "discount_percent", label: "Discount %", type: "percent" },
+              { name: "amount", label: "Amount", type: "currency", read_only: true },
+            ],
+          },
+        },
+      ],
+    };
+    const row = { id: "row-1", idx: 0, discount_percent: "10", amount: "108.00" };
+
+    expect(submitPayload(invoice, { lines: [row] })).toEqual({
+      lines: [{ id: "row-1", idx: 0, discount_percent: "10" }],
+    });
+  });
 });
