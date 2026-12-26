@@ -12,7 +12,7 @@ from erp_core.data import NOW, In, Increment, delete_where, insert_many, raw_wri
 from erp_core.db import EngineConnection
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import writable_fields
+from erp_core.permissions import granted_permlevels, writable_fields
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
 from erp_api.resource.common import (
@@ -22,6 +22,7 @@ from erp_api.resource.common import (
     _json_default,
     _row_to_document,
     _split_table,
+    _stored_custom,
 )
 from erp_api.resource.compiled import (
     CompiledRequest,
@@ -355,14 +356,19 @@ async def _save_child_diff(
     child_bundle: CompiledRequest,
     parent_id: UUID,
     incoming: list[tuple[UUID | None, dict[str, Any]]],
+    shared: bool,
 ) -> None:
     """Apply a diff-based child save in the parent's transaction (§11).
 
-    Rows carrying a stored id are updated in place, rows without an id are
-    inserted, and stored rows missing from the incoming list are deleted.
+    Rows carrying a stored id are updated in place (values not sent stay as
+    they are, custom fields included), rows without an id are inserted, and
+    stored rows missing from the incoming list are deleted.
     The incoming order sets ``idx``, so a reorder is just a PATCH that
     resends the rows in the new order. Unknown ids are 400 (they cannot
     belong to another parent's field, so this is never a hijack).
+
+    Adding, removing and reordering rows needs ``write`` on the child type,
+    like editing them, or a share for writing the document (``shared``).
     """
     spec = child_bundle.spec
     current = await _load_child_rows(
@@ -372,7 +378,20 @@ async def _save_child_diff(
         parent_id=parent_id,
         parent_field=field_name,
     )
-    known_ids = {row["id"] for row in current}
+    stored_rows = {row["id"]: row for row in current}
+    if not shared and [row_id for row_id, _ in incoming] != list(stored_rows):
+        # Nothing in a row is writable without this right, so neither is the list of them.
+        child_key = child_bundle.entity.key
+        grants = await _bundle_for(engine, child_key)
+        if 0 not in granted_permlevels(
+            grants, roles=engine.roles, entity_key=child_key, right="write"
+        ):
+            raise errors.ValidationError(
+                f"Invalid {entity_key} document: 1 field problem(s)",
+                field_errors=[
+                    {"field": field_name, "message": f"rows of {field_name!r} are not writable"}
+                ],
+            )
     field_names = set(spec.writable) | set(spec.read_only)
     unique_columns = await _unique_index_columns(
         engine.tx.connection, child_bundle.schema, child_bundle.table
@@ -401,7 +420,7 @@ async def _save_child_diff(
                     start_idx=index,
                 )
                 continue
-            if row_id not in known_ids:
+            if row_id not in stored_rows:
                 raise errors.ValidationError(
                     f"Invalid {entity_key} document: 1 field problem(s)",
                     field_errors=[
@@ -416,14 +435,17 @@ async def _save_child_diff(
                 name: _bind_value(columns[name]) for name in spec.column_fields if name in columns
             }
             changes.update(
-                custom=json.dumps(custom, default=_json_default),
+                custom=json.dumps(
+                    {**_stored_custom(stored_rows[row_id]), **custom},
+                    default=_json_default,
+                ),
                 idx=index,
                 modified_by=engine.user_id,
                 modified_at=NOW,
                 version=Increment(1),
             )
             await update(engine.tx.connection, table, row_id, changes, where={"deleted_at": None})
-        removed = [stored_id for stored_id in known_ids if stored_id not in seen]
+        removed = [stored_id for stored_id in stored_rows if stored_id not in seen]
         if removed:
             await delete_where(engine.tx.connection, table, {"id": In(removed), "deleted_at": None})
     except asyncpg.PostgresError as exc:

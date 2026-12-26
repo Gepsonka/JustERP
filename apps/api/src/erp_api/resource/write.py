@@ -846,6 +846,7 @@ async def patch_document(
             child_bundle=child_bundle,
             parent_id=document_id,
             incoming=rows,
+            shared=shared,
         )
     if attachment_claims:
         # Claim new uploads, soft-delete ids removed from each field (§20).
