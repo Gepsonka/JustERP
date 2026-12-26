@@ -376,11 +376,8 @@ walkers = ["compliance", "config_as_code", "reporting"]
 [db_tests.shards]
 api = ["apps/api/tests"]
 kernel = [
-  # From the api suite, to keep the api job from being the longest by far.
-  "apps/api/tests/test_isolation.py",
   "packages/erp-core/tests",
   "apps/worker/tests",
-  "apps/mcp/tests",
   "tools/erp-cli/tests",
   "modules/inventory/tests",
 ]
@@ -392,4 +389,9 @@ commerce = [
   "modules/sales/tests",
   "modules/tax_hu/tests",
 ]
-modules = ["modules/*/tests"]
+modules = [
+  # From the api and kernel suites, to keep the jobs of similar length.
+  "apps/api/tests/test_isolation.py",
+  "apps/mcp/tests",
+  "modules/*/tests",
+]
