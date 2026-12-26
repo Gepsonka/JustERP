@@ -1256,6 +1256,7 @@ The client sends the `version` it loaded. The update statement includes `WHERE i
 - An entity with an approval workflow has no plain submit, and no plain cancel if the workflow cancels: its transitions do both (section 16).
 - **Submit** sets `docstatus = 1` and makes the document immutable (except fields marked `allow_on_submit`). Ledger postings happen in `on_submit`.
 - **Cancel** sets `docstatus = 2` and posts **reversing** ledger entries. Submitted documents are never edited or deleted, only cancelled and amended (`SO-2026-00042-1`).
+- **Amend** copies the cancelled original's writable fields and rows into a new draft and runs the create hooks. A hook's default fills only a field the new document has no value for, entered or copied (`ctx.filled_fields`), never one the request merely left out. Server-managed values start over; a hook that needs the original's reads `ctx.amended_from` (issue #436).
 
 ---
 

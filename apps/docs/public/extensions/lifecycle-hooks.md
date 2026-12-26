@@ -70,6 +70,28 @@ before_update -> [UPDATE] -> after_update
 before_delete -> [DELETE] -> after_delete
 ```
 
+## Defaults for new documents
+
+A `before_insert` hook runs for every new document: a create, a conversion,
+an import and an **amendment**. `doc` is the document as it will be stored,
+without its server-managed (`read_only`) fields, and may already hold a
+field's metadata default.
+
+A default may fill only a field that is not in `ctx.filled_fields`: what the
+request entered (`ctx.provided_fields`) or an amendment copied
+(`ctx.copied_fields`). Testing `ctx.provided_fields` alone replaces the values
+of every amendment, which enters nothing.
+
+```python
+async def default_cost_center(doc, ctx):
+    if "cost_center" not in ctx.filled_fields:
+        doc["cost_center"] = "HQ"
+```
+
+On an amendment `ctx.amended_from` is the cancelled original, for what is not
+copied: server-managed fields. Reset a writable field that must start over,
+such as a status your hooks maintain, on every new document.
+
 ## Rules
 
 - Raise `DomainError` (usually `ValidationError`) to reject a document.
