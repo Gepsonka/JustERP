@@ -426,6 +426,7 @@ async def _plan_allocations(
     amount: Decimal,
     currency: str,
     rate: Decimal,
+    base: str,
     places: int,
     services: Any = None,
 ) -> tuple[tuple[AllocationPlan, ...], Decimal]:
@@ -480,6 +481,22 @@ async def _plan_allocations(
                         "message": "the invoice and the payment must share a currency",
                     }
                 ],
+            )
+        booked = valid_currency_code(invoice["base_currency"])
+        if booked != base:
+            raise errors.ValidationError(
+                f"Invalid payment: {invoice['name']} was booked while the base currency was"
+                f" {booked}, and it is {base} now, so it cannot be settled. Cancel the invoice"
+                f" and amend it, so that it is booked again in {base}.",
+                field_errors=[
+                    {
+                        "field": f"allocations[{index}].invoice",
+                        "code": "payments.error.invoice_other_base",
+                        "message": "booked in another base currency",
+                    }
+                ],
+                code="payments.error.invoice_other_base",
+                params={"invoice": str(invoice["name"]), "booked": booked, "base": base},
             )
         if str(invoice["party"]).strip().casefold() != payment_party:
             raise errors.ValidationError(
@@ -739,12 +756,16 @@ async def prepare_payment(
         services=services,
     )
     base = valid_currency_code(
-        await service.base_currency(
+        # Held to the end of the posting: it cannot change under these amounts.
+        await service.book_base_currency(
             connection, tenant_id=tenant_id, services=services, features=features
         )
     )
     if base is None:
         base = DEFAULT_CURRENCY
+    if valid_currency_code(header.get("base_currency")) != base:
+        # A rate stated against another base currency is no rate in this one (#443).
+        header = {**header, "exchange_rate": None}
     rate = await _resolve_rate(
         connection,
         tenant_id=tenant_id,
@@ -766,6 +787,7 @@ async def prepare_payment(
         amount=amount,
         currency=currency,
         rate=rate,
+        base=base,
         places=places,
         services=services,
     )

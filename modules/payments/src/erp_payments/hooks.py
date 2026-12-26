@@ -57,6 +57,7 @@ __all__ = [
 
 #: Attribute the submit hooks use to hand the plan from before_submit to on_submit.
 PLAN_ATTR: Final = "_payments_posting_plan"
+NEW_RATE_ATTR: Final = "_payments_new_rate"
 
 Hook = Callable[[Any, Any], Awaitable[None]]
 
@@ -109,6 +110,23 @@ async def _base_currency(ctx: Any) -> str | None:
 def payment_entry_hooks() -> dict[HookEvent, Hook]:
     """Every lifecycle hook for Payment Entry."""
 
+    async def note_rate_base(ctx: Any, payment_id: UUID) -> None:
+        """Keep the base currency a draft's rate was stated against (#443).
+
+        The submit ignores a rate stated against another one.
+        """
+        engine, tenant_id, _ = _request_state(ctx, PAYMENT_ENTRY)
+        base = await _base_currency(ctx)
+        if base is None:
+            return
+        await update(
+            engine.tx.connection,
+            ENTRY_TABLE,
+            payment_id,
+            {"base_currency": base},
+            tenant_id=tenant_id,
+        )
+
     async def reset_status(doc: Any, ctx: Any) -> None:
         if not isinstance(doc, dict):
             return
@@ -126,13 +144,18 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
             return
         engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
         stored = await engine.tx.connection.fetchrow(
-            "SELECT status, owner_id, docstatus FROM payments.payment_entry"
+            "SELECT status, owner_id, docstatus, exchange_rate FROM payments.payment_entry"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             document_id,
             tenant_id,
         )
         if stored is None:
             return
+        rate = doc.get("exchange_rate")
+        if rate is not None and (
+            stored["exchange_rate"] is None or to_decimal(rate) != stored["exchange_rate"]
+        ):
+            setattr(ctx, NEW_RATE_ATTR, True)
         roles = tuple(getattr(engine, "roles", None) or ())
         if int(stored["docstatus"]) == 0 and not (
             {"Tenant Admin", "Payments Manager"} & set(roles)
@@ -160,6 +183,7 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
         engine, tenant_id, _ = _request_state(ctx, PAYMENT_ENTRY)
         connection = engine.tx.connection
         document_id = await _payment_document_id(ctx, doc, tenant_id, connection)
+        await note_rate_base(ctx, document_id)
         await posting.validate_draft_allocation_totals(
             connection, tenant_id=tenant_id, payment_id=document_id
         )
@@ -169,6 +193,8 @@ def payment_entry_hooks() -> dict[HookEvent, Hook]:
         engine, tenant_id, document_id = _request_state(ctx, PAYMENT_ENTRY)
         if document_id is None:
             raise errors.IntegrationError(f"{PAYMENT_ENTRY} update hook has no document id")
+        if getattr(ctx, NEW_RATE_ATTR, False):
+            await note_rate_base(ctx, document_id)
         await posting.validate_draft_allocation_totals(
             engine.tx.connection, tenant_id=tenant_id, payment_id=document_id
         )

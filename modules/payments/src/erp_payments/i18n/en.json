@@ -139,6 +139,7 @@
   "payments.PaymentEntry.views.form.sec_notes.label": "Notes",
   "payments.nav.payments.reconciliation": "Bank Reconciliation",
   "payments.error.approval_workflow": "Payments go through an approval workflow, so this payment cannot be recorded in one step. Nothing was saved. Create a payment entry and take it through its workflow.",
+  "payments.error.invoice_other_base": "{invoice} was booked while the base currency was {booked}, and it is {base} now, so it cannot be settled. Cancel the invoice and amend it, so that it is booked again in {base}.",
   "payments.error.line_already_matched": "Invalid match: the statement line is already matched.",
   "payments.error.payment_not_submitted": "Invalid match: the payment is not submitted.",
   "payments.error.direction_mismatch": "Invalid match: a deposit matches a Receive payment and a withdrawal matches a Pay payment.",
