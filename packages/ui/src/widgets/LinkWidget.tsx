@@ -118,6 +118,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const trigger = useRef<HTMLButtonElement>(null);
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
+  const popover = useRef<HTMLDivElement>(null);
   /** The focus already went where it belongs when the popover closed. */
   const focusPlaced = useRef(false);
   const links = usePendingLinks();
@@ -135,6 +136,8 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const foundOption = options.find(({ id }) => id === selectedId);
   const selectedLabel =
     selectedId === null ? null : foundOption === undefined ? storedLabel : titleOf(foundOption);
+
+  const isOpen = open && !props.locked;
 
   /** Searching again takes over from an answer that is still on its way. */
   function openWith(text: string): void {
@@ -209,6 +212,29 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     takeOrLeave();
   }
 
+  // The popover hears of a click only when the button is up again. What was
+  // clicked may have taken this box off the page by then: a tab does so at once.
+  const onPressElsewhere = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    onPressElsewhere.current = () => {
+      onInteractOutside();
+      focusPlaced.current = true;
+      setOpen(false);
+      setQuery("");
+    };
+  });
+  useEffect(() => {
+    if (!isOpen || compact) return;
+    const onPointerDown = ({ target, pointerType }: PointerEvent): void => {
+      // A finger may only start to scroll here.
+      if (pointerType === "touch" || !(target instanceof Node)) return;
+      const parts = [trigger.current, popover.current];
+      if (!parts.some((part) => part?.contains(target))) onPressElsewhere.current();
+    };
+    document.addEventListener("pointerdown", onPointerDown, true);
+    return () => document.removeEventListener("pointerdown", onPointerDown, true);
+  }, [isOpen, compact]);
+
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
     if (event.nativeEvent.isComposing) return;
     const tab = event.key === "Tab" && !compact;
@@ -233,7 +259,6 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     }
   }
 
-  const isOpen = open && !props.locked;
   // Opened again while the box before it still fades out: nothing else moves
   // the focus into it then, and the next letter would start over.
   useEffect(() => {
@@ -373,6 +398,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
         <Popover open={isOpen} onOpenChange={onOpenChange}>
           <PopoverTrigger asChild>{triggerButton}</PopoverTrigger>
           <PopoverContent
+            ref={popover}
             className={cn(
               "w-[var(--radix-popover-trigger-width)] p-0",
               inCell && "min-w-[min(22rem,90vw)]",

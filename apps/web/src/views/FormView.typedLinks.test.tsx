@@ -220,6 +220,20 @@ describe("saving from a layout that does not show the name", () => {
     expect((calls[0]?.body.lines as Doc[])[1]?.qty).toBe("77");
   });
 
+  it("keeps the name when the click that leaves the search opens another tab", async () => {
+    openOrder({ layout: TABS });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Lines" }));
+    await screen.findByText("Bolt M8");
+    act(() => item(1).focus());
+    await user.keyboard("nut");
+    await openTab(user, "Main");
+    await openTab(user, "Lines");
+    expect(item(1)).toHaveTextContent("nut");
+    answer();
+    await waitFor(() => expect(item(1)).toHaveTextContent("Nut M8"));
+  });
+
   it("saves the record from another tab", async () => {
     openOrder({ layout: TABS });
     const user = userEvent.setup();
