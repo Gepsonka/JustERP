@@ -8,6 +8,7 @@ on one, fails these tests until the recipe covers it.
 
 from __future__ import annotations
 
+import json
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
@@ -163,6 +164,7 @@ async def _seed_masters(world: World) -> None:
         json={"version": settings.json()["version"], "base_currency": "HUF"},
     )
     assert patched.status_code == 200, patched.text
+    await _seed_quote(world)
     world.customer = (
         await world.new("crm.Customer", {"customer_name": f"Amend {run}", "status": "Active"})
     )["id"]
@@ -187,6 +189,33 @@ async def _seed_masters(world: World) -> None:
             "entry_type": "Receipt",
             "posting_date": "2026-01-05",
             "lines": [{"item": world.item, "qty": "50", "target_warehouse": world.main}],
+        },
+    )
+
+
+async def _seed_quote(world: World) -> None:
+    """A EUR quote that differs from the rate the recipes enter.
+
+    A rate quoted again on amendment, instead of copied, would show.
+    """
+    currencies = {}
+    for code in ("EUR", "HUF"):
+        found = await api_request(
+            world.app,
+            "GET",
+            "/api/v1/resource/masterdata.Currency",
+            params={"filters": json.dumps({"field": "code", "op": "=", "value": code})},
+        )
+        assert found.status_code == 200, found.text
+        [currency] = found.json()["items"]
+        currencies[code] = currency["id"]
+    await world.new(
+        "masterdata.CurrencyRate",
+        {
+            "from_currency": currencies["EUR"],
+            "to_currency": currencies["HUF"],
+            "rate_date": "2026-01-01",
+            "rate": "388",
         },
     )
 
@@ -259,7 +288,7 @@ def _receipt_values(world: World, order: dict[str, Any]) -> dict[str, Any]:
 
 
 def _invoice_values(world: World) -> dict[str, Any]:
-    """What both invoice kinds share; EUR at a rate no Currency Rate holds."""
+    """What both invoice kinds share; EUR at its own rate, not the quote."""
     return {
         "posting_date": "2026-02-10",
         "due_date": "2026-03-10",
