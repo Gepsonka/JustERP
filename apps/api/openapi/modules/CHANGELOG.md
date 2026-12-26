@@ -124,3 +124,12 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 No stable prefix: serves under `/api/v1/m/printing`.
 
 - Baseline (#221 split): print-format CRUD, field listing and preview.
+
+## labels (`0.1.0`)
+
+Mount `/api/v1/m/labels`.
+
+- Baseline (issue #90): label templates (list, read, create, change, reset
+  or delete, fields, preview), the rows of a print with its preview, and
+  print jobs with the log and the link to the file. Label stock uses the
+  generic resource API (`labels.LabelStock`).

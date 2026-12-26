@@ -91,6 +91,26 @@ export function orderColumns(
   return ordered;
 }
 
+/**
+ * The field a board groups by. A board may group by the approval workflow's
+ * state, which the engine manages and metadata does not list: its columns are
+ * the workflow's states, and cards move only through the form's steps.
+ */
+export function groupFieldOf(
+  meta: EntityMeta | undefined,
+  groupBy: string | undefined,
+): FieldDef | undefined {
+  if (groupBy === "workflow_state" && meta?.workflow != null) {
+    return {
+      name: groupBy,
+      type: "select",
+      read_only: true,
+      options: { choices: meta.workflow.states.map((state) => state.name) },
+    };
+  }
+  return meta?.fields.find((field) => field.name === groupBy);
+}
+
 /** Card title: explicit title field, entity title field, `name`, then id. */
 export function cardTitle(record: Document, meta: EntityMeta, config: KanbanConfig): string {
   const candidates = [config.title_field, meta.title_field, "name"].filter(

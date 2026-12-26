@@ -33,4 +33,5 @@ navigation:
   - label: Print Log
     icon: History
     path: /printing/logs
+    entity: printing.PrintJob
     section: Administration

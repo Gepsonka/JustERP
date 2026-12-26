@@ -14,6 +14,7 @@ layout:
           - field: { id: f_order_date, field: order_date }
           - field: { id: f_required_by_date, field: required_by_date }
           - field: { id: f_currency_code, field: currency_code }
+          - field: { id: f_exchange_rate, field: exchange_rate }
           - field: { id: f_status, field: status }
       - section: { id: sec_lines, label: Lines }
         children:

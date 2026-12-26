@@ -15,7 +15,10 @@ import { useEntityMeta } from "../engine/metadata.js";
  */
 export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
   const { t } = useI18n();
-  const { data: orphans = [], isLoading, isError } = useOrphans(entity);
+  const { data, isLoading, isError } = useOrphans(entity);
+  // An invalid workflow is not discarded here, which would take the approvals
+  // away: WorkflowNotice sends the administrator to the designer.
+  const orphans = (data ?? []).filter((item) => item.kind !== "workflow");
   const metaQuery = useEntityMeta(entity);
   const discard = useDiscardCustomization(entity);
   const repoint = useRepointCustomization(entity);

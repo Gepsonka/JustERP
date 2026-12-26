@@ -1,3 +1,8 @@
+/**
+ * Input on screen that the server does not have yet. Every page that lets
+ * people edit reports it here, the app's own forms and module pages alike;
+ * the app shell asks before it gets lost.
+ */
 import { useEffect, useId, useSyncExternalStore } from "react";
 
 /** Forms on screen that hold input the server does not have. */
@@ -37,7 +42,10 @@ export function useHasUnsavedChanges(): boolean {
   return useSyncExternalStore(subscribeToUnsavedChanges, hasUnsavedChanges);
 }
 
-/** Ask before the page is left while `dirty` is true. */
+/**
+ * Ask before the page is left while `dirty` is true: on links, the Back
+ * button, signing out, switching the company, and closing the tab.
+ */
 export function useUnsavedChanges(dirty: boolean): void {
   const owner = useId();
   useEffect(() => {
@@ -51,7 +59,11 @@ export function useUnsavedChanges(dirty: boolean): void {
   }, [owner, dirty]);
 }
 
-/** The input is saved, or may go: the next navigation does not ask. */
+/**
+ * The input is saved, or may go: the next navigation does not ask. Call it
+ * before you navigate away right after saving; `dirty` only catches up with
+ * the next render.
+ */
 export function forgetUnsavedChanges(): void {
   owners.clear();
   setPendingLeave(null);

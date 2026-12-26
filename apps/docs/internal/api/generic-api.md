@@ -210,7 +210,9 @@ curl -H "Authorization: Bearer $TOKEN" \
 Entries the caller may not `read` are omitted, as are modules with nothing
 visible and all child entities; `enabled_modules` lists exactly the
 modules that have at least one visible item (empty when the caller may
-see nothing). Singleton settings entities link to their settings form:
+see nothing). A `path` entry of a manifest that also names an `entity`
+stands for that entity: it follows its `read` grant, and the entity gets no
+automatic row. Singleton settings entities link to their settings form:
 the entry carries `"singleton": true` and
 `path: "/app/settings/{entity}"` — the shell renders those under a
 Settings area grouped by app instead of the regular navigation (see

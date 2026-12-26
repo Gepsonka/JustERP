@@ -70,7 +70,9 @@ checks for webhooks, installed-module checks for enablement. Hostile or
 invalid input fails its kind's transaction instead of writing half a
 layer. Items whose target no longer exists in the deployment are
 skipped (reported, like compiler orphans) rather than failing the
-layer.
+layer. A workflow that is invalid in the target, for example because it locks
+a field that does not exist there, fails the layer: skipping it would leave
+the documents without their approvals.
 
 User assignments are never exported: `core.user_role`,
 `core.user_role_profile`, `core.user_module_profile`,

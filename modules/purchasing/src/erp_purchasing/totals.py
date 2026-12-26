@@ -25,7 +25,7 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from decimal import ROUND_HALF_UP, Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 from uuid import UUID
 
@@ -33,7 +33,6 @@ from erp_core.services import get_service_registry
 from erp_core.tax.types import ROUNDINGS
 
 __all__ = [
-    "CENTS_PER_UNIT",
     "CURRENCY_SERVICE",
     "OrderLineInput",
     "OrderTotals",
@@ -41,15 +40,11 @@ __all__ = [
     "compute_order_totals",
     "currency_rule",
     "resolve_rounder",
-    "to_cents",
     "to_decimal",
 ]
 
 #: Service name the rounder resolves through (``ARCHITECTURE.md`` §10.7).
 CURRENCY_SERVICE: Final = "masterdata.currency"
-
-#: Minor units per major unit: the workflow threshold routes on cents.
-CENTS_PER_UNIT: Final = 100
 
 #: Fallback money precision (2 decimals, e.g. USD) without masterdata.
 _FALLBACK_PLACES: Final = 2
@@ -137,12 +132,11 @@ class OrderLineInput:
 
 @dataclass(frozen=True, slots=True)
 class OrderTotals:
-    """Recomputed order money: header totals plus the approval cents."""
+    """Recomputed order money, in the order's currency."""
 
     subtotal: Decimal
     tax_total: Decimal
     grand_total: Decimal
-    approval_cents: int
 
 
 def compute_line_amount(
@@ -173,8 +167,9 @@ def compute_order_totals(
 
     The subtotal sums rounded pre-tax line nets, the tax total sums
     the rounded tax on each of those nets, and the grand total is their sum —
-    one deterministic formula for every write path. ``approval_cents``
-    is the grand total in minor units for the workflow threshold.
+    one deterministic formula for every write path. Who approves the order is
+    decided on the same formula over the positive lines
+    (:func:`erp_purchasing.approval.positive_total`).
     """
     subtotal = Decimal(0)
     tax_total = Decimal(0)
@@ -193,10 +188,4 @@ def compute_order_totals(
         subtotal=subtotal,
         tax_total=tax_total,
         grand_total=grand_total,
-        approval_cents=to_cents(grand_total),
     )
-
-
-def to_cents(value: Decimal | str | int) -> int:
-    """Grand-total minor units for the workflow threshold (half-up)."""
-    return int((to_decimal(value) * CENTS_PER_UNIT).to_integral_value(rounding=ROUND_HALF_UP))

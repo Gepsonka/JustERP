@@ -3,7 +3,7 @@
 # approval workflow, and purchase receipts that post stock.
 name: purchasing
 title: Purchasing
-version: 0.2.0
+version: 0.3.0
 python_package: erp_purchasing
 frontend_package: "@justerp/module-purchasing"
 depends:
@@ -17,7 +17,10 @@ provides:
 uses:
   - feature: masterdata.currency
     fallback: skip
-    reason: Round order totals with the currency service when masterdata is enabled, else 2 decimals
+    reason: Round order totals and check exchange rates with the currency service when masterdata is enabled, else 2 decimals and the order's own rate, which only a Director approves
+  - feature: invoicing.invoices
+    fallback: skip
+    reason: Compare orders with the approval limit in the base currency of Invoice Settings when invoicing is enabled, else in the country pack's currency or USD
   - feature: printing.formats
     fallback: skip
     reason: Default print formats are seeded through the printing format service when printing is installed, otherwise skipped
@@ -39,4 +42,8 @@ navigation:
   - label: Purchase Receipts
     icon: ClipboardCheck
     entity: purchasing.PurchaseReceipt
+    section: Purchasing
+  - label: Purchasing Settings
+    icon: Settings2
+    entity: purchasing.PurchasingSettings
     section: Purchasing

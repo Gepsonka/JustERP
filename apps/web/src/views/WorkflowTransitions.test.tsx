@@ -57,9 +57,20 @@ const WORKFLOW: WorkflowDefinition = {
 
 const META: EntityMeta = { ...customerMeta, workflow: WORKFLOW };
 
-function useBackend(state = "Draft") {
+function signInAs(role: string): void {
+  // renderWithProviders signs in without roles; grant them afterwards.
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+    roles: [role],
+  });
+}
+
+function useBackend(state = "Draft", meta: EntityMeta = META, docstatus = 0) {
   const records = customerRecords.map((record, index) =>
-    index === 0 ? { ...record, workflow_state: state, version: 3 } : record,
+    index === 0 ? { ...record, workflow_state: state, docstatus, version: 3 } : record,
   );
   server.use(
     // Live-record overrides first: msw matches in order, and the fake
@@ -73,7 +84,7 @@ function useBackend(state = "Draft") {
       return HttpResponse.json(found);
     }),
     ...fakeBackend(ENTITY, {
-      meta: META,
+      meta,
       formView: customerFormView,
       listView: customerListView,
       records,
@@ -115,6 +126,55 @@ function renderForm(documentId: string) {
 }
 
 describe("<FormView> workflow transitions", () => {
+  it.each([
+    ["the layout does not show", "credit_limit_cents"],
+    ["the layout shows", "customer_name"],
+    ["nobody knows", "gone"],
+  ])("says why a step was refused for a field that %s", async (_which, field) => {
+    const hidden = { ...customerMeta.fields[0], name: "credit_limit_cents", label: "Limit" };
+    useBackend("Draft", { ...META, fields: [...META.fields, hidden] as EntityMeta["fields"] });
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, () =>
+        HttpResponse.json(
+          {
+            title: "Invalid request",
+            detail: "The limit is missing. Save the customer again.",
+            errors: [{ field, message: "is outdated" }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    signInAs("Sales User");
+    await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
+    expect(await screen.findByText(/The limit is missing. Save the customer again/)).toBeVisible();
+    // The form's own text for a field that is not on the page would say less.
+    expect(screen.queryByText(/not shown here/)).not.toBeInTheDocument();
+  });
+
+  it("names the field when the server only calls its value invalid", async () => {
+    useBackend("Draft");
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, () =>
+        HttpResponse.json(
+          {
+            title: "Invalid request",
+            detail: "This value is not valid.",
+            errors: [{ field: "notes", message: "This value is not valid." }],
+          },
+          { status: 400 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    signInAs("Sales User");
+    await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
+    expect(await screen.findByText("Notes: This value is not valid.")).toBeVisible();
+  });
+
   it("shows only the caller's transitions and runs one", async () => {
     useBackend("Draft");
     const user = userEvent.setup();
@@ -173,4 +233,34 @@ describe("<FormView> workflow transitions", () => {
     expect(await screen.findByText("Read-only in Pending Approval.")).toBeInTheDocument();
     expect(await screen.findByText("Pending Approval")).toBeInTheDocument();
   });
+
+  it("offers no step while the workflow is invalid, and says why", async () => {
+    const problem = "state 'Draft' locks unknown field 'x_gone'";
+    useBackend("Draft", { ...META, is_submittable: true, workflow_problem: problem });
+    renderForm("rec-1");
+    signInAs("Sales User");
+
+    expect(await screen.findByRole("alert")).toHaveTextContent(problem);
+    for (const name of ["Submit for Approval", "Submit", "Cancel"]) {
+      expect(screen.queryByRole("button", { name })).not.toBeInTheDocument();
+    }
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
+  it.each([null, "state 'Draft' locks unknown field 'x_gone'"])(
+    "cancels an approved document only under a valid workflow (%s)",
+    async (problem) => {
+      useBackend("Approved", { ...META, is_submittable: true, workflow_problem: problem }, 1);
+      renderForm("rec-1");
+      signInAs("Sales Manager");
+
+      expect(await screen.findByText("Approved")).toBeInTheDocument();
+      if (problem === null) {
+        expect(await screen.findByRole("button", { name: "Cancel" })).toBeInTheDocument();
+      } else {
+        expect(await screen.findByRole("alert")).toHaveTextContent(problem);
+        expect(screen.queryByRole("button", { name: "Cancel" })).not.toBeInTheDocument();
+      }
+    },
+  );
 });

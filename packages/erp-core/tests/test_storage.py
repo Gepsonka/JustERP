@@ -123,11 +123,24 @@ def test_s3_client_is_built_once_per_configuration() -> None:
 
 
 @pytest.mark.usefixtures("no_clients")
+def test_each_timeout_has_its_own_client() -> None:
+    plain = storage.get_s3_client(_SETTINGS)
+    impatient = storage.get_s3_client(_SETTINGS, timeout_seconds=7)
+    assert storage.get_s3_client(_SETTINGS) is plain
+    assert storage.get_s3_client(_SETTINGS, timeout_seconds=7) is impatient
+    other = storage.get_s3_client(_SETTINGS, timeout_seconds=8)
+    assert [c.meta.config.read_timeout for c in (plain, impatient, other)] == [60, 7, 8]
+    assert impatient.meta.config.connect_timeout == 7
+    assert impatient.meta.config.retries["total_max_attempts"] == 1
+    assert impatient.meta.config.max_pool_connections == plain.meta.config.max_pool_connections
+
+
+@pytest.mark.usefixtures("no_clients")
 def test_threads_that_ask_first_get_one_client(monkeypatch: pytest.MonkeyPatch) -> None:
     built: list[object] = []
     start = threading.Barrier(8)
 
-    def build(settings: storage.S3Settings) -> tuple[object, bool]:
+    def build(settings: storage.S3Settings, timeout: float | None) -> tuple[object, bool]:
         time.sleep(0.05)
         built.append(object())
         return built[-1], True
@@ -153,6 +166,7 @@ def test_s3_client_keeps_a_connection_for_every_thread_that_uses_it() -> None:
 @pytest.mark.usefixtures("no_clients")
 def test_credentials_stay_out_of_reprs() -> None:
     storage.get_s3_client(_SETTINGS)
+    storage.get_s3_client(_SETTINGS, timeout_seconds=7)
     for text in (repr(_SETTINGS), repr(storage._clients)):
         assert "http://s3.test:9000" in text
         assert "the-access-key" not in text
@@ -172,6 +186,7 @@ def test_a_client_without_credentials_is_not_kept(monkeypatch: pytest.MonkeyPatc
     settings = replace(_SETTINGS, access_key="", secret_key="")
 
     without = storage.get_s3_client(settings)
+    assert storage._clients == {}
     monkeypatch.setenv("AWS_ACCESS_KEY_ID", "appeared-later")
     monkeypatch.setenv("AWS_SECRET_ACCESS_KEY", "appeared-later")
     client = storage.get_s3_client(settings)

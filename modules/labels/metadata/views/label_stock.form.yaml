@@ -1,0 +1,27 @@
+# yaml-language-server: $schema=../../../../schemas/view.schema.json
+# Label stock form view (ARCHITECTURE.md §7.4).
+view: LabelStock.form
+entity: labels.LabelStock
+type: form
+layout:
+  - section: { id: s_label, columns: 2, label: Label }
+    children:
+      - field: { id: f_title, field: title }
+      - field: { id: f_kind, field: kind }
+      - field: { id: f_width_mm, field: width_mm }
+      - field: { id: f_height_mm, field: height_mm }
+      - field: { id: f_disabled, field: disabled }
+  - section: { id: s_layout, columns: 2, label: Roll or sheet }
+    children:
+      - field: { id: f_columns, field: columns }
+      - field: { id: f_gap_mm, field: gap_mm }
+      - field: { id: f_rows, field: rows }
+      - field: { id: f_page_size, field: page_size }
+      - field: { id: f_margin_left_mm, field: margin_left_mm }
+      - field: { id: f_margin_top_mm, field: margin_top_mm }
+      - field: { id: f_pitch_x_mm, field: pitch_x_mm }
+      - field: { id: f_pitch_y_mm, field: pitch_y_mm }
+  # The module's widget for this field draws the roll or sheet below it.
+  - section: { id: s_direction, columns: 1, label: Print direction and layout }
+    children:
+      - field: { id: f_orientation, field: orientation }

@@ -1,4 +1,12 @@
-import { useI18n, useSessionStore } from "@justerp/engine";
+import {
+  useI18n,
+  useSessionStore,
+  cancelPendingLeave,
+  forgetUnsavedChanges,
+  hasUnsavedChanges,
+  useHasUnsavedChanges,
+  usePendingLeave,
+} from "@justerp/engine";
 import { ConfirmDialog, useIsCompact } from "@justerp/ui";
 import { useContext, useEffect, useRef, useState, type JSX } from "react";
 import {
@@ -7,13 +15,6 @@ import {
   useBlocker,
   type BlockerFunction,
 } from "react-router-dom";
-import {
-  cancelPendingLeave,
-  forgetUnsavedChanges,
-  hasUnsavedChanges,
-  useHasUnsavedChanges,
-  usePendingLeave,
-} from "./unsavedChanges.js";
 
 const OPEN_LAYER = ["dialog", "alertdialog", "menu", "listbox"]
   .map((role) => `[role="${role}"][data-state="open"]`)

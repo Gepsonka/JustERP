@@ -33,6 +33,7 @@ import {
   buildMovePayload,
   cardTitle,
   columnKeyOf,
+  groupFieldOf,
   orderColumns,
   parseKanbanConfig,
 } from "./kanban.js";
@@ -88,7 +89,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
     () => parseKanbanConfig(viewQuery.data?.data.layout ?? null),
     [viewQuery.data],
   );
-  const groupField = meta?.fields.find((field) => field.name === config?.group_by);
+  const groupField = useMemo(() => groupFieldOf(meta, config?.group_by), [meta, config]);
   const readOnly = groupField?.read_only === true;
 
   // Columns come from the layout order plus the field choices — no extra
@@ -407,7 +408,7 @@ function BoardColumn({
           </ol>
           {items.length === 0 && (
             <p className="rounded-lg border border-dashed border-border p-3 text-center text-sm text-muted-foreground">
-              No cards. Drag one here.
+              {readOnly ? "No cards." : "No cards. Drag one here."}
             </p>
           )}
           {nextCursor !== null && (

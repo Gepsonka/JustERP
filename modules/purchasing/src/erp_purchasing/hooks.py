@@ -23,14 +23,25 @@ the inventory posting hooks.
 
 from __future__ import annotations
 
+import re
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import Coalesce, Table, cancel_document, submit_document, update
+from erp_core.sdk import (
+    Coalesce,
+    Ne,
+    Table,
+    cancel_document,
+    submit_document,
+    update,
+    update_where,
+)
 from erp_core.services import get_service_registry
 
+from erp_purchasing import approval
 from erp_purchasing.totals import (
     compute_line_amount,
     compute_order_totals,
@@ -46,17 +57,21 @@ __all__ = [
     "RECEIPT_LINE",
     "STOCK_ENTRY",
     "cancel_order_on_cancel",
+    "check_order_before_transition",
     "draft_order_status_before_insert",
     "drop_receipt_stock_link_before_insert",
     "guard_order_status_before_update",
     "lock_order",
+    "normalize_order_currency",
     "recompute_order_totals_after_insert",
     "recompute_order_totals_after_update",
     "remaining_for_order",
+    "reroute_open_orders",
     "reverse_receipt_on_cancel",
     "submit_order_on_submit",
     "submit_receipt_on_submit",
     "validate_order_before_submit",
+    "validate_purchasing_settings",
     "validate_receipt_before_submit",
 ]
 
@@ -65,6 +80,9 @@ ORDER: Final = "purchasing.PurchaseOrder"
 ORDER_LINE: Final = "purchasing.PurchaseOrderLine"
 RECEIPT: Final = "purchasing.PurchaseReceipt"
 RECEIPT_LINE: Final = "purchasing.PurchaseReceiptLine"
+
+#: The step that sends an order for approval, as workflow states.
+_SENT_FOR_APPROVAL: Final = ("Draft", "Pending Approval")
 
 #: The inventory document receipts post (hard dependency, not a feature).
 STOCK_ENTRY: Final = "inventory.StockEntry"
@@ -117,7 +135,11 @@ ORDER_TABLE: Final = Table(
         "subtotal",
         "tax_total",
         "grand_total",
+        "exchange_rate",
         "approval_cents",
+        "approval_limit_cents",
+        "docstatus",
+        "deleted_at",
         "status",
         "version",
         "modified_at",
@@ -203,23 +225,22 @@ async def remaining_for_order(
 
 
 async def _apply_order_totals(
-    connection: Any, *, tenant_id: UUID, order_id: UUID, services: Any, features: Any
-) -> dict[str, Decimal | int]:
-    """Recompute line amounts plus header totals and store them.
+    ctx: Any, connection: Any, *, tenant_id: UUID, order_id: UUID, amended: bool = False
+) -> dict[str, Any]:
+    """Recompute line amounts, header totals and the approval value, and store them.
 
     Overwrites whatever the client sent: totals are server-side, always.
-    Returns the stored money for the caller to echo into its ``doc``.
+    ``amended``: the exchange rate was copied from the original, not entered.
+    Returns the stored values for the caller to echo into its ``doc``.
     """
     lines = await _order_lines(connection, tenant_id=tenant_id, order_id=order_id)
-    currency = await connection.fetchval(
-        "SELECT currency_code FROM purchasing.purchase_order WHERE id = $1 AND tenant_id = $2",
+    header = await connection.fetchrow(
+        "SELECT currency_code, exchange_rate FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2",
         order_id,
         tenant_id,
     )
-    places, rounding = await currency_rule(
-        connection, tenant_id=tenant_id, features=features, currency=currency, services=services
-    )
-    round_amount = resolve_rounder(services, places=places, rounding=rounding)
+    round_amount = await _order_rounder(ctx, connection, tenant_id=tenant_id, order=header)
     for line in lines:
         amount = compute_line_amount(line, round_amount)
         # Blank rate / tax rate store as 0.
@@ -231,24 +252,86 @@ async def _apply_order_totals(
             tenant_id=tenant_id,
         )
     totals = compute_order_totals(lines, round_amount)
-    await update(
+    basis = await _approval_basis(
+        ctx,
         connection,
-        ORDER_TABLE,
-        order_id,
-        {
-            "subtotal": totals.subtotal,
-            "tax_total": totals.tax_total,
-            "grand_total": totals.grand_total,
-            "approval_cents": totals.approval_cents,
-        },
         tenant_id=tenant_id,
+        order=header,
+        lines=lines,
+        round_amount=round_amount,
+        amended=amended,
     )
-    return {
+    stored = {
         "subtotal": totals.subtotal,
         "tax_total": totals.tax_total,
         "grand_total": totals.grand_total,
-        "approval_cents": totals.approval_cents,
+        "exchange_rate": basis.exchange_rate,
+        "approval_cents": basis.approval_cents,
+        "approval_limit_cents": basis.approval_limit_cents,
     }
+    await update(connection, ORDER_TABLE, order_id, stored, tenant_id=tenant_id)
+    return stored
+
+
+async def _order_rounder(
+    ctx: Any, connection: Any, *, tenant_id: UUID, order: Mapping[str, Any]
+) -> Callable[[Decimal], Decimal]:
+    """Rounds money like the order's currency does."""
+    places, rounding = await currency_rule(
+        connection,
+        tenant_id=tenant_id,
+        features=ctx.features,
+        currency=order["currency_code"],
+        services=ctx.services,
+    )
+    return resolve_rounder(ctx.services, places=places, rounding=rounding)
+
+
+async def _approval_basis(
+    ctx: Any,
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    order: Mapping[str, Any],
+    lines: list[dict[str, Any]],
+    round_amount: Callable[[Decimal], Decimal],
+    amended: bool = False,
+) -> approval.Approval:
+    """What the workflow would compare if ``order`` were saved now."""
+    settings = await approval.load_settings(connection, tenant_id=tenant_id)
+    rate = await approval.order_rate(
+        ctx,
+        connection,
+        tenant_id=tenant_id,
+        currency=str(order["currency_code"]),
+        base=await approval.base_currency(ctx, connection, tenant_id=tenant_id),
+        entered=order["exchange_rate"],
+        tolerance=settings.rate_tolerance,
+        amended=amended,
+    )
+    total = approval.positive_total(lines, round_amount)
+    return approval.order_approval(total, rate=rate, limit=settings.limit_cents)
+
+
+async def normalize_order_currency(doc: Any, ctx: Any) -> None:
+    """Uppercase the currency; an order that names none is in the base currency."""
+    if not isinstance(doc, dict):
+        return
+    connection, tenant_id, document_id = _request_state(ctx)
+    code = str(doc.get("currency_code") or "").strip().upper()
+    # Not the metadata default; an amendment keeps the currency it copied.
+    if document_id is None and "currency_code" not in ctx.provided_fields:
+        code = ""
+    if not code:
+        code = await approval.base_currency(ctx, connection, tenant_id=tenant_id)
+    if re.fullmatch(r"[A-Z]{3}", code) is None:
+        raise errors.ValidationError(
+            f"Invalid {ORDER} document: currency_code is not ISO 4217",
+            field_errors=[
+                {"field": "currency_code", "message": "must be three letters (for example USD)"}
+            ],
+        )
+    doc["currency_code"] = code
 
 
 async def recompute_order_totals_after_insert(doc: Any, ctx: Any) -> None:
@@ -264,11 +347,11 @@ async def recompute_order_totals_after_insert(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{ORDER} totals hook has no document name")
     order_id = await _order_id_by_name(connection, tenant_id=tenant_id, name=name)
     stored = await _apply_order_totals(
+        ctx,
         connection,
         tenant_id=tenant_id,
         order_id=order_id,
-        services=ctx.services,
-        features=ctx.features,
+        amended=ctx.amended_from is not None,
     )
     if isinstance(doc, dict):
         doc.update(stored)
@@ -295,13 +378,7 @@ async def recompute_order_totals_after_update(doc: Any, ctx: Any) -> None:
     )
     if docstatus is not None and int(docstatus) != 0:
         return
-    stored = await _apply_order_totals(
-        connection,
-        tenant_id=tenant_id,
-        order_id=document_id,
-        services=ctx.services,
-        features=ctx.features,
-    )
+    stored = await _apply_order_totals(ctx, connection, tenant_id=tenant_id, order_id=document_id)
     if isinstance(doc, dict):
         doc.update(stored)
 
@@ -323,6 +400,9 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
             f"{ORDER} needs at least one line to submit",
             field_errors=[{"field": "lines", "message": "at least one line is required"}],
         )
+    await _check_approval_basis(
+        ctx, connection, tenant_id=tenant_id, order_id=document_id, lines=lines
+    )
     supplier_id = await connection.fetchval(
         "SELECT supplier FROM purchasing.purchase_order"
         " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
@@ -360,6 +440,134 @@ async def validate_order_before_submit(doc: Any, ctx: Any) -> None:
                     {"field": f"lines[{index}].item", "message": "item is unknown or deleted"}
                 ],
             )
+
+
+async def check_order_before_transition(doc: Any, ctx: Any) -> None:
+    """Refuse to send or approve an order whose approval value is outdated.
+
+    Runs before the workflow's condition, which would refuse an order without
+    a stored value or limit without saying what to do.
+    """
+    connection, tenant_id, document_id = _request_state(ctx)
+    if document_id is None:
+        raise errors.IntegrationError(f"{ORDER} transition hook has no document id")
+    if doc["docstatus"] != 1 and (doc["from_state"], doc["to_state"]) != _SENT_FOR_APPROVAL:
+        return
+    docstatus = await connection.fetchval(
+        "SELECT docstatus FROM purchasing.purchase_order WHERE id = $1 AND tenant_id = $2",
+        document_id,
+        tenant_id,
+    )
+    if int(docstatus) == 0:  # not a stage after the approval
+        lines = await _order_lines(connection, tenant_id=tenant_id, order_id=document_id)
+        await _check_approval_basis(
+            ctx, connection, tenant_id=tenant_id, order_id=document_id, lines=lines
+        )
+
+
+async def _check_approval_basis(
+    ctx: Any, connection: Any, *, tenant_id: UUID, order_id: UUID, lines: list[dict[str, Any]]
+) -> None:
+    """Refuse an approval that goes by an outdated value, rate or limit.
+
+    The workflow compares what the last save stored. Since then the limit, the
+    latest quote or the base currency may have changed, or the order is older
+    than the limit. The order is valued again, against today's quote for
+    today's base currency. Only a stricter answer now is refused.
+    """
+    row = await connection.fetchrow(
+        "SELECT currency_code, exchange_rate, approval_cents, approval_limit_cents"
+        " FROM purchasing.purchase_order WHERE id = $1 AND tenant_id = $2",
+        order_id,
+        tenant_id,
+    )
+    value, limit = row["approval_cents"], row["approval_limit_cents"]
+    if limit is None:
+        raise _outdated("approval_limit_missing")
+    if value is not None and value > limit:
+        return  # the Director's transition: nothing is stricter
+    round_amount = await _order_rounder(ctx, connection, tenant_id=tenant_id, order=row)
+    try:
+        now = await _approval_basis(
+            ctx,
+            connection,
+            tenant_id=tenant_id,
+            order=row,
+            lines=lines,
+            round_amount=round_amount,
+        )
+    except errors.ValidationError as exc:
+        if value is None:
+            raise  # an amendment nobody entered a rate on yet
+        raise _outdated("approval_outdated") from exc
+    if (
+        value is None
+        or now.exchange_rate != row["exchange_rate"]
+        or now.approval_cents is None
+        or now.approval_cents > now.approval_limit_cents
+    ):
+        raise _outdated("approval_outdated")
+
+
+_OUTDATED_MESSAGES: Final[Mapping[str, str]] = {
+    "approval_outdated": (
+        "its value, the exchange rate or the approval limit changed since it was saved."
+        " The buyer saves the order again, with the current exchange rate, and sends it for"
+        " approval again. Reject an order that already waits, so the buyer can revise it"
+    ),
+    "approval_limit_missing": (
+        "it was saved before orders had an approval limit. The buyer saves it again and sends"
+        " it for approval; reject an order that already waits, so the buyer can revise it."
+        " Or a Tenant Admin saves the Purchasing Settings, which sets the limit on all open orders"
+    ),
+}
+
+
+def _outdated(kind: str) -> errors.ValidationError:
+    """No field is named: the form shows neither the value nor the limit."""
+    return errors.ValidationError(
+        f"{ORDER} cannot be approved: {_OUTDATED_MESSAGES[kind]}",
+        code=f"purchasing.error.{kind}",
+    )
+
+
+async def validate_purchasing_settings(doc: Any, ctx: Any) -> None:
+    """The limit is an amount up to a trillion, the tolerance at most 50 percent.
+
+    The workflow compares hundredths: a finer limit would be cut off, and an
+    order exactly at it would need the Director.
+    """
+    del ctx
+    for field, highest in (("approval_limit", 10**12), ("rate_tolerance_percent", 50)):
+        value = doc.get(field) if isinstance(doc, dict) else None
+        if value is not None and not 0 <= to_decimal(value) <= highest:
+            raise errors.ValidationError(
+                f"Invalid {approval.SETTINGS} document: {field} is out of range",
+                field_errors=[{"field": field, "message": f"must be between 0 and {highest}"}],
+            )
+    limit = doc.get("approval_limit") if isinstance(doc, dict) else None
+    if limit is not None and to_decimal(limit) * 100 % 1 != 0:
+        raise errors.ValidationError(
+            f"Invalid {approval.SETTINGS} document: approval_limit has more than two decimals",
+            field_errors=[{"field": "approval_limit", "message": "at most two decimals"}],
+        )
+
+
+async def reroute_open_orders(doc: Any, ctx: Any) -> None:
+    """Apply a changed limit to every order that is not approved yet."""
+    connection, tenant_id, _ = _request_state(ctx)
+    limit = doc.get("approval_limit") if isinstance(doc, dict) else None
+    await update_where(
+        connection,
+        ORDER_TABLE,
+        {"approval_limit_cents": approval.limit_cents(limit)},
+        {
+            "docstatus": 0,
+            "deleted_at": None,
+            "approval_limit_cents": Ne(approval.DIRECTOR_ONLY),
+        },
+        tenant_id=tenant_id,
+    )
 
 
 def _items_service(services: Any) -> Any:
@@ -481,14 +689,13 @@ async def _claim_receipt_lines(
     tenant_id: UUID,
     receipt: dict[str, Any],
     lines: list[dict[str, Any]],
-    lock: bool,
 ) -> tuple[UUID, list[tuple[UUID, UUID, Decimal]]]:
     """Match every receipt line against its order line (authoritative).
 
     The referenced order line must belong to the receipt's order and
-    carry the same item, and the quantity must fit what is still
-    unreceived. Locks the order lines when asked so concurrent submits
-    serialize on the same rows instead of over-receiving. Returns the
+    carry the same item and price (an invoice bills the receipt's), and
+    the quantity must fit what is still unreceived. Locks the order, so concurrent submits
+    serialize on it instead of over-receiving. Returns the
     order id plus ``(order line id, item id, qty)`` claims.
     """
     if not lines:
@@ -503,9 +710,10 @@ async def _claim_receipt_lines(
             f"Invalid {RECEIPT} document: purchase_order is not a valid id",
             field_errors=[{"field": "purchase_order", "message": "not a valid id"}],
         ) from exc
+    # Locked before it is judged: a cancel in between must not be missed.
     order = await connection.fetchrow(
-        "SELECT id, docstatus, supplier FROM purchasing.purchase_order"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+        "SELECT id, docstatus, workflow_state, supplier FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
         order_id,
         tenant_id,
     )
@@ -514,7 +722,11 @@ async def _claim_receipt_lines(
             f"Invalid {RECEIPT} document: purchase_order points at an unknown order",
             field_errors=[{"field": "purchase_order", "message": "order is unknown or deleted"}],
         )
-    if int(order["docstatus"]) != 1:
+    # Not docstatus alone: an order can be submitted without its approval
+    # (written directly, or before the workflow was enforced, #410).
+    if int(order["docstatus"]) != 1 or order[
+        "workflow_state"
+    ] not in await approval.approved_states(connection, tenant_id=tenant_id):
         raise errors.ValidationError(
             f"Invalid {RECEIPT} document: the purchase order is not approved",
             field_errors=[{"field": "purchase_order", "message": "only approved orders receive"}],
@@ -524,8 +736,6 @@ async def _claim_receipt_lines(
             f"Invalid {RECEIPT} document: supplier differs from the order's supplier",
             field_errors=[{"field": "supplier", "message": "must match the order's supplier"}],
         )
-    if lock:
-        await lock_order(connection, tenant_id=tenant_id, order_id=order_id)
     order_lines = {
         UUID(str(row["id"])): row
         for row in await remaining_for_order(connection, tenant_id=tenant_id, order_id=order_id)
@@ -563,6 +773,17 @@ async def _claim_receipt_lines(
                 field_errors=[
                     {"field": f"{where}.item", "message": "must match the order line's item"}
                 ],
+            )
+        price = to_decimal(source["rate"] or 0)
+        if line["rate"] is not None and to_decimal(line["rate"]) != price:
+            raise errors.ValidationError(
+                f"Invalid {RECEIPT} document: {where}.rate differs from the price {price:f} on the"
+                " order. Leave it empty or enter the order's price",
+                field_errors=[
+                    {"field": f"{where}.rate", "message": f"must be the order's price {price:f}"}
+                ],
+                code="purchasing.error.receipt_price",
+                params={"line": index + 1, "price": f"{price:f}"},
             )
         qty = to_decimal(line["qty"])
         if qty <= 0:
@@ -637,9 +858,7 @@ async def validate_receipt_before_submit(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{RECEIPT} submit hook has no document id")
     receipt = await _receipt_row(connection, tenant_id=tenant_id, receipt_id=document_id)
     lines = await _receipt_lines(connection, tenant_id=tenant_id, receipt_id=document_id)
-    await _claim_receipt_lines(
-        connection, tenant_id=tenant_id, receipt=receipt, lines=lines, lock=True
-    )
+    await _claim_receipt_lines(connection, tenant_id=tenant_id, receipt=receipt, lines=lines)
 
 
 async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
@@ -661,7 +880,7 @@ async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
     receipt = await _receipt_row(connection, tenant_id=tenant_id, receipt_id=document_id)
     lines = await _receipt_lines(connection, tenant_id=tenant_id, receipt_id=document_id)
     order_id, claims = await _claim_receipt_lines(
-        connection, tenant_id=tenant_id, receipt=receipt, lines=lines, lock=True
+        connection, tenant_id=tenant_id, receipt=receipt, lines=lines
     )
     await _refresh_order_status(
         connection,
