@@ -31,20 +31,46 @@ behind the dialog, and the limits.
   reload once its metadata queries are invalidated.
 - Deactivating a field deletes the customization row: the field disappears
   from metadata, forms, lists, and filters, but stored values stay in the
-  JSONB. Re-creating the same name re-activates the field and the old
-  values reappear.
+  JSONB. The next section says what happens when the name is used again.
+- A stored value that does not fit the field's type reads as empty, in every
+  query (`custom_value`) and every record (`fitting_values`, both in
+  `erp_core.custom_values`), and stays stored. A new value that would not fit
+  is refused.
+
+## Using a name again
+
+`erp_core.metadata.custom_fields` holds the rules (issue #482). Every path that
+creates, deletes or retypes a field calls `field_deleted` and `check_new_field`:
+the routes below, _Discard_ for a customization, and the configuration apply.
+
+- `field_deleted` remembers the type in `meta.deleted_custom_field` and has the
+  worker drop the field's index.
+- `check_new_field` lets a field of the same type through: its values come back.
+  Another type, or values nobody knows the type of, is a 400 with the number of
+  records in `details.old_values`. Only values of the tenant count, in any
+  record: cancelled documents, child rows and soft-deleted rows too. Empty ones
+  do not.
+- Clearing takes portions of 500 records, the first in the request, the others in
+  the worker job `core.clear_custom_field_values`. Each portion skips records
+  that are being saved and comes back for them. The records keep their "modified"
+  stamp and get a new version. The audit trail has an entry per record and one
+  for the field with the number. The document rules allow it on submitted and
+  cancelled documents, for keys in `meta.deleted_custom_field` only.
+- While a clearing runs, no field of that name can be created.
 
 ## API
 
 All routes live in `apps/api/src/erp_api/customization.py`. Reads need the
 entity's read grant; writes need the Tenant Admin role.
 
-| Method   | Path                                         | Notes                                                |
-| -------- | -------------------------------------------- | ---------------------------------------------------- |
-| `GET`    | `/api/v1/meta/{entity}/custom-fields`        | The tenant's fields for the entity                   |
-| `POST`   | `/api/v1/meta/{entity}/custom-fields`        | Create; `name` and `type` are immutable afterwards   |
-| `PATCH`  | `/api/v1/meta/{entity}/custom-fields/{name}` | Label, options, required, list visibility, help text |
-| `DELETE` | `/api/v1/meta/{entity}/custom-fields/{name}` | Deactivate (values are kept)                         |
+| Method   | Path                                                      | Notes                                                                          |
+| -------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `GET`    | `/api/v1/meta/{entity}/custom-fields`                     | The tenant's fields for the entity                                             |
+| `POST`   | `/api/v1/meta/{entity}/custom-fields`                     | Create; `name` and `type` are immutable afterwards                             |
+| `PATCH`  | `/api/v1/meta/{entity}/custom-fields/{name}`              | Label, options, required, list visibility, help text                           |
+| `DELETE` | `/api/v1/meta/{entity}/custom-fields/{name}`              | Deactivate (values are kept)                                                   |
+| `GET`    | `/api/v1/meta/{entity}/custom-fields/{name}/values`       | Records with a value, and the deleted field's type; Tenant Admin               |
+| `POST`   | `/api/v1/meta/{entity}/custom-fields/{name}/clear-values` | Clear a deleted field's values; `records` must be the current number, else 409 |
 
 Create payload:
 
@@ -80,5 +106,5 @@ change.
   membership); unknown keys are rejected with a field error in the same
   `errors[]` shape as other validation failures. Never trust the client.
 - Custom columns are not sortable in the list (no index backs ad-hoc
-  JSONB keys) and partial expression indexes stay capped at five per
+  JSONB keys) and partial expression indexes stay capped at 20 per
   tenant (`ARCHITECTURE.md` §6.5).

@@ -135,5 +135,9 @@ asyncio.run(main())
 ```
 
 Dropping is safe by construction: the helpers refuse unmanaged names, and
-removing a field's `in_filter` flag (or the customization) makes the
-worker's next sweep drop the orphan.
+removing a field's `in_filter` flag makes the worker's next sweep drop the
+orphan. When a tenant deletes the field, its index goes within a moment.
+
+Indexes on numbers, flags and links created before 26 December 2026 (issue #482)
+have an expression no query uses any more. Drop each and create it again; text
+fields need nothing.

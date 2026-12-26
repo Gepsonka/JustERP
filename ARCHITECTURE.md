@@ -275,21 +275,23 @@ Tenant custom fields are stored in `custom` JSONB:
 ```
 
 - **Validation:** the engine validates values against field metadata (type, options, required) before writing.
-- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'`. A field of another type is cast, but only in the tenant's own rows: `CASE WHEN tenant_id = $1 THEN CAST(custom ->> 'score' AS BIGINT) END`. Tenants share the table, the same field can hold another tenant's text, and a condition on `tenant_id` beside the cast does not keep Postgres from evaluating it for that text first. `erp_core.custom_values` builds the expression for filters, links, aggregates, reports and indexes, and the tenant SQL guard (6.4) finds the usual casts made any other way.
+- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'`. A field of another type is read as that type, but only in the tenant's own rows: `CASE WHEN tenant_id = $1 THEN JSON_VALUE(custom, 'strict $."score"' RETURNING bigint) END`. Tenants share the table, the same field can hold another tenant's text, and a condition on `tenant_id` beside a cast does not keep Postgres from evaluating it for that text first. `JSON_VALUE` gives NULL where a cast fails: a stored value that does not fit its field's type counts as empty in every filter, total, list, form, report, print and export, and stays stored as it is. `erp_core.custom_values` builds the expression for filters, links, aggregates, reports and indexes, and the tenant SQL guard (6.4) finds the usual casts made any other way.
 - **Indexing:** a custom field marked `in_filter` can have a partial expression index for one tenant. The worker proposes candidates on large tables, and an administrator requests the index (`erp_core.metadata.indexes`, ADR 0006):
 
 ```sql
 create index sales_order_cf_score_<hash>_<tenant>
-  on sales.sales_order ((case when tenant_id = '<tenant uuid>' then cast(custom ->> 'score' as bigint) end))
+  on sales.sales_order ((case when tenant_id = '<tenant uuid>' then json_value(custom, 'strict $."score"' returning bigint) end))
   where tenant_id = '<tenant uuid>'
-    and (case when tenant_id = '<tenant uuid>' then cast(custom ->> 'score' as bigint) end) is not null;
+    and (case when tenant_id = '<tenant uuid>' then json_value(custom, 'strict $."score"' returning bigint) end) is not null;
 ```
 
 - **Index rules:**
-  - An index is never built in a user's request. The administrator's request builds the index, its statistics and its registry row in one transaction, so a failure leaves nothing behind. `ANALYZE` runs after the commit, because it can take long and writes would wait for it; if it fails, the index stays, and autovacuum gathers the statistics later. It is a plain `create index`: writes to the table wait until it is done. If the table is in use for more than 5 seconds, the request gives up and can be repeated.
+  - The API never builds an index: an administrator of the installation requests it from the command line (tenants runbook). That request builds the index, its statistics and its registry row in one transaction, so a failure leaves nothing behind. `ANALYZE` runs after the commit, because it can take long and writes would wait for it; if it fails, the index stays, and autovacuum gathers the statistics later. It is a plain `create index`: writes to the table wait until it is done. If the table is in use for more than 5 seconds, the request gives up and can be repeated.
+  - The index goes with its field. When a tenant deletes the field, a worker job drops the index right after the commit; if the table stays busy, the nightly clean-up does. A field created again with another type gets an index of its own type.
   - Every partial index on a shared table adds write cost for **all** tenants, because each insert or update checks every index predicate. Custom-field indexes are capped per tenant (default 20, `core.custom_field_index_quota`). Without an index a field stays filterable, by reading the tenant's rows.
   - Date, datetime and time fields cannot be indexed: what a text means as a date depends on session settings.
   - Nothing that covers the whole table (statistics, constraints, generated columns) may cast a custom value outside that `CASE`: one value that does not fit fails the statement for all tenants.
+- **Deleting a field and using its name again** (`erp_core.metadata.custom_fields`): the values stay in the records, and `meta.deleted_custom_field` remembers the field's type. A new field of the same name and type gets them back. One of another type is refused as long as any record of the tenant has a value, drafts, submitted and cancelled documents, child rows and soft-deleted rows included: nothing is converted, and nothing is thrown away unasked. A Tenant Admin can clear the old values, after confirming the field and the number of records. That runs in portions with a transaction each, is audited per record, and is allowed on submitted and cancelled documents, because no field shows those values. The type of an existing field cannot be changed in the API; a configuration file that changes it follows the same rule.
 - **Promotion path:** if a custom field becomes universally useful, a module can adopt it as a real column with a data migration that moves values out of JSONB.
 
 ### 6.6 Connection pooling note

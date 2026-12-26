@@ -45,9 +45,25 @@ immediately — no reload needed.
 ## Editing and deactivating
 
 From the **Fields** tab you can edit a field's label, options, required
-flag, list visibility, and help text. Deactivating removes the row: the
-field disappears from forms, lists, and filters, but stored values are
-kept — recreating a field with the same name brings the old values back.
+flag, list visibility, and help text. Deactivating makes the field
+disappear from forms, lists, and filters. The values on your records are
+kept, and the dialog tells you how many records have one.
+
+## Using a name again
+
+When you add a field with the name of a deactivated one, the form tells you
+what it found:
+
+- **Same type:** the old values come back with the field. This is how you undo
+  a deactivation.
+- **Another type:** you cannot add the field while records still have an old
+  value, cancelled documents included. Choose the old type, another name, or
+  **Clear the old values**.
+
+**Clear the old values** removes them from all records for good, submitted and
+cancelled documents included. You confirm the field and the number of records
+first, and the change is in each record's history. With many records it goes on
+in the background; you can add the field when it is done.
 
 ## Limits
 
@@ -56,5 +72,7 @@ kept — recreating a field with the same name brings the old values back.
   reserved name.
 - Values are validated on save (type, required, select membership);
   unknown values are rejected with a field error.
+- A stored value that does not fit the field's type, for example from an import
+  outside the app, is shown as empty.
 - Reads need the record type's read grant; creating, editing, and
   deactivating need the Tenant Admin role — anything else gets a 403.
