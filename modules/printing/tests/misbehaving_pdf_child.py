@@ -6,6 +6,7 @@ import importlib.util
 import os
 import signal
 import sys
+import time
 
 from erp_core.child_side import Work, bare_package, serve
 
@@ -15,10 +16,12 @@ class _Typesetter:
         self._behaviour = behaviour
 
     def render_pdf(self, html: str, _options: object) -> bytes:
-        kept = []
-        while self._behaviour in ("loops", "hoards"):
-            if self._behaviour == "hoards":
-                kept.append(bytearray(16 * 1024 * 1024))
+        while self._behaviour == "loops":
+            pass
+        if self._behaviour == "hoards":  # one GiB; a real hoard would hurt the machine
+            kept = [bytearray(16 * 1024 * 1024) for _ in range(64)]
+            time.sleep(1)  # macOS looks at the size now and then
+            del kept
         os.write(2, html.encode())
         if self._behaviour == "crashes":
             os.kill(os.getpid(), signal.SIGABRT)

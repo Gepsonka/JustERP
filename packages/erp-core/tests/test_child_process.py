@@ -113,11 +113,12 @@ async def test_a_child_finds_the_libraries_this_process_added(
         await run_child(SCRIPT, b"?", limits(), "imports")
 
 
-async def test_a_slow_child_is_killed_with_what_it_started(tmp_path: Path) -> None:
+@pytest.mark.parametrize("slow", ["loop", "sleep"])
+async def test_a_slow_child_is_killed_with_what_it_started(tmp_path: Path, slow: str) -> None:
     told, seconds = tmp_path / "pids", 1.0
     while True:
         with pytest.raises(ChildTooSlowError):
-            await run_child(SCRIPT, b"?", limits(seconds=seconds), "loop", str(told))
+            await run_child(SCRIPT, b"?", limits(seconds=seconds), slow, str(told))
         assert not live_children
         if _written(told):
             break

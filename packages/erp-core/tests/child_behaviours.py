@@ -8,6 +8,7 @@ import signal
 import socket
 import subprocess
 import sys
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -40,14 +41,21 @@ def _reach_out(_request: bytes) -> bytes:
 
 
 def _hoard(_request: bytes) -> bytes:
-    kept = []
-    while True:
-        kept.append(bytearray(16 * 1024 * 1024))
+    """Take one GiB, no more: without a limit the machine itself would run out."""
+    kept = [bytearray(16 * 1024 * 1024) for _ in range(64)]
+    time.sleep(1)  # macOS looks at the size now and then
+    return f"{len(kept)} pieces".encode()
 
 
 def _loop(_request: bytes) -> bytes:
     while True:
         pass
+
+
+def _sleep(_request: bytes) -> bytes:
+    """Too slow without using a processor, so only a clock can tell."""
+    while True:
+        time.sleep(60)
 
 
 def _fail(request: bytes) -> bytes:
@@ -88,6 +96,7 @@ _WORK: dict[str, Work] = {
     "reach out": _reach_out,
     "hoard": _hoard,
     "loop": _loop,
+    "sleep": _sleep,
     "fail": _fail,
     "crash": _crash,
     "own code": _own_code,
