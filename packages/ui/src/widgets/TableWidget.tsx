@@ -1,6 +1,7 @@
 import {
   type FieldDef,
   type WidgetProps,
+  choiceLabel,
   decimalStringFromValue,
   fieldLabel,
   parseDecimalInput,
@@ -190,7 +191,9 @@ function CellEditor(props: {
           : "No"
         : decimalKind(column.type) !== null
           ? displayDecimal(column, value, locale, documentCurrency)
-          : cellText(value);
+          : typeof value === "string"
+            ? choiceLabel(column, value)
+            : cellText(value);
     return (
       <span className="text-sm text-foreground tabular-nums">{text.length > 0 ? text : "—"}</span>
     );

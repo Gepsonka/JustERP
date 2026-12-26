@@ -227,7 +227,7 @@ def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Pat
     (entities / "thing.yaml").write_text(
         "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
         "  - name: status\n    type: select\n    label: Status\n"
-        "    options: { choices: [Active, Archived] }\n",
+        "    options: { choices: [Active, Archived], help: Who may use it }\n",
         encoding="utf-8",
     )
     (views / "thing.form.yaml").write_text(
@@ -239,6 +239,7 @@ def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Pat
     assert keys == {
         "dummy.Thing.label",
         "dummy.Thing.fields.status.label",
+        "dummy.Thing.fields.status.help",
         "dummy.Thing.fields.status.options.Active",
         "dummy.Thing.fields.status.options.Archived",
         "dummy.Thing.views.form.tab_details.label",
