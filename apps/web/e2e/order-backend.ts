@@ -130,7 +130,7 @@ export async function installOrders(
     const version = Number(order.version) + 1;
     const next =
       action === "Approve"
-        ? { ...order, workflow_state: "Approved", version }
+        ? { ...order, workflow_state: "Approved", docstatus: 1, version }
         : withTotals({ ...order, ...body, version });
     if (action === "Approve") backend.comments.push(body.comment);
     backend.orders[index] = next;
