@@ -49,6 +49,7 @@ describe("BaseCurrencyField", () => {
     renderField({ currency: "HUF", source, company, ledger_has_entries: entries });
     const hint = await screen.findByText(text, { exact: false });
     expect(hint).toHaveTextContent(/^In force while blank: HUF/);
+    expect(/ledger/i.test(hint.textContent)).toBe(entries);
     expect(screen.getByLabelText("Base currency")).toHaveAttribute("aria-describedby", hint.id);
   });
 
