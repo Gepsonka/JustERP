@@ -169,7 +169,7 @@ async def test_log_names_only_readable_documents(shop: Shop) -> None:
     assert (entry["document_count"], entry["documents"]) == (1, [])
 
 
-@pytest.mark.parametrize("change", ["field", "linked", "row", "print"])
+@pytest.mark.parametrize("change", ["field", "linked", "row", "print", "module"])
 async def test_file_closes_when_a_right_is_taken_away(shop: Shop, change: str) -> None:
     rows = [{"document_id": shop.entry, "row_id": shop.lines[0]}]
     job = await queued(shop, **ENTRY, rows=rows)
@@ -183,6 +183,12 @@ async def test_file_closes_when_a_right_is_taken_away(shop: Shop, change: str) -
     elif change == "row":
         condition = {"field": "entry_type", "op": "=", "value": "Issue"}
         await shop.hide_rows("inventory.StockEntry", "Stock User", condition)
+    elif change == "module":
+        await shop.admin_connection.execute(
+            "UPDATE meta.tenant_module SET state = 'disabled'"
+            " WHERE tenant_id = $1 AND module = 'inventory'",
+            shop.tenant_id,
+        )
     else:
         await shop.set_rights("inventory.StockEntry", "Stock User", "read")
     await call(shop.worker, "GET", f"{API}/jobs/{job}/file", status=404)
