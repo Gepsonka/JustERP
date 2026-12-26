@@ -98,7 +98,7 @@ indexes:
 **Rules:**
 
 - **Every foreign key gets an index** (Postgres does not create one automatically). The compiler generates `(tenant_id, <link>, id)`; do not declare another one on the link alone.
-- **Lock a row that others link to with `FOR NO KEY UPDATE`**, not `FOR UPDATE`: inserting a linking row holds `KEY SHARE` on it, so two transactions that insert and then lock would deadlock.
+- **Lock a row that a foreign key points to, or that has foreign keys itself, with `FOR NO KEY UPDATE`** unless you delete it. Foreign key checks take `KEY SHARE`, which waits for `FOR UPDATE`: on the row a new one links to, and on the linking rows when a parent is deleted. So `FOR UPDATE` can deadlock two transactions that each insert a linking row and then lock its parent, or a document that locks itself and then posts against a master someone is deleting. `FOR UPDATE` is fine to delete the row, and on rows that no checked key can reach while the transaction still needs another lock.
 - **Every index on a tenant table leads with `tenant_id`** unless it is a primary key or a unique global identifier.
 - **Uniqueness is tenant-scoped:** `unique (tenant_id, name)`, never `unique (name)`.
 - **References between tenant tables are composite:** `foreign key (tenant_id, x_id) references <t> (tenant_id, id)`, so a row can never point at another tenant's row. A referenced table needs a unique `(tenant_id, id)` key: entity tables have an index for it, tables without an entity have it as their primary key. The compiler emits them for links to the own module, the kernel and `depends` modules (`on_delete: restrict` by default); a link to a module behind `uses` stays a plain `uuid` column that the engine validates, and any other target fails the build.

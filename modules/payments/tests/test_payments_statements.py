@@ -1334,3 +1334,37 @@ async def test_statement_import_writes_its_lines_in_one_statement(
             assert [(event.op, len(event.changes)) for event in events] == [("upsert", count)]
     finally:
         registration.remove()
+
+
+async def test_matching_does_not_wait_for_a_foreign_key(payments_tenants: dict[str, Any]) -> None:
+    """A row being written for the payment holds ``KEY SHARE`` on it: no reason to wait."""
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    await configure_advance(app, tenants["accounts"]["6800"])
+    assert (await _import(app, bank["id"])).status_code == 200
+    payment = await create_payment(
+        app, payment_account=tenants["accounts"]["6700"], bank_account=bank["id"], amount="50"
+    )
+    submitted = await submit_doc(app, PAYMENT, payment)
+    assert submitted.status_code == 200, submitted.text
+    lines = (await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")).json()["items"]
+    incoming = next(line for line in lines if Decimal(line["amount"]) == Decimal("50.00"))
+    other = await connect_admin()
+    try:
+        async with other.transaction():
+            await other.fetch(
+                "SELECT 1 FROM payments.payment_entry WHERE id = $1 FOR KEY SHARE", payment["id"]
+            )
+            matched = await asyncio.wait_for(
+                api_request(
+                    app,
+                    "POST",
+                    f"/api/v1/payments/statement-lines/{incoming['id']}/match",
+                    json={"payment_entry": payment["id"]},
+                ),
+                timeout=5,
+            )
+        assert matched.status_code == 200, matched.text
+    finally:
+        await other.close()

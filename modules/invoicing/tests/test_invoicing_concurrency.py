@@ -16,6 +16,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_invoicing.service import InvoiceService
 from invoicing_helpers import (
     api_request,
     app_for,
@@ -201,3 +202,30 @@ async def test_submit_waits_for_the_source_line_lock(
         await admin.close()
     response = await asyncio.wait_for(task, timeout=15)
     assert response.status_code == 200, response.text
+
+
+async def test_the_invoice_lock_does_not_wait_for_a_foreign_key_check(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """Deleting an account checks the invoices that name it with ``KEY SHARE``.
+
+    The payment that locks such an invoice then posts to accounts, so it must
+    not wait here for the delete.
+    """
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    invoice = await _draft(app, await _order(app, qty="1"), "1")
+    other, conn = await connect_admin(), await connect_admin()
+    try:
+        async with other.transaction(), conn.transaction():
+            await other.fetch(
+                "SELECT 1 FROM invoicing.sales_invoice WHERE id = $1 FOR KEY SHARE", invoice["id"]
+            )
+            await conn.execute("SET LOCAL lock_timeout = '2s'")
+            pair = (INVOICE, UUID(invoice["id"]))
+            locked = await InvoiceService().lock_invoices(
+                conn, tenant_id=sales_tenant["tenant_id"], invoices=[pair]
+            )
+            assert list(locked) == [pair]
+    finally:
+        await other.close()
+        await conn.close()
