@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
+import math
 import time
 from collections.abc import Awaitable, Callable, Mapping
 from typing import Any, Final
@@ -31,12 +33,17 @@ __all__ = [
     "TokenVerificationError",
 ]
 
+logger = logging.getLogger(__name__)
+
 #: Only asymmetric algorithms are accepted. ``none`` and HMAC (HS*) are
 #: rejected before any key lookup, so a symmetric secret can never verify.
 ALLOWED_ALGORITHMS: Final = frozenset({"RS256", "ES256"})
 
 #: How long fetched JWKS keys are trusted before a background refresh.
 JWKS_CACHE_TTL_SECONDS: Final = 600.0
+
+#: Every request needs the keys, so a failing fetch is logged this often at most.
+JWKS_WARNING_SECONDS: Final = 60.0
 
 #: Timeout for a single JWKS document fetch.
 JWKS_FETCH_TIMEOUT_SECONDS: Final = 5.0
@@ -94,6 +101,13 @@ def _signing_key_from_jwk(kid: str, jwk: Mapping[str, Any]) -> Any:
     raise TokenVerificationError(f"unsupported key type for {kid!r}: {kty!r}")
 
 
+def _key_entries(document: Mapping[str, Any]) -> list[Any]:
+    entries = document.get("keys")
+    if not isinstance(entries, list):
+        raise TokenVerificationError("signing key document has no 'keys' list")
+    return entries
+
+
 class JwksKeyCache:
     """In-memory JWKS cache with rotation support.
 
@@ -106,16 +120,18 @@ class JwksKeyCache:
         self._ttl_seconds = ttl_seconds
         self._keys: dict[str, Mapping[str, Any]] = {}
         self._fetched_at: float = 0.0
+        self._warned_at: float = -math.inf
         self._lock = asyncio.Lock()
 
     def _is_stale(self) -> bool:
         return (time.monotonic() - self._fetched_at) >= self._ttl_seconds
 
     async def _refresh_locked(self) -> None:
-        document = await self._loader()
-        entries = document.get("keys")
-        if not isinstance(entries, list):
-            raise TokenVerificationError("signing key document has no 'keys' list")
+        try:
+            entries = _key_entries(await self._loader())
+        except TokenVerificationError as exc:
+            self._warn(exc)
+            raise
         fresh: dict[str, Mapping[str, Any]] = {}
         for entry in entries:
             if not isinstance(entry, Mapping):
@@ -126,6 +142,13 @@ class JwksKeyCache:
         self._keys = fresh
         self._fetched_at = time.monotonic()
 
+    def _warn(self, exc: TokenVerificationError) -> None:
+        """Tell the operator: no token is to blame."""
+        now = time.monotonic()
+        if now - self._warned_at >= JWKS_WARNING_SECONDS:
+            self._warned_at = now
+            logger.warning("cannot get the signing keys, sign-in tokens may be refused: %s", exc)
+
     async def get_signing_key(self, kid: str) -> Any:
         """Return the verification key for ``kid``, refreshing once if needed."""
         async with self._lock:
@@ -133,7 +156,7 @@ class JwksKeyCache:
                 await self._refresh_locked()
             jwk = self._keys.get(kid)
             if jwk is None:
-                raise TokenVerificationError(f"unknown signing key: {kid!r}")
+                raise TokenVerificationError("unknown signing key")
             return _signing_key_from_jwk(kid, jwk)
 
 
@@ -173,7 +196,7 @@ class JwtVerifier:
             raise TokenVerificationError(f"malformed token: {exc}") from exc
         alg = header.get("alg")
         if alg not in ALLOWED_ALGORITHMS:
-            raise TokenVerificationError(f"unsupported signing algorithm: {alg!r}")
+            raise TokenVerificationError("unsupported signing algorithm")
         kid = header.get("kid")
         if not isinstance(kid, str) or not kid:
             raise TokenVerificationError("token header is missing a key id")

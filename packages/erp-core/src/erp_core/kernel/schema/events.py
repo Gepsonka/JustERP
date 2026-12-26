@@ -47,7 +47,8 @@ sa.Table(
     schema="events",
 )
 
-#: Messages that failed for good.
+#: Messages that failed for good, from any queue: a letter that cannot be filed
+#: leaves its message in the queue, which delivers it for ever.
 sa.Table(
     "dead_letters",
     KERNEL_METADATA,
@@ -61,7 +62,6 @@ sa.Table(
     sa.Column("last_error", sa.Text, nullable=False),
     timestamp("failed_at"),
     sa.PrimaryKeyConstraint("id"),
-    sa.CheckConstraint("queue IN ('default', 'long', 'events', 'webhooks')", name="queue"),
     sa.CheckConstraint("char_length(handler) BETWEEN 1 AND 300", name="handler_length"),
     sa.CheckConstraint("jsonb_typeof(message) = 'object'", name="message_object"),
     sa.CheckConstraint("attempts >= 1", name="attempts_positive"),
