@@ -445,6 +445,31 @@ async def test_list_fields_selection(seed: dict[str, Any]) -> None:
     assert unknown.status_code == 400
 
 
+@pytest.mark.parametrize("order_by", [None, "country", "-company_name"])
+async def test_list_pages_when_the_sort_field_is_not_selected(
+    seed: dict[str, Any], order_by: str | None
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    names = {"Next A", "Next B", "Next C"}
+    for name in names:
+        assert (await _create(app, {"company_name": name, "country": "DE"})).status_code == 201
+
+    params: dict[str, Any] = {"fields": "name", "limit": 1}
+    if order_by is not None:
+        params["order_by"] = order_by
+    seen = []
+    for _ in names:
+        response = await _request(app, "GET", f"/api/v1/resource/{ENTITY}", params=params)
+        assert response.status_code == 200, response.text
+        body = response.json()
+        # The sort value is only read for the cursor.
+        assert [set(item) for item in body["items"]] == [{"id", "name"}]
+        seen += [item["id"] for item in body["items"]]
+        params["cursor"] = body["next_cursor"]
+    assert body["next_cursor"] is None
+    assert len(set(seen)) == 3
+
+
 async def test_list_cursor_mismatch_is_400(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     for name in ("Cursor A", "Cursor B"):

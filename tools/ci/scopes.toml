@@ -60,9 +60,10 @@ tests = "apps/worker/tests"
 
 [scopes.mcp]
 kind = "python"
-# The MCP server reads module manifests and entity metadata.
+# The MCP server reads module manifests and entity metadata. Its live tests
+# import helpers of the API's suite, so mypy and the tests depend on them.
 paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "schemas/module.schema.json", "schemas/entity.schema.json"]
-deps = ["erp-core"]
+deps = ["erp-core", "api"]
 src = "apps/mcp"
 tests = "apps/mcp/tests"
 
@@ -238,8 +239,9 @@ kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
 paths = ["db/**"]
 # The db job also runs the Python database tests (pytest -m db), so engine
-# and API changes retest it; erp-cli owns `erp modules install` used there.
-deps = ["erp-cli", "erp-core", "api", "worker"]
+# and API changes retest it; erp-cli owns `erp modules install` used there,
+# and the MCP server's document tools are tested against the real API.
+deps = ["erp-cli", "erp-core", "api", "worker", "mcp"]
 
 [scopes.upgrade]
 kind = "upgrade"
