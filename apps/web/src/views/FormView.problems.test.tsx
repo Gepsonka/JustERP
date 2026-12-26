@@ -680,3 +680,42 @@ describe("a new record", () => {
     expect(router.state.location.pathname).toBe(`/app/${ORDER}/order-9`);
   });
 });
+
+describe("a field the person empties", () => {
+  it("goes out as null, alone, and the notice of unsaved changes follows it", async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, order_date: "2026-03-04" };
+    openOrder();
+    await user.click(await screen.findByRole("button", { name: "Clear Order date" }));
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+
+    await user.click(await screen.findByRole("button", { name: "Clear Order date" }));
+    await save(user);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    const emptied = Object.entries(saved[0] ?? {}).filter(([, value]) => value === null);
+    expect(emptied).toEqual([["order_date", null]]);
+  });
+
+  it("says at the field that it needs a value when the server answers 422", async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, order_date: "2026-03-04" };
+    failWith = {
+      status: 422,
+      body: {
+        title: "Unprocessable",
+        detail: "Must not be empty: Order date.",
+        errors: [{ field: "order_date", code: "required", message: "This field is required." }],
+      },
+    };
+    openOrder();
+    await user.click(await screen.findByRole("button", { name: "Clear Order date" }));
+    await save(user);
+    expect(await findProblem("This field is required")).toBeVisible();
+    expect(screen.getByLabelText("Order date")).toHaveAccessibleDescription(
+      /This field is required/,
+    );
+    expect(screen.getByText("Unsaved changes")).toBeVisible();
+  });
+});
