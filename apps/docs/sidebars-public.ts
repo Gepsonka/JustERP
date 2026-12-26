@@ -92,6 +92,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "api/index",
         "api/conventions",
+        "api/ai-agents",
         "api-reference/index",
         "api-reference/paths",
         "api-reference/schemas",
