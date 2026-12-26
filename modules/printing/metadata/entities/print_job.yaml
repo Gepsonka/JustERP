@@ -51,18 +51,21 @@ fields:
     in_list_view: true
     in_filter: true
 
+  # Why it failed. Only these reasons: the text of an exception can quote the
+  # document, and the row stays for ever.
   - name: error
-    type: text
+    type: select
     label: Error
+    options: { choices: [template_error, too_heavy, unavailable, no_file, expired] }
     read_only: true
-    # Render exception text may quote other tenants' field values.
     permlevel: 1
 
-# Who printed what, with which data, is for the printing API only: it shows a
-# job to the person who asked for it and to Tenant Admins.
+# Who printed what is for the printing API only: it shows a job to the person
+# who asked for it and to Tenant Admins. The values to print wait in
+# `printing.print_input` until the job ends.
 internal_columns:
   - { name: format_id, type: link, target: printing.PrintFormat, required: true }
-  - { name: document_snapshot, type: json, default: {} } # what the caller was allowed to see
+  - { name: shown_fields, type: json, default: [] } # names only: the file needs a right to each
   - { name: requested_by, type: uuid }
   - { name: pdf_key, type: data }
   - { name: pdf_size, type: int }
@@ -75,16 +78,24 @@ checks:
     expression: document_version >= 1
   - name: ck_print_job_format_version
     expression: format_version >= 1
-  - name: ck_print_job_snapshot_object
-    expression: jsonb_typeof(document_snapshot) = 'object'
+  - name: ck_print_job_shown_fields_array
+    expression: jsonb_typeof(shown_fields) = 'array'
   - name: ck_print_job_pdf_key_length
     expression: pdf_key IS NULL OR char_length(pdf_key) BETWEEN 1 AND 500
   - name: ck_print_job_pdf_size
     expression: pdf_size IS NULL OR pdf_size >= 0
 
 indexes:
-  # A repeated request reuses the live job; after a failure it starts a new one.
+  # A repeated request of one person reuses the live job; after a failure, or
+  # when the person may read other fields by now, it starts a new one.
   - name: uq_print_job_idempotent
-    columns: [entity_key, document_id, format_id, document_version, format_version]
+    columns:
+      - entity_key
+      - document_id
+      - format_id
+      - document_version
+      - format_version
+      - requested_by
+      - expression: md5(shown_fields::text)
     unique: true
     where: status IN ('queued', 'rendering', 'done') AND deleted_at IS NULL

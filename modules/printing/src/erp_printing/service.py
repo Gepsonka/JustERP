@@ -13,8 +13,9 @@ semantics:
   wakes the worker (``ARCHITECTURE.md`` §13.1): the handoff goes through
   ``events.outbox`` in the same transaction as the job row — a rollback
   discards both, and the dispatcher redelivers at least once.
-- :func:`claim_job` / :func:`finish_job` / :func:`fail_job` serialize the
-  worker side: exactly one render per idempotent triple.
+
+How a print waits and ends is in :mod:`erp_printing.prints`, how formats keep
+their versions in :mod:`erp_printing.formats`.
 """
 
 from __future__ import annotations
@@ -22,11 +23,10 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Mapping
-from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import NOW, Increment, Table, audit_table, register_document_rules, update
+from erp_core.sdk import Table, audit_table, register_document_rules
 from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
 
 from erp_printing.pdf import PageOptions, PdfUnavailableError
@@ -35,13 +35,9 @@ from erp_printing.sandbox import render_html_async
 __all__ = [
     "MAX_SNAPSHOT_BYTES",
     "RENDER_EVENT_TYPE",
-    "PrintJobState",
     "build_template_context",
-    "claim_job",
     "download_url_for_job",
     "emit_render_requested",
-    "fail_job",
-    "finish_job",
     "load_format_for_render",
     "load_theme_for_print",
     "page_options_from_format",
@@ -86,6 +82,7 @@ PRINT_FORMAT: Final = Table(
         "is_default",
         "disabled",
         "is_system",
+        "shipped_key",
         "template_version",
         "modified_at",
         "version",
@@ -107,31 +104,16 @@ PRINT_FORMAT_VERSION: Final = Table(
         "footer_first_page_html",
         "paper_size",
         "orientation",
+        "margin_top_mm",
+        "margin_bottom_mm",
+        "margin_left_mm",
+        "margin_right_mm",
+        "custom_width_mm",
+        "custom_height_mm",
         "show_page_numbers",
         "show_watermark",
         "version",
         "modified_at",
-    ),
-)
-PRINT_JOB: Final = Table(
-    "printing.print_job",
-    columns=(
-        "name",
-        "format_id",
-        "entity_key",
-        "document_id",
-        "document_version",
-        "format_version",
-        "document_snapshot",
-        "status",
-        "requested_by",
-        "pdf_key",
-        "pdf_size",
-        "error",
-        "finished_at",
-        "modified_at",
-        "version",
-        "deleted_at",
     ),
 )
 PRINT_LOG: Final = Table(
@@ -158,29 +140,8 @@ audit_table(PRINT_FORMAT_VERSION)
 audit_table(PRINT_LOG)
 
 #: Snapshots are pinned document JSON; cap them so one render request
-#: cannot bloat the job row.
+#: cannot bloat the database.
 MAX_SNAPSHOT_BYTES: Final[int] = 256_000
-
-
-def format_version_name(format_id: UUID, version: int) -> str:
-    """Name of one version row: the whole id, since UUIDv7 ids start alike."""
-    return f"PRINTFVER-{format_id}-v{version}"
-
-
-@dataclass(frozen=True, slots=True)
-class PrintJobState:
-    """One ``printing.print_job`` row as the worker sees it."""
-
-    id: UUID
-    tenant_id: UUID
-    status: str
-    format_id: UUID
-    entity_key: str
-    document_id: UUID
-    document_version: int
-    format_version: int
-    snapshot: dict[str, Any]
-    requested_by: UUID | None
 
 
 def watermark_for_snapshot(snapshot: Mapping[str, Any], *, show: bool = True) -> str:
@@ -607,89 +568,8 @@ async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUI
     )
 
 
-async def claim_job(connection: Any, *, job_id: UUID, tenant_id: UUID) -> PrintJobState | None:
-    """Claim a queued job for rendering (``queued`` -> ``rendering``).
-
-    Returns ``None`` when another worker already claimed, rendered, or
-    failed it, so redelivered messages never render twice.
-    """
-    row = await update(
-        connection,
-        PRINT_JOB,
-        job_id,
-        {"status": "rendering", "modified_at": NOW},
-        where={"status": "queued", "deleted_at": None},
-        tenant_id=tenant_id,
-    )
-    if row is None:
-        return None
-    # asyncpg delivers jsonb as text (like ``meta`` rows in the compiler):
-    # coerce before handing the snapshot to the template.
-    raw_snapshot = row["document_snapshot"]
-    if isinstance(raw_snapshot, str):
-        try:
-            snapshot: dict[str, Any] = json.loads(raw_snapshot)
-        except json.JSONDecodeError:
-            snapshot = {}
-    elif isinstance(raw_snapshot, dict):
-        snapshot = dict(raw_snapshot)
-    else:
-        snapshot = {}
-    return PrintJobState(
-        id=row["id"],
-        tenant_id=row["tenant_id"],
-        status=row["status"],
-        format_id=row["format_id"],
-        entity_key=row["entity_key"],
-        document_id=row["document_id"],
-        document_version=row["document_version"] or 1,
-        format_version=row["format_version"] or 1,
-        snapshot=snapshot,
-        requested_by=row["requested_by"],
-    )
-
-
-async def finish_job(
-    connection: Any, *, job_id: UUID, tenant_id: UUID, pdf_key: str, pdf_size: int
-) -> None:
-    """Mark a claimed job done with its stored file."""
-    await update(
-        connection,
-        PRINT_JOB,
-        job_id,
-        {
-            "status": "done",
-            "pdf_key": pdf_key,
-            "pdf_size": pdf_size,
-            "finished_at": NOW,
-            "modified_at": NOW,
-            "version": Increment(1),
-        },
-        where={"status": "rendering"},
-        tenant_id=tenant_id,
-    )
-
-
-async def fail_job(connection: Any, *, job_id: UUID, tenant_id: UUID, error: str) -> None:
-    """Mark a claimed job failed with the (truncated) render error."""
-    await update(
-        connection,
-        PRINT_JOB,
-        job_id,
-        {
-            "status": "failed",
-            "error": error[:2000],
-            "finished_at": NOW,
-            "modified_at": NOW,
-            "version": Increment(1),
-        },
-        where={"status": "rendering"},
-        tenant_id=tenant_id,
-    )
-
-
 def snapshot_size_ok(snapshot: Mapping[str, Any]) -> bool:
-    """Whether a pinned snapshot fits the job row cap."""
+    """Whether a pinned snapshot fits :data:`MAX_SNAPSHOT_BYTES`."""
     try:
         return len(json.dumps(snapshot, default=str)) <= MAX_SNAPSHOT_BYTES
     except (TypeError, ValueError):

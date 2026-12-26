@@ -1,23 +1,43 @@
-"""Worker handler: render a queued print job to PDF (issue #51, §13.3, §20).
+"""Worker handlers: render queued prints to PDF (issue #51, §13.3, §20).
 
-``printing.render_pdf`` listens for ``printing.render_requested`` outbox
-events: it claims the job row (``queued`` -> ``rendering``), renders the
-pinned snapshot through the sandboxed template, converts the HTML to
-PDF, stores the bytes in the tenant-namespaced S3 layout, and marks the
-job ``done`` (or ``failed`` with the error). The status claim makes the
-handler idempotent on business keys — on top of the runner's
-``event_id`` redelivery dedupe — so a redelivered event never renders
-twice.
+``printing.render_pdf`` and ``printing.render_batch`` listen for the outbox
+events of a single print and of a batch or list. Each claims its row
+(``queued`` -> ``rendering``), renders the pinned documents through the
+sandboxed template and the version of the format the print recorded, converts
+the HTML to PDF, stores the bytes in the tenant-namespaced S3 layout and ends
+the print. The status claim makes the handlers idempotent on business keys, on
+top of the runner's ``event_id`` redelivery dedupe, so a redelivered event
+never renders twice.
+
+**Every print ends** (issue #461):
+
+- what can never succeed (a template that does not fit the document, no PDF
+  backend, a print that takes too long) fails at once;
+- anything else, such as storage that does not answer, is raised: the runner
+  rolls the claim back to ``queued`` and tries again. The last attempt fails
+  the print instead;
+- an attempt that could not write that down, because it was cut off or its
+  worker died, leaves the print ``queued``; :func:`end_overdue_prints` ends it.
+
+A failure is stored as a reason, never as the text of the exception, and the
+log names the type of an error in a template or a PDF only: both texts can
+quote the document.
 """
 
 from __future__ import annotations
 
+import asyncio
+import json
 import logging
-from collections.abc import Mapping
-from typing import Any
+from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from typing import Any, Final
 from uuid import UUID
 
+from erp_core.data import Table
 from erp_core.events import WorkerEvent, on_event
+from erp_core.i18n import module_translate
+from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.storage import s3_settings_from_env
 
 from erp_printing.batches import (
@@ -25,21 +45,24 @@ from erp_printing.batches import (
     BATCH_EVENT_TYPE,
     batch_result_key,
     build_zip_bytes,
-    claim_batch,
-    fail_batch,
-    finish_batch,
     update_batch_progress,
     upload_result_bytes,
 )
+from erp_printing.formats import load_version
 from erp_printing.pdf import PageOptions, PdfUnavailableError, get_pdf_renderer
+from erp_printing.prints import (
+    PRINT_BATCH,
+    PRINT_JOB,
+    FailureReason,
+    claim_print,
+    end_overdue,
+    end_print,
+    forget_orphaned_input,
+)
 from erp_printing.sandbox import PrintTemplateError, render_html_async
 from erp_printing.service import (
     RENDER_EVENT_TYPE,
     build_template_context,
-    claim_job,
-    fail_job,
-    finish_job,
-    load_format_for_render,
     page_options_from_format,
     pdf_storage_key,
     render_job_html,
@@ -53,84 +76,165 @@ from erp_printing.service import (
 
 logger = logging.getLogger(__name__)
 
-__all__ = ["render_batch", "render_pdf"]
+__all__ = ["end_overdue_prints", "render_batch", "render_pdf"]
+
+# Of this module: the worker takes them over when the module registers.
+_jobs = JobRegistry()
+_schedules = ScheduleRegistry()
+
+#: One attempt at a print may take this long; then it is too heavy. Under the
+#: runner's own timeout, which could only roll the attempt back.
+_PRINT_SECONDS: Final = 150.0
+_BATCH_SECONDS: Final = 800.0
+#: Storage that stays silent for this long fails the attempt.
+_STORE_SECONDS: Final = 30.0
+_PRINT_ATTEMPTS: Final = 3
+_BATCH_ATTEMPTS: Final = 2
 
 
-@on_event(RENDER_EVENT_TYPE, timeout=300.0, retries=2)
+@dataclass(frozen=True, slots=True)
+class _Claimed:
+    """A print the worker holds: its row and what it shows."""
+
+    id: UUID
+    tenant_id: UUID
+    row: Mapping[str, Any]
+    content: Any
+
+
+@dataclass(frozen=True, slots=True)
+class _Finished:
+    """A stored file: what the row keeps of it, and what made it."""
+
+    values: dict[str, Any]
+    renderer: str
+
+
+class _PdfError(Exception):
+    """The PDF backend cannot lay out this HTML."""
+
+
+type _Produce = Callable[[Any, _Claimed], Awaitable[_Finished]]
+
+
+@on_event(RENDER_EVENT_TYPE, timeout=300.0, retries=_PRINT_ATTEMPTS - 1)
 async def render_pdf(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     """Render one print job to PDF and store it (see module docstring)."""
     try:
         job_id = UUID(str(event.payload.get("job_id")))
     except (ValueError, AttributeError) as exc:
         raise RuntimeError(f"render event carries no job_id: {exc}") from exc
-    tenant_id = UUID(str(ctx.tenant_id))
-    claimed = await claim_job(ctx.connection, job_id=job_id, tenant_id=tenant_id)
+    claimed = await _claim(ctx, PRINT_JOB, job_id)
     if claimed is None:
-        logger.info("print job %s for tenant %s already claimed or finished", job_id, ctx.tenant_id)
         return {"skipped": "already_claimed"}
-    try:
-        return await _render_claimed(ctx, claimed)
-    except (PrintTemplateError, PdfUnavailableError, RuntimeError) as exc:
-        # Deterministic failure (hostile template, missing format or PDF
-        # backend, input WeasyPrint chokes on): record it and return — the
-        # runner would roll back a raise along with this very update, then
-        # retry something that can never succeed.
-        message = f"{type(exc).__name__}: {exc}"
-        await fail_job(ctx.connection, job_id=claimed.id, tenant_id=tenant_id, error=message)
-        logger.warning("print job %s failed for tenant %s: %s", job_id, ctx.tenant_id, message)
-        return {"job_id": str(claimed.id), "status": "failed", "error": message}
-    # Anything else (S3 blip, crash before the store) propagates: the
-    # runner rolls the claim back to ``queued`` and retries with backoff.
+    last = event.attempts + 1 >= _PRINT_ATTEMPTS
+    outcome = await _finish(
+        ctx, PRINT_JOB, claimed, _render_claimed, seconds=_PRINT_SECONDS, last=last
+    )
+    return {"job_id": str(job_id), **outcome}
 
 
-async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
-    tenant_id = claimed.tenant_id
+async def _claim(ctx: Any, table: Table, print_id: UUID) -> _Claimed | None:
+    tenant_id = UUID(str(ctx.tenant_id))
+    taken = await claim_print(ctx.connection, table, print_id=print_id, tenant_id=tenant_id)
+    if taken is None:
+        logger.info("print %s for tenant %s already claimed or finished", print_id, tenant_id)
+        return None
+    row, content = taken
+    return _Claimed(id=print_id, tenant_id=tenant_id, row=row, content=content)
+
+
+async def _finish(
+    ctx: Any, table: Table, claimed: _Claimed, produce: _Produce, *, seconds: float, last: bool
+) -> dict[str, Any]:
+    """Make the file of a claimed print and end the print, one way or the other.
+
+    An attempt that may be repeated raises instead (not the ``last`` one).
+    """
+    reason: FailureReason
     try:
-        format_row = await load_format_for_render(
-            ctx.connection, tenant_id=tenant_id, format_id=claimed.format_id
+        if claimed.content is None:
+            raise LookupError("the print has lost what it shows")
+        # A savepoint: a database error must not stop the failure from being
+        # written down.
+        async with asyncio.timeout(seconds), ctx.connection.transaction():
+            finished = await produce(ctx, claimed)
+    except TimeoutError:
+        reason = "too_heavy"
+        logger.warning("print %s took longer than %d s", claimed.id, seconds)
+    except PdfUnavailableError as exc:
+        reason = "unavailable"
+        logger.warning("print %s: %s", claimed.id, exc)
+    except (PrintTemplateError, _PdfError) as exc:
+        reason = "template_error"
+        cause = exc.__cause__ if isinstance(exc, _PdfError) else exc
+        logger.warning("print %s cannot be rendered: %s", claimed.id, type(cause).__name__)
+    except Exception:
+        if not last:
+            raise
+        reason = "no_file"
+        logger.exception("print %s failed in its last attempt", claimed.id)
+    else:
+        values = {"status": "done", **finished.values}
+        await end_print(
+            ctx.connection, table, print_id=claimed.id, tenant_id=claimed.tenant_id, values=values
         )
-    except LookupError as exc:
-        raise RuntimeError(f"print format is gone: {exc}") from exc
-    tenant_name = await _tenant_name(ctx.connection, tenant_id)
-    theme = await theme_for_snapshot(ctx.connection, tenant_id, claimed.snapshot, {})
-    language = await resolve_print_language(
-        ctx.connection, tenant_id=tenant_id, document=claimed.snapshot
+        logger.info(
+            "print %s done for tenant %s via %s", claimed.id, claimed.tenant_id, finished.renderer
+        )
+        return {**values, "renderer": finished.renderer}
+    values = {"status": "failed", "error": reason}
+    await end_print(
+        ctx.connection, table, print_id=claimed.id, tenant_id=claimed.tenant_id, values=values
+    )
+    return values
+
+
+async def _to_pdf(html: str, options: PageOptions) -> bytes:
+    """Typeset off the event loop, so the worker keeps its heartbeat and its timeouts."""
+    renderer = get_pdf_renderer()
+    try:
+        return await asyncio.to_thread(renderer.render_pdf, html, options)
+    except (PdfUnavailableError, PrintTemplateError):
+        raise
+    except Exception as exc:
+        raise _PdfError from exc
+
+
+async def _store(upload: Callable[..., None], key: str, data: bytes, content_type: str) -> None:
+    try:
+        async with asyncio.timeout(_STORE_SECONDS):
+            await asyncio.to_thread(
+                upload, s3_settings_from_env(), key, data, content_type=content_type
+            )
+    except TimeoutError as exc:
+        # Not the print's fault: it may be tried again.
+        raise ConnectionError("the file storage did not answer") from exc
+
+
+async def _render_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
+    tenant_id, snapshot, row = claimed.tenant_id, claimed.content, claimed.row
+    format_row = await load_version(
+        ctx.connection,
+        tenant_id=tenant_id,
+        format_id=row["format_id"],
+        version=row["format_version"],
     )
     html = await render_job_html(
         format_row,
-        claimed.snapshot,
+        snapshot,
         tenant_id=tenant_id,
-        tenant_name=tenant_name,
-        document_version=claimed.document_version,
-        theme=theme,
-        language=language,
+        tenant_name=await _tenant_name(ctx.connection, tenant_id),
+        document_version=row["document_version"],
+        theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, {}),
+        language=await resolve_print_language(
+            ctx.connection, tenant_id=tenant_id, document=snapshot
+        ),
     )
-    renderer = get_pdf_renderer()
-    try:
-        pdf = renderer.render_pdf(html, page_options_from_format(format_row))
-    except PdfUnavailableError:
-        raise
-    except PrintTemplateError:
-        raise
-    except Exception as exc:
-        raise RuntimeError(f"PDF render failed: {exc}") from exc
+    pdf = await _to_pdf(html, page_options_from_format(format_row))
     key = pdf_storage_key(tenant_id, claimed.id)
-    upload_pdf_bytes(s3_settings_from_env(), key, pdf)
-    await finish_job(
-        ctx.connection,
-        job_id=claimed.id,
-        tenant_id=tenant_id,
-        pdf_key=key,
-        pdf_size=len(pdf),
-    )
-    logger.info(
-        "print job %s done for tenant %s: %d bytes via %s",
-        claimed.id,
-        tenant_id,
-        len(pdf),
-        renderer.name,
-    )
-    return {"job_id": str(claimed.id), "pdf_size": len(pdf), "renderer": renderer.name}
+    await _store(upload_pdf_bytes, key, pdf, "application/pdf")
+    return _Finished({"pdf_key": key, "pdf_size": len(pdf)}, get_pdf_renderer().name)
 
 
 async def _tenant_name(connection: Any, tenant_id: UUID) -> str:
@@ -143,7 +247,7 @@ async def _tenant_name(connection: Any, tenant_id: UUID) -> str:
 # --------------------------------------------------------------------------
 
 
-@on_event(BATCH_EVENT_TYPE, timeout=900.0, retries=1)
+@on_event(BATCH_EVENT_TYPE, timeout=900.0, retries=_BATCH_ATTEMPTS - 1)
 async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     """Render a queued batch/list job with progress (slice 1).
 
@@ -158,31 +262,30 @@ async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         batch_id = UUID(str(event.payload.get("batch_id")))
     except (ValueError, AttributeError) as exc:
         raise RuntimeError(f"batch event carries no batch_id: {exc}") from exc
-    tenant_id = UUID(str(ctx.tenant_id))
-    claimed = await claim_batch(ctx.connection, batch_id=batch_id, tenant_id=tenant_id)
+    claimed = await _claim(ctx, PRINT_BATCH, batch_id)
     if claimed is None:
-        logger.info(
-            "print batch %s for tenant %s already claimed or finished", batch_id, ctx.tenant_id
-        )
         return {"skipped": "already_claimed"}
-    try:
-        if claimed.mode == "list":
-            return await _render_list_claimed(ctx, claimed)
-        if claimed.mode in ("combined", "zip"):
-            return await _render_batch_claimed(ctx, claimed)
-        raise RuntimeError(f"unknown batch mode {claimed.mode!r}")
-    except (PrintTemplateError, PdfUnavailableError, RuntimeError) as exc:
-        message = f"{type(exc).__name__}: {exc}"
-        await fail_batch(ctx.connection, batch_id=claimed.id, tenant_id=tenant_id, error=message)
-        logger.warning("print batch %s failed for tenant %s: %s", batch_id, ctx.tenant_id, message)
-        await _notify_batch_done(ctx, claimed, ok=False, message=message)
-        return {"batch_id": str(claimed.id), "status": "failed", "error": message}
+    last = event.attempts + 1 >= _BATCH_ATTEMPTS
+    produce = _render_list_claimed if claimed.row["mode"] == "list" else _render_batch_claimed
+    outcome = await _finish(ctx, PRINT_BATCH, claimed, produce, seconds=_BATCH_SECONDS, last=last)
+    ok = outcome["status"] == "done"
+    key = "printing.batch.ready" if ok else f"printing.jobs.error.{outcome['error']}"
+    message = module_translate("printing", key, language="en", args={"count": claimed.row["total"]})
+    await _notify_batch_done(ctx, claimed, ok=ok, message=message)
+    return {"batch_id": str(batch_id), **outcome}
 
 
-async def _render_list_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
+def _stored_batch(key: str, data: bytes, mime: str, total: int) -> _Finished:
+    return _Finished(
+        {"result_key": key, "result_size": len(data), "result_mime": mime, "done_count": total},
+        get_pdf_renderer().name,
+    )
+
+
+async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     tenant_id = claimed.tenant_id
-    rows = claimed.snapshots
-    columns = claimed.list_columns or (list(rows[0].keys())[:10] if rows else ["name"])
+    rows, title = claimed.content["rows"], claimed.content["title"]
+    columns = json.loads(claimed.row["list_columns"])
     # Chunked progress even though the PDF is one pass: large lists still
     # report liveness without holding more than one chunk of HTML.
     done = 0
@@ -191,49 +294,29 @@ async def _render_list_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         await update_batch_progress(
             ctx.connection, batch_id=claimed.id, tenant_id=tenant_id, done_count=done
         )
-    title = str((claimed.list_params or {}).get("title") or claimed.entity_key)
-    html = wrap_list_html(rows, columns, title=title)
-    renderer = get_pdf_renderer()
-    try:
-        pdf = renderer.render_pdf(html, PageOptions())
-    except PdfUnavailableError:
-        raise
-    except Exception as exc:
-        raise RuntimeError(f"PDF render failed: {exc}") from exc
+    pdf = await _to_pdf(wrap_list_html(rows, columns, title=title), PageOptions())
     key = batch_result_key(tenant_id, claimed.id, suffix="document.pdf")
-    upload_result_bytes(s3_settings_from_env(), key, pdf, content_type="application/pdf")
-    await finish_batch(
-        ctx.connection,
-        batch_id=claimed.id,
-        tenant_id=tenant_id,
-        result_key=key,
-        result_size=len(pdf),
-        result_mime="application/pdf",
-    )
-    await _notify_batch_done(ctx, claimed, ok=True, message=f"{len(rows)} rows ready")
-    logger.info("print batch %s done for tenant %s: %d bytes", claimed.id, tenant_id, len(pdf))
-    return {"batch_id": str(claimed.id), "pdf_size": len(pdf), "renderer": renderer.name}
+    await _store(upload_result_bytes, key, pdf, "application/pdf")
+    return _stored_batch(key, pdf, "application/pdf", len(rows))
 
 
-async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
+async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     tenant_id = claimed.tenant_id
-    if claimed.format_id is None:
-        raise RuntimeError("batch format is gone")
-    try:
-        format_row = await load_format_for_render(
-            ctx.connection, tenant_id=tenant_id, format_id=claimed.format_id
-        )
-    except LookupError as exc:
-        raise RuntimeError(f"print format is gone: {exc}") from exc
+    snapshots: list[dict[str, Any]] = claimed.content["rows"]
+    total = len(snapshots)
+    format_row = await load_version(
+        ctx.connection,
+        tenant_id=tenant_id,
+        format_id=claimed.row["format_id"],
+        version=claimed.row["format_version"],
+    )
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
     options = page_options_from_format(format_row)
-    renderer = get_pdf_renderer()
     theme_cache: dict[str, dict[str, Any]] = {}
-    if claimed.mode == "combined":
+    if claimed.row["mode"] == "combined":
         bodies: list[str] = []
-        total = len(claimed.snapshots)
         for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
-            chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
+            chunk = snapshots[start : start + BATCH_CHUNK_SIZE]
             for snapshot in chunk:
                 bodies.append(
                     await _render_body(
@@ -259,11 +342,11 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         header_first = str(format_row.get("header_first_page_html") or "")
         footer_first = str(format_row.get("footer_first_page_html") or "")
         # First-page variants render against the first snapshot for context.
-        first_ctx_doc = claimed.snapshots[0] if claimed.snapshots else {}
+        first_ctx_doc = snapshots[0] if snapshots else {}
         first_context = build_template_context(
             first_ctx_doc,
             format_title=str(format_row.get("title") or ""),
-            entity_key=claimed.entity_key,
+            entity_key=str(format_row["entity_key"]),
             template_version=int(format_row.get("template_version") or 1),
             tenant_id=tenant_id,
             tenant_name=tenant_name,
@@ -295,29 +378,14 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
             options=options,
             title=str(format_row.get("title") or ""),
         )
-        try:
-            pdf = renderer.render_pdf(html, options)
-        except PdfUnavailableError:
-            raise
-        except Exception as exc:
-            raise RuntimeError(f"PDF render failed: {exc}") from exc
+        pdf = await _to_pdf(html, options)
         key = batch_result_key(tenant_id, claimed.id, suffix="document.pdf")
-        upload_result_bytes(s3_settings_from_env(), key, pdf, content_type="application/pdf")
-        await finish_batch(
-            ctx.connection,
-            batch_id=claimed.id,
-            tenant_id=tenant_id,
-            result_key=key,
-            result_size=len(pdf),
-            result_mime="application/pdf",
-        )
-        await _notify_batch_done(ctx, claimed, ok=True, message=f"{total} documents ready")
-        return {"batch_id": str(claimed.id), "pdf_size": len(pdf), "renderer": renderer.name}
+        await _store(upload_result_bytes, key, pdf, "application/pdf")
+        return _stored_batch(key, pdf, "application/pdf", total)
     # mode == "zip": one PDF per document, packed as a ZIP.
     named: list[tuple[str, bytes]] = []
-    total = len(claimed.snapshots)
     for start in range(0, max(total, 1), BATCH_CHUNK_SIZE):
-        chunk = claimed.snapshots[start : start + BATCH_CHUNK_SIZE]
+        chunk = snapshots[start : start + BATCH_CHUNK_SIZE]
         for index, snapshot in enumerate(chunk, start=start):
             body = await _render_body(
                 format_row,
@@ -336,12 +404,7 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
                 options=options,
                 title=str(format_row.get("title") or ""),
             )
-            try:
-                pdf = renderer.render_pdf(page, options)
-            except PdfUnavailableError:
-                raise
-            except Exception as exc:
-                raise RuntimeError(f"PDF render failed: {exc}") from exc
+            pdf = await _to_pdf(page, options)
             label = (
                 str(snapshot.get("name") or f"doc-{index + 1}").replace("/", "-")[:60]
                 or f"doc-{index + 1}"
@@ -355,17 +418,8 @@ async def _render_batch_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         )
     data = build_zip_bytes(named)
     key = batch_result_key(tenant_id, claimed.id, suffix="documents.zip")
-    upload_result_bytes(s3_settings_from_env(), key, data, content_type="application/zip")
-    await finish_batch(
-        ctx.connection,
-        batch_id=claimed.id,
-        tenant_id=tenant_id,
-        result_key=key,
-        result_size=len(data),
-        result_mime="application/zip",
-    )
-    await _notify_batch_done(ctx, claimed, ok=True, message=f"{total} documents ready")
-    return {"batch_id": str(claimed.id), "result_size": len(data), "renderer": renderer.name}
+    await _store(upload_result_bytes, key, data, "application/zip")
+    return _stored_batch(key, data, "application/zip", total)
 
 
 async def _render_body(
@@ -400,7 +454,7 @@ async def _notify_batch_done(ctx: Any, claimed: Any, *, ok: bool, message: str) 
     a notification problem never marks a finished print failed.
     """
     try:
-        if claimed.requested_by is None:
+        if claimed.row["requested_by"] is None:
             return
         # A savepoint: a failing notification must not undo the finished print.
         async with ctx.connection.transaction():
@@ -410,15 +464,39 @@ async def _notify_batch_done(ctx: Any, claimed: Any, *, ok: bool, message: str) 
                 tenant_id=claimed.tenant_id,
                 template="print_batch_done",
                 context={
-                    "entity": claimed.entity_key,
-                    "mode": claimed.mode,
+                    "entity": claimed.row["entity_key"],
+                    "mode": claimed.row["mode"],
                     "ok": ok,
                     "message": message,
                     "batch_id": str(claimed.id),
                 },
-                recipients=[str(claimed.requested_by)],
+                recipients=[str(claimed.row["requested_by"])],
                 channels=["in_app"],
                 fallback="skip",
             )
     except Exception:
         logger.debug("batch notification skipped for %s", claimed.id, exc_info=True)
+
+
+# --------------------------------------------------------------------------
+# Clean-up
+# --------------------------------------------------------------------------
+
+
+@scheduled(
+    "*/10 * * * *",
+    name="printing.end_overdue_prints",
+    queue="default",
+    timeout=300.0,
+    retries=1,
+    base_delay_seconds=60.0,
+    backoff="constant",
+    registry=_jobs,
+    schedule_registry=_schedules,
+)
+async def end_overdue_prints(ctx: Any) -> None:
+    """End the tenant's prints that waited too long, whatever became of their event."""
+    tenant_id = UUID(str(ctx.tenant_id))
+    for table in (PRINT_JOB, PRINT_BATCH):
+        await end_overdue(ctx.connection, table, tenant_id=tenant_id)
+    await forget_orphaned_input(ctx.connection, tenant_id=tenant_id)

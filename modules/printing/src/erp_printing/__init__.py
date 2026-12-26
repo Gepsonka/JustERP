@@ -5,7 +5,7 @@ installing this package plus ``erp modules install printing`` makes the
 module available to the API and the worker. The platform never imports
 this package (``ARCHITECTURE.md`` §9.11); the API discovers it through
 entry points, mounts its routers under ``/api/v1/m/printing``, and the
-worker discovers its ``printing.render_pdf`` job the same way.
+worker discovers its jobs the same way.
 
 The module provides the ``printing.render`` feature (availability: S3
 file storage configured, so finished PDFs have somewhere to go) and
@@ -20,6 +20,7 @@ from erp_core.storage import s3_settings_from_env
 from erp_printing import jobs as _jobs
 from erp_printing.api import router
 from erp_printing.fixtures import FORMATS_SERVICE, PrintFormatsService, ensure_default_formats
+from erp_printing.formats import PRINT_FORMAT_KEY, check_format_document
 
 __all__ = ["PrintingModule", "ensure_default_formats", "module"]
 
@@ -52,9 +53,10 @@ class PrintingModule(Module):
     name = "printing"
 
     def register(self, ctx: RegistrationContext) -> None:
-        """Mount the API router, expose the job, provide the feature."""
+        """Mount the API router, expose the jobs, provide the feature."""
         ctx.routers.add(router)
         ctx.jobs.load(_jobs)
+        ctx.hooks.register(PRINT_FORMAT_KEY, "validate", check_format_document)
         ctx.features.provide("printing.render", check=_rendering_prerequisite)
         # Feature + service behind one id: Sales and Purchasing seed their
         # default formats through it instead of writing printing tables.
