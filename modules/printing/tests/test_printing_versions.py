@@ -82,9 +82,7 @@ async def _remove_member(admin: asyncpg.Connection, created: dict[str, Any]) -> 
     tenant_id = created["tenant_id"]
     await admin.execute("DELETE FROM printing.print_batch WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM printing.print_log WHERE tenant_id = $1", tenant_id)
-    await admin.execute(
-        "DELETE FROM printing.print_format_version WHERE tenant_id = $1", tenant_id
-    )
+    await admin.execute("DELETE FROM printing.print_format_version WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM printing.print_format WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM crm.customer WHERE tenant_id = $1", tenant_id)
@@ -217,15 +215,15 @@ async def test_formats_created_together_keep_their_own_history(member: dict[str,
 
 
 async def _wait_for_blocked_backends(watcher: asyncpg.Connection, count: int) -> None:
-    async with asyncio.timeout(30):
-        while (
-            await watcher.fetchval(
-                "SELECT count(*) FROM pg_stat_activity"
-                " WHERE datname = current_database() AND wait_event_type = 'Lock'"
-            )
-            < count
-        ):
-            await asyncio.sleep(0.05)
+    for _ in range(600):
+        blocked = await watcher.fetchval(
+            "SELECT count(*) FROM pg_stat_activity"
+            " WHERE datname = current_database() AND wait_event_type = 'Lock'"
+        )
+        if blocked >= count:
+            return
+        await asyncio.sleep(0.05)
+    raise AssertionError(f"{count} saves never queued on the locked format")
 
 
 async def test_two_saves_at_once_both_keep_their_version(member: dict[str, Any]) -> None:
