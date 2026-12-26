@@ -124,15 +124,31 @@ class ApiEngineBackend(EngineBackend):
 
     @override
     async def submit_document(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_id: UUID,
+        body: dict[str, Any],
+        *,
+        skip_workflow: str | None = None,
     ) -> dict[str, Any]:
-        return await lifecycle.submit_document(engine, entity_key, document_id, body)
+        return await lifecycle.submit_document(
+            engine, entity_key, document_id, body, skip_workflow=skip_workflow
+        )
 
     @override
     async def cancel_document(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_id: UUID,
+        body: dict[str, Any],
+        *,
+        skip_workflow: str | None = None,
     ) -> dict[str, Any]:
-        return await lifecycle.cancel_document(engine, entity_key, document_id, body)
+        return await lifecycle.cancel_document(
+            engine, entity_key, document_id, body, skip_workflow=skip_workflow
+        )
 
     @override
     async def ensure_document_right(

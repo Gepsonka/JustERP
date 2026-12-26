@@ -591,6 +591,34 @@ async def test_update_mode_matches_by_key(seed: dict[str, Any]) -> None:
     assert phones["acme@example.com"] == "+100"
 
 
+@pytest.mark.parametrize("field", ["docstatus", "workflow_state"])
+@pytest.mark.parametrize("mode", ["create", "update"])
+async def test_lifecycle_columns_cannot_be_imported(
+    seed: dict[str, Any], field: str, mode: str
+) -> None:
+    """A file must not submit or approve documents (issue #410)."""
+    app = _app_for(seed["tenant_a"])
+    await _request(app, "POST", "/api/v1/resource/t99.Widget", json={"widget_name": "Acme"})
+    job_id = (await _upload(app, b"Widget name,Status\nAcme,1\n", "widgets.csv")).json()["job"][
+        "id"
+    ]
+    run = await _request(
+        app,
+        "POST",
+        f"{IMPORT}/{job_id}/run",
+        json={
+            "column_mapping": {"Widget name": "widget_name", "Status": field},
+            "mode": mode,
+            **({"key_field": "widget_name"} if mode == "update" else {}),
+        },
+    )
+    assert run.status_code == 400, run.text
+    listed = await _request(app, "GET", "/api/v1/resource/t99.Widget")
+    assert [(item["docstatus"], item["workflow_state"]) for item in listed.json()["items"]] == [
+        (0, None)
+    ]
+
+
 async def test_atomic_import_rolls_everything_back(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     payload = b"Widget name,Email\n,missing-name@example.com\nGood,good@example.com\n"

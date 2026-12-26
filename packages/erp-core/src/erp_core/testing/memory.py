@@ -27,6 +27,11 @@ What it models, so tests stay honest about what they prove:
 - the draft / submitted / cancelled ``docstatus`` steps: a submitted
   document only takes ``allow_on_submit`` fields, a cancelled one nothing;
   submit and cancel bodies use only ``version``, like the engine;
+- approval workflows (``InMemoryDocuments(workflows={entity: definition})``,
+  the module YAML's shape): a new document starts in the initial state, and
+  submit and cancel are refused as the engine refuses them unless the call
+  passes ``skip_workflow``, which :attr:`InMemoryDocuments.workflow_skips`
+  records in place of the audit trail;
 - denied rights (:meth:`InMemoryDocuments.deny`) for permission branches;
 - isolation of the store: documents are deep-copied in and out, so a test
   mutating a returned dict never changes what is stored.
@@ -55,6 +60,13 @@ from erp_core.controllers import ControllerRegistry
 from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
+from erp_core.metadata.workflows import (
+    cancels_by_transition,
+    find_available_transitions,
+    first_state_with,
+    normalize_workflow,
+    workflow_refusal,
+)
 from erp_core.permissions import forbidden
 from erp_core.registries import EngineRegistries
 from erp_core.sdk.backend import DocumentBackend, _documents_override
@@ -159,11 +171,17 @@ class InMemoryDocuments(DocumentBackend):
         *,
         name_prefixes: Mapping[str, str] | None = None,
         allow_on_submit: Mapping[str, set[str] | frozenset[str]] | None = None,
+        workflows: Mapping[str, Mapping[str, Any]] | None = None,
     ) -> None:
         self._prefixes = dict(name_prefixes or {})
         self._allow_on_submit = {
             key: frozenset(value) for key, value in (allow_on_submit or {}).items()
         }
+        self._workflows = {
+            key: normalize_workflow(value, source=key) for key, value in (workflows or {}).items()
+        }
+        #: Each submit or cancel past a workflow: ``(entity, document id, reason)``.
+        self.workflow_skips: list[tuple[str, str, str]] = []
         self._rows: dict[tuple[UUID, str], dict[str, dict[str, Any]]] = {}
         self._counters: dict[tuple[UUID, str], int] = {}
         self._denied: set[tuple[str, str]] = set()
@@ -237,6 +255,7 @@ class InMemoryDocuments(DocumentBackend):
             "tenant_id": str(engine.tenant_id),
             "name": f"{prefix}-{self._counters[key]:05d}",
             "docstatus": _DRAFT,
+            "workflow_state": self._state_for(entity_key, _DRAFT),
             "version": 1,
             "owner_id": actor,
             "created_by": actor,
@@ -279,27 +298,41 @@ class InMemoryDocuments(DocumentBackend):
 
     @override
     async def submit_document(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_id: UUID,
+        body: dict[str, Any],
+        *,
+        skip_workflow: str | None = None,
     ) -> dict[str, Any]:
         expected = _require_version(body, f"submit {entity_key}")
         self._check(entity_key, "submit")
         stored = self._stored(engine, entity_key, document_id)
         _check_version(entity_key, stored, expected)
+        skipped = self._check_workflow(engine, entity_key, stored, _SUBMITTED, skip_workflow)
         if stored["docstatus"] != _DRAFT:
             raise errors.ValidationError(
                 f"{entity_key} {stored['name']} is already submitted or cancelled",
                 field_errors=[{"field": "docstatus", "message": "only drafts can be submitted"}],
             )
-        return self._stamp(engine, stored, {"docstatus": _SUBMITTED})
+        return self._move(engine, entity_key, stored, _SUBMITTED, skipped)
 
     @override
     async def cancel_document(
-        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_id: UUID,
+        body: dict[str, Any],
+        *,
+        skip_workflow: str | None = None,
     ) -> dict[str, Any]:
         expected = _require_version(body, f"cancel {entity_key}")
         self._check(entity_key, "cancel")
         stored = self._stored(engine, entity_key, document_id)
         _check_version(entity_key, stored, expected)
+        skipped = self._check_workflow(engine, entity_key, stored, _CANCELLED, skip_workflow)
         if stored["docstatus"] != _SUBMITTED:
             raise errors.ValidationError(
                 f"{entity_key} {stored['name']} is not submitted",
@@ -307,7 +340,7 @@ class InMemoryDocuments(DocumentBackend):
                     {"field": "docstatus", "message": "only submitted documents can be cancelled"}
                 ],
             )
-        return self._stamp(engine, stored, {"docstatus": _CANCELLED})
+        return self._move(engine, entity_key, stored, _CANCELLED, skipped)
 
     @override
     async def ensure_document_right(
@@ -343,6 +376,49 @@ class InMemoryDocuments(DocumentBackend):
                 params={"entity": entity_key},
             )
         return stored
+
+    def _state_for(self, entity_key: str, docstatus: int) -> str | None:
+        workflow = self._workflows.get(entity_key)
+        return first_state_with(workflow, docstatus) if workflow else None
+
+    def _check_workflow(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        stored: dict[str, Any],
+        docstatus: int,
+        reason: str | None,
+    ) -> str | None:
+        """Refuse the plain action a workflow replaces; return the reason to record."""
+        if reason is not None and not reason.strip():
+            raise ValueError("skip_workflow needs a non-blank reason: the audit trail records it")
+        workflow = self._workflows.get(entity_key)
+        if not workflow or (docstatus == _CANCELLED and not cancels_by_transition(workflow)):
+            return None
+        if reason is not None:
+            return reason
+        available: list[dict[str, Any]] = []
+        if (entity_key, "write") not in self._denied:
+            user = {"id": str(engine.user_id), "roles": list(engine.roles)}
+            available = find_available_transitions(
+                workflow, doc=stored, roles=engine.roles, user=user
+            )
+        raise workflow_refusal(
+            workflow, entity_key=entity_key, name=stored["name"], available=available
+        )
+
+    def _move(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        stored: dict[str, Any],
+        docstatus: int,
+        skipped: str | None,
+    ) -> dict[str, Any]:
+        if skipped is not None:
+            self.workflow_skips.append((entity_key, stored["id"], skipped))
+        state = self._state_for(entity_key, docstatus)
+        return self._stamp(engine, stored, {"docstatus": docstatus, "workflow_state": state})
 
     def _stamp(
         self, engine: EngineHandle, stored: dict[str, Any], changes: Mapping[str, Any]

@@ -135,13 +135,15 @@ DOC_ID = UUID("00000000-0000-4000-8000-000000000347")
             "submit_document",
             (lifecycle, "submit_document"),
             lambda engine: sdk.submit_document(engine, "t.W", DOC_ID, {"version": 2}),
-            lambda engine: ((engine, "t.W", DOC_ID, {"version": 2}), {}),
+            lambda engine: ((engine, "t.W", DOC_ID, {"version": 2}), {"skip_workflow": None}),
         ),
         (
             "cancel_document",
             (lifecycle, "cancel_document"),
-            lambda engine: sdk.cancel_document(engine, "t.W", DOC_ID, {"version": 3}),
-            lambda engine: ((engine, "t.W", DOC_ID, {"version": 3}), {}),
+            lambda engine: sdk.cancel_document(
+                engine, "t.W", DOC_ID, {"version": 3}, skip_workflow="why"
+            ),
+            lambda engine: ((engine, "t.W", DOC_ID, {"version": 3}), {"skip_workflow": "why"}),
         ),
     ],
 )

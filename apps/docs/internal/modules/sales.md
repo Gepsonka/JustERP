@@ -100,7 +100,8 @@ suite pins provide-then-override through a fresh registry.
 
 Submitting a Delivery Note creates and submits an
 `inventory.StockEntry` of type Issue (via `ctx.insert` plus
-`submit_document`, so the caller's Stock Entry grants apply) and stamps
+`submit_document`, so the caller's Stock Entry grants apply; a workflow on
+stock entries is skipped on record, see [workflows](../workflows.md)) and stamps
 it back in `on_submit`; cancelling the note cancels that entry in
 `before_cancel`, whose reversals restore the bins. Guards run in
 `before_submit`: the order must be submitted, linked lines must name

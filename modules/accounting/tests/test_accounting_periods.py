@@ -9,6 +9,7 @@ retained earnings, and reopening is explicit.
 
 from __future__ import annotations
 
+import json
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
@@ -221,3 +222,86 @@ async def test_year_end_closing_posts_closing_journal(
     reopen = await api_request(manager_app, "POST", f"/api/v1/accounting/years/{year['id']}/reopen")
     assert reopen.status_code == 200, reopen.text
     assert reopen.json()["is_closed"] is False
+
+
+async def test_the_year_close_posts_its_entry_under_a_journal_workflow(
+    accounting_tenants: dict[str, Any],
+) -> None:
+    """The closing entry is computed, so closing the year submits it, on record (issue #410)."""
+    tenant_id = accounting_tenants["tenant_id"]
+    app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin", "Accounts Manager"))
+    accounts = {
+        root: await create_doc(
+            app,
+            ACCOUNT,
+            {"account_code": f"W-{root}", "account_name": root, "root_type": root},
+        )
+        for root in ("Asset", "Income", "Equity")
+    }
+    year = await create_doc(
+        app, YEAR, {"year_name": "FY26", "start_date": "2026-01-01", "end_date": "2026-12-31"}
+    )
+    base = f"/api/v1/accounting/years/{year['id']}"
+    await api_request(app, "POST", f"/api/v1/accounting/periods/generate?fiscal_year={year['id']}")
+    values = {
+        "posting_date": "2026-03-10",
+        "lines": [
+            {"account": accounts["Asset"]["id"], "debit": "100", "credit": "0"},
+            {"account": accounts["Income"]["id"], "debit": "0", "credit": "100"},
+        ],
+    }
+    submitted = await submit_entry(app, ENTRY, await create_doc(app, ENTRY, values))
+    assert submitted.status_code == 200, submitted.text
+    workflow = {
+        "workflow": "Journal approval",
+        "states": [
+            {"name": "New", "docstatus": 0},
+            {"name": "Posted", "docstatus": 1},
+            {"name": "Reversed", "docstatus": 2},
+        ],
+        "transitions": [
+            {"name": "Post", "from": "New", "to": "Posted", "roles": ["Boss"]},
+            {"name": "Reverse", "from": "Posted", "to": "Reversed", "roles": ["Boss"]},
+        ],
+    }
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'workflow', $3::jsonb)",
+            tenant_id,
+            ENTRY,
+            json.dumps(workflow),
+        )
+        by_hand = await submit_entry(app, ENTRY, await create_doc(app, ENTRY, values))
+        assert by_hand.status_code == 400, by_hand.text
+        periods = await api_request(
+            app, "GET", f"/api/v1/resource/{PERIOD}?limit=100&order_by=start_date"
+        )
+        for row in sorted(periods.json()["items"], key=lambda item: item["start_date"]):
+            await api_request(app, "POST", f"/api/v1/accounting/periods/{row['id']}/close")
+        closed = await api_request(
+            app, "POST", f"{base}/close?retained_earnings_account={accounts['Equity']['id']}"
+        )
+        assert closed.status_code == 200, closed.text
+        entry_id = UUID(closed.json()["closing_entry"])
+        reopened = await api_request(app, "POST", f"{base}/reopen?cancel_closing_entry=true")
+        assert reopened.status_code == 200, reopened.text
+        stored = await admin.fetchrow(
+            "SELECT docstatus, workflow_state FROM accounting.journal_entry WHERE id = $1",
+            entry_id,
+        )
+        assert tuple(stored) == (2, "Reversed")
+        rows = await admin.fetch(
+            "SELECT diff->>'reason' AS reason FROM audit.change_log WHERE tenant_id = $1"
+            " AND document_id = $2 AND action = 'workflow_skip' ORDER BY created_at",
+            tenant_id,
+            entry_id,
+        )
+        assert [row["reason"] for row in rows] == [
+            "closing entry computed by the fiscal year close",
+            "closing entry reversed by the fiscal year reopen",
+        ]
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
+        await admin.close()

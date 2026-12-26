@@ -279,3 +279,69 @@ def test_only_the_engine_distribution_may_declare_the_backend() -> None:
 def test_sdk_version_is_semver() -> None:
     major, minor, patch = (int(part) for part in sdk.SDK_VERSION.split("."))
     assert (major, minor, patch) >= (1, 0, 0)
+
+
+_WORKFLOW: dict[str, Any] = {
+    "workflow": "Widget approval",
+    "states": [
+        {"name": "New", "docstatus": 0},
+        {"name": "Approved", "docstatus": 1},
+        {"name": "Void", "docstatus": 2},
+    ],
+    "transitions": [
+        {"name": "Approve", "from": "New", "to": "Approved", "roles": ["Boss"]},
+        {"name": "Void it", "from": "Approved", "to": "Void", "roles": ["Boss"]},
+    ],
+}
+
+
+async def test_a_workflow_replaces_the_plain_submit_and_cancel() -> None:
+    docs = InMemoryDocuments(workflows={ENTITY: _WORKFLOW})
+    boss, clerk = memory_engine(roles=("Boss",)), memory_engine(roles=("Clerk",))
+    with docs.install():
+        for engine, actions in ((boss, ["Approve"]), (clerk, [])):
+            created = await _widget(engine)
+            document_id = UUID(created["id"])
+            assert created["workflow_state"] == "New"
+            with pytest.raises(errors.ValidationError) as caught:
+                await sdk.submit_document(engine, ENTITY, document_id, {"version": 1})
+            assert caught.value.details["workflow_actions"] == actions
+            with pytest.raises(errors.ConflictError):
+                await sdk.submit_document(engine, ENTITY, document_id, {"version": 2})
+
+            with pytest.raises(ValueError, match="reason"):
+                await sdk.submit_document(
+                    engine, ENTITY, document_id, {"version": 1}, skip_workflow=" "
+                )
+            submitted = await sdk.submit_document(
+                engine, ENTITY, document_id, {"version": 1}, skip_workflow="derived"
+            )
+            assert (submitted["docstatus"], submitted["workflow_state"]) == (1, "Approved")
+            with pytest.raises(errors.ValidationError):
+                await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+            cancelled = await sdk.cancel_document(
+                engine, ENTITY, document_id, {"version": 2}, skip_workflow="undone"
+            )
+            assert (cancelled["docstatus"], cancelled["workflow_state"]) == (2, "Void")
+            assert docs.workflow_skips[-2:] == [
+                (ENTITY, created["id"], "derived"),
+                (ENTITY, created["id"], "undone"),
+            ]
+
+
+async def test_plain_cancel_stays_when_the_workflow_does_not_cancel() -> None:
+    workflow = {
+        **_WORKFLOW,
+        "states": _WORKFLOW["states"][:2],
+        "transitions": _WORKFLOW["transitions"][:1],
+    }
+    docs = InMemoryDocuments(workflows={ENTITY: workflow})
+    engine = memory_engine()
+    with docs.install():
+        created = await _widget(engine)
+        document_id = UUID(created["id"])
+        await sdk.submit_document(
+            engine, ENTITY, document_id, {"version": 1}, skip_workflow="derived"
+        )
+        cancelled = await sdk.cancel_document(engine, ENTITY, document_id, {"version": 2})
+    assert (cancelled["docstatus"], cancelled["workflow_state"]) == (2, None)

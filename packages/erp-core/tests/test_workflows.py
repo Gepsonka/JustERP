@@ -10,7 +10,10 @@ from erp_core.metadata.workflows import (
     check_workflow_ceiling,
     evaluate_transition_condition,
     find_available_transitions,
+    first_state_with,
     normalize_workflow,
+    place_in_workflow,
+    transitions_from,
 )
 
 
@@ -138,14 +141,11 @@ def test_rejects_bad_condition() -> None:
 def test_available_transitions_filter_roles_and_conditions() -> None:
     workflow = normalize_workflow(_base(), source="test")
     doc = {"grand_total": 50, "workflow_state": "Pending Approval"}
-    available = find_available_transitions(
-        workflow, "Pending Approval", doc=doc, roles=["Purchase Manager"]
-    )
+    available = find_available_transitions(workflow, doc=doc, roles=["Purchase Manager"])
     assert [t["name"] for t in available] == ["Approve", "Reject"]
     big = find_available_transitions(
-        {**workflow, "states": workflow["states"]},
-        "Pending Approval",
-        doc={"grand_total": 250_000},
+        workflow,
+        doc={"grand_total": 250_000, "workflow_state": "Pending Approval"},
         roles=["Director"],
     )
     assert [t["name"] for t in big] == ["Approve (Director)", "Reject"]
@@ -372,3 +372,59 @@ def test_on_success_rejects_reserved_and_malformed_names(name: str) -> None:
     payload["transitions"][1] = {**payload["transitions"][1], "on_success": name}
     with pytest.raises(errors.ValidationError, match="on_success"):
         normalize_workflow(payload, source="test")
+
+
+@pytest.mark.parametrize("name", ["submit", "cancel", "amend"])
+def test_rejects_transitions_named_like_a_document_action(name: str) -> None:
+    """They share the URL, so the transition could never run (issue #410)."""
+    payload = _base()
+    payload["transitions"][0]["name"] = name
+    with pytest.raises(errors.ValidationError, match="reserved"):
+        normalize_workflow(payload, source="test")
+
+
+@pytest.mark.parametrize(
+    ("docstatus", "stored", "place"),
+    [
+        (0, "Pending Approval", "Pending Approval"),
+        (0, None, "Draft"),
+        (0, "Gone", "Draft"),
+        (0, "Approved", "Draft"),
+        (1, "Approved", "Approved"),
+        (1, None, None),
+        (1, "Draft", None),
+        (2, "Cancelled", "Cancelled"),
+        (2, "Approved", None),
+    ],
+)
+def test_place_needs_a_state_with_the_documents_docstatus(
+    docstatus: int, stored: str | None, place: str | None
+) -> None:
+    workflow = normalize_workflow(_base(), source="test")
+    assert place_in_workflow(workflow, docstatus=docstatus, stored=stored) == place
+
+
+def test_a_submitted_document_without_a_place_can_only_cancel() -> None:
+    payload = _base()
+    payload["transitions"].append(
+        {"name": "Void", "from": "Approved", "to": "Cancelled", "roles": ["Director"]}
+    )
+    workflow = normalize_workflow(payload, source="test")
+
+    def names(docstatus: int, stored: str | None) -> list[str]:
+        found = transitions_from(workflow, docstatus=docstatus, stored=stored)
+        return [item["name"] for item in found if item["name"] != "Cancel"]
+
+    assert names(1, "Draft") == ["Void"]
+    assert names(2, None) == []
+    assert names(0, "Gone") == ["Submit for Approval"]
+
+
+def test_first_state_with_takes_the_listed_order() -> None:
+    payload = _base()
+    workflow = normalize_workflow(payload, source="test")
+    assert [first_state_with(workflow, value) for value in (0, 1, 2)] == [
+        "Draft",
+        "Approved",
+        "Cancelled",
+    ]

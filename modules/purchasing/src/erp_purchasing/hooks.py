@@ -649,7 +649,11 @@ async def submit_receipt_on_submit(doc: Any, ctx: Any) -> None:
         },
     )
     await submit_document(
-        ctx.engine, STOCK_ENTRY, UUID(str(created["id"])), {"version": int(created["version"])}
+        ctx.engine,
+        STOCK_ENTRY,
+        UUID(str(created["id"])),
+        {"version": int(created["version"])},
+        skip_workflow="stock entry posted by a submitted purchase receipt",
     )
     await update(
         connection,
@@ -692,5 +696,9 @@ async def reverse_receipt_on_cancel(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{RECEIPT} {document_id} has no posted stock entry")
     entry = await ctx.get(STOCK_ENTRY, receipt["stock_entry"])
     await cancel_document(
-        ctx.engine, STOCK_ENTRY, UUID(str(entry["id"])), {"version": int(entry["version"])}
+        ctx.engine,
+        STOCK_ENTRY,
+        UUID(str(entry["id"])),
+        {"version": int(entry["version"])},
+        skip_workflow="stock entry reversed by a cancelled purchase receipt",
     )
