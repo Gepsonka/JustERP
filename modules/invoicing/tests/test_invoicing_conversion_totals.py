@@ -961,7 +961,7 @@ async def test_a_saved_row_can_be_sent_back_and_cleared(
     refused = await patch_doc(
         app, SALES_INVOICE, cleared.json(), {"lines": [{**row, "qty": None, "rate": None}]}
     )
-    assert refused.status_code == 400
+    assert refused.status_code == 422
     assert [(entry["field"], entry["code"]) for entry in refused.json()["errors"]] == [
         ("lines[0].qty", "required"),
         ("lines[0].rate", "required"),

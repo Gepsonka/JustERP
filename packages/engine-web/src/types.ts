@@ -59,6 +59,8 @@ export interface FieldDef {
   allow_on_submit?: boolean;
   /** Effective default comes from the server (country pack or settings). */
   server_default?: boolean;
+  /** Not required, but the server refuses to empty it: see `needsValue`. */
+  needs_value?: boolean;
   in_list_view?: boolean;
   in_filter?: boolean;
   /** Type `data`: the value is the id of a record. */

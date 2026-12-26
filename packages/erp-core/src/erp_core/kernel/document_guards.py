@@ -502,6 +502,9 @@ def _comparable(stored: Any, value: Any) -> Any:
             converted = _aware(value)
         elif isinstance(stored, date) and isinstance(value, str):
             converted = date.fromisoformat(value)
+        elif isinstance(stored, list) and isinstance(value, tuple):
+            # A tuple binds as an array, and an array is read back as a list.
+            converted = list(value)
     except (ValueError, TypeError):
         return value
     return converted

@@ -176,6 +176,13 @@ async def _request(app: FastAPI, path: str, **kwargs: Any) -> httpx.Response:
         return await client.get(path, **kwargs)
 
 
+async def _company_fields(tenant: dict[str, Any]) -> list[dict[str, Any]]:
+    response = await _request(_app_for(tenant, ("Tenant Admin",)), f"/api/v1/meta/{COMPANY}")
+    assert response.status_code == 200, response.text
+    fields: list[dict[str, Any]] = response.json()["fields"]
+    return fields
+
+
 async def test_custom_field_in_own_document_only(tenants: dict[str, Any]) -> None:
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
@@ -202,6 +209,15 @@ async def test_custom_field_in_own_document_only(tenants: dict[str, Any]) -> Non
         assert "nickname" in json.dumps(create_schema)
         assert "nickname" not in json.dumps(body_b["components"]["schemas"])
         assert doc_a.headers["etag"] != doc_b.headers["etag"]
+
+        # Optional fields take null, which empties them; required ones do not (#449).
+        fields = {field["name"]: field for field in await _company_fields(tenants["a"])}
+        for schema in ("CoreCompanyCreate", "CoreCompanyUpdate"):
+            properties = body_a["components"]["schemas"][schema]["properties"]
+            assert {"nickname", "company_name"} <= properties.keys() & fields.keys()
+            for name in properties.keys() & fields.keys():
+                takes_null = {"type": "null"} in properties[name].get("anyOf", [])
+                assert takes_null is not fields[name].get("required", False), (schema, name)
 
         cached = await _request(
             _app_for(tenants["a"], ("Tenant Admin",)),

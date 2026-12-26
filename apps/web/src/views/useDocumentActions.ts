@@ -69,45 +69,49 @@ function isEditableField(field: FieldDef): boolean {
   return field.read_only !== true && field.type !== "computed";
 }
 
+/** Whether a person sees nothing in the field; `[]` and `""` are JSON of their own. */
+function isEmpty(field: FieldDef, value: unknown): boolean {
+  if (value === null || value === undefined) return true;
+  if (field.type === "json" || field.type === "table") return false;
+  return value === "" || (Array.isArray(value) && value.length === 0);
+}
+
 /**
- * Only editable fields travel over the wire; unknown keys never do.
- * Unset fields are omitted, not sent as `null`: the resource API rejects
- * explicit `null` for plain columns on create (400), while PATCH already
- * strips `null`s server-side — so omission behaves identically there.
+ * What a save sends: only editable fields travel over the wire, unknown keys
+ * never do. `before` is what the form started from: the saved document, or
+ * the defaults of a new one.
+ *
+ * `null` empties a field, so it goes out only for one that had a value in
+ * `before` and has none now. A field that was empty all along is left out: a
+ * new document then gets what the server fills in, and an update stays silent
+ * about it.
  *
  * Attachment widgets hold stored references (`AttachmentRef`), but the API
- * speaks id lists: `attachment` fields submit `string[]`, `image` fields
- * one id (or nothing when cleared). Table rows keep their engine keys but
- * lose their read-only columns, such as the computed amount of an invoice
- * line, which the API refuses. An empty cell stays `null`: in a row, unlike
- * in a plain field, the API reads that as "clear this cell".
+ * speaks id lists: `attachment` fields submit `string[]`, `image` fields one
+ * id. Table rows keep their engine keys but lose their read-only columns,
+ * such as the computed amount of an invoice line, which the API refuses.
  */
 export function submitPayload(
   meta: EntityMeta,
   values: Record<string, unknown>,
+  before: Record<string, unknown>,
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of meta.fields) {
     if (!isEditableField(field)) continue;
-    const value: unknown = values[field.name];
-    if (value === null || value === undefined) continue;
-    if (field.type === "attachment") {
-      const ids = storedIds(value);
-      if (ids.length > 0) payload[field.name] = ids;
-      continue;
-    }
-    if (field.type === "image") {
-      const ids = storedIds(value);
-      if (ids.length > 0) payload[field.name] = ids[0];
-      continue;
-    }
-    if (field.type === "table") {
-      payload[field.name] = editableRows(field, value);
-      continue;
-    }
-    payload[field.name] = value;
+    const value = wireValue(field, values[field.name]);
+    if (!isEmpty(field, value)) payload[field.name] = value;
+    else if (!isEmpty(field, before[field.name])) payload[field.name] = null;
   }
   return payload;
+}
+
+function wireValue(field: FieldDef, value: unknown): unknown {
+  if (value === null || value === undefined) return value;
+  if (field.type === "attachment") return storedIds(value);
+  if (field.type === "image") return storedIds(value)[0];
+  if (field.type === "table") return editableRows(field, value);
+  return value;
 }
 
 /** The rows of a table field without its read-only columns. */
@@ -247,6 +251,11 @@ function refusalText(meta: EntityMeta, refused: ApiError, t: I18nContextValue["t
   return place === null ? message : namePlace(place, message, t);
 }
 
+/** 400, or 422 about fields, such as a required one that was emptied. */
+function isInvalidInput(refused: ApiError): boolean {
+  return refused.status === 400 || (refused.status === 422 && refused.fieldErrors.length > 0);
+}
+
 /** Move keyboard focus to the document-status region after an action. */
 function focusStatusRegion(): void {
   if (typeof globalThis.document === "undefined") return;
@@ -368,7 +377,7 @@ export function useDocumentActions({
     handleSubmit,
     setError,
     reset: resetForm,
-    formState: { isDirty, isSubmitting, errors },
+    formState: { isDirty, isSubmitting, errors, defaultValues: startedFrom },
   } = form;
   const reset = useCallback(
     (values?: Record<string, unknown>): void => {
@@ -574,9 +583,9 @@ export function useDocumentActions({
 
   /**
    * The shared runner: one idempotency key per user-confirmed attempt,
-   * 409 reuses the conflict banner and changes nothing, 400 shows the
-   * server message and maps field errors onto the form, other API errors
-   * show the server message, and
+   * 409 reuses the conflict banner and changes nothing, 400 and a 422 with
+   * field errors show the server message and map them onto the form, other
+   * API errors show the server message, and
    * only a real network failure offers a retry — replaying the whole
    * confirmed attempt (version, key, reason, post-step) with the SAME key.
    */
@@ -611,7 +620,7 @@ export function useDocumentActions({
           setConflict(true);
           return null;
         }
-        if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
+        if (isInvalidInput(caught) || (caught.status === 409 && hasFieldErrors)) {
           const refusal = refusalText(meta, caught, t);
           const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t, refusal ?? "");
           // Also for a field error: the layout may not show the field. Without
@@ -620,7 +629,7 @@ export function useDocumentActions({
           setServerError(texts.length === 0 ? null : texts.join(" "));
           return null;
         }
-        // 403 without the right (record rules, shares), 404, 422, 5xx:
+        // 403 without the right (record rules, shares), 404, 5xx:
         // the server message stands, and there is nothing to retry.
         setServerError(
           refusalText(meta, caught, t) ??
@@ -747,12 +756,11 @@ export function useDocumentActions({
    */
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
+    const changes = submitPayload(meta, values, startedFrom ?? initial);
     const payload =
       isSubmittable && lifecycleStatus === 1
-        ? Object.fromEntries(
-            Object.entries(submitPayload(meta, values)).filter(([key]) => allowOnSubmit.has(key)),
-          )
-        : submitPayload(meta, values);
+        ? Object.fromEntries(Object.entries(changes).filter(([key]) => allowOnSubmit.has(key)))
+        : changes;
     try {
       if (!settingsMode && documentId === null) {
         const created = await getApi().createDocument(entity, payload);
@@ -783,7 +791,7 @@ export function useDocumentActions({
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {
-      if (caught instanceof ApiError && caught.status === 400) {
+      if (caught instanceof ApiError && isInvalidInput(caught)) {
         const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
         if (stray.length > 0) setServerError(stray.join(" "));
         else if (caught.fieldErrors.length === 0) setServerError(caught.message);

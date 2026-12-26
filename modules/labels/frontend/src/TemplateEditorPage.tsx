@@ -276,6 +276,7 @@ function TemplateForm({
                     name: "rows",
                     type: "select",
                     label: t("labels.editor.rows"),
+                    required: true,
                     options: {
                       choices: [
                         { value: NO_ROWS, label: t("labels.editor.rows.none") },
@@ -454,6 +455,7 @@ function EditorPreview({
             name: "stock",
             type: "select",
             label: t("labels.print.stock"),
+            required: true,
             options: { choices: stocks.map((item) => ({ value: item.id, label: item.title })) },
           }}
           value={stock.id}

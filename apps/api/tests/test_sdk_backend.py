@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 from collections.abc import Awaitable, Callable
 from importlib.metadata import entry_points
+from types import SimpleNamespace
 from typing import Any, cast
 from uuid import UUID
 
@@ -190,7 +191,7 @@ async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.Mon
 async def test_validate_document_runs_the_pre_insert_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    compiled, spec = object(), object()
+    compiled, spec = object(), SimpleNamespace(writable={"a"}, not_null=frozenset())
     steps: list[str] = []
 
     async def compile_entity(tx: Any, *, tenant_id: UUID, entity_key: str) -> tuple[Any, str]:
@@ -206,6 +207,9 @@ async def test_validate_document_runs_the_pre_insert_checks(
         steps.append("values")
         return {**body, "coerced": True}
 
+    async def validate_kernel(entity_key: str, values: dict[str, Any], **_: Any) -> None:
+        steps.append("kernel")
+
     async def validate_links(engine: EngineHandle, **kwargs: Any) -> None:
         assert kwargs["values"] == {"a": 1, "coerced": True}
         steps.append("links")
@@ -217,14 +221,16 @@ async def test_validate_document_runs_the_pre_insert_checks(
 
     monkeypatch.setattr(sdk_backend, "get_compiled_entity", compile_entity)
     monkeypatch.setattr(models, "get_write_spec", write_spec)
-    monkeypatch.setattr(sdk_backend, "validate_write_values", validate_values)
-    monkeypatch.setattr(sdk_backend, "_validate_link_values", validate_links)
+    monkeypatch.setattr(write, "validate_write_values", validate_values)
+    monkeypatch.setattr(write, "validate_kernel_document", validate_kernel)
+    monkeypatch.setattr(write, "_validate_link_values", validate_links)
     registries = EngineRegistries(
         controllers=ControllerRegistry(), hooks=cast("HookRegistry", _Hooks())
     )
     engine = memory_engine(registries=registries)
+    monkeypatch.setattr(engine.permissions, "for_user_permissions", _Spy([]))
 
     validated = await sdk.validate_document(engine, "t.W", {"a": 1})
 
     assert validated == {"a": 1, "coerced": True}
-    assert steps == ["compile t.W", "values", "links", "before_validate", "validate"]
+    assert steps == ["compile t.W", "values", "kernel", "links", "before_validate", "validate"]

@@ -255,8 +255,38 @@ again (platform first, then modules; never against a shared database).
 `erp tenant create` provisions the admin user through the sidecar, so it
 needs `AUTH_INTERNAL_URL` and `AUTH_INTERNAL_SECRET` (or
 `--auth-internal-url`; add `--allow-remote` for a non-local sidecar).
+Right after a start it waits up to a minute for the sidecar and says so.
 `--with-sample-data` loads each enabled module's `demo/*.yaml` rows once
 per tenant on the same `DATABASE_URL`.
+
+If `erp tenant create` gives up, it deletes the account it may have made. If that fails too, it
+names the account. Delete it before you try again, or the address counts as
+taken:
+
+```bash
+docker compose exec auth node -e 'fetch("http://127.0.0.1:8002/internal/v1/users/" + process.argv[1], {
+  method: "DELETE", headers: { authorization: `Bearer ${process.env.AUTH_INTERNAL_SECRET}` },
+}).then((answer) => console.log(answer.status))' ACCOUNT_ID   # 204: gone
+```
+
+### Lost name lookups
+
+The Compose files set `dns_opt: ["timeout:1", "attempts:5"]` on the JustERP
+services, and the Helm chart sets the same as `dnsConfig`. A name lookup whose
+packet gets lost is then repeated after 1 second. The usual 5 seconds are as
+long as the services wait for each other. Keep the setting if you write your
+own files. In an image based on Alpine use `timeout:5`: there it limits the
+whole lookup, not one attempt.
+
+Podman as Ubuntu 24.04 ships it loses lookups when a container starts or
+stops, `compose run` included, for two reasons:
+
+- Its name server drops queries while it reloads (aardvark-dns before 1.11).
+- The address of its network can change when a one-shot container goes
+  (netavark before 1.9). The other containers keep asking the old address and
+  find no names for about 8 seconds. The sign-in service waits longer than
+  that for the engine, but other requests can fail in that time. Run them
+  again, or use a newer Podman.
 
 ## Upgrading
 

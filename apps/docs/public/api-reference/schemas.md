@@ -156,6 +156,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `line_of` | `LineOf \| null` |
 | `module` | `string` |
 | `name` | `string` |
+| `needs_value` | `boolean` |
 | `options` | `object \| null` |
 | `permlevel` | `integer` |
 | `personal_data` | `boolean` |
