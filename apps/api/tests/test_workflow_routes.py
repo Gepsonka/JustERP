@@ -562,9 +562,10 @@ async def test_an_amendment_starts_in_the_initial_state(shop: dict[str, Any]) ->
 # ---------------------------------------------------------------------------
 async def _skips(document_id: str) -> list[dict[str, Any]]:
     async with _admin() as admin:
+        # Rows of one transaction share created_at; the time-ordered id keeps their order.
         rows = await admin.fetch(
             "SELECT actor, diff FROM audit.change_log WHERE entity = 't99.widget'"
-            " AND document_id = $1 AND action = 'workflow_skip' ORDER BY created_at",
+            " AND document_id = $1 AND action = 'workflow_skip' ORDER BY created_at, id",
             UUID(document_id),
         )
     return [{"actor": row["actor"], **json.loads(row["diff"])} for row in rows]
