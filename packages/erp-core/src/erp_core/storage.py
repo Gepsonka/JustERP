@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Protocol
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+#: Connections a client keeps open: one for each thread of asyncio's default
+#: executor (at most 32) and one for the event loop. More threads still work;
+#: their connections are closed after use instead of kept.
+_MAX_POOL_CONNECTIONS = 33
 
 
 class PresigningClient(Protocol):
@@ -48,8 +54,9 @@ class S3Settings:
     """Connection settings for the S3-compatible attachment store."""
 
     endpoint_url: str
-    access_key: str
-    secret_key: str
+    # Out of the repr: the settings are a cache key and must be safe to log.
+    access_key: str = field(repr=False)
+    secret_key: str = field(repr=False)
     bucket: str
     region: str = "us-east-1"
 
@@ -65,16 +72,40 @@ def s3_settings_from_env() -> S3Settings:
     )
 
 
+_clients: dict[S3Settings, Any] = {}
+_clients_lock = threading.Lock()
+
+
 def get_s3_client(settings: S3Settings) -> Any:
+    """The process's boto3 S3 client for ``settings``, built on first use.
+
+    boto3 clients are safe to share between threads; sessions and the making
+    of a client are not, hence the lock.
+    """
+    client = _clients.get(settings)
+    if client is None:
+        with _clients_lock:
+            client = _clients.get(settings)
+            if client is None:
+                client = _clients[settings] = _new_s3_client(settings)
+    return client
+
+
+def _new_s3_client(settings: S3Settings) -> Any:
     """Build a boto3 S3 client pinned to our endpoint/credentials (import is lazy)."""
     import boto3
+    from botocore.config import Config
 
     session = boto3.session.Session(
         aws_access_key_id=settings.access_key,
         aws_secret_access_key=settings.secret_key,
         region_name=settings.region,
     )
-    return session.client("s3", endpoint_url=settings.endpoint_url)
+    return session.client(
+        "s3",
+        endpoint_url=settings.endpoint_url,
+        config=Config(max_pool_connections=_MAX_POOL_CONNECTIONS),
+    )
 
 
 def _check_segment(name: str, value: str) -> str:
