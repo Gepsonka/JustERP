@@ -33,12 +33,14 @@ from erp_sales.documents import (
     delivered_per_order_line,
     undelivered_lines,
 )
+from erp_sales.invoice_sources import InvoiceSourcesService
 
 __all__ = [
     "guard_delivery_link_on_insert",
     "guard_delivery_link_on_update",
     "guard_order_status_on_insert",
     "guard_order_status_on_update",
+    "lock_delivered_lines_on_insert",
     "mark_order_cancelled_on_cancel",
     "mark_order_to_deliver_on_submit",
     "post_delivery_on_submit",
@@ -101,6 +103,25 @@ async def guard_delivery_link_on_insert(doc: Any, ctx: Any) -> None:
     del ctx
     if isinstance(doc, dict):
         doc["stock_entry"] = None
+
+
+async def lock_delivered_lines_on_insert(doc: Any, ctx: Any) -> None:
+    """Lock the order lines a new note takes from, before the note takes its number.
+
+    ``make-delivery`` locks them first as well, and a gap-free number is a
+    lock too (issue #456).
+    """
+    del doc
+    engine, tenant_id = _engine_state(ctx, DELIVERY_NOTE)
+    lines: list[UUID] = []
+    for row in ctx.new_rows.get("lines", ()):
+        try:
+            lines.append(UUID(str(row.get("sales_order_line"))))
+        except ValueError:
+            continue  # none, or one that the insert refuses
+    await InvoiceSourcesService().lock_lines(
+        engine.tx.connection, tenant_id=tenant_id, level="order", ids=lines
+    )
 
 
 async def guard_delivery_link_on_update(doc: Any, ctx: Any) -> None:
@@ -381,14 +402,16 @@ async def refuse_empty_delivery_before_submit(doc: Any, ctx: Any) -> None:
             )
         others = allocated.get(order_line_id, Decimal(0))
         if others + Decimal(str(line["qty"])) > Decimal(str(target["qty"])):
-            raise errors.ValidationError(
-                f"Invalid {DELIVERY_NOTE} document: {where}.qty over-delivers the order line",
-                field_errors=[
-                    {
-                        "field": f"{where}.qty",
-                        "message": f"only {Decimal(str(target['qty'])) - others} left to deliver",
-                    }
-                ],
+            raise await documents.over_delivered(
+                engine,
+                UUID(str(order["id"])),
+                order_line_id,
+                message=(
+                    f"Invalid {DELIVERY_NOTE} document: {where}.qty over-delivers the order line"
+                ),
+                field=f"{where}.qty",
+                left=Decimal(str(target["qty"])) - others,
+                exclude_note_id=document_id,
             )
 
 

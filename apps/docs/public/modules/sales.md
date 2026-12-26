@@ -59,7 +59,9 @@ and the ledger reversals restore the bins. A submit that would drive
 any balance below zero is refused with a clear error and posts nothing.
 Partial deliveries are normal: deliver what is on hand, deliver the
 rest later, and over-delivery is refused both when creating the note
-and when submitting it.
+and when submitting it. Draft notes count as delivered here, also when
+several people make a delivery at the same moment. If drafts take up the
+quantity, the message names the ones you may see.
 
 ### Item Price
 

@@ -31,6 +31,15 @@ records never reach the dropdown. A rejected link comes back as a `400` whose
 - `packages/ui/src/widgets/DynamicLinkWidget.tsx` — the value stays a
   `{ target, id }` object; switching the entity clears the value and the
   sibling entity-key column is written alongside the UUID.
+- `packages/ui/src/widgets/pending-links.ts` — names that were typed and still
+  wait for their record. `PendingLinks` alone decides who writes the answer and
+  when a text is dropped. The field, or the table for all its rows, registers
+  as owner while it is mounted and is asked for the value of now; nothing keeps
+  a write function from the time of the search. `settled()` tells a waiting
+  save whether to go on: not after Discard, Reload or leaving.
+- `packages/ui/src/widgets/useAfterLinks.ts` — the same wait for dialogs
+  outside the form. "Link fields in a dialog of your own" in the public
+  frontend docs shows how to use it.
 - `apps/web/src/views/FormView.tsx` — builds the widget `onSearch`/`loadLabel`
   extras from `searchLinks` and maps the API's `400` `errors[]` onto the field.
 

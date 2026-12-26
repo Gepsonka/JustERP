@@ -404,3 +404,13 @@ def test_legacy_core_dependency_warns_but_loads(tmp_path: Path) -> None:
         manifest = load_manifest(path)
     assert manifest.depends == ("core >=0.1",)
     assert any(issubclass(w.category, DeprecationWarning) for w in caught)
+
+
+def test_navigation_roles_are_a_list_of_role_names(tmp_path: Path) -> None:
+    entry = "navigation:\n  - label: Exports\n    path: /x\n    roles: {}\n"
+    good = write_manifest(tmp_path, "good", "version: 1.0.0\n" + entry.format("[Tenant Admin]"))
+    assert load_manifest(good).navigation[0].roles == ("Tenant Admin",)
+    for name, roles in (("text", "Tenant Admin"), ("blank", "['']"), ("number", "[1]")):
+        bad = write_manifest(tmp_path, name, "version: 1.0.0\n" + entry.format(roles))
+        with pytest.raises(ManifestError, match="roles"):
+            load_manifest(bad)

@@ -21,7 +21,11 @@ from typing import Any
 
 import asyncpg
 import httpx
-from erp_core.metadata.indexes import ensure_custom_field_index
+from erp_core.metadata.indexes import (
+    custom_field_stats_name,
+    drop_custom_field_index,
+    ensure_custom_field_index,
+)
 
 from erp_bench.bench import LIST_SCENARIOS, _app_for, _measure_get, member_ids
 from erp_bench.config import BenchConfig
@@ -43,11 +47,9 @@ def _custom_params() -> dict[str, Any]:
 
 
 async def _explain(admin: asyncpg.Connection, tenant_id: uuid.UUID, params: dict[str, Any]) -> str:
-    from erp_bench.bench import _mirror_sql
+    from erp_bench.bench import explain_list
 
-    sql, values = _mirror_sql("list_filter_custom", params)
-    rows = await admin.fetch(f"EXPLAIN (ANALYZE, BUFFERS) {sql}", str(tenant_id), *values)
-    return "\n".join(str(row[0]) for row in rows)
+    return await explain_list(admin, tenant_id, params)
 
 
 async def run(config: BenchConfig) -> dict[str, Any]:
@@ -121,9 +123,7 @@ async def run(config: BenchConfig) -> dict[str, Any]:
                 await _measure_get(client, params, 1)
             report["before"] = summarize(await _measure_get(client, params, config.list_iterations))
             report["plan_before"] = await _explain(admin, tenant_id, params)
-            stats_name = await admin.fetchval(
-                "SELECT core.custom_field_stats_name($1, $2)", CUSTOMER_TABLE, CUSTOM_FIELD
-            )
+            stats_name = custom_field_stats_name(CUSTOMER_TABLE, CUSTOM_FIELD)
             await admin.execute(
                 f"CREATE STATISTICS IF NOT EXISTS crm.{stats_name}"
                 f" ON (((custom ->> '{CUSTOM_FIELD}'))) FROM crm.customer"
@@ -158,12 +158,8 @@ async def run(config: BenchConfig) -> dict[str, Any]:
             tenant_id,
         )
         if managed:
-            await admin.execute(
-                "SELECT core.drop_custom_field_index($1, $2, $3, $4)",
-                CUSTOMER_SCHEMA,
-                CUSTOMER_TABLE,
-                CUSTOM_FIELD,
-                tenant_id,
+            await drop_custom_field_index(
+                admin, CUSTOMER_SCHEMA, CUSTOMER_TABLE, CUSTOM_FIELD, tenant_id
             )
         if created_customization:
             await admin.execute(

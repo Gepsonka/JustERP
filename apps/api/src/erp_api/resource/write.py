@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, cast
 from uuid import UUID
 
@@ -66,7 +68,7 @@ from erp_api.resource.errors import (
     reraise_db_error,
     validate_write_values,
 )
-from erp_api.resource.links import _child_link_existing, _validate_link_values
+from erp_api.resource.links import _child_link_existing, _naming_row, _validate_link_values
 from erp_api.resource.read import read_document
 
 
@@ -169,6 +171,8 @@ class RequestHookContext:
     provided_fields: frozenset[str] = frozenset()
     #: On an amendment, the header of the cancelled original as stored.
     amended_from: Mapping[str, Any] | None = None
+    #: On a create, the rows the new document gets, by table field.
+    new_rows: Mapping[str, Sequence[Mapping[str, Any]]] = field(default_factory=dict)
     staged_events: list[dict[str, Any]] = field(default_factory=list)
     escalations: list[str] = field(default_factory=list)
     settings_cache: dict[str, Any] = field(default_factory=dict)
@@ -484,30 +488,22 @@ async def create_document(
         spec=spec,
         values=validated,
     )
-    for child_bundle, rows in prepared_children.values():
-        for _, row_values in rows:
-            await _validate_link_values(
-                engine,
-                entity_key=child_bundle.entity.key,
-                compiled=child_bundle.entity,
-                spec=child_bundle.spec,
-                values=row_values,
-            )
+    for field_name, (child_bundle, rows) in prepared_children.items():
+        for index, (_, row_values) in enumerate(rows):
+            with _naming_row(field_name, index):
+                await _validate_link_values(
+                    engine,
+                    entity_key=child_bundle.entity.key,
+                    compiled=child_bundle.entity,
+                    spec=child_bundle.spec,
+                    values=row_values,
+                )
     columns, custom = spec.split_storage(validated)
 
-    naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
-    if not isinstance(naming_rule, str) or not naming_rule:
+    rule = compiled.naming if isinstance(compiled.naming, dict) else {}
+    series = rule.get("series")
+    if not isinstance(series, str) or not series:
         raise errors.IntegrationError(f"Entity {entity_key!r} has no naming series in v0")
-    gap_free = (
-        compiled.naming.get("gap_free", False) if isinstance(compiled.naming, dict) else False
-    )
-    columns["name"] = await naming.allocate_name(
-        engine.tx.connection,
-        tenant_id=engine.tenant_id,
-        series=naming_rule,
-        fields=validated,
-        gap_free=bool(gap_free),
-    )
 
     doc: dict[str, Any] = {"docstatus": 0, **columns, **custom}
     workflow = compiled.workflow
@@ -526,6 +522,11 @@ async def create_document(
     ctx.provided_fields = frozenset(
         name for name, value in values.items() if value is not None and value != ""
     )
+    # Copies: the rows themselves are validated and stored as they are.
+    ctx.new_rows = {
+        name: tuple(MappingProxyType(copy.deepcopy(row_values)) for _, row_values in rows)
+        for name, (_, rows) in prepared_children.items()
+    }
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )
@@ -533,6 +534,12 @@ async def create_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    if "name" in doc:
+        raise errors.ValidationError(
+            f"A hook or controller of {entity_key} set the name of a new document;"
+            " names come from the naming series",
+            field_errors=[{"field": "name", "message": "comes from the naming series"}],
+        )
 
     column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns, stored_custom = spec.split_storage(
@@ -544,6 +551,15 @@ async def create_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     check_text_values(entity_key, stored_custom)
+    # Last before the insert: a gap-free number locks its series until the
+    # commit, so whatever a hook locks must be locked by now (issue #456).
+    doc["name"] = await naming.allocate_name(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        series=series,
+        fields=validated,
+        gap_free=bool(rule.get("gap_free", False)),
+    )
     insert_values: dict[str, Any] = {
         "name": doc["name"],
         "owner_id": engine.user_id,
@@ -758,18 +774,19 @@ async def patch_document(
         child_existing = await _child_link_existing(
             engine, child_bundle=child_bundle, parent_id=document_id, parent_field=field_name
         )
-        for row_id, row_values in rows:
+        for index, (row_id, row_values) in enumerate(rows):
             stored = child_existing.get(row_id) if row_id is not None else None
-            await _validate_link_values(
-                engine,
-                entity_key=child_bundle.entity.key,
-                compiled=child_bundle.entity,
-                spec=child_bundle.spec,
-                # Somebody given the document may send its rows back, though
-                # the items they name are not open to them: only new links count.
-                values=_changed_values(row_values, stored or {}) if shared else row_values,
-                existing=stored,
-            )
+            with _naming_row(field_name, index):
+                await _validate_link_values(
+                    engine,
+                    entity_key=child_bundle.entity.key,
+                    compiled=child_bundle.entity,
+                    spec=child_bundle.spec,
+                    # Somebody given the document may send its rows back, though
+                    # the items they name are not open to them: only new links count.
+                    values=_changed_values(row_values, stored or {}) if shared else row_values,
+                    existing=stored,
+                )
     columns, custom = spec.split_storage(validated)
     doc = {**current, **columns, **custom}
     await validate_kernel_document(

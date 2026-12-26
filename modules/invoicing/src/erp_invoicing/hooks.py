@@ -10,7 +10,7 @@ child rows land after ``before_insert``), so the math needs the stored
 lines. Submitting validates and posts the ledger voucher in the same
 transaction through the accounting posting service; cancelling appends
 the reversals. The server-managed ``status`` moves only here (Draft ->
-Unpaid on submit, Cancelled on cancel) — clients cannot write it.
+Unpaid on submit, or Paid when it is worth zero; Cancelled on cancel) — clients cannot write it.
 
 One factory builds the hooks per invoice entity so the two registrations
 stay identical; the entity travels with the closure instead of the eight
@@ -26,6 +26,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.competing_drafts import competing_drafts
 from erp_core.countries import (
     country_pack_feature,
     country_pack_for_tenant,
@@ -50,6 +51,9 @@ from erp_invoicing.documents import (
 from erp_invoicing.kinds import InvoiceKind, kind_for
 from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import to_decimal
+from erp_invoicing.service import invoice_status
+from erp_invoicing.shares import SourceShares
+from erp_invoicing.sources import OverBilledError
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
 
@@ -141,6 +145,23 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             )
         if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
+
+    async def before_insert(doc: Any, ctx: Any) -> None:
+        """Set what a new invoice starts with, and lock what its lines bill.
+
+        The lock comes before the invoice's number, as in ``make-invoice``: a
+        gap-free number is a lock too (issue #456).
+        """
+        await reset_status(doc, ctx)
+        engine, tenant_id, _ = _request_state(ctx, entity)
+        await SourceShares.lock(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            kind=kind,
+            lines=ctx.new_rows.get("lines", ()),
+            features=ctx.features,
+            services=ctx.services,
+        )
 
     async def guard_status(doc: Any, ctx: Any) -> None:
         """Refuse foreign draft edits and client-driven status changes.
@@ -304,14 +325,18 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         engine, tenant_id, document_id = _request_state(ctx, entity)
         if document_id is None:
             raise errors.IntegrationError(f"{entity} submit hook has no document id")
-        plan = await posting.prepare_invoice(
-            engine.tx.connection,
-            tenant_id=tenant_id,
-            entity=entity,
-            invoice_id=document_id,
-            features=ctx.features,
-            services=ctx.services,
-        )
+        try:
+            plan = await posting.prepare_invoice(
+                engine.tx.connection,
+                tenant_id=tenant_id,
+                entity=entity,
+                invoice_id=document_id,
+                features=ctx.features,
+                services=ctx.services,
+            )
+        except OverBilledError as exc:
+            exc.params.update(await competing_drafts(engine, entity, exc.drafts))
+            raise
         # The hook context is per-request, so the before_submit and
         # on_submit phases of this submit share it. Stash the plan there
         # (keyed by invoice id in on_submit) instead of recalculating the
@@ -342,7 +367,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             parent_write_table(kind),
             document_id,
             {
-                "status": "Unpaid",
+                "status": invoice_status(plan.total, plan.total),
                 "outstanding_amount": Column("grand_total"),
                 "modified_at": NOW,
             },
@@ -355,14 +380,16 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         if document_id is None:
             raise errors.IntegrationError(f"{entity} cancel hook has no document id")
         row = await engine.tx.connection.fetchrow(
-            f"SELECT grand_total, outstanding_amount FROM {kind.parent_table}"
+            "SELECT grand_total, outstanding_amount, posting_date"
+            f" FROM {kind.parent_table}"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             document_id,
             tenant_id,
         )
-        if row is not None and to_decimal(row["outstanding_amount"]) != to_decimal(
-            row["grand_total"]
-        ):
+        if row is None:
+            raise errors.NotFound(f"{entity} {document_id} was not found")
+        total = to_decimal(row["grand_total"])
+        if to_decimal(row["outstanding_amount"]) != total:
             raise errors.ValidationError(
                 f"Cannot cancel {entity} {document_id}: it has payments",
                 field_errors=[
@@ -373,7 +400,13 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
                 ],
             )
         await posting.reverse_invoice(
-            engine.tx.connection, tenant_id=tenant_id, entity=entity, invoice_id=document_id
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            entity=entity,
+            invoice_id=document_id,
+            total=total,
+            posting_date=row["posting_date"],
+            services=ctx.services,
         )
 
     async def on_cancel(doc: Any, ctx: Any) -> None:
@@ -392,7 +425,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     # Hook names must be unique in registration logs and metrics; the
     # entity suffix keeps the two invoices' closures apart.
     for hook in (
-        reset_status,
+        before_insert,
         guard_status,
         validate_dates,
         after_insert,
@@ -404,7 +437,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     ):
         hook.__name__ = f"{hook.__name__}_{kind.parent_table.replace('.', '_')}"
     return {
-        "before_insert": reset_status,
+        "before_insert": before_insert,
         "validate": validate_dates,
         "before_validate": validate_tax_number,
         "before_update": guard_status,

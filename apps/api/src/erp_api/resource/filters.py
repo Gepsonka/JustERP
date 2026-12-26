@@ -8,6 +8,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_values import custom_value_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import (
     MAX_CONDITIONS,
@@ -290,17 +291,17 @@ def _require_dot_sortable(
     )
 
 
-def _link_ref_sql(*, parent_qual: str, storage: str, field_name: str) -> str:
-    """SQL for a link's UUID: a qualified column or a ``custom ->>`` cast.
+def _link_ref_sql(*, parent: str, storage: str, field_name: str) -> str:
+    """SQL for a link's UUID: a qualified column or a custom field's value.
 
-    ``parent_qual`` is an already-quoted qualifier with a trailing dot
-    (``'"customer".'`` for the base table, ``'"__link0".'`` for a join).
-    The field name passed :func:`_check_identifier`, so inlining it is safe.
+    ``parent`` is the base table's name or a join's alias (``customer``,
+    ``__link0``). The statement binds the tenant to its first parameter. The
+    field name passed :func:`_check_identifier`, so inlining it is safe.
     """
     column = _check_identifier("column", field_name)
     if storage == "column":
-        return f'{parent_qual}"{column}"'
-    return f"CAST({parent_qual}\"custom\" ->> '{column}' AS UUID)"
+        return f'"{parent}"."{column}"'
+    return custom_value_sql(column, "uuid", tenant="$1", table=parent)
 
 
 def _dot_alias(index: int) -> str:
@@ -309,12 +310,13 @@ def _dot_alias(index: int) -> str:
 
 
 def _compile_aliased_leaf(
-    *, spec: WriteSpec, alias: str, field_name: str, op: object, value: Any
+    *, spec: WriteSpec, alias: str, field_name: str, op: object, value: Any, tenant_id: UUID
 ) -> tuple[str, list[Any]]:
     """Compile one ``{field, op, value}`` leaf against an aliased table."""
     predicate = compile_filter(
         {"field": field_name, "op": op, "value": value},
         fields=_filter_fields(spec, table_alias=alias),
+        tenant_id=tenant_id,
     )
     assert predicate is not None
     sql, bound = compile_to_sql(predicate)
@@ -338,7 +340,6 @@ async def _dot_exists_sql(
     """
     del path  # inner leaf errors already carry the field; the 400 maps the same.
     aliases = [_dot_alias(index) for index in range(len(dot.hops))]
-    base_qual = f'"{base_bundle.table}".'
     final_alias = aliases[-1]
     final_bundle = dot.target
     final_key = dot.hops[-1].target_key
@@ -348,6 +349,7 @@ async def _dot_exists_sql(
         field_name=dot.final_name,
         op=op,
         value=value,
+        tenant_id=engine.tenant_id,
     )
     final_rec_sql, final_rec_params = await _record_clause(
         engine,
@@ -362,7 +364,7 @@ async def _dot_exists_sql(
     final_qualified = _qualified(final_bundle)
     if len(dot.hops) == 1:
         parent_ref = _link_ref_sql(
-            parent_qual=base_qual,
+            parent=base_bundle.table,
             storage=dot.hops[0].storage,
             field_name=dot.hops[0].link_name,
         )
@@ -393,7 +395,7 @@ async def _dot_exists_sql(
         table_alias=outer_alias,
     )
     inner_parent_ref = _link_ref_sql(
-        parent_qual=outer_alias_quoted,
+        parent=outer_alias,
         storage=dot.hops[1].storage,
         field_name=dot.hops[1].link_name,
     )
@@ -410,7 +412,7 @@ async def _dot_exists_sql(
     inner_body += f" AND ({_offset_placeholders(leaf_sql_raw, len(inner_params))})"
     inner_params.extend(leaf_params)
     outer_parent_ref = _link_ref_sql(
-        parent_qual=base_qual, storage=outer.storage, field_name=outer.link_name
+        parent=base_bundle.table, storage=outer.storage, field_name=outer.link_name
     )
     outer_body = (
         f'{outer_alias_quoted}"id" = {outer_parent_ref}'
@@ -726,8 +728,55 @@ class _SortPlan:
     fieldtype: FieldType
     is_dot: bool
     column: str | None  # base column when not dot
+    nullable: bool  # whether a row can sort as NULL (NULLs come last, both ways)
     expr_sql: str  # ORDER/keyset fragment with local $n (column or subquery)
     expr_params: list[Any]
+
+    @property
+    def order_sql(self) -> str:
+        """The ``ORDER BY`` terms, tie-breaker included (binds :attr:`expr_params`).
+
+        ``DESC`` alone puts NULLs first, and that is how an index descends.
+        ``NULLS LAST`` on a column without NULLs therefore changes no order but
+        keeps Postgres from using the index (ADR 0006).
+        """
+        nulls = " NULLS LAST" if self.nullable else ""
+        return f'{self.expr_sql} {self.direction.upper()}{nulls}, "id" ASC'
+
+
+async def _column_plan(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    *,
+    column: str,
+    direction: str,
+    fieldtype: FieldType,
+) -> _SortPlan:
+    """Order by a column of the listed table.
+
+    The table says whether the column can be NULL. Metadata does not: a field's
+    ``column`` block and a tenant's override make ``required`` differ from it,
+    and paging would skip the rows whose NULLs it does not expect.
+    """
+    # From Postgres 18 on, attnotnull is also true for a NOT VALID constraint, whose
+    # table may still hold NULLs: then ask pg_constraint.convalidated as well.
+    not_null = await engine.tx.connection.fetchval(
+        "SELECT attnotnull FROM pg_attribute"
+        " WHERE attrelid = to_regclass(format('%I.%I', $1::text, $2::text)) AND attname = $3",
+        bundle.schema,
+        bundle.table,
+        column,
+    )
+    return _SortPlan(
+        key=column,
+        direction=direction,
+        fieldtype=fieldtype,
+        is_dot=False,
+        column=column,
+        nullable=not not_null,
+        expr_sql=f'"{column}"',
+        expr_params=[],
+    )
 
 
 async def _resolve_sort(
@@ -740,14 +789,8 @@ async def _resolve_sort(
     """Resolve ``order_by`` to a base column or a dot-path scalar subquery."""
     raw = (order_by or "").strip()
     if not raw:
-        return _SortPlan(
-            key="modified_at",
-            direction="desc",
-            fieldtype="datetime",
-            is_dot=False,
-            column="modified_at",
-            expr_sql='"modified_at"',
-            expr_params=[],
+        return await _column_plan(
+            engine, bundle, column="modified_at", direction="desc", fieldtype="datetime"
         )
     if "," in raw:
         raise errors.ValidationError(
@@ -762,14 +805,8 @@ async def _resolve_sort(
     if "." not in name or name.startswith("custom."):
         column, resolved_direction, fieldtype = _parse_order_by(bundle.spec, order_by)
         await _require_flat_readable(engine, bundle, grants, name)
-        return _SortPlan(
-            key=column,
-            direction=resolved_direction,
-            fieldtype=fieldtype,
-            is_dot=False,
-            column=column,
-            expr_sql=f'"{column}"',
-            expr_params=[],
+        return await _column_plan(
+            engine, bundle, column=column, direction=resolved_direction, fieldtype=fieldtype
         )
     parts = name.split(".")
     if len(parts) not in (2, 3):
@@ -809,6 +846,7 @@ async def _resolve_sort(
         fieldtype=dot.fieldtype,
         is_dot=True,
         column=None,
+        nullable=True,
         expr_sql=expr_sql,
         expr_params=expr_params,
     )
@@ -823,21 +861,20 @@ async def _dot_sort_expr(
     target is hidden sorts as ``NULL`` instead of disappearing from the list.
     """
     aliases = [_dot_alias(index) for index in range(len(dot.hops))]
-    base_qual = f'"{base_bundle.table}".'
     froms = [
         f'{_qualified(hop.target)} AS "{alias}"'
         for hop, alias in zip(dot.hops, aliases, strict=True)
     ]
     parent_refs = [
         _link_ref_sql(
-            parent_qual=base_qual,
+            parent=base_bundle.table,
             storage=dot.hops[0].storage,
             field_name=dot.hops[0].link_name,
         )
     ]
     parent_refs.extend(
         _link_ref_sql(
-            parent_qual=f'"{aliases[index]}".',
+            parent=aliases[index],
             storage=hop.storage,
             field_name=hop.link_name,
         )

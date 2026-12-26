@@ -25,6 +25,10 @@ layout:
       - section: { id: sec_allocations, label: Allocations }
         children:
           - field: { id: f_allocations, field: allocations }
+            children:
+              - column: { id: c_allocation_invoice_type, field: invoice_type }
+              - column: { id: c_allocation_invoice_name, field: invoice_name }
+              - column: { id: c_allocation_allocated_amount, field: allocated_amount }
       - section: { id: sec_notes, label: Notes }
         children:
           - field: { id: f_remarks, field: remarks }

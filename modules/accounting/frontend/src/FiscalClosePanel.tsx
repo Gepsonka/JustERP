@@ -8,7 +8,9 @@ import {
   ConfirmDialog,
   Label,
   LinkWidget,
+  PendingLinksScope,
   StatusBadge,
+  useAfterLinks,
   type LinkOption,
 } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -57,6 +59,11 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
   const [pending, setPending] = useState<PendingAction | null>(null);
   const [retained, setRetained] = useState<string | null>(null);
   const queryClient = useQueryClient();
+  // Before the confirmation, so that nothing changes behind it.
+  const closing = useAfterLinks(() => {
+    if (typeof documentId !== "string" || retained === null) return;
+    ask({ kind: "close-year", id: documentId, label: t("accounting.close.title") });
+  });
 
   const reload = useCallback(async (yearId: string) => {
     try {
@@ -227,37 +234,37 @@ export function FiscalClosePanel(props: SlotProps): JSX.Element | null {
                 <>
                   <div className="min-w-52 flex-1 space-y-1">
                     <Label htmlFor="retained-account">{t("accounting.close.retained")}</Label>
-                    <LinkWidget
-                      def={{
-                        name: "retained_earnings_account",
-                        type: "link",
-                        label: t("accounting.close.retained"),
-                        target: "accounting.Account",
-                        options: {
-                          placeholder: t("accounting.close.retained_placeholder"),
-                        },
-                      }}
-                      value={retained}
-                      onChange={(value: unknown) =>
-                        setRetained(typeof value === "string" && value !== "" ? value : null)
-                      }
-                      disabled={busy}
-                      onSearch={(query: string, signal: AbortSignal): Promise<LinkOption[]> =>
-                        searchAccounts(query, signal)
-                      }
-                      loadLabel={(id: string, signal: AbortSignal): Promise<string | null> =>
-                        loadAccountLabel(id, signal)
-                      }
-                    />
+                    <PendingLinksScope links={closing.links}>
+                      <LinkWidget
+                        def={{
+                          name: "retained_earnings_account",
+                          type: "link",
+                          label: t("accounting.close.retained"),
+                          target: "accounting.Account",
+                          options: {
+                            placeholder: t("accounting.close.retained_placeholder"),
+                          },
+                        }}
+                        value={retained}
+                        onChange={(value: unknown) =>
+                          setRetained(typeof value === "string" && value !== "" ? value : null)
+                        }
+                        disabled={busy || closing.waiting}
+                        onSearch={(query: string, signal: AbortSignal): Promise<LinkOption[]> =>
+                          searchAccounts(query, signal)
+                        }
+                        loadLabel={(id: string, signal: AbortSignal): Promise<string | null> =>
+                          loadAccountLabel(id, signal)
+                        }
+                      />
+                    </PendingLinksScope>
                   </div>
                   <Button
                     type="button"
                     variant="outline"
                     size="sm"
-                    disabled={busy || retained === null}
-                    onClick={() =>
-                      ask({ kind: "close-year", id: yearId, label: t("accounting.close.title") })
-                    }
+                    disabled={busy || closing.waiting || retained === null}
+                    onClick={closing.run}
                   >
                     <CalendarCheck aria-hidden className="size-4" />
                     {t("accounting.close.title")}

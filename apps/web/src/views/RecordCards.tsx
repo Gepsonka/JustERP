@@ -7,7 +7,7 @@ import {
   type WorkflowDefinition,
 } from "@justerp/engine";
 import { Checkbox, StatusBadge, formatFieldValue } from "@justerp/ui";
-import type { JSX } from "react";
+import { useMemo, type JSX } from "react";
 import { Link } from "react-router-dom";
 import {
   badgeTone,
@@ -17,7 +17,7 @@ import {
   type ListRecord,
 } from "./listColumns.js";
 import { cardFields } from "./recordCardFields.js";
-import { useLinkTitles } from "./useLinkTitles.js";
+import { useTitledRecords } from "./useTitledRecords.js";
 
 export interface RecordCardsProps {
   entity: string;
@@ -47,18 +47,12 @@ export function RecordCards({
 }: RecordCardsProps): JSX.Element {
   const { t, language } = useI18n();
   const { status, details } = cardFields(meta, specs);
-  const linkTitle = useLinkTitles(
-    details.flatMap(({ field, type, def }) => {
-      const target = def?.target ?? def?.options?.target;
-      if (type !== "link" || target === undefined) return [];
-      const ids = records.map(({ record }) => record[field]);
-      return [{ target, ids: ids.filter((id): id is string => typeof id === "string") }];
-    }),
-  );
+  const fields = useMemo(() => specs.flatMap(({ def }) => def ?? []), [specs]);
+  const stored = useMemo(() => records.map(({ record }) => record), [records]);
+  const titled = useTitledRecords(fields, stored);
 
   function detailText(spec: ColumnSpec, record: Document): string {
     const value: unknown = record[spec.field];
-    if (spec.type === "link" && typeof value === "string") return linkTitle(value) ?? "…";
     if (spec.def === undefined) return formatCellValue(value);
     return formatFieldValue(spec.def, value, {
       locale: language,
@@ -81,7 +75,8 @@ export function RecordCards({
         {t("list.select_all")}
       </label>
       <ul className="flex flex-col gap-3" aria-label={`${meta.label} records`}>
-        {records.map(({ id, record }) => {
+        {records.map(({ id, record: raw }, index) => {
+          const record = titled[index] ?? raw;
           const name = recordName(record, id);
           const title = recordTitle(meta, record) ?? id;
           const state: unknown = status === undefined ? null : record[status.field];

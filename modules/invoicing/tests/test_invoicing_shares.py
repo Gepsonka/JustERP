@@ -16,8 +16,9 @@ from uuid import UUID, uuid4
 import pytest
 from erp_core.line_amounts import NOTHING, LineAmounts, LinePart, price_amounts
 from erp_invoicing.kinds import INVOICE_KINDS, SALES_INVOICE
-from erp_invoicing.shares import SourceShares, _Source, _Terms
+from erp_invoicing.shares import SourceShares, _Source
 from erp_invoicing.sources import document_source
+from erp_invoicing.terms import Terms
 
 try:
     from erp_sales.documents import _OrderLine, _OrderShares, _terms
@@ -87,7 +88,7 @@ class OrderLine:
 
     def _source(self, qty: Decimal, amounts: LineAmounts | None) -> _Source:
         return _Source(
-            _Terms.of(self.row, currency="USD"), self.row["tax_rate"], qty, amounts, *RULE
+            Terms.of(self.row, currency="USD"), self.row["tax_rate"], qty, amounts, *RULE
         )
 
     def _line(self, qty: Decimal, note: UUID | None) -> dict[str, Any]:

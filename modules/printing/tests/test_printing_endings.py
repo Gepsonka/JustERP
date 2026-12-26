@@ -143,19 +143,20 @@ async def test_a_failed_print_leaves_no_values_either(
 
 
 async def _anonymize(shop: Shop, customer_id: str) -> None:
+    scope = {"kind": "document", "entity": CUSTOMER, "document_id": customer_id}
     run = await shop.call(
         shop.admin,
         "POST",
         "/api/v1/compliance/anonymizations/preview",
         status=201,
-        json={"kind": "document", "entity": CUSTOMER, "document_id": customer_id},
+        json=scope,
     )
     await shop.call(
         shop.admin,
         "POST",
         "/api/v1/compliance/anonymizations/execute",
         status=200,
-        json={"run_id": run["id"], "confirmation": run["confirmation"]},
+        json={"run_id": run["id"], "confirmation": run["confirmation"], "scope": scope},
     )
 
 

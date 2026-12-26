@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { render, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
 import type { JSX, ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -47,6 +47,24 @@ const STATUS = {
   ],
 };
 
+const ACCOUNTS = [
+  { id: "acc-capital", account_name: "Share Capital", account_code: "3100" },
+  { id: "acc-retained", account_name: "Retained Earnings", account_code: "3200" },
+  { id: "acc-reserve", account_name: "Capital Reserve", account_code: "3300" },
+];
+
+/** While `held` is set, account searches wait for it. */
+const search: { held: Promise<void> | null; answer: () => void } = {
+  held: null,
+  answer: () => undefined,
+};
+
+function holdSearch(): void {
+  search.held = new Promise((resolve) => {
+    search.answer = resolve;
+  });
+}
+
 function stubBackend(failures: Record<string, string> = {}): { calls: string[] } {
   const calls: string[] = [];
   vi.stubGlobal(
@@ -62,6 +80,14 @@ function stubBackend(failures: Record<string, string> = {}): { calls: string[] }
             json: async () => ({ detail }),
           };
         }
+      }
+      if (url.includes("/accounting.Account/search")) {
+        await search.held;
+        const text = new URL(url, "http://localhost").searchParams.get("q") ?? "";
+        const items = ACCOUNTS.filter(({ account_name }) =>
+          account_name.toLowerCase().includes(text.toLowerCase()),
+        );
+        return Response.json({ items });
       }
       if (url.endsWith("/status")) {
         return {
@@ -97,6 +123,7 @@ function shellFor(node: ReactNode): JSX.Element {
 }
 
 afterEach(() => {
+  search.held = null;
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -145,5 +172,58 @@ describe("FiscalClosePanel", () => {
     await screen.findByText("2026-02");
     const closeYear = screen.getByRole("button", { name: "accounting.close.title" });
     expect(closeYear).toBeDisabled();
+  });
+
+  describe("the account for the year's result", () => {
+    const account = (): HTMLElement =>
+      screen.getByRole("combobox", { name: "accounting.close.retained" });
+    const closeYear = (): HTMLElement =>
+      screen.getByRole("button", { name: "accounting.close.title" });
+
+    async function typeAccount(user: UserEvent, text: string): Promise<void> {
+      act(() => account().focus());
+      await user.keyboard(`${text}{Tab}`);
+    }
+
+    async function pickShareCapital(user: UserEvent): Promise<void> {
+      await screen.findByText("2026-02");
+      await typeAccount(user, "share");
+      await waitFor(() => expect(closeYear()).toBeEnabled());
+    }
+
+    it("is the one typed last, and known before the confirmation opens", async () => {
+      const user = userEvent.setup();
+      const { calls } = stubBackend();
+      render(shell());
+      await pickShareCapital(user);
+      holdSearch();
+      await typeAccount(user, "retained");
+      await user.click(closeYear());
+      expect(closeYear()).toBeDisabled();
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+      search.answer();
+      expect(await screen.findByRole("alertdialog")).toBeVisible();
+      await user.click(screen.getByRole("button", { name: "accounting.close.confirm_action" }));
+      await waitFor(() =>
+        expect(calls).toContain(
+          "POST /api/v1/accounting/years/year-1/close?retained_earnings_account=acc-retained",
+        ),
+      );
+    });
+
+    it.each(["capital", "zzz"])("asks nothing while “%s” is unclear", async (text) => {
+      const user = userEvent.setup();
+      stubBackend();
+      render(shell());
+      await pickShareCapital(user);
+      holdSearch();
+      await typeAccount(user, text);
+      await user.click(closeYear());
+      search.answer();
+      expect(await screen.findByRole("alert")).toBeVisible();
+      await waitFor(() => expect(closeYear()).toBeEnabled());
+      await user.click(closeYear());
+      expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    });
   });
 });

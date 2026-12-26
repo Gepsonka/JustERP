@@ -3,13 +3,12 @@
  *
  * Shapes mirror `erp_import_export` (served at the stable `api_prefix`
  * `/api/v1/import_export/...`): preview upload, confirmed run, job
- * status, error-report and export downloads. The shell owns auth — the
- * bearer token comes from the session store exactly like the webhooks
- * module client — and failures surface as engine `ApiError`, so the
- * dialogs share the kernel's error renderer (403 reads as a permission
+ * status, error-report and export downloads. Requests go through the
+ * engine's module request helper, and failures surface as engine `ApiError`,
+ * so the dialogs share the kernel's error renderer (403 reads as a permission
  * message, 400 carries the field errors).
  */
-import { ApiError, useSessionStore } from "@justerp/engine";
+import { ApiError, readModuleFile, sendModuleRequest, type ModuleFile } from "@justerp/engine";
 
 /** Stable module mount (manifest `api_prefix`, issue #223). */
 const BASE = "/api/v1/import_export";
@@ -97,12 +96,7 @@ export interface StartExportResult {
   summary: { rows: number; format: string; truncated: boolean };
 }
 
-/** A downloaded result file: payload plus the server's filename. */
-export interface DownloadedFile {
-  blob: Blob;
-  filename: string;
-  contentType: string;
-}
+export type DownloadedFile = ModuleFile;
 
 /** Import/export job cache keys (`/api/v1/import_export/...`, issue #223). */
 export const transferKeys = {
@@ -111,17 +105,8 @@ export const transferKeys = {
     [...transferKeys.all, kind, entity, jobId] as const,
 };
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
-
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const token = useSessionStore.getState().accessToken;
-  return {
-    ...(extra ?? {}),
-
-    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-  };
-}
 
 function errorMessage(body: unknown, fallback: string): string {
   if (typeof body === "object" && body !== null) {
@@ -163,10 +148,7 @@ function fieldErrorsFrom(body: unknown): { field: string; message: string }[] {
 }
 
 async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
-  const response = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: authHeaders(init?.headers),
-  });
+  const response = await sendModuleRequest(`${BASE}${path}`, init);
   if (response.status === 404) throw new ApiError(404, "Not found (may be another tenant's job)");
   if (response.status === 403) {
     throw new ApiError(403, errorMessage(await parseBody(response), "Request failed: 403"));
@@ -187,10 +169,7 @@ async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
 }
 
 async function download(path: string, init?: ApiRequestInit): Promise<DownloadedFile> {
-  const response = await fetch(`${BASE}${path}`, {
-    ...init,
-    headers: authHeaders(init?.headers),
-  });
+  const response = await sendModuleRequest(`${BASE}${path}`, init);
   if (!response.ok) {
     let message = `Request failed: ${response.status}`;
     try {
@@ -200,13 +179,7 @@ async function download(path: string, init?: ApiRequestInit): Promise<Downloaded
     }
     throw new ApiError(response.status, message);
   }
-  const disposition = response.headers.get("content-disposition") ?? "";
-  const match = /filename="([^"]+)"/.exec(disposition);
-  return {
-    blob: await response.blob(),
-    filename: match?.[1] ?? "download",
-    contentType: response.headers.get("content-type") ?? "application/octet-stream",
-  };
+  return readModuleFile(response);
 }
 
 /**

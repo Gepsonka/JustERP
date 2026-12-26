@@ -142,6 +142,12 @@ reason = "Posting must count every submitted payment of an invoice, also those t
 findings = 1
 
 [[allow]]
+path = "modules/purchasing/src/erp_purchasing/receipt_drafts.py"
+scope = "ReceiptDrafts.load"
+reason = "A new receipt must count every draft of an order that the caller then reads through the document API; the names of drafts are read through the document API."
+findings = 1
+
+[[allow]]
 path = "modules/purchasing/src/erp_purchasing/hooks.py"
 scope = "_order_lines"
 reason = "Submit and receipt hooks read the lines of the order being processed."
@@ -168,13 +174,13 @@ findings = 2
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.lines_of"
-reason = "Only invoicing's conversions call it, for a source the caller read through the document API first."
+reason = "Only invoicing's conversions call it, for the lines of a source the caller has just read through the document API: to lock them, and to bill them once it is read again."
 findings = 2
 
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.lock_lines"
-reason = "Locks the source lines a submitted invoice names, so that two invoices cannot bill one quantity; it returns nothing."
+reason = "Locks the source lines an invoice names or a conversion bills, so that two invoices cannot bill one quantity; it returns nothing."
 findings = 2
 
 [[allow]]
@@ -187,6 +193,18 @@ findings = 1
 path = "modules/sales/src/erp_sales/documents.py"
 scope = "recalculate_totals"
 reason = "Sums the lines of the document being saved, inside its own write."
+findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
+scope = "lock_order_lines"
+reason = "Locks the lines of an order the caller has just read through the document API; it returns nothing."
+findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
+scope = "drafts_delivering"
+reason = "Finds the draft notes in the way of a delivery; their names are read through the document API, and drafts the caller cannot see are only counted as others."
 findings = 1
 
 [[allow]]
@@ -228,13 +246,13 @@ findings = 2
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.lines_of"
-reason = "Only invoicing's conversions call it, for a source the caller read through the document API first."
+reason = "Only invoicing's conversions call it, for the lines of a source the caller has just read through the document API: to lock them, and to bill them once it is read again."
 findings = 2
 
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.lock_lines"
-reason = "Locks the source lines a submitted invoice names, so that two invoices cannot bill one quantity; it returns nothing."
+reason = "Locks the source lines an invoice names or a conversion bills, so that two invoices cannot bill one quantity; it returns nothing."
 findings = 2
 
 [[allow]]

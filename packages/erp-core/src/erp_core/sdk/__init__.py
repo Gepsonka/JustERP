@@ -61,6 +61,11 @@ Surface:
   record clause;
 - **the hook ``before_transition``** (since 1.9.0) — refuses a workflow step
   with the module's own message (:mod:`erp_core.hooks`);
+- **the order of a list as SQL** (since 1.10.0) — ``order_sql`` on
+  :class:`SortPlan`, which lets the query use the sort's index;
+- **the rows of a new document** (since 1.11.0) — ``new_rows`` on
+  :class:`HookContext`, for a ``before_insert`` hook that locks what they
+  refer to;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -217,7 +222,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.9.0"
+SDK_VERSION = "1.11.0"
 
 
 # ---------------------------------------------------------------------------
