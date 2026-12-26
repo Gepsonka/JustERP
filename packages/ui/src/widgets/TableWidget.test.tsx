@@ -116,6 +116,22 @@ describe("TableWidget", () => {
     expect(screen.getByRole("alert")).toHaveTextContent("Need one row");
   });
 
+  it("shows a cell's validation message, and keeps the focus when typing clears it", async () => {
+    const user = userEvent.setup();
+    const table = (rowErrors: (Record<string, string> | undefined)[]) => (
+      <TableWidget def={def()} value={rows} onChange={vi.fn()} rowErrors={rowErrors} />
+    );
+    const { rerender } = render(table([{ item: "Item is required" }]));
+
+    const cell = screen.getByLabelText("Item row 1");
+    expect(cell).toHaveAttribute("aria-invalid", "true");
+    expect(cell).toHaveAccessibleDescription("Item is required");
+    await user.click(cell);
+    rerender(table([]));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Item row 1")).toHaveFocus();
+  });
+
   it("keeps decimal cells as exact strings", async () => {
     const decimalDef = def({
       options: {
@@ -178,7 +194,7 @@ describe("TableWidget locale", () => {
     fireEvent.change(input, { target: { value: "1 234,56" } });
     expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
     fireEvent.change(input, { target: { value: "1.234,56" } });
-    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1.234,56" }]);
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
   });
 
   it("uses en-US separators in the reverse locale combination", () => {

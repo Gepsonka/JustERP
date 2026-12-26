@@ -1,14 +1,19 @@
-import { screen, waitFor } from "@testing-library/react";
+import { useSessionStore } from "@justerp/engine";
+import { notifyManager, type QueryClient } from "@tanstack/react-query";
+import { act, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AppRoutes } from "../App.js";
 import { companyMeta, companyRecords, customerMeta, customerRecords } from "../test/fixtures.js";
-import { FakeAuthSidecar } from "../test/msw/auth.js";
+import { FakeAuthSidecar, fakeJwt } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
-import { renderWithProviders } from "../test/render.js";
+import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { AuthProvider } from "./auth.js";
+import { getAuthClient } from "./authClient.js";
+import { refreshAccessToken } from "./session.js";
+import { announceSession, onSessionEvent, type SessionEvent } from "./sessionChannel.js";
 
 const ENTITY = "test.Customer";
 let sidecar = new FakeAuthSidecar();
@@ -128,11 +133,16 @@ describe("auth shell", () => {
     link.rel = "icon";
     link.href = "blob:previous-tenant";
     document.head.appendChild(link);
+    window.localStorage.setItem("justerp-tenant-theme:tenant-1", "{}");
 
     await user.click(screen.getByRole("button", { name: /sign out/i }));
     expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
     expect(document.getElementById("justerp-favicon")).toBeNull();
     expect(sidecar.callsTo("sign-out")).toHaveLength(1);
+    // Nothing of the user stays behind on a shared device.
+    await waitFor(() =>
+      expect(window.localStorage.getItem("justerp-tenant-theme:tenant-1")).toBeNull(),
+    );
   });
 
   it("returns to the ?next= path after sign-in", async () => {
@@ -147,6 +157,152 @@ describe("auth shell", () => {
     await user.click(screen.getByRole("button", { name: "Sign in" }));
 
     expect(await screen.findByRole("heading", { name: "New Customer" })).toBeVisible();
+  });
+});
+
+describe("the end of a session", () => {
+  function storeTraces(): void {
+    window.localStorage.setItem("justerp-last-tenant", "tenant-1");
+    window.localStorage.setItem("justerp-tenant-theme:tenant-1", "{}");
+  }
+  const traces = (): string[] =>
+    Object.keys(window.localStorage).filter((key) => key.startsWith("justerp-tenant"));
+
+  async function openList(): Promise<QueryClient> {
+    sidecar.signedIn = true;
+    const queryClient = testQueryClient();
+    renderWithProviders(
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>,
+      { route: "/app/test.Customer", queryClient },
+    );
+    expect(await screen.findByText("Acme", { selector: "td *" })).toBeVisible();
+    storeTraces();
+    return queryClient;
+  }
+  const records = (queryClient: QueryClient): unknown[] =>
+    queryClient.getQueriesData({ queryKey: ["resource"] }).flatMap(([, data]) => data ?? []);
+
+  it("clears this tab when another tab signs out", async () => {
+    const queryClient = await openList();
+    expect(records(queryClient)).not.toEqual([]);
+
+    announceSession({ type: "signed-out" });
+
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+    expect(records(queryClient)).toEqual([]);
+    expect(traces()).toEqual([]);
+  });
+
+  it("clears this tab when a refresh finds the session gone", async () => {
+    const queryClient = await openList();
+    sidecar.signedIn = false;
+
+    await act(() => refreshAccessToken());
+
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+    expect(records(queryClient)).toEqual([]);
+  });
+
+  it("drops the previous user's screens when somebody else signs in in another tab", async () => {
+    await openList();
+    const form = vi.fn();
+    useSessionStore.subscribe((state) => {
+      form(state.userId);
+    });
+    sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
+    server.use(
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-2", tenant_id: "tenant-1" })),
+    );
+
+    announceSession({ type: "signed-in", userId: "user-2" });
+
+    await waitFor(() => expect(useSessionStore.getState().tenantId).toBe("tenant-1"));
+    await waitFor(() => expect(useSessionStore.getState().userId).toBe("user-2"));
+    // Through signed-out, so that no form or list of the first user survives.
+    expect(form.mock.calls.map(([userId]) => userId as unknown)[0]).toBeNull();
+    expect(traces()).toEqual([]);
+  });
+
+  it("does not bring a session back with an answer that was still under way", async () => {
+    await openList();
+    let answer: () => void = () => undefined;
+    server.use(
+      http.get("*/auth/token", async () => {
+        await new Promise<void>((resolve) => (answer = resolve));
+        return HttpResponse.json({ token: fakeJwt({ tenant_id: "tenant-1" }) });
+      }),
+    );
+    const refresh = refreshAccessToken();
+    await waitFor(() => expect(answer).toHaveLength(0));
+    announceSession({ type: "signed-out" });
+    await waitFor(() => expect(useSessionStore.getState().userId).toBeNull());
+    answer();
+    await refresh.catch(() => undefined);
+
+    expect(useSessionStore.getState().accessToken).toBeNull();
+  });
+
+  it("lets a sign-in win over a late answer that nobody was signed in", async () => {
+    // The sidecar's client answers its questions one after the other, so the
+    // late answer has to come from the client itself.
+    let answerFirst: () => void = () => undefined;
+    const getUser = vi
+      .spyOn(getAuthClient(), "getUser")
+      .mockResolvedValue(null)
+      .mockReturnValueOnce(new Promise((resolve) => (answerFirst = () => resolve(null))));
+    server.use(
+      http.get("/api/v1/me", async () => {
+        // The first question is answered while the sign-in is under way.
+        answerFirst();
+        await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+        return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" });
+      }),
+    );
+    const page = (
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>
+    );
+    // Mounted twice, like strict mode does in development.
+    renderWithProviders(page, { route: "/login", signedIn: false }).unmount();
+    renderWithProviders(page, { route: "/login", signedIn: false });
+    const user = userEvent.setup();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Sign in" })).toBeEnabled());
+    await user.type(screen.getByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+
+    expect(await screen.findByRole("heading", { name: "Company" })).toBeVisible();
+    expect(getUser).toHaveBeenCalledTimes(2);
+    getUser.mockRestore();
+  });
+
+  it("clears what an expired session left on the device", async () => {
+    storeTraces();
+    renderWithProviders(
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>,
+      { route: "/login", signedIn: false },
+    );
+    await waitFor(() => expect(traces()).toEqual([]));
+  });
+
+  it("tells the other tabs", async () => {
+    const heard: SessionEvent[] = [];
+    const stop = onSessionEvent((event) => heard.push(event));
+    const user = userEvent.setup();
+    await openList();
+    await user.click(screen.getByRole("button", { name: /sign out/i }));
+    await waitFor(() => expect(heard).toContainEqual({ type: "signed-out" }));
+
+    await user.type(await screen.findByLabelText(/email/i), "test@example.com");
+    await user.type(screen.getByLabelText(/password/i), "secret");
+    await user.click(screen.getByRole("button", { name: "Sign in" }));
+    await waitFor(() => expect(heard).toContainEqual({ type: "signed-in", userId: "user-1" }));
+    stop();
   });
 });
 

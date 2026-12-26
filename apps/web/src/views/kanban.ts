@@ -1,4 +1,11 @@
-import type { Document, EntityMeta, FieldDef, KanbanConfig, LayoutNode } from "@justerp/engine";
+import {
+  choiceList,
+  type Document,
+  type EntityMeta,
+  type FieldDef,
+  type KanbanConfig,
+  type LayoutNode,
+} from "@justerp/engine";
 
 /** Fallback page size when the layout sets no `card_limit`. */
 export const DEFAULT_CARD_LIMIT = 20;
@@ -23,13 +30,9 @@ export function parseKanbanConfig(layout: LayoutNode[] | null): KanbanConfig | n
   return findKanban(layout);
 }
 
-/** Select choices in declared order; bare strings become `{value,label}` pairs. */
+/** Stored values of a select's choices, in declared order. */
 export function groupChoices(field: FieldDef | undefined): string[] {
-  const choices = field?.options?.choices ?? [];
-  return choices.map((choice) =>
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string, @typescript-eslint/no-unnecessary-condition -- the value is a JSON scalar at runtime; String() is the intended conversion; runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    typeof choice === "string" ? choice : (choice.value ?? String(choice)),
-  );
+  return choiceList(field).map((choice) => choice.value);
 }
 
 /** Column key for one record: the raw group value, or Unassigned when empty. */

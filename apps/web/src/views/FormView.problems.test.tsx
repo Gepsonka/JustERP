@@ -1,0 +1,501 @@
+/** Failed saves are seen, live updates never touch an open edit (#108). */
+import {
+  I18nProvider,
+  useSessionStore,
+  type CompiledView,
+  type EntityMeta,
+  type WorkflowDefinition,
+} from "@justerp/engine";
+import { notifyManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent, { type UserEvent } from "@testing-library/user-event";
+import { http, HttpResponse } from "msw";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NavigationGuard } from "../app/NavigationGuard.js";
+import { fakeBackend } from "../test/msw/handlers.js";
+import { server } from "../test/msw/server.js";
+import {
+  ITEM,
+  itemMeta,
+  itemRecords,
+  ORDER,
+  orderFormView,
+  orderMeta,
+  orderRecords,
+} from "../test/orderFixtures.js";
+import { renderWithProviders, testI18nMessages, testQueryClient } from "../test/render.js";
+import { usePhoneViewport } from "../test/viewport.js";
+import { FormView } from "./FormView.js";
+
+type Doc = Record<string, unknown>;
+interface SaveError {
+  status: number;
+  body: Doc;
+}
+
+const PATH = `/api/v1/resource/${ORDER}/order-1`;
+const requiredReference: EntityMeta = {
+  ...orderMeta,
+  fields: orderMeta.fields.map((field) =>
+    field.name === "reference" ? { ...field, required: true } : field,
+  ),
+};
+
+const workflow: WorkflowDefinition = {
+  workflow: "W",
+  entity: ORDER,
+  state_field: "workflow_state",
+  initial_state: "Draft",
+  states: [{ name: "Draft", docstatus: 0, edit_roles: [] }],
+  transitions: [{ name: "Approve", from: "Draft", to: "Draft", roles: ["Sales User"] }],
+};
+
+/** The document as the server has it; tests change it like a colleague would. */
+let stored: Doc;
+let saved: Doc[];
+let failWith: SaveError | null;
+let queryClient: ReturnType<typeof testQueryClient>;
+
+function openOrder(
+  options: { meta?: EntityMeta; formView?: CompiledView; workflow?: WorkflowDefinition } = {},
+): void {
+  const meta = { ...(options.meta ?? requiredReference), workflow: options.workflow ?? null };
+  server.use(
+    // First match wins: these play the server that other users change too.
+    http.get(PATH, () => HttpResponse.json(stored)),
+    http.patch(PATH, async ({ request }) => {
+      if (failWith !== null) return HttpResponse.json(failWith.body, { status: failWith.status });
+      const body = (await request.json()) as Doc;
+      if (body.version !== stored.version) {
+        return HttpResponse.json({ title: "modified concurrently" }, { status: 409 });
+      }
+      saved.push(body);
+      stored = { ...stored, ...body, version: Number(stored.version) + 1 };
+      return HttpResponse.json(stored);
+    }),
+    ...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }),
+    ...fakeBackend(ORDER, { meta, formView: options.formView ?? orderFormView, records: [] }),
+  );
+  renderWithProviders(<FormView entity={ORDER} documentId="order-1" />, { queryClient });
+}
+
+/** A colleague saves; the live hint makes this page refetch. */
+async function colleagueSaves(change: Doc): Promise<void> {
+  stored = { ...stored, ...change, version: Number(stored.version) + 1 };
+  await act(async () => {
+    await queryClient.invalidateQueries();
+    // The components hear about the answer in the client's next turn.
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+}
+
+async function openRow(user: UserEvent, row: number): Promise<HTMLElement> {
+  await user.click(await screen.findByRole("button", { name: new RegExp(`Edit row ${row}`) }));
+  return screen.findByRole("dialog");
+}
+
+function save(user: UserEvent): Promise<void> {
+  return user.click(screen.getByRole("button", { name: "Save" }));
+}
+
+/** The form's own message; other panels may show alerts of theirs. */
+async function findProblem(text: string): Promise<HTMLElement> {
+  const alert = (await screen.findByText(new RegExp(text))).closest<HTMLElement>('[role="alert"]');
+  if (alert === null) throw new Error("the message is not an alert");
+  return alert;
+}
+
+const LINES = orderRecords[0]?.lines as Doc[];
+
+beforeEach(() => {
+  stored = { ...orderRecords[0] };
+  saved = [];
+  failWith = null;
+  queryClient = testQueryClient();
+  Element.prototype.scrollIntoView = vi.fn();
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
+
+describe("live updates while a row is open", () => {
+  beforeEach(usePhoneViewport);
+
+  it("never moves the typed value to another row when a colleague removes this one", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    const sheet = await openRow(user, 1);
+    const quantity = within(sheet).getByRole("textbox", { name: /Quantity/ });
+    await user.clear(quantity);
+    await user.type(quantity, "999");
+
+    await colleagueSaves({ lines: LINES.slice(1) });
+
+    expect(sheet).toHaveTextContent("Lines: row 1 of 2");
+    expect(quantity).toHaveValue("999");
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    expect(
+      await screen.findByRole("alertdialog", { name: /changed by someone else/i }),
+    ).toBeInTheDocument();
+    await save(user);
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(saved).toEqual([]);
+    expect(stored.lines).toEqual(LINES.slice(1));
+  });
+
+  it("does not overwrite a colleague's change to the same row", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    const sheet = await openRow(user, 1);
+    await user.type(within(sheet).getByRole("textbox", { name: /Quantity/ }), "0");
+    const theirs = [{ ...LINES[0], qty: "77" }, LINES[1]];
+
+    await colleagueSaves({ lines: theirs });
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await save(user);
+
+    await waitFor(() =>
+      expect(screen.getByRole("alertdialog", { name: /changed by someone else/i })).toHaveFocus(),
+    );
+    expect(stored.lines).toEqual(theirs);
+  });
+
+  it("holds an update back while a row is only being read, and shows it afterwards", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    const sheet = await openRow(user, 1);
+
+    await colleagueSaves({ lines: [LINES[1], { ...LINES[0], qty: "5" }] });
+    // The rows behind the sheet stay as they are, in number and in order.
+    expect(sheet).toHaveTextContent("Lines: row 1 of 2");
+    expect(within(sheet).getByRole("textbox", { name: /Quantity/ })).toHaveValue("4");
+
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    expect(await screen.findByRole("button", { name: /Edit row 2.*Quantity 5/ })).toBeVisible();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+  });
+});
+
+describe("live updates while a number field is typed into", () => {
+  it("keeps the typed amount and raises the conflict", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    const amount = await screen.findByRole("textbox", { name: "Tax total" });
+    await user.clear(amount);
+    await user.type(amount, "9");
+
+    await colleagueSaves({ tax_total: "3.00" });
+
+    expect(amount).toHaveValue("9");
+    expect(
+      await screen.findByRole("alertdialog", { name: /changed by someone else/i }),
+    ).toBeInTheDocument();
+  });
+});
+
+describe.each(["phone", "desktop"])("a failed save on a %s", (device) => {
+  beforeEach(() => {
+    if (device === "phone") usePhoneViewport();
+  });
+
+  async function change(user: UserEvent, text: string): Promise<HTMLElement> {
+    const reference = await screen.findByRole("textbox", { name: /Reference/ });
+    await user.clear(reference);
+    if (text !== "") await user.type(reference, text);
+    return reference;
+  }
+
+  it("moves to the first invalid field", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    const reference = await change(user, "");
+    await save(user);
+
+    await waitFor(() => expect(reference).toHaveFocus());
+    expect(vi.mocked(Element.prototype.scrollIntoView).mock.instances).toContain(reference);
+  });
+
+  it("moves to a field the server refused", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    const reference = await change(user, "Taken");
+    failWith = {
+      status: 400,
+      body: { title: "Invalid", errors: [{ field: "reference", message: "is taken" }] },
+    };
+    await save(user);
+
+    await waitFor(() => expect(reference).toHaveFocus());
+    expect(reference).toHaveAccessibleDescription("is taken");
+  });
+
+  it("moves to the server's message", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    await change(user, "X");
+    failWith = { status: 500, body: { title: "Out of paper" } };
+    await save(user);
+
+    const problem = await findProblem("Out of paper");
+    await waitFor(() => expect(problem).toHaveFocus());
+  });
+
+  it("moves to the conflict notice", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    await change(user, "X");
+    stored = { ...stored, version: 7 };
+    await save(user);
+
+    const notice = await screen.findByRole("alertdialog", { name: /changed by someone else/i });
+    await waitFor(() => expect(notice.contains(document.activeElement)).toBe(true));
+  });
+
+  it("moves to the message of a failed workflow action", async () => {
+    const user = userEvent.setup();
+    openOrder({ workflow });
+    act(() => useSessionStore.setState({ roles: ["Sales User"] }));
+    server.use(
+      http.post(`${PATH}/actions/Approve`, () =>
+        HttpResponse.json({ title: "Not your turn" }, { status: 403 }),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+    const problem = await findProblem("Not your turn");
+    await waitFor(() => expect(problem).toHaveFocus());
+  });
+});
+
+describe("problems that are not on screen", () => {
+  it("names a problem in a field the layout does not show", async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, reference: null };
+    openOrder({
+      formView: {
+        ...orderFormView,
+        layout: [{ field: { id: "f_currency", field: "currency_code" } }],
+      },
+    });
+    await user.type(await screen.findByRole("textbox", { name: "Currency" }), "X");
+    await save(user);
+
+    const problem = await findProblem("Reference is required");
+    await waitFor(() => expect(problem).toHaveFocus());
+  });
+
+  it("opens the tab that holds the problem", async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, reference: null };
+    openOrder({
+      formView: {
+        ...orderFormView,
+        layout: [
+          {
+            tab: { id: "root", label: "Order" },
+            children: [
+              {
+                tab: { id: "money", label: "Money" },
+                children: [{ field: { id: "f_currency", field: "currency_code" } }],
+              },
+              {
+                tab: { id: "more", label: "More" },
+                children: [{ field: { id: "f_reference", field: "reference" } }],
+              },
+            ],
+          },
+        ],
+      },
+    });
+    await user.type(await screen.findByRole("textbox", { name: "Currency" }), "X");
+    await save(user);
+
+    await waitFor(() => expect(screen.getByRole("textbox", { name: /Reference/ })).toHaveFocus());
+    expect(screen.getByRole("tab", { name: "More" })).toHaveAttribute("aria-selected", "true");
+  });
+});
+
+describe("problems inside a row", () => {
+  it("marks the card, and explains the problem at the field in the sheet", async () => {
+    usePhoneViewport();
+    const user = userEvent.setup();
+    openOrder();
+    const sheet = await openRow(user, 2);
+    await user.clear(within(sheet).getByRole("textbox", { name: /Quantity/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await save(user);
+
+    const card = screen.getByRole("button", { name: /Edit row 2/ });
+    await waitFor(() => expect(card).toHaveFocus());
+    expect(card).toHaveTextContent("Quantity is required");
+    expect(screen.getByRole("button", { name: /Edit row 1/ })).not.toHaveTextContent("required");
+    await user.click(card);
+    expect(await screen.findByRole("textbox", { name: /Quantity/ })).toHaveAccessibleDescription(
+      "Quantity is required",
+    );
+    expect(saved).toEqual([]);
+  });
+
+  it("puts a server error for a cell into the grid where it belongs", async () => {
+    failWith = {
+      status: 400,
+      body: { title: "Invalid", errors: [{ field: "lines[1].qty", message: "is too much" }] },
+    };
+    const user = userEvent.setup();
+    openOrder();
+    await user.type(await screen.findByLabelText("Quantity row 2"), "0");
+    await save(user);
+
+    await waitFor(() => expect(screen.getByLabelText("Quantity row 2")).toHaveFocus());
+    expect(screen.getByLabelText("Quantity row 2")).toHaveAccessibleDescription("is too much");
+    expect(screen.getByLabelText("Quantity row 1")).not.toHaveAccessibleDescription();
+  });
+});
+
+describe("a form without changes", () => {
+  it("does not count as changed when a new one shows read-only fields", async () => {
+    const meta: EntityMeta = {
+      ...orderMeta,
+      fields: orderMeta.fields.map((field) =>
+        field.name === "tax_total" ? { ...field, read_only: true } : field,
+      ),
+    };
+    server.use(...fakeBackend(ORDER, { meta, formView: orderFormView, records: [] }));
+    renderWithProviders(<FormView entity={ORDER} documentId={null} />);
+    expect(await screen.findByRole("textbox", { name: "Tax total" })).toBeDisabled();
+    // Typing and taking it back makes the form compare itself with its start.
+    const user = userEvent.setup();
+    const total = screen.getByRole("textbox", { name: "Grand total" });
+    await user.type(total, "5");
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.clear(total);
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("is clean again after an edit was taken back, with a computed field on it", async () => {
+    openOrder({
+      meta: {
+        ...orderMeta,
+        fields: [...orderMeta.fields, { name: "margin", type: "computed", label: "Margin" }],
+      },
+      formView: {
+        ...orderFormView,
+        layout: [...orderFormView.layout, { field: { id: "f_margin", field: "margin" } }],
+      },
+    });
+    const user = userEvent.setup();
+    const total = await screen.findByRole("textbox", { name: "Tax total" });
+    await user.type(total, "5");
+    expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
+    await user.type(total, "{Backspace}");
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+});
+
+describe("a workflow action with unsaved input", () => {
+  /** What the server was asked to do, in order. */
+  let calls: Doc[];
+
+  async function openEdited(user: UserEvent, text: string): Promise<HTMLElement> {
+    calls = [];
+    openOrder({ workflow });
+    act(() => useSessionStore.setState({ roles: ["Sales User"] }));
+    server.use(
+      http.post(`${PATH}/actions/Approve`, async ({ request }) => {
+        const body = (await request.json()) as Doc;
+        calls.push({ ...body, on: stored.reference });
+        stored = { ...stored, version: Number(stored.version) + 1 };
+        return HttpResponse.json(stored);
+      }),
+    );
+    const reference = await screen.findByRole("textbox", { name: /Reference/ });
+    await user.clear(reference);
+    if (text !== "") await user.type(reference, text);
+    return reference;
+  }
+
+  it("saves first and acts on the saved version", async () => {
+    const user = userEvent.setup();
+    const version = Number(stored.version);
+    const reference = await openEdited(user, "Corrected");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    await waitFor(() => expect(calls).toEqual([{ version: version + 1, on: "Corrected" }]));
+    expect(saved).toHaveLength(1);
+    await waitFor(() => expect(reference).toBeEnabled());
+    expect(reference).toHaveValue("Corrected");
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("does not save when there is nothing to save", async () => {
+    const user = userEvent.setup();
+    const reference = await openEdited(user, String(stored.reference));
+    await waitFor(() => expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(saved).toEqual([]);
+    expect(reference).toBeInTheDocument();
+  });
+
+  it("does not run when the input is invalid, and shows where", async () => {
+    const user = userEvent.setup();
+    const reference = await openEdited(user, "");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(reference).toHaveFocus());
+    expect(calls).toEqual([]);
+  });
+
+  it("does not run when the server refuses the save, and keeps the input", async () => {
+    const user = userEvent.setup();
+    failWith = { status: 500, body: { title: "Out of paper" } };
+    const reference = await openEdited(user, "Mine");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    const problem = await findProblem("Out of paper");
+    await waitFor(() => expect(problem).toHaveFocus());
+    expect(calls).toEqual([]);
+    expect(reference).toHaveValue("Mine");
+    expect(reference).toBeEnabled();
+  });
+});
+
+describe("a new record", () => {
+  it("opens its own page after saving, without a question", async () => {
+    const created = { ...orderRecords[0], id: "order-9" };
+    server.use(
+      http.post(`/api/v1/resource/${ORDER}`, () => HttpResponse.json(created, { status: 201 })),
+      ...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }),
+      ...fakeBackend(ORDER, { meta: orderMeta, formView: orderFormView, records: [created] }),
+    );
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/new",
+          element: (
+            <>
+              <FormView entity={ORDER} documentId={null} />
+              <NavigationGuard />
+            </>
+          ),
+        },
+        { path: "/app/:entity/:id", element: <h1>Its own page</h1> },
+      ],
+      { initialEntries: ["/new"] },
+    );
+    useSessionStore.getState().setSession({ tenantId: "t", userId: "u", accessToken: "token" });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "New");
+    await save(user);
+    expect(await screen.findByRole("heading", { name: "Its own page" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/app/${ORDER}/order-9`);
+  });
+});

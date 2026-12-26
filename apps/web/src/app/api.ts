@@ -4,6 +4,20 @@ import { getAuthClient } from "./authClient.js";
 let cached: ApiClient | null = null;
 let apiLanguage: string | null = null;
 
+/** What the session does about a refused token (`session.ts` connects itself). */
+interface SessionLink {
+  /** A newer token for the same user and tenant, or null; rejects when either changed. */
+  renewToken: (refused: string, isWrite: boolean) => Promise<string | null>;
+  /** True when the page must stay although the API refuses its token. */
+  keepsPage: () => boolean;
+}
+
+let session: SessionLink | null = null;
+
+export function connectSession(link: SessionLink): void {
+  session = link;
+}
+
 /** Keep API requests in the shell's render language (issue #64). */
 export function setApiLanguage(language: string | null): void {
   apiLanguage = language;
@@ -26,8 +40,9 @@ export function safeNextPath(raw: string | null): string | null {
 /**
  * Shared metadata/resource client. Uses a relative `/api` base URL so the
  * Vite dev proxy (and same-origin deployments) need no extra config; the
- * access token comes from the mirrored session store. A 401 signs the user
- * out of the auth sidecar too, then returns to `/login`.
+ * access token comes from the mirrored session store. A 401 first renews the
+ * token; when that does not help, it signs the user out of the auth sidecar
+ * too and returns to `/login`, unless unsaved input keeps the page.
  */
 export function getApi(): ApiClient {
   if (cached !== null) return cached;
@@ -35,7 +50,10 @@ export function getApi(): ApiClient {
     baseUrl: "",
     getToken: () => useSessionStore.getState().accessToken,
     getLanguage: () => apiLanguage,
+    renewToken: (refused, isWrite) =>
+      session?.renewToken(refused, isWrite) ?? Promise.resolve(null),
     onUnauthorized: () => {
+      if (session?.keepsPage() === true) return;
       void getAuthClient()
         .signOut()
         .catch(() => undefined)

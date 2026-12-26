@@ -59,7 +59,7 @@ export function BrandAssetsSection({ branding }: { branding: BrandAssets }): JSX
             id={`theme-${kind}-file`}
             type="file"
             accept=".png,.jpg,.jpeg,.webp,.ico"
-            className="sr-only"
+            className="sr-only h-px w-px max-md:min-h-0"
             tabIndex={-1}
             aria-hidden="true"
             disabled={branding.isBusy}

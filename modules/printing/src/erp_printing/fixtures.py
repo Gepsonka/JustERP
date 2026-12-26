@@ -20,9 +20,9 @@ from collections.abc import Iterable
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.sdk import insert_many, upsert_many
+from erp_core.sdk import insert_many
 
-from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION
+from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION, format_version_name
 
 __all__ = [
     "DEFAULT_FORMATS",
@@ -114,13 +114,13 @@ async def seed_formats(
     rows = await insert_many(connection, PRINT_FORMAT, missing, tenant_id=tenant_id)
     # Pin version 1 so upgrades and renders share the same history shape
     # as tenant formats (slice 1: every save is a version). The formats are
-    # new, so only a leftover version name can conflict: keep that row.
-    await upsert_many(
+    # new, so no version of theirs can exist yet.
+    await insert_many(
         connection,
         PRINT_FORMAT_VERSION,
         [
             {
-                "name": f"SYSVER-{row['entity_key']}-{row['title']}",
+                "name": format_version_name(row["id"], 1),
                 "format_id": row["id"],
                 "version_number": 1,
                 "entity_key": row["entity_key"],
@@ -133,7 +133,6 @@ async def seed_formats(
             }
             for row in rows
         ],
-        conflict=["name"],
         tenant_id=tenant_id,
     )
     return [str(row["title"]) for row in rows]

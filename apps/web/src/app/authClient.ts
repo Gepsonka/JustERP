@@ -69,10 +69,16 @@ export function tokenExpiry(token: string): number {
   return typeof exp === "number" ? exp * 1000 : Date.now() + 60 * 60 * 1000;
 }
 
-/** Whether the token carries a tenant (users without a membership get none). */
-export function tokenHasTenant(token: string): boolean {
+/** The tenant a token works for, or null (users without a membership get none). */
+export function tokenTenant(token: string): string | null {
   const tenant = tokenPayload(token).tenant_id;
-  return typeof tenant === "string" && tenant !== "";
+  return typeof tenant === "string" && tenant !== "" ? tenant : null;
+}
+
+/** The user a token is for, or null when it does not say. */
+export function tokenUser(token: string): string | null {
+  const user = tokenPayload(token).sub;
+  return typeof user === "string" && user !== "" ? user : null;
 }
 
 function createClient(): AuthClient {

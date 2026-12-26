@@ -7,10 +7,10 @@
  * `ErrorBoundary` so a render throw degrades to a themed fallback card
  * with a Retry affordance instead of a blank page.
  */
-import { englishCatalog, formatMessage, useI18nOptional } from "@justerp/engine";
 import { TriangleAlert } from "lucide-react";
 import * as React from "react";
 import { cn } from "../cn.js";
+import { useUiText } from "../text.js";
 import { Button } from "./ui/button.js";
 import { Card, CardContent } from "./ui/card.js";
 
@@ -61,26 +61,6 @@ export interface ErrorBoundaryFallbackProps {
  * a Retry button, and collapsed technical details in development only.
  * Production never sees a raw stack trace.
  */
-/**
- * Translate a boundary key with the provider when mounted, else the
- * static English source catalog (issue 254): fallbacks also render
- * above a crashed provider, where no context exists. No hard-coded
- * user-visible English — the strings come from the kernel catalog.
- */
-function useBoundaryText(): (key: string) => string {
-  const i18n = useI18nOptional();
-  return (key: string) => {
-    if (i18n !== null) return i18n.t(key);
-    const pattern = englishCatalog[key];
-    if (pattern === undefined) return key;
-    try {
-      return formatMessage(pattern, "en");
-    } catch {
-      return pattern;
-    }
-  };
-}
-
 export function DefaultErrorFallback({
   error,
   reset,
@@ -89,7 +69,7 @@ export function DefaultErrorFallback({
   showDetails = isDev(),
 }: ErrorBoundaryFallbackProps): React.JSX.Element {
   const chunk = isChunkLoadError(error);
-  const t = useBoundaryText();
+  const { t } = useUiText();
   return (
     <Card className={cn("my-2")}>
       <CardContent role="alert" className="flex flex-col items-start gap-2 py-6">

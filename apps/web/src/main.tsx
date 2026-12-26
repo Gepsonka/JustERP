@@ -7,6 +7,8 @@ import "./index.css";
 import { App } from "./App.js";
 import { kernelFrontendModule } from "./kernelFrontend.js";
 import { frontendModules } from "./modules/index.js";
+import { startServiceWorker } from "./pwa/appUpdate.js";
+import { followSystemThemeColor } from "./theme/themeColor.js";
 
 registerDefaultWidgets(frontendRegistry);
 frontendRegistry.registerModule(kernelFrontendModule);
@@ -32,3 +34,7 @@ createRoot(root).render(
     </QueryClientProvider>
   </StrictMode>,
 );
+
+followSystemThemeColor();
+// Development serves changing files under stable names, so only builds get a worker.
+if (import.meta.env.PROD) void startServiceWorker();

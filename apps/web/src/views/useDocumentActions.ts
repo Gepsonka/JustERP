@@ -24,6 +24,7 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { forgetUnsavedChanges } from "../app/unsavedChanges.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -40,8 +41,13 @@ export function documentValues(meta: EntityMeta, doc: Document): Record<string, 
   for (const field of meta.fields) {
     // Read-only fields still render (totals, a server-computed tax
     // breakdown): they belong in the form state, while submitPayload keeps
-    // them out of the wire body. Computed fields have no storage.
-    if (field.type === "computed") continue;
+    // them out of the wire body. Computed fields have no storage, but the
+    // form knows them: without the key it would count as changed forever
+    // after the first edit, also one that was taken back.
+    if (field.type === "computed") {
+      values[field.name] = undefined;
+      continue;
+    }
     const value: unknown = doc[field.name];
     values[field.name] = value === undefined ? (field.default ?? null) : value;
   }
@@ -100,9 +106,20 @@ function storedIds(value: unknown): string[] {
   return ids;
 }
 
+/** Form path of a server field name: `qty`, or `lines.1.qty` for `lines[1].qty`. */
+function formPath(meta: EntityMeta, name: string): string | null {
+  if (meta.fields.some((field) => field.name === name)) return name;
+  const cell = /^([^[\].]+)\[(\d+)\]\.([^[\].]+)$/.exec(name);
+  if (cell === null) return null;
+  const [, table, row, column] = cell;
+  const columns = meta.fields.find((field) => field.name === table)?.options?.fields ?? [];
+  return columns.some((field) => field.name === column) ? `${table}.${row}.${column}` : null;
+}
+
 /**
- * Map server field errors onto the form. Returns messages for fields that do
- * not exist in the metadata so the caller can surface them as a form error.
+ * Map server field errors onto the form, cells of child rows included.
+ * Returns messages for fields that do not exist in the metadata so the
+ * caller can surface them as a form error.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
@@ -111,8 +128,9 @@ export function applyFieldErrors(
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
-    if (meta.fields.some((field) => field.name === item.field)) {
-      setError(item.field, { type: "server", message: item.message });
+    const path = formPath(meta, item.field);
+    if (path !== null) {
+      setError(path, { type: "server", message: item.message });
     } else {
       stray.push(`${item.field}: ${item.message}`);
     }
@@ -149,6 +167,8 @@ export interface DocumentActionsOptions {
   workflowState?: string | null;
   docstatus?: DocLifecycleStatus | null;
   isSubmittable?: boolean;
+  /** A child row is open in its own sheet: keep what is on screen until it closes. */
+  rowOpen?: boolean;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -187,6 +207,7 @@ export function useDocumentActions({
   workflowState = null,
   docstatus = null,
   isSubmittable = false,
+  rowOpen = false,
   reloadDocument,
 }: DocumentActionsOptions) {
   const navigate = useNavigate();
@@ -216,6 +237,9 @@ export function useDocumentActions({
   const serverBaseline = useRef<string | null>(
     doc === undefined ? null : JSON.stringify(documentValues(meta, doc)),
   );
+  // Bumped on every failed save or action, so the view can show the problem.
+  const [failures, setFailures] = useState(0);
+  const noteFailure = (): void => setFailures((count) => count + 1);
   // Bumped on every clean server adopt so attachment widgets rehydrate.
   const [refreshNonce, setRefreshNonce] = useState(0);
   const userId = useSessionStore((state) => state.userId);
@@ -251,6 +275,9 @@ export function useDocumentActions({
   // this: identical refetches never raise the banner.
   useEffect(() => {
     if (version === syncedVersion.current && doc === lastServerDoc.current) return;
+    // The rows must not change under an open row. A dirty form goes on to the
+    // banner below; a clean one adopts the new state once the row is closed.
+    if (rowOpen && !isDirty) return;
     const versionMoved = version !== syncedVersion.current;
     lastServerDoc.current = doc;
     if (doc === undefined) {
@@ -308,7 +335,7 @@ export function useDocumentActions({
     // Same-version adopts leave `currentVersion` unchanged, so bump the
     // nonce so attachment widgets rehydrate the adopted raw ids.
     if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
-  }, [version, doc, settingsMode, documentId, isDirty, meta, reset]);
+  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, meta, reset]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
@@ -445,6 +472,7 @@ export function useDocumentActions({
       await attempt.afterSuccess?.(saved);
       return saved;
     } catch (caught) {
+      noteFailure();
       if (caught instanceof ApiError) {
         const hasFieldErrors = caught.fieldErrors.length > 0;
         if (caught.status === 409 && !hasFieldErrors) {
@@ -500,9 +528,48 @@ export function useDocumentActions({
   }
 
   async function onTransition(action: string, comment?: string): Promise<void> {
-    const attempt = attemptFor(action, comment !== undefined ? { comment } : undefined);
-    if (attempt === null) return;
-    await runGuarded(attempt);
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    try {
+      const version = isDirty ? await saveEdits() : currentVersion;
+      if (version === null) return;
+      const attempt = attemptFor(action, {
+        version,
+        ...(comment !== undefined ? { comment } : {}),
+      });
+      if (attempt !== null) await performAction(attempt);
+    } finally {
+      actionInFlight.current = false;
+    }
+  }
+
+  /**
+   * First step of every action on the document: the server acts on what it
+   * has stored, so edits in the form are checked and saved before. Resolves
+   * to the version to act on, or null when they could not be saved; the
+   * action must not run then.
+   */
+  async function saveEdits(): Promise<number | null> {
+    const values = await new Promise<Record<string, unknown> | null>((resolve) => {
+      void handleSubmit(
+        (valid) => resolve(valid),
+        () => resolve(null),
+      )();
+    });
+    if (values === null) {
+      noteFailure();
+      return null;
+    }
+    if (!isDirty) return currentVersion;
+    // The fields stay locked until the action is through: it replaces them.
+    setTransitioning(true);
+    const saved = await saveDocument(values);
+    if (saved === null) {
+      setTransitioning(false);
+      noteFailure();
+      return null;
+    }
+    return typeof saved.version === "number" ? saved.version : currentVersion;
   }
 
   /**
@@ -570,18 +637,23 @@ export function useDocumentActions({
   /** Save button path: keep the `Promise<void>` shape so `isSubmitting` tracks the flight. */
   async function onSubmit(values: Record<string, unknown>): Promise<void> {
     const saved = await saveDocument(values);
-    if (saved === null) return;
+    if (saved === null) {
+      noteFailure();
+      return;
+    }
     if (!settingsMode && documentId === null) {
       const id: unknown = saved.id;
       if (typeof id === "string" && id !== "") {
+        // Saved just now, on the way to its own page: nothing to ask about.
+        forgetUnsavedChanges();
         void navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
       }
     }
   }
 
   /**
-   * Confirmed lifecycle action: submit saves unsaved changes first (one
-   * explicit step inside a single in-flight guard), cancel posts an
+   * Confirmed lifecycle action: submit and cancel save unsaved changes
+   * first (one explicit step inside a single in-flight guard), cancel posts an
    * optional reason as a comment, amend navigates to the created draft
    * without touching this document's form.
    */
@@ -591,28 +663,18 @@ export function useDocumentActions({
   ): Promise<void> {
     if (documentId === null || currentVersion === null) {
       setServerError(t("form.lifecycle.no_version"));
+      noteFailure();
       return;
     }
     if (actionInFlight.current) return;
     actionInFlight.current = true;
     try {
       if (action === "submit") {
-        const savedValues = await new Promise<Record<string, unknown> | null>((resolve) => {
-          void handleSubmit(
-            (values) => resolve(values),
-            () => resolve(null),
-          )();
-        });
-        if (savedValues === null) return;
-        let submitVersion = currentVersion;
-        if (isDirty) {
-          const savedDoc = await saveDocument(savedValues);
-          if (savedDoc === null) return;
-          const nextVersion: unknown = savedDoc.version;
-          submitVersion = typeof nextVersion === "number" ? nextVersion : currentVersion;
-        }
+        // Also without edits: a draft may lack what submitting requires.
+        const version = await saveEdits();
+        if (version === null) return;
         const attempt = attemptFor("submit", {
-          version: submitVersion,
+          version,
           successMessage: t("form.lifecycle.submitted"),
         });
         if (attempt === null) return;
@@ -621,7 +683,10 @@ export function useDocumentActions({
       }
       if (action === "cancel") {
         const reason = options?.reason?.trim() ?? "";
+        const version = isDirty ? await saveEdits() : currentVersion;
+        if (version === null) return;
         const attempt = attemptFor("cancel", {
+          version,
           successMessage: t("form.lifecycle.cancelled"),
           ...(reason === ""
             ? {}
@@ -687,6 +752,9 @@ export function useDocumentActions({
     isSubmitting,
     errors,
     serverError,
+    setServerError,
+    failures,
+    noteFailure,
     conflict,
     currentVersion,
     transitioning,

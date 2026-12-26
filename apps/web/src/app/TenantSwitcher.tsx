@@ -16,7 +16,8 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown } from "lucide-react";
 import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "./api.js";
-import { refreshSessionAfterSwitch } from "./auth.js";
+import { refreshSessionAfterSwitch } from "./session.js";
+import { leaveSafely } from "./unsavedChanges.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
 
 export interface TenantSwitcherDialogProps {
@@ -72,13 +73,18 @@ export function TenantSwitcherDialog({
     onOpenChange(false);
   }
 
-  async function onSwitch(event: SyntheticEvent): Promise<void> {
+  function onSwitch(event: SyntheticEvent): void {
     event.preventDefault();
     if (selected === null || pending) return;
+    // Every open form belongs to the current tenant and goes with it.
+    leaveSafely(() => void switchTo(selected));
+  }
+
+  async function switchTo(tenantId: string): Promise<void> {
     setError(null);
     setPending(true);
     try {
-      await getApi().switchTenant(selected);
+      await getApi().switchTenant(tenantId);
       await refreshSessionAfterSwitch();
       // Tenant-scoped caches must not leak across tenants: drop everything
       // and let the mounted queries (navigation, lists, documents) refetch
@@ -135,10 +141,7 @@ export function TenantSwitcherDialog({
           </div>
         )}
         {tenantsQuery.data !== undefined && (
-          <form
-            aria-label={t("shell.nav.switch_tenant")}
-            onSubmit={(event) => void onSwitch(event)}
-          >
+          <form aria-label={t("shell.nav.switch_tenant")} onSubmit={onSwitch}>
             <fieldset>
               <legend className="text-sm font-medium">{t("shell.nav.tenant_yours")}</legend>
               {memberships.length === 1 && (
@@ -245,7 +248,10 @@ export function TenantSwitcher({
       <button
         type="button"
         aria-haspopup="dialog"
-        aria-label={t("shell.nav.switch_tenant")}
+        // With the words on the button: speech input goes by them.
+        aria-label={[t("shell.nav.switch_tenant"), current?.name, current?.slug]
+          .filter((part) => part !== undefined)
+          .join(" ")}
         onClick={() => {
           setOpen(true);
           onOpen?.();
