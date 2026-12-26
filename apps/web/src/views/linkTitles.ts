@@ -2,13 +2,7 @@
  * Titles of linked records, for every place that shows a link: form fields,
  * the rows of a table, lists, boards and the activity feed.
  */
-import {
-  ApiError,
-  recordTitle,
-  type Document,
-  type EntityMeta,
-  type FieldDef,
-} from "@justerp/engine";
+import { ApiError, recordTitle, type EntityMeta, type FieldDef } from "@justerp/engine";
 import type { QueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 import { entityMetaQuery } from "../engine/metadata.js";
