@@ -9,6 +9,7 @@ import {
   lockedFieldsForState,
   newIdempotencyKey,
   resourceKeys,
+  settingsKeys,
   useI18n,
   useSessionStore,
   useUiStore,
@@ -66,7 +67,10 @@ function isEditableField(field: FieldDef): boolean {
  *
  * Attachment widgets hold stored references (`AttachmentRef`), but the API
  * speaks id lists: `attachment` fields submit `string[]`, `image` fields
- * one id (or nothing when cleared).
+ * one id (or nothing when cleared). Table rows keep their engine keys but
+ * lose their read-only columns, such as the computed amount of an invoice
+ * line, which the API refuses. An empty cell stays `null`: in a row, unlike
+ * in a plain field, the API reads that as "clear this cell".
  */
 export function submitPayload(
   meta: EntityMeta,
@@ -87,9 +91,28 @@ export function submitPayload(
       if (ids.length > 0) payload[field.name] = ids[0];
       continue;
     }
+    if (field.type === "table") {
+      payload[field.name] = editableRows(field, value);
+      continue;
+    }
     payload[field.name] = value;
   }
   return payload;
+}
+
+/** The rows of a table field without its read-only columns. */
+function editableRows(field: FieldDef, value: unknown): unknown {
+  const locked = new Set(
+    (field.options?.fields ?? [])
+      .filter((column) => !isEditableField(column))
+      .map((column) => column.name),
+  );
+  if (!Array.isArray(value) || locked.size === 0) return value;
+  return value.map((row: unknown) =>
+    typeof row === "object" && row !== null
+      ? Object.fromEntries(Object.entries(row).filter(([name]) => !locked.has(name)))
+      : row,
+  );
 }
 
 /** Stored ids inside a widget value: raw id strings plus references. */
@@ -594,6 +617,10 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
+      if (settingsMode) {
+        // What a field says about the saved settings follows them.
+        void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
+      }
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {

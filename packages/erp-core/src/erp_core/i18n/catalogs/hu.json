@@ -930,6 +930,7 @@
   "core.Company.fields.country.label": "Ország",
   "core.Company.fields.language.label": "Nyelv",
   "core.Company.fields.currency.label": "Pénznem",
+  "core.Company.fields.currency.help": "A bizonylatok alapértelmezett pénzneme. Az első könyvelésig a könyvelés pénznemét is ez határozza meg. Ha csak számlázni szeretne más pénznemben, előbb a Számlabeállításokban adja meg az alappénznemet. Üresen hagyva az országcsomag pénzneme érvényes.",
   "core.TaxSettings.label": "Adóbeállítások",
   "core.TaxSettings.fields.provider.label": "Adószolgáltató",
   "core.UserViewSettings.label": "Felhasználói nézetbeállítások",

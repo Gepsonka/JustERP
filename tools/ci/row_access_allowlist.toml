@@ -107,8 +107,8 @@ findings = 1
 
 [[allow]]
 path = "modules/invoicing/src/erp_invoicing/sources.py"
-scope = "billed_quantities"
-reason = "The over-billing check must count every invoice of the source, also those the caller cannot see."
+scope = "billed_lines"
+reason = "The over-billing check and the amounts left to bill must count every invoice of the source, also those the caller cannot see."
 findings = 1
 
 [[allow]]
@@ -197,6 +197,12 @@ findings = 1
 
 [[allow]]
 path = "modules/sales/src/erp_sales/documents.py"
+scope = "_OrderShares.load"
+reason = "Pricing a delivery note counts what every note took of its order lines, also those the caller cannot see; it takes the line ids as written, and only the note's own amounts come of it."
+findings = 2
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
 scope = "undelivered_lines"
 reason = "Conversion and submit checks read the lines of an order that was read through the document API first."
 findings = 1
@@ -235,4 +241,10 @@ findings = 2
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.document_lines_for"
 reason = "Over-billing checks count what every invoice of an order line took, also through deliveries or receipts the user cannot see."
+findings = 1
+
+[[allow]]
+path = "modules/accounting/src/erp_accounting/service.py"
+scope = "PostingService.foreign_currency_drafts"
+reason = "Counts the drafts that hold up a change of the base currency; the total must include every document, and only the number is shown."
 findings = 1

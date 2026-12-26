@@ -44,6 +44,8 @@
   "sales.DeliveryNoteLine.fields.sales_order_line.label": "Értékesítési rendelés sora",
   "sales.DeliveryNoteLine.fields.discount_percent.label": "Kedvezmény %",
   "sales.DeliveryNoteLine.fields.tax_rate.label": "Adómérték %",
+  "sales.DeliveryNoteLine.fields.discount_amount.label": "Kedvezmény",
+  "sales.DeliveryNoteLine.fields.tax_amount.label": "Adó",
   "sales.DeliveryNoteLine.fields.amount.label": "Összeg",
   "sales.ItemPrice.label": "Cikkár",
   "sales.ItemPrice.fields.item.label": "Cikk",

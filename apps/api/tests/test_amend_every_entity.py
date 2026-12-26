@@ -409,6 +409,7 @@ async def _sales_invoice(world: World) -> dict[str, Any]:
             "lines": [
                 {
                     **_invoice_line(world),
+                    "discount_percent": "10",
                     "income_account": world.accounts["4100"],
                     "sales_order_line": order["lines"][0]["id"],
                     "delivery_note_line": note["lines"][0]["id"],
@@ -518,10 +519,7 @@ RECIPES: dict[str, Recipe] = {
     ),
     "payments.PaymentEntry": Recipe(
         _payment_entry,
-        {
-            "status": ("Draft", FULFILMENT),
-            "base_currency": ("USD", "written at submit; a draft holds the column default"),
-        },
+        {"status": ("Draft", FULFILMENT)},
         {"unallocated_amount": "open amount: the payment is allocated in full"},
     ),
 }

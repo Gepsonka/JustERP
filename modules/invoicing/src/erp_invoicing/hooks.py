@@ -43,18 +43,20 @@ from erp_invoicing.currency import (
     valid_currency_code,
 )
 from erp_invoicing.documents import (
-    InvoiceKind,
-    kind_for,
     parent_write_table,
     recalculate,
     to_date,
 )
+from erp_invoicing.kinds import InvoiceKind, kind_for
+from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import to_decimal
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
 
 #: Attribute the submit hooks use to hand the plan from before_submit to on_submit.
 PLAN_ATTR: Final = "_invoicing_posting_plan"
+#: Set when a draft update states another exchange rate than the stored one.
+NEW_RATE_ATTR: Final = "_invoicing_new_rate"
 
 #: The registered hook events, in lifecycle order.
 HOOK_EVENTS: tuple[HookEvent, ...] = (
@@ -157,13 +159,18 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             return
         engine, tenant_id, document_id = _request_state(ctx, entity)
         stored = await engine.tx.connection.fetchrow(
-            f"SELECT status, owner_id, docstatus FROM {kind.parent_table}"
+            f"SELECT status, owner_id, docstatus, exchange_rate FROM {kind.parent_table}"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             document_id,
             tenant_id,
         )
         if stored is None:
             return
+        rate = doc.get("exchange_rate")
+        if rate is not None and (
+            stored["exchange_rate"] is None or to_decimal(rate) != stored["exchange_rate"]
+        ):
+            setattr(ctx, NEW_RATE_ATTR, True)
         roles = tuple(getattr(engine, "roles", None) or ())
         if int(stored["docstatus"]) == 0 and not (
             {"Tenant Admin", "Invoicing Manager"} & set(roles)
@@ -287,7 +294,9 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             invoice_id=document_id,
             features=ctx.features,
             services=ctx.services,
-            provided_fields=getattr(ctx, "provided_fields", frozenset()),
+            # An unchanged rate is no new statement: forms send every field.
+            provided_fields={"exchange_rate"} if getattr(ctx, NEW_RATE_ATTR, False) else None,
+            clear_old_rate=True,
         )
 
     async def before_submit(doc: Any, ctx: Any) -> None:
@@ -413,6 +422,23 @@ def entity_hooks(entity: str) -> dict[HookEvent, Hook]:
     return _build(entity)
 
 
+async def book_for_journal_entry(doc: Any, ctx: Any) -> None:
+    """A journal entry posts base amounts: fix a chosen currency before it does (#443)."""
+    del doc
+    # Module hooks run for every tenant: without Invoicing there is no
+    # base currency to write down.
+    if not await ctx.features.available("invoicing.invoices"):
+        return
+    engine, tenant_id, _ = _request_state(ctx, "accounting.JournalEntry")
+    await book_base_currency(
+        engine.tx.connection,
+        tenant_id=tenant_id,
+        services=ctx.services,
+        features=ctx.features,
+        only_chosen=True,
+    )
+
+
 async def validate_settings(doc: Any, ctx: Any) -> None:
     """Normalize and validate the tenant's base currency (issue #60 review).
 
@@ -424,8 +450,8 @@ async def validate_settings(doc: Any, ctx: Any) -> None:
         return
     raw = doc.get("base_currency")
     if raw is None or str(raw).strip() == "":
-        # Empty is the stored fact "no explicit choice": the effective
-        # base stays the country pack currency (or USD without a pack).
+        # Empty is the stored fact "no explicit choice": the effective base
+        # follows the company, its country pack, or is USD.
         doc["base_currency"] = ""
         return
     code = valid_currency_code(raw)

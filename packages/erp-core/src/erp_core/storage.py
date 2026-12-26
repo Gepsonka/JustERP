@@ -8,11 +8,17 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass
+import threading
+from dataclasses import dataclass, field
 from pathlib import PurePosixPath
 from typing import Any, Protocol
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
+
+#: Connections a client keeps open: one for each thread of asyncio's default
+#: executor (at most 32) and one for the event loop. More threads still work;
+#: their connections are closed after use instead of kept.
+_MAX_POOL_CONNECTIONS = 33
 
 
 class PresigningClient(Protocol):
@@ -48,8 +54,9 @@ class S3Settings:
     """Connection settings for the S3-compatible attachment store."""
 
     endpoint_url: str
-    access_key: str
-    secret_key: str
+    # Out of the repr: the settings are a cache key and must be safe to log.
+    access_key: str = field(repr=False)
+    secret_key: str = field(repr=False)
     bucket: str
     region: str = "us-east-1"
 
@@ -65,13 +72,38 @@ def s3_settings_from_env() -> S3Settings:
     )
 
 
+#: One client per configuration and timeout, which is fixed when it is made.
+_clients: dict[tuple[S3Settings, float | None], Any] = {}
+_clients_lock = threading.Lock()
+
+
 def get_s3_client(settings: S3Settings, *, timeout_seconds: float | None = None) -> Any:
-    """Build a boto3 S3 client pinned to our endpoint/credentials (import is lazy).
+    """The process's boto3 S3 client for ``settings``, built on first use.
 
     With ``timeout_seconds`` a call that gets no answer for that long fails and
     is not repeated: for a caller that has its own retries. boto3 would
     otherwise try for minutes.
+
+    boto3 clients are safe to share between threads; sessions and the making
+    of a client are not, hence the lock.
+
+    A client that found no credentials is not kept: botocore looks them up
+    once, so a later request has to build another.
     """
+    key = (settings, timeout_seconds)
+    client = _clients.get(key)
+    if client is None:
+        with _clients_lock:
+            client = _clients.get(key)
+            if client is None:
+                client, has_credentials = _new_s3_client(settings, timeout_seconds)
+                if has_credentials:
+                    _clients[key] = client
+    return client
+
+
+def _new_s3_client(settings: S3Settings, timeout_seconds: float | None) -> tuple[Any, bool]:
+    """A client pinned to our endpoint/credentials, and whether it has any (import is lazy)."""
     import boto3
     from botocore.config import Config
 
@@ -80,14 +112,19 @@ def get_s3_client(settings: S3Settings, *, timeout_seconds: float | None = None)
         aws_secret_access_key=settings.secret_key,
         region_name=settings.region,
     )
-    config = None
+    # Asked before the client is made, which then uses the same answer.
+    has_credentials = session.get_credentials() is not None
+    config = Config(max_pool_connections=_MAX_POOL_CONNECTIONS)
     if timeout_seconds is not None:
-        config = Config(
-            connect_timeout=timeout_seconds,
-            read_timeout=timeout_seconds,
-            retries={"total_max_attempts": 1},
+        config = config.merge(
+            Config(
+                connect_timeout=timeout_seconds,
+                read_timeout=timeout_seconds,
+                retries={"total_max_attempts": 1},
+            )
         )
-    return session.client("s3", endpoint_url=settings.endpoint_url, config=config)
+    client = session.client("s3", endpoint_url=settings.endpoint_url, config=config)
+    return client, has_credentials
 
 
 def _check_segment(name: str, value: str) -> str:

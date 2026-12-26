@@ -1,7 +1,7 @@
 """Sales money-math and pricing-contract unit tests (issue #48).
 
-Pure tests: no database needed. They pin the rounding rules, the
-line/header math (exact sums of rounded lines), the guards, and the
+Pure tests: no database needed. They pin the line and header math
+(exact sums of rounded lines), the guards, and the
 replace mechanism of the ``sales.pricing`` service (provide then
 override through a fresh registry, like every other service).
 """
@@ -18,41 +18,21 @@ import pytest
 from erp_core.services import ServiceRegistry
 from erp_sales.controllers import QuotationController
 from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
-from erp_sales.totals import compute_totals, price_line, round_money
-
-
-def test_round_money_rules() -> None:
-    assert round_money(Decimal("2.5"), decimal_places=0) == Decimal(3)
-    assert round_money(Decimal("2.5"), decimal_places=0, rounding="half_even") == Decimal(2)
-    assert round_money(Decimal("3.5"), decimal_places=0, rounding="half_even") == Decimal(4)
-    assert round_money(Decimal("2.51"), decimal_places=0, rounding="down") == Decimal(2)
-    assert round_money(Decimal("2.51"), decimal_places=0, rounding="up") == Decimal(3)
-    assert round_money(Decimal("10.333"), decimal_places=2) == Decimal("10.33")
-    assert round_money(Decimal("10.335"), decimal_places=2) == Decimal("10.34")
-    assert round_money(Decimal(7), decimal_places=3) == Decimal("7.000")
-
-
-def test_round_money_rejects_float_and_bad_rules() -> None:
-    with pytest.raises(ValueError):
-        round_money(2.5)  # type: ignore[arg-type]
-    with pytest.raises(ValueError):
-        round_money(Decimal(1), decimal_places=7)
-    with pytest.raises(ValueError):
-        round_money(Decimal(1), rounding="bankers")
+from erp_sales.totals import compute_totals, price_line
 
 
 def test_price_line_math() -> None:
     priced = price_line({"qty": "3", "rate": "10", "discount_percent": "10", "tax_rate": "20"})
-    assert priced.base == Decimal("30.00")
+    assert priced.gross == Decimal("30.00")
     assert priced.discount == Decimal("3.00")
     assert priced.tax == Decimal("5.40")
-    assert priced.amount == Decimal("32.40")
+    assert priced.total == Decimal("32.40")
 
 
 def test_price_line_rounds_each_step() -> None:
     priced = price_line({"qty": "3", "rate": "10.333"})
-    assert priced.base == Decimal("31.00")
-    assert priced.amount == Decimal("31.00")
+    assert priced.gross == Decimal("31.00")
+    assert priced.total == Decimal("31.00")
 
 
 def test_price_line_guards() -> None:
