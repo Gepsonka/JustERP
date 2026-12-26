@@ -510,9 +510,48 @@ export function useDocumentActions({
   }
 
   async function onTransition(action: string, comment?: string): Promise<void> {
-    const attempt = attemptFor(action, comment !== undefined ? { comment } : undefined);
-    if (attempt === null) return;
-    await runGuarded(attempt);
+    if (actionInFlight.current) return;
+    actionInFlight.current = true;
+    try {
+      const version = isDirty ? await saveEdits() : currentVersion;
+      if (version === null) return;
+      const attempt = attemptFor(action, {
+        version,
+        ...(comment !== undefined ? { comment } : {}),
+      });
+      if (attempt !== null) await performAction(attempt);
+    } finally {
+      actionInFlight.current = false;
+    }
+  }
+
+  /**
+   * First step of every action on the document: the server acts on what it
+   * has stored, so edits in the form are checked and saved before. Resolves
+   * to the version to act on, or null when they could not be saved; the
+   * action must not run then.
+   */
+  async function saveEdits(): Promise<number | null> {
+    const values = await new Promise<Record<string, unknown> | null>((resolve) => {
+      void handleSubmit(
+        (valid) => resolve(valid),
+        () => resolve(null),
+      )();
+    });
+    if (values === null) {
+      noteFailure();
+      return null;
+    }
+    if (!isDirty) return currentVersion;
+    // The fields stay locked until the action is through: it replaces them.
+    setTransitioning(true);
+    const saved = await saveDocument(values);
+    if (saved === null) {
+      setTransitioning(false);
+      noteFailure();
+      return null;
+    }
+    return typeof saved.version === "number" ? saved.version : currentVersion;
   }
 
   /**
@@ -595,8 +634,8 @@ export function useDocumentActions({
   }
 
   /**
-   * Confirmed lifecycle action: submit saves unsaved changes first (one
-   * explicit step inside a single in-flight guard), cancel posts an
+   * Confirmed lifecycle action: submit and cancel save unsaved changes
+   * first (one explicit step inside a single in-flight guard), cancel posts an
    * optional reason as a comment, amend navigates to the created draft
    * without touching this document's form.
    */
@@ -613,28 +652,11 @@ export function useDocumentActions({
     actionInFlight.current = true;
     try {
       if (action === "submit") {
-        const savedValues = await new Promise<Record<string, unknown> | null>((resolve) => {
-          void handleSubmit(
-            (values) => resolve(values),
-            () => resolve(null),
-          )();
-        });
-        if (savedValues === null) {
-          noteFailure();
-          return;
-        }
-        let submitVersion = currentVersion;
-        if (isDirty) {
-          const savedDoc = await saveDocument(savedValues);
-          if (savedDoc === null) {
-            noteFailure();
-            return;
-          }
-          const nextVersion: unknown = savedDoc.version;
-          submitVersion = typeof nextVersion === "number" ? nextVersion : currentVersion;
-        }
+        // Also without edits: a draft may lack what submitting requires.
+        const version = await saveEdits();
+        if (version === null) return;
         const attempt = attemptFor("submit", {
-          version: submitVersion,
+          version,
           successMessage: t("form.lifecycle.submitted"),
         });
         if (attempt === null) return;
@@ -643,7 +665,10 @@ export function useDocumentActions({
       }
       if (action === "cancel") {
         const reason = options?.reason?.trim() ?? "";
+        const version = isDirty ? await saveEdits() : currentVersion;
+        if (version === null) return;
         const attempt = attemptFor("cancel", {
+          version,
           successMessage: t("form.lifecycle.cancelled"),
           ...(reason === ""
             ? {}

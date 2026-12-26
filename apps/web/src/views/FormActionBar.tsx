@@ -42,7 +42,7 @@ function HeadlineTotal({ field }: { field: FieldDef }): JSX.Element | null {
   });
   if (text === "") return null;
   return (
-    <p className="flex justify-between text-sm">
+    <p className="flex flex-wrap justify-between gap-x-4 text-sm">
       <span className="text-muted-foreground">{fieldLabel(field)}</span>
       <span className="font-semibold tabular-nums">{text}</span>
     </p>

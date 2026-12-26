@@ -11,12 +11,15 @@ import {
   cancelPendingLeave,
   forgetUnsavedChanges,
   hasUnsavedChanges,
+  useHasUnsavedChanges,
   usePendingLeave,
 } from "./unsavedChanges.js";
 
-const OPEN_LAYER = '[role="dialog"][data-state="open"], [role="alertdialog"][data-state="open"]';
+const OPEN_LAYER = ["dialog", "alertdialog", "menu", "listbox"]
+  .map((role) => `[role="${role}"][data-state="open"]`)
+  .join();
 
-/** Close the topmost sheet or dialog the way the Escape key does. */
+/** Close the topmost sheet, dialog or menu the way the Escape key does. */
 function closeTopLayer(): void {
   (document.activeElement ?? document.body).dispatchEvent(
     new KeyboardEvent("keydown", { key: "Escape", bubbles: true, cancelable: true }),
@@ -52,7 +55,8 @@ export function NavigationGuard(): JSX.Element {
         open={pendingLeave !== null}
         onStay={cancelPendingLeave}
         onLeave={() => {
-          forgetUnsavedChanges();
+          // The input stays protected until that step has really left.
+          cancelPendingLeave();
           pendingLeave?.();
         }}
       />
@@ -60,37 +64,40 @@ export function NavigationGuard(): JSX.Element {
   );
 }
 
+function isSignedIn(): boolean {
+  const { accessToken, tenantId } = useSessionStore.getState();
+  return accessToken !== null && (tenantId ?? "") !== "";
+}
+
+type HeldBy = "layer" | "input";
+
 function RouteGuard(): JSX.Element {
   const compact = useIsCompact();
-  const [closing, setClosing] = useState(false);
+  const [heldBy, setHeldBy] = useState<HeldBy>("input");
   const shouldBlock: BlockerFunction = ({ currentLocation, nextLocation, historyAction }) => {
     if (
       compact &&
       historyAction === NavigationType.Pop &&
       document.querySelector(OPEN_LAYER) !== null
     ) {
-      setClosing(true);
+      setHeldBy("layer");
       return true;
     }
+    setHeldBy("input");
     // Without a session there is nowhere to save to: the sign-in page wins.
     return (
-      currentLocation.pathname !== nextLocation.pathname &&
-      useSessionStore.getState().accessToken !== null &&
-      hasUnsavedChanges()
+      currentLocation.pathname !== nextLocation.pathname && isSignedIn() && hasUnsavedChanges()
     );
   };
   const blocker = useBlocker(shouldBlock);
-  const blocked = blocker.state === "blocked";
   useEffect(() => {
-    if (!closing || !blocked) return;
+    if (heldBy !== "layer" || blocker.state !== "blocked") return;
     closeTopLayer();
     blocker.reset();
-    // eslint-disable-next-line react-hooks/set-state-in-effect -- the router reports the held navigation as state; this answers it
-    setClosing(false);
-  }, [closing, blocked, blocker]);
+  }, [heldBy, blocker]);
   return (
     <LeaveDialog
-      open={blocked && !closing}
+      open={blocker.state === "blocked" && heldBy === "input"}
       onStay={() => blocker.reset?.()}
       onLeave={() => {
         forgetUnsavedChanges();
@@ -100,6 +107,7 @@ function RouteGuard(): JSX.Element {
   );
 }
 
+/** Asks whether unsaved input may go; without any (left) it just goes on. */
 function LeaveDialog({
   open,
   onStay,
@@ -110,23 +118,39 @@ function LeaveDialog({
   onLeave: () => void;
 }): JSX.Element {
   const { t } = useI18n();
-  // The dialog also reports itself closed right after the confirmation.
-  const leaving = useRef(false);
+  const unsaved = useHasUnsavedChanges();
+  // One answer per question: the dialog also reports itself closed right
+  // after the confirmation, and the input is gone by then.
+  const answered = useRef(false);
+  const leave = useRef(onLeave);
+  useEffect(() => {
+    leave.current = onLeave;
+    if (!open) answered.current = false;
+  });
+  function leaveOnce(): void {
+    if (answered.current) return;
+    answered.current = true;
+    leave.current();
+  }
+  // A save that was under way has finished: there is nothing left to ask.
+  const settled = open && !unsaved;
+  useEffect(() => {
+    if (settled && !answered.current) {
+      answered.current = true;
+      leave.current();
+    }
+  }, [settled]);
   return (
     <ConfirmDialog
-      open={open}
+      open={open && unsaved}
       onOpenChange={(next) => {
-        if (!next && !leaving.current) onStay();
-        leaving.current = false;
+        if (!next && !answered.current) onStay();
       }}
       title={t("form.leave.title")}
       description={t("form.leave.body")}
       confirmLabel={t("form.leave.confirm")}
       cancelLabel={t("form.leave.stay")}
-      onConfirm={() => {
-        leaving.current = true;
-        onLeave();
-      }}
+      onConfirm={leaveOnce}
     />
   );
 }

@@ -20,9 +20,11 @@ what to watch for in your own components.
 | Behind Filters  | the remaining filter fields                                                                 |
 | Sorting options | the columns that can be sorted on a wide screen                                             |
 
-New records start from the **+** in the title bar; the **New** button is
-hidden. So put the most important columns first in the list view. Linked records
+So put the most important columns first in the list view. Linked records
 show their title, fetched with one request per linked entity.
+
+New records start from the **+** in the title bar; the **New** button is
+hidden.
 
 ## Forms
 
@@ -77,6 +79,10 @@ you receive an `error`.
   bar: use `bottom-[var(--shell-bottom,0px)]`.
 - In tests, stub `window.matchMedia` so that it matches `COMPACT_QUERY`
   from `@justerp/ui`.
+
+- Show numbers to edit with `decimalEditText(value, language)` and read
+  them with `parseDecimalInput(text, language)`, both from
+  `@justerp/engine`. The value itself always has a dot.
 
 ## What the service worker does
 

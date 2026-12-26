@@ -1,4 +1,4 @@
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { renderWithProviders } from "../test/render.js";
@@ -81,6 +81,32 @@ describe("app updates", () => {
     await userEvent.setup().click(screen.getByRole("button", { name: "Later" }));
     expect(screen.queryByText("A new version is available")).not.toBeInTheDocument();
     expect(next.received).not.toContain(SKIP_WAITING);
+  });
+
+  it("reloads once, and only after the new worker took over", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const reload = vi.fn();
+    vi.stubGlobal("location", { reload });
+    registration.active = new FakeWorker("build-1");
+    await startPage();
+    const next = new FakeWorker("build-2");
+    act(() => registration.install(next));
+    await screen.findByText("A new version is available");
+    fireEvent.click(screen.getByRole("button", { name: "Reload" }));
+
+    expect(next.received).toContain(SKIP_WAITING);
+    expect(reload).not.toHaveBeenCalled();
+    act(() => {
+      container.dispatchEvent(new Event("controllerchange"));
+    });
+    expect(reload).toHaveBeenCalledOnce();
+    // The fallback for a silent worker must not ask to reload again.
+    act(() => {
+      vi.advanceTimersByTime(10_000);
+    });
+    expect(reload).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
   });
 
   it("switches silently when the page itself is already the new version", async () => {

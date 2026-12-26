@@ -1,5 +1,6 @@
 import {
   currencyValueFractionDigits,
+  decimalEditText,
   decimalStringFromValue,
   formatCurrencyDecimal,
   formatDecimalString,
@@ -10,7 +11,8 @@ import {
 import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
-import { useNumberDraft } from "./useNumberDraft.js";
+import { NumberNotice } from "./NumberNotice.js";
+import { useDecimalExplanation, useNumberDraft } from "./useNumberDraft.js";
 
 export type NumberKind = "decimal" | "currency" | "percent" | "quantity";
 
@@ -86,10 +88,10 @@ export function parseTypedDecimal(text: string, locale?: string): string | null 
 
 /**
  * Shared editor for `decimal`, `currency`, `percent` and `quantity`: grouped
- * locale display when blurred, raw value while editing. Values are exact
+ * locale display when blurred, the plain number while editing. Values are exact
  * decimal strings (the API wire form for `numeric`, §20 — never JS
- * floats): the blurred display groups per locale, editing shows the raw
- * string, and typing parses locale-aware back to an exact string (or `null`
+ * floats): the blurred display groups per locale, editing shows the number
+ * with the language's decimal sign, and typing parses locale-aware back to an exact string (or `null`
  * when cleared). Currency uses the ISO code from `options.currency`;
  * percent appends a suffix without scaling (values are stored as entered,
  * e.g. `19` means 19%).
@@ -118,32 +120,37 @@ export function NumberWidget(
       : def;
   const input = useNumberDraft({
     value: current,
-    plain: current ?? "",
+    plain: current === null ? "" : decimalEditText(current, props.locale),
     formatted: current === null ? "" : formatNumber(current, kind, displayDef, props.locale),
     parse: (text) => parseTypedDecimal(text, props.locale),
+    explain: useDecimalExplanation(props.locale),
     onChange,
   });
 
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <Input
-          id={controlId}
-          type="text"
-          inputMode="decimal"
-          value={input.text}
-          placeholder={def.options?.placeholder ?? undefined}
-          required={def.required}
-          aria-required={def.required}
-          aria-invalid={error !== undefined}
-          aria-describedby={describedBy}
-          disabled={locked}
-          readOnly={props.readOnly}
-          className={errorClass(error)}
-          onFocus={input.onFocus}
-          onChange={(event) => input.onType(event.target.value)}
-          onBlur={input.onBlur}
-        />
+        <>
+          <Input
+            id={controlId}
+            type="text"
+            inputMode="decimal"
+            value={input.text}
+            placeholder={def.options?.placeholder ?? undefined}
+            required={def.required}
+            aria-required={def.required}
+            aria-invalid={error !== undefined}
+            aria-describedby={describedBy}
+            disabled={locked}
+            readOnly={props.readOnly}
+            className={errorClass(error)}
+            onFocus={input.onFocus}
+            onPaste={input.onPaste}
+            onChange={(event) => input.onType(event.target.value)}
+            onBlur={input.onBlur}
+          />
+          <NumberNotice text={input.notice} />
+        </>
       )}
     </FieldShell>
   );

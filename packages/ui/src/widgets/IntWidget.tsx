@@ -1,4 +1,4 @@
-import type { WidgetProps } from "@justerp/engine";
+import { parseDecimalInput, type WidgetProps } from "@justerp/engine";
 import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
@@ -18,6 +18,13 @@ function toNumber(value: unknown): number | null {
   return null;
 }
 
+/** Typed digits as an integer. A separator can only split thousands here: `1.234` is 1234. */
+function parseTypedInt(text: string, locale?: string): number | null {
+  const digits = text.trim().replace(/^([+-]?[1-9]\d{0,2})[.,](\d{3})$/, "$1$2");
+  const parsed = parseDecimalInput(digits, locale);
+  return parsed === null ? null : toNumber(parsed);
+}
+
 /**
  * Integer (`int`): text input with numeric keyboard; shows locale-grouped
  * digits with tabular figures when blurred, the raw value while editing.
@@ -30,7 +37,7 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
     value: current,
     plain: current === null ? "" : String(current),
     formatted: current === null ? "" : formatInt(current, props.locale),
-    parse: toNumber,
+    parse: (text) => parseTypedInt(text, props.locale),
     onChange,
   });
 

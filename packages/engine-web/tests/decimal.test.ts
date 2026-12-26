@@ -6,11 +6,14 @@ import {
   formatDecimalString,
   formatPercentScaled,
   formatPercentValue,
+  ambiguousDecimalInput,
+  decimalEditText,
   getDecimalSeparators,
   parseDecimalInput,
   roundDecimalString,
   scalePercentString,
 } from "../src/decimal.js";
+import { SUPPORTED_LANGUAGES } from "../src/i18n/registry.js";
 
 describe("decimalStringFromValue", () => {
   it("preserves API strings exactly, including trailing zeros", () => {
@@ -44,8 +47,6 @@ describe("parseDecimalInput", () => {
     expect(parseDecimalInput("1.234,50", "de-DE")).toBe("1234.50");
     expect(parseDecimalInput("1 234,50", "hu")).toBe("1234.50");
     expect(parseDecimalInput("1\u00a0234,50", "hu")).toBe("1234.50");
-    // Dot grouping with a comma decimal is ambiguous in hu: refuse it.
-    expect(parseDecimalInput("1.234,56", "hu")).toBeNull();
   });
 
   it("clears on empty and rejects malformed input", () => {
@@ -54,6 +55,70 @@ describe("parseDecimalInput", () => {
     expect(parseDecimalInput("abc", "en-US")).toBeNull();
     expect(parseDecimalInput("12.34.56", "en-US")).toBeNull();
   });
+});
+
+describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (language) => {
+  const { group, decimal } = getDecimalSeparators(language);
+
+  it("tells thousands and decimals apart", () => {
+    expect(group).not.toBe(decimal);
+  });
+
+  it.each(["19.90", "19.95", "1.5", "0.125", "1.234", "1234.567", "-7.25", "1234567", "0"])(
+    "reads %s back from its own edit text",
+    (value) => {
+      expect(parseDecimalInput(decimalEditText(value, language), language)).toBe(value);
+    },
+  );
+
+  it.each(["19.90", "1234.50", "1234567.891", "-1234.5"])(
+    "reads %s back from its own display text",
+    (value) => {
+      expect(parseDecimalInput(formatDecimalString(value, language), language)).toBe(value);
+    },
+  );
+
+  it("corrects the last digit of the number it shows", () => {
+    const corrected = decimalEditText("19.90", language).slice(0, -1) + "5";
+    expect(parseDecimalInput(corrected, language)).toBe("19.95");
+  });
+
+  it.each([
+    ["1.234,56", "1234.56"],
+    ["1,234.56", "1234.56"],
+    ["1 234,56", "1234.56"],
+    ["1\u00a0234,56", "1234.56"],
+    ["1\u202f234.56", "1234.56"],
+    ["1'234.56", "1234.56"],
+    ["1.234.567,8", "1234567.8"],
+    ["1.234.567", "1234567"],
+    ["12,34,567.89", "1234567.89"],
+    ["19.95", "19.95"],
+    ["19,95", "19.95"],
+    ["0,500", "0.500"],
+    [",5", "0.5"],
+    ["\u221212,5", "-12.5"],
+    ["１２．５", "12.5"],
+  ])("reads the pasted %s by its shape", (text, value) => {
+    expect(parseDecimalInput(text, language)).toBe(value);
+    expect(ambiguousDecimalInput(text, language)).toBeNull();
+  });
+
+  it.each(["1.234", "1,234", "-12.345"])("owns up to the two meanings of %s", (text) => {
+    const reading = ambiguousDecimalInput(text, language);
+    const digits = text.replace(/[.,]/, "");
+    expect(parseDecimalInput(text, language)).toBe(
+      reading === "thousands" ? digits : text.replace(",", "."),
+    );
+    expect(reading).toBe(text.includes(group) ? "thousands" : "decimals");
+  });
+
+  it.each(["12.34.56", "1,23,45", "1.234,5,6", "1.23,456.7", "abc", "1.", "-", "1e", "."])(
+    "refuses %s",
+    (text) => {
+      expect(parseDecimalInput(text, language)).toBeNull();
+    },
+  );
 });
 
 describe("roundDecimalString", () => {

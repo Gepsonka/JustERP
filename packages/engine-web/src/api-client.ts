@@ -96,7 +96,13 @@ export interface ApiClientOptions {
    * the user picked even when the browser default differs.
    */
   getLanguage?: () => string | undefined | null;
-  /** Called once when the API answers 401 so the shell can sign out. */
+  /**
+   * Called when the API refuses the token it was sent: resolves to a newer
+   * one, or null when there is none. The request is then sent once more; a
+   * refused request was never carried out, so that is safe for writes too.
+   */
+  renewToken?: (refused: string) => Promise<string | null>;
+  /** Called when the API still answers 401, so the shell can sign out. */
   onUnauthorized?: () => void;
 }
 
@@ -508,6 +514,25 @@ export function createApiClient(opts: ApiClientOptions) {
       : {};
   }
 
+  async function send(
+    path: string,
+    init: Omit<RequestInit, "headers"> & { headers: Record<string, string> },
+  ): Promise<Response> {
+    const attempt = (token: string): Promise<Response> =>
+      fetch(`${opts.baseUrl}${path}`, {
+        ...init,
+        headers: {
+          ...(token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
+          ...init.headers,
+        },
+      });
+    const token = opts.getToken() ?? "";
+    const res = await attempt(token);
+    if (res.status !== 401 || token === "" || opts.renewToken === undefined) return res;
+    const renewed = await opts.renewToken(token);
+    return renewed === null || renewed === token ? res : attempt(renewed);
+  }
+
   async function parseBody(res: Response): Promise<unknown> {
     const text = await res.text();
     if (text.length === 0) return null;
@@ -526,18 +551,14 @@ export function createApiClient(opts: ApiClientOptions) {
     init?: Omit<RequestInit, "headers"> & { headers?: Record<string, string> },
     options?: { silentUnauthorized?: boolean },
   ): Promise<T> {
-    const token = opts.getToken();
     const hasBody = init?.body !== undefined;
     // FormData sets its own multipart boundary: never force JSON on it.
     const isForm = typeof FormData !== "undefined" && init?.body instanceof FormData;
-    const res = await fetch(`${opts.baseUrl}${path}`, {
+    const res = await send(path, {
       ...init,
       headers: {
         ...languageHeaders(),
         ...(hasBody && !isForm ? { "content-type": "application/json" } : {}),
-        ...(token !== undefined && token !== null && token.length > 0
-          ? { authorization: `Bearer ${token}` }
-          : {}),
         ...init?.headers,
       },
     });
@@ -616,14 +637,10 @@ export function createApiClient(opts: ApiClientOptions) {
       silentUnauthorized?: boolean;
     },
   ): Promise<EtagResult<TenantTheme>> => {
-    const token = opts.getToken();
-    const res = await fetch(`${opts.baseUrl}${path}`, {
+    const res = await send(path, {
       signal: options?.signal,
       headers: {
         ...languageHeaders(),
-        ...(token !== undefined && token !== null && token.length > 0
-          ? { authorization: `Bearer ${token}` }
-          : {}),
         ...(options?.etag !== undefined && options.etag !== null
           ? { "if-none-match": options.etag }
           : {}),
@@ -915,14 +932,10 @@ export function createApiClient(opts: ApiClientOptions) {
      * (never a sign-out redirect): the caller falls back to the default.
      */
     fetchBrandAssetBytes: (url: string, options?: RequestOptions): Promise<Blob> => {
-      const token = opts.getToken();
-      return fetch(`${opts.baseUrl}${url}`, {
+      return send(url, {
         signal: options?.signal,
         headers: {
           ...languageHeaders(),
-          ...(token !== undefined && token !== null && token.length > 0
-            ? { authorization: `Bearer ${token}` }
-            : {}),
         },
       }).then(async (res) => {
         if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
@@ -1033,14 +1046,10 @@ export function createApiClient(opts: ApiClientOptions) {
       entity: string,
       options?: { etag?: string | null; signal?: AbortSignal },
     ): Promise<EtagResult<EntityMeta>> => {
-      const token = opts.getToken();
-      const res = await fetch(`${opts.baseUrl}/api/v1/meta/${entity}`, {
+      const res = await send(`/api/v1/meta/${entity}`, {
         signal: options?.signal,
         headers: {
           ...languageHeaders(),
-          ...(token !== undefined && token !== null && token.length > 0
-            ? { authorization: `Bearer ${token}` }
-            : {}),
           ...(options?.etag !== undefined && options.etag !== null
             ? { "if-none-match": options.etag }
             : {}),
@@ -1068,14 +1077,10 @@ export function createApiClient(opts: ApiClientOptions) {
       viewType: string,
       options?: { etag?: string | null; signal?: AbortSignal },
     ): Promise<EtagResult<CompiledView>> => {
-      const token = opts.getToken();
-      const res = await fetch(`${opts.baseUrl}/api/v1/meta/${entity}/views/${viewType}`, {
+      const res = await send(`/api/v1/meta/${entity}/views/${viewType}`, {
         signal: options?.signal,
         headers: {
           ...languageHeaders(),
-          ...(token !== undefined && token !== null && token.length > 0
-            ? { authorization: `Bearer ${token}` }
-            : {}),
           ...(options?.etag !== undefined && options.etag !== null
             ? { "if-none-match": options.etag }
             : {}),

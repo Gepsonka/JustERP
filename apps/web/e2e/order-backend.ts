@@ -170,10 +170,17 @@ export async function expectAccessible(
 export async function expectNoSideScroll(page: Page): Promise<void> {
   // Until the catalog has loaded, long message keys stand in for the text.
   await expect(page.locator("body")).not.toContainText("shell.nav.");
-  const overflow = await page.evaluate(
-    () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-  );
-  expect(overflow).toBe(0);
+  const overflow = (): Promise<number> =>
+    page.evaluate(
+      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
+    );
+  expect(await overflow()).toBe(0);
+  // Every system brings its own font: the layout must have room for a wider
+  // one than this machine's, or it only breaks elsewhere. The spacing is the
+  // one WCAG 1.4.12 asks every page to bear.
+  const wider = await page.addStyleTag({ content: "* { letter-spacing: 0.12em !important }" });
+  expect(await overflow(), "with a wider font").toBe(0);
+  await wider.evaluate((style) => (style as HTMLStyleElement).remove());
 }
 
 /** Every visible control offers a 44px target, counting enlarged hit areas (`::after`). */

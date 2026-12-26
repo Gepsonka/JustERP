@@ -147,7 +147,7 @@ describe("TableWidget locale", () => {
     fireEvent.change(input, { target: { value: "1 234,56" } });
     expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
     fireEvent.change(input, { target: { value: "1.234,56" } });
-    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1.234,56" }]);
+    expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", rate: "1234.56" }]);
   });
 
   it("uses en-US separators in the reverse locale combination", () => {

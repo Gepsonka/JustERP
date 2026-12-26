@@ -98,6 +98,8 @@ export {
   formatPercentScaled,
   formatPercentValue,
   decimalStringFromValue,
+  ambiguousDecimalInput,
+  decimalEditText,
   getDecimalSeparators,
   groupIntString,
   isValidDecimalText,

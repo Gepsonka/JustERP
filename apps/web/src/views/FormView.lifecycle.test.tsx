@@ -481,6 +481,22 @@ describe("<FormView> document lifecycle", () => {
     expect(state.comments[0]?.body).toBe("Duplicate order");
   });
 
+  it("saves an allowed edit before cancelling", async () => {
+    const state = freshState(1);
+    const version = Number(state.records[0]?.version);
+    useOrderBackend(state);
+    const user = userEvent.setup();
+    renderForm("rec-1");
+    await user.type(await screen.findByLabelText("Phone"), "9");
+    await user.click(screen.getByRole("button", { name: "Cancel" }));
+    expect(await screen.findByText(/Unsaved changes will be saved first/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Cancel document" }));
+
+    await waitFor(() => expect(state.actions).toHaveLength(1));
+    expect(state.patches).toHaveLength(1);
+    expect(state.actions[0]?.body.version).toBe(version + 1);
+  });
+
   it("posts no comment for an empty cancel reason", async () => {
     const state = freshState(1);
     useOrderBackend(state);
@@ -773,7 +789,11 @@ describe("<FormView> document lifecycle", () => {
     await user.click(await screen.findByRole("button", { name: "Submit" }));
     await user.click(await screen.findByRole("button", { name: "Submit" }));
 
-    expect(await screen.findByText(/not allowed/)).toBeInTheDocument();
+    const problem = await screen.findByText(/not allowed/);
+    // The closing dialog must not take the focus back to its button.
+    await waitFor(() => expect(problem.closest("[role=alert]")).toHaveFocus());
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(problem.closest("[role=alert]")).toHaveFocus();
     expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
   });

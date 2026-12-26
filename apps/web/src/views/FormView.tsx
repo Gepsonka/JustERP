@@ -717,15 +717,16 @@ function FormBody({
           const rows = byField.get(name) ?? [];
           const field = meta.fields.find((candidate) => candidate.name === name);
           const latest = rows.length > 0 ? rows[rows.length - 1] : undefined;
-          form.setValue(
-            name,
-            field?.type === "image"
-              ? latest !== undefined
-                ? attachmentRefFromItem(latest)
-                : null
-              : rows.map(attachmentRefFromItem),
-            { shouldDirty: false, shouldValidate: false },
-          );
+          // Also the value to compare with: files in place of ids are not an
+          // edit, and taking an edit back must leave a clean form.
+          form.resetField(name, {
+            defaultValue:
+              field?.type === "image"
+                ? latest !== undefined
+                  ? attachmentRefFromItem(latest)
+                  : null
+                : rows.map(attachmentRefFromItem),
+          });
         }
       } catch {
         // Raw ids stay visible as-is; the submit mapping still resolves them.
@@ -741,7 +742,16 @@ function FormBody({
   // Next to the title on wide screens, pinned within thumb reach on phones.
   const mainActions = (
     <>
-      <Button type="button" variant="ghost" disabled={!isDirty} onClick={() => reset(initial)}>
+      <Button
+        type="button"
+        variant="ghost"
+        disabled={!isDirty}
+        onClick={() => {
+          reset(initial);
+          // The values are plain attachment ids again: name the files anew.
+          setHydrateNonce((nonce) => nonce + 1);
+        }}
+      >
         Discard
       </Button>
       <Button
@@ -861,7 +871,9 @@ function FormBody({
                   workflowState={workflowState}
                   canWrite={meta.caller_rights?.write ?? true}
                   reload={() => {
-                    void onReload();
+                    // With edits in the form the new state arrives as a
+                    // conflict to look at, not as a replacement.
+                    void (isDirty ? reloadDocument() : onReload());
                   }}
                 />
               </ErrorBoundary>
@@ -952,7 +964,7 @@ function FormBody({
                     entity={entity}
                     meta={meta}
                     nodes={layout}
-                    saving={isSubmitting}
+                    saving={isSubmitting || transitioning}
                     form={form}
                     documentId={settingsMode ? null : documentId}
                   />

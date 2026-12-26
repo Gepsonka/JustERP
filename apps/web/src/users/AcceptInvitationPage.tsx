@@ -25,8 +25,8 @@ import { Check, KeyRound } from "lucide-react";
 import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { getApi } from "../app/api.js";
-import { refreshAccessToken } from "../app/auth.js";
 import { getAuthClient, type AuthUser } from "../app/authClient.js";
+import { refreshAccessToken } from "../app/session.js";
 import { announceSession } from "../app/sessionChannel.js";
 
 function useErrorMessage(): (caught: unknown) => string {

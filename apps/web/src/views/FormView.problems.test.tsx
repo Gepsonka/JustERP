@@ -1,15 +1,18 @@
 /** Failed saves are seen, live updates never touch an open edit (#108). */
 import {
+  I18nProvider,
   useSessionStore,
   type CompiledView,
   type EntityMeta,
   type WorkflowDefinition,
 } from "@justerp/engine";
-import { notifyManager } from "@tanstack/react-query";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { notifyManager, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { createMemoryRouter, RouterProvider } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { NavigationGuard } from "../app/NavigationGuard.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import {
@@ -21,7 +24,7 @@ import {
   orderMeta,
   orderRecords,
 } from "../test/orderFixtures.js";
-import { renderWithProviders, testQueryClient } from "../test/render.js";
+import { renderWithProviders, testI18nMessages, testQueryClient } from "../test/render.js";
 import { usePhoneViewport } from "../test/viewport.js";
 import { FormView } from "./FormView.js";
 
@@ -37,6 +40,15 @@ const requiredReference: EntityMeta = {
   fields: orderMeta.fields.map((field) =>
     field.name === "reference" ? { ...field, required: true } : field,
   ),
+};
+
+const workflow: WorkflowDefinition = {
+  workflow: "W",
+  entity: ORDER,
+  state_field: "workflow_state",
+  initial_state: "Draft",
+  states: [{ name: "Draft", docstatus: 0, edit_roles: [] }],
+  transitions: [{ name: "Approve", from: "Draft", to: "Draft", roles: ["Sales User"] }],
 };
 
 /** The document as the server has it; tests change it like a colleague would. */
@@ -243,14 +255,6 @@ describe.each(["phone", "desktop"])("a failed save on a %s", (device) => {
 
   it("moves to the message of a failed workflow action", async () => {
     const user = userEvent.setup();
-    const workflow: WorkflowDefinition = {
-      workflow: "W",
-      entity: ORDER,
-      state_field: "workflow_state",
-      initial_state: "Draft",
-      states: [{ name: "Draft", docstatus: 0, edit_roles: [] }],
-      transitions: [{ name: "Approve", from: "Draft", to: "Draft", roles: ["Sales User"] }],
-    };
     openOrder({ workflow });
     act(() => useSessionStore.setState({ roles: ["Sales User"] }));
     server.use(
@@ -387,5 +391,111 @@ describe("a form without changes", () => {
     expect(screen.getByLabelText("Unsaved changes")).toBeInTheDocument();
     await user.type(total, "{Backspace}");
     expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+});
+
+describe("a workflow action with unsaved input", () => {
+  /** What the server was asked to do, in order. */
+  let calls: Doc[];
+
+  async function openEdited(user: UserEvent, text: string): Promise<HTMLElement> {
+    calls = [];
+    openOrder({ workflow });
+    act(() => useSessionStore.setState({ roles: ["Sales User"] }));
+    server.use(
+      http.post(`${PATH}/actions/Approve`, async ({ request }) => {
+        const body = (await request.json()) as Doc;
+        calls.push({ ...body, on: stored.reference });
+        stored = { ...stored, version: Number(stored.version) + 1 };
+        return HttpResponse.json(stored);
+      }),
+    );
+    const reference = await screen.findByRole("textbox", { name: /Reference/ });
+    await user.clear(reference);
+    if (text !== "") await user.type(reference, text);
+    return reference;
+  }
+
+  it("saves first and acts on the saved version", async () => {
+    const user = userEvent.setup();
+    const version = Number(stored.version);
+    const reference = await openEdited(user, "Corrected");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    await waitFor(() => expect(calls).toEqual([{ version: version + 1, on: "Corrected" }]));
+    expect(saved).toHaveLength(1);
+    await waitFor(() => expect(reference).toBeEnabled());
+    expect(reference).toHaveValue("Corrected");
+    expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument();
+  });
+
+  it("does not save when there is nothing to save", async () => {
+    const user = userEvent.setup();
+    const reference = await openEdited(user, String(stored.reference));
+    await waitFor(() => expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument());
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(saved).toEqual([]);
+    expect(reference).toBeInTheDocument();
+  });
+
+  it("does not run when the input is invalid, and shows where", async () => {
+    const user = userEvent.setup();
+    const reference = await openEdited(user, "");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+    await waitFor(() => expect(reference).toHaveFocus());
+    expect(calls).toEqual([]);
+  });
+
+  it("does not run when the server refuses the save, and keeps the input", async () => {
+    const user = userEvent.setup();
+    failWith = { status: 500, body: { title: "Out of paper" } };
+    const reference = await openEdited(user, "Mine");
+    await user.click(screen.getByRole("button", { name: "Approve" }));
+
+    const problem = await findProblem("Out of paper");
+    await waitFor(() => expect(problem).toHaveFocus());
+    expect(calls).toEqual([]);
+    expect(reference).toHaveValue("Mine");
+    expect(reference).toBeEnabled();
+  });
+});
+
+describe("a new record", () => {
+  it("opens its own page after saving, without a question", async () => {
+    const created = { ...orderRecords[0], id: "order-9" };
+    server.use(
+      http.post(`/api/v1/resource/${ORDER}`, () => HttpResponse.json(created, { status: 201 })),
+      ...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }),
+      ...fakeBackend(ORDER, { meta: orderMeta, formView: orderFormView, records: [created] }),
+    );
+    const router = createMemoryRouter(
+      [
+        {
+          path: "/new",
+          element: (
+            <>
+              <FormView entity={ORDER} documentId={null} />
+              <NavigationGuard />
+            </>
+          ),
+        },
+        { path: "/app/:entity/:id", element: <h1>Its own page</h1> },
+      ],
+      { initialEntries: ["/new"] },
+    );
+    useSessionStore.getState().setSession({ tenantId: "t", userId: "u", accessToken: "token" });
+    render(
+      <QueryClientProvider client={queryClient}>
+        <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
+          <RouterProvider router={router} />
+        </I18nProvider>
+      </QueryClientProvider>,
+    );
+    const user = userEvent.setup();
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "New");
+    await save(user);
+    expect(await screen.findByRole("heading", { name: "Its own page" })).toBeInTheDocument();
+    expect(router.state.location.pathname).toBe(`/app/${ORDER}/order-9`);
   });
 });

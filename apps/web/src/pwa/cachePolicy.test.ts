@@ -56,6 +56,8 @@ describe("isStorableResponse", () => {
 
   it("accepts a complete file from the app's own server", () => {
     expect(isStorableResponse(response({ headers: script }))).toBe(true);
+    const shouted = { "content-type": "Text/JavaScript" };
+    expect(isStorableResponse(response({ headers: shouted }))).toBe(true);
   });
 
   it("refuses the end of a redirect", () => {

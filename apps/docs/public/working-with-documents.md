@@ -140,7 +140,9 @@ delivery and receipt style documents use the lifecycle.
   disabled with the reason.
 - **Cancel.** Offered on submitted documents with the cancel right,
   behind a destructive confirmation. A reason is optional and is stored
-  as a comment with the record.
+  as a comment with the record. Unsaved changes are saved first here too.
+- **Approval-flow actions**, such as _Approve_, also save unsaved
+  changes first. If saving fails, the action does not run.
 - **Amend.** Offered on cancelled documents with the create right; it
   creates the amended draft and opens it. The cancelled original stays
   read-only.

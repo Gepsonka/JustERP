@@ -1,6 +1,7 @@
 import {
   type FieldDef,
   type WidgetProps,
+  decimalEditText,
   decimalStringFromValue,
   fieldLabel,
 } from "@justerp/engine";
@@ -28,10 +29,11 @@ import { useIsCompact } from "../use-media-query.js";
 import { decimalKind } from "./field-display.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { NumberNotice } from "./NumberNotice.js";
 import { formatNumber, parseTypedDecimal } from "./NumberWidget.js";
 import { type RowErrors, TableCards } from "./TableCards.js";
 import { TableTotals } from "./TableTotals.js";
-import { useNumberDraft } from "./useNumberDraft.js";
+import { useDecimalExplanation, useNumberDraft } from "./useNumberDraft.js";
 
 type Row = Record<string, unknown>;
 
@@ -389,21 +391,26 @@ function DecimalCell({
 }): JSX.Element {
   const draft = useNumberDraft({
     value,
-    plain: value ?? "",
+    plain: value === null ? "" : decimalEditText(value, locale),
     formatted,
     parse: (text) => parseTypedDecimal(text, locale),
+    explain: useDecimalExplanation(locale),
     onChange,
   });
   return (
-    <Input
-      {...input}
-      type="text"
-      inputMode="decimal"
-      aria-label={label}
-      value={draft.text}
-      onFocus={draft.onFocus}
-      onBlur={draft.onBlur}
-      onChange={(event) => draft.onType(event.target.value)}
-    />
+    <>
+      <Input
+        {...input}
+        type="text"
+        inputMode="decimal"
+        aria-label={label}
+        value={draft.text}
+        onFocus={draft.onFocus}
+        onBlur={draft.onBlur}
+        onPaste={draft.onPaste}
+        onChange={(event) => draft.onType(event.target.value)}
+      />
+      <NumberNotice text={draft.notice} />
+    </>
   );
 }

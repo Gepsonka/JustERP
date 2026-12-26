@@ -39,7 +39,10 @@ export function TableTotals({
         {totals.map((field) => {
           const amount = formatFieldValue(field, values[field.name], options);
           return (
-            <div key={field.name} className="flex justify-between gap-4 last:font-semibold">
+            <div
+              key={field.name}
+              className="flex flex-wrap justify-between gap-x-4 last:font-semibold"
+            >
               <dt>{fieldLabel(field)}</dt>
               <dd className="tabular-nums">{amount === "" ? "—" : amount}</dd>
             </div>

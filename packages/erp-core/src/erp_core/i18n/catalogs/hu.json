@@ -999,5 +999,13 @@
   "list.pager.next": "Következő",
   "list.pager.loading": "Betöltés…",
   "list.selection.count": "{count} kijelölve",
-  "list.selection.clear": "Törlés"
+  "list.selection.clear": "Kijelölés törlése",
+  "auth.session.ended_title": "A munkamenete lejárt",
+  "auth.session.ended_body": "A módosításai itt maradnak. Jelentkezzen be újra egy új lapon, majd térjen vissza, és mentsen.",
+  "auth.session.sign_in": "Bejelentkezés új lapon",
+  "auth.session.tenant_title": "Másik bérlőre váltott",
+  "auth.session.tenant_body": "Az oldal módosításai az előző bérlőhöz tartoznak. A mentésükhöz váltson vissza rá a másik lapon.",
+  "form.lifecycle.cancel_confirm_dirty": "A nem mentett módosítások előbb mentésre kerülnek, majd a dokumentum törlésre kerül.",
+  "ui.number.read_as_whole": "A(z) „{text}” értéket egész számként olvastuk be: {value}. Kérjük, ellenőrizze.",
+  "ui.number.read_as_decimal": "A(z) „{text}” értéket tizedes törtként olvastuk be, nem ezres tagolással. Kérjük, ellenőrizze."
 }

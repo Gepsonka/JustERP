@@ -48,6 +48,20 @@ describe("<FormView> on a phone", () => {
     expect(bar).toHaveTextContent("Grand total$1,026.90");
   });
 
+  it.each(["phone", "wide screen"])("says Draft once on a phone (%s)", async (device) => {
+    if (device === "phone") usePhoneViewport();
+    server.use(
+      ...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }),
+      ...fakeBackend(ORDER, {
+        meta: { ...orderMeta, is_submittable: true },
+        formView: orderFormView,
+        records: [{ ...orderRecords[0], status: "Draft", docstatus: 0 }],
+      }),
+    );
+    renderWithProviders(<FormView entity={ORDER} documentId="order-1" />);
+    expect(await screen.findAllByText("Draft")).toHaveLength(device === "phone" ? 1 : 2);
+  });
+
   it("has no action bar on wide screens", async () => {
     useOrders();
     renderWithProviders(<FormView entity={ORDER} documentId="order-1" />);

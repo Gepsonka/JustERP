@@ -55,6 +55,7 @@ import { getApi } from "./api.js";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { NavigationGuard } from "./NavigationGuard.js";
+import { SessionNotice } from "./SessionNotice.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { leaveSafely } from "./unsavedChanges.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
@@ -547,6 +548,8 @@ export function AppShell(): JSX.Element {
           </Link>
         )}
       </header>
+
+      <SessionNotice />
 
       <div className="flex flex-1 flex-col md:flex-row">
         {/* Desktop rail: near-black in both themes via the sidebar tokens. */}

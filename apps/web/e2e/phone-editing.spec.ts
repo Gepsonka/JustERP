@@ -198,11 +198,16 @@ test.describe("with reduced motion", () => {
   });
 });
 
-test("the row menu is accessible", async ({ page }) => {
+test("the row menu is accessible, and Back closes it", async ({ page }) => {
   await installOrders(page);
-  await signInTo(page, RECORD);
+  await signInTo(page, `/app/${ORDER}`);
+  await page.getByRole("link", { name: /ORD-0001/ }).tap();
   await page.getByRole("button", { name: "Actions for row 1" }).tap();
   await expect(page.getByRole("menuitem", { name: "Move down" })).toBeVisible();
   // Radix hides the page behind an open menu from screen readers.
   await expectAccessible(page, { part: '[role="menu"]' });
+  // Back closes the menu and stays on the record.
+  await page.goBack();
+  await expect(page.getByRole("menu")).toBeHidden();
+  await expect(page).toHaveURL(new RegExp(`${RECORD}$`));
 });

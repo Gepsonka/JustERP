@@ -57,7 +57,8 @@ export function decimalStringFromValue(value: unknown): string | null {
 /** Group/decimal separators for a locale, via `formatToParts`. */
 export function getDecimalSeparators(locale?: string): { group: string; decimal: string } {
   try {
-    const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(1111.1);
+    // Seven digits: Spanish and others only group from five digits on.
+    const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(1111111.1);
     let group = ",";
     let decimal = ".";
     for (const part of parts) {
@@ -70,30 +71,99 @@ export function getDecimalSeparators(locale?: string): { group: string; decimal:
   }
 }
 
+/** Groups of three, or the Indian groups of two before the last three. */
+const GROUPED = /^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$|^\d{1,2}(?:,\d{2})*,\d{3}$/;
+
 /**
- * Locale-aware user input to an exact decimal string, or `null` when the
- * field is cleared or unparseable. Strips grouping, maps the locale
- * decimal separator to `.`, then validates with `parseDecimal`.
+ * Typed digits and signs in plain ASCII with only `.` and `,` left as
+ * separators: full-width input from Asian keyboards, spaces and apostrophes
+ * between thousands, and the locale's own signs where they are others.
+ */
+function plainNumberText(text: string, locale?: string): string {
+  const { group, decimal } = getDecimalSeparators(locale);
+  let plain = text
+    .normalize("NFKC")
+    .replace(/[\s_'\u2019]/g, "")
+    .replace(/[\u0660-\u0669]/g, (digit) => String(digit.charCodeAt(0) - 0x0660))
+    .replace(/\u2212/g, "-");
+  if (group !== "." && group !== ",") plain = plain.split(group).join("");
+  if (decimal !== "." && decimal !== ",") plain = plain.split(decimal).join(".");
+  return plain;
+}
+
+/** `1.234`: one separator before exactly three digits, so thousands or decimals. */
+const EITHER_WAY = /^[+-]?[1-9]\d{0,2}([.,])\d{3}$/;
+
+/** Which separator marks the decimals, `null` for none, `undefined` if it makes no sense. */
+function decimalSign(digits: string, locale?: string): string | null | undefined {
+  const dots = digits.split(".").length - 1;
+  const commas = digits.split(",").length - 1;
+  if (dots === 0 && commas === 0) return null;
+  if (dots > 0 && commas > 0) {
+    // Both: the last one marks the decimals, whatever the language.
+    const last = digits.lastIndexOf(".") > digits.lastIndexOf(",") ? "." : ",";
+    return (last === "." ? dots : commas) === 1 ? last : undefined;
+  }
+  const sign = dots > 0 ? "." : ",";
+  if (dots + commas > 1) return null;
+  if (EITHER_WAY.test(digits)) return sign === getDecimalSeparators(locale).group ? null : sign;
+  // One separator that can not split thousands (`19.95`, `0,500`, `1,`).
+  return sign;
+}
+
+/**
+ * User input to an exact decimal string, or `null` when the field is cleared
+ * or the text is no number. Typing follows the language; numbers copied from
+ * elsewhere are read by their own shape, so `1.234,56`, `1,234.56` and
+ * `1 234,56` are the same number in every language. Only a number like
+ * `1.234` can mean two things: it follows the language's own separators, and
+ * {@link ambiguousDecimalInput} tells the caller to say so.
  * Exponent inputs normalize through `decimalToString`; plain mantissas
  * keep their trailing zeros so `"19.00"` stays `"19.00"`.
  */
 export function parseDecimalInput(text: string, locale?: string): string | null {
-  const trimmed = text.trim();
-  if (trimmed === "") return null;
-  const { group, decimal } = getDecimalSeparators(locale);
-  // Strip spaces/underscores/apostrophes first (narrow NBSP included),
-  // then grouping, then map the locale decimal to `.`.
-  let cleaned = trimmed.replace(/[\s_'\u00a0\u202f]/g, "");
-  if (group !== "") cleaned = cleaned.split(group).join("");
-  if (decimal !== ".") cleaned = cleaned.split(decimal).join(".");
-  if (cleaned === "" || cleaned === "+" || cleaned === "-") return null;
+  const plain = plainNumberText(text, locale);
+  if (/[eE]/.test(plain)) {
+    try {
+      return decimalToString(parseDecimal(plain.replace(",", ".")));
+    } catch {
+      return null;
+    }
+  }
+  const [, minus, digits = ""] = /^([+-]?)(.*)$/.exec(plain) ?? [];
+  const sign = decimalSign(digits, locale);
+  if (sign === undefined) return null;
+  const [whole = "", fraction] = sign === null ? [digits] : digits.split(sign);
+  if (whole === "" && (fraction ?? "") === "") return null;
+  if (/[.,]/.test(whole) && !GROUPED.test(whole)) return null;
+  const cleaned = `${minus === "-" ? "-" : ""}${whole.replace(/[.,]/g, "") || "0"}${
+    fraction === undefined ? "" : `.${fraction}`
+  }`;
   try {
-    if (/[eE]/.test(cleaned)) return decimalToString(parseDecimal(cleaned));
     parseDecimal(cleaned);
     return cleaned;
   } catch {
     return null;
   }
+}
+
+/**
+ * How a number that can be read in two ways (`1.234`) was read: with the
+ * separator as thousands or as decimals. `null` for every other number.
+ */
+export function ambiguousDecimalInput(
+  text: string,
+  locale?: string,
+): "thousands" | "decimals" | null {
+  const plain = plainNumberText(text, locale);
+  if (!EITHER_WAY.test(plain)) return null;
+  return decimalSign(plain.replace(/^[+-]/, ""), locale) === null ? "thousands" : "decimals";
+}
+
+/** An exact decimal as text to edit: the language's decimal sign, no grouping. */
+export function decimalEditText(value: string, locale?: string): string {
+  if (!isValidDecimalText(value)) return value;
+  return value.replace(".", getDecimalSeparators(locale).decimal);
 }
 
 /** Round an exact decimal string to `precision` places (half up on magnitude). */

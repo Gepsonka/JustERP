@@ -1,8 +1,10 @@
 import { useUiStore } from "@justerp/engine";
 import { QueryClient } from "@tanstack/react-query";
+import { renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyTenantTheme } from "../theme/tenantTheme.js";
 import { clearUserTraces } from "./signOutCleanup.js";
+import { hasUnsavedChanges, useUnsavedChanges } from "./unsavedChanges.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -50,6 +52,13 @@ describe("clearUserTraces", () => {
     expect(document.documentElement.dataset.brand).toBeUndefined();
     expect(document.getElementById("justerp-tenant-theme")).toHaveTextContent("");
     expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it("lets go of unsaved input, so that the next user is not asked about it", async () => {
+    renderHook(() => useUnsavedChanges(true));
+    expect(hasUnsavedChanges()).toBe(true);
+    await clearUserTraces(new QueryClient());
+    expect(hasUnsavedChanges()).toBe(false);
   });
 
   it("deletes the app's stored files, but not the offline page or other apps' files", async () => {

@@ -1,8 +1,9 @@
+import { frontendRegistry } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { AppRoutes } from "../App.js";
 import {
   customerFormView,
@@ -222,6 +223,18 @@ describe("AppShell", () => {
     await waitFor(() =>
       expect(screen.getAllByRole("banner").at(-1)).toHaveTextContent("Customers"),
     );
+  });
+
+  it("shows the app's name in the title bar of a module page it does not know", async () => {
+    useShellBackend();
+    frontendRegistry.registerModule({
+      name: "warehouse",
+      routes: [{ path: "/warehouse/floor-plan", component: () => <h1>Floor plan</h1> }],
+    });
+    onTestFinished(() => void frontendRegistry.unregisterModule("warehouse"));
+    renderShell("/warehouse/floor-plan");
+    expect(await screen.findByRole("heading", { name: "Floor plan" })).toBeVisible();
+    expect(screen.getAllByRole("banner").at(-1)).toHaveTextContent("JustERP");
   });
 
   it("falls back to the entity list while navigation 404s", async () => {

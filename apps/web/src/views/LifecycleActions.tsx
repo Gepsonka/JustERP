@@ -271,9 +271,11 @@ export function LifecycleButtons({
             <DialogTitle>{copy?.title}</DialogTitle>
             <DialogDescription>{copy?.body}</DialogDescription>
           </DialogHeader>
-          {shown === "submit" && isDirty && (
+          {isDirty && (shown === "submit" || shown === "cancel") && (
             <p className="text-sm text-muted-foreground">
-              {t("form.lifecycle.submit_confirm_dirty")}
+              {shown === "submit"
+                ? t("form.lifecycle.submit_confirm_dirty")
+                : t("form.lifecycle.cancel_confirm_dirty")}
             </p>
           )}
           {shown === "cancel" && (

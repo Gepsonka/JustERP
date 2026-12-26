@@ -10,8 +10,9 @@ import { FakeAuthSidecar, fakeJwt } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
-import { AuthProvider, refreshAccessToken } from "./auth.js";
+import { AuthProvider } from "./auth.js";
 import { getAuthClient } from "./authClient.js";
+import { refreshAccessToken } from "./session.js";
 import { announceSession, onSessionEvent, type SessionEvent } from "./sessionChannel.js";
 
 const ENTITY = "test.Customer";

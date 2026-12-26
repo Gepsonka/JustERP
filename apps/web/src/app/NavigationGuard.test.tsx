@@ -1,6 +1,14 @@
 import { I18nProvider, useSessionStore } from "@justerp/engine";
-import { Sheet, SheetContent, SheetTitle } from "@justerp/ui";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+  Sheet,
+  SheetContent,
+  SheetTitle,
+} from "@justerp/ui";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type JSX } from "react";
 import { createMemoryRouter, Link, Outlet, RouterProvider } from "react-router-dom";
@@ -22,6 +30,12 @@ function EditPage(): JSX.Element {
         Open row
       </button>
       <Link to="/list">List</Link>
+      <DropdownMenu>
+        <DropdownMenuTrigger>More</DropdownMenuTrigger>
+        <DropdownMenuContent>
+          <DropdownMenuItem>Duplicate</DropdownMenuItem>
+        </DropdownMenuContent>
+      </DropdownMenu>
       <Sheet open={open} onOpenChange={setOpen}>
         <SheetContent aria-describedby={undefined}>
           <SheetTitle>Row</SheetTitle>
@@ -113,6 +127,46 @@ describe("NavigationGuard", () => {
     // With the sheet gone, Back means leaving again.
     await goBack(router);
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+  });
+
+  it("closes an open menu on a phone's Back", async () => {
+    usePhoneViewport();
+    const user = userEvent.setup();
+    const router = renderApp();
+    await user.click(screen.getByRole("button", { name: "More" }));
+    expect(await screen.findByRole("menu")).toBeInTheDocument();
+
+    await goBack(router);
+
+    await waitFor(() => expect(screen.queryByRole("menu")).not.toBeInTheDocument());
+    expect(screen.getByRole("heading", { name: "Edit" })).toBeInTheDocument();
+  });
+
+  it("goes on by itself when a save finishes while it asks", async () => {
+    const user = userEvent.setup();
+    const router = renderApp();
+    await user.type(screen.getByLabelText("Text"), "draft");
+    await goBack(router);
+    expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText("Text"), { target: { value: "" } });
+
+    expect(await screen.findByRole("heading", { name: "List page" })).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
+  });
+
+  it("takes another step once, also when a save finishes while it asks", async () => {
+    const user = userEvent.setup();
+    renderApp();
+    const signOut = vi.fn();
+    await user.type(screen.getByLabelText("Text"), "draft");
+    act(() => leaveSafely(signOut));
+    await screen.findByRole("alertdialog");
+
+    fireEvent.change(screen.getByLabelText("Text"), { target: { value: "" } });
+
+    await waitFor(() => expect(signOut).toHaveBeenCalledOnce());
+    await waitFor(() => expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument());
   });
 
   it("asks before another step that leaves, such as signing out", async () => {
