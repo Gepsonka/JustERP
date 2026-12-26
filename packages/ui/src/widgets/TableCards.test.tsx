@@ -1,11 +1,11 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { type FieldDef, frontendRegistry } from "@justerp/engine";
-import { render, screen, waitFor, within } from "@testing-library/react";
+import { type FieldDef, frontendRegistry, type WidgetProps } from "@justerp/engine";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { type JSX, useState } from "react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { usePhoneViewport } from "../../tests/viewport.js";
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import { rotateToLandscape, usePhoneViewport } from "../../tests/viewport.js";
 import { registerDefaultWidgets } from "./defaults.js";
 import { HideFieldLabels } from "./field.js";
 import { clearLinkLabelCache } from "./LinkWidget.js";
@@ -188,5 +188,179 @@ describe("TableWidget on a phone", () => {
 
     rerender(<Harness initial={[BOLT]} totals={totals} totalsStale />);
     expect(region).toHaveTextContent("Totals update when you save.");
+  });
+
+  it("writes every keystroke, so the form knows about the edit at once", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness initial={[BOLT]} onRows={onRows} />);
+
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    await user.type(await screen.findByRole("textbox", { name: /Quantity/ }), "5");
+
+    expect(onRows).toHaveBeenLastCalledWith([{ ...BOLT, qty: "45" }]);
+  });
+
+  it("keeps the open row when the server removes a row above it", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    const table = (rows: Row[]): JSX.Element => (
+      <TableWidget def={LINES} value={rows} onChange={onRows} locale="en" />
+    );
+    const { rerender } = render(table([BOLT, NUT]));
+    await user.click(screen.getByRole("button", { name: /Edit row 2/ }));
+    await screen.findByRole("dialog", { name: "Lines: row 2 of 2" });
+
+    rerender(table([NUT]));
+
+    const sheet = screen.getByRole("dialog", { name: "Lines: row 1 of 1" });
+    const quantity = within(sheet).getByRole("textbox", { name: /Quantity/ });
+    expect(quantity).toHaveValue("10");
+    await user.type(quantity, "0");
+    expect(onRows).toHaveBeenLastCalledWith([{ ...NUT, qty: "100" }]);
+  });
+
+  it("closes the row instead of showing another one when the open row is gone", async () => {
+    const user = userEvent.setup();
+    const table = (rows: Row[]): JSX.Element => (
+      <TableWidget def={LINES} value={rows} onChange={vi.fn()} locale="en" />
+    );
+    const { rerender } = render(table([BOLT, NUT]));
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    await screen.findByRole("dialog");
+
+    rerender(table([NUT]));
+
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+  });
+
+  it("removes the open row from the sheet", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness initial={[BOLT, NUT]} onRows={onRows} />);
+
+    await user.click(screen.getByRole("button", { name: /Edit row 2/ }));
+    const sheet = await screen.findByRole("dialog");
+    await user.click(within(sheet).getByRole("button", { name: "Remove" }));
+
+    expect(onRows).toHaveBeenLastCalledWith([BOLT]);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    expect(screen.getByRole("button", { name: "Add row" })).toHaveFocus();
+  });
+
+  it("does not offer read-only columns for editing", async () => {
+    const user = userEvent.setup();
+    const [amount, ...others] = LINES.options?.fields ?? [];
+    const def: FieldDef = {
+      ...LINES,
+      options: { fields: [{ ...amount, read_only: true } as FieldDef, ...others] },
+    };
+    render(<TableWidget def={def} value={[BOLT]} onChange={vi.fn()} locale="en" />);
+
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    expect(await screen.findByRole("textbox", { name: /Amount/ })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: /Quantity/ })).toBeEnabled();
+  });
+
+  describe("with a widget that writes on blur", () => {
+    /** A third-party widget may work this way: two writes before the next render. */
+    function LateWidget({ def, onChange, formValues }: WidgetProps): JSX.Element {
+      return (
+        <input
+          aria-label={def.name}
+          data-currency={formValues?.currency_code}
+          onBlur={(event) => {
+            onChange(event.target.value);
+          }}
+        />
+      );
+    }
+
+    beforeAll(() => {
+      frontendRegistry.registerModule({
+        name: "late",
+        widgets: { "test.OrderLine.qty": LateWidget, "test.OrderLine.discount": LateWidget },
+      });
+    });
+
+    afterAll(() => {
+      frontendRegistry.setEnabledModules([]);
+    });
+
+    it("keeps a new row whose only value arrives while the sheet closes", async () => {
+      const onRows = vi.fn();
+      const user = userEvent.setup();
+      render(<Harness initial={[BOLT]} onRows={onRows} />);
+
+      await user.click(screen.getByRole("button", { name: "Add row" }));
+      const quantity = await screen.findByRole("textbox", { name: "qty" });
+      expect(quantity).toHaveAttribute("data-currency", "USD");
+      await user.type(quantity, "3");
+      await user.keyboard("{Escape}");
+
+      expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "3" }]);
+    });
+
+    it("keeps both values when two are written before the next render", async () => {
+      const onRows = vi.fn();
+      const user = userEvent.setup();
+      render(<Harness initial={[BOLT]} onRows={onRows} />);
+      await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+      const quantity = await screen.findByRole("textbox", { name: "qty" });
+      const discount = screen.getByRole("textbox", { name: "discount" });
+
+      act(() => {
+        fireEvent.blur(quantity, { target: { value: "8" } });
+        fireEvent.blur(discount, { target: { value: "2" } });
+      });
+
+      expect(onRows).toHaveBeenLastCalledWith([{ ...BOLT, qty: "8", discount: "2" }]);
+    });
+  });
+
+  it("opens a row without calling up the keyboard, unless a field needs correcting", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(<Harness initial={[BOLT]} />);
+    await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
+    expect(await screen.findByRole("dialog")).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Done" }));
+
+    rerender(<Harness initial={[BOLT]} rowErrors={[{ qty: "Quantity is required" }]} />);
+    await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
+    const card = screen.getByRole("button", { name: /Edit row 1/ });
+    expect(card).toHaveTextContent("Quantity is required");
+    await user.click(card);
+    const quantity = await screen.findByRole("textbox", { name: /Quantity/ });
+    expect(quantity).toHaveFocus();
+    expect(quantity).toHaveAccessibleDescription("Quantity is required");
+  });
+
+  it("keeps the open row, and what is typed, when the phone is turned", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness initial={[BOLT]} onRows={onRows} />);
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    await user.type(await screen.findByRole("textbox", { name: /Quantity/ }), "88");
+
+    rotateToLandscape();
+
+    expect(screen.getByRole("textbox", { name: /Quantity/ })).toHaveValue("88");
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "88" }]);
+    // Closed, the table follows the width again.
+    expect(await screen.findByRole("table", { name: "Lines" })).toBeInTheDocument();
+  });
+
+  it("leaves no empty row behind when the phone is turned right after Add row", async () => {
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness initial={[BOLT]} onRows={onRows} />);
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    await screen.findByRole("dialog");
+
+    rotateToLandscape();
+    await user.keyboard("{Escape}");
+
+    expect(onRows).toHaveBeenLastCalledWith([BOLT]);
   });
 });

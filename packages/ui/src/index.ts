@@ -181,6 +181,7 @@ export { RichTextWidget } from "./widgets/RichTextWidget.js";
 export { SelectWidget } from "./widgets/SelectWidget.js";
 export { TableWidget } from "./widgets/TableWidget.js";
 export type { TableWidgetExtra } from "./widgets/TableWidget.js";
+export type { RowErrors } from "./widgets/TableCards.js";
 export { formatFieldValue } from "./widgets/field-display.js";
 export type { FieldDisplayOptions } from "./widgets/field-display.js";
 export { ChartCardShell, ChartDataTable } from "./components/charts/ChartCardShell.js";

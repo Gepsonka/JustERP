@@ -1,7 +1,8 @@
 import type { WidgetProps } from "@justerp/engine";
-import { type JSX, useState } from "react";
+import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
+import { useNumberDraft } from "./useNumberDraft.js";
 
 /** Format an integer with locale grouping for display. */
 export function formatInt(value: number, locale?: string): string {
@@ -25,8 +26,13 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
   const current = toNumber(value);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
+  const input = useNumberDraft({
+    value: current,
+    plain: current === null ? "" : String(current),
+    formatted: current === null ? "" : formatInt(current, props.locale),
+    parse: toNumber,
+    onChange,
+  });
 
   return (
     <FieldShell def={def} error={error}>
@@ -35,13 +41,7 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
           id={controlId}
           type="text"
           inputMode="numeric"
-          value={
-            editing || draft !== null
-              ? (draft ?? "")
-              : current === null
-                ? ""
-                : formatInt(current, props.locale)
-          }
+          value={input.text}
           placeholder={def.options?.placeholder ?? undefined}
           required={def.required}
           aria-required={def.required}
@@ -50,19 +50,9 @@ export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element
           disabled={locked}
           readOnly={props.readOnly}
           className={errorClass(error)}
-          onFocus={() => {
-            setEditing(true);
-            setDraft(current === null ? "" : String(current));
-          }}
-          onChange={(event) => {
-            setDraft(event.target.value);
-          }}
-          onBlur={() => {
-            setEditing(false);
-            const parsed = draft === null ? current : toNumber(draft);
-            setDraft(null);
-            onChange(parsed);
-          }}
+          onFocus={input.onFocus}
+          onChange={(event) => input.onType(event.target.value)}
+          onBlur={input.onBlur}
         />
       )}
     </FieldShell>

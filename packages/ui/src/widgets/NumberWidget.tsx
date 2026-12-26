@@ -7,9 +7,10 @@ import {
   parseDecimalInput,
   type WidgetProps,
 } from "@justerp/engine";
-import { type JSX, useState } from "react";
+import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
+import { useNumberDraft } from "./useNumberDraft.js";
 
 export type NumberKind = "decimal" | "currency" | "percent" | "quantity";
 
@@ -74,11 +75,21 @@ export function toFiniteNumber(value: unknown): string | null {
 }
 
 /**
+ * Typed text as an exact decimal: empty clears to `null`, malformed input
+ * echoes the raw text so the schema can flag "Enter a valid number"
+ * (optional fields would otherwise swallow `"abc"` as a clear).
+ */
+export function parseTypedDecimal(text: string, locale?: string): string | null {
+  if (text.trim() === "") return null;
+  return parseDecimalInput(text, locale) ?? text.trim();
+}
+
+/**
  * Shared editor for `decimal`, `currency`, `percent` and `quantity`: grouped
  * locale display when blurred, raw value while editing. Values are exact
  * decimal strings (the API wire form for `numeric`, §20 — never JS
  * floats): the blurred display groups per locale, editing shows the raw
- * string, and blur parses locale-aware back to an exact string (or `null`
+ * string, and typing parses locale-aware back to an exact string (or `null`
  * when cleared). Currency uses the ISO code from `options.currency`;
  * percent appends a suffix without scaling (values are stored as entered,
  * e.g. `19` means 19%).
@@ -97,8 +108,6 @@ export function NumberWidget(
         ? null
         : value.trim()
       : decimalStringFromValue(value);
-  const [editing, setEditing] = useState(false);
-  const [draft, setDraft] = useState<string | null>(null);
   const documentCurrency =
     typeof props.formValues?.currency_code === "string"
       ? props.formValues.currency_code
@@ -107,6 +116,13 @@ export function NumberWidget(
     kind === "currency" && currencyOf(def) === undefined && documentCurrency !== undefined
       ? { ...def, options: { ...def.options, currency: documentCurrency } }
       : def;
+  const input = useNumberDraft({
+    value: current,
+    plain: current ?? "",
+    formatted: current === null ? "" : formatNumber(current, kind, displayDef, props.locale),
+    parse: (text) => parseTypedDecimal(text, props.locale),
+    onChange,
+  });
 
   return (
     <FieldShell def={def} error={error}>
@@ -115,13 +131,7 @@ export function NumberWidget(
           id={controlId}
           type="text"
           inputMode="decimal"
-          value={
-            editing || draft !== null
-              ? (draft ?? "")
-              : current === null
-                ? ""
-                : formatNumber(current, kind, displayDef, props.locale)
-          }
+          value={input.text}
           placeholder={def.options?.placeholder ?? undefined}
           required={def.required}
           aria-required={def.required}
@@ -130,29 +140,9 @@ export function NumberWidget(
           disabled={locked}
           readOnly={props.readOnly}
           className={errorClass(error)}
-          onFocus={() => {
-            setEditing(true);
-            setDraft(current ?? "");
-          }}
-          onChange={(event) => {
-            setDraft(event.target.value);
-          }}
-          onBlur={() => {
-            setEditing(false);
-            // Empty clears to `null`; malformed input echoes the raw text
-            // so the schema can flag "Enter a valid number" (optional
-            // fields would otherwise swallow `"abc"` as a clear).
-            let parsed: string | null;
-            if (draft === null) {
-              parsed = current;
-            } else if (draft.trim() === "") {
-              parsed = null;
-            } else {
-              parsed = parseDecimalInput(draft, props.locale) ?? draft.trim();
-            }
-            setDraft(null);
-            onChange(parsed);
-          }}
+          onFocus={input.onFocus}
+          onChange={(event) => input.onType(event.target.value)}
+          onBlur={input.onBlur}
         />
       )}
     </FieldShell>

@@ -982,5 +982,22 @@
   "pwa.update.title": "⟦Á n̂ẽw̄ v̅ĕṙs̈ỉo̊n̋ ǐs̏ a̽v́âĩl̄a̅b̆l̇ë~~~~~~~~⟧",
   "pwa.update.hint": "⟦Śâṽē y̅ŏu̇r̈ w̉o̊r̋ǩ, t̏h̽én̂ r̃ēl̅ŏȧd̈.~~~~~~~~~⟧",
   "pwa.update.reload": "⟦Ŕêl̃ōa̅d̆~~⟧",
-  "pwa.update.later": "⟦Ĺât̃ēr̅~~⟧"
+  "pwa.update.later": "⟦Ĺât̃ēr̅~~⟧",
+  "form.leave.title": "⟦Ĺêãv̄e̅ w̆i̇ẗh̉o̊űť s̏a̽v́îñḡ?~~~~~~~⟧",
+  "form.leave.body": "⟦Ýôũr̄ c̅h̆ȧn̈g̉e̊s̋ ǒn̏ t̽h́îs̃ p̄a̅ğė är̉e̊ n̋ǒt̏ s̽áv̂ẽd̄ a̅n̆ḋ ẅỉl̊l̋ b̌ȅ l̽óŝt̃.~~~~~~~~~~~~~~~~~~~⟧",
+  "form.leave.confirm": "⟦Ĺêãv̄e̅~~⟧",
+  "form.leave.stay": "⟦Ḱêẽp̄ e̅d̆i̇ẗỉn̊g̋~~~~⟧",
+  "form.problem.hidden": "⟦Ńôt̃ s̄a̅v̆ėd̈. Ả f̊i̋ěl̏d̽ t́ĥãt̄ i̅s̆ ṅöt̉ s̊h̋ǒw̏n̽ h́êr̃ē h̅ăṡ ä p̉r̊őb̌l̏e̽ḿ: ~~~~~~~~~~~~~~~~~~~{problems}⟧",
+  "form.workflow.actions_label": "⟦Ẃôr̃k̄f̅l̆ȯẅ~~⟧",
+  "list.table.select_all": "⟦Śêl̃ēc̅t̆ ȧl̈l̉ r̊őw̌s̏~~~~~⟧",
+  "list.table.select_row": "⟦Śêl̃ēc̅t̆ ṙöw̉ ~~~{title}⟧",
+  "list.table.row_actions": "⟦Ŕôw̃ āc̅t̆i̇ön̉s̊~~~⟧",
+  "list.table.row_actions_for": "⟦Ŕôw̃ āc̅t̆i̇ön̉s̊ f̋ǒȑ ~~~~~{title}⟧",
+  "list.table.open": "⟦Óp̂ẽn̄~~⟧",
+  "list.pager.showing": "⟦Śĥõw̄i̅n̆ġ ~~{count} ŕêc̃ōr̅d̆ṡ~~⟧",
+  "list.pager.previous": "⟦Ṕr̂ẽv̄i̅ŏu̇s̈~~⟧",
+  "list.pager.next": "⟦Ńêx̃t̄~~⟧",
+  "list.pager.loading": "⟦Ĺôãd̄i̅n̆ġ…~~⟧",
+  "list.selection.count": "⟦{count} śêl̃ēc̅t̆ėd̈~~~⟧",
+  "list.selection.clear": "⟦Ćl̂ẽār̅~~⟧"
 }

@@ -3,7 +3,8 @@ import { formatDate, formatDateTime } from "./DateWidgets.js";
 import { formatNumber, type NumberKind } from "./NumberWidget.js";
 import { choiceList } from "./SelectWidget.js";
 
-function decimalKind(type: string): NumberKind | null {
+/** The number format of a field type, or null for other types. */
+export function decimalKind(type: string): NumberKind | null {
   if (type === "decimal" || type === "currency" || type === "percent" || type === "quantity") {
     return type;
   }

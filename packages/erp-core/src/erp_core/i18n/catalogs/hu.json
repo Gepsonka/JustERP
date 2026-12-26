@@ -982,5 +982,22 @@
   "pwa.update.title": "Új verzió érhető el",
   "pwa.update.hint": "Mentse a munkáját, majd töltse újra az oldalt.",
   "pwa.update.reload": "Újratöltés",
-  "pwa.update.later": "Később"
+  "pwa.update.later": "Később",
+  "form.leave.title": "Kilép mentés nélkül?",
+  "form.leave.body": "Az oldalon végzett módosításai nincsenek mentve, és elvesznek.",
+  "form.leave.confirm": "Kilépés",
+  "form.leave.stay": "Szerkesztés folytatása",
+  "form.problem.hidden": "Nincs mentve. Egy itt nem látható mezővel gond van: {problems}",
+  "form.workflow.actions_label": "Munkafolyamat",
+  "list.table.select_all": "Összes sor kijelölése",
+  "list.table.select_row": "{title} sor kijelölése",
+  "list.table.row_actions": "Sorműveletek",
+  "list.table.row_actions_for": "{title} sorműveletei",
+  "list.table.open": "Megnyitás",
+  "list.pager.showing": "{count} rekord látható",
+  "list.pager.previous": "Előző",
+  "list.pager.next": "Következő",
+  "list.pager.loading": "Betöltés…",
+  "list.selection.count": "{count} kijelölve",
+  "list.selection.clear": "Törlés"
 }

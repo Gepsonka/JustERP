@@ -339,8 +339,9 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
             }
           }}
         />
+        {/* Beside the list, not in it: a listbox may only hold options. */}
+        <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
         <CommandList aria-label={props.fieldLabel}>
-          <CommandEmpty>{query.trim() === "" ? "Type to search" : "No matches"}</CommandEmpty>
           {options.map((option) => (
             <CommandItem
               key={option.id}

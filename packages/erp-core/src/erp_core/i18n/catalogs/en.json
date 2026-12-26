@@ -982,5 +982,22 @@
   "pwa.update.title": "A new version is available",
   "pwa.update.hint": "Save your work, then reload.",
   "pwa.update.reload": "Reload",
-  "pwa.update.later": "Later"
+  "pwa.update.later": "Later",
+  "form.leave.title": "Leave without saving?",
+  "form.leave.body": "Your changes on this page are not saved and will be lost.",
+  "form.leave.confirm": "Leave",
+  "form.leave.stay": "Keep editing",
+  "form.problem.hidden": "Not saved. A field that is not shown here has a problem: {problems}",
+  "form.workflow.actions_label": "Workflow",
+  "list.table.select_all": "Select all rows",
+  "list.table.select_row": "Select row {title}",
+  "list.table.row_actions": "Row actions",
+  "list.table.row_actions_for": "Row actions for {title}",
+  "list.table.open": "Open",
+  "list.pager.showing": "Showing {count} records",
+  "list.pager.previous": "Previous",
+  "list.pager.next": "Next",
+  "list.pager.loading": "Loading…",
+  "list.selection.count": "{count} selected",
+  "list.selection.clear": "Clear"
 }

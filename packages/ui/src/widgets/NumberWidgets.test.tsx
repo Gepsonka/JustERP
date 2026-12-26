@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import type { FieldDef } from "@justerp/engine";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { describe, expect, it, vi } from "vitest";
 import { IntWidget } from "./IntWidget.js";
 import { CurrencyWidget, DecimalWidget, PercentWidget, QuantityWidget } from "./NumberWidget.js";
@@ -220,5 +221,61 @@ describe("locale-aware money and percent display", () => {
       />,
     );
     expect(screen.getByLabelText("Amount")).toHaveValue("19\u00a0%");
+  });
+});
+
+describe("typing into a number field", () => {
+  const amount = def();
+
+  it("writes every keystroke and keeps the text as typed", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    function Field() {
+      const [value, setValue] = useState<unknown>(null);
+      return (
+        <DecimalWidget
+          def={amount}
+          value={value}
+          locale="en-US"
+          onChange={(next) => {
+            setValue(next);
+            onChange(next);
+          }}
+        />
+      );
+    }
+    render(<Field />);
+
+    await user.type(screen.getByLabelText("Amount"), "1.50");
+
+    expect(screen.getByLabelText("Amount")).toHaveValue("1.50");
+    expect(onChange.mock.calls.map(([value]) => value as unknown)).toEqual([
+      "1",
+      "1.",
+      "1.5",
+      "1.50",
+    ]);
+  });
+
+  it("does not write anything when the field is only visited", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    render(<IntWidget def={def({ type: "int" })} value={5} onChange={onChange} />);
+    await user.click(screen.getByLabelText("Amount"));
+    await user.tab();
+    expect(onChange).not.toHaveBeenCalled();
+  });
+
+  it("follows a value that changes from outside while the field has the focus", async () => {
+    const user = userEvent.setup();
+    const field = (value: string) => (
+      <DecimalWidget def={amount} value={value} onChange={vi.fn()} locale="en-US" />
+    );
+    const { rerender } = render(field("4"));
+    await user.type(screen.getByLabelText("Amount"), "2");
+    expect(screen.getByLabelText("Amount")).toHaveValue("42");
+
+    rerender(field("7"));
+    expect(screen.getByLabelText("Amount")).toHaveValue("7");
   });
 });

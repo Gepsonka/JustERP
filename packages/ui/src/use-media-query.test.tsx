@@ -1,7 +1,8 @@
 // @vitest-environment jsdom
 import { act, renderHook } from "@testing-library/react";
+import defaultTheme from "tailwindcss/defaultTheme";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { useIsCompact } from "./use-media-query.js";
+import { COMPACT_QUERY, useIsCompact } from "./use-media-query.js";
 
 afterEach(() => {
   vi.unstubAllGlobals();
@@ -31,6 +32,10 @@ function stubViewport(initial: boolean): {
 }
 
 describe("useIsCompact", () => {
+  it("switches exactly where Tailwind's md: classes do", () => {
+    expect(COMPACT_QUERY).toBe(`not all and (min-width: ${defaultTheme.screens.md})`);
+  });
+
   it("knows the layout in the first render, so the wrong one never flashes", () => {
     stubViewport(true);
     const seen: boolean[] = [];
