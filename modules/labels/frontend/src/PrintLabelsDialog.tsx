@@ -383,7 +383,7 @@ function CopiesTable({
                     aria-label={t("labels.print.copies_of", { title: row.title })}
                     // No copies is an empty box: it can be cleared and typed into.
                     value={copies[index] === 0 ? "" : copies[index]}
-                    placeholder="0"
+                    placeholder={new Intl.NumberFormat(language).format(0)}
                     onChange={(event) =>
                       onChange(
                         copies.map((count, at) =>
