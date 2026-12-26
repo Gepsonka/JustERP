@@ -9,6 +9,10 @@ from the bearer token; callers never pass a tenant id. Unknown entities,
 cross-tenant ids, and rows hidden by record rules all return `404` (never
 `403`), so membership cannot be probed.
 
+Child types are served under their own key too (never written: that is a
+`400`). Their rows follow the parent document on every endpoint, so a row of
+a hidden document is a `404` like the document (`ARCHITECTURE.md` §15.3).
+
 ## Endpoint table
 
 | Method & path                                                 | Purpose                                | Success                      | Notes                                                                                                                                                                          |

@@ -89,6 +89,96 @@ other defaults for that entity, so one rule per record type stays the
 default. `POST bulk` upserts the same restriction for many users and
 reports `{created, updated}`.
 
+## Which documents a user reaches
+
+Four things decide: the **role grant** for the right (none, all documents,
+or own documents only), **record rules**, **User Permissions** and
+**shares**. The rule in one sentence: _a role grant opens documents, record
+rules and User Permissions narrow it, and a share opens its one document
+besides._ So nothing but a grant or a share ever opens a document, and a
+share never takes one away. A module profile that blocks the entity's module
+refuses everything first.
+
+Reading (`_record_clause` in `erp_api/resource/compiled.py`, appended to every
+query):
+
+| Role grant for `read`       | Nothing narrows it     | Record rules and/or User Permissions apply    |
+| --------------------------- | ---------------------- | --------------------------------------------- |
+| None, nothing shared        | nothing (`403`)        | nothing (`403`)                               |
+| None, some documents shared | the shared documents   | the shared documents                          |
+| All documents               | every document         | documents that match **all** of them          |
+| All, some shared            | every document         | matching documents **or** shared ones         |
+| Own documents only          | own documents          | own documents that match all of them          |
+| Own only, some shared       | own **or** shared ones | own and matching documents **or** shared ones |
+
+A record rule without roles applies to everybody, but like any rule it only
+narrows a grant. A document outside the result is a `404`.
+
+Every other right is judged on a document the user can read, so a hidden one
+stays a `404`. The check is `action_allowed`; edits, submit, cancel, amend,
+delete, workflow transitions, uploads and removals of files, shares and the
+SDK's `ensure_document_right` all call it:
+
+| The user sees the document through | They may use the right when                                                            |
+| ---------------------------------- | -------------------------------------------------------------------------------------- |
+| their role                         | a role grants the right (for `write`, record rules set for `write` must match as well) |
+| a share only                       | the share carries it: `write`, `submit` or `share`                                     |
+| both                               | either of the two holds                                                                |
+
+- A share cannot carry `cancel`, `delete` or `amend`. Those need the role, on
+  a document the role itself lets the user read.
+- Otherwise the answer is a `403`. A read share therefore never turns into an
+  edit or a submit, whatever the user may do with other documents.
+- **Sharing.** Listing, adding and revoking shares needs `share` on that
+  document. Nobody passes on more than they hold on it: each of `write`,
+  `submit` and `share` is checked against the document, not only against the
+  role. A share also opens every field of permission level 0, in the document
+  and its rows. So the sharer needs `read` at level 0 on the document type and
+  on the type of the rows in each level-0 table, and for a write share the
+  same with `write` (tables that are read-only do not count). A share the
+  sharer has with that right is enough by itself. The `403` names the missing
+  right and the type. Only a System Manager is exempt from these checks.
+- **Ids of files and shares** of a document the user cannot read answer the
+  same `404` as ids that do not exist.
+- **Printing, exporting and commenting** show or add to what the user reads
+  already. Printing and exporting need their own right on the type; a comment
+  needs `read`, and only its author changes it.
+- **Owner-only grants** are judged by uploads and removals of files, shares,
+  the flow actions (`make-order`, `make-delivery`, `make-invoice`, ...) and
+  hooks of some modules. The generic `PATCH`, submit, delete and the other
+  document actions take them owner-blind: who may read a document and holds an
+  owner-only grant for the right can use it on that document (#433).
+
+**Rows of a child table** follow their document in all of this, and need a
+visible `table` field; see `ARCHITECTURE.md` §15.3. Who may edit the document
+through a share may edit its rows as well: their fields of permission level 0.
+For a role, the grant on the child type decides that: without `write` on it at
+level 0, the rows cannot be edited, added, removed or reordered. Leave the
+`table` field out when saving, or send only the ids of the rows in their order:
+rows sent with their values are refused, even unchanged ones (#452). `null`
+counts as a value: emptying a cell, or putting it back to its default, needs
+the same right as changing it.
+
+Rules set for the child type itself never show a row. They hide more of them
+wherever rows are read under their own type: in lists, searches, totals,
+exports and by id. Opening the document still shows **all** its rows.
+
+**What a share shows:** the document as a role with the basic right would see
+it, that is all fields of permission level 0, in its rows too. Higher levels
+stay hidden.
+
+The permission inspector gives the same verdicts, except on owner-only grants:
+it counts them for own documents only, also for the operations that take them
+owner-blind today (#433). `record_rules` and
+`user_permissions` say `deny` when they exclude the document in question,
+`shares` says `allow` when a share carries the right, and that outweighs them.
+For a row these are the shares of its document.
+
+`apps/api/tests/access_world.py` states these tables as a small model.
+`test_access_model.py` checks the model without a database;
+`test_access_table.py` and `test_access_sharing.py` build every combination and
+compare documents, rows, shares and the inspector with it.
+
 ## Tests and contract
 
 `apps/api/tests/test_access.py` covers CRUD, the ceiling, the

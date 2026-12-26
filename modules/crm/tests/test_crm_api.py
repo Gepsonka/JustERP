@@ -215,6 +215,30 @@ async def test_summary_returns_counts_by_status(tenants: dict[str, Any]) -> None
     assert body["total"] == 3
 
 
+async def test_summary_counts_only_customers_the_user_may_see(tenants: dict[str, Any]) -> None:
+    """A User Permission for one customer limits the counts like the list (#415)."""
+    boss = _app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    await _seed_customer(boss, "Acme", "Lead")
+    await _seed_customer(boss, "Globex", "Active")
+    seller = tenants["users"]["seller"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await admin.execute(
+            "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+            " SELECT tenant_id, $2, 'crm.Customer', id FROM crm.customer"
+            " WHERE tenant_id = $1 AND customer_name = 'Acme'",
+            seller["tenant_id"],
+            seller["user_id"],
+        )
+    finally:
+        await admin.close()
+
+    response = await _request(_app_for(seller, ("Sales User",)), "GET", SUMMARY)
+
+    assert response.status_code == 200, response.text
+    assert response.json() == {"counts": {"Lead": 1}, "total": 1}
+
+
 async def test_summary_requires_read_grant(tenants: dict[str, Any]) -> None:
     app = _app_for(tenants["users"]["visitor"], ("Visitor",))
 

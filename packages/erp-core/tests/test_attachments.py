@@ -425,15 +425,22 @@ async def test_claim_rejects_foreign_rows(
         s3=s3,
         s3_settings=s3_settings,
     )
-    with pytest.raises(errors.ValidationError):
-        await attachments.claim_attachments(
-            connection,
-            tenant_id=tenant,
-            parent_entity="t99.Widget",
-            parent_id=uuid.uuid4(),
-            field_name="files",
-            attachment_ids=[upload["id"]],
-        )
+    # A file of another document, which the caller may not see, answers like an unknown id.
+    answers = []
+    for wanted in (upload["id"], str(uuid.uuid4())):
+        with pytest.raises(errors.ValidationError) as refused:
+            await attachments.claim_attachments(
+                connection,
+                tenant_id=tenant,
+                parent_entity="t99.Widget",
+                parent_id=uuid.uuid4(),
+                field_name="files",
+                attachment_ids=[wanted],
+            )
+        said = f"{refused.value} {refused.value.field_errors}"
+        assert wanted in said
+        answers.append(said.replace(wanted, "ID"))
+    assert answers[0] == answers[1]
     with pytest.raises(errors.ValidationError):
         await attachments.claim_attachments(
             connection,

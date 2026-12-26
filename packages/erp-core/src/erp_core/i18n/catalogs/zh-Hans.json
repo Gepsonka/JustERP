@@ -128,6 +128,7 @@
   "error.code.invalid": "此值无效。",
   "error.code.not_found": "未找到。",
   "error.code.forbidden": "您没有{entity}的{right}访问权限。",
+  "error.code.forbidden_document": "您没有此文档（{entity}）的{right}访问权限。",
   "error.code.conflict": "此更改与当前数据冲突。",
   "error.code.duplicate": "此{field}已被使用。",
   "error.code.stale_version": "自您打开以来，此记录已更改。请重新加载后重试。",

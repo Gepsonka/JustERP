@@ -33,11 +33,12 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import RequestContext, TransactionContext
-from erp_core.permissions import PermissionStore, can, forbidden, require_permission
+from erp_core.permissions import require_permission
 from erp_core.sdk import (
     EngineHandle,
     EngineRegistries,
     create_document,
+    ensure_document_right,
     get_engine_registries,
     read_document,
 )
@@ -75,33 +76,6 @@ def _engine(
         user_id=UUID(ctx.user_id),
         roles=tuple(ctx.roles),
     )
-
-
-async def _require_source_write(
-    ctx: RequestContext,
-    tx: TransactionContext,
-    engine: EngineHandle,
-    entity_key: str,
-    document: dict[str, Any],
-) -> None:
-    """Judge the caller's ``write`` grant against the loaded source document.
-
-    The route already required the ``read`` grant; owner-only writers
-    convert and deliver only their own documents (403 otherwise), exactly
-    like the CRM lead conversion.
-    """
-    bundle = await PermissionStore().for_entity(
-        tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key
-    )
-    if not can(
-        bundle,
-        roles=ctx.roles,
-        user_id=ctx.user_id,
-        entity_key=entity_key,
-        right="write",
-        doc=document,
-    ):
-        raise forbidden(entity_key, "write")
 
 
 async def _existing_order_for_quotation(
@@ -186,7 +160,7 @@ async def make_order(
     """
     engine = _engine(ctx, tx, registries)
     quotation = await read_document(engine, QUOTATION_KEY, quotation_id)
-    await _require_source_write(ctx, tx, engine, QUOTATION_KEY, quotation)
+    await ensure_document_right(engine, QUOTATION_KEY, "write", quotation)
 
     if quotation.get("status") != "Accepted":
         raise errors.ValidationError(
@@ -269,7 +243,7 @@ async def make_delivery(
     """
     engine = _engine(ctx, tx, registries)
     order = await read_document(engine, ORDER_KEY, order_id)
-    await _require_source_write(ctx, tx, engine, ORDER_KEY, order)
+    await ensure_document_right(engine, ORDER_KEY, "write", order)
 
     if int(order.get("docstatus", 0)) != 1:
         raise errors.ValidationError(

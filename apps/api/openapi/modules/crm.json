@@ -143,7 +143,7 @@
     },
     "/api/v1/m/crm/summary": {
       "get": {
-        "description": "Count visible customers per status (tenant-scoped, record rules apply).\n\nThe ``read`` grant is enforced by :func:`require_permission`; row\nvisibility uses the same record-rule compilation as the generic list\nendpoint, so hidden rows never reach the counts.",
+        "description": "Count the customers the caller may see, per status.\n\nThe ``read`` grant is enforced by :func:`require_permission`; row\nvisibility uses the same clause as the generic list endpoint (record\nrules, User Permissions, shares), so hidden rows never reach the counts.",
         "operationId": "crm_customer_summary",
         "responses": {
           "200": {

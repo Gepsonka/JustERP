@@ -21,15 +21,16 @@ def entity_table_ddl(
     schema: str,
     table: str,
     *,
-    parent: str = "",
+    parent: str | tuple[str, ...] = "",
     singleton: bool = False,
     ledger: bool = False,
 ) -> list[str]:
     """The statements that create a standard entity table in an existing schema.
 
     ``parent`` is the table, in the same schema, whose child rows this one
-    holds: they go when their parent goes. ``singleton`` allows one row per
-    tenant; ``ledger`` adds the posting links, without the balance cache.
+    holds: they go when their parent goes. With several of them the rows have no
+    foreign key, as in a module. ``singleton`` allows one row per tenant;
+    ``ledger`` adds the posting links, without the balance cache.
     """
     key = f"{schema}.{table}"
     entity: dict[str, Any] = {"entity": table, "table": key, "is_child": bool(parent)}
@@ -37,12 +38,13 @@ def entity_table_ddl(
     if ledger:
         entity["ledger"] = {}
     catalog = {key: entity}
-    if parent:
-        catalog[f"{schema}.{parent}"] = {
-            "entity": parent,
-            "table": f"{schema}.{parent}",
-            "fields": [{"name": "rows", "type": "table", "target": key}],
-        }
+    for name in (parent,) if isinstance(parent, str) else parent:
+        if not name:
+            continue
+        holder = catalog.setdefault(
+            f"{schema}.{name}", {"entity": name, "table": f"{schema}.{name}"}
+        )
+        holder["fields"] = [{"name": "rows", "type": "table", "target": key}]
     spec = next(spec for spec in module_table_specs(catalog) if spec.key == key)
     manifest = ModuleManifest(name=schema, title=schema, version="1.0.0")
     return tables_ddl([compile_table(manifest, catalog, spec)])
@@ -53,7 +55,7 @@ async def create_entity_table(
     schema: str,
     table: str,
     *,
-    parent: str = "",
+    parent: str | tuple[str, ...] = "",
     singleton: bool = False,
     ledger: bool = False,
 ) -> None:
