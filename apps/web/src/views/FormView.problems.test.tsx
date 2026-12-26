@@ -269,6 +269,41 @@ describe.each(["phone", "desktop"])("a failed save on a %s", (device) => {
   });
 });
 
+describe("a step refused because of a row", () => {
+  const REASON = "must not be negative";
+  it.each([
+    ["a cell", "lines[1]", `Invalid lines[1].qty: ${REASON}`, null, `Row 2, Quantity: ${REASON}`],
+    ["a row", "lines[1]", REASON, null, `Lines, row 2: ${REASON}`],
+    [
+      "a cell the server words twice",
+      "lines[1].item",
+      "item is unknown or deleted",
+      // As purchasing and stock entries answer.
+      "Invalid purchasing.PurchaseOrder document: lines[1].item points at an unknown item",
+      "Row 2: item is unknown or deleted",
+    ],
+  ])("names %s once, without the server's path", async (_which, field, message, detail, shown) => {
+    const user = userEvent.setup();
+    openOrder({ workflow });
+    act(() => useSessionStore.setState({ roles: ["Sales User"] }));
+    const errors = [{ field, message }];
+    server.use(
+      http.post(`${PATH}/actions/Approve`, () =>
+        HttpResponse.json(
+          { title: "Invalid request", detail: detail ?? message, errors },
+          { status: 400 },
+        ),
+      ),
+    );
+    await user.click(await screen.findByRole("button", { name: "Approve" }));
+
+    expect(await screen.findAllByText(shown)).toHaveLength(1);
+    const page = document.body.textContent;
+    expect(page).not.toMatch(/lines\[1\]|purchasing\.PurchaseOrder|unknown item/);
+    expect(page.split(message.replace(/^Invalid \S+ /, ""))).toHaveLength(2);
+  });
+});
+
 describe("problems that are not on screen", () => {
   it("names a problem in a field the layout does not show", async () => {
     const user = userEvent.setup();
@@ -349,8 +384,154 @@ describe("problems inside a row", () => {
     await save(user);
 
     await waitFor(() => expect(screen.getByLabelText("Quantity row 2")).toHaveFocus());
-    expect(screen.getByLabelText("Quantity row 2")).toHaveAccessibleDescription("is too much");
+    expect(screen.getByLabelText("Quantity row 2")).toHaveAccessibleDescription(
+      "Row 2, Quantity: is too much",
+    );
     expect(screen.getByLabelText("Quantity row 1")).not.toHaveAccessibleDescription();
+  });
+});
+
+describe("a problem in a column the grid does not show", () => {
+  const itemsOnly: CompiledView = {
+    ...orderFormView,
+    layout: [
+      { field: { id: "f_reference", field: "reference" } },
+      {
+        field: { id: "f_lines", field: "lines" },
+        children: [{ column: { id: "c_item", field: "item" } }],
+      },
+    ],
+  };
+
+  async function expectShownOnce(user: UserEvent, text: string): Promise<void> {
+    await waitFor(() => expect(screen.getByRole("button", { name: "Open row 2" })).toHaveFocus());
+    expect(screen.getAllByText(new RegExp(text))).toHaveLength(1);
+    expect(await findProblem(text)).toBeVisible();
+    expect(screen.queryByText(/Not saved/)).not.toBeInTheDocument();
+    // From there the field is one key away.
+    await user.keyboard("{Enter}");
+    const sheet = await screen.findByRole("dialog");
+    expect(within(sheet).getByRole("textbox", { name: /Quantity/ })).toBeInvalid();
+  }
+
+  it("is said once, at its row, when the server finds it", async () => {
+    failWith = {
+      status: 400,
+      body: { title: "Invalid", errors: [{ field: "lines[1].qty", message: "is too much" }] },
+    };
+    const user = userEvent.setup();
+    openOrder({ formView: itemsOnly });
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "X");
+    await save(user);
+    await expectShownOnce(user, "Row 2, Quantity: is too much");
+  });
+
+  it("is said once, at its row, when something required is missing", async () => {
+    stored = { ...stored, lines: [LINES[0], { ...LINES[1], qty: null }] };
+    const user = userEvent.setup();
+    openOrder({ formView: itemsOnly });
+    await user.type(await screen.findByRole("textbox", { name: /Reference/ }), "X");
+    await save(user);
+    await expectShownOnce(user, "Row 2: Quantity is required");
+    expect(saved).toEqual([]);
+  });
+});
+
+describe("where a server error shows", () => {
+  async function saveFailing(errors: { field: string; message: string }[]): Promise<void> {
+    failWith = { status: 400, body: { title: "Invalid test.Order document", errors } };
+    const user = userEvent.setup();
+    openOrder();
+    await user.type(await screen.findByLabelText("Quantity row 2"), "0");
+    await save(user);
+  }
+
+  it("reads the cell out of the message, and says it once, with row and label", async () => {
+    await saveFailing([
+      { field: "lines[1]", message: "Invalid lines[1].qty: must not be negative." },
+    ]);
+
+    const cell = screen.getByLabelText("Quantity row 2");
+    await waitFor(() => expect(cell).toHaveAttribute("aria-invalid", "true"));
+    expect(screen.getAllByText(/must not be negative/)).toHaveLength(1);
+    expect(screen.getByText(/must not be negative/)).toHaveTextContent(
+      "Row 2, Quantity: must not be negative.",
+    );
+    expect(document.body).not.toHaveTextContent("lines[1]");
+  });
+
+  it("names table and row when no cell is to blame", async () => {
+    await saveFailing([{ field: "lines[1]", message: "is a duplicate" }]);
+    expect(await findProblem("Lines, row 2: is a duplicate")).toBeInTheDocument();
+    expect(document.body).not.toHaveTextContent("lines[1]");
+  });
+
+  it("does not repeat an error about the whole document", async () => {
+    await saveFailing([{ field: "body", message: "This value is not valid." }]);
+    expect(await findProblem("This value is not valid.")).toBeInTheDocument();
+    expect(screen.getAllByText(/This value is not valid/)).toHaveLength(1);
+    expect(document.body).not.toHaveTextContent("body:");
+  });
+
+  it("says at the cell what is missing before anything is sent", async () => {
+    const user = userEvent.setup();
+    openOrder();
+    await user.clear(await screen.findByLabelText("Quantity row 2"));
+    await save(user);
+    const cell = screen.getByLabelText("Quantity row 2");
+    await waitFor(() => expect(cell).toHaveFocus());
+    expect(cell).toHaveAccessibleDescription(/Quantity is required/);
+    expect(saved).toEqual([]);
+  });
+});
+
+describe("the totals below the rows", () => {
+  const openAmount: EntityMeta = {
+    ...orderMeta,
+    fields: [
+      ...orderMeta.fields,
+      {
+        name: "open_amount",
+        type: "currency",
+        label: "Open amount",
+        depends_on: "doc.status and doc.status != 'Draft'",
+      },
+    ],
+  };
+  const formView: CompiledView = {
+    ...orderFormView,
+    layout: [...orderFormView.layout, { field: { id: "f_open", field: "open_amount" } }],
+  };
+
+  it("leave out an amount that does not apply yet", async () => {
+    openOrder({ meta: openAmount, formView });
+    const totals = await screen.findByRole("region", { name: "Totals" });
+    expect(totals).toHaveTextContent(/^Tax total\$2.00Grand total\$1,026.90$/);
+  });
+
+  it("emphasise the grand total, not what comes last", async () => {
+    stored = { ...stored, status: "Completed", open_amount: "26.90" };
+    openOrder({ meta: openAmount, formView });
+    const totals = await screen.findByRole("region", { name: "Totals" });
+    expect(totals).toHaveTextContent("Open amount$26.90");
+    expect(
+      within(totals)
+        .getAllByRole("strong")
+        .map((text) => text.textContent),
+    ).toEqual(["Grand total", "$1,026.90"]);
+  });
+
+  it("show below the first table only", async () => {
+    const extra = { ...orderMeta.fields.find(({ name }) => name === "lines")!, name: "returns" };
+    openOrder({
+      meta: { ...orderMeta, fields: [...orderMeta.fields, { ...extra, label: "Returns" }] },
+      formView: {
+        ...orderFormView,
+        layout: [...orderFormView.layout, { field: { id: "f_returns", field: "returns" } }],
+      },
+    });
+    expect(await screen.findByRole("grid", { name: "Returns" })).toBeInTheDocument();
+    expect(screen.getAllByRole("region", { name: "Totals" })).toHaveLength(1);
   });
 });
 

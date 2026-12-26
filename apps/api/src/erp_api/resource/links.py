@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
+from contextlib import contextmanager
 from typing import Any
 from uuid import UUID
 
@@ -162,6 +163,17 @@ async def _child_link_existing(
             continue
         existing[row_id] = document
     return existing
+
+
+@contextmanager
+def _naming_row(table_field: str, index: int) -> Iterator[None]:
+    """Errors about a child row name its cell: ``lines[1].item``, not ``item``."""
+    try:
+        yield
+    except errors.ValidationError as exc:
+        for problem in exc.field_errors:
+            problem["field"] = f"{table_field}[{index}].{problem['field']}"
+        raise
 
 
 async def _validate_link_values(

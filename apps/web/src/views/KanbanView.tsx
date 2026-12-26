@@ -38,6 +38,7 @@ import {
   parseKanbanConfig,
 } from "./kanban.js";
 import { displayValue } from "./listColumns.js";
+import { useTitledRecords } from "./useTitledRecords.js";
 
 /** Status tone mirrors the list's select cells (keyword-based, neutral fallback). */
 function toneForValue(value: string): "success" | "info" | "danger" | "neutral" {
@@ -314,7 +315,9 @@ function BoardColumn({
 
   const loaded = listQuery.data !== undefined;
   const page = useMemo(() => listQuery.data?.items ?? [], [listQuery.data]);
-  const items = [...previousPages.flat(), ...page];
+  const stored = useMemo(() => [...previousPages.flat(), ...page], [previousPages, page]);
+  const fields = useMemo(() => cardFieldsOf(meta, config), [meta, config]);
+  const items = useTitledRecords(fields, stored);
   const nextCursor = listQuery.data?.next_cursor ?? null;
 
   // Stray values (outside the field choices) surface as their own columns.
@@ -430,6 +433,17 @@ function BoardColumn({
       )}
     </section>
   );
+}
+
+/** The fields a card shows. */
+function cardFieldsOf(meta: EntityMeta, config: KanbanConfig): FieldDef[] {
+  const names = [
+    config.title_field,
+    meta.title_field,
+    ...(config.card_fields ?? []),
+    ...(config.badge_fields ?? []),
+  ];
+  return meta.fields.filter((field) => names.includes(field.name));
 }
 
 interface CardProps {

@@ -298,7 +298,7 @@ describe("<FormView> app-locale number parsing", () => {
     await user.type(subtotal, "1234,56");
     await user.tab();
     expect(subtotal).toHaveValue("1\u00a0234,56");
-    await user.click(screen.getByRole("button", { name: "Save" }));
+    await user.click(screen.getByRole("button", { name: "Mentés" }));
 
     await waitFor(() => expect(body).not.toBeNull());
     expect(body?.subtotal).toBe("1234.56");

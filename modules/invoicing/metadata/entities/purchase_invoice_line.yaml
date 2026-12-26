@@ -28,6 +28,7 @@ fields:
   - name: rate
     type: currency
     label: Rate
+    options: { unit_price: true }
     column: { default: 0 }
 
   - name: amount
