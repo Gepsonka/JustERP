@@ -36,9 +36,9 @@ def test_worker_handler_is_discoverable() -> None:
     ]
     spec = handlers[0][0]
     assert spec.timeout_seconds == 300.0
-    # Jobs are events here (rendering is handed to the worker through the
-    # outbox): no bare @job functions should exist in the module.
-    assert discover_jobs(jobs) == []
+    # Rendering is handed to the worker through the outbox. The one job is the
+    # scheduled clean-up of prints that nothing ends.
+    assert [spec.name for spec, _fn in discover_jobs(jobs)] == ["printing.end_overdue_prints"]
 
 
 def test_router_paths_are_relative() -> None:
@@ -92,6 +92,11 @@ def test_module_provides_render_feature_and_routes() -> None:
             self.provided[name] = impl
 
     services = Services()
+    hooks: list[tuple[str, str]] = []
+
+    class Hooks:
+        def register(self, entity_key: str, event: str, fn: object) -> None:
+            hooks.append((entity_key, event))
 
     class Ctx:
         routers = Routers()
@@ -99,9 +104,12 @@ def test_module_provides_render_feature_and_routes() -> None:
         features = provided
 
     Ctx.services = services  # type: ignore[attr-defined]
+    Ctx.hooks = Hooks()  # type: ignore[attr-defined]
     module.register(Ctx())  # type: ignore[arg-type]
     assert len(registrations) == 1
     assert len(handlers) == 2
-    assert provided.provided == ["printing.render", "printing.formats"]
+    # The generic record API checks the templates of a format too.
+    assert hooks == [("printing.PrintFormat", "validate")]
+    assert provided.provided == ["printing.render", "printing.end_waiting", "printing.formats"]
     # Other modules seed their default formats through this service.
     assert hasattr(services.provided["printing.formats"], "ensure_defaults")

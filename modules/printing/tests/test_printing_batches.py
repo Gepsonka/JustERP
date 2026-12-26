@@ -220,7 +220,7 @@ async def test_batch_combined_renders_one_pdf(
     assert body["total"] == 3
     assert body["done"] == 0
     outcome = await _run_batch(tenant["tenant_id"], body["batch_id"])
-    assert outcome["pdf_size"] > 0
+    assert outcome["result_size"] > 0
     status = (
         await _request(admin_app, "GET", f"/api/v1/m/printing/batches/{body['batch_id']}")
     ).json()
@@ -333,12 +333,12 @@ async def test_batch_hides_restricted_fields(tenant: dict[str, Any]) -> None:
         admin_db = await asyncpg.connect(ADMIN_DSN)
         try:
             row = await admin_db.fetchrow(
-                "SELECT document_snapshots FROM printing.print_batch WHERE id = $1",
+                "SELECT content FROM printing.print_input WHERE print_id = $1",
                 UUID(queued.json()["batch_id"]),
             )
             import json as _json
 
-            snapshots = _json.loads(row["document_snapshots"])
+            snapshots = _json.loads(row["content"])["rows"]
             assert len(snapshots) == 1
             assert "555-BATCH-SECRET" not in _json.dumps(snapshots)
         finally:
@@ -409,7 +409,7 @@ async def test_batch_500_runs_as_job_without_blocking(
 
     monkeypatch.setattr(_jobs, "update_batch_progress", _spy)
     outcome = await _run_batch(tenant["tenant_id"], body["batch_id"])
-    assert outcome["pdf_size"] > 0
+    assert outcome["result_size"] > 0
     assert len(progress_updates) >= 500 // BATCH_CHUNK_SIZE
     assert sorted(progress_updates) == progress_updates
     status = (
@@ -467,7 +467,7 @@ async def test_worker_batch_pdf_localizes_body_and_first_page_header(
     assert queued.status_code == 202, queued.text
     body = queued.json()
     outcome = await _run_batch(tenant["tenant_id"], body["batch_id"])
-    assert outcome["pdf_size"] > 0
+    assert outcome["result_size"] > 0
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         key = await admin.fetchval(
@@ -495,9 +495,7 @@ async def test_a_failing_batch_notification_does_not_abort_the_job() -> None:
     claimed = SimpleNamespace(
         id=uuid.uuid4(),
         tenant_id=uuid.uuid4(),
-        requested_by=uuid.uuid4(),
-        entity_key="crm.Customer",
-        mode="zip",
+        row={"requested_by": uuid.uuid4(), "entity_key": "crm.Customer", "mode": "zip"},
     )
     try:
         async with connection.transaction():
