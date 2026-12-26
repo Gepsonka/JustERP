@@ -130,15 +130,23 @@ export interface RegisterPaymentInput {
   exchange_rate?: string;
 }
 
+/** A created payment: `docstatus` 0 while it waits for its approval workflow. */
+export interface PaymentRef {
+  id: string;
+  name: string;
+  version: number;
+  docstatus: 0 | 1 | 2;
+}
+
 /** One payment returned by the register action. */
 export interface RegisterPaymentResult {
-  payment: { id: string; name: string; version: number };
+  payment: PaymentRef;
   invoice: Record<string, unknown>;
 }
 
 /** The payment created from a statement line and its matched line. */
 export interface CreatedPayment {
-  payment: { id: string; name: string; version: number };
+  payment: PaymentRef;
   line: StatementLine;
 }
 

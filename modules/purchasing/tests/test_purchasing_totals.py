@@ -1,7 +1,7 @@
 """Purchasing totals unit tests (issue #49).
 
 Pure tests: no database needed. They pin the server-side money formula
-(line amount, header totals, approval cents) and the currency rounder
+(line amount, header totals, approval value) and the currency rounder
 contract — the masterdata service when present, 2-decimal half-up
 otherwise — so order hooks and API tests share one formula.
 """
@@ -10,13 +10,16 @@ from __future__ import annotations
 
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from uuid import uuid4
 
+import pytest
+from erp_purchasing import approval
+from erp_purchasing.approval import DIRECTOR_ONLY, OrderRate, order_approval, positive_total
 from erp_purchasing.totals import (
     OrderLineInput,
     compute_line_amount,
     compute_order_totals,
     resolve_rounder,
-    to_cents,
     to_decimal,
 )
 
@@ -78,7 +81,6 @@ def test_order_totals_sum_rounded_slices() -> None:
     assert totals.subtotal == Decimal("1059.99")
     assert totals.tax_total == Decimal("104.50")
     assert totals.grand_total == Decimal("1164.49")
-    assert totals.approval_cents == 116449
 
 
 def test_order_totals_empty_is_zero() -> None:
@@ -88,13 +90,72 @@ def test_order_totals_empty_is_zero() -> None:
         Decimal("0.00"),
         Decimal("0.00"),
     )
-    assert totals.approval_cents == 0
 
 
-def test_to_cents_threshold_boundary() -> None:
-    assert to_cents(Decimal("99999.99")) == 9999999
-    assert to_cents(Decimal("100000.00")) == 10000000
-    assert to_cents(Decimal("100000.01")) == 10000001
+def test_the_approval_value_ignores_negative_lines_and_rounds_up() -> None:
+    lines = [
+        {"qty": "10", "rate": "100000", "tax_rate": "10"},
+        {"qty": "1", "rate": "-950000", "tax_rate": "10"},
+        {"qty": "1", "rate": None, "tax_rate": None},
+    ]
+    total = positive_total(lines, resolve_rounder(None))
+    assert total == Decimal("1100000.00")
+    basis = order_approval(
+        total, rate=OrderRate(Decimal("0.0000333"), Decimal("0.0000333")), limit=5000
+    )
+    assert (basis.approval_cents, basis.approval_limit_cents) == (3663, 5000)
+    # A fraction of a cent above the limit is above the limit.
+    above = order_approval(Decimal("50.001"), rate=None, limit=5000)
+    assert above.approval_cents == 5001
+    unchecked = order_approval(Decimal(0), rate=OrderRate(Decimal(1), None), limit=5000)
+    assert (unchecked.approval_cents, unchecked.approval_limit_cents) == (0, DIRECTOR_ONLY)
+    # The higher of the two rates counts, whichever way they differ.
+    for rate, quote in (("1.9", "2"), ("2", "1.9")):
+        valued = order_approval(
+            Decimal(10), rate=OrderRate(Decimal(rate), Decimal(quote)), limit=5000
+        )
+        assert (valued.exchange_rate, valued.approval_cents) == (Decimal(rate), 2000)
+
+
+def test_the_approval_value_rounds_each_line_like_the_order() -> None:
+    lines = [{"qty": "1", "rate": "0.005", "tax_rate": None}] * 3
+    assert positive_total(lines, resolve_rounder(None)) == Decimal("0.03")
+
+
+@pytest.mark.parametrize("rounding", ["half_up", "half_even", "up", "down"])
+@pytest.mark.parametrize("places", [0, 2, 3])
+def test_the_approval_value_is_the_grand_total(places: int, rounding: str) -> None:
+    """Also where tax on the unrounded line would give another amount (#440)."""
+    round_amount = resolve_rounder(None, places=places, rounding=rounding)
+    unit = Decimal(1).scaleb(-places)
+    lines = [
+        {"qty": qty, "rate": Decimal(rate) * unit, "tax_rate": tax}
+        for qty in ("1", "3", "2.5")
+        for rate in ("8.52", "8.48", "33.335", "0.4", "1000")
+        for tax in ("0", "5", "27", "50")
+    ]
+    for line in lines:
+        total = compute_order_totals([line], round_amount).grand_total
+        assert positive_total([line], round_amount) == total, line
+    whole = compute_order_totals(lines, round_amount)
+    assert positive_total(lines, round_amount) == whole.grand_total
+
+
+async def test_a_quote_too_small_to_round_is_still_a_rate(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def quoted(*_args: Any, **_kwargs: Any) -> Decimal:
+        return Decimal("0.0000004")
+
+    monkeypatch.setattr(approval, "_latest_quote", quoted)
+    rate = await approval.order_rate(
+        None,
+        None,
+        tenant_id=uuid4(),
+        currency="VND",
+        base="KWD",
+        entered=None,
+        tolerance=Decimal(10),
+    )
+    assert rate == OrderRate(Decimal("0.0000004"), Decimal("0.0000004"))
 
 
 def test_resolve_rounder_falls_back_without_masterdata() -> None:

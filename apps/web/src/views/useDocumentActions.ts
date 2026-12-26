@@ -142,23 +142,39 @@ function formPath(meta: EntityMeta, name: string): string | null {
 /**
  * Map server field errors onto the form, cells of child rows included.
  * Returns messages for fields that do not exist in the metadata so the
- * caller can surface them as a form error.
+ * caller can surface them as a form error. One that `shown`, the text the
+ * caller shows anyway, already says is left out, unless several fields share
+ * it: then it needs their names.
  */
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
   setError: (field: string, error: { type: "server"; message: string }) => void,
+  shown = "",
 ): string[] {
   const stray: string[] = [];
   for (const item of fieldErrors) {
     const path = formPath(meta, item.field);
     if (path !== null) {
       setError(path, { type: "server", message: item.message });
-    } else {
+    } else if (
+      !shown.includes(item.message) ||
+      fieldErrors.some((other) => other !== item && other.message === item.message)
+    ) {
       stray.push(`${item.field}: ${item.message}`);
     }
   }
   return stray;
+}
+
+/** What the server says about a refused action, with the field if it says no more than that. */
+function refusalText(meta: EntityMeta, refused: ApiError): string {
+  if (refused.detail === null) return refused.message;
+  const only = refused.fieldErrors.length === 1 ? refused.fieldErrors[0] : undefined;
+  const field = meta.fields.find((item) => item.name === only?.field);
+  return field !== undefined && only?.message === refused.detail
+    ? `${field.label ?? field.name}: ${refused.detail}`
+    : refused.detail;
 }
 
 /** Move keyboard focus to the document-status region after an action. */
@@ -364,16 +380,18 @@ export function useDocumentActions({
   // field locks of the current state. The server re-checks everything —
   // this only decides which buttons and locks the form shows.
   const workflow = settingsMode ? null : (meta.workflow ?? null);
+  // An invalid workflow blocks every move until an administrator fixes it.
+  const workflowProblem = settingsMode ? null : (meta.workflow_problem ?? null);
   const docForConditions = useMemo(
     () => ({ ...initial, workflow_state: workflowState, docstatus: lifecycleStatus }),
     [initial, workflowState, lifecycleStatus],
   );
   const transitions = useMemo(
     () =>
-      workflow === null || documentId === null
+      workflow === null || workflowProblem !== null || documentId === null
         ? []
         : availableTransitions(workflow, docForConditions, roles),
-    [workflow, documentId, docForConditions, roles],
+    [workflow, workflowProblem, documentId, docForConditions, roles],
   );
   const allowOnSubmit = useMemo(
     () =>
@@ -425,7 +443,9 @@ export function useDocumentActions({
   // Cancel when the workflow cancels: its transitions are the buttons then.
   const canSubmit = workflow === null && (callerRights?.submit ?? true);
   const canCancel =
-    (workflow === null || !cancelsByTransition(workflow)) && (callerRights?.cancel ?? true);
+    workflowProblem === null &&
+    (workflow === null || !cancelsByTransition(workflow)) &&
+    (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
 
   function adoptSaved(saved: Document, fallbackVersion: number): void {
@@ -462,8 +482,9 @@ export function useDocumentActions({
 
   /**
    * The shared runner: one idempotency key per user-confirmed attempt,
-   * 409 reuses the conflict banner and changes nothing, 400 maps field
-   * errors onto the form, other API errors show the server message, and
+   * 409 reuses the conflict banner and changes nothing, 400 shows the
+   * server message and maps field errors onto the form, other API errors
+   * show the server message, and
    * only a real network failure offers a retry — replaying the whole
    * confirmed attempt (version, key, reason, post-step) with the SAME key.
    */
@@ -499,15 +520,15 @@ export function useDocumentActions({
           return null;
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError);
-          if (stray.length > 0 || !hasFieldErrors) {
-            setServerError([caught.message, ...stray].join(" "));
-          }
+          const refusal = refusalText(meta, caught);
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, refusal);
+          // Always, also for a field error: the layout may not show the field.
+          setServerError([refusal, ...stray].join(" "));
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
         // the server message stands, and there is nothing to retry.
-        setServerError(caught.message);
+        setServerError(refusalText(meta, caught));
         return null;
       }
       setServerError(t("form.lifecycle.network_failed"));
@@ -796,6 +817,7 @@ export function useDocumentActions({
     userId,
     roles,
     workflow,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,

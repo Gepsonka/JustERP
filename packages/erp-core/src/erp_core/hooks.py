@@ -9,6 +9,7 @@ slower work belongs in an async event handler).
 Events (``ARCHITECTURE.md`` section 10.3, in lifecycle order)::
 
     before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+    before_transition (every workflow step, before its condition)
     before_submit -> on_submit
     before_cancel -> on_cancel
     before_update -> [UPDATE] -> after_update
@@ -16,7 +17,10 @@ Events (``ARCHITECTURE.md`` section 10.3, in lifecycle order)::
 
 ``validate`` / ``on_submit`` / ``on_cancel`` are the same names the
 controller uses for its methods; the ``before_*`` / ``after_*`` events only
-run registered hooks. :func:`HookRegistry.dispatch` runs the controller
+run registered hooks. ``before_transition`` only refuses: it runs before the
+row is locked, so it writes and emits nothing, and ``doc`` describes the step
+(``transition``, ``from_state``, ``to_state``, ``docstatus`` afterwards), not
+the document. :func:`HookRegistry.dispatch` runs the controller
 method first (when the controller defines one for the event) and then the
 registered hooks, so owner invariants hold before extensions react.
 
@@ -100,6 +104,7 @@ HookEvent = Literal[
     "after_update",
     "before_delete",
     "after_delete",
+    "before_transition",
     "before_submit",
     "on_submit",
     "before_cancel",
@@ -115,6 +120,7 @@ HOOK_EVENTS: Final[tuple[str, ...]] = (
     "after_update",
     "before_delete",
     "after_delete",
+    "before_transition",
     "before_submit",
     "on_submit",
     "before_cancel",

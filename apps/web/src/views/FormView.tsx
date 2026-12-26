@@ -90,6 +90,7 @@ import { useRealtimeInvalidation } from "../engine/realtime.js";
 import { ActivityPanel, readActivityOpen, writeActivityOpen } from "./ActivityPanel.js";
 import { documentTotals, headlineTotal, shownFields } from "./documentTotals.js";
 import { FormActionBar } from "./FormActionBar.js";
+import { keepMovedFocus } from "./keepMovedFocus.js";
 import { DocStatusBadge, LifecycleButtons } from "./LifecycleActions.js";
 import { cachedTargetMeta, loadLinkLabel } from "./linkLabel.js";
 import {
@@ -539,7 +540,11 @@ function TransitionBar({
               {t("form.workflow.actions_label")}
             </Button>
           </DropdownMenuTrigger>
-          <DropdownMenuContent align="end" className="max-w-[calc(100vw-2rem)]">
+          <DropdownMenuContent
+            align="end"
+            className="max-w-[calc(100vw-2rem)]"
+            onCloseAutoFocus={keepMovedFocus}
+          >
             {transitions.map((transition) => (
               <DropdownMenuItem key={transition.name} onSelect={() => start(transition)}>
                 {transition.name}
@@ -667,6 +672,7 @@ function FormBody({
     retryAction,
     refreshNonce,
     userId,
+    workflowProblem,
     transitions,
     lock,
     stateEditable,
@@ -977,6 +983,14 @@ function FormBody({
           </div>
         </div>
       </div>
+      {workflowProblem !== null && (
+        <p
+          role="alert"
+          className="mb-3 rounded-lg border border-destructive bg-card p-4 text-sm text-destructive"
+        >
+          {t("error.code.workflow_invalid", { entity: meta.label, problem: workflowProblem })}
+        </p>
+      )}
       {conflict && (
         <div
           role="alertdialog"
