@@ -150,8 +150,8 @@ findings = 3
 [[allow]]
 path = "packages/erp-core/src/erp_core/metadata/customizations.py"
 scope = "refresh_orphan_flags"
-reason = "Platform-wide maintenance on the owner connection after a module upgrade: reads every tenant's customizations; each update is keyed by the row's own tenant_id and id."
-findings = 1
+reason = "Platform-wide maintenance on the owner connection after a module upgrade: reads every tenant's customizations and enabled modules; each update is keyed by the row's own tenant_id and id."
+findings = 2
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/modules/lifecycle.py"
