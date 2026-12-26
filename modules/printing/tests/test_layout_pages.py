@@ -74,6 +74,8 @@ async def _printed(
     }
     html = []
     for document in documents:
+        # Whatever a layout prints as a link is its own title here.
+        texts = [*document.values(), *(row["item"] for row in document["lines"])]
         context = build_template_context(
             document,
             format_title=shipped["title"],
@@ -82,6 +84,7 @@ async def _printed(
             tenant_id=UUID(int=1),
             tenant_name="Seller Ltd",
             language=language,
+            titles={text: text for text in texts if isinstance(text, str)},
         )
         html.append(await render_format_page(format_row, context, caller=CALLER))
     options = page_options_from_format(format_row)
