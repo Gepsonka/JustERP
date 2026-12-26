@@ -1,0 +1,61 @@
+# yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Label template (issue #90). Two kinds of rows share the table:
+#
+# - a template the tenant made: `content` is the whole definition;
+# - the tenant's changes to a template a module ships: `base_key` names it
+#   ("inventory.item") and `content` holds only the differences, so an update
+#   of the module still reaches the tenant. Deleting the row resets it.
+#
+# The `validate` hook (erp_labels.hooks) checks `content` on every write path.
+entity: LabelTemplate
+module: labels
+table: labels.label_template
+label: Label Template
+submittable: false
+naming:
+  series: "LTP-.#####"
+title_field: title
+search_fields: [name, title, entity_key]
+fields:
+  - name: title
+    type: data
+    label: Title
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: entity_key
+    type: data
+    label: Entity
+    required: true
+    in_list_view: true
+    in_filter: true
+  - name: base_key
+    type: data
+    label: Shipped template
+    description: Set when this row changes a template that a module ships
+    in_list_view: true
+  - name: content
+    type: json
+    label: Content
+    required: true
+    column: { default: {} }
+  - name: disabled
+    type: check
+    label: Disabled
+    description: Not offered when printing
+    default: false
+    in_list_view: true
+    in_filter: true
+checks:
+  - name: ck_label_template_title_length
+    expression: char_length(title) BETWEEN 1 AND 200
+  - name: ck_label_template_content_object
+    expression: jsonb_typeof(content) = 'object'
+indexes:
+  - name: uq_label_template_base_key
+    columns: [base_key]
+    unique: true
+    where: deleted_at IS NULL AND base_key IS NOT NULL
+  - name: ix_label_template_entity
+    columns: [entity_key]
+    where: deleted_at IS NULL

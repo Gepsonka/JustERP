@@ -1,0 +1,31 @@
+[project]
+name = "justerp-module-labels"
+version = "0.1.0"
+description = "JustERP label printing module: label stock, templates, PDF and ZPL output"
+requires-python = ">=3.12"
+# The platform never carries a module's libraries (ARCHITECTURE.md §9.11).
+# `reportlab` (BSD) writes the PDF, `pystrich` (Apache-2.0, pure Python)
+# encodes all four barcode types, Pillow turns text and codes into the dots of
+# a ZPL label and of the preview. `font-roboto` (Apache-2.0) only carries the
+# font files: PDF, ZPL and preview draw the same glyphs on every machine, so
+# nothing depends on the fonts of the host or the printer.
+dependencies = ["font-roboto==0.0.1", "pillow>=13.0", "pystrich>=0.21", "reportlab>=5.2"]
+
+# Test only: `zxing-cpp` (Apache-2.0) reads the generated codes back, `pypdf`
+# (BSD-3-Clause) reads the generated PDFs; no production code imports them.
+[dependency-groups]
+dev = ["pypdf>=7.4", "zxing-cpp>=2.0"]
+
+[project.entry-points."erp.modules"]
+labels = "erp_labels:module"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/erp_labels"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+markers = ["db: needs a live Postgres database (`erp db migrate`, then `erp modules install --all`)"]

@@ -41,6 +41,7 @@ ignore_packages = [
   "justerp-module-exchange-rates",
   "justerp-module-inventory",
   "justerp-module-invoicing",
+  "justerp-module-labels",
   "justerp-module-payments",
   "justerp-module-masterdata",
   "justerp-module-printing",

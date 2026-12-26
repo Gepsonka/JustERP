@@ -1,0 +1,53 @@
+# yaml-language-server: $schema=../../../schemas/permissions.schema.json
+# Role permissions for the labels module (ARCHITECTURE.md §15.2, issue #90).
+#
+# Printing needs `print` on LabelTemplate *and* `read` and `print` on the
+# document itself: the grant here opens the feature, it never widens access to
+# documents. Tenant Admin and Stock Manager manage templates and stock; `write`
+# on LabelTemplate also shows the print log of everybody.
+permissions:
+  - entity: labels.LabelStock
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: labels.LabelStock
+    role: Stock Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: labels.LabelStock
+    role: All
+    permlevel: 0
+    read: true
+  - entity: labels.LabelTemplate
+    role: Tenant Admin
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: Stock Manager
+    permlevel: 0
+    read: true
+    write: true
+    create: true
+    delete: true
+    export: true
+    print: true
+  - entity: labels.LabelTemplate
+    role: All
+    permlevel: 0
+    read: true
+    print: true
