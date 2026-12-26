@@ -53,6 +53,7 @@ modules/
   crm/            example business module: manifest, entity YAML, migrations, frontend
   masterdata/     shared reference data (currencies, UOM, countries)
   exchange_rates/ optional daily currency rates from central banks
+  labels/         optional label printing (PDF, ZPL)
   webhooks/       optional outbound webhooks
 schemas/          JSON schemas for module and entity YAML
 db/               platform migrations, pgTAP tests, the dev Postgres image

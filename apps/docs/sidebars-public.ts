@@ -51,6 +51,7 @@ const sidebars: SidebarsConfig = {
         "modules/payments",
         "modules/tax-hu",
         "modules/printing",
+        "modules/labels",
         "modules/reporting",
         "modules/import-export",
         "modules/config-as-code",
@@ -79,6 +80,7 @@ const sidebars: SidebarsConfig = {
         "authoring/tax-engine",
         "authoring/country-packs",
         "authoring/exchange-rate-providers",
+        "authoring/label-templates",
       ],
     },
     {

@@ -937,7 +937,7 @@ Modules depend on each other in two ways. A **hard dependency** (`depends`) mean
 
 ### 9.13 Distributions
 
-A distribution is the set of modules built into one deployment. **Named distributions** live in `distributions/<name>.yaml` and are selected with `--distribution`: `minimal` (kernel only), `standard` (the kernel plus the first-party optional facilities: master data, exchange rates, notifications, webhooks, import and export, configuration as code) and `crm` (`standard` plus CRM). A deployment's `justerp.deploy.yaml` can `extends:` a named distribution and then add `modules:`, and every command also accepts an explicit list: `erp build --distribution standard --modules crm,quality --without webhooks`. Resolution order: the named distribution, then `modules:` of the deploy file, then `--modules`, then `--without`; dependencies are added last and a conflict is an error. The kernel is never listed.
+A distribution is the set of modules built into one deployment. **Named distributions** live in `distributions/<name>.yaml` and are selected with `--distribution`: `minimal` (kernel only), `standard` (the kernel plus the first-party optional facilities: master data, exchange rates, labels, notifications, webhooks, import and export, configuration as code) and `crm` (`standard` plus CRM). A deployment's `justerp.deploy.yaml` can `extends:` a named distribution and then add `modules:`, and every command also accepts an explicit list: `erp build --distribution standard --modules crm,quality --without webhooks`. Resolution order: the named distribution, then `modules:` of the deploy file, then `--modules`, then `--without`; dependencies are added last and a conflict is an error. The kernel is never listed.
 
 ### 9.14 API reference UI
 
@@ -1862,6 +1862,7 @@ JustERP/
   modules/
     masterdata/           # optional: Currency, UOM, Country
     exchange_rates/       # optional: daily rates from central banks
+    labels/               # optional: label printing, PDF and ZPL
     crm/
     sales/
     purchasing/
