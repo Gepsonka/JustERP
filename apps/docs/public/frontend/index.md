@@ -151,10 +151,16 @@ slots must use known regions, routes need a leading `/`. Violations
 throw at startup — misconfigurations fail the build, not the click.
 `setEnabledModules` filters the registry per tenant, so disabled
 modules contribute no routes, slots or navigation. The shell takes the
-enabled list from the navigation endpoint, which names the modules that
-have at least one menu entry the user can see: a module with its own
-pages and no entity needs a `navigation` entry in `module.yaml`, or its
-pages read as "not found".
+enabled list from the navigation endpoint: every module the tenant has
+enabled and the user's module profile does not block, with or without
+menu entries. So a module that only adds buttons to other modules' pages
+is mounted too. The kernel's own widgets are always on.
+
+Being mounted says nothing about what the user may do. A button your
+module puts on another module's page has to check the right it needs: the
+`canWrite` or `canCreate` prop of the slot for the entity on screen, and
+`useMayCreate("<module>.<Entity>")` from `@justerp/engine` for an entity
+of your own that the button creates.
 
 ## Build wiring
 

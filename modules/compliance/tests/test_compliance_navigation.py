@@ -1,15 +1,17 @@
-"""The menu is how the web app mounts the compliance pages (issue #468).
+"""Who is offered the compliance pages (issue #468).
 
-The shell unmounts the pages of a module the navigation endpoint does not
-list in ``enabled_modules``, so without entries they were "not found".
+The shell mounts the modules the navigation endpoint lists in
+``enabled_modules``; its menu entries are what leads to the pages.
 """
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
+import asyncpg
 import pytest
-from compliance_testkit import FakeS3, app_for, request
+from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request
 
 pytestmark = pytest.mark.db
 
@@ -33,5 +35,34 @@ async def test_other_members_are_not_offered_pages_they_may_not_use(
     seed: dict[str, Any],
 ) -> None:
     menu = await _menu(seed["visitor_a"], ("Visitor",))
+    assert not [e for e in menu["navigation"] if e["path"].startswith("/compliance")]
+    assert "compliance" in menu["enabled_modules"]
+
+
+async def test_a_module_profile_block_removes_the_pages_and_the_module(
+    seed: dict[str, Any],
+) -> None:
+    tenant = seed["tenant_a"]
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        profile_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO core.module_profile (id, tenant_id, name, blocked_modules)"
+            " VALUES ($1, $2, 'No compliance', ARRAY['compliance'])",
+            profile_id,
+            tenant["tenant_id"],
+        )
+        await admin.execute(
+            "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id)"
+            " VALUES ($1, $2, $3)",
+            tenant["tenant_id"],
+            tenant["user_id"],
+            profile_id,
+        )
+        menu = await _menu(tenant, ("Tenant Admin",))
+    finally:
+        for table in ("core.user_module_profile", "core.module_profile"):
+            await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant["tenant_id"])
+        await admin.close()
     assert not [e for e in menu["navigation"] if e["path"].startswith("/compliance")]
     assert "compliance" not in menu["enabled_modules"]

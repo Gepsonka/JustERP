@@ -27,6 +27,8 @@ export interface ImportExportToolbarProps extends SlotProps {
   filters?: unknown;
   /** The list's current ordering (`-field` for descending). */
   orderBy?: unknown;
+  /** Whether the caller may create these records; importing needs it. */
+  canCreate?: unknown;
 }
 
 function asColumns(value: unknown): ExportColumn[] {
@@ -57,8 +59,10 @@ function ImportExportToolbarInner({
   columns,
   filters,
   orderBy,
+  canCreate,
 }: {
   entity: string;
+  canCreate?: unknown;
   entityLabel?: unknown;
   columns?: unknown;
   filters?: unknown;
@@ -70,10 +74,12 @@ function ImportExportToolbarInner({
   const order = typeof orderBy === "string" ? orderBy : undefined;
   return (
     <>
-      <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
-        <Upload className="size-4" aria-hidden="true" />
-        Import
-      </Button>
+      {canCreate !== false && (
+        <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
+          <Upload className="size-4" aria-hidden="true" />
+          Import
+        </Button>
+      )}
       <Button type="button" variant="outline" onClick={() => setExportOpen(true)}>
         <Download className="size-4" aria-hidden="true" />
         Export

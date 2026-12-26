@@ -114,9 +114,9 @@ Rules that matter:
 - `navigation` entries use Lucide icon names (`icon: ClipboardCheck`);
   the icon must exist in `lucide-react`. `roles: [Tenant Admin]` shows an
   entry only to members with one of those roles. It filters the menu
-  only: your routes must check access themselves. A module with pages
-  of its own [needs an entry](../frontend/index.md#registry-and-enablement)
-  for the web app to mount them.
+  only: your routes must check access themselves. A `path` entry is how
+  users find a page of your own; it is hidden from members whose module
+  profile blocks your module.
 
 Validate the manifest offline before going further:
 

@@ -261,6 +261,7 @@ export {
   fetchModuleRoute,
   readModuleFile,
   sendModuleRequest,
+  useMayCreate,
 } from "./module-request.js";
 export type { ModuleFile } from "./module-request.js";
 export { useIsTenantAdmin, useIsPlatformAdmin, useSessionStore } from "./store/session.js";

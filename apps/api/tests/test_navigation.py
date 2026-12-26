@@ -205,7 +205,6 @@ async def test_seller_sees_only_granted_module(members: dict[str, Any]) -> None:
     assert f"/app/{WIDGET}" in paths
     # Sales User holds no grant on core.Company: hidden, never leaked.
     assert f"/app/{COMPANY}" not in paths
-    # The module list follows the visible items: only t99 has any.
     assert body["enabled_modules"] == ["t99"]
 
 
@@ -213,7 +212,9 @@ async def test_visitor_with_no_grants_gets_empty_menu(members: dict[str, Any]) -
     response = await _get(_app_for(members["users"]["visitor"], ("Visitor",)))
     assert response.status_code == 200
     assert response.json()["navigation"] == []
-    assert response.json()["enabled_modules"] == []
+    # The tenant's module stays mounted: it may add to pages the menu does
+    # not list (issue #468).
+    assert response.json()["enabled_modules"] == ["t99"]
 
 
 async def test_tenant_with_no_enabled_module_sees_no_module_entries(

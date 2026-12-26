@@ -11,6 +11,7 @@ import {
 } from "@justerp/engine";
 import { useQuery } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
+import { kernelFrontendModule } from "../kernelFrontend.js";
 import { TEMP_ENTITY_LIST } from "./entities.js";
 
 /** Where the sidebar entries came from (shown in the empty state). */
@@ -68,7 +69,11 @@ export function useNavigation() {
       try {
         const response = await getApi().getNavigation({ signal });
         if (response.enabled_modules !== undefined) {
-          frontendRegistry.setEnabledModules(response.enabled_modules);
+          // The list names modules only; the kernel's own widgets stay on.
+          frontendRegistry.setEnabledModules([
+            kernelFrontendModule.name,
+            ...response.enabled_modules,
+          ]);
         }
         return {
           ...splitNavigation(response.navigation),

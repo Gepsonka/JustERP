@@ -4,6 +4,7 @@
  * a tenant switch work as on the app's pages. A bare `fetch` sends no token;
  * lint refuses it in `modules/<name>/frontend/src`.
  */
+import { useEffect, useState } from "react";
 import { createApiClient, moduleRouteError, type ApiClient } from "./api-client.js";
 import { useSessionStore } from "./store/session.js";
 
@@ -57,4 +58,33 @@ export async function readModuleFile(response: Response): Promise<ModuleFile> {
     filename: /filename="([^"]+)"/.exec(disposition)?.[1] ?? "download",
     contentType: response.headers.get("content-type") ?? "application/octet-stream",
   };
+}
+
+/**
+ * Whether the caller's roles may create `entity`, for a button that one
+ * module puts on another's page: that the page is open says nothing about
+ * the entity the button writes. `false` until the server has answered, and
+ * for `null` (no button to decide about). The route checks again itself.
+ */
+export function useMayCreate(entity: string | null): boolean {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const question = entity === null ? null : `${tenantId ?? ""} ${entity}`;
+  const [allowed, setAllowed] = useState<string | null>(null);
+  useEffect(() => {
+    if (entity === null) return undefined;
+    let current = true;
+    void callModuleRoute<{ caller_rights?: Record<string, boolean> | null }>(
+      `/api/v1/meta/${entity}`,
+    ).then(
+      (meta) => {
+        if (current && meta.caller_rights?.create !== false) setAllowed(question);
+      },
+      // Not readable for this caller: nothing to offer.
+      () => undefined,
+    );
+    return () => {
+      current = false;
+    };
+  }, [entity, question]);
+  return question !== null && allowed === question;
 }
