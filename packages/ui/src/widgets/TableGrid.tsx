@@ -315,7 +315,9 @@ export function TableGrid(props: TableGridProps): JSX.Element {
                   )}
                 >
                   {fieldLabel(column)}
-                  {column.required === true && !locked ? <span aria-hidden="true"> *</span> : null}
+                  {column.required === true && !locked ? (
+                    <span aria-hidden="true">{"\u00a0*"}</span>
+                  ) : null}
                 </TableHead>
               ))}
               <TableHead scope="col" className="sticky end-0 w-px bg-card p-0">
