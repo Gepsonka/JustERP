@@ -19,6 +19,14 @@ pytestmark = pytest.mark.db
 #: Generous: a loaded CI runner starts an interpreter slowly.
 STARTUP_SECONDS = 60
 
+#: The API refuses every token without these. Nothing is fetched: the test's
+#: token is malformed.
+AUTH = {
+    "JWT_JWKS_URL": "https://auth.invalid/jwks",
+    "JWT_AUD": "justerp",
+    "JWT_ISS": "https://auth.invalid",
+}
+
 APP = """
 from collections.abc import AsyncIterator
 
@@ -83,13 +91,14 @@ async def start_api(tmp_path: Path) -> AsyncIterator[StartApi]:
     (tmp_path / "t403_app.py").write_text(APP, encoding="utf-8")
     started: list[ApiProcess] = []
 
-    async def start(level: str) -> ApiProcess:
+    async def start(level: str, auth: dict[str, str] = AUTH) -> ApiProcess:
         # Without the internal listener: its port belongs to the stack's own API.
-        env = {k: v for k, v in os.environ.items() if not k.startswith("ENGINE_INTERNAL_")}
+        unset = ("ENGINE_INTERNAL_", "JWT_")
+        env = {k: v for k, v in os.environ.items() if not k.startswith(unset)}
         process = await asyncio.create_subprocess_exec(
             *(sys.executable, "-m", "uvicorn", "t403_app:app"),
             *("--app-dir", str(tmp_path), "--host", "127.0.0.1", "--port", "0"),
-            env={**env, "LOG_LEVEL": level, "PYTHONUNBUFFERED": "1"},
+            env={**env, **auth, "LOG_LEVEL": level, "PYTHONUNBUFFERED": "1"},
             stdout=asyncio.subprocess.PIPE,
             stderr=asyncio.subprocess.STDOUT,
         )
@@ -142,6 +151,16 @@ async def test_the_level_is_the_workers_variable(start_api: StartApi) -> None:
 
     assert '"GET /api/v1/me HTTP/1.1" 401' in log
     assert "INFO: erp_" not in log
+
+
+async def test_a_missing_setting_is_named_at_warning(start_api: StartApi) -> None:
+    api = await start_api("WARNING", auth={})
+    async with httpx.AsyncClient(base_url=api.base_url) as client:
+        response = await client.get("/api/v1/me", headers={"Authorization": "Bearer jane.s3cret"})
+    log = await api.stop()
+
+    assert response.status_code == 500
+    assert log.count("ValueError: incomplete JWT configuration: set JWT_JWKS_URL") == 1
 
 
 def test_importing_the_api_leaves_logging_alone() -> None:
