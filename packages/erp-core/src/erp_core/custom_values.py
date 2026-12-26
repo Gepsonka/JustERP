@@ -10,7 +10,7 @@ So the tenant is part of the expression, ``CASE WHEN tenant_id = ... THEN
 CAST(...) END``: ``CASE`` evaluates the cast only for the tenant's own rows.
 Filters, links, aggregates and the custom-field indexes all build it here, which
 also lets Postgres match an index to a query. The tenant SQL guard
-(:mod:`erp_core.data.tenant_sql`) refuses any other cast of a custom value.
+(:mod:`erp_core.data.tenant_sql`) finds any other cast of a custom value.
 """
 
 from __future__ import annotations
@@ -20,12 +20,15 @@ from uuid import UUID
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
-from sqlalchemy.sql.elements import ColumnElement
+from sqlalchemy.engine.interfaces import Dialect
+from sqlalchemy.sql.elements import ColumnClause, ColumnElement
 
 if TYPE_CHECKING:
     from erp_core.filters import FieldType
 
 __all__ = ["custom_value", "custom_value_sql"]
+
+_POSTGRES: Final[Dialect] = postgresql.dialect()  # type: ignore[no-untyped-call]
 
 #: The SQL type of each value type; a text value needs no cast.
 _SQL_TYPES: Final[dict[FieldType, sa.types.TypeEngine[Any]]] = {
@@ -52,11 +55,10 @@ def custom_value(
     ``table`` (the table's name or alias in the statement) are identifiers the
     caller has checked.
     """
-    custom: ColumnElement[Any] = sa.column("custom")
-    owner: ColumnElement[Any] = sa.column("tenant_id", sa.Uuid)
+    custom: ColumnClause[Any] = sa.column("custom")
+    owner: ColumnClause[Any] = sa.column("tenant_id", sa.Uuid)
     if table is not None:
-        source = sa.table(table, custom, owner)
-        custom, owner = source.c.custom, source.c.tenant_id
+        sa.table(table, custom, owner)  # qualifies both columns
     text = custom.op("->>")(sa.literal(key))
     if fieldtype == "text":
         return text
@@ -73,6 +75,6 @@ def custom_value_sql(
     """
     owner = sa.literal(tenant, sa.Uuid) if isinstance(tenant, UUID) else sa.literal_column(tenant)
     compiled = custom_value(key, fieldtype, tenant=owner, table=table).compile(
-        dialect=postgresql.dialect(), compile_kwargs={"literal_binds": True}
+        dialect=_POSTGRES, compile_kwargs={"literal_binds": True}
     )
     return f"({compiled})"

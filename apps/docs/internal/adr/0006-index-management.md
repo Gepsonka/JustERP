@@ -104,13 +104,22 @@ latency if done inline.
   tenant, table and field, never by rebuilding its name; the registry also
   tells who an index belongs to. Per-field column indexes (engine-internal)
   use deterministic hash truncation.
-- Definition: partial btree on the exact filter expression
-  (`(custom ->> 'field')` for text-family types, `CAST(... AS ...)` for
-  the rest, mirroring the filter compiler) with predicate
-  `tenant_id = $tenant AND (custom ->> 'field') IS NOT NULL`. Postgres
-  checks the predicate before it computes the expression, when it builds or
-  updates the index and in `ANALYZE`, so the cast only meets that tenant's
-  values.
+- Definition: partial btree on the exact expression of the filter, with the
+  predicate `tenant_id = '<tenant>' AND <expression> IS NOT NULL`. The
+  expression is `(custom ->> 'field')` for the text family and
+  `CASE WHEN tenant_id = '<tenant>' THEN CAST(custom ->> 'field' AS ...) END`
+  for the rest. One function, `erp_core.custom_values.custom_value`, builds it
+  for the index and for every query. In a query the tenant is a parameter;
+  Postgres plans each statement with its values, so the two match.
+- Why the tenant is in the expression (#474): the same field can be a number
+  for one tenant and a text for another, and a cast that meets the text fails
+  the statement and shows the text in the error. A `tenant_id` condition beside
+  the cast does not prevent that. Postgres promises no order for the conditions
+  of a table, and when the bitmap of a bitmap scan outgrows `work_mem`, it
+  checks the index's condition again for every row of a page, before the
+  tenant. `CASE` evaluates the cast only for the tenant's own rows. The tenant
+  SQL guard fails any other cast of a custom value in tests and CI, and logs it
+  in production.
 - Types: text family, numbers, `check` and `link`. A `date`, `datetime` or
   `time` field is refused and never proposed: reading a date from text depends
   on session settings, and Postgres indexes only expressions that do not. Such
@@ -120,6 +129,11 @@ latency if done inline.
   the write-amplification cost stays bounded.
 - One transaction per request: index, statistics, registry row and `ANALYZE`
   all succeed or none stays. Writes to the table wait until it ends.
+- Five seconds: if the table is still in use after that (an open transaction
+  that wrote to it), the request changes nothing and says to try again. Without
+  the limit, every later write would wait behind the request. A deadlock with
+  another index build gives the same answer. Dropping has the same limit, and
+  the worker leaves an orphan on a busy table to its next run.
 - One request at a time: each takes a table lock on `core.managed_index` that
   only another request waits for. The second request for the same field gets
   the index the first one built, and two requests cannot pass the cap together.
@@ -133,56 +147,55 @@ latency if done inline.
   registry: the worker and the platform components, never the engine that
   serves requests.
 
-### 4. Extended statistics for text fields only, no query rewrite
+### 4. Extended statistics for every indexed field, no query rewrite
 
-For a text field `ensure_custom_field_index` also creates a statistics object
-on `custom ->> 'field'`, once per table and field and shared by all tenants.
-Without it Postgres guesses the same share of rows for every value (0.5% for
-`=`, a third for `>`), because it makes no row estimates from the statistics of
-a partial index.
+`ensure_custom_field_index` also creates a statistics object. Without one
+Postgres guesses the same share of rows for every value (0.5% for `=`, a third
+for `>`), because it makes no row estimates from the statistics of a partial
+index.
 
-Statistics cover the whole table and cannot have a `WHERE`. An object on
-`CAST(custom ->> 'field' AS ...)` therefore casts the values of every tenant,
-and one tenant's `gold` in a field another tenant declared as a number stops
-`ANALYZE` for all of them and shows up in the error (#474). So the other types
-get no statistics.
+Statistics cover the whole table and cannot have a `WHERE`, so an object on a
+bare cast would cast the values of every tenant: one tenant's `gold` in a field
+another tenant declared as a number stopped `ANALYZE` for all of them (#474).
 
-What that costs, measured on 26 December 2026 with 100,000 customers in each
-of two tenants and the list queries the engine generates (first page of 20,
-median of 7 runs of `EXPLAIN ANALYZE`, `est.` is the estimated number of
-matches). The machine was busy, so only the large differences mean something:
+- A text field has one object per table and field on `custom ->> 'field'`,
+  shared by all tenants. It goes with the last index of the field.
+- A number, flag or link has the tenant in its expression, so each tenant has
+  an object of its own, named like the index and dropped with it. It covers
+  `tenant_id` and the expression together. On the expression alone, Postgres
+  would count the tenant's share of the table twice and expect far too few rows
+  for a small tenant. For common values the object avoids that; for a range of
+  a small tenant the estimate stays too low.
 
-| Filter and sort                     | Matches | Index only       | And statistics on the text | And statistics on the cast |
-| ----------------------------------- | ------- | ---------------- | -------------------------- | -------------------------- |
-| text = common value, default sort   | 7,963   | 7.0 ms           | 6.7 ms                     | 9.8 ms                     |
-| text = rare value, default sort     | 80      | 0.1 ms           | 0.1 ms                     | 0.1 ms                     |
-| text = rare value, sorted by name   | 80      | 30 ms (est. 501) | 0.1 ms (est. 96)           | 0.1 ms (est. 97)           |
-| text = absent value, sorted by name | 0       | 80 ms (est. 501) | 0.01 ms (est. 1)           | 0.01 ms (est. 1)           |
-| number = common value, default sort | 19,733  | 12 ms            | 12 ms                      | 14 ms                      |
-| number = rare value, default sort   | 56      | 0.1 ms           | 0.1 ms                     | 0.1 ms                     |
-| number > rare bound, default sort   | 88      | 0.2 ms           | 0.2 ms                     | 0.1 ms                     |
-| number = rare value, sorted by name | 56      | 42 ms (est. 501) | 42 ms (est. 495)           | 0.1 ms (est. 44)           |
-| number > rare bound, sorted by name | 88      | 20 ms (est. 33k) | 20 ms (est. 33k)           | 0.1 ms (est. 98)           |
-| flag = true (2%), sorted by name    | 1,310   | 2.6 ms           | 1.5 ms                     | 1.1 ms                     |
-| text and rare number, default sort  | 36      | 5.2 ms           | 4.5 ms                     | 0.7 ms                     |
+Measured on 26 December 2026 with 100,000 customers in each of two tenants and
+the list queries the engine generates (first page of 20, median of 7 runs of
+`EXPLAIN ANALYZE`, `est.` is the estimated number of matches). The machine was
+busy, so only the large differences mean something:
 
-The index itself decides most plans. An estimate matters when the list is also
-sorted by an indexed column: Postgres then walks that index and expects to find
-a page of matches soon, which for a rare value means reading all rows of the
-tenant. Statistics on the text avoid that for text fields. For numbers, flags
-and links the loss stays, at most one walk through the tenant's rows. To win it
-back, the filter, the index and the statistics would all need an expression
-that is defined for every text; that is a change of the filter compiler, not
-made here.
+| Filter and sort                     | Matches | Bare cast, statistics on text only | Tenant in the expression, own statistics |
+| ----------------------------------- | ------- | ---------------------------------- | ---------------------------------------- |
+| text = common value, default sort   | 7,964   | 7.0 ms                             | 5.9 ms                                   |
+| text = rare value, sorted by name   | 109     | 0.1 ms (est. 120)                  | 0.1 ms (est. 86)                         |
+| number = common value, default sort | 19,850  | 14 ms (est. 500)                   | 11 ms (est. 20k)                         |
+| number = rare value, default sort   | 39      | 0.1 ms                             | 0.1 ms                                   |
+| number > middle, default sort       | 22,984  | 15 ms (est. 33k)                   | 11 ms (est. 12k)                         |
+| number = rare value, sorted by name | 39      | 37 ms (est. 500)                   | 0.1 ms (est. 21)                         |
+| number > rare bound, sorted by name | 100     | 12 ms (est. 33k)                   | 0.2 ms (est. 54)                         |
+| flag = true (2%), sorted by name    | 1,335   | 0.6 ms (est. 50k)                  | 0.9 ms (est. 1,220)                      |
+| text and rare number, default sort  | 35      | 4.2 ms                             | 0.3 ms                                   |
+
+The tenant in the expression costs nothing measurable. An estimate matters when
+the list is also sorted by an indexed column: with a wrong one Postgres walks
+that index and expects to find a page of matches soon, which for a rare value
+means reading all rows of the tenant.
+
+The opposite mistake costs less. In a separate table with 2% of a million rows
+for the tenant, `number > 500` matched 7,003 rows, 159 were expected, and the
+sorted page took 6 ms instead of 0.05 ms, because Postgres read and sorted the
+matches; the rare values took 0.02 ms instead of 10 ms.
 
 A query rewrite was rejected for the estimates: the filter compiler already
 emits the simplest form an index can serve (`(custom ->> 'tier') = 'gold'`).
-
-List queries have the cast too, next to `tenant_id = $1`. Postgres evaluates
-the conditions of one table cheapest first, and comparing the tenant is cheaper
-than any cast, so other tenants' values are not cast. That is how Postgres 17
-behaves, not a promise it documents; `test_isolation.py` checks it for every
-type.
 
 ### 5. Benchmark and docs
 

@@ -612,12 +612,15 @@ async def test_a_failed_request_leaves_nothing_behind(
 
 @pytest.mark.parametrize("fieldtype", ["data", "int"])
 async def test_custom_fields_get_row_estimates_from_statistics(
-    conn: asyncpg.Connection, tenant: UUID, fieldtype: str
+    conn: asyncpg.Connection, tenant: UUID, neighbour: UUID, fieldtype: str
 ) -> None:
     await _register_entity(conn)
     await _flag(conn, tenant, "tier", fieldtype)
     await _insert_values(conn, tenant, "tier", "1", rows=1990)
     await _insert_values(conn, tenant, "tier", "2", rows=10)
+    if fieldtype == "int":
+        # A number's statistics are the tenant's own, whatever its share of the table.
+        await _insert_values(conn, neighbour, "tier", "gold", rows=6000)
     await ensure_custom_field_index(conn, "tst", TABLE, "tier", fieldtype, tenant)
     expression = indexes.custom_field_expression("tier", fieldtype, tenant)
 

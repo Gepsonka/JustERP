@@ -507,13 +507,16 @@ async def _ensure_custom_field_index(
         f" ({expression}) WHERE tenant_id = '{tenant_id}' AND {expression} IS NOT NULL"
     )
     # Postgres makes no row estimates from a partial index, so the expression gets
-    # a statistics object. One on a text serves every tenant; any other type has
-    # the tenant in its expression, so the object is the tenant's own.
-    is_text = _CUSTOM_VALUE_TYPES[fieldtype] == "text"
-    stats = custom_field_stats_name(table, field) if is_text else name
+    # a statistics object. One on a text serves every tenant. Any other type has
+    # the tenant in its expression, so the object is the tenant's own; tenant_id
+    # in it tells Postgres that the filter's two conditions on the tenant are one.
+    if _CUSTOM_VALUE_TYPES[fieldtype] == "text":
+        stats, measured = custom_field_stats_name(table, field), expression
+    else:
+        stats, measured = name, f"tenant_id, {expression}"
     await conn.execute(
         f"CREATE STATISTICS IF NOT EXISTS {_quoted(schema)}.{_quoted(stats)}"
-        f" ON {expression} FROM {_quoted(schema)}.{_quoted(table)}"
+        f" ON {measured} FROM {_quoted(schema)}.{_quoted(table)}"
     )
     await upsert(
         conn,

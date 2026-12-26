@@ -462,7 +462,7 @@ class _Checker:
             if not isinstance(source, exp.Column) or source.name.lower() != "custom":
                 continue
             cast_to: str | None = None
-            node: exp.Expression = value
+            node: Any = value
             while (parent := node.parent) is not None and not isinstance(parent, _BLOCK_TYPES):
                 if isinstance(parent, exp.If) and parent.args.get("true") is node:
                     number = _tenant_parameter(parent.this, source.table)

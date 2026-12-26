@@ -275,20 +275,21 @@ Tenant custom fields are stored in `custom` JSONB:
 ```
 
 - **Validation:** the engine validates values against field metadata (type, options, required) before writing.
-- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'` with the correct cast for the field type.
-- **Indexing:** when an admin marks a custom field as "indexed" or "filterable," a background job creates a partial expression index for that tenant:
+- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'`. A field of another type is cast, but only in the tenant's own rows: `CASE WHEN tenant_id = $1 THEN CAST(custom ->> 'score' AS BIGINT) END`. Tenants share the table, the same field can hold another tenant's text, and a condition on `tenant_id` beside the cast does not keep Postgres from evaluating it for that text first. `erp_core.custom_values` builds the expression for filters, links, aggregates, reports and indexes, and the tenant SQL guard (6.4) finds any other cast of a custom value.
+- **Indexing:** a custom field marked `in_filter` can have a partial expression index for one tenant. The worker proposes candidates on large tables, and an administrator requests the index (`erp_core.metadata.indexes`, ADR 0006):
 
 ```sql
-create index concurrently if not exists ix_sales_order_t_<tenant>_loyalty_tier
-  on sales.sales_order ((custom ->> 'loyalty_tier'))
-  where tenant_id = '<tenant uuid>';
+create index sales_order_cf_score_<hash>_<tenant>
+  on sales.sales_order ((case when tenant_id = '<tenant uuid>' then cast(custom ->> 'score' as bigint) end))
+  where tenant_id = '<tenant uuid>'
+    and (case when tenant_id = '<tenant uuid>' then cast(custom ->> 'score' as bigint) end) is not null;
 ```
 
 - **Index rules:**
-  - `create index concurrently` cannot run inside a transaction, so it never runs in the request. The customization is saved first, then a `long` queue job builds the index on its own connection and records the result. Failed builds leave an `INVALID` index, which the job drops and retries.
-  - Every partial index on a shared table adds write cost for **all** tenants, because each insert or update checks every index predicate. Indexed custom fields are capped per tenant and table (default 5, set by the platform admin). Above the cap, the field stays filterable without an index.
-  - A GIN index on `custom` (`jsonb_path_ops`) per table is the fallback for equality filters on fields that are not indexed.
-  - Nothing that covers the whole table (statistics, constraints, generated columns, an index without the tenant in its `where`) may cast a custom value: the same field can have another type for another tenant, and one value that does not fit fails the statement for all of them.
+  - An index is never built in a user's request. The administrator's request builds the index, its statistics and its registry row in one transaction and ends with `ANALYZE`, so a failure leaves nothing behind. It is a plain `create index`: writes to the table wait until it is done. If the table is in use for more than 5 seconds, the request gives up and can be repeated.
+  - Every partial index on a shared table adds write cost for **all** tenants, because each insert or update checks every index predicate. Custom-field indexes are capped per tenant (default 20, `core.custom_field_index_quota`). Without an index a field stays filterable, by reading the tenant's rows.
+  - Date, datetime and time fields cannot be indexed: what a text means as a date depends on session settings.
+  - Nothing that covers the whole table (statistics, constraints, generated columns) may cast a custom value outside that `CASE`: one value that does not fit fails the statement for all tenants.
 - **Promotion path:** if a custom field becomes universally useful, a module can adopt it as a real column with a data migration that moves values out of JSONB.
 
 ### 6.6 Connection pooling note
