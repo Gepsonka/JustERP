@@ -5,8 +5,8 @@ preview API; sales only contributes rows for its own entities through
 the ``printing.formats`` service (``ARCHITECTURE.md`` §9.11: sales never
 imports the printing package or writes its tables).
 :func:`ensure_default_sales_formats` is idempotent: it inserts the
-module formats a tenant does not already have (matched by
-``(entity_key, title)``) and never touches tenant rows — edited copies
+module formats a tenant does not already have (matched by their ``key``,
+which never changes) and never touches tenant rows — new titles, edits
 and disables survive upgrades. It runs only where the printing module
 is installed and enabled for the tenant; elsewhere sales simply
 has no print formats (``printing.formats`` is a ``skip`` feature
@@ -98,11 +98,32 @@ DELIVERY_TEMPLATE: Final[str] = (
 """
 )
 
-#: ``(entity_key, title, template, header, footer)`` module defaults.
-DEFAULT_FORMATS: Final[tuple[tuple[str, str, str, str, str], ...]] = (
-    ("sales.Quotation", "Standard Quotation", QUOTATION_TEMPLATE, _HEADER, _FOOTER),
-    ("sales.SalesOrder", "Standard Sales Order", ORDER_TEMPLATE, _HEADER, _FOOTER),
-    ("sales.DeliveryNote", "Standard Delivery Note", DELIVERY_TEMPLATE, _HEADER, _FOOTER),
+#: The shipped formats, as Printing's service takes them.
+DEFAULT_FORMATS: Final[tuple[dict[str, str], ...]] = (
+    {
+        "key": "sales.quotation.standard",
+        "entity_key": "sales.Quotation",
+        "title": "Standard Quotation",
+        "template": QUOTATION_TEMPLATE,
+        "header_html": _HEADER,
+        "footer_html": _FOOTER,
+    },
+    {
+        "key": "sales.sales_order.standard",
+        "entity_key": "sales.SalesOrder",
+        "title": "Standard Sales Order",
+        "template": ORDER_TEMPLATE,
+        "header_html": _HEADER,
+        "footer_html": _FOOTER,
+    },
+    {
+        "key": "sales.delivery_note.standard",
+        "entity_key": "sales.DeliveryNote",
+        "title": "Standard Delivery Note",
+        "template": DELIVERY_TEMPLATE,
+        "header_html": _HEADER,
+        "footer_html": _FOOTER,
+    },
 )
 
 

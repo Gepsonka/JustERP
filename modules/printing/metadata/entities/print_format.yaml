@@ -32,12 +32,12 @@ fields:
   - name: header_html
     type: long_text
     label: Header HTML
-    column: { default: "" }
+    default: ""
 
   - name: footer_html
     type: long_text
     label: Footer HTML
-    column: { default: "" }
+    default: ""
 
   - name: paper_size
     type: select
@@ -63,12 +63,12 @@ fields:
   - name: header_first_page_html
     type: long_text
     label: First-page header HTML
-    column: { default: "" }
+    default: ""
 
   - name: footer_first_page_html
     type: long_text
     label: First-page footer HTML
-    column: { default: "" }
+    default: ""
 
   - name: show_watermark
     type: check
@@ -128,6 +128,10 @@ fields:
     default: 1
     read_only: true
 
+internal_columns:
+  # Which shipped format of which module this is; the title is the tenant's to change.
+  - { name: shipped_key, type: data }
+
 checks:
   - name: ck_print_format_entity_key_length
     expression: char_length(entity_key) BETWEEN 1 AND 300
@@ -169,3 +173,11 @@ indexes:
     columns: [entity_key, title]
     unique: true
     where: deleted_at IS NULL
+  - name: uq_print_format_one_default
+    columns: [entity_key]
+    unique: true
+    where: is_default AND deleted_at IS NULL
+  - name: uq_print_format_shipped_key
+    columns: [shipped_key]
+    unique: true
+    where: shipped_key IS NOT NULL AND deleted_at IS NULL

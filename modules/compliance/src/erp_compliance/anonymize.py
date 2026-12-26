@@ -720,13 +720,8 @@ async def execute_run(
             "Dataset changed since the preview: review and confirm a new preview"
         )
 
-    result_entities: dict[str, Any] = {}
-    affected: dict[str, dict[UUID, dict[str, Any]]] = {}
-    total_rows = 0
     try:
-        total_rows = await _execute_resolved(
-            engine, run_id, resolved, scope, result_entities, affected
-        )
+        result = await _erase(engine, run_id, resolved, scope, s3=s3, s3_settings=s3_settings)
     except AnonymizationCancelled:
         raise
     except errors.DomainError as exc:
@@ -741,16 +736,44 @@ async def execute_run(
         # did not happen; the side-channel status lets operators see it.
         await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
         raise
-    return await _finish_run(
-        engine,
-        run_id,
-        scope,
-        result_entities,
-        total_rows,
-        resolved,
-        s3=s3,
-        s3_settings=s3_settings,
+    await compliance_tables.finish_run(
+        connection, tenant_id=tenant_id, run_id=run_id, result=result
     )
+    return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
+
+
+async def _erase(
+    engine: common.EngineHandle,
+    run_id: UUID,
+    resolved: dict[str, list[UUID]],
+    scope: dict[str, Any],
+    *,
+    s3: Any,
+    s3_settings: Any,
+) -> dict[str, Any]:
+    """Everything a run erases (main transaction); returns the run's result."""
+    entities: dict[str, Any] = {}
+    affected: dict[str, dict[UUID, dict[str, Any]]] = {}
+    total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    # Prints that wait would still show the old values.
+    await engine.features.call(
+        "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
+    )
+    deleted: list[str] = []
+    failed: list[dict[str, str]] = []
+    if scope.get("include_attachments"):
+        # Last: a file cannot be brought back when a later step fails.
+        # Driven by the scope's id set, not by rewritten rows: a repeat
+        # execute whose values are already NULL still owns the documents.
+        deleted, failed = await _delete_scope_attachments(
+            engine, resolved, s3=s3, s3_settings=s3_settings
+        )
+    return {
+        "entities": entities,
+        "total_rows": total_rows,
+        "attachments_deleted": deleted,
+        "attachments_failed": failed,
+    }
 
 
 async def _execute_resolved(
@@ -855,40 +878,6 @@ async def _execute_resolved(
         }
         total_rows += rows_done
     return total_rows
-
-
-async def _finish_run(
-    engine: common.EngineHandle,
-    run_id: UUID,
-    scope: dict[str, Any],
-    result_entities: dict[str, Any],
-    total_rows: int,
-    resolved: dict[str, list[UUID]],
-    *,
-    s3: Any,
-    s3_settings: Any,
-) -> dict[str, Any]:
-    """Attachments, result row and final fetch (main transaction)."""
-    connection = engine.tx.connection
-    tenant_id = engine.tenant_id
-    attachments_deleted: list[str] = []
-    attachments_failed: list[dict[str, str]] = []
-    if scope.get("include_attachments"):
-        # Driven by the scope's id set, not by rewritten rows: a repeat
-        # execute whose values are already NULL still owns the documents.
-        attachments_deleted, attachments_failed = await _delete_scope_attachments(
-            engine, resolved, s3=s3, s3_settings=s3_settings
-        )
-    result = {
-        "entities": result_entities,
-        "total_rows": total_rows,
-        "attachments_deleted": attachments_deleted,
-        "attachments_failed": attachments_failed,
-    }
-    await compliance_tables.finish_run(
-        connection, tenant_id=tenant_id, run_id=run_id, result=result
-    )
-    return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
 
 
 async def _fetch_personal_rows(
