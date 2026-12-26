@@ -40,11 +40,12 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import RequestContext, TransactionContext
-from erp_core.permissions import PermissionStore, can, forbidden, require_permission
+from erp_core.permissions import require_permission
 from erp_core.sdk import (
     EngineHandle,
     EngineRegistries,
     create_document,
+    ensure_document_right,
     get_engine_registries,
     read_document,
 )
@@ -99,28 +100,6 @@ async def _require_feature(engine: EngineHandle, *, spec: SourceSpec) -> None:
                 }
             ],
         )
-
-
-async def _require_source_write(
-    ctx: RequestContext,
-    tx: TransactionContext,
-    engine: EngineHandle,
-    entity_key: str,
-    document: dict[str, Any],
-) -> None:
-    """Judge the caller's ``write`` grant against the loaded source document."""
-    bundle = await PermissionStore().for_entity(
-        tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key
-    )
-    if not can(
-        bundle,
-        roles=ctx.roles,
-        user_id=ctx.user_id,
-        entity_key=entity_key,
-        right="write",
-        doc=document,
-    ):
-        raise forbidden(entity_key, "write")
 
 
 class InvoiceLineSelection(BaseModel):
@@ -220,7 +199,6 @@ async def _order_currency(
 
 async def _make_invoice(
     *,
-    ctx: RequestContext,
     tx: TransactionContext,
     engine: EngineHandle,
     source_name: str,
@@ -231,7 +209,7 @@ async def _make_invoice(
     spec = source_for(source_name)
     await _require_feature(engine, spec=spec)
     source = await read_document(engine, spec.source_key, source_id)
-    await _require_source_write(ctx, tx, engine, spec.source_key, source)
+    await ensure_document_right(engine, spec.source_key, "write", source)
     if int(source.get("docstatus", 0)) != 1:
         raise errors.ValidationError(
             f"{spec.source_key} {source['name']} is not submitted",
@@ -328,7 +306,6 @@ async def make_invoice_from_sales_order(
 ) -> MadeInvoiceResponse:
     """Draft one sales invoice for the unbilled quantities of a sales order."""
     return await _make_invoice(
-        ctx=ctx,
         tx=tx,
         engine=_engine(ctx, tx, registries),
         source_name="sales-order",
@@ -359,7 +336,6 @@ async def make_invoice_from_delivery_note(
 ) -> MadeInvoiceResponse:
     """Draft one sales invoice for the unbilled quantities of a delivery note."""
     return await _make_invoice(
-        ctx=ctx,
         tx=tx,
         engine=_engine(ctx, tx, registries),
         source_name="delivery-note",
@@ -390,7 +366,6 @@ async def make_invoice_from_purchase_order(
 ) -> MadeInvoiceResponse:
     """Draft one purchase invoice for the unbilled quantities of a purchase order."""
     return await _make_invoice(
-        ctx=ctx,
         tx=tx,
         engine=_engine(ctx, tx, registries),
         source_name="purchase-order",
@@ -421,7 +396,6 @@ async def make_invoice_from_purchase_receipt(
 ) -> MadeInvoiceResponse:
     """Draft one purchase invoice for the unbilled quantities of a receipt."""
     return await _make_invoice(
-        ctx=ctx,
         tx=tx,
         engine=_engine(ctx, tx, registries),
         source_name="purchase-receipt",

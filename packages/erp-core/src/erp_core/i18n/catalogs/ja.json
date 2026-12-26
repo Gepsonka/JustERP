@@ -128,6 +128,7 @@
   "error.code.invalid": "この値は無効です。",
   "error.code.not_found": "見つかりません。",
   "error.code.forbidden": "{entity}への{right}アクセス権がありません。",
+  "error.code.forbidden_document": "このドキュメント（{entity}）への{right}アクセス権がありません。",
   "error.code.conflict": "この変更は現在のデータと競合しています。",
   "error.code.duplicate": "この{field}は既に使用されています。",
   "error.code.stale_version": "開いてからレコードが変更されました。再読み込みしてもう一度お試しください。",

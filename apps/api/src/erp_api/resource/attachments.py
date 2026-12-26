@@ -26,7 +26,7 @@ from uuid import UUID
 from erp_core import attachments, errors
 from erp_core.attachments import attachment_settings
 from erp_core.engine import EngineHandle
-from erp_core.permissions import forbidden, require_module_allowed
+from erp_core.permissions import forbidden, forbidden_document, require_module_allowed
 from erp_core.storage import (
     S3Settings,
     get_s3_client,
@@ -40,9 +40,9 @@ from erp_api.resource.compiled import (
     CompiledRequest,
     _bundle_for,
     _ensure_any_grant,
-    _qualified,
     _read_spec,
-    _record_clause,
+    action_allowed,
+    document_matches,
 )
 
 _ATTACHMENT_LIMIT_DEFAULT = 100
@@ -70,14 +70,31 @@ AttachmentStore = Annotated[tuple[Any, S3Settings], Depends(attachment_store)]
 # ---------------------------------------------------------------------------
 # Parent-document visibility (mirrors reads)
 # ---------------------------------------------------------------------------
+async def _assert_file_target(
+    engine: EngineHandle, entity_key: str, parent_id: Any, attachment_id: UUID, *, right: str
+) -> CompiledRequest:
+    """:func:`_assert_attachment_target` for a caller who named only the file.
+
+    A file of a document they cannot read answers like one that does not
+    exist, so an id never tells that something hidden is there.
+    """
+    target = UUID(str(parent_id))
+    try:
+        await _assert_attachment_target(engine, entity_key, target, right="read")
+    except (errors.NotFound, errors.PermissionDenied):
+        raise errors.NotFound(f"Unknown attachment {attachment_id}") from None
+    return await _assert_attachment_target(engine, entity_key, target, right=right)
+
+
 async def _assert_attachment_target(
     engine: EngineHandle, entity_key: str, document_id: UUID, *, right: str
 ) -> CompiledRequest:
-    """Check the parent document is visible under ``right``; 404 when hidden.
+    """Check the caller may read the parent document, and change it for ``"write"``.
 
-    The caller needs a grant for ``right`` on the entity (403 otherwise)
-    and the row must pass tenant scope plus record rules, so other tenants'
-    files are impossible. ``right`` is ``"read"`` or ``"write"``.
+    A hidden document is a 404, whatever the caller may do with others. To
+    change the files of a visible one they need ``write`` on this document
+    (403): the rules set for it, owner-only grants included, and not merely
+    a share for reading. A row of a child type is judged by its document.
     """
     _check_entity_key(entity_key)
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
@@ -86,16 +103,13 @@ async def _assert_attachment_target(
     await _ensure_any_grant(
         grants, engine=engine, entity_key=entity_key, right=right, document_id=document_id
     )
-    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, right, offset=2)
-    visibility = (
-        f"SELECT 1 FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
-    )
-    params: list[Any] = [document_id, engine.tenant_id, *extra]
-    if clause is not None:
-        visibility += f" AND {clause}"
-    if await engine.tx.connection.fetchval(visibility, *params) is None:
+    if not await document_matches(engine, grants, bundle, document_id, "read"):
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    if right != "read" and not (
+        await document_matches(engine, grants, bundle, document_id, right)
+        and await action_allowed(engine, grants, bundle, document_id, right)
+    ):
+        raise forbidden_document(entity_key, right)
     return bundle
 
 
@@ -247,11 +261,14 @@ async def finalize_attachment_upload(
         raise errors.NotFound(f"Unknown attachment {attachment_id}")
     parent_id = stored["parent_id"]
     if parent_id is None:
-        await _ensure_create_or_write(engine, entity_key)
+        try:
+            await _ensure_create_or_write(engine, entity_key)
+        except errors.PermissionDenied:
+            raise errors.NotFound(f"Unknown attachment {attachment_id}") from None
         bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     else:
-        bundle = await _assert_attachment_target(
-            engine, entity_key, UUID(str(parent_id)), right="write"
+        bundle = await _assert_file_target(
+            engine, entity_key, parent_id, attachment_id, right="write"
         )
     s3, s3_settings = store
     field_type = _attachment_field_type(
@@ -373,9 +390,7 @@ async def download_attachment(
     if str(stored["parent_entity"]) != entity_key:
         raise errors.NotFound(f"Unknown attachment {attachment_id}")
     entity_key = str(stored["parent_entity"])
-    await _assert_attachment_target(
-        engine, entity_key, UUID(str(stored["parent_id"])), right="read"
-    )
+    await _assert_file_target(engine, entity_key, stored["parent_id"], attachment_id, right="read")
     s3, s3_settings = store
     attachment = await attachments.download_attachment(
         engine.tx.connection,
@@ -405,9 +420,7 @@ async def delete_attachment(engine: EngineHandle, entity_key: str, attachment_id
     if str(stored["parent_entity"]) != entity_key:
         raise errors.NotFound(f"Unknown attachment {attachment_id}")
     entity_key = str(stored["parent_entity"])
-    await _assert_attachment_target(
-        engine, entity_key, UUID(str(stored["parent_id"])), right="write"
-    )
+    await _assert_file_target(engine, entity_key, stored["parent_id"], attachment_id, right="write")
     await attachments.delete_attachment(
         engine.tx.connection, tenant_id=engine.tenant_id, attachment_id=attachment_id
     )

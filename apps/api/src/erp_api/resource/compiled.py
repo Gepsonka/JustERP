@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from dataclasses import dataclass, replace
+from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
 from erp_core import errors
@@ -19,11 +19,14 @@ from erp_core.outbox import publish_outbox
 from erp_core.permissions import (
     PermissionBundle,
     UserPermissionRow,
+    can,
     forbidden,
+    forbidden_document,
     readable_fields,
     record_filter,
     require_module_allowed,
     share_allows,
+    share_grants,
     user_permission_defaults,
     user_permission_filter,
 )
@@ -137,7 +140,8 @@ async def _ensure_any_grant(
     and the query layer narrows rows to the shared documents). Row
     visibility (record rules, ``if_owner``) is enforced by the query
     layer, which reads hidden rows as 404: this gate only checks that the
-    caller holds the right at all.
+    caller holds the right at all. For a child type the right must reach
+    its rows through a parent type (:mod:`erp_api.resource.row_access`).
     """
     await require_module_allowed(
         engine.tx,
@@ -146,6 +150,12 @@ async def _ensure_any_grant(
         user_id=engine.user_id,
         entity_key=entity_key,
     )
+    if bundle.is_child:
+        from erp_api.resource.row_access import rows_reachable
+
+        if await rows_reachable(engine, bundle, right):
+            return
+        raise forbidden(entity_key, right)
     wanted = set(engine.roles)
     if any(row.role in wanted and right in row.rights for row in bundle.permissions):
         return
@@ -181,10 +191,65 @@ async def _record_clause(
     ``table_alias`` renders the clause against a joined table (issue #25).
     User Permission restrictions (issue #92) are ANDed in; compiled metadata
     is process-cached so the extra lookup costs no query.
+
+    Record rules and User Permissions only narrow what a role grants: a
+    caller without a role grant for ``right`` reaches the documents shared
+    with them and nothing else. The whole table of combinations is in the
+    contributor docs (``internal/api/access.md``).
+
+    Rows of a child type follow their parent document instead
+    (:mod:`erp_api.resource.row_access`, issue #415).
     """
+    if spec.is_child:
+        from erp_api.resource.row_access import row_clause
+
+        return await row_clause(
+            engine,
+            bundle,
+            spec,
+            right,
+            offset=offset,
+            table_alias=table_alias,
+            roles=roles,
+            user_id=user_id,
+        )
+    share_node = await _document_share_clause(
+        engine, entity_key=entity_key, right=right, user_id=user_id
+    )
+    acting_roles = engine.roles if roles is None else roles
+    if not any(right in row.rights for row in bundle.for_roles(acting_roles)):
+        if share_node is None:
+            return "FALSE", []
+        node: dict[str, Any] | None = share_node
+    else:
+        node = await _role_rules(
+            engine, bundle, entity_key, right, roles=acting_roles, user_id=user_id
+        )
+        if node is not None and share_node is not None:
+            # A share opens its document outside the roles (and their record
+            # rules), so it ORs with them; where nothing narrows the role
+            # it adds nothing and must not narrow it either.
+            node = {"or": [node, share_node]}
+    if node is None:
+        return None, []
+    return _compile_rule_node(
+        node, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
+    )
+
+
+async def _role_rules(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    entity_key: str,
+    right: str,
+    *,
+    roles: Sequence[str],
+    user_id: UUID | str | None = None,
+) -> dict[str, Any] | None:
+    """What narrows a role grant: owner-only, record rules, User Permissions (or None)."""
     node = record_filter(
         bundle,
-        roles=engine.roles if roles is None else roles,
+        roles=roles,
         user_id=str(engine.user_id) if user_id is None else str(user_id),
         tenant_id=str(engine.tenant_id),
         entity_key=entity_key,
@@ -193,21 +258,152 @@ async def _record_clause(
     user_node = await _user_permission_clause(
         engine, entity_key=entity_key, right=right, user_id=user_id
     )
-    if user_node is not None:
-        node = {"and": [node, user_node]} if node is not None else user_node
-    share_node = await _document_share_clause(
-        engine, entity_key=entity_key, right=right, user_id=user_id
+    if node is None or user_node is None:
+        return user_node if node is None else node
+    return {"and": [node, user_node]}
+
+
+async def document_matches(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> bool:
+    """Whether a live document or row passes the filter every query gets for ``right``."""
+    clause, values = await _record_clause(
+        engine, bundle, request.spec, bundle.entity_key, right, offset=2
     )
-    if share_node is not None:
-        # A share opens its document outside the roles (and their record
-        # rules), so it ORs with the role path instead of narrowing it.
-        node = {"or": [node, share_node]} if node is not None else share_node
-    if node is None:
-        return None, []
-    predicate = compile_filter(
-        node,
-        fields=_filter_fields(spec, table_alias=table_alias),
+    found = await engine.tx.connection.fetchval(
+        f"SELECT 1 FROM {_qualified(request)}"  # noqa: S608 identifiers from metadata, values bound
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+        + (f" AND {clause}" if clause is not None else ""),
+        document_id,
+        engine.tenant_id,
+        *values,
+    )
+    return found is not None
+
+
+#: Rights that show a readable document in another form and change nothing.
+_VIEWING_RIGHTS: Final = frozenset({"print", "export", "report", "email"})
+
+
+async def action_allowed(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> bool:
+    """Whether the caller may use ``right`` on a document they can already read.
+
+    A role's right reaches the documents the role itself lets the caller
+    read; a document they see only because it was shared needs the right on
+    the share, so a read share never turns into a change. ``write`` also
+    keeps to the record rules set for it. Owner-only grants are not judged
+    here: the generic writes take them owner-blind (``internal/api/access.md``).
+    Printing and exporting only show what is read already, so the grant is
+    enough. For a row the question goes to its document.
+    """
+    if bundle.is_child:
+        from erp_api.resource.row_access import row_action_allowed
+
+        return await row_action_allowed(engine, bundle, request, document_id, right)
+    entity_key = bundle.entity_key
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
         tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+        right=right,
+        document_id=document_id,
+    ):
+        return True
+    granted = {name for row in bundle.for_roles(engine.roles) for name in row.rights}
+    if right in _VIEWING_RIGHTS:
+        return right in granted
+    if not {"read", right} <= granted:
+        return False
+    rules = [await _role_rules(engine, bundle, entity_key, "read", roles=engine.roles)]
+    if right == "write":
+        owner_blind = replace(bundle, permissions=())
+        rules.append(
+            await _role_rules(engine, owner_blind, entity_key, "write", roles=engine.roles)
+        )
+    nodes = [node for node in rules if node is not None]
+    if not nodes:
+        return True
+    clause, values = _compile_rule_node(
+        {"and": nodes}, request.spec, tenant_id=engine.tenant_id, offset=2, table_alias=None
+    )
+    found = await engine.tx.connection.fetchval(
+        f"SELECT 1 FROM {_qualified(request)}"  # noqa: S608 identifiers from metadata, values bound
+        f" WHERE id = $1 AND tenant_id = $2 AND {clause}",
+        document_id,
+        engine.tenant_id,
+        *values,
+    )
+    return found is not None
+
+
+async def _ensure_action_allowed(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document_id: UUID,
+    right: str,
+) -> None:
+    """403 when the caller only sees the document but may not use ``right`` on it."""
+    if not await action_allowed(engine, bundle, request, document_id, right):
+        raise forbidden_document(bundle.entity_key, right)
+
+
+async def right_held(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    request: CompiledRequest,
+    document: Mapping[str, Any],
+    right: str,
+) -> bool:
+    """:func:`action_allowed` with owner-only grants judged by the stored document.
+
+    For flow actions and for passing a right on: both ask whether the
+    caller really holds ``right`` on this very document.
+    """
+    document_id = UUID(str(document["id"]))
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=bundle.entity_key,
+        right=right,
+        document_id=document_id,
+    ):
+        return True
+    return can(
+        bundle,
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        entity_key=bundle.entity_key,
+        right=right,
+        doc=document,
+    ) and await action_allowed(engine, bundle, request, document_id, right)
+
+
+def _compile_rule_node(
+    node: Mapping[str, Any],
+    spec: WriteSpec,
+    *,
+    tenant_id: UUID,
+    offset: int,
+    table_alias: str | None,
+) -> tuple[str | None, list[Any]]:
+    """Compile an access-rule filter to SQL with placeholders after ``offset``."""
+    predicate = compile_filter(
+        node, fields=_filter_fields(spec, table_alias=table_alias), tenant_id=tenant_id
     )
     if predicate is None:
         return None, []
@@ -262,14 +458,10 @@ async def _document_share_clause(
         user_id=resolved_user,
         entity_key=entity_key,
     )
-    if not rows:
+    shared = sorted({row.document_id for row in rows if share_grants(row, right)})
+    if not shared:
         return None
-    if right != "read" and not any(
-        getattr(row, {"write": "can_write", "submit": "can_submit", "share": "can_share"}[right])
-        for row in rows
-    ):
-        return None
-    return {"field": "id", "op": "in", "value": sorted({row.document_id for row in rows})}
+    return {"field": "id", "op": "in", "value": shared}
 
 
 def user_permission_link_defaults(
@@ -364,8 +556,22 @@ async def share_field_union(
     return set()
 
 
+def _shared_by(spec: WriteSpec) -> str:
+    """The column a share is found by: rows of a child type come with their document."""
+    return "parent_id" if spec.is_child else "id"
+
+
 async def shared_document_ids(engine: EngineHandle, *, entity_key: str) -> set[str]:
-    """Ids of every document shared with the caller on one entity."""
+    """Ids of every document shared with the caller on one entity.
+
+    For a child type these are parent documents: the rows a share opens
+    carry one of them as ``parent_id``.
+    """
+    bundle = await _bundle_for(engine, entity_key)
+    if bundle.is_child:
+        from erp_api.resource.row_access import shared_parent_ids
+
+        return await shared_parent_ids(engine, bundle)
     rows = await engine.permissions.for_document_shares(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
