@@ -269,6 +269,8 @@ repository, not for yours.
 `HookContext` declares `provided_fields`, `amended_from`, `features` and
 `services` since SDK 1.7.0, and `new_rows` since 1.11.0; see
 [Lifecycle hooks](../extensions/lifecycle-hooks.md#defaults-for-new-documents).
+Since SDK 1.13.0 it also declares `emptied_fields`; see
+[Emptied or not sent](../extensions/lifecycle-hooks.md#emptied-or-not-sent).
 
 ### SQL building blocks (`erp_core.sdk.query`)
 

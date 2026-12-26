@@ -60,13 +60,12 @@ from erp_api.resource.compiled import (
     _strip_unreadable,
     right_held,
 )
-from erp_api.resource.errors import validate_write_values
+from erp_api.resource.emptying import refuse_empty, still_empty
 from erp_api.resource.filters import (
     _compile_list_filter,
     _resolve_link_column,
     _resolve_sort,
 )
-from erp_api.resource.links import _validate_link_values
 from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
@@ -174,17 +173,23 @@ class ApiEngineBackend(EngineBackend):
             engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
         )
         spec = models.get_write_spec(str(engine.tenant_id), entity_key, entity, etag)
-        validated = validate_write_values(entity_key, spec, dict(values))
-        await _validate_link_values(
-            engine, entity_key=entity_key, compiled=entity, spec=spec, values=validated
+        validated, emptied = await write.prepare_new_values(
+            engine, entity_key=entity_key, compiled=entity, spec=spec, values=values
         )
         document: dict[str, Any] = {"docstatus": 0, **validated}
         hook_ctx = write.RequestHookContext(
-            tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine
+            tenant_id=engine.tenant_id,
+            user_id=engine.user_id,
+            engine=engine,
+            provided_fields=write.provided_fields(values),
+            emptied_fields=emptied,
         )
         hooks = engine.registries.hooks
         await hooks.dispatch(entity_key, "before_validate", document, hook_ctx, controller=None)
         await hooks.dispatch(entity_key, "validate", document, hook_ctx, controller=None)
+        # A ``before_insert`` hook may write, so it does not run here: what only
+        # such a hook would fill counts as empty.
+        refuse_empty(spec, still_empty(spec, document, emptied))
         return validated
 
     # -- metadata and permissions --------------------------------------------------

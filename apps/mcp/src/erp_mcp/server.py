@@ -290,14 +290,17 @@ async def doc_update(
     id: DocumentId,  # noqa: A002 the field's name in every document
     version: Version,
     values: Annotated[
-        dict[str, Any], Field(description="Only the fields to change, with their new values.")
+        dict[str, Any],
+        Field(
+            description="Only the fields to change, with their new values; null empties a field."
+        ),
     ],
 ) -> dict[str, Any]:
     """Change fields of a document and return it with its new version.
 
-    A table is replaced as a whole: send every row that should remain, complete with its id and
-    all its fields as you read them, not only the changed ones. A row you leave out is deleted,
-    a field you leave out of a row can be erased, and a row without an id is added.
+    A field you leave out stays as it is; null empties an optional field, also in a row.
+    A table is a list of all its rows: send every row that should remain with its id and the
+    fields to change. A row you leave out is deleted, and a row without an id is added.
     A submitted document accepts only fields marked allow_on_submit.
     """
     return await documents.update_document(

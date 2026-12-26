@@ -2587,7 +2587,7 @@ Tags: `resource`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity or document |
 | `409` | Stale version or non-editable document |
-| `422` | Validation Error |
+| `422` | A field that needs a value was sent as null |
 
 ### `DELETE /api/v1/resource/{entity}/{document_id}`
 
@@ -2938,7 +2938,7 @@ Tags: `settings`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity |
 | `409` | Stale version |
-| `422` | Validation Error |
+| `422` | A field that needs a value was sent as null |
 
 ## `/api/v1/shares`
 

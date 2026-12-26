@@ -70,6 +70,8 @@ Surface:
   alias=...)``, whose filters and sorts then use that name, and
   :func:`erp_core.sdk.query.resolve_link_column` for the field of a linked
   document as a column;
+- **what a write empties** (since 1.13.0) — ``emptied_fields`` on
+  :class:`HookContext`: the fields the client sent as ``null``;
 - **files of records** (since 1.14.0) — :mod:`erp_core.sdk.files`: what the
   caller may take away as a file, cells that are safe in a spreadsheet, and
   how an anonymization finds the files;

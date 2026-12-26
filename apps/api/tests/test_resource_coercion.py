@@ -486,7 +486,7 @@ async def test_patch_malformed_values_are_400(seed: dict[str, Any], field: str, 
 
 
 @pytest.mark.parametrize("field", ["due_date", "due_at", "due_time", "qty", "amount", "friend"])
-async def test_patch_null_for_plain_column_is_400(seed: dict[str, Any], field: str) -> None:
+async def test_patch_null_empties_a_plain_column(seed: dict[str, Any], field: str) -> None:
     app = _app_for(seed["member"])
     document = await _create_full(app)
     response = await _request(
@@ -495,8 +495,8 @@ async def test_patch_null_for_plain_column_is_400(seed: dict[str, Any], field: s
         f"/api/v1/resource/{ENTITY}/{document['id']}",
         json={"version": document["version"], field: None},
     )
-    assert response.status_code == 400, response.text
-    assert any(error["field"] == field for error in response.json()["errors"]), response.text
+    assert response.status_code == 200, response.text
+    assert response.json()[field] is None
 
 
 @pytest.mark.parametrize(
