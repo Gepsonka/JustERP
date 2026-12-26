@@ -812,6 +812,19 @@ def test_unmarked_trigger_messages_are_not_exposed() -> None:
     assert raised.value.field_errors[0]["message"] == "rejected by the database"
 
 
+@pytest.mark.parametrize("kind", [asyncpg.UniqueViolationError, asyncpg.NotNullViolationError])
+def test_reraise_db_error_logs_no_row_values(
+    kind: type[asyncpg.PostgresError], caplog: pytest.LogCaptureFixture
+) -> None:
+    error = kind('violates "uq_widget_email"')
+    error.detail = "Key (email)=(jane@example.com) already exists."
+    with pytest.raises((ConflictError, ValidationError)):
+        reraise_db_error("t99.Widget", error, unique_columns={}, field_names=set())
+
+    assert "uq_widget_email" in caplog.text
+    assert "jane@" not in caplog.text
+
+
 def test_reraise_db_error_maps_and_passes_through() -> None:
     with pytest.raises(ConflictError):
         reraise_db_error(

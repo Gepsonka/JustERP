@@ -590,6 +590,27 @@ async def test_platform_install_job_refuses_missing_system_library(
     assert "definitely-not-a-real-lib-xyz" in final["error"]
 
 
+async def test_a_failed_platform_job_records_no_row_values(
+    platform_env: dict[str, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    modules_dir = Path(platform_env["modules_dir"])
+    _write_scratch_module(modules_dir, "plat_leaks")
+    migration = modules_dir / "plat_leaks" / "migrations" / "0001_init.sql"
+    migration.write_text(
+        "insert into events.schedule_state (tenant_id, schedule)"
+        " values (gen_random_uuid(), 'Jane Roe' || repeat('x', 300));\n"
+    )
+    app = _platform_app()
+    posted = await _request(app, "POST", "/api/v1/platform/modules/plat_leaks/install", json={})
+    assert posted.status_code == 202, posted.text
+    final = await _wait_job(app, posted.json()["id"])
+
+    assert final["state"] == "failed", final
+    assert "ck_schedule_state_schedule_length" in final["error"]
+    for text in (final["error"], final["log"], caplog.text):
+        assert "Jane" not in text
+
+
 async def test_platform_upgrade_preview_refuses_missing_system_library(
     platform_env: dict[str, Any],
 ) -> None:

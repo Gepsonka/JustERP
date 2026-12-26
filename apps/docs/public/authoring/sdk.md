@@ -453,6 +453,77 @@ In unit tests, `memory_engine(tables=InMemoryTables())` (from
 same write functions, checks and hooks without Postgres;
 `tables.rows(STOCK_BIN, tenant_id=...)` shows what was written.
 
+## What a job can rely on
+
+Jobs and event handlers are delivered **at least once**. The worker checks its
+claim on a message before each start and renews it while the handler runs, so
+a slow job is not started twice in normal operation. It can still run again
+from the start when:
+
+- the attempt failed or timed out and has retries left;
+- the worker was killed, stopped in the middle of the job, or lost the
+  database for longer than the lease (`WORKER_VISIBILITY_TIMEOUT_SECONDS`), or
+  the connection broke during the commit. A shorter outage can also end the
+  worker, when another of its loops needs the database just then;
+- a handler blocked the event loop with synchronous work for longer than the
+  lease. Run such work with `asyncio.to_thread`.
+
+So write every handler to be run twice:
+
+- **Database changes of an ordinary job or event handler** commit together or
+  not at all. With an `event_id` they are applied once: events always carry
+  one, and so do scheduled jobs. For a job you enqueue yourself, pass one (a
+  UUID derived from what the job is about), or make the change safe to repeat:
+  an upsert on a business key, or a status you check first.
+- **A `transaction=False` job** keeps what it committed before it failed, and
+  its `event_id` only skips a run that has finished. Make each step safe to
+  repeat.
+- **Anything outside the database** (a mail, a call to another server) is not
+  undone by a rollback. Send an idempotency key, or record that it was sent.
+
+A handler has until its `timeout` to finish. Then it is cancelled and the
+attempt has failed, even if the handler catches the cancellation and returns:
+nothing it did in its transaction is saved. Use `finally` for a short cleanup,
+at most 10 seconds, and let `asyncio.CancelledError` through.
+
+Python cannot kill code that ignores this. A handler that keeps running is
+reported in the log and left behind: its database connections are closed, the
+queue goes on, and the message is retried, possibly while the old run is still
+busy. Every further call on `ctx.connection` or `ctx.transaction()` waits a
+second and fails. So:
+
+- Never retry in a loop that catches everything, such as a bare `except:`. Let
+  an error of the connection end the handler; the worker retries it.
+- Do not keep a cursor or `ctx.engine_pool` past the timeout: they are out of the
+  worker's reach. A loop that calls a cursor of the closed connection again and
+  again, or that computes without an `await`, stops the whole worker.
+- A thread started with `asyncio.to_thread` always runs to its end, unnoticed,
+  and holds one of the few threads the worker shares. Give the calls in it
+  timeouts of their own.
+
+### Error texts
+
+The text of a database error can hold a whole row. Never store, log or show
+`str(exc)` of one:
+
+```python
+from erp_core.error_text import error_message, error_text
+
+run.error = error_text(exc)  # "CheckViolationError (23514): new row for … [left out]"
+raise RuntimeError(f"import failed: {error_message(exc)}") from exc
+```
+
+An exception passed to a logging call (`logger.warning("…: %s", exc)`,
+`logger.exception(...)`) is cleaned for you, and so is what the worker writes
+to `events.dead_letters`. The text of another exception is cleaned as well when
+it repeats the database error whole, cut at the end or as `repr`, and was raised
+`from` it or while handling it.
+
+Values that got into a text in any other way are not recognised: ones you put
+into a message yourself, an error text you changed or cut at the start, an
+exception raised later without a link to the database error, exceptions inside a
+list you log, and errors of other libraries, such as Pydantic's.
+
 ## Job queue and after-commit messages
 
 Postgres runs no queue functions and no notification triggers: both live in

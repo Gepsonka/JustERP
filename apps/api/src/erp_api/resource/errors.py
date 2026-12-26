@@ -12,6 +12,7 @@ from typing import Any, Final, NoReturn
 
 import asyncpg
 from erp_core import errors
+from erp_core.error_text import error_message
 from pydantic import TypeAdapter
 from pydantic import ValidationError as PydanticValidationError
 
@@ -157,12 +158,14 @@ def reraise_db_error(
 ) -> NoReturn:
     """Map a client-caused database error to 409/400; re-raise the rest.
 
-    The full error is logged server-side; responses carry only the safe
-    summary (no SQL, table internals, or parameter values).
+    The error is logged server-side without row values; responses carry only
+    the safe summary (no SQL, table internals, or parameter values).
     """
     constraint = getattr(exc, "constraint_name", None) or "unknown"
     if isinstance(exc, asyncpg.UniqueViolationError):
-        logger.warning("Unique violation on %s (%s): %s", entity_key, constraint, exc)
+        logger.warning(
+            "Unique violation on %s (%s): %s", entity_key, constraint, error_message(exc)
+        )
         raise unique_conflict_error(
             entity_key, str(constraint), unique_columns.get(str(constraint), []), field_names
         ) from exc
@@ -182,7 +185,7 @@ def reraise_db_error(
             asyncpg.DataError,
         ),
     ):
-        logger.warning("Data violation on %s (%s): %s", entity_key, constraint, exc)
+        logger.warning("Data violation on %s (%s): %s", entity_key, constraint, error_message(exc))
         column = getattr(exc, "column_name", None)
         raw_message = str(exc).split("\n")[0].strip() if isinstance(exc, asyncpg.RaiseError) else ""
         marker = "[user-facing] "
