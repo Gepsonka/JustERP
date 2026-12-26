@@ -531,6 +531,28 @@ async def test_hostile_config_fails_layer_atomically(env: SimpleNamespace) -> No
     assert report.failed_kind == "customizations"
 
 
+@pytest.mark.parametrize(("field", "value"), [("docstatus", 1), ("workflow_state", "Approved")])
+async def test_lifecycle_columns_are_no_configuration(
+    env: SimpleNamespace, field: str, value: Any
+) -> None:
+    """A configuration file must not submit or approve a document (issue #410)."""
+    tenant_id = await env.make_tenant("life")
+    config = _desired_config()
+    settings = config["kinds"]["settings"]
+    settings[0]["values"][field] = value
+    config["kinds"] = {"settings": settings}
+    plan = await plan_for_apply(
+        env.engine, tenant_id=tenant_id, desired=parse_desired(config), secrets={}
+    )
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan, secrets={})
+    assert not report.ok
+    assert field in str(report.errors)
+    stored = await env.owner.fetchval(
+        "SELECT count(*) FROM cfg.settings WHERE tenant_id = $1", tenant_id
+    )
+    assert stored == 0
+
+
 async def test_user_assignments_stay_out_of_the_export(env: SimpleNamespace) -> None:
     """Memberships, profile assignments, user permissions and shares are data."""
     source_id = await env.make_tenant("src")

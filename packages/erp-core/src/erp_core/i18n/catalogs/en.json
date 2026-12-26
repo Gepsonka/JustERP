@@ -135,6 +135,8 @@
   "error.code.duplicate": "This {field} is already in use.",
   "error.code.stale_version": "This record changed since you opened it. Reload and try again.",
   "error.code.missing_field": "Missing required field: {field}.",
+  "error.code.workflow_action_required": "{entity} {name} moves only through its approval workflow “{workflow}”. Use one of its actions: {actions}.",
+  "error.code.workflow_no_action": "{entity} {name} moves only through its approval workflow “{workflow}”. None of its actions is open to you now.",
   "format.relative_past": "{when} ago",
   "access.common.cancel": "Cancel",
   "access.common.hide": "Hide",

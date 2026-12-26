@@ -223,7 +223,8 @@ Rules: state names are unique and every state is reachable from the
 first (new documents start there, as drafts); transitions name a known
 `from`/`to` pair, list non-empty `roles`, and may only move docstatus
 forward the way submit/cancel do (draft to draft, draft to submitted,
-submitted to cancelled). Conditions use the safe expression language
+submitted to cancelled). `submit`, `cancel` and `amend` are not allowed as
+transition names, because they are the document actions. Conditions use the safe expression language
 over `doc`, `user` and `today`. Steps run through
 `POST /api/v1/resource/{entity}/{id}/actions/{name}`: the caller needs
 the `write` grant plus a listed role, and docstatus moves run the normal
@@ -231,6 +232,12 @@ submit/cancel hooks and emit `workflow.{state}` and
 `workflow.transition` events. `workflow_state` never writes through
 create, PATCH or import — only transitions move it — and per-state edit
 rights apply on the write path, not only in the UI.
+
+While an entity has a workflow, its transitions are the only way to submit
+it. They are the only way to cancel it too if the workflow has a cancelled
+state; without one, the plain Cancel stays with the `cancel` right. An
+amended document starts in the first state. Give the workflow a submitted
+state, or its documents can never be submitted.
 
 ### Database schema
 
