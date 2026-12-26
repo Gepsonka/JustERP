@@ -326,6 +326,13 @@ rights are denied. The generic API enforces them on every request, and
 the per-tenant OpenAPI document only lists operations the caller's roles
 allow. Users with no grant on the entity do not see it at all.
 
+A child table (`is_child: true`) needs grants of its own: they decide who
+may use the type and which of its fields show. Which rows a user sees is
+not up to them: a row is visible exactly when the document it belongs to
+is, whatever rule, owner grant or share decides that. Give the child type
+the same grants as its parent, and hold it in a `table` field of at least
+one entity, or nobody can read its rows.
+
 ## 6. The migration
 
 The migration creates the module's tables. You do not write it: generate it

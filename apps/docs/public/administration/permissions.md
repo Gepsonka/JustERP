@@ -46,6 +46,15 @@ record type, and (unless you are a System Manager) you can only grant
 rights you hold yourself. Shares are audited and revocable, and shared
 documents appear in the recipient's lists automatically.
 
+## Rows of a document
+
+The lines of an order, an invoice or any other document follow that
+document. Whoever cannot open the order cannot see its lines either: not in
+a list or search of lines, a chart, a report, an export or a print, and not
+through a comment or file on a line. Sharing works the same way: share the
+order, and its lines come with it; a line cannot be shared alone. If a role
+may not see the table field itself, the lines in it are hidden as well.
+
 ## Permission inspector
 
 The **Permission inspector** page (and `GET /api/v1/permissions/inspect`

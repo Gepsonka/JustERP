@@ -53,8 +53,10 @@ it reads only its own run table, so it needs no dependency.)
   the caller cannot read never appear.
 - `scope: aggregate` is for pure aggregates over several entities (no
   document ids). It declares every entity in `reads`, requires read
-  permission on each, and is refused for any caller who has a record
-  rule on _any_ of them.
+  permission on each, and is refused for any caller who may not see
+  every document of _any_ of them: a record rule, an owner-only grant or
+  a User Permission is enough. For a child type the documents of its
+  parents count.
 - Parameters are type-checked (`400` on mismatch, including NUL
   bytes in strings and integers outside the bigint range) and bound
   positionally with an explicit cast — never interpolated.
@@ -130,4 +132,4 @@ Mirror the module's own suites (`modules/reporting/tests/`):
 3. Injection proof: a parameter like `Active' OR '1'='1` matches
    nothing (bound value, never SQL).
 4. Isolation proof: another tenant's rows never appear; aggregate
-   reports refuse record-ruled callers with `403`.
+   reports refuse callers with hidden documents with `403`.
