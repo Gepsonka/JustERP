@@ -36,6 +36,7 @@ from erp_invoicing.sources import (
     parse_id,
     source_service,
 )
+from erp_invoicing.terms import Terms
 
 __all__ = ["validate_sources", "validation_source"]
 
@@ -51,12 +52,22 @@ def validation_source(kind: InvoiceKind) -> SourceSpec:
 
 
 @dataclass(frozen=True, slots=True)
+class _Headers:
+    """The source documents an invoice names, and the currency of each."""
+
+    order_id: UUID | None = None
+    order_currency: str | None = None
+    document_id: UUID | None = None
+    #: A receipt has no currency of its own: it is priced in its order's.
+    document_currency: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
 class _SourceState:
     """Loaded source rows, derived quantities and other-invoice totals."""
 
     spec: SourceSpec
-    order_id: UUID | None
-    document_id: UUID | None
+    headers: _Headers
     order_quantities: dict[UUID, Decimal]
     document_quantities: dict[UUID, Decimal]
     order_lines: Mapping[UUID, Any]
@@ -124,16 +135,17 @@ async def _validate_headers(
     spec: SourceSpec,
     header: Mapping[str, Any],
     services: Any = None,
-) -> tuple[UUID | None, UUID | None]:
-    """Validate the header's source documents and return their ids.
+) -> _Headers:
+    """Validate the header's source documents and return them.
 
     The header's order (when named) is submitted; a delivery/receipt
     header, when named, is submitted and belongs to that order. The
     order id is derived from the document when the header names none.
     """
     order_id = parse_id(header.get(spec.order_header_field), field=spec.order_header_field)
+    named = _Headers()
     if order_id is not None:
-        await _source_header(
+        order = await _source_header(
             connection,
             tenant_id=tenant_id,
             spec=spec,
@@ -142,12 +154,13 @@ async def _validate_headers(
             label=spec.order_label,
             services=services,
         )
+        named = _Headers(order_id, order.currency_code)
     document = spec.document
     if document is None:
-        return order_id, None
+        return named
     document_id = parse_id(header.get(document.header_field), field=document.header_field)
     if document_id is None:
-        return order_id, None
+        return named
     document_header = await _source_header(
         connection,
         tenant_id=tenant_id,
@@ -168,7 +181,7 @@ async def _validate_headers(
                 }
             ],
         )
-    await _source_header(
+    order = await _source_header(
         connection,
         tenant_id=tenant_id,
         spec=spec,
@@ -177,7 +190,12 @@ async def _validate_headers(
         label=spec.order_label,
         services=services,
     )
-    return linked_order, document_id
+    return _Headers(
+        linked_order,
+        order.currency_code,
+        document_id,
+        document_header.currency_code or order.currency_code,
+    )
 
 
 def _derive_order_quantities(
@@ -238,7 +256,7 @@ async def _load_source_state(
     services: Any = None,
 ) -> _SourceState:
     """Load and lock every referenced source row before checking quantities."""
-    order_id, document_id = await _validate_headers(
+    headers = await _validate_headers(
         connection, tenant_id=tenant_id, spec=spec, header=header, services=services
     )
     service = source_service(spec, services)
@@ -274,8 +292,7 @@ async def _load_source_state(
     )
     return _SourceState(
         spec=spec,
-        order_id=order_id,
-        document_id=document_id,
+        headers=headers,
         order_quantities=order_quantities,
         document_quantities=document_quantities,
         order_lines=order_lines,
@@ -302,7 +319,7 @@ def _check_document_line(
             field=document.line_field,
             reason="source line is unknown in this tenant",
         )
-    if state.document_id is None or source.parent_id != state.document_id:
+    if state.headers.document_id is None or source.parent_id != state.headers.document_id:
         raise _refuse(
             f"Invalid invoice: a source {document.label} line belongs to another {document.label}",
             index=index,
@@ -355,7 +372,7 @@ def _check_order_line(
             field=spec.order_line_field,
             reason="source line is unknown in this tenant",
         )
-    if state.order_id is None or source.parent_id != state.order_id:
+    if state.headers.order_id is None or source.parent_id != state.headers.order_id:
         raise _refuse(
             f"Invalid invoice: a source {spec.order_label} line"
             f" belongs to another {spec.order_label}",
@@ -381,24 +398,26 @@ def _check_order_line(
         )
 
 
-def _at_source_price(state: _SourceState, *, line: Mapping[str, Any], derived: UUID | None) -> bool:
-    """Whether ``line`` has the rate and discount of a source line it bills."""
+def _source_terms(
+    state: _SourceState, *, line: Mapping[str, Any], derived: UUID | None
+) -> Terms | None:
+    """The terms of the source line that ``line`` bills; ``None`` without one.
+
+    The delivery or receipt line decides if it has a price, as it does when
+    it is invoiced; the order line otherwise.
+    """
     document = state.spec.document
+    if document is not None:
+        document_ref = parse_id(line.get(document.line_field), field=document.line_field)
+        source = state.document_lines.get(document_ref) if document_ref is not None else None
+        if source is not None and source.rate is not None:
+            return Terms.of_source(source, currency=state.headers.document_currency)
     order_ref = parse_id(line.get(state.spec.order_line_field), field=state.spec.order_line_field)
-    document_ref = (
-        parse_id(line.get(document.line_field), field=document.line_field) if document else None
-    )
     order_line = order_ref or derived
-    price = (to_decimal(line.get("rate")), to_decimal(line.get("discount_percent")))
-    sources = (
-        state.document_lines.get(document_ref) if document_ref is not None else None,
-        state.order_lines.get(order_line) if order_line is not None else None,
-    )
-    return any(
-        price == (to_decimal(source.rate), to_decimal(source.discount_percent))
-        for source in sources
-        if source is not None and source.rate is not None
-    )
+    source = state.order_lines.get(order_line) if order_line is not None else None
+    if source is None or source.rate is None:
+        return None
+    return Terms.of_source(source, currency=state.headers.order_currency)
 
 
 async def validate_sources(
@@ -420,8 +439,8 @@ async def validate_sources(
     receipt-only line is therefore capped by its order line too. Manual
     lines (no source ids) pass untouched.
 
-    Returns whether every line bills a source line at that line's price: only
-    then may the invoice be worth zero.
+    Returns whether every line bills a source line on that line's own terms
+    (:mod:`erp_invoicing.terms`): only then may the invoice be worth zero.
     """
     if not _references_sources(spec, header=header, lines=lines):
         # A manual invoice touches no source module: no service lookup, so
@@ -436,9 +455,10 @@ async def validate_sources(
         lines=lines,
         services=services,
     )
-    at_source_price = True
+    on_terms = True
     for index, line in enumerate(lines):
         derived = _check_document_line(state, index=index, line=line)
         _check_order_line(state, index=index, line=line, derived=derived)
-        at_source_price = at_source_price and _at_source_price(state, line=line, derived=derived)
-    return at_source_price
+        terms = Terms.of(line, currency=header.get("currency_code"))
+        on_terms = on_terms and terms == _source_terms(state, line=line, derived=derived)
+    return on_terms

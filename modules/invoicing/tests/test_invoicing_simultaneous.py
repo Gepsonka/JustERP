@@ -9,11 +9,15 @@ the requests queue on them, so they overlap on every run.
 from __future__ import annotations
 
 import asyncio
+import json
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import hold_rows
 from invoicing_helpers import (
     admin_dsn,
@@ -22,9 +26,13 @@ from invoicing_helpers import (
     cancel_doc,
     connect_admin,
     create_doc,
+    patch_doc,
     submit_doc,
 )
+from test_invoicing_conversion_totals import LINES, _order
 from test_invoicing_overbilling import (
+    DELIVERY,
+    PURCHASE_INVOICE,
     SALES_INVOICE,
     SALES_ORDER,
     _delivery,
@@ -278,3 +286,160 @@ async def test_a_source_cancelled_while_waiting_is_not_billed(
     response = await asyncio.wait_for(made, timeout=30)
     assert response.status_code == 400, response.text
     assert await _drafts(sales_tenant["tenant_id"], "sales_invoice") == []
+
+
+@pytest.mark.parametrize("delivery_first", [True, False])
+async def test_delivering_and_billing_two_lines_do_not_deadlock(
+    sales_tenant: dict[str, Any], delivery_first: bool
+) -> None:
+    """Both take the order's lines in id order.
+
+    The later line is held. A request that began with it would wait with
+    nothing in hand, the other one with the earlier line in hand.
+    """
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    order = await _order(app, LINES[:2])
+    later = max(UUID(line["id"]) for line in order["lines"])
+    requests = [
+        api_request(
+            app,
+            "POST",
+            f"/api/v1/sales/orders/{order['id']}/make-delivery",
+            json={"warehouse": order["warehouse"]},
+        ),
+        _make(app, "sales-orders", order["id"]),
+    ]
+    if not delivery_first:
+        requests.reverse()
+
+    async with hold_rows(admin_dsn(), HOLD_SALES_LINES, [later]) as queue:
+        sent = []
+        for waiting, request in enumerate(requests, start=1):
+            sent.append(asyncio.create_task(request))
+            await queue.waiting(waiting)
+    responses = await asyncio.wait_for(asyncio.gather(*sent), timeout=30)
+
+    assert [response.status_code for response in responses] == [201, 201], [
+        response.text for response in responses
+    ]
+
+
+async def test_a_draft_note_is_refused_without_locking_anything(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """Saving a draft note locks it before the order's lines, a conversion after them."""
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(app)
+    order = await _sales_order(app, masters, qty="10")
+    made = await api_request(
+        app,
+        "POST",
+        f"/api/v1/sales/orders/{order['id']}/make-delivery",
+        json={"warehouse": masters["warehouse"]["id"]},
+    )
+    note = made.json()
+
+    async with hold_rows(admin_dsn(), HOLD_SALES_LINES, [UUID(order["lines"][0]["id"])]) as queue:
+        # Answered while the order's line is held by somebody else.
+        refused = await asyncio.wait_for(_make(app, "delivery-notes", note["id"]), timeout=20)
+        assert refused.status_code == 400, refused.text
+        line = {"id": note["lines"][0]["id"], "qty": "5"}
+        saved = asyncio.create_task(patch_doc(app, DELIVERY, note, {"lines": [line]}))
+        await queue.waiting(1)
+    response = await asyncio.wait_for(saved, timeout=30)
+    assert response.status_code == 200, response.text
+
+
+@asynccontextmanager
+async def _gap_free(tenant_id: UUID, entity: str) -> AsyncIterator[None]:
+    """``entity`` takes its numbers from a gap-free series."""
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'naming_override', $3::jsonb)",
+            tenant_id,
+            entity,
+            json.dumps({"series": "GF-.YYYY.-.#####", "gap_free": True}),
+        )
+        invalidate_all_cached()
+        yield
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def _create_next_to_make(
+    app: Any, held: tuple[str, str], make: Any, entity: str, values: dict[str, Any]
+) -> None:
+    """``make-invoice`` and an invoice typed by hand, on the same line at once.
+
+    ``make-invoice`` queues first. If the other one had its number by the time
+    it waits for the line, ``make-invoice`` would get the line and wait for
+    the number.
+    """
+    query, line = held
+    async with hold_rows(admin_dsn(), query, [UUID(line)]) as queue:
+        made = asyncio.create_task(make)
+        await queue.waiting(1)
+        typed = asyncio.create_task(
+            api_request(app, "POST", f"/api/v1/resource/{entity}", json=values)
+        )
+        await queue.waiting(2)
+    responses = await asyncio.wait_for(asyncio.gather(made, typed), timeout=30)
+
+    assert [response.status_code for response in responses] == [201, 201], [
+        response.text for response in responses
+    ]
+    numbers = [responses[0].json()["invoice"]["name"], responses[1].json()["name"]]
+    assert [name[-6:] for name in sorted(numbers)] == ["-00001", "-00002"]
+
+
+@pytest.mark.parametrize("source", ["sales-orders", "delivery-notes"])
+async def test_gap_free_sales_invoices_do_not_deadlock(
+    sales_tenant: dict[str, Any], source: str
+) -> None:
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(app)
+    order = await _sales_order(app, masters, qty="10")
+    document, link = order, "sales_order_line"
+    if source == "delivery-notes":
+        document, link = await _delivery(app, masters, order), "delivery_note_line"
+    line = document["lines"][0]["id"]
+
+    async with _gap_free(sales_tenant["tenant_id"], SALES_INVOICE):
+        await _create_next_to_make(
+            app,
+            (HOLD_SALES_LINES, order["lines"][0]["id"]),
+            _make(app, source, document["id"], lines=[{"line": line, "qty": "1"}]),
+            SALES_INVOICE,
+            {
+                "customer": "ACME",
+                "posting_date": "2026-02-10",
+                "lines": [{"item": "OB widget", "qty": "1", "rate": "50", link: line}],
+            },
+        )
+
+
+async def test_gap_free_purchase_invoices_do_not_deadlock(
+    purchasing_tenant: dict[str, Any],
+) -> None:
+    app = app_for(purchasing_tenant["users"]["admin"], PURCHASE_ROLES)
+    order = await _purchase_order(app, await _purchase_masters(app), qty="10")
+    line = order["lines"][0]["id"]
+
+    async with _gap_free(purchasing_tenant["tenant_id"], PURCHASE_INVOICE):
+        await _create_next_to_make(
+            app,
+            (HOLD_PURCHASE_LINES, line),
+            _make(app, "purchase-orders", order["id"], lines=[{"line": line, "qty": "1"}]),
+            PURCHASE_INVOICE,
+            {
+                "supplier": "OB Supply",
+                "posting_date": "2026-02-10",
+                "lines": [
+                    {"item": "OB part", "qty": "1", "rate": "30", "purchase_order_line": line}
+                ],
+            },
+        )

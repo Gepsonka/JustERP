@@ -221,8 +221,14 @@ def _build_legs(
             f"Invalid {kind.entity} {invoice_name}: the total converts to {total_cents / 100}"
             f" {base_currency}",
             field_errors=[
-                {"field": "grand_total", "message": "the base amount must be greater than zero"}
+                {
+                    "field": "grand_total",
+                    "code": "invoicing.error.below_base_unit",
+                    "message": "the base amount must be greater than zero",
+                }
             ],
+            code="invoicing.error.below_base_unit",
+            params={"currency": base_currency},
         )
     weights = [groups[account] for account in groups]
     shares = allocate_cents(weights, net_cents)
@@ -635,7 +641,7 @@ async def prepare_invoice(
     lines = await load_lines(connection, tenant_id=tenant_id, kind=kind, invoice_id=invoice_id)
     _check_dates(header, kind)
     source = validation_source(kind)
-    at_source_price = await validate_sources(
+    on_source_terms = await validate_sources(
         connection,
         tenant_id=tenant_id,
         spec=source,
@@ -652,7 +658,7 @@ async def prepare_invoice(
         lines=lines,
         services=services,
         features=features,
-        zero_allowed=at_source_price,
+        zero_allowed=on_source_terms,
     )
 
 

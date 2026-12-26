@@ -208,6 +208,18 @@ async def _order_currency(
     return str(value) if value is not None else None
 
 
+async def _read_source(engine: EngineHandle, spec: SourceSpec, source_id: UUID) -> dict[str, Any]:
+    """The source document, submitted and one the caller may write; refused otherwise."""
+    source = await read_document(engine, spec.source_key, source_id)
+    await ensure_document_right(engine, spec.source_key, "write", source)
+    if int(source.get("docstatus", 0)) != 1:
+        raise errors.ValidationError(
+            f"{spec.source_key} {source['name']} is not submitted",
+            field_errors=[{"field": "docstatus", "message": "submit the source before invoicing"}],
+        )
+    return source
+
+
 async def _make_invoice(
     *,
     tx: TransactionContext,
@@ -219,6 +231,9 @@ async def _make_invoice(
     """Create one invoice draft for the selected lines of one source document."""
     spec = source_for(source_name)
     await _require_feature(engine, spec=spec)
+    # Only a source this caller can invoice is locked, and what held a moment
+    # ago may no longer hold once the lock is there (issue #456).
+    await _read_source(engine, spec, source_id)
     await lock_source(
         tx.connection,
         tenant_id=engine.tenant_id,
@@ -226,13 +241,7 @@ async def _make_invoice(
         source_id=source_id,
         services=engine.services,
     )
-    source = await read_document(engine, spec.source_key, source_id)
-    await ensure_document_right(engine, spec.source_key, "write", source)
-    if int(source.get("docstatus", 0)) != 1:
-        raise errors.ValidationError(
-            f"{spec.source_key} {source['name']} is not submitted",
-            field_errors=[{"field": "docstatus", "message": "submit the source before invoicing"}],
-        )
+    source = await _read_source(engine, spec, source_id)
     still_open = await open_lines(
         tx.connection,
         tenant_id=engine.tenant_id,
@@ -256,7 +265,7 @@ async def _make_invoice(
     try:
         chosen = select_open_lines(
             spec,
-            still_open.lines,
+            still_open,
             None
             if body.lines is None
             else [{"line": str(line.line), "qty": line.qty} for line in body.lines],

@@ -333,8 +333,9 @@ async def lock_source(
 ) -> None:
     """Hold every line a conversion of ``source_id`` can bill.
 
-    Call it before reading the source: what is read afterwards includes
-    whatever the requests before this one did.
+    Check the source and the caller's rights before, so that nothing is locked
+    for a request that is refused anyway, and again after: what is read then
+    includes whatever the requests before this one did.
     """
     lines = await source_service(spec, services).lines_of(
         connection, tenant_id=tenant_id, level=spec.level, parent_id=source_id
@@ -356,22 +357,22 @@ async def lock_source(
 
 def select_open_lines(
     spec: SourceSpec,
-    remaining: Sequence[Mapping[str, object]],
+    still_open: OpenLines,
     requested: Sequence[Mapping[str, object]] | None,
 ) -> list[dict[str, object]]:
     """Pick the lines to invoice: every open line, or an explicit selection.
 
     ``requested`` entries name a source line in ``line`` and a quantity;
     a quantity above the open remainder is refused with an
-    :class:`OverBilledError`, also when nothing is open or the line is
-    unknown. Without a selection every open line
+    :class:`OverBilledError`, also when nothing is open, and a line of another
+    document as unknown. Without a selection every open line
     is billed at exactly its open remainder, never the source line's
     original quantity (a partial invoice may already have consumed part
     of it).
     """
     if requested is None:
-        return [{**row, "qty": to_decimal(row["remaining"])} for row in remaining]
-    by_id = {UUID(str(row["id"])): row for row in remaining}
+        return [{**row, "qty": to_decimal(row["remaining"])} for row in still_open.lines]
+    by_id = {UUID(str(row["id"])): row for row in still_open.lines}
     label = spec.document.label if spec.document is not None else spec.order_label
     seen: set[UUID] = set()
     picked: list[dict[str, object]] = []
@@ -397,6 +398,19 @@ def select_open_lines(
                 ],
             )
         seen.add(line_id)
+        if line_id not in still_open.drafts:
+            raise errors.ValidationError(
+                f"Invalid lines[{index}]: not a line of the {label}",
+                field_errors=[
+                    {
+                        "field": f"lines[{index}].line",
+                        "code": "invoicing.error.unknown_source_line",
+                        "message": f"not a line of the {label}",
+                    }
+                ],
+                code="invoicing.error.unknown_source_line",
+                params={"source": label.replace(" ", "_"), "line": index + 1},
+            )
         row = by_id.get(line_id)
         left = to_decimal(row["remaining"]) if row is not None else Decimal(0)
         if row is None or qty > left:
@@ -628,7 +642,7 @@ async def _order_lines(
             open_lines.append(
                 {**_open_line(line, order=None, remaining=remaining), "linked_order": line.id}
             )
-    return OpenLines(open_lines, billed.drafts)
+    return OpenLines(open_lines, {line.id: billed.drafts.get(line.id, set()) for line in lines})
 
 
 async def _document_lines(

@@ -16,7 +16,7 @@ from invoicing_helpers import (
     patch_doc,
     submit_doc,
 )
-from test_invoicing_overbilling import SALES_INVOICE, _sales_masters, _sales_order
+from test_invoicing_overbilling import SALES_INVOICE, _delivery, _sales_masters, _sales_order
 
 pytestmark = pytest.mark.db
 
@@ -98,6 +98,47 @@ async def test_a_long_list_of_drafts_is_cut_short(sales_tenant: dict[str, Any]) 
 
     assert detail.endswith(f"{', '.join(draft['name'] for draft in drafts[:5])}, and others.")
     assert drafts[5]["name"] not in detail
+    in_hungarian = await _make(app, order, **{"Accept-Language": "hu"})
+    assert in_hungarian.json()["detail"].endswith(f"{drafts[4]['name']} és továbbiak.")
+
+
+async def test_a_delivery_note_names_the_drafts_made_from_its_order(
+    sales_tenant: dict[str, Any],
+) -> None:
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(app)
+    order = await _sales_order(app, masters, qty="10")
+    note = await _delivery(app, masters, order)
+    draft = await _draft(app, order, "10")
+
+    refused = await api_request(
+        app, "POST", f"/api/v1/invoicing/delivery-notes/{note['id']}/make-invoice", json={}
+    )
+
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"].endswith(f"Taken up by drafts: {draft['name']}.")
+
+
+async def test_a_line_of_another_document_is_said_to_be_one(sales_tenant: dict[str, Any]) -> None:
+    """Not "only 0 left", which sends people looking for a draft."""
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(app)
+    order, other = await _sales_order(app, masters), await _sales_order(app, masters)
+    note = await _delivery(app, masters, order)
+
+    for source, source_id, label in (
+        ("sales-orders", order["id"], "sales order"),
+        ("delivery-notes", note["id"], "delivery note"),
+    ):
+        refused = await api_request(
+            app,
+            "POST",
+            f"/api/v1/invoicing/{source}/{source_id}/make-invoice",
+            json={"lines": [{"line": other["lines"][0]["id"], "qty": "1"}]},
+        )
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["detail"] == f"Line 1 of the selection is not on this {label}."
+        assert refused.json()["errors"][0]["field"] == "lines[0].line"
 
 
 async def test_a_submit_that_no_longer_fits_names_the_drafts(

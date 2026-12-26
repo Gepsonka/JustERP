@@ -52,6 +52,7 @@ from erp_invoicing.kinds import InvoiceKind, kind_for
 from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import to_decimal
 from erp_invoicing.service import invoice_status
+from erp_invoicing.shares import SourceShares
 from erp_invoicing.sources import OverBilledError
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
@@ -144,6 +145,23 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             )
         if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
+
+    async def before_insert(doc: Any, ctx: Any) -> None:
+        """Set what a new invoice starts with, and lock what its lines bill.
+
+        The lock comes before the invoice's number, as in ``make-invoice``: a
+        gap-free number is a lock too (issue #456).
+        """
+        await reset_status(doc, ctx)
+        engine, tenant_id, _ = _request_state(ctx, entity)
+        await SourceShares.lock(
+            engine.tx.connection,
+            tenant_id=tenant_id,
+            kind=kind,
+            lines=ctx.new_rows.get("lines", ()),
+            features=ctx.features,
+            services=ctx.services,
+        )
 
     async def guard_status(doc: Any, ctx: Any) -> None:
         """Refuse foreign draft edits and client-driven status changes.
@@ -407,7 +425,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     # Hook names must be unique in registration logs and metrics; the
     # entity suffix keeps the two invoices' closures apart.
     for hook in (
-        reset_status,
+        before_insert,
         guard_status,
         validate_dates,
         after_insert,
@@ -419,7 +437,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     ):
         hook.__name__ = f"{hook.__name__}_{kind.parent_table.replace('.', '_')}"
     return {
-        "before_insert": reset_status,
+        "before_insert": before_insert,
         "validate": validate_dates,
         "before_validate": validate_tax_number,
         "before_update": guard_status,

@@ -174,7 +174,7 @@ findings = 2
 [[allow]]
 path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
 scope = "InvoiceSourcesService.lines_of"
-reason = "Only invoicing's conversions call it: to lock a source's lines before the source is read through the document API, and for its lines after that. A caller who may not read the source gets nothing."
+reason = "Only invoicing's conversions call it, for the lines of a source the caller has just read through the document API: to lock them, and to bill them once it is read again."
 findings = 2
 
 [[allow]]
@@ -198,7 +198,7 @@ findings = 1
 [[allow]]
 path = "modules/sales/src/erp_sales/documents.py"
 scope = "lock_order_lines"
-reason = "Locks the order's lines before the order is read through the document API; it returns nothing."
+reason = "Locks the lines of an order the caller has just read through the document API; it returns nothing."
 findings = 1
 
 [[allow]]
@@ -246,7 +246,7 @@ findings = 2
 [[allow]]
 path = "modules/sales/src/erp_sales/invoice_sources.py"
 scope = "InvoiceSourcesService.lines_of"
-reason = "Only invoicing's conversions call it: to lock a source's lines before the source is read through the document API, and for its lines after that. A caller who may not read the source gets nothing."
+reason = "Only invoicing's conversions call it, for the lines of a source the caller has just read through the document API: to lock them, and to bill them once it is read again."
 findings = 2
 
 [[allow]]

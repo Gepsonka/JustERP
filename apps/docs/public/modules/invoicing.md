@@ -68,12 +68,20 @@ A free item (a 100 % discount or a price of zero) is billed like any other
 line. The last piece of a line can be worth nothing too: two pieces for one
 cent are 0.01 and 0.00. An invoice made of such lines alone has a total of
 zero. You can submit it when every line bills an order, a delivery or a
-receipt at that document's own price. It posts nothing to the ledger, is
+receipt on that document's own terms: the same currency, price and discount.
+If a delivery or a receipt has a price, that one counts, not the order's. It
+posts nothing to the ledger, is
 `Paid` at once, and closes the quantity it bills. Cancelling it opens the
 quantity again.
 
 Any other invoice with a total of zero is refused, because a price is
 probably missing.
+
+An invoice in a foreign currency can be worth something and still be less
+than the smallest amount in your base currency: 1 HUF is 0.0025 USD. It is
+refused too, because the ledger could not show what the customer owes. This
+happens when only the last, cheap pieces of an order are left. Put them on
+one invoice together with another line, so that the total is large enough.
 
 A purchase invoice works the same way, with a supplier and **Create
 Purchase Invoice** on a submitted Purchase Order or Purchase Receipt.
@@ -97,8 +105,8 @@ Submitting refuses with a clear error when the books are not ready:
 a missing posting account, an unknown currency, a foreign invoice with
 no exchange rate, a date in a closed fiscal period, an over-billed
 source line, a total of zero [without a source that says
-so](#free-items-and-amounts-below-a-cent), or a total that rounds to zero
-only in the base currency. Nothing posts when the submit fails. Cancelling an invoice
+so](#free-items-and-amounts-below-a-cent), or a total that is [less than the
+smallest amount in the base currency](#free-items-and-amounts-below-a-cent). Nothing posts when the submit fails. Cancelling an invoice
 of a closed period is refused — reopen the period first — like the
 manual Journal Entry.
 

@@ -27,15 +27,18 @@ from invoicing_helpers import (
     submit_doc,
 )
 from test_invoicing_conversion_totals import (
+    DELIVERY,
     ORDER,
     PURCHASE_INVOICE,
     PURCHASE_ORDER,
+    RECEIPT,
     SALES_INVOICE,
     _app,
     _get,
     _invoice,
     _items,
     _order,
+    _purchase_order,
     _receive,
     _submit,
 )
@@ -311,3 +314,190 @@ async def test_a_forgotten_price_is_still_refused(sales_tenant: dict[str, Any]) 
         assert refused.status_code == 400, refused.text
         assert refused.json()["errors"][0]["code"] == "invoicing.error.total_not_positive"
         assert refused.json()["detail"].startswith("The document total must be greater than zero.")
+
+
+async def _written_by_hand(
+    app: Any, order: Mapping[str, Any], lines: list[dict[str, str]], **header: str
+) -> dict[str, Any]:
+    return await create_doc(
+        app,
+        SALES_INVOICE,
+        {
+            "customer": "ACME",
+            "posting_date": "2026-02-10",
+            "currency_code": order["currency_code"],
+            "sales_order": order["id"],
+            "lines": lines,
+            **header,
+        },
+    )
+
+
+async def _refused_as_zero(app: Any, entity: str, invoice: Mapping[str, Any]) -> None:
+    assert Decimal(invoice["grand_total"]) == 0
+    refused = await submit_doc(app, entity, dict(invoice))
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "invoicing.error.total_not_positive"
+
+
+@pytest.mark.parametrize(
+    ("order_line", "changed", "header"),
+    [
+        # Ten lines of 0.40 are 4.00 USD, but each rounds to no yen at all.
+        (("10", "0.40", "0", "0"), {}, {"currency_code": "JPY", "exchange_rate": "0.0067"}),
+        (("10", "0.01", "0", "0"), {"discount_percent": "60"}, {}),
+        (("10", "0.01", "0", "0"), {"rate": "0.004"}, {}),
+    ],
+    ids=["currency", "discount", "rate"],
+)
+async def test_zero_on_other_terms_than_the_sources_is_refused(
+    sales_tenant: dict[str, Any],
+    fx_tenant: dict[str, Any],
+    order_line: tuple[str, str, str, str],
+    changed: dict[str, str],
+    header: dict[str, str],
+) -> None:
+    """The order's lines are worth something: such an invoice would close them for nothing."""
+    app = _app(sales_tenant)
+    order = await _order(app, [order_line])
+    [line] = order["lines"]
+    billed = {
+        "item": "x",
+        "item_id": line["item"],
+        "qty": "1",
+        "rate": line["rate"],
+        "tax_rate": "0",
+        "sales_order_line": line["id"],
+        **changed,
+    }
+
+    await _refused_as_zero(
+        app, SALES_INVOICE, await _written_by_hand(app, order, [billed] * 10, **header)
+    )
+
+
+async def test_the_price_on_the_delivery_note_counts_before_the_orders(
+    sales_tenant: dict[str, Any], admin: asyncpg.Connection
+) -> None:
+    app = _app(sales_tenant)
+    order = await _order(app, [("10", "0", "0", "0")])
+
+    async def billed(rate: str) -> dict[str, Any]:
+        """An invoice of five pieces, delivered at ``rate``."""
+        made = await api_request(
+            app,
+            "POST",
+            f"/api/v1/sales/orders/{order['id']}/make-delivery",
+            json={
+                "warehouse": order["warehouse"],
+                "lines": [{"sales_order_line": order["lines"][0]["id"], "qty": "5"}],
+            },
+        )
+        note = made.json()
+        priced = await patch_doc(
+            app, DELIVERY, note, {"lines": [{"id": note["lines"][0]["id"], "rate": rate}]}
+        )
+        assert priced.status_code == 200, priced.text
+        note = await _submit(app, DELIVERY, priced.json())
+        return await _invoice(app, "delivery-notes", note["id"])
+
+    paid_for = await billed("50")
+    assert Decimal(paid_for["grand_total"]) == 250
+    line = {"id": paid_for["lines"][0]["id"], "rate": "0"}
+    cleared = await patch_doc(app, SALES_INVOICE, paid_for, {"lines": [line]})
+    await _refused_as_zero(app, SALES_INVOICE, cleared.json())
+
+    free = await _submit(app, SALES_INVOICE, await billed("0"))
+    await _is_paid_without_entries(admin, sales_tenant, SALES_INVOICE, free)
+
+
+async def test_a_receipt_without_a_price_is_not_free(purchasing_tenant: dict[str, Any]) -> None:
+    """What the receipt does not say, the order does."""
+    app = _app(purchasing_tenant)
+    order = await _purchase_order(app)
+    ordered = order["lines"][0]
+    receipt = await create_doc(
+        app,
+        RECEIPT,
+        {
+            "supplier": order["supplier"],
+            "purchase_order": order["id"],
+            "posting_date": "2026-02-05",
+            "warehouse": order["warehouse"],
+            "lines": [{"item": ordered["item"], "qty": "1", "purchase_order_line": ordered["id"]}],
+        },
+    )
+    assert receipt["lines"][0]["rate"] is None
+    receipt = await _submit(app, RECEIPT, receipt)
+    invoice = await _invoice(app, "purchase-receipts", receipt["id"])
+    assert Decimal(invoice["lines"][0]["rate"]) == Decimal(ordered["rate"])
+
+    line = {"id": invoice["lines"][0]["id"], "rate": "0"}
+    cleared = await patch_doc(app, PURCHASE_INVOICE, invoice, {"lines": [line]})
+    await _refused_as_zero(app, PURCHASE_INVOICE, cleared.json())
+
+
+async def test_less_than_a_cent_in_the_base_currency(
+    sales_tenant: dict[str, Any], admin: asyncpg.Connection
+) -> None:
+    """The customer owes one forint and the ledger could not show it: refused.
+
+    The way out in the user guide: bill it together with something else.
+    """
+    app = _app(sales_tenant)
+    order = await _order(app, [("10", "1", "0", "0")], currency="HUF")
+    [line] = order["lines"]
+    last = {
+        "item": "x",
+        "item_id": line["item"],
+        "qty": "10",
+        "rate": "1",
+        "sales_order_line": line["id"],
+    }
+    header = {"exchange_rate": "0.0025"}
+    most = await _written_by_hand(app, order, [{**last, "qty": "9"}], **header)
+    await _submit(app, SALES_INVOICE, most)
+
+    alone = await _written_by_hand(app, order, [{**last, "qty": "1"}], **header)
+    for language, wording in (("en", "smallest amount in USD"), ("hu", "alapdeviza (USD)")):
+        refused = await api_request(
+            app,
+            "POST",
+            f"/api/v1/resource/{SALES_INVOICE}/{alone['id']}/actions/submit",
+            json={"version": alone["version"]},
+            headers={"Accept-Language": language},
+        )
+        assert refused.status_code == 400, refused.text
+        assert refused.json()["errors"][0]["code"] == "invoicing.error.below_base_unit"
+        assert wording in refused.json()["detail"]
+    assert (await _get(app, SALES_INVOICE, alone["id"]))["docstatus"] == 0
+
+    other = {"item": "Other work", "qty": "1", "rate": "5000"}
+    line_id = alone["lines"][0]["id"]
+    together = await patch_doc(app, SALES_INVOICE, alone, {"lines": [{"id": line_id}, other]})
+    assert together.status_code == 200, together.text
+    invoice = await _submit(app, SALES_INVOICE, together.json())
+    entries = await fetch_gl(admin, sales_tenant["tenant_id"], SALES_INVOICE, UUID(invoice["id"]))
+    assert sum(entry["debit"] for entry in entries) == Decimal("12.50")
+    await _nothing_left(app, "sales-orders", order["id"])
+
+
+async def test_an_invoice_that_lost_its_entries_is_not_cancelled(
+    sales_tenant: dict[str, Any], admin: asyncpg.Connection
+) -> None:
+    """Only an invoice worth zero has none to reverse."""
+    app = _app(sales_tenant)
+    order = await _order(app, [PAID_FOR])
+    invoice = await _submit(app, SALES_INVOICE, await _invoice(app, "sales-orders", order["id"]))
+    async with admin.transaction():
+        await admin.execute("SET LOCAL session_replication_role = 'replica'")
+        await admin.execute(
+            "DELETE FROM accounting.gl_entry WHERE tenant_id = $1 AND source_id = $2",
+            sales_tenant["tenant_id"],
+            UUID(invoice["id"]),
+        )
+
+    refused = await cancel_doc(app, SALES_INVOICE, invoice)
+
+    assert refused.status_code >= 400, refused.text
+    assert (await _get(app, SALES_INVOICE, invoice["id"]))["docstatus"] == 1
