@@ -13,7 +13,8 @@ financial statements (issue #62) live under ``/statements``: trial
 balance with opening/movement/closing columns, profit and loss, balance
 sheet, paged drill-down and plain CSV downloads. Every statement route
 needs read on ``accounting.GLEntry`` — a caller who cannot see the
-ledger cannot see the statements built from it either. Closing and
+ledger cannot see the statements built from it either; a CSV also needs
+``export`` there (issue #492). Closing and
 reopening are permissioned at the route (Accounts Manager closes; the
 standard audit trail logs who did it and when).
 """
@@ -31,7 +32,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors as core_errors
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.modules.features import FeaturesView
 from erp_core.permissions import require_permission
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries, read_document
@@ -57,6 +58,25 @@ ReadGrant = Annotated[
 StatementReadGrant = Annotated[
     CurrentContext, Depends(require_permission("accounting.GLEntry", "read"))
 ]
+_require_statement_export = require_permission("accounting.GLEntry", "export")
+
+
+async def _export_grant(ctx: StatementReadGrant, tx: TransactionContext) -> RequestContext:
+    """``export`` on top of the read grant: a CSV leaves with everything in it."""
+    return await _require_statement_export(ctx, tx)
+
+
+async def _may_export(ctx: StatementReadGrant, tx: TransactionContext) -> bool:
+    """Whether the caller may have the statement as a file (for the page's button)."""
+    try:
+        await _require_statement_export(ctx, tx)
+    except core_errors.PermissionDenied:
+        return False
+    return True
+
+
+StatementExportGrant = Annotated[RequestContext, Depends(_export_grant)]
+MayExport = Annotated[bool, Depends(_may_export)]
 PeriodWriteGrant = Annotated[
     CurrentContext, Depends(require_permission("accounting.FiscalPeriod", "write"))
 ]
@@ -550,6 +570,7 @@ class TrialBalanceStatementResponse(BaseModel):
 
     kind: str = Field(default="trial_balance", description="Statement kind")
     currency: str | None = Field(default=None, description="Ledger base currency when known")
+    can_export: bool = Field(description="Whether the caller may download it as CSV")
     columns: list[StatementPeriodResponse] = Field(description="Statement columns in order")
     rows: list[TrialBalanceStatementRow] = Field(description="Account rows in tree order")
     total_opening_debit: list[str] = Field(description="Opening debit totals per column")
@@ -586,6 +607,7 @@ class ProfitAndLossStatementResponse(BaseModel):
 
     kind: str = Field(default="profit_loss", description="Statement kind")
     currency: str | None = Field(default=None, description="Ledger base currency when known")
+    can_export: bool = Field(description="Whether the caller may download it as CSV")
     columns: list[StatementPeriodResponse] = Field(description="Statement columns in order")
     rows: list[ProfitAndLossRow] = Field(description="Account rows in tree order")
     income_total: list[str] = Field(description="Income totals per column")
@@ -625,6 +647,7 @@ class BalanceSheetStatementResponse(BaseModel):
 
     kind: str = Field(default="balance_sheet", description="Statement kind")
     currency: str | None = Field(default=None, description="Ledger base currency when known")
+    can_export: bool = Field(description="Whether the caller may download it as CSV")
     columns: list[StatementPeriodResponse] = Field(description="As-of columns in order")
     rows: list[BalanceSheetRow] = Field(description="Account rows in tree order")
     total_assets: list[str] = Field(description="Asset totals per column")
@@ -838,6 +861,7 @@ def _csv_response(rows: list[list[str]], filename: str) -> Response:
 )
 async def statement_trial_balance(
     ctx: StatementReadGrant,
+    can_export: MayExport,
     tx: TransactionContext,
     registries: RegistriesContext,
     fiscal_year: FiscalYearQuery = None,
@@ -873,6 +897,7 @@ async def statement_trial_balance(
     )
     return TrialBalanceStatementResponse(
         currency=await _statement_currency(tx, registries, tenant_id),
+        can_export=can_export,
         columns=_periods_response(report.periods),
         rows=[
             TrialBalanceStatementRow(
@@ -917,6 +942,7 @@ async def statement_trial_balance(
 )
 async def statement_profit_loss(
     ctx: StatementReadGrant,
+    can_export: MayExport,
     tx: TransactionContext,
     registries: RegistriesContext,
     fiscal_year: FiscalYearQuery = None,
@@ -950,6 +976,7 @@ async def statement_profit_loss(
     report = await svc.get_profit_and_loss(tx.connection, tenant_id=tenant_id, periods=columns)
     return ProfitAndLossStatementResponse(
         currency=await _statement_currency(tx, registries, tenant_id),
+        can_export=can_export,
         columns=_periods_response(report.periods),
         rows=[
             ProfitAndLossRow(
@@ -982,6 +1009,7 @@ async def statement_profit_loss(
 )
 async def statement_balance_sheet(
     ctx: StatementReadGrant,
+    can_export: MayExport,
     tx: TransactionContext,
     registries: RegistriesContext,
     fiscal_year: FiscalYearQuery = None,
@@ -1015,6 +1043,7 @@ async def statement_balance_sheet(
     report = await svc.get_balance_sheet(tx.connection, tenant_id=tenant_id, periods=columns)
     return BalanceSheetStatementResponse(
         currency=await _statement_currency(tx, registries, tenant_id),
+        can_export=can_export,
         columns=_periods_response(report.periods),
         rows=[
             BalanceSheetRow(
@@ -1137,11 +1166,11 @@ async def statement_drilldown(
     response_class=Response,
     responses={
         200: {"content": {"text/csv": {}}},
-        403: {"description": "No read grant on general-ledger entries"},
+        403: {"description": "No read and export grant on general-ledger entries"},
     },
 )
 async def statement_trial_balance_export(
-    ctx: StatementReadGrant,
+    ctx: StatementExportGrant,
     tx: TransactionContext,
     registries: RegistriesContext,
     fiscal_year: FiscalYearQuery = None,
@@ -1220,11 +1249,11 @@ async def statement_trial_balance_export(
     response_class=Response,
     responses={
         200: {"content": {"text/csv": {}}},
-        403: {"description": "No read grant on general-ledger entries"},
+        403: {"description": "No read and export grant on general-ledger entries"},
     },
 )
 async def statement_profit_loss_export(
-    ctx: StatementReadGrant,
+    ctx: StatementExportGrant,
     tx: TransactionContext,
     registries: RegistriesContext,
     fiscal_year: FiscalYearQuery = None,
@@ -1271,11 +1300,11 @@ async def statement_profit_loss_export(
     response_class=Response,
     responses={
         200: {"content": {"text/csv": {}}},
-        403: {"description": "No read grant on general-ledger entries"},
+        403: {"description": "No read and export grant on general-ledger entries"},
     },
 )
 async def statement_balance_sheet_export(
-    ctx: StatementReadGrant,
+    ctx: StatementExportGrant,
     tx: TransactionContext,
     registries: RegistriesContext,
     fiscal_year: FiscalYearQuery = None,
