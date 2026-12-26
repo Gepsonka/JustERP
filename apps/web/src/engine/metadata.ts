@@ -10,7 +10,7 @@ import {
   type EntityMeta,
   type ListResponse,
 } from "@justerp/engine";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { type QueryClient, useQuery, useQueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
 
 /** Cached metadata plus the ETag that produced it. */
@@ -56,6 +56,17 @@ async function fetchCachedView(
   }
 }
 
+/** Query for an entity's metadata, for hooks and for code outside a component. */
+export function entityMetaQuery(queryClient: QueryClient, entity: string, language: string) {
+  const key = metaKeys.detail(entity, language);
+  return {
+    queryKey: key,
+    staleTime: 30_000,
+    queryFn: ({ signal }: { signal: AbortSignal }): Promise<CachedMeta> =>
+      fetchCachedMeta(entity, queryClient.getQueryData<CachedMeta>(key), signal),
+  };
+}
+
 /**
  * Compiled entity metadata, cached by ETag: `If-None-Match` goes out with
  * the stored tag and a 304 resolves to the cached copy (`ARCHITECTURE.md`
@@ -65,13 +76,9 @@ export function useEntityMeta(entity: string) {
   const queryClient = useQueryClient();
   const tenantId = useSessionStore((state) => state.tenantId);
   const language = useI18nOptional()?.language ?? "en";
-  const key = metaKeys.detail(entity, language);
   return useQuery({
-    queryKey: key,
+    ...entityMetaQuery(queryClient, entity, language),
     enabled: tenantId !== null && entity !== "",
-    staleTime: 30_000,
-    queryFn: ({ signal }): Promise<CachedMeta> =>
-      fetchCachedMeta(entity, queryClient.getQueryData<CachedMeta>(key), signal),
   });
 }
 
