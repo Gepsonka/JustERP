@@ -40,7 +40,7 @@ export async function targetMeta(target: string, source: MetaSource): Promise<En
 
 /** What a linked record is called, `""` when it has no name: never its id. */
 export function linkTitle(meta: EntityMeta, record: Record<string, unknown>): string {
-  return recordTitle(meta, record as Document) ?? "";
+  return recordTitle(meta, record) ?? "";
 }
 
 /**

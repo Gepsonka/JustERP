@@ -1,7 +1,7 @@
 import { resourceKeys, useI18n, type Document, type FieldDef } from "@justerp/engine";
+import { linkTitleText, type FoundTitle } from "@justerp/ui";
 import { useQueries, useQueryClient, type UseQueryResult } from "@tanstack/react-query";
 import { useMemo, useState } from "react";
-import { linkTitleText, type FoundTitle } from "@justerp/ui";
 import { fetchTitles, linkTarget } from "./linkTitles.js";
 
 const NO_TITLES: ReadonlyMap<string, string> = new Map();
