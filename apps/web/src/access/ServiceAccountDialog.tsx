@@ -1,5 +1,7 @@
 import {
   useI18n,
+  type Document,
+  type FieldDef,
   type ServiceAccount,
   type ServiceAccountLimit,
   type ServiceAccountRecordType,
@@ -19,8 +21,8 @@ import {
   Label,
 } from "@justerp/ui";
 import { Trash2, X } from "lucide-react";
-import { useState, type JSX, type SyntheticEvent } from "react";
-import { useLinkTitles } from "../views/useLinkTitles.js";
+import { useMemo, useState, type JSX, type SyntheticEvent } from "react";
+import { useTitledRecords } from "../views/useTitledRecords.js";
 import { ErrorAlert } from "./ErrorAlert.js";
 import { RecordPicker } from "./RecordPicker.js";
 import { useSaveServiceAccount } from "./useServiceAccounts.js";
@@ -113,6 +115,24 @@ function ScopeEditor({
   );
 }
 
+/** The titles of the picked records, by id; the text says so where there is none to show. */
+function useLimitTitles(limits: ServiceAccountLimit[]): Map<string, string> {
+  // A limit reads like a link to its record, so the loading of a list serves here too.
+  const [fields, links] = useMemo<[FieldDef[], Document[]]>(
+    () => [
+      limits.map(({ entity }) => ({ name: entity, type: "link", target: entity })),
+      limits.flatMap(({ entity, values }) => values.map((id) => ({ id, [entity]: id }))),
+    ],
+    [limits],
+  );
+  const titled = useTitledRecords(fields, links);
+  return new Map(
+    limits
+      .flatMap(({ entity, values }) => values.map(() => entity))
+      .map((entity, index) => [String(links[index]?.id), String(titled[index]?.[entity])]),
+  );
+}
+
 function LimitsEditor({
   limits,
   recordTypes,
@@ -124,9 +144,7 @@ function LimitsEditor({
 }): JSX.Element {
   const { t } = useI18n();
   const [entity, setEntity] = useState("");
-  const titleOf = useLinkTitles(
-    limits.map(({ entity: target, values }) => ({ target, ids: values })),
-  );
+  const titles = useLimitTitles(limits);
   const labelOf = new Map(recordTypes.map((type) => [type.entity, type.label]));
 
   function setValues(target: string, values: string[]): void {
@@ -145,7 +163,7 @@ function LimitsEditor({
         <div key={limit.entity} className="flex flex-wrap items-center gap-1.5 text-sm">
           <span>{labelOf.get(limit.entity) ?? limit.entity}:</span>
           {limit.values.map((value) => {
-            const title = titleOf(value) ?? "…";
+            const title = titles.get(value) ?? "";
             return (
               <Badge key={value} variant="secondary" className="gap-1">
                 {title}

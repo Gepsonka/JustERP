@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
+import { customerMeta } from "../test/fixtures.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { ServiceAccountsPage } from "./ServiceAccountsPage.js";
@@ -298,6 +299,24 @@ describe("ServiceAccountsPage", () => {
         { body: { limits: [{ entity: "crm.Customer", values: ["customer-1"] }] } },
       ]),
     );
+  });
+
+  it.each([
+    { answer: () => HttpResponse.json({ items: [], next_cursor: null }), text: "Not available" },
+    { answer: () => new HttpResponse(null, { status: 500 }), text: "Could not load" },
+  ])("says $text for a limit without a title, never its id", async ({ answer, text }) => {
+    backend([account({ limits: [{ entity: "crm.Customer", values: ["customer-1"] }] })]);
+    server.use(
+      http.get("/api/v1/meta/crm.Customer", () => HttpResponse.json(customerMeta)),
+      http.get("/api/v1/resource/crm.Customer", answer),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    const remove = await screen.findByRole("button", { name: `Remove ${text}` });
+    expect(remove.parentElement).toHaveTextContent(text);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("customer-1");
   });
 
   it("speaks Hungarian", async () => {
