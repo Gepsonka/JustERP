@@ -24,22 +24,26 @@ function filesBelow(directory: string): string[] {
     .sort();
 }
 
-async function bundleWorker(buildId: string): Promise<string> {
+/** The worker with everything it imports; the build id is still a placeholder. */
+async function bundleWorker(entry: string, buildFiles: string[]): Promise<string> {
   const result = await build({
-    entryPoints: [WORKER_ENTRY],
+    entryPoints: [entry],
     bundle: true,
     write: false,
     minify: true,
     format: "iife",
     target: "es2022",
-    define: { __BUILD_ID__: JSON.stringify(buildId) },
+    define: {
+      __BUILD_ID__: JSON.stringify(BUILD_PLACEHOLDER),
+      __BUILD_FILES__: JSON.stringify(buildFiles),
+    },
   });
   const [file] = result.outputFiles;
   if (file === undefined) throw new Error("The service worker bundle is empty.");
   return file.text;
 }
 
-export function serviceWorkerPlugin(): Plugin {
+export function serviceWorkerPlugin(workerEntry = WORKER_ENTRY): Plugin {
   let publicDir = "";
   return {
     name: "justerp-service-worker",
@@ -57,7 +61,14 @@ export function serviceWorkerPlugin(): Plugin {
         else if (output !== undefined) hash.update(output.code);
       }
       for (const file of filesBelow(publicDir)) hash.update(readFileSync(file));
-      hash.update(readFileSync(WORKER_ENTRY));
+      const buildFiles = Object.keys(bundle)
+        .filter((name) => name.startsWith("assets/"))
+        .map((name) => `/${name}`)
+        .sort();
+      // The bundled text, not the entry file: a release that only changes the
+      // cache rules must drop what the old rules let in.
+      const worker = await bundleWorker(workerEntry, buildFiles);
+      hash.update(worker);
       const buildId = hash.digest("hex").slice(0, 16);
 
       const page = bundle["index.html"];
@@ -68,7 +79,7 @@ export function serviceWorkerPlugin(): Plugin {
       this.emitFile({
         type: "asset",
         fileName: "sw.js",
-        source: await bundleWorker(buildId),
+        source: worker.replaceAll(BUILD_PLACEHOLDER, buildId),
       });
     },
   };

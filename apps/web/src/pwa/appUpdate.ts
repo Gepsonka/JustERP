@@ -7,17 +7,20 @@
  * tab that was open before the deployment is outdated: it asks the user,
  * because reloading by itself would lose unsaved input.
  */
-import { CACHE_PREFIX } from "./cachePolicy.js";
+import { CACHE_PREFIX, OFFLINE_PAGE } from "./cachePolicy.js";
 import { GET_BUILD_ID, SKIP_WAITING } from "./messages.js";
 
 const CHECK_INTERVAL_MS = 30 * 60 * 1000;
 const REPLY_TIMEOUT_MS = 3000;
 
+/** A newer app than this page is known, whether or not the notice is showing. */
+let outdated = false;
 let updateReady = false;
 let waitingWorker: ServiceWorker | null = null;
 const listeners = new Set<() => void>();
 
 function announceUpdate(worker: ServiceWorker | null): void {
+  outdated = true;
   waitingWorker = worker;
   updateReady = true;
   for (const listener of listeners) listener();
@@ -45,7 +48,14 @@ export function postponeUpdate(): void {
  * a worker that never answers; the page comes from the network either way.
  */
 export function applyUpdate(): void {
-  const reload = (): void => window.location.reload();
+  // Once: the browser may ask about unsaved input, and a second reload
+  // would ask again after the user chose to stay.
+  let reloaded = false;
+  const reload = (): void => {
+    if (reloaded) return;
+    reloaded = true;
+    window.location.reload();
+  };
   if (waitingWorker === null) {
     reload();
     return;
@@ -110,6 +120,7 @@ export async function startServiceWorker(): Promise<void> {
     setInterval(() => {
       // Also reminds a tab whose user chose "Later".
       if (registration.waiting !== null) void onWaiting(registration.waiting);
+      else if (outdated) announceUpdate(null);
       check();
     }, CHECK_INTERVAL_MS);
     document.addEventListener("visibilitychange", () => {
@@ -120,13 +131,27 @@ export async function startServiceWorker(): Promise<void> {
   }
 }
 
-/** Drop every stored app file. They hold no user data, only which screens were opened. */
+/**
+ * Drop the stored app files. They hold no user data, only which screens were
+ * opened. The offline page stays: it is the same for everybody, and the
+ * worker stores it only once, when it is installed.
+ */
 export async function clearStaticCaches(): Promise<void> {
   if (typeof caches === "undefined") return;
   try {
     const names = await caches.keys();
     await Promise.all(
-      names.filter((name) => name.startsWith(CACHE_PREFIX)).map((name) => caches.delete(name)),
+      names
+        .filter((name) => name.startsWith(CACHE_PREFIX))
+        .map(async (name) => {
+          const cache = await caches.open(name);
+          const files = await cache.keys();
+          await Promise.all(
+            files
+              .filter((file) => new URL(file.url).pathname !== OFFLINE_PAGE)
+              .map((file) => cache.delete(file)),
+          );
+        }),
     );
   } catch {
     // Storage blocked: nothing was stored either.

@@ -113,6 +113,26 @@ describe("app updates", () => {
     expect(await screen.findByText("A new version is available")).toBeInTheDocument();
   });
 
+  it("reminds a tab after Later, also when another tab made the switch", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    registration.active = new FakeWorker("build-1");
+    await startPage();
+    container.controller = new FakeWorker("build-2");
+    act(() => {
+      container.dispatchEvent(new Event("controllerchange"));
+    });
+    await screen.findByText("A new version is available");
+    act(postponeUpdate);
+    expect(screen.queryByText("A new version is available")).not.toBeInTheDocument();
+
+    act(() => {
+      vi.advanceTimersByTime(30 * 60 * 1000);
+    });
+
+    expect(await screen.findByText("A new version is available")).toBeInTheDocument();
+    vi.useRealTimers();
+  });
+
   it("looks for a new version when the app comes back to the foreground", async () => {
     await startPage();
     document.dispatchEvent(new Event("visibilitychange"));

@@ -9,6 +9,7 @@
  */
 import {
   CACHE_PREFIX,
+  isAppNavigation,
   isCacheableRequest,
   isStorableResponse,
   OFFLINE_PAGE,
@@ -17,6 +18,8 @@ import { GET_BUILD_ID, SKIP_WAITING } from "./messages.js";
 
 /** Replaced at build time; changes with every build whose files differ. */
 declare const __BUILD_ID__: string;
+/** Replaced at build time: paths of the content-hashed files of this build. */
+declare const __BUILD_FILES__: string[];
 
 /** The parts of `ServiceWorkerGlobalScope` used here (the DOM library lacks them). */
 interface WorkerEvent extends Event {
@@ -39,6 +42,7 @@ interface WorkerScope {
 }
 
 const scope = globalThis as unknown as WorkerScope;
+const buildFiles = new Set(__BUILD_FILES__);
 const cacheName = `${CACHE_PREFIX}${__BUILD_ID__}`;
 
 async function offlinePage(): Promise<Response> {
@@ -81,9 +85,9 @@ scope.addEventListener("activate", (event) => {
 
 scope.addEventListener("fetch", (event) => {
   const { request } = event;
-  if (isCacheableRequest(request, scope.location.origin)) {
+  if (isCacheableRequest(request, scope.location.origin, buildFiles)) {
     event.respondWith(fromCacheOrNetwork(request));
-  } else if (request.mode === "navigate") {
+  } else if (isAppNavigation(request)) {
     event.respondWith(fetch(request).catch(offlinePage));
   }
 });
