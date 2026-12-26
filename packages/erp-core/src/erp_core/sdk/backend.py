@@ -113,6 +113,11 @@ class ReadSpec(Protocol):
         """Entity table name without the schema (validated identifier)."""
         ...
 
+    @property
+    def alias(self) -> str | None:
+        """What the query calls the table (``FROM … AS "alias"``), if not its own name."""
+        ...
+
 
 class SortPlan(Protocol):
     """How one list query is ordered: a base column or a dot-path subquery."""
@@ -239,7 +244,12 @@ class EngineBackend(DocumentBackend, Protocol):
 
     # -- metadata and permissions ------------------------------------------------
     async def read_spec(
-        self, tx: EngineTransaction, tenant_id: UUID, entity_key: str
+        self,
+        tx: EngineTransaction,
+        tenant_id: UUID,
+        entity_key: str,
+        *,
+        alias: str | None = None,
     ) -> tuple[ReadSpec, str]:
         """Compiled spec of an entity plus its readable ``SELECT`` list."""
         ...
@@ -355,6 +365,12 @@ class EngineBackend(DocumentBackend, Protocol):
         order_by: str | None,
     ) -> SortPlan:
         """The ``order_by`` parameter resolved to a sort plan."""
+        ...
+
+    async def resolve_link_column(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> tuple[str, list[Any]]:
+        """The value of ``link.field`` as SQL with local placeholders."""
         ...
 
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:

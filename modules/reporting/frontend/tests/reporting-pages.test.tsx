@@ -100,6 +100,29 @@ describe("ReportBuilderPage", () => {
     });
     expect(await screen.findByText("Acme")).toBeInTheDocument();
   });
+
+  it("says which field a refused definition names", async () => {
+    const user = userEvent.setup();
+    const detail = "$.field: cannot follow dynamic_link 'about.title'";
+    vi.stubGlobal(
+      "fetch",
+      vi
+        .fn()
+        .mockImplementation(() =>
+          Promise.resolve(
+            new Response(
+              JSON.stringify({ type: "validation_error", title: "Invalid request", detail }),
+              { status: 400, headers: { "content-type": "application/json" } },
+            ),
+          ),
+        ),
+    );
+    renderAt("/reporting/builder", <ReportBuilderPage />);
+    await user.type(await screen.findByLabelText("Entity"), "t97.Visit");
+    await user.type(await screen.findByLabelText("Fields"), "about.title");
+    await user.click(await screen.findByRole("button", { name: "Preview" }));
+    expect((await screen.findByRole("alert")).textContent).toBe(detail);
+  });
 });
 
 describe("ReportViewerPage", () => {

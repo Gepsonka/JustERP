@@ -281,27 +281,33 @@ entry with a reason in `tools/ci/row_access_allowlist.toml`.
 
 | Function                                                                                                                 | What it does                                                                                             |
 | ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `read_spec(tx, tenant_id, entity)`                                                                                       | Compiled spec (`entity`, `spec`, `schema`, `table`) plus the `SELECT` list                               |
+| `read_spec(tx, tenant_id, entity, *, alias=None)`                                                                        | Compiled spec (`entity`, `spec`, `schema`, `table`, `alias`) plus the `SELECT` list                      |
 | `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                                       |
 | `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0) |
 | `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                                           |
 | `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan; append its `order_sql` after `ORDER BY` as it is (since SDK 1.10.0)  |
+| `resolve_link_column(engine, *, bundle, grants, name)`                                                                   | The value of `link.field` as a column; `NULL` where the linked document is hidden (since SDK 1.12.0)     |
 | `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                                  |
 | `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                                              |
 | `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)                                   |
 | `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                       |
 | `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                               |
 
+A query that renames the entity's table (`FROM … AS "o"`) passes that name
+once, as `read_spec(..., alias="o")` (since SDK 1.12.0). Filters, sorts and
+link columns made for that spec then use it. `record_clause` takes no read
+spec: give it `table_alias=bundle.alias`.
+
 ### HTTP helpers (`erp_core.sdk.http`)
 
 `json_body(request)` (the body as a JSON object, a 400 otherwise),
 `problem_response(status, type, title, ...)` (an RFC 9457 problem body like
 the engine's own), `require_rate_limit` (the per-user rate limit, as
-`APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.12.0,
+`APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.14.0,
 `field_labels(request, engine, entity)` (the field labels by name as the
 caller's screens show them: their language, the tenant's own names).
 
-### Files of records (`erp_core.sdk.files`, since SDK 1.12.0)
+### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 
 For a module that writes records into a file somebody downloads later:
 

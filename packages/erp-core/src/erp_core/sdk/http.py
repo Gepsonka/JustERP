@@ -25,7 +25,7 @@ async def json_body(request: Request) -> dict[str, Any]:
 
 
 async def field_labels(request: Request, engine: EngineHandle, entity_key: str) -> dict[str, str]:
-    """Field labels by name as the caller's screens show them (since SDK 1.12.0)."""
+    """Field labels by name as the caller's screens show them (since SDK 1.14.0)."""
     return await engine_backend().field_labels(request, engine, entity_key)
 
 

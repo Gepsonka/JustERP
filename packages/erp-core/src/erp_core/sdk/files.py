@@ -6,7 +6,7 @@ files). A file is a copy no access rule reaches any more, so it needs the
 (:func:`row_rule`), and an anonymization has to find it: whoever writes one
 calls :func:`hold_off_erasure` before reading the records, and whoever erases
 them calls :func:`wait_for_files` before deleting the files.
-Part of the module SDK (:mod:`erp_core.sdk`, since 1.12.0).
+Part of the module SDK (:mod:`erp_core.sdk`, since 1.14.0).
 """
 
 from __future__ import annotations
