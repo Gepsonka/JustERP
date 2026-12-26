@@ -309,6 +309,8 @@ For a module that writes records into a file somebody downloads later:
 | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
 | `export_scope(engine, entity)`                       | `all` or `own`: which of the records they read the caller may export; 403 for none. Child types take it from their documents |
 | `row_rule(engine, entity)`                           | The rule that limits what the caller sees, as a text to store with the file and compare when it is fetched                   |
+| `searched_fields(filters, order_by)`                 | The fields a list filter and a sort name                                                                                     |
+| `linked_types(engine, entity, paths)`                | The record types that paths such as `link.field` go through; store and compare their rules too                               |
 | `safe_cell(text)`                                    | A quote in front of what a spreadsheet would run as a formula; negative numbers stay numbers                                 |
 | `hold_off_erasure(connection, *, tenant_id, module)` | Call before reading what the file shows: an anonymization waits for the transaction, or the call answers 409 while one runs  |
 | `wait_for_files(connection, *, tenant_id, module)`   | For the feature that deletes the files: waits for the ones being written and stops new ones until the transaction ends       |

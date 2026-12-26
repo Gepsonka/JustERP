@@ -20,6 +20,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+import scratch
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.sdk import list_documents
 from erp_import_export import service
@@ -93,11 +94,13 @@ async def _set_right(
     invalidate_all_cached()
 
 
-async def _add_rule(catalog: asyncpg.Connection, role: str, rights: list[str], rule: Any) -> None:
+async def _add_rule(
+    catalog: asyncpg.Connection, role: str, rights: list[str], rule: Any, *, entity: str = WIDGET
+) -> None:
     await catalog.execute(
         "INSERT INTO meta.record_rule (entity_key, module, roles, apply_to, filter, is_active)"
         " VALUES ($1, 't99', $2, $3, $4::jsonb, TRUE)",
-        WIDGET,
+        entity,
         [role],
         rights,
         json.dumps(rule),
@@ -293,6 +296,79 @@ async def test_a_file_is_gone_with_a_field_or_record_it_shows(
     ]
     # Deleting it doesn't open it to somebody it was hidden from.
     assert (await _download(manager, names)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        {"filters": json.dumps({"field": "node.title", "op": "=", "value": "North"})},
+        {"order_by": "-node.title"},
+    ],
+    ids=["filter", "sort"],
+)
+async def test_a_file_is_gone_with_what_the_list_was_searched_by(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+    search: dict[str, str],
+) -> None:
+    """Which records are in the file tells about the linked ones and their fields."""
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    admin = _app_for(seed["tenant_a"])
+    await scratch.ensure_node(catalog)
+    try:
+        await scratch.link_widgets(catalog, tenant_id)
+        invalidate_all_cached()
+        node = await scratch.make_node(catalog, tenant_id, "North")
+        await _add_widget(admin, "Acme", node=node)
+        job_id = await _export(admin, columns=["widget_name"], **search)
+        plain = await _export(admin, columns=["widget_name"])
+        assert _cells(await _download(admin, job_id)) == [{"widget_name": "Acme"}]
+
+        for level, status in ((1, 404), (0, 200)):
+            await catalog.execute(
+                "UPDATE meta.field SET permlevel = $2 WHERE entity_key = $1"
+                " AND fieldname = 'title'",
+                scratch.NODE,
+                level,
+            )
+            invalidate_all_cached()
+            assert (await _download(admin, job_id)).status_code == status
+        await _add_rule(
+            catalog,
+            "Tenant Admin",
+            ["read"],
+            {"field": "title", "op": "!=", "value": "North"},
+            entity=scratch.NODE,
+        )
+        assert (await _download(admin, job_id)).status_code == 404
+        assert (await _download(admin, plain)).status_code == 200
+        # Exported under the rule, the file tells nothing the rule hides.
+        again = await _export(admin, columns=["widget_name"], **search)
+        assert (await _download(admin, again)).status_code == 200
+    finally:
+        await catalog.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        await scratch.unlink_widgets(catalog, tenant_id)
+        await scratch.drop_node(catalog)
+        invalidate_all_cached()
+
+
+async def test_a_file_is_gone_when_the_list_filtered_by_a_field_now_hidden(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    await _add_widget(admin, "Acme", phone="1")
+    job_id = await _export(
+        admin,
+        columns=["widget_name"],
+        filters=json.dumps({"field": "phone", "op": "=", "value": "1"}),
+    )
+    assert (await _download(admin, job_id)).status_code == 200
+    await catalog.execute(
+        "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'phone'", WIDGET
+    )
+    invalidate_all_cached()
+    assert (await _download(admin, job_id)).status_code == 404
 
 
 async def test_a_file_is_gone_when_a_record_moves_out_of_sight(

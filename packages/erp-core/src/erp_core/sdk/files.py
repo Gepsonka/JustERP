@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import TYPE_CHECKING, Any, Final, Literal
 
 import asyncpg
@@ -32,8 +32,10 @@ __all__ = [
     "ExportScope",
     "export_scope",
     "hold_off_erasure",
+    "linked_types",
     "row_rule",
     "safe_cell",
+    "searched_fields",
     "wait_for_files",
 ]
 
@@ -103,6 +105,47 @@ async def row_rule(engine: EngineHandle, entity_key: str) -> str:
         offset=0,
     )
     return json.dumps([clause, values], default=str)
+
+
+def searched_fields(filters: Any, order_by: str | None) -> list[str]:
+    """The fields that a list filter and a sort name, linked ones as paths.
+
+    Which records are in a file, and in which order, tells something about these
+    fields too, whether the file shows them or not.
+    """
+    names = [*_filtered_fields(filters), (order_by or "").strip().removeprefix("-")]
+    return list(dict.fromkeys(name for name in names if name))
+
+
+def _filtered_fields(node: Any) -> Iterator[str]:
+    if not isinstance(node, dict):
+        return
+    for group in ("and", "or"):
+        if isinstance(node.get(group), list):
+            for child in node[group]:
+                yield from _filtered_fields(child)
+    if isinstance(node.get("field"), str):
+        yield node["field"]
+
+
+async def linked_types(engine: EngineHandle, entity_key: str, paths: Iterable[str]) -> list[str]:
+    """The record types that paths such as ``link.field`` go through, in their order.
+
+    A name without a link leads nowhere, and so does one the engine would refuse.
+    """
+    found: dict[str, None] = {}
+    for path in paths:
+        current = entity_key
+        for link in path.split(".")[:-1]:
+            read, _ = await engine_backend().read_spec(engine.tx, engine.tenant_id, current)
+            target = next(
+                (field.target for field in read.entity.fields if field.name == link), None
+            )
+            if target is None:
+                break
+            found[target] = None
+            current = target
+    return list(found)
 
 
 def _on_all(engine: EngineHandle, grants: PermissionBundle, right: str) -> bool:

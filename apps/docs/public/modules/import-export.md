@@ -31,7 +31,7 @@ Only they and Tenant Admins can see its status, mapping, filters and file
 name, run it, or download its file or error report. For everybody else the job does not exist
 (`404`). Rights are checked again when an import runs and when a file is
 fetched: if you lost the export right, or may no longer see a column or a
-record in the file, the download answers `404`, and the dialog offers **Export
+record in the file, or what it was filtered or sorted by, the download answers `404`, and the dialog offers **Export
 again** to get what you may see now. A record deleted since does not close the
 file.
 

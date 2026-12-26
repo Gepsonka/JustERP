@@ -10,6 +10,7 @@ again when it is fetched, on every record and every field it shows.
 
 from __future__ import annotations
 
+import json
 from collections.abc import Iterable, Mapping, Sequence
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
@@ -23,12 +24,14 @@ from erp_core.sdk import (
     permission_bundle,
     reject_singleton_resource,
 )
-from erp_core.sdk.files import export_scope, row_rule
+from erp_core.sdk.files import export_scope, linked_types, row_rule, searched_fields
 from erp_core.sdk.query import (
+    compile_list_filter,
     qualified,
     read_spec,
     readable_names,
     record_clause,
+    resolve_sort,
     sees_every_row,
 )
 
@@ -170,14 +173,29 @@ async def importable_fields(engine: EngineHandle, entity_key: str) -> list[dict[
 # Finished files
 # ---------------------------------------------------------------------------
 async def shown_by_export(
-    engine: EngineHandle, entity_key: str, *, fields: Sequence[str], ids: Iterable[str]
+    engine: EngineHandle,
+    entity_key: str,
+    *,
+    fields: Sequence[str],
+    ids: Iterable[str],
+    filters: str | None,
+    order_by: str | None,
 ) -> dict[str, Any]:
-    """What an export shows, to be kept with its file for :func:`may_still_see`."""
+    """What an export shows, to be kept with its file for :func:`may_still_see`.
+
+    ``searched`` has the rules of the linked record types that the filters and
+    the sort look at: which records are in the file tells about them.
+    """
+    searched = searched_fields(json.loads(filters) if filters else None, order_by)
     return {
         "fields": list(fields),
         "ids": list(ids),
         "own_only": await require_export(engine, entity_key) is not None,
         "rule": await row_rule(engine, entity_key),
+        "searched": {
+            target: await row_rule(engine, target)
+            for target in await linked_types(engine, entity_key, searched)
+        },
     }
 
 
@@ -200,9 +218,28 @@ async def may_still_see(
         own_only = await require_export(engine, entity_key) is not None
         if not fields <= set((await exportable_columns(engine, entity_key))[1]):
             return False
+        if not await _may_still_search(engine, entity_key, job["params"], shown["searched"]):
+            return False
         return await _records_open(engine, entity_key, shown, own_only=own_only)
     except errors.DomainError:  # No right any more, or the record type is gone.
         return False
+
+
+async def _may_still_search(
+    engine: EngineHandle, entity_key: str, params: Mapping[str, Any], rules: Mapping[str, str]
+) -> bool:
+    """Whether the caller could still filter and sort the list as the export did.
+
+    A field that is hidden by now raises, as it does for the list itself.
+    """
+    grants = await permission_bundle(engine, entity_key)
+    read, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    await compile_list_filter(engine, bundle=read, grants=grants, filters=params.get("filters"))
+    await resolve_sort(engine, bundle=read, grants=grants, order_by=params.get("order_by"))
+    for target, rule in rules.items():
+        if rule != await row_rule(engine, target) and not await sees_every_row(engine, target):
+            return False
+    return True
 
 
 async def _records_open(

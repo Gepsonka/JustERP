@@ -546,7 +546,9 @@ async def start_export(
         if file_format == "csv"
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         result_data=payload,
-        shown=await access.shown_by_export(engine, entity_key, fields=header, ids=ids),
+        shown=await access.shown_by_export(
+            engine, entity_key, fields=header, ids=ids, filters=filters, order_by=order_by
+        ),
         total_rows=total,
         done_rows=total,
         summary={"rows": total, "format": file_format, "truncated": truncated},

@@ -147,7 +147,9 @@ SDK's `ensure_document_right` all call it:
   fetched (#492): `erp_import_export/access.py` for lists,
   `erp_reporting/access.py` for reports (on every type shown). Both store with
   the file what it shows (`shown`: types, fields, the caller's rule) and compare
-  with that, not with a report or filter that may have been edited since. An
+  with that, not with a report that may have been edited since. Linked types and
+  fields that a filter or sort uses are stored and checked as well, without
+  asking for `export` on them: which rows are in the file tells about them. An
   owner-only export right on a child type follows its documents
   (`erp_core.sdk.files.export_scope`), and report files refuse it. Deleted
   records do not close a file, hidden ones do. The statement
