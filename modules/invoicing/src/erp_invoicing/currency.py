@@ -32,6 +32,7 @@ __all__ = [
     "base_currency",
     "currency_info",
     "currency_service",
+    "fallback_base_currency",
     "quote_rate",
     "valid_currency_code",
 ]
@@ -72,7 +73,9 @@ async def base_currency(
     stores no choice (the lazy row is born empty), the enabled country
     pack's currency is used, then the documented USD fallback. The base
     currency names the currency the ledger's two-decimal legs are kept in;
-    it never changes the ledger's fixed base scale.
+    it never changes the ledger's fixed base scale. The first posting
+    stores it (:mod:`erp_invoicing.ledger_currency`); a submit reads it
+    through :func:`~erp_invoicing.ledger_currency.book_base_currency`.
     """
     code = await connection.fetchval(
         "SELECT base_currency FROM invoicing.invoice_settings"
@@ -82,6 +85,19 @@ async def base_currency(
     explicit = valid_currency_code(code)
     if explicit is not None:
         return explicit
+    return await fallback_base_currency(
+        connection, tenant_id=tenant_id, services=services, features=features
+    )
+
+
+async def fallback_base_currency(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    services: Any = None,
+    features: Any = None,
+) -> str:
+    """The base currency while Invoice Settings names none."""
     if services is not None:
         pack = await country_pack_for_tenant(
             connection, tenant_id=tenant_id, services=services, features=features

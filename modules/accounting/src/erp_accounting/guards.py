@@ -48,7 +48,8 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import WriteEvent, write_hooks
+from erp_core.sdk import FeaturesView, WriteEvent, write_hooks
+from erp_core.services import get_service_registry
 
 from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, JOURNAL_ENTRY
 from erp_accounting.rules import DEFAULT_PLACES, currency_places
@@ -57,6 +58,7 @@ __all__ = [
     "account_guards",
     "fiscal_year_frozen_dates",
     "fiscal_year_no_overlap",
+    "fix_base_currency",
     "gl_posting_guards",
     "gl_voucher_balanced",
     "period_dates",
@@ -73,6 +75,9 @@ ACCOUNT_TABLE: Final = "accounting.account"
 FISCAL_YEAR_TABLE: Final = "accounting.fiscal_year"
 FISCAL_PERIOD_TABLE: Final = "accounting.fiscal_period"
 GL_ENTRY_TABLE: Final = "accounting.gl_entry"
+
+#: Feature and service of the module that configures the base currency.
+BASE_CURRENCY_OWNER: Final = "invoicing.invoices"
 
 #: Longest fiscal year, in days between start and end (18 months).
 MAX_YEAR_DAYS: Final = 548
@@ -615,6 +620,31 @@ async def gl_voucher_balanced(event: WriteEvent) -> None:
         )
 
 
+async def fix_base_currency(event: WriteEvent) -> None:
+    """Before an entry is appended, have the base currency written down (#443).
+
+    Entries are stated in the base currency and carry no mark of their own,
+    so whoever configures it holds it for this transaction and refuses a
+    change afterwards. Invoicing does; without it there is none to fix.
+    """
+    if event.op not in ("insert", "upsert") or event.tenant_id is None:
+        return
+    rows = await event.connection.fetch(
+        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+        event.tenant_id,
+    )
+    features = FeaturesView(
+        tenant_id=str(event.tenant_id), enabled={str(row["module"]) for row in rows}
+    )
+    services = get_service_registry()
+    owner = services.optional(BASE_CURRENCY_OWNER)
+    if owner is None or not await features.available(BASE_CURRENCY_OWNER):
+        return
+    await owner.book_base_currency(
+        event.connection, tenant_id=event.tenant_id, services=services, features=features
+    )
+
+
 #: (table, hook) in firing order; every hook runs after the write.
 _HOOKS: Final = (
     (ACCOUNT_TABLE, account_guards),
@@ -628,12 +658,13 @@ _HOOKS: Final = (
 
 
 def register_write_hooks() -> None:
-    """Register the guards as accounting-owned after-write hooks (idempotent).
+    """Register the accounting-owned write hooks (idempotent).
 
     Called from the module's registration; registering twice (several
     apps in one process, tests) keeps one copy of each hook.
     """
-    for table, hook in _HOOKS:
-        known = write_hooks.registrations(table, "after")
+    hooks = [(table, hook, "after") for table, hook in _HOOKS]
+    for table, hook, when in [*hooks, (GL_ENTRY_TABLE, fix_base_currency, "before")]:
+        known = write_hooks.registrations(table, when)
         if not any(registration.hook is hook for registration in known):
-            write_hooks.register(table, hook, when="after", module=MODULE)
+            write_hooks.register(table, hook, when=when, module=MODULE)

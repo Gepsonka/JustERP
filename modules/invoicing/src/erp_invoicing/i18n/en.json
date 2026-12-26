@@ -150,6 +150,7 @@
   "invoicing.SalesInvoice.views.form.sec_totals.label": "Totals",
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Notes",
   "invoicing.error.due_before_posting": "The due date must be on or after the posting date.",
+  "invoicing.error.base_currency_fixed": "The base currency cannot be changed from {currency}: the ledger already has entries, and their amounts are stated in {currency}. To keep the books in another currency, set up a new organization and enter the closing balances there.",
   "invoicing.error.unknown_currency": "The currency {currency} is not active in Master data.",
   "invoicing.error.missing_exchange_rate": "There is no {currency} to {base} exchange rate for the posting date.",
   "invoicing.error.invalid_tax_id": "The tax number {label} is not valid for this country.",

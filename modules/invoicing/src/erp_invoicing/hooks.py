@@ -49,6 +49,7 @@ from erp_invoicing.documents import (
     recalculate,
     to_date,
 )
+from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import to_decimal
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
@@ -411,6 +412,15 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
 def entity_hooks(entity: str) -> dict[HookEvent, Hook]:
     """The lifecycle hooks for one invoice entity, keyed by event."""
     return _build(entity)
+
+
+async def book_for_journal_entry(doc: Any, ctx: Any) -> None:
+    """A journal entry posts base amounts: fix the currency before it does (#443)."""
+    del doc
+    engine, tenant_id, _ = _request_state(ctx, "accounting.JournalEntry")
+    await book_base_currency(
+        engine.tx.connection, tenant_id=tenant_id, services=ctx.services, features=ctx.features
+    )
 
 
 async def validate_settings(doc: Any, ctx: Any) -> None:

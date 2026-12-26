@@ -903,6 +903,15 @@ class PostingService:
     :class:`~decimal.Decimal`.
     """
 
+    async def has_entries(self, connection: asyncpg.Connection, *, tenant_id: UUID) -> bool:
+        """Whether the tenant's general ledger holds any entry, reversed ones included."""
+        return bool(
+            await connection.fetchval(
+                "SELECT EXISTS (SELECT 1 FROM accounting.gl_entry WHERE tenant_id = $1)",
+                tenant_id,
+            )
+        )
+
     async def post_voucher(
         self,
         connection: asyncpg.Connection,

@@ -38,6 +38,7 @@ from erp_core.sdk import NOW, update
 from erp_invoicing.accounts import accounts_service
 from erp_invoicing.currency import base_currency, currency_info, quote_rate
 from erp_invoicing.documents import INVOICE_WRITE_TABLES, PURCHASE_INVOICE, SALES_INVOICE
+from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import to_decimal
 
 __all__ = [
@@ -112,6 +113,19 @@ class InvoiceService:
     ) -> str:
         """The effective ledger base currency (settings > country pack > USD)."""
         return await base_currency(
+            connection, tenant_id=tenant_id, services=services, features=features
+        )
+
+    async def book_base_currency(
+        self,
+        connection: asyncpg.Connection,
+        *,
+        tenant_id: UUID,
+        services: Any = None,
+        features: Any = None,
+    ) -> str:
+        """The base currency to post in: it cannot change until the transaction ends."""
+        return await book_base_currency(
             connection, tenant_id=tenant_id, services=services, features=features
         )
 
