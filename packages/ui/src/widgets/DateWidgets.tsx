@@ -109,7 +109,9 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                     onChange(null);
                   }}
                   className={cn(
-                    "h-9 flex-1 justify-start px-3 font-normal",
+                    "h-auto min-h-9 min-w-0 flex-1 justify-start px-3 py-1 font-normal",
+                    // Large text in a narrow column: another line, not a wider page.
+                    "whitespace-normal break-words text-start",
                     text.length === 0 && "text-muted-foreground",
                     errorClass(error),
                   )}
@@ -188,7 +190,7 @@ export function DateTimeBase(
               aria-invalid={error !== undefined}
               aria-describedby={describedBy}
               disabled={props.disabled}
-              className={errorClass(error)}
+              className={cn("min-w-0", errorClass(error))}
               onChange={(event) =>
                 onChange(event.target.value.length > 0 ? event.target.value : null)
               }
