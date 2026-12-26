@@ -9,7 +9,8 @@ Validates the [§24](/root/ARCHITECTURE#24-performance-and-scaling)
 targets — list p95 \< 200 ms at 1M rows, save p95 \< 300 ms — on seeded
 data before building further. Raw machine-readable results live next to
 the tool at `tools/bench/results/` (`benchmark-seed42.json` for runs A/B,
-`benchmark-seed42-r2.json` for run C, `index-experiment-seed42.json`).
+`benchmark-seed42-r2.json` for run C, `index-experiment-seed42.json`,
+`benchmark-issue481-before.json` and `-after.json` for runs E and F).
 
 ## Method
 
@@ -74,6 +75,30 @@ created (idempotent).
 
 ## List results (ms, 400k-row tenant)
 
+**Current numbers: runs E and F** (26 December 2026, issue #481). Same data,
+same machine, one after the other: E with the engine before that change, F with
+it. The machine was shared with other work (load 9 to 28 on 10 cores).
+
+| Scenario                                      | E p50 | E p95 | F p50 | F p95 |
+| --------------------------------------------- | ----- | ----- | ----- | ----- |
+| First page, default sort (`modified_at` desc) | 84.7  | 107.4 | 10.8  | 16.3  |
+| First page, sort by `customer_name`           | 14.8  | 33.6  | 10.6  | 13.6  |
+| First page, sort by `email`                   | 13.7  | 25.7  | 11.2  | 18.4  |
+| First page, sort by `status`                  | 14.4  | 27.9  | 11.0  | 15.1  |
+| Filter `status = Active`                      | 89.6  | 138.4 | 11.5  | 14.3  |
+| Filter `customer_name like 'son'`             | 10.9  | 23.5  | 10.4  | 13.6  |
+| Filter custom field `tier = gold`             | 45.8  | 58.1  | 10.9  | 13.9  |
+| Deep page (100th page × 100 rows)             | 80.2  | 86.8  | 12.3  | 16.3  |
+
+Until then the default sort did not use its index: the engine asked for
+`modified_at DESC NULLS LAST`, which Postgres does not recognise in a `DESC`
+index ([ADR 0006](../adr/0006-index-management.md), decision 6). Every list in
+the default sort read and sorted all the tenant's rows. This page said
+otherwise, because the tool explained a hand-written copy of the query without
+`NULLS LAST`. It now records the query the engine sends and explains that one.
+
+### Earlier runs
+
 Two full runs (A, B) on different days against the shared instance, a
 third run (C) with two back-to-back repeats (r0, r1) to characterize
 variance, and a fourth run (D) after the issue-#173 index management
@@ -115,18 +140,14 @@ id)` indexes for every `in_list_view`/`search_field` column):
 | Filter custom field `tier = gold`             | D    | 57.6  | 71.5  | 76.9  | 90.9  |
 | Deep page (100th page × 100 rows)             | D    | 82.1  | 91.3  | 98.4  | 100.1 |
 
-Keyset pagination holds up: the deep page costs the same as the first
-page (cursor-based, no OFFSET). The custom-field filter is fast despite
-having no index because `tier = gold` matches only ~32k of the tenant's
-400k rows and the top-N heapsort caps the sort work.
+The deep page costs the same as the first page (cursor-based, no OFFSET); in
+runs A to D both sorted all the tenant's rows.
 
 Run D is the before/after for issue #173: every `in_list_view` sort now
 rides its own `(tenant_id, column, id)` index (`customer_name` p95 112–265
 ms across runs A–C → 12.0 ms; new `email`/`status` scenarios peak at 19.3
-and 12.6 ms). The default sort is unchanged in shape — it already had a
-dedicated index after 0024 — and the remaining p50 (~75–90 ms on filter
-and default-sort scenarios) is API/pool overhead on this host, not plan
-shape: the slowest plan below executes in 0.2 ms. The `like` max (656 ms)
+and 12.6 ms). The default sort and the filters stayed at 75–90 ms because
+they did not use their index yet (see runs E and F). The `like` max (656 ms)
 is a single cold-cache sample; its p95 is 82.5 ms.
 
 ## Save results (ms)
@@ -148,6 +169,9 @@ insert/update, trigger + outbox in the same commit).
 
 ## Concurrency (first-page readers)
 
+Runs E and F (issue #481) show what the unused index cost: 27 against 151
+requests per second with 32 clients.
+
 | Clients | Run | p50 (ms) | p95 (ms) | Throughput (rps) |
 | ------- | --- | -------- | -------- | ---------------- |
 | 1       | A   | 76.0     | 100.2    | 12.5             |
@@ -159,10 +183,16 @@ insert/update, trigger + outbox in the same commit).
 | 1       | C   | 80.3     | 95.4     | 12.3             |
 | 8       | C   | 199.0    | 380.0    | 34.5             |
 | 32      | C   | 932.9    | 1209.1   | 33.1             |
+| 1       | E   | 80.8     | 92.1     | 12.2             |
+| 8       | E   | 305.2    | 474.3    | 24.8             |
+| 32      | E   | 1146.4   | 1520.8   | 27.3             |
+| 1       | F   | 10.3     | 11.5     | 96.8             |
+| 8       | F   | 43.8     | 77.9     | 163.0            |
+| 32      | F   | 150.4    | 643.9    | 150.7            |
 
-Throughput plateaus around 20–37 rps past 8 clients: the in-process app
-shares one event loop and the engine pool caps at 10 connections, so this
-measures pool/loop saturation, not Postgres. A production verdict on
+Throughput stops growing past 8 clients. In runs A to E that was mostly
+Postgres sorting; in run F it is the in-process app, which shares one event
+loop, and the engine pool of 10 connections. A production verdict on
 concurrent throughput needs the API as a real server (uvicorn workers)
 against an isolated database.
 
@@ -192,26 +222,31 @@ is why run B's p95 (265 ms) diverges from run A's (112 ms) while the
 medians agree — shared-instance I/O stalls, not plan shape.
 
 After issue #173 the name sort rides `ix_customer_tenant_id_customer_name`
-(run D p95 12.0 ms) and the slowest scenario is the default sort — whose
-shape is now optimal too, via `ix_customer_tenant_id_modified`:
+(run D p95 12.0 ms). Since issue #481 the default sort reads
+`ix_customer_tenant_id_modified` as well (run F):
 
 ```text
-Limit  (cost=0.42..53.30 rows=21 width=265) (actual time=0.173..0.178 rows=21 loops=1)
-  Buffers: shared hit=1 read=3
+Limit  (cost=0.42..6.37 rows=21 width=393) (actual time=0.039..0.051 rows=21 loops=1)
+  Buffers: shared hit=4
   ->  Index Scan using ix_customer_tenant_id_modified on customer
-        (cost=0.42..1018074.73 rows=404375 width=265)
-        (actual time=0.172..0.176 rows=21 loops=1)
+        (cost=0.42..111632.75 rows=394400 width=393)
+        (actual time=0.037..0.047 rows=21 loops=1)
         Index Cond: (tenant_id = 'e32618f3-…'::uuid)
         Filter: (deleted_at IS NULL)
-Planning Time: 0.824 ms
-Execution Time: 0.210 ms
+Planning Time: 0.185 ms
+Execution Time: 0.077 ms
 ```
 
-The plan executes in 0.2 ms; the 89.5 ms API-measured p50 is Python,
-pooling and HTTP overhead on this host, not Postgres. No list query is
-structurally slow anymore — the remaining variance is shared-host I/O.
+What remains of the 11 ms per request is Python, pooling and HTTP on this
+host. Lists that still sort all the tenant's rows are named in ADR 0006,
+decision 6.
 
 ## Index experiment: per-tenant partial expression index
+
+> The plans in this section come from the hand-written copy of the query (see
+> runs E and F): in October 2026 the engine's own query did not walk the
+> default-sort index. With #481 it does. ADR 0006, decision 6, has the
+> measurements for the engine's query.
 
 `erp-bench index-experiment` measures the `tier = gold` filter on
 `bench-01` in three arms — baseline, extended statistics only, and the
@@ -245,15 +280,15 @@ last index.
 
 ## Verdict against §24
 
-- **List p95 \< 200 ms at 1M rows: met on typical runs, with transient
-  misses under shared-instance load.** Runs A and C-r1 pass every
+- **List p95 \< 200 ms at 1M rows: met.** Since issue #481 every scenario
+  stays under 20 ms (run F). Before, it was met on typical runs, with transient
+  misses under shared-instance load: runs A and C-r1 pass every
   scenario (worst p95 128.1 ms); run B misses only the unindexed name
   sort (p95 265 ms, max 626 ms), and run C-r0 catches a mid-run I/O
   storm that hits several scenarios at once (custom-filter p95 323 ms,
   max 541 ms) while C-r1, minutes later on the same data, peaks at
   112.1 ms. Medians never move (48–91 ms across all runs), which points
-  at shared-host I/O stalls, not plan shape. The shape fix for the one
-  structurally slow query is an index, not a code change (see above).
+  at shared-host I/O stalls.
 - **Save p95 \< 300 ms: met with wide headroom.** Worst measured p95 is
   107.1 ms (run B update, storm-affected); the other four
   run-halves peak at 16–59 ms.

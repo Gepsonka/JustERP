@@ -32,8 +32,8 @@ Every entity table gets, in addition to the existing
 
 - `(tenant_id, id)` for keyset paging (`ix_<table>_tenant_id_id`);
 - `(tenant_id, modified_at DESC, id)` for the default sort
-  (`ix_<table>_tenant_id_modified`; `modified_at` is never null so no
-  explicit null ordering is needed);
+  (`ix_<table>_tenant_id_modified`; how the engine's sort matches it is in
+  decision 6);
 - for each `in_list_view` or `search_field` column field whose type is
   sortable, `(tenant_id, <column> NULLS LAST, id)`
   (`ix_<table>_tenant_id_<column>`; explicit `NULLS LAST` matches the
@@ -143,6 +143,85 @@ experiment gains statistics arms; the benchmarks page records before/after
 numbers with the hardware/Docker caveat. Acceptance: a list sorted by any
 `in_list_view` column at 1M rows in one tenant stays under 200 ms p95 on
 the benchmark setup, reported honestly even if one case misses.
+
+### 6. A sort names NULLs only where there can be some
+
+_Added by issue #481 (26 December 2026)._ A list shows documents without a
+value last, in both directions, and orders ties by `id`. The engine wrote this
+as `<column> DESC NULLS LAST, id ASC` for every column. Postgres compares that
+with an index by its words, not by the data: `NULLS LAST` does not fit a `DESC`
+index (which has NULLs first), even when the column has no NULLs. So the
+default list never used its index and sorted all the tenant's rows.
+
+The engine now leaves `NULLS LAST` out when the table declares the column
+`NOT NULL`. It asks the table (`pg_attribute`), not the metadata: a field's
+`column` block and a tenant's override make `required` differ from it. On such a
+column a cursor also becomes a range the index can start at, so a deep page
+costs what the first one does. No index changed.
+
+| Sort                                           | How the index serves it                                                                       |
+| ---------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| Default (`-modified_at`)                       | Read in order from `(tenant_id, modified_at DESC, id)`, for every entity and for child rows   |
+| Indexed column, ascending                      | Read in order. Paging starts at the cursor if the column is `NOT NULL`, else at the first row |
+| Indexed `NOT NULL` column, descending          | Read backwards; only documents with the same value are sorted by `id`                         |
+| Indexed column that can be empty, descending   | Not served: the tenant's rows are sorted                                                      |
+| `name`, `modified_at` ascending                | Read in order; only equal values are sorted by `id`                                           |
+| Column without an index (`-created_at`)        | Not served: the tenant's rows are sorted (decision 2)                                         |
+| Field of a linked document (`customer.status`) | Not served: the value comes from a subquery per row                                           |
+| Custom field                                   | Refused (decision 2)                                                                          |
+| Several fields, or paging by offset            | The list has neither                                                                          |
+
+`apps/api/tests/test_list_sorts.py` checks the plan of the default list of every
+entity, and of the sort each list view opens with, with sorting made expensive:
+the answer does not depend on the number of rows.
+
+**Alternative: `DESC NULLS LAST` in the index.** It serves the default sort too,
+but not `modified_at` ascending, nor the module code that writes a plain
+`ORDER BY modified_at DESC`, and it does nothing for the other columns.
+
+**What it changes**, measured on 26 December 2026 with 100,000 customers in each
+of two tenants and the queries the engine sends (first page of 20, median of 7
+runs of `EXPLAIN ANALYZE`, load about 8 on 10 cores):
+
+| List                                                 | Before  | After   |
+| ---------------------------------------------------- | ------- | ------- |
+| Default                                              | 26 ms   | 0.05 ms |
+| Default, page 1,001                                  | 25 ms   | 0.06 ms |
+| Default, `status = Active`                           | 20 ms   | 0.07 ms |
+| By name of the customer, descending                  | 29 ms   | 0.09 ms |
+| By name of the customer, page 1,001                  | 14 ms   | 0.05 ms |
+| By status, descending (three values)                 | 29 ms   | 20 ms   |
+| By email, descending (can be empty)                  | 29 ms   | 28 ms   |
+| "Only own documents", user owns 30%                  | 22 ms   | 0.10 ms |
+| "Only own documents", user owns 51 documents         | 18 ms   | 18 ms   |
+| "Only own documents", user owns 50 and 20 are shared | 19 ms   | 19 ms   |
+| No role, only 20 shared documents                    | 0.05 ms | 0.06 ms |
+
+**What gets slower.** Postgres now prefers to walk the index when it expects to
+find a page of matches soon. For a rare value it cannot estimate, that is wrong.
+These are lists filtered by an indexed custom field, in the default sort, with
+statistics for text fields only (preliminary: #474 is changing the indexed
+expressions):
+
+| Filter                | Matches | Before  | After   | After, with statistics on the cast |
+| --------------------- | ------- | ------- | ------- | ---------------------------------- |
+| text = common value   | 8%      | 18 ms   | 0.3 ms  | 0.3 ms                             |
+| text = rare value     | 0.08%   | 0.1 ms  | 0.1 ms  | 0.1 ms                             |
+| text = absent value   | 0       | 0.01 ms | 0.01 ms | 0.02 ms                            |
+| number = common value | 20%     | 12 ms   | 0.1 ms  | 0.1 ms                             |
+| number = rare value   | 0.06%   | 0.1 ms  | 18 ms   | 0.1 ms                             |
+| number = absent value | 0       | 0.02 ms | 64 ms   | 0.01 ms                            |
+| number > rare bound   | 0.09%   | 14 ms   | 10 ms   | 0.1 ms                             |
+| flag = true, common   | 2%      | 1.3 ms  | 0.4 ms  | 0.6 ms                             |
+| flag = true, rare     | 0.06%   | 0.1 ms  | 8 ms    | 0.1 ms                             |
+| link = common target  | 20%     | 12 ms   | 0.1 ms  | 0.1 ms                             |
+| link = rare target    | 0.06%   | 0.1 ms  | 17 ms   | 0.1 ms                             |
+| text and rare number  | 0.005%  | 0.1 ms  | 0.1 ms  | 0.1 ms                             |
+
+The same happens without any index on the field when nothing matches: 18 to 20
+ms before, 58 to 64 ms after. The cost is at most one walk through the tenant's
+rows, so it grows with the tenant. Row estimates for numbers, flags and links
+would remove it.
 
 ## Alternatives
 
