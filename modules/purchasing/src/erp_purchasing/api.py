@@ -28,7 +28,7 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.deps import RequestContext, TransactionContext
+from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.permissions import require_permission
 from erp_core.sdk import (
     EngineHandle,
@@ -271,7 +271,7 @@ class RelatedOrdersResponse(BaseModel):
 )
 async def related_orders(
     order_id: UUID,
-    ctx: Annotated[RequestContext, Depends(require_permission(ORDER, "read"))],
+    ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> RelatedOrdersResponse:
@@ -280,6 +280,9 @@ async def related_orders(
     Counted are the orders the caller may read that wait for approval or are
     approved: drafts, rejected and cancelled ones do not go to the supplier.
     By creation, not by the order date, which the buyer chooses.
+
+    Reading the order is the permission check: whoever sees it through a
+    share or an owner-only grant can be its approver too.
     """
     engine = _engine(ctx, tx, registries)
     order = await read_document(engine, ORDER, order_id)

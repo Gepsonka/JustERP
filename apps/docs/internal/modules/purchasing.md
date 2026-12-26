@@ -110,8 +110,9 @@ Director:
   receipt's price.
 
 `RelatedOrdersNote` on the form lists the supplier's other orders of the last
-30 days through the generic list endpoint. It goes by `created_at`, which the
-buyer cannot set.
+30 days through the generic list endpoint, so it counts only what the reader
+may see. It goes by `created_at`, which the buyer cannot set. The route has no
+grant of its own: whoever can read the order, also through a share, can ask.
 
 ## Approval and receiving
 

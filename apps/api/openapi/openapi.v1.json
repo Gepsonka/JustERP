@@ -16395,7 +16395,7 @@
     },
     "/api/v1/purchasing/orders/{order_id}/related": {
       "get": {
-        "description": "Let an approver notice a purchase split into orders below the limit.\n\nCounted are the orders the caller may read that wait for approval or are\napproved: drafts, rejected and cancelled ones do not go to the supplier.\nBy creation, not by the order date, which the buyer chooses.",
+        "description": "Let an approver notice a purchase split into orders below the limit.\n\nCounted are the orders the caller may read that wait for approval or are\napproved: drafts, rejected and cancelled ones do not go to the supplier.\nBy creation, not by the order date, which the buyer chooses.\n\nReading the order is the permission check: whoever sees it through a\nshare or an owner-only grant can be its approver too.",
         "operationId": "purchasing_order_related",
         "parameters": [
           {

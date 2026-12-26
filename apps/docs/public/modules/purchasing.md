@@ -100,7 +100,8 @@ pack, else USD.
 Several smaller orders are not blocked. While an order waits for approval, its
 form shows how many other orders to the same supplier wait for approval or are
 approved, created in the last 30 days, and what they add up to in the base
-currency. Drafts, rejected and cancelled orders do not count.
+currency. Drafts, rejected and cancelled orders do not count, and neither do
+orders you may not see.
 
 These steps are the only way to approve or cancel an order; there is no
 plain Submit. A Purchase Manager cancels an approved order with **Cancel**.

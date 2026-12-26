@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import asyncio
 import json
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Annotated, Any
@@ -22,6 +22,7 @@ from erp_core.db import engine_transaction_for
 from erp_core.deps import RequestContext, TransactionContext, get_request_context
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.permissions import RIGHTS
 from erp_core.sdk import submit_document
 from erp_purchasing import approval
 from erp_purchasing.api import RegistriesContext, _engine
@@ -42,6 +43,7 @@ pytestmark = pytest.mark.db
 
 MODULE_DIR = Path(__file__).resolve().parents[1]
 SETTINGS = "/api/v1/settings/purchasing.PurchasingSettings"
+OWN_ORDERS = "Own Orders 426"
 MANAGER_ROLES = ("Purchase Manager", "Purchase User", "Stock Manager")
 
 
@@ -72,6 +74,7 @@ async def shop(purchasing_tenants: dict[str, Any]) -> AsyncIterator[dict[str, An
             "DELETE FROM masterdata.currency WHERE tenant_id = $1",
         ):
             await admin.execute(statement, tenant_id)
+        await admin.execute("DELETE FROM meta.permission WHERE role = $1", OWN_ORDERS)
         invalidate_all_cached()
         await admin.close()
 
@@ -926,6 +929,157 @@ async def test_an_order_without_a_value_is_not_worth_nothing(shop: dict[str, Any
     )
     related = (await _related(shop["director"], judged)).json()
     assert (related["count"], related["total"]) == (2, None)
+
+
+# ---------------------------------------------------------------------------
+# An approver who does not see every order (issue #415)
+# ---------------------------------------------------------------------------
+async def _customize(shop: dict[str, Any], kind: str, payload: dict[str, Any]) -> None:
+    await shop["admin"].execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, $3, $4::jsonb)",
+        shop["tenant_id"],
+        ORDER,
+        kind,
+        json.dumps(payload),
+    )
+    invalidate_all_cached()
+
+
+async def _narrow_director(shop: dict[str, Any], access: str) -> None:
+    """Let the Director's role reach some orders only, or none.
+
+    A company's own rules only tighten the module's grants, so an owner-only
+    grant comes from a role of its own (:data:`OWN_ORDERS`).
+    """
+    if access == "rule":
+        only = {"field": "order_date", "op": "=", "value": "2026-03-01"}
+        rule = {"entity": ORDER, "roles": ["Director"], "apply_to": ["read"], "filter": only}
+        await _customize(shop, "record_rule", rule)
+        return
+    if access == "own":
+        shop["director"] = app_for(shop["users"]["director"], ("Director", OWN_ORDERS))
+        await shop["admin"].execute(
+            "INSERT INTO meta.permission"
+            " (module, entity_key, role, permlevel, if_owner, can_read, can_write)"
+            " VALUES ('purchasing', $1, $2, 0, true, true, true)",
+            ORDER,
+            OWN_ORDERS,
+        )
+    nothing = {"entity": ORDER, "role": "Director", "permlevel": 0} | dict.fromkeys(RIGHTS, False)
+    await _customize(shop, "permission_rule", nothing)
+
+
+async def _share(shop: dict[str, Any], order: dict[str, Any], *, write: bool = False) -> None:
+    await shop["admin"].execute(
+        "INSERT INTO core.doc_share"
+        " (tenant_id, entity_key, document_id, shared_with_user_id, can_write)"
+        " VALUES ($1, $2, $3, $4, $5)",
+        shop["tenant_id"],
+        ORDER,
+        UUID(order["id"]),
+        shop["users"]["director"]["user_id"],
+        write,
+    )
+
+
+#: What narrows the approver: a record rule, an owner-only grant, or no grant at all.
+ACCESS = ["rule", "own", "share"]
+
+
+@pytest.mark.parametrize("access", ACCESS)
+async def test_related_orders_count_only_what_the_reader_may_see(
+    shop: dict[str, Any], access: str
+) -> None:
+    judged, visible = [await _order(shop, _line(shop, "1", rate)) for rate in ("1", "20")]
+    hidden = await _order(shop, _line(shop, "1", "300"), order_date="2026-03-02")
+    for order in (judged, visible, hidden):
+        await _send(shop, order)
+    await _narrow_director(shop, access)
+    if access != "rule":
+        await _share(shop, judged)
+    if access == "share":
+        await _share(shop, visible)
+    if access == "own":
+        await shop["admin"].execute(
+            "UPDATE purchasing.purchase_order SET owner_id = $2 WHERE id = $1",
+            UUID(visible["id"]),
+            shop["users"]["director"]["user_id"],
+        )
+    related = await _related(shop["director"], judged)
+    assert related.status_code == 200, related.text
+    assert (related.json()["count"], related.json()["total"]) == (1, "20")
+    await _expect_unknown(shop, hidden, lambda order: _related(shop["director"], order))
+
+
+async def _expect_unknown(
+    shop: dict[str, Any], hidden: dict[str, Any], ask: Callable[[dict[str, Any]], Awaitable[Any]]
+) -> None:
+    """A hidden order answers exactly like an id that does not exist."""
+    unknown = {**hidden, "id": str(uuid4())}
+    answers = []
+    for order in (hidden, unknown):
+        answer = await ask(order)
+        assert answer.status_code in (403, 404), answer.text
+        body = answer.json()
+        for name in ("instance", "request_id", "trace_id"):
+            body.pop(name, None)
+        answers.append((answer.status_code, json.dumps(body).replace(order["id"], "<id>")))
+    assert answers[0] == answers[1]
+
+
+@pytest.mark.parametrize("broken", [False, True], ids=["outdated", "broken-workflow"])
+@pytest.mark.parametrize("access", ACCESS)
+async def test_a_refused_step_explains_only_orders_the_caller_may_change(
+    shop: dict[str, Any], access: str, broken: bool
+) -> None:
+    """Why an order cannot be approved is for its approver, not for everybody."""
+    judged, read_only = [await _order(shop, _line(shop, "1", "900000")) for _ in range(2)]
+    hidden = await _order(shop, _line(shop, "1", "900000"), order_date="2026-03-02")
+    judged, read_only, hidden = [
+        (await _send(shop, order)).json() for order in (judged, read_only, hidden)
+    ]
+    await _narrow_director(shop, access)
+    if access != "rule":
+        await _share(shop, judged, write=True)
+        await _share(shop, read_only)
+    if broken:
+        await _customize(shop, "workflow", {"entity": ORDER, "states": [], "transitions": []})
+    else:
+        await shop["admin"].execute(
+            "UPDATE purchasing.purchase_order SET approval_limit_cents = NULL WHERE tenant_id = $1",
+            shop["tenant_id"],
+        )
+
+    async def approve(order: dict[str, Any]) -> Any:
+        return await _transition(
+            shop["director"], ORDER, order["id"], "Approve (Director)", order["version"]
+        )
+
+    explained = await approve(judged)
+    assert explained.status_code == 400, explained.text
+    reason = "workflow" if broken else "Purchasing Settings"
+    assert reason in explained.json()["detail"]
+    if access != "rule":
+        refused = await approve(read_only)
+        assert refused.status_code == 403, refused.text
+        assert reason not in refused.text
+    await _expect_unknown(shop, hidden, approve)
+
+
+@pytest.mark.parametrize("access", ACCESS)
+async def test_an_approver_with_a_share_approves_that_order(
+    shop: dict[str, Any], access: str
+) -> None:
+    order = await _order(shop, _line(shop, "1", "900000"))
+    sent = (await _send(shop, order)).json()
+    await _narrow_director(shop, access)
+    await _share(shop, order, write=True)
+    approved = await _transition(
+        shop["director"], ORDER, order["id"], "Approve (Director)", sent["version"]
+    )
+    assert approved.status_code == 200, approved.text
+    assert approved.json()["workflow_state"] == "Approved"
 
 
 async def test_the_buyer_revises_a_rejected_order(shop: dict[str, Any]) -> None:
