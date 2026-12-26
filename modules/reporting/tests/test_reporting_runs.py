@@ -338,7 +338,6 @@ async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
                 params={},
                 definition={"fields": ["widget_name"], "limit": 50},
                 requested_by=seed["seller"]["user_id"],
-                roles=("Sales User",),
             )
             rendered = await reporting_service.execute_run(engine, claimed)
         import csv as _csv
@@ -376,9 +375,8 @@ async def test_notify_run_done_uses_notifications_send() -> None:
         params={},
         definition={"fields": ["widget_name"], "limit": 5},
         requested_by=UUID(int=3),
-        roles=("Tenant Admin",),
     )
-    await _service.notify_run_done(holder, claimed, link="http://files.example/r.csv")
+    await _service.notify_run_done(holder, claimed)
     assert len(features.calls) == 1
     name, _args, kwargs = features.calls[0]
     assert name == "notifications.send"
@@ -402,7 +400,7 @@ async def test_a_refused_notification_leaves_a_finished_run_alone() -> None:
     claimed = SimpleNamespace(
         id=UUID(int=1), tenant_id=UUID(int=2), requested_by=UUID(int=3), format="csv"
     )
-    await _service.notify_run_done(holder, claimed, link="http://files.example/r.csv")  # type: ignore[arg-type]
+    await _service.notify_run_done(holder, claimed)  # type: ignore[arg-type]
 
 
 def test_export_key_is_tenant_namespaced(seed: dict[str, Any]) -> None:
@@ -552,4 +550,158 @@ async def test_saved_query_report_runs_successfully(
         outcome, _ = await _run_handler(admin, seed["tenant_a"]["tenant_id"], run_id)
         assert outcome["status"] == "done", outcome
     finally:
+        await admin.close()
+
+
+# ---------------------------------------------------------------------------
+# The export right (issue #492)
+# ---------------------------------------------------------------------------
+
+
+async def _finished_run(admin: asyncpg.Connection, app: Any, tenant_id: UUID, run: Any) -> UUID:
+    """Order a run and let the worker's code finish it, without S3."""
+    from erp_reporting import jobs as reporting_jobs
+
+    created = await _request(app, "POST", RUNS, {"kind": "export", "format": "csv", **run})
+    assert created.status_code == 202, created.text
+    run_id = UUID(created.json()["run_id"])
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(reporting_jobs, "s3_settings_from_env", lambda: None)
+        patch.setattr(reporting_jobs, "upload_result_bytes", lambda *_args, **_kwargs: None)
+        outcome, _features = await _run_handler(admin, tenant_id, run_id)
+    assert outcome["status"] == "done", outcome
+    return run_id
+
+
+async def _can_download(app: Any, run_id: UUID) -> bool:
+    from erp_reporting import api as reporting_api
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(reporting_api, "download_url_for_run", lambda *_a, **_k: "http://f.example")
+        response = await _request(app, "GET", f"{RUNS}/{run_id}/download")
+    assert response.status_code in (200, 404), response.text
+    return response.status_code == 200
+
+
+@pytest.mark.parametrize(
+    ("role", "may_export"),
+    [("Tenant Admin", True), ("Sales Manager", True), ("Sales User", False)],
+)
+async def test_a_report_file_needs_the_export_right(
+    seed: dict[str, Any], role: str, may_export: bool
+) -> None:
+    """Whoever reads the records reads the report; the file is an export of them."""
+    app = app_for(seed["seller"], (role,))
+    shown = await _request(
+        app,
+        "POST",
+        "/api/v1/reporting/run/builder",
+        {"entity": WIDGET, "definition": _definition()},
+    )
+    assert shown.status_code == 200, shown.text
+    assert shown.json()["can_export"] is may_export
+    for kind in ("run", "export"):  # Both write a file.
+        ordered = await _request(
+            app,
+            "POST",
+            RUNS,
+            {"kind": kind, "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        )
+        assert ordered.status_code == (202 if may_export else 403), ordered.text
+
+
+async def test_a_file_of_linked_records_needs_the_right_on_them_too(seed: dict[str, Any]) -> None:
+    """``link.field`` columns take the other record type's data along."""
+    from erp_core.controllers import ControllerRegistry
+    from erp_core.db import EngineTransaction
+    from erp_core.hooks import HookRegistry
+    from erp_core.sdk import EngineHandle, EngineRegistries
+    from erp_reporting import access
+    from erp_reporting.sources import ReportSource
+
+    admin = await _admin()
+    try:
+        async with admin.transaction():
+            engine = EngineHandle(
+                tx=EngineTransaction(admin, tenant_id=seed["tenant_a"]["tenant_id"]),
+                registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
+                tenant_id=seed["tenant_a"]["tenant_id"],
+                user_id=seed["seller"]["user_id"],
+                roles=("Accounts Manager",),
+            )
+            own = ReportSource("exchange_rates.FetchedRate", definition={"fields": ["name"]})
+            assert await access.may_export(engine, own)
+            linked = ReportSource(
+                "exchange_rates.FetchedRate", definition={"fields": ["name", "from_currency.name"]}
+            )
+            assert not await access.may_export(engine, linked)
+    finally:
+        await admin.close()
+
+
+async def test_a_queued_file_is_written_with_the_rights_of_the_moment(
+    seed: dict[str, Any],
+) -> None:
+    """The order was allowed; the role is gone before the worker gets to it."""
+    admin = await _admin()
+    try:
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        app = app_for(seed["tenant_a"])
+        created = await _request(
+            app,
+            "POST",
+            RUNS,
+            {"kind": "export", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        )
+        run_id = UUID(created.json()["run_id"])
+        await admin.execute(
+            "DELETE FROM core.user_role WHERE user_id = $1", seed["tenant_a"]["user_id"]
+        )
+        outcome, _features = await _run_handler(admin, tenant_id, run_id)
+        assert outcome["status"] == "failed"
+        assert "'export'" in outcome["error"]
+    finally:
+        await admin.close()
+
+
+async def test_a_finished_file_is_gone_with_the_rights_it_needs(seed: dict[str, Any]) -> None:
+    from erp_core.metadata.compiler import invalidate_all_cached
+    from reporting_helpers import add_record_rule
+
+    admin = await _admin()
+    try:
+        tenant_id = seed["tenant_a"]["tenant_id"]
+        await make_widget(admin, tenant_id, "Acme")
+        app = app_for(seed["tenant_a"])
+        run_id = await _finished_run(
+            admin, app, tenant_id, {"entity_key": WIDGET, "definition": _definition()}
+        )
+        assert await _can_download(app, run_id)
+        assert not await _can_download(app_for(seed["tenant_a"], ("Sales User",)), run_id)
+
+        await admin.execute(
+            "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'status'",
+            WIDGET,
+        )
+        invalidate_all_cached()
+        assert not await _can_download(app, run_id)
+        await admin.execute("UPDATE meta.field SET permlevel = 0 WHERE entity_key = $1", WIDGET)
+        invalidate_all_cached()
+        assert await _can_download(app, run_id)
+
+        await add_record_rule(
+            admin,
+            roles=["Tenant Admin"],
+            filter={"field": "widget_name", "op": "!=", "value": "Acme"},
+        )
+        assert not await _can_download(app, run_id)
+        # Written under the rule, the file shows nothing the rule hides.
+        ruled = await _finished_run(
+            admin, app, tenant_id, {"entity_key": WIDGET, "definition": _definition()}
+        )
+        assert await _can_download(app, ruled)
+    finally:
+        await admin.execute("UPDATE meta.field SET permlevel = 0 WHERE entity_key = $1", WIDGET)
+        await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        invalidate_all_cached()
         await admin.close()

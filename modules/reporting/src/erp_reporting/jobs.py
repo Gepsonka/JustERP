@@ -2,9 +2,9 @@
 
 ``reporting.export_requested`` wakes the worker for a ``pending`` run
 row: the handler claims the row (``pending`` -> ``running``), rebuilds
-the REQUESTER's engine (tenant, user, roles recorded at enqueue time —
-later role changes never leak rows into an old run), re-runs the report
-(record rules apply exactly as in the interactive run), renders CSV/XLSX
+the REQUESTER's engine (tenant, user, and the roles they have now: who
+lost the export right since gets no file), re-runs the report (record
+rules apply exactly as in the interactive run), renders CSV/XLSX
 into the tenant-namespaced S3 layout, marks the row ``done`` (or
 ``failed`` with the error), and notifies through ``notifications.send``
 with ``fallback="skip"``. PDF runs are rejected at enqueue in this
@@ -20,15 +20,15 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.db import EngineTransaction
+from erp_core.db import EngineTransaction, current_roles_for, is_member_active
 from erp_core.events import WorkerEvent, on_event
 from erp_core.storage import s3_settings_from_env
 
+from erp_reporting import access as _access
 from erp_reporting import service as _service
 from erp_reporting.exports import (
     CONTENT_TYPES,
     EXPORT_EVENT_TYPE,
-    download_url_for_run,
     export_storage_key,
     upload_result_bytes,
 )
@@ -73,16 +73,23 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     from erp_core.sdk import EngineHandle
 
     tenant_id = claimed.tenant_id
+    requester = claimed.requested_by
+    if requester is None or not await is_member_active(
+        ctx.connection, tenant_id=tenant_id, user_id=requester
+    ):
+        raise errors.PermissionDenied("The person who asked for this report is no longer a member")
     tx = EngineTransaction(ctx.connection, tenant_id=tenant_id)
     engine = EngineHandle(
         tx=tx,
         registries=_worker_registries(),
         tenant_id=tenant_id,
-        user_id=claimed.requested_by or tenant_id,
-        roles=claimed.roles,
+        user_id=requester,
+        roles=await current_roles_for(ctx.connection, tenant_id=tenant_id, user_id=requester),
     )
+    source = await _service.source_of(engine, claimed)
+    await _access.require_export(engine, source)
     result = await _service.execute_run(engine, claimed)
-    filename, content_type = CONTENT_TYPES[claimed.format]
+    _, content_type = CONTENT_TYPES[claimed.format]
     key = export_storage_key(tenant_id, claimed.id, claimed.format)
     upload_result_bytes(s3_settings_from_env(), key, result.data, content_type=content_type)
     await _service.finish_run(
@@ -92,11 +99,9 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         result_key=key,
         result_size=len(result.data),
         total_rows=result.total_rows,
+        row_access=await _access.row_access(engine, source),
     )
-    link = download_url_for_run(
-        s3_settings_from_env(), key, filename=filename, content_type=content_type
-    )
-    await _service.notify_run_done(ctx, claimed, link=link)
+    await _service.notify_run_done(ctx, claimed)
     logger.info(
         "report run %s done for tenant %s: %d bytes via %s",
         claimed.id,

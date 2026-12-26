@@ -68,13 +68,13 @@ fields:
     label: Error
     read_only: true
 
-# Who ran it, with which roles, is for the reporting API only.
+# Who ran it, and by which rule its rows were chosen, is for the reporting API only.
 internal_columns:
   # Deleting a saved report keeps its runs, which then have no target.
   - { name: report_id, type: link, target: reporting.Report, on_delete: set_null }
   - { name: query_name, type: data }
   - { name: requested_by, type: uuid }
-  - { name: roles, type: json, default: [] }
+  - { name: row_access, type: json, default: {} }
   - { name: expires_at, type: datetime, required: true }
   - { name: finished_at, type: datetime }
 
@@ -83,8 +83,8 @@ checks:
     expression: query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300
   - name: ck_report_run_entity_key_length
     expression: char_length(entity_key) BETWEEN 1 AND 300
-  - name: ck_report_run_roles_array
-    expression: jsonb_typeof(roles) = 'array'
+  - name: ck_report_run_row_access_object
+    expression: jsonb_typeof(row_access) = 'object'
   - name: ck_report_run_params_object
     expression: jsonb_typeof(params) = 'object'
   - name: ck_report_run_definition_object
