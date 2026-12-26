@@ -226,6 +226,7 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
               filters={filters}
               orderBy={orderBy}
               canCreate={meta.caller_rights?.create ?? true}
+              canExport={meta.caller_rights?.export ?? false}
             />
           </ErrorBoundary>
           <ErrorBoundary

@@ -30,6 +30,7 @@ TRANSFER_JOB = Table(
         "result_name",
         "result_type",
         "result_data",
+        "shown",
         "total_rows",
         "done_rows",
         "failed_rows",
@@ -48,6 +49,7 @@ _UPDATABLE = frozenset(
         "result_name",
         "result_type",
         "result_data",
+        "shown",
         "total_rows",
         "done_rows",
         "failed_rows",
@@ -82,7 +84,9 @@ def _json_object(value: Any) -> dict[str, Any]:
 
 def _job_view(row: dict[str, Any]) -> dict[str, Any]:
     """A stored row in the ``_JOB_COLUMNS`` shape: byte sizes, never the bytes."""
-    view = {key: value for key, value in row.items() if key not in ("file_data", "result_data")}
+    view = {
+        key: value for key, value in row.items() if key not in ("file_data", "result_data", "shown")
+    }
     for column, size in (("file_data", "file_bytes"), ("result_data", "result_bytes")):
         data = row.get(column)
         view[size] = len(data) if data is not None else None
@@ -163,14 +167,14 @@ async def get_job_file(connection: Any, *, tenant_id: UUID, job_id: UUID) -> byt
 async def get_job_result(
     connection: Any, *, tenant_id: UUID, job_id: UUID
 ) -> dict[str, Any] | None:
-    """Fetch the stored result file (name, type, bytes) for one job."""
+    """Fetch the stored result file of one job, and what it shows."""
     row = await connection.fetchrow(
-        "SELECT result_name, result_type, result_data, status, expires_at"
+        "SELECT result_name, result_type, result_data, shown, status, expires_at"
         " FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
-    return dict(row) if row is not None else None
+    return {**dict(row), "shown": _json_object(row["shown"])} if row is not None else None
 
 
 async def update_job(connection: Any, *, tenant_id: UUID, job_id: UUID, **fields: Any) -> None:
@@ -179,7 +183,7 @@ async def update_job(connection: Any, *, tenant_id: UUID, job_id: UUID, **fields
     for key, value in fields.items():
         if key not in _UPDATABLE:
             raise ValueError(f"transfer_job: cannot update {key!r}")
-        values[key] = json.dumps(value) if key in ("params", "summary") else value
+        values[key] = json.dumps(value) if key in ("params", "shown", "summary") else value
     if not values:
         return
     await update(

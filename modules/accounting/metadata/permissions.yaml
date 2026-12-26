@@ -147,10 +147,12 @@ permissions:
     role: Tenant Admin
     permlevel: 0
     read: true
+    export: true
   - entity: accounting.AccountBalance
     role: Accounts Manager
     permlevel: 0
     read: true
+    export: true
   - entity: accounting.AccountBalance
     role: Accounts User
     permlevel: 0
@@ -159,10 +161,12 @@ permissions:
     role: Tenant Admin
     permlevel: 0
     read: true
+    export: true
   - entity: accounting.GLEntry
     role: Accounts Manager
     permlevel: 0
     read: true
+    export: true
   - entity: accounting.GLEntry
     role: Accounts User
     permlevel: 0
