@@ -4,7 +4,8 @@
 Scratch entities in ``t415``: ``Row`` is a child type of both ``Alpha`` and
 ``Beta`` (and sits in two fields of ``Alpha``, one above permission level 0),
 ``Part`` is a child of the child ``Row``, ``Loop`` nests in itself, and
-``Gamma`` holds no rows until a module patch gives it a table field. The two
+``Gamma`` holds no rows until a module patch gives it a table field. ``Beta``
+belongs to a module of its own, ``t415b``. The two
 shipped child types are covered path by path in ``test_row_access.py``.
 """
 
@@ -20,14 +21,19 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
-from erp_core.db import close_pool
+from erp_core.controllers import ControllerRegistry
+from erp_core.db import close_pool, engine_transaction_for
+from erp_core.engine import EngineHandle
+from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.registries import EngineRegistries
+from erp_core.sdk.query import sees_every_row
 from erp_core.testing import create_identity_user, delete_identity_user
 from pilot_fixture import ADMIN_DSN, api_request, app_for
 
 pytestmark = pytest.mark.db
 
-ALPHA, BETA, GAMMA = "t415.Alpha", "t415.Beta", "t415.Gamma"
+ALPHA, BETA, GAMMA = "t415.Alpha", "t415b.Beta", "t415.Gamma"
 ROW, PART, LOOP = "t415.Row", "t415.Part", "t415.Loop"
 
 #: Entity -> (is child, its table fields as (name, target, permlevel)).
@@ -41,30 +47,33 @@ SHAPES: dict[str, tuple[bool, tuple[tuple[str, str, int], ...]]] = {
 }
 
 READER, SENIOR, ALPHA_ONLY, OUTSIDER = "R415", "S415", "A415", "O415"
+#: Everything of Alpha, nothing of Beta.
+ALPHA_ALL = "AA415"
 #: Role -> {entity: permission levels it reads}.
 GRANTS: dict[str, dict[str, tuple[int, ...]]] = {
     READER: dict.fromkeys(SHAPES, (0,)),
     SENIOR: {**dict.fromkeys(SHAPES, (0,)), ALPHA: (0, 1)},
     ALPHA_ONLY: dict.fromkeys((ALPHA, ROW, PART), (0,)),
+    ALPHA_ALL: {ALPHA: (0, 1), ROW: (0,), PART: (0,)},
 }
 
 
 def _table(entity: str) -> str:
-    return entity.lower()
+    return f"t415.{entity.partition('.')[2].lower()}"
 
 
 async def _drop_shapes(admin: asyncpg.Connection) -> None:
     for table in ("meta.permission", "meta.field"):
-        await admin.execute(f"DELETE FROM {table} WHERE entity_key LIKE 't415.%'")
-    await admin.execute("DELETE FROM meta.patch WHERE target LIKE 't415.%'")
-    await admin.execute("DELETE FROM meta.entity WHERE module = 't415'")
+        await admin.execute(f"DELETE FROM {table} WHERE entity_key = ANY($1)", list(SHAPES))
+    await admin.execute("DELETE FROM meta.patch WHERE target = ANY($1)", list(SHAPES))
+    await admin.execute("DELETE FROM meta.entity WHERE key = ANY($1)", list(SHAPES))
     await admin.execute("DROP SCHEMA IF EXISTS t415 CASCADE")
 
 
 async def _create_shapes(admin: asyncpg.Connection) -> None:
     await admin.execute("CREATE SCHEMA t415")
     for entity, (is_child, tables) in SHAPES.items():
-        name = entity.partition(".")[2]
+        module, _, name = entity.partition(".")
         own = "qty" if is_child else "title"
         own_type = "int" if is_child else "data"
         await admin.execute(
@@ -79,8 +88,9 @@ async def _create_shapes(admin: asyncpg.Connection) -> None:
         ]
         await admin.execute(
             "INSERT INTO meta.entity (key, module, table_name, label, is_child, definition)"
-            " VALUES ($1, 't415', $2, $3, $4, $5::jsonb)",
+            " VALUES ($1, $2, $3, $4, $5, $6::jsonb)",
             entity,
+            module,
             _table(entity),
             name,
             is_child,
@@ -90,9 +100,10 @@ async def _create_shapes(admin: asyncpg.Connection) -> None:
             await admin.execute(
                 "INSERT INTO meta.field"
                 " (entity_key, fieldname, module, fieldtype, label, storage, permlevel)"
-                " VALUES ($1, $2, 't415', $3, $2, $4, $5)",
+                " VALUES ($1, $2, $3, $4, $2, $5, $6)",
                 entity,
                 item["name"],
+                module,
                 item["type"],
                 "virtual" if item["type"] == "table" else "column",
                 item.get("permlevel", 0),
@@ -207,6 +218,8 @@ async def shapes() -> AsyncIterator[Shapes]:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM core.user_module_profile WHERE tenant_id = $1", tenant_id)
+        await admin.execute("DELETE FROM core.module_profile WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
         await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tenant_id)
         await admin.execute('DELETE FROM core."user" WHERE id = $1', user_id)
@@ -222,6 +235,8 @@ async def test_a_shared_child_type_follows_the_parent_of_each_row(shapes: Shapes
     assert await shapes.seen(ROW, READER) == {"open.line", "closed.line", "beta.line"}
     # No grant on Beta: its rows are hidden, though the type itself is readable.
     assert await shapes.seen(ROW, ALPHA_ONLY) == {"open.line", "closed.line"}
+    # Nor do they show to somebody from whom nothing of Alpha is hidden (the cheaper filter).
+    assert await shapes.seen(ROW, ALPHA_ALL) == {"open.line", "open.extra", "closed.line"}
     # A rule of one parent says nothing about the rows of the other.
     await shapes.rule(ALPHA, {"field": "title", "op": "=", "value": "open"})
     assert await shapes.seen(ROW, READER) == {"open.line", "beta.line"}
@@ -268,6 +283,51 @@ async def test_a_share_opens_the_visible_rows_of_one_document(shapes: Shapes) ->
     await shapes.share(ALPHA, "open")
     # Shares carry permission level 0: the extra row stays closed.
     assert await shapes.seen(ROW, OUTSIDER) == {"open.line"}
+
+
+async def test_a_blocked_parent_module_hides_its_rows(shapes: Shapes) -> None:
+    """The type of the rows is in another module, which stays open."""
+    profile = await shapes.admin.fetchval(
+        "INSERT INTO core.module_profile (tenant_id, name, blocked_modules)"
+        " VALUES ($1, 'No beta', $2) RETURNING id",
+        shapes.tenant_id,
+        ["t415b"],
+    )
+    await shapes.admin.execute(
+        "INSERT INTO core.user_module_profile (tenant_id, user_id, profile_id) VALUES ($1, $2, $3)",
+        shapes.tenant_id,
+        shapes.user_id,
+        profile,
+    )
+    assert await shapes.seen(ROW, SENIOR) == {"open.line", "open.extra", "closed.line"}
+    # Neither does a share open what the profile blocks.
+    await shapes.share(BETA, "beta")
+    assert "beta.line" not in await shapes.seen(ROW, READER)
+    assert await shapes.seen(ROW, OUTSIDER) == set()
+
+
+async def test_who_may_run_sql_that_cannot_carry_the_filter(shapes: Shapes) -> None:
+    """``sees_every_row`` says yes only where no document and no row can be hidden."""
+
+    async def sees(entity: str, role: str) -> bool:
+        async with engine_transaction_for(
+            user_id=str(shapes.user_id), tenant_id=str(shapes.tenant_id), principal_type="user"
+        ) as tx:
+            registries = EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry())
+            engine = EngineHandle(tx, registries, shapes.tenant_id, shapes.user_id, (role,))
+            return await sees_every_row(engine, entity)
+
+    assert await sees(ROW, SENIOR)
+    assert await sees(ALPHA, READER)
+    assert not await sees(ROW, READER)  # The extra rows of Alpha are above their level.
+    assert not await sees(ROW, ALPHA_ALL)  # Nothing of Beta.
+    # A share opens one document, not the type.
+    await shapes.share(ALPHA, "open")
+    assert not await sees(ALPHA, OUTSIDER)
+    assert not await sees(ROW, OUTSIDER)
+    await shapes.rule(ALPHA, {"field": "title", "op": "=", "value": "open"})
+    assert not await sees(ALPHA, READER)
+    assert not await sees(ROW, SENIOR)
 
 
 async def test_rules_on_the_child_type_narrow_and_never_open(shapes: Shapes) -> None:

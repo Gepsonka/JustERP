@@ -23,6 +23,7 @@ import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 from importlib import import_module
+from pathlib import Path
 from typing import Any
 from uuid import UUID
 
@@ -652,7 +653,8 @@ async def test_a_share_opens_rows_to_a_user_without_any_role(
 
 
 @CHILD_TYPES
-async def test_blocked_parent_module_hides_the_rows(pilot: dict[str, Any], kind: ChildType) -> None:
+async def test_a_blocked_module_hides_its_rows(pilot: dict[str, Any], kind: ChildType) -> None:
+    """Order and rows share a module; for a parent elsewhere see ``test_row_access_shapes.py``."""
     case = await _seed(pilot, kind)
     profile = await case.admin.fetchval(
         "INSERT INTO core.module_profile (tenant_id, name, blocked_modules)"
@@ -795,6 +797,49 @@ async def test_direct_writes_stay_refused_without_telling_rows_apart(
         f"SELECT qty FROM {kind.table} WHERE tenant_id = $1 ORDER BY qty", case.tenant_id
     )
     assert [int(row["qty"]) for row in quantities] == [2, 3]
+
+
+@CHILD_TYPES
+async def test_comments_on_a_hidden_row_are_out_of_reach(
+    pilot: dict[str, Any], kind: ChildType
+) -> None:
+    """Not even the author's own, once the order is hidden from them."""
+    case = await _seed(pilot, kind)
+    comments = {}
+    for mark in case.rows:
+        added = await case.call("POST", case.url(mark, "/comments"), json={"body": "mine"})
+        assert added.status_code == 201, added.text
+        comments[mark] = added.json()["id"]
+    case = await _apply("user_permission", case)
+    for mark, expected in (("A", {200, 204}), ("B", {404})):
+        url = case.url(mark, f"/comments/{comments[mark]}")
+        edited = await case.call("PATCH", url, json={"body": "changed"})
+        assert edited.status_code in expected, (mark, edited.text)
+        removed = await case.call("DELETE", url)
+        assert removed.status_code in expected, (mark, removed.text)
+
+
+@CHILD_TYPES
+async def test_rows_are_not_imported_on_their_own(pilot: dict[str, Any], kind: ChildType) -> None:
+    """An import goes through the same writes: it adds no row, and says so for each line."""
+    case = await _seed(pilot, kind)
+    url = f"/api/v1/import_export/import/{kind.child}"
+    before = await case.admin.fetchval(f"SELECT count(*) FROM {kind.table}")
+    file = f"item,qty\n{pilot['masters']['item_b']['id']},1\n"
+    preview = await case.call("POST", url, files={"file": ("rows.csv", file, "text/csv")})
+    if preview.status_code == 201:
+        run = await case.call(
+            "POST",
+            f"{url}/{preview.json()['job']['id']}/run",
+            json={"column_mapping": {"item": "item", "qty": "qty"}},
+        )
+        assert run.status_code in (200, 400), run.text
+        if run.status_code == 200:
+            assert run.json()["summary"]["created"] == 0, run.text
+            assert run.json()["summary"]["failed"] == 1, run.text
+    else:
+        assert preview.status_code == 400, preview.text
+    assert await case.admin.fetchval(f"SELECT count(*) FROM {kind.table}") == before
 
 
 @CHILD_TYPES
@@ -947,8 +992,10 @@ async def test_aggregate_query_reports_refuse_users_with_hidden_documents(
 # ---------------------------------------------------------------------------
 _RESOURCE = "/api/v1/resource/{entity}"
 _ROW = f"{_RESOURCE}/{{document_id}}"
+_IMPORT = "/api/v1/import_export/import/{entity}"
+_EXPORT = "/api/v1/import_export/export/{entity}"
 
-#: Route -> the ``PATHS`` entry or test that covers it for child types.
+#: Route -> the ``PATHS`` entry, or the test, that covers it for child types.
 COVERED_ROUTES: dict[str, str] = {
     f"GET {_RESOURCE}": "list",
     f"GET {_RESOURCE}/search": "search",
@@ -957,31 +1004,40 @@ COVERED_ROUTES: dict[str, str] = {
     f"GET {_ROW}/timeline": "timeline",
     f"GET {_ROW}/comments": "comments",
     f"POST {_ROW}/comments": "add a comment",
-    f"PATCH {_ROW}/comments/{{comment_id}}": "comments",
-    f"DELETE {_ROW}/comments/{{comment_id}}": "comments",
+    f"PATCH {_ROW}/comments/{{comment_id}}": "test_comments_on_a_hidden_row_are_out_of_reach",
+    f"DELETE {_ROW}/comments/{{comment_id}}": "test_comments_on_a_hidden_row_are_out_of_reach",
     f"GET {_ROW}/mentionable": "mentionable",
     f"GET {_ROW}/attachments": "attachments",
     f"GET {_RESOURCE}/attachments/{{attachment_id}}": "attachment download",
-    f"DELETE {_RESOURCE}/attachments/{{attachment_id}}": "test_files_change_only_with_write",
-    f"POST {_ROW}/attachments/uploads": "test_files_change_only_with_write",
-    f"POST {_RESOURCE}/attachments/{{attachment_id}}/finalize": "same check as uploads",
+    f"DELETE {_RESOURCE}/attachments/{{attachment_id}}": (
+        "test_files_change_only_with_write_on_the_document"
+    ),
+    f"POST {_ROW}/attachments/uploads": "test_files_change_only_with_write_on_the_document",
+    f"POST {_RESOURCE}/attachments/{{attachment_id}}/finalize": (
+        "test_ids_of_hidden_files_and_shares_answer_like_unknown_ids"
+    ),
+    f"POST {_RESOURCE}": "test_direct_writes_stay_refused_without_telling_rows_apart",
+    f"POST {_RESOURCE}/bulk": "test_direct_writes_stay_refused_without_telling_rows_apart",
+    f"PATCH {_ROW}": "test_direct_writes_stay_refused_without_telling_rows_apart",
+    f"DELETE {_ROW}": "test_direct_writes_stay_refused_without_telling_rows_apart",
+    f"POST {_ROW}/actions/{{action}}": (
+        "test_direct_writes_stay_refused_without_telling_rows_apart"
+    ),
+    f"POST {_IMPORT}": "test_rows_are_not_imported_on_their_own",
+    f"POST {_IMPORT}/{{job_id}}/run": "test_rows_are_not_imported_on_their_own",
+    f"POST {_EXPORT}": "export",
+    f"GET {_EXPORT}/{{job_id}}": "export",
+    f"GET {_EXPORT}/{{job_id}}/download": "export",
+}
+#: Route -> why it can show no row.
+NO_ROWS: dict[str, str] = {
     f"POST {_RESOURCE}/attachments/uploads": "names no row",
-    f"POST {_RESOURCE}": "test_direct_writes_stay_refused",
-    f"POST {_RESOURCE}/bulk": "test_direct_writes_stay_refused",
-    f"PATCH {_ROW}": "test_direct_writes_stay_refused",
-    f"DELETE {_ROW}": "test_direct_writes_stay_refused",
-    f"POST {_ROW}/actions/{{action}}": "test_direct_writes_stay_refused",
     f"GET {_ROW}/children": "tree types only, and a child type is never a tree",
     f"GET {_ROW}/ancestors": "tree types only, and a child type is never a tree",
     "GET /api/v1/settings/{entity}": "singletons only, and a singleton is never a child type",
     "PATCH /api/v1/settings/{entity}": "singletons only, and a singleton is never a child type",
-    "POST /api/v1/import_export/import/{entity}": "writes through create and patch",
-    "POST /api/v1/import_export/import/{entity}/{job_id}/run": "writes through create and patch",
-    "GET /api/v1/import_export/import/{entity}/{job_id}": "the caller's own upload",
-    "GET /api/v1/import_export/import/{entity}/{job_id}/errors": "the caller's own upload",
-    "POST /api/v1/import_export/export/{entity}": "export",
-    "GET /api/v1/import_export/export/{entity}/{job_id}": "export",
-    "GET /api/v1/import_export/export/{entity}/{job_id}/download": "export",
+    f"GET {_IMPORT}/{{job_id}}": "the caller's own upload",
+    f"GET {_IMPORT}/{{job_id}}/errors": "the caller's own upload",
 }
 
 
@@ -996,8 +1052,17 @@ def test_every_entity_route_is_covered() -> None:
         if re.search(r"\{entity(_key)?\}", path) and not path.startswith("/api/v1/meta/")
         for method in item
     }
-    missing = sorted(routes - set(COVERED_ROUTES))
+    missing = sorted(routes - set(COVERED_ROUTES) - set(NO_ROWS))
     assert not missing, f"decide how these routes treat child rows (issue #415): {missing}"
-    assert not sorted(set(COVERED_ROUTES) - routes)
-    named = {name for name in COVERED_ROUTES.values() if name in PATHS}
-    assert named, "the covered routes name the paths above"
+    assert not sorted((set(COVERED_ROUTES) | set(NO_ROWS)) - routes)
+    assert not set(COVERED_ROUTES) & set(NO_ROWS)
+
+
+def test_the_covered_routes_name_what_exists() -> None:
+    """Each value is a path of ``PATHS`` or a test in one of the access test files."""
+    here = Path(__file__).parent
+    tests: set[str] = set()
+    for file in (Path(__file__), here / "test_access_table.py", here / "test_access_sharing.py"):
+        tests |= set(re.findall(r"^async def (test_\w+)\(", file.read_text(), re.MULTILINE))
+    unknown = sorted(set(COVERED_ROUTES.values()) - set(PATHS) - tests)
+    assert not unknown, f"no such path or test: {unknown}"

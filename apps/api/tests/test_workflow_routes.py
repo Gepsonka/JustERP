@@ -222,6 +222,34 @@ async def test_a_transition_needs_the_write_right_to_be_named(shop: dict[str, An
     assert refused.json()["details"]["workflow_actions"] == []
 
 
+async def test_a_read_share_names_no_action(shop: dict[str, Any]) -> None:
+    """The role may submit and take transitions, but not on a document only shared to be read."""
+    document = await _walk(_boss(shop))
+    member = shop["users"]["purchaser"]
+    async with _admin() as admin:
+        await admin.execute(
+            "UPDATE meta.permission SET can_read = false, can_write = true, can_submit = true"
+            " WHERE entity_key = $1 AND role = 'Purchase User'",
+            WIDGET,
+        )
+        await admin.execute(
+            "INSERT INTO core.doc_share"
+            " (tenant_id, entity_key, document_id, shared_with_user_id, can_submit)"
+            " VALUES ($1, $2, $3, $4, TRUE)",
+            shop["tenant_id"],
+            WIDGET,
+            UUID(document["id"]),
+            member["user_id"],
+        )
+    invalidate_all_cached()
+    app = _app_for(member, ("Purchase User",))
+    taken = await _transition(app, document["id"], "Submit for Approval", document["version"])
+    assert taken.status_code == 403, taken.text
+    refused = await _transition(app, document["id"], "submit", document["version"])
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["details"]["workflow_actions"] == []
+
+
 # ---------------------------------------------------------------------------
 # Every other route, with and without a workflow
 # ---------------------------------------------------------------------------
