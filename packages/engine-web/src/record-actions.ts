@@ -51,9 +51,14 @@ export function recordDocLines(doc: unknown, field: string): Record<string, unkn
   );
 }
 
-/** Server `title` (or `message`) from a problem JSON body, else the fallback. */
+/**
+ * The server's own explanation (`detail`) from a problem JSON body: it is in
+ * the reader's language and says what to do, where `title` may only name the
+ * kind of error ("Invalid request"). Without it `title` or `message`, else the
+ * fallback.
+ */
 export function problemMessage(body: Record<string, unknown>, fallback: string): string {
-  for (const key of ["title", "message", "detail"]) {
+  for (const key of ["detail", "title", "message"]) {
     const value = body[key];
     if (typeof value === "string" && value.length > 0) return value;
   }

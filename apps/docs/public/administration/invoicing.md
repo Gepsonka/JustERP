@@ -16,7 +16,7 @@ to pick accounts, fills the posting defaults:
 
 | Setting                | Used by           | Fallback when empty                            |
 | ---------------------- | ----------------- | ---------------------------------------------- |
-| Base currency          | Both              | Country pack currency, then `USD`              |
+| Base currency          | Both              | Company currency, country pack, then `USD`     |
 | Receivable account     | Sales invoices    | First enabled leaf with type `receivable`      |
 | Income account         | Sales lines       | First enabled leaf with root type `Income`     |
 | Tax payable account    | Sales tax         | First enabled leaf, type `tax`, root Liability |
@@ -46,20 +46,111 @@ unqualified if you bill only in the base currency; keep one receivable
 and payable per foreign currency you invoice in, and point Invoice
 Settings at the base-currency ones.
 
-The base currency is an ISO-4217 code (three letters, stored uppercase)
-and, with Master data enabled, must be an active currency. Leave it
-blank to mean “no explicit choice”: the enabled country pack’s currency
-is used, then USD. A draft keeps its resolved base snapshot until the
-tenant base, its currency or its posting date changes; when the base
-changes, the exchange rate is re-resolved from Currency Rates rather than
-keeping the old rate. The Payments
-module reads it as the ledger base for payment postings; its advance
-account is configured separately in [Payment
-Settings](./payments.md). The general
-ledger's base legs are always kept with two decimals; the transaction
-currency's own places drive the invoice amounts. Change the base
-currency only before the first posting in a new deployment: the ledger
-does not re-value history.
+The base currency is described in [the next section](#choosing-the-base-currency).
+The Payments module reads it as the ledger base for payment postings; its
+advance account is configured separately in [Payment
+Settings](./payments.md).
+
+## Choosing the base currency
+
+The base currency is the currency your books are kept in: every amount in the
+general ledger is stated in it. It is set once per tenant, in **Base currency**
+on Invoice Settings, as an ISO-4217 code (three letters, stored uppercase) that
+with Master data enabled must be an active currency. The ledger keeps two
+decimals in it; a document's own currency drives the document's amounts.
+
+**While the field is blank**, the page says which currency is in force and why.
+The first of these that is set decides:
+
+1. the **Currency** of the company (with several companies: of the oldest one);
+2. the currency of the enabled country pack for that company's country;
+3. `USD`. This is only a default: nobody chose it.
+
+With Master data enabled, a company currency that is not active there is
+skipped.
+
+**Choose it before the first posting.** Until then you can change it as often as
+you like, with two things to know about drafts in a foreign currency:
+
+- **Invoices and payments** take a new rate from Currency Rates when you submit
+  them. Without one the submit is refused: save the draft, which clears the old
+  rate, and enter the rate against the new base.
+- **Journal entries** keep the amounts you converted yourself. The change is
+  therefore refused while there are such drafts, and the message says how many.
+  Delete them, change the currency and enter them again. A change that comes
+  from the company or a country pack while the field is blank is not checked
+  this way: look at these drafts yourself.
+
+**A posting fixes it.** The currency in force is written into Invoice Settings,
+and changing the company or a country pack no longer moves it:
+
+| Posting                                        | Fixes                                                                                     |
+| ---------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| An invoice or a payment                        | The currency in force, also the `USD` default: the document shows it as its base currency |
+| A journal entry or any other ledger entry      | The currency in force if somebody chose it, not the `USD` default                         |
+| Enabling Invoicing when the ledger has entries | The same as a journal entry                                                               |
+
+From then on no change is accepted, from the form, the API, a configuration
+apply or module code. That includes books in which every posting was cancelled:
+the cancelled entries stay in the ledger. If you only tried the system out in
+the wrong currency, start again with a new tenant. A configuration file that
+leaves the base currency blank still applies and does not change it; one
+exported before the first posting reports a conflict first, like any other
+setting changed since, and needs `--force`. Stock
+movements do not fix it: they carry quantities, not money.
+
+**If the ledger has entries and nobody chose a currency**, for example because
+Accounting was used first, you can still choose one. The page says so. The
+existing amounts then count as being in the chosen currency, without
+conversion, and the choice is final. You can also fill in the currency of the
+company instead. It then applies, the next posting fixes it, and the settings
+accept no other one: to use another currency, change the currency of the company
+first.
+
+**A company that only bills in another currency** should set the base currency
+here before its first posting. Otherwise the **Currency** of the company also
+decides the currency of the books.
+
+### When a company really changes its currency
+
+The old books stay as they are, and the new currency starts new books in a new
+tenant. Open invoices are entered there again against an account for opening
+balances, so that they can be paid without counting the sale, the cost or the
+tax twice.
+
+1. **Finish the old books:** post what belongs to the period, close it and close
+   the fiscal year. Keep this tenant for reporting and audits, and record no
+   more payments in it.
+2. **Set up a new tenant** and choose the new base currency before anything is
+   posted. Add an account **Opening balances** (root type Equity).
+3. **Enter the closing balances** as one journal entry, converted at the rate
+   your accountant or the law prescribes. Leave out what customers and
+   suppliers owe on the open invoices, and put the difference on **Opening
+   balances**. Also leave out prepayments that no invoice has used yet, from
+   customers and to suppliers, together with their bank money: they follow in
+   step 5.
+4. **Enter each open invoice again**, dated on the day of the changeover:
+   - the same customer or supplier and due date, and the old invoice number in
+     **Source reference**. If the invoice is already overdue, use the day of the
+     changeover as the due date and keep the original one in **Remarks**;
+   - one line with the amount still open, tax included, and **Opening balances**
+     as its income or expense account;
+   - no tax: it belongs to the old books. With a country pack, choose a tax
+     category that adds none;
+   - in the new currency at the converted amount, or, if it stays payable in
+     another currency, in that one with the rate that gives the converted amount.
+5. **Enter each unused prepayment** as a payment dated on the day of the
+   changeover, without an allocation: **Receive** from a customer, **Pay** to a
+   supplier. It goes to the advance account in Payment Settings. When the invoice
+   comes, cancel and amend the payment and allocate it to the invoice; the period
+   of the changeover must be open for that.
+6. **Check the balances** now: Opening balances is zero, and the bank matches the
+   closing balance. Post a rounding difference to Exchange Gain/Loss.
+7. **Record payments** on these invoices as usual, with **Register payment**.
+
+Do not send the re-entered invoices to anybody: the original with its number
+stays the valid one. A journal entry cannot replace step 4, because its lines
+name a party but no invoice, so nothing could be paid against them.
 
 ## Exchange rates
 

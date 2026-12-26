@@ -30,6 +30,12 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
 Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
 
+- Base currency in force (issue #443): the additive path
+  `GET /api/v1/invoicing/base-currency` returns the currency, where it comes
+  from (`settings`, `company`, `country_pack` or `default`), the company, and
+  whether the ledger has entries. It requires read on
+  `invoicing.InvoiceSettings`.
+
 - Baseline (issue #60): 4 conversion paths — make a Sales Invoice from
   a submitted Sales Order or Delivery Note and a Purchase Invoice from
   a submitted Purchase Order or Purchase Receipt, with optional partial
