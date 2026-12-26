@@ -232,7 +232,7 @@ async def list_shares(
     responses={
         204: {"description": "Share revoked."},
         403: {"description": "Missing the share right."},
-        404: {"description": "Unknown share or document."},
+        404: {"description": "Unknown share."},
     },
 )
 async def delete_share(
