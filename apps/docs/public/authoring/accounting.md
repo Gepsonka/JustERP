@@ -171,8 +171,9 @@ liabilities and equity), and `net` is always `debit - credit`. Pass
 `exclude_closing=True` for P&L and trial-balance movement lines; the
 closing-journal link also excludes the reversals of a cancelled closing
 journal, so a reopened year reads like an open one. CSV downloads are
-plain `GET /api/v1/accounting/statements/<kind>/export` responses on the
-same permission and range; their headers are fixed English field labels
+plain `GET /api/v1/accounting/statements/<kind>/export` responses over the
+same range; they need `export` on `accounting.GLEntry` besides `read`, and each
+statement says in `can_export` whether the caller holds it. Their headers are fixed English field labels
 and their cells are formula-neutralized for spreadsheets. The reporting
 module's job-based exports are not needed for a statement-sized result.
 

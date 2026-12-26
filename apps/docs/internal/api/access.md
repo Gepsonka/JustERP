@@ -143,6 +143,13 @@ SDK's `ensure_document_right` all call it:
 - **Printing, exporting and commenting** show or add to what the user reads
   already. Printing and exporting need their own right on the type; a comment
   needs `read`, and only its author changes it.
+- **Bulk files** check `export` where they are made and again where they are
+  fetched (#492): `erp_import_export/access.py` for lists,
+  `erp_reporting/access.py` for reports (on every type shown), the statement
+  downloads of accounting on `accounting.GLEntry`. A list request, a report on
+  screen and the MCP tools need `read` only. The entity meta says in
+  `caller_rights.export` whether to offer a button. A new route that hands out
+  many records as a file asks for `export` too.
 - **Owner-only grants** are judged by uploads and removals of files, shares,
   the flow actions (`make-order`, `make-delivery`, `make-invoice`, ...) and
   hooks of some modules. The generic `PATCH`, submit, delete and the other

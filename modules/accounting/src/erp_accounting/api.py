@@ -570,7 +570,7 @@ class TrialBalanceStatementResponse(BaseModel):
 
     kind: str = Field(default="trial_balance", description="Statement kind")
     currency: str | None = Field(default=None, description="Ledger base currency when known")
-    can_export: bool = Field(description="Whether the caller may download it as CSV")
+    can_export: bool = Field(default=False, description="Whether the caller may download it as CSV")
     columns: list[StatementPeriodResponse] = Field(description="Statement columns in order")
     rows: list[TrialBalanceStatementRow] = Field(description="Account rows in tree order")
     total_opening_debit: list[str] = Field(description="Opening debit totals per column")
@@ -607,7 +607,7 @@ class ProfitAndLossStatementResponse(BaseModel):
 
     kind: str = Field(default="profit_loss", description="Statement kind")
     currency: str | None = Field(default=None, description="Ledger base currency when known")
-    can_export: bool = Field(description="Whether the caller may download it as CSV")
+    can_export: bool = Field(default=False, description="Whether the caller may download it as CSV")
     columns: list[StatementPeriodResponse] = Field(description="Statement columns in order")
     rows: list[ProfitAndLossRow] = Field(description="Account rows in tree order")
     income_total: list[str] = Field(description="Income totals per column")
@@ -647,7 +647,7 @@ class BalanceSheetStatementResponse(BaseModel):
 
     kind: str = Field(default="balance_sheet", description="Statement kind")
     currency: str | None = Field(default=None, description="Ledger base currency when known")
-    can_export: bool = Field(description="Whether the caller may download it as CSV")
+    can_export: bool = Field(default=False, description="Whether the caller may download it as CSV")
     columns: list[StatementPeriodResponse] = Field(description="As-of columns in order")
     rows: list[BalanceSheetRow] = Field(description="Account rows in tree order")
     total_assets: list[str] = Field(description="Asset totals per column")

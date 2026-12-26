@@ -77,22 +77,78 @@ and the final document-visibility check — naming which layer allowed
 or denied. Only tenant admins may use it, and only for users of their
 own tenant.
 
-## The roles that exist today
+## Exporting
 
-| Role          | Scope                           | What it can do                                                  |
-| ------------- | ------------------------------- | --------------------------------------------------------------- |
-| Tenant Admin  | every record type in the tenant | Everything, including customizing fields and deleting records.  |
-| Sales User    | Customers                       | Read, create, and edit customers.                               |
-| Sales Manager | Customers                       | Everything a Sales User can do, plus delete, export, and print. |
+Seeing records and taking them away in bulk are two different rights. Whoever
+may read a list can page through it on screen; the **export** right decides who
+may have it as a file. It is checked by the server, and the web app shows the
+buttons only to people who hold it:
 
-On Companies and Comments only Tenant Admin has rights today. The submit
-and cancel grants exist in the metadata but do nothing yet, because no
-shipped record type uses the submit lifecycle (see
-[Working with documents](../working-with-documents.md)).
+| What leaves                                                                                            | Right it needs                                                                           |
+| ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| **Export** on a list                                                                                   | `export` on the record type                                                              |
+| CSV and XLSX of a saved report                                                                         | `export` on **every** record type the report shows, linked ones included                 |
+| **Export CSV** on Trial Balance, Profit and Loss and Balance Sheet                                     | `export` on General Ledger entries                                                       |
+| Printing a document or a list, and printing labels                                                     | `print` (see [Printing](../modules/printing.md)); a list print holds what the list shows |
+| [Personal data export](../modules/compliance.md) and configuration as code                             | the Tenant Admin role                                                                    |
+| Reports and dashboards on screen, lists, and requests of the API or an [AI agent](../api/ai-agents.md) | `read`: they answer page by page, not as a file                                          |
 
-Field-level tiers (permlevels) and per-record rules exist in the platform
-design, but no shipped module restricts individual fields or individual
-records today — rights are per record type per role.
+If a grant gives `export` only on a person's own records, their list export
+holds only those, and report and statement files, which cannot be split that
+way, are refused.
+
+The right is checked again when the file is made and when it is fetched.
+Somebody who lost it in the meantime, or may no longer see something in the
+file, gets nothing.
+
+## The roles that ship
+
+Roles come with the modules, so a tenant has those of the modules in its build.
+The table says what each may do on the record types of the module named. "All
+rights" means read, create, edit, delete, export and print, plus submit and
+cancel on record types that have them. Every right except the ones named is
+missing: a role whose row does not say **export** cannot export.
+
+| Role                          | On                                            | What it can do                                                                                                                                                                     |
+| ----------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tenant Admin                  | every module                                  | All rights, and customizing fields. Records the system writes itself (ledgers, balances, computed taxes) can be read and exported, not edited.                                     |
+| Sales Manager                 | CRM, Sales                                    | All rights.                                                                                                                                                                        |
+| Sales Manager                 | Reporting                                     | Read, create, edit, delete and export reports and dashboards.                                                                                                                      |
+| Sales User                    | CRM, Sales                                    | Read and create everything, edit their own records, submit orders and delivery notes.                                                                                              |
+| Sales User                    | Reporting                                     | Read and create reports and dashboards.                                                                                                                                            |
+| Stock Manager                 | Inventory, Labels                             | All rights; stock levels and the stock ledger can be read and exported.                                                                                                            |
+| Stock User                    | Inventory                                     | Read everything, create and submit stock entries, edit their own, print items and stock entries.                                                                                   |
+| Stock User                    | Sales                                         | Read everything, create and submit delivery notes, edit their own.                                                                                                                 |
+| Purchase Manager              | Purchasing                                    | All rights; reads the purchasing settings.                                                                                                                                         |
+| Purchase User                 | Purchasing                                    | Read and create everything, edit their own records, submit receipts.                                                                                                               |
+| Director                      | Purchasing                                    | Read everything, edit and approve purchase orders above the limit.                                                                                                                 |
+| Accounts Manager              | Accounting                                    | All rights; fiscal periods can be edited, the general ledger and account balances only read and exported.                                                                          |
+| Accounts Manager              | Exchange rates, Hungarian tax                 | Read; exports exchange rates.                                                                                                                                                      |
+| Accounts User                 | Accounting                                    | Read everything, create and submit journal entries, edit their own.                                                                                                                |
+| Invoicing Manager             | Invoicing                                     | All rights; edits the invoice settings. Tax lines can be read and exported.                                                                                                        |
+| Invoicing Manager             | Hungarian tax                                 | Read.                                                                                                                                                                              |
+| Invoicing User                | Invoicing                                     | Read everything, create and submit invoices, edit their own.                                                                                                                       |
+| Payments Manager              | Payments                                      | Read, create, edit, delete and export everything; submit, cancel and print payments; edit the payment settings.                                                                    |
+| Payments User                 | Payments                                      | Read everything, create and submit payments, edit their own.                                                                                                                       |
+| Bank Reconciliation           | Payments                                      | Read everything, create and edit bank accounts and statements, delete statements.                                                                                                  |
+| Administrator, System Manager | Master data, Exchange rates                   | All rights on master data; read and export exchange rates, edit their settings and start a fetch. They also open **Access control**, but have no rights on other modules' records. |
+| All (every member)            | Master data, Exchange rates, Labels, Printing | Read. Printing labels is included.                                                                                                                                                 |
+
+Companies, comments, tax settings, notification templates and webhook
+subscriptions belong to Tenant Admin alone. Comments on a document are open to
+everybody who may read the document; see
+[Working with documents](../working-with-documents.md).
+
+"Edit their own" means the records a person created: what somebody else created
+is read-only for them. The **submit** and **cancel** rights matter for journal
+entries, stock entries, sales and purchase invoices, payments, purchase orders
+and receipts, sales orders and delivery notes; other record types have no such
+step.
+
+Of the shipped record types only the print log uses a higher permission level:
+which document was printed, in which version, and the error are at level 1, and
+only Tenant Admin sees them there. No per-record rules are shipped. A tenant
+can add both.
 
 ## Managing access (admin UI)
 

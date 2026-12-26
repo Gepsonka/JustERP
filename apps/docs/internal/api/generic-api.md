@@ -137,9 +137,15 @@ Security notes: CSV delimiter sniffing is limited to comma, semicolon
 and tab; XLSX parsing is read-only with external entities disabled;
 export cells starting with `=`, `+`, `-`, `@`, tab or CR are prefixed
 with a single quote; error messages never carry other tenants' data; the
-upload endpoints share the expensive-endpoint rate limit. The generic
-`export` right in the vocabulary is not separately enforced — export
-requires the same read access as the list.
+upload endpoints share the expensive-endpoint rate limit.
+
+Rights (`erp_import_export/access.py`): an export needs `export` on the type
+besides `read`; with an owner-only grant it is limited to the caller's own
+records. An upload needs `create`, a run `create` or `write` by its mode, and every row
+is checked again by the write path. A job is visible to its requester and to
+Tenant Admin, anything else is `404`. The run and the download check the
+rights anew, and the download also compares the exported fields and record
+ids with what the caller may see now (`transfer_job.shown`).
 
 ## Aggregate
 

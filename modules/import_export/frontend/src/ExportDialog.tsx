@@ -46,6 +46,11 @@ function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
   return error instanceof Error ? error.message : t("import_export.export.failed");
 }
 
+const FORMATS = [
+  { value: "csv", label: "CSV" },
+  { value: "xlsx", label: "XLSX" },
+] as const;
+
 export function ExportDialog({
   entity,
   entityLabel,
@@ -164,14 +169,12 @@ export function ExportDialog({
                 onValueChange={(value) => setFormat(value === "xlsx" ? "xlsx" : "csv")}
                 className="flex gap-4"
               >
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem id="export-csv" value="csv" />
-                  <Label htmlFor="export-csv">CSV</Label>
-                </div>
-                <div className="flex items-center gap-2">
-                  <RadioGroupItem id="export-xlsx" value="xlsx" />
-                  <Label htmlFor="export-xlsx">XLSX</Label>
-                </div>
+                {FORMATS.map(({ value, label }) => (
+                  <div key={value} className="flex items-center gap-2">
+                    <RadioGroupItem id={`export-${value}`} value={value} />
+                    <Label htmlFor={`export-${value}`}>{label}</Label>
+                  </div>
+                ))}
               </RadioGroup>
             </fieldset>
 

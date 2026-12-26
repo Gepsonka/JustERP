@@ -406,7 +406,7 @@
     },
     "/api/v1/reporting/runs/{run_id}/download": {
       "get": {
-        "description": "Hand out the short-lived S3 link for a finished run (requester only).",
+        "description": "Hand out the short-lived S3 link for a finished run.\n\nOnly to its requester or a Tenant Admin, and only while they may still\nexport what it shows; everything else is a 404.",
         "operationId": "download_report_run_api_v1_reporting_runs__run_id__download_get",
         "parameters": [
           {
