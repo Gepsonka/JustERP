@@ -50,7 +50,7 @@ class TenantMembership(BaseModel):
         "instead of a raw UUID input."
     ),
     responses={
-        200: {"description": "Membership list (possibly empty for service accounts)."},
+        200: {"description": "Membership list."},
         401: {"description": "Missing or invalid token."},
     },
 )
@@ -95,7 +95,7 @@ async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
     ),
     responses={
         204: {"description": "Active tenant switched."},
-        401: {"description": "Missing/invalid token, or a service account."},
+        401: {"description": "Missing or invalid token."},
         403: {"description": "Not a member of the requested tenant."},
         422: {"description": "Request body is not a valid tenant id."},
     },

@@ -3015,7 +3015,7 @@ Request body: `SwitchTenantRequest`
 | Status | Description |
 | --- | --- |
 | `204` | Active tenant switched. |
-| `401` | Missing/invalid token, or a service account. |
+| `401` | Missing or invalid token. |
 | `403` | Not a member of the requested tenant. |
 | `422` | Request body is not a valid tenant id. |
 
@@ -3031,7 +3031,7 @@ Tags: `session`
 
 | Status | Description |
 | --- | --- |
-| `200` | Membership list (possibly empty for service accounts). |
+| `200` | Membership list. |
 | `401` | Missing or invalid token. |
 
 ## `/api/v1/settings/{entity}`

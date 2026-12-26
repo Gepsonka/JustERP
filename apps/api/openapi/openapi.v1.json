@@ -19792,7 +19792,7 @@
             "description": "Active tenant switched."
           },
           "401": {
-            "description": "Missing/invalid token, or a service account."
+            "description": "Missing or invalid token."
           },
           "403": {
             "description": "Not a member of the requested tenant."
@@ -19829,7 +19829,7 @@
                 }
               }
             },
-            "description": "Membership list (possibly empty for service accounts)."
+            "description": "Membership list."
           },
           "401": {
             "description": "Missing or invalid token."
