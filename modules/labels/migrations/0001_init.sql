@@ -108,7 +108,6 @@ CREATE TABLE labels.print_job (
     label_count BIGINT NOT NULL,
     status TEXT DEFAULT 'queued' NOT NULL,
     pinned JSONB DEFAULT '{}' NOT NULL,
-    warnings JSONB DEFAULT '[]' NOT NULL,
     error TEXT,
     result_key TEXT,
     result_size BIGINT,

@@ -30,7 +30,12 @@ open.
 5. Correct the copies where needed; `0` leaves a line out. Click **Print**.
 
 The file is made in the background and downloaded when it is ready. If the
-dialog is closed earlier, the file waits in the print log.
+dialog is closed earlier, the file waits in the print log. The dialog stops
+asking after a minute and a half and says so; the print goes on.
+
+Fixed texts such as "To:", dates and numbers are in the language of the
+document, or else of the company, not of the person who prints. The label is
+read by others, so it looks the same whoever prints it.
 
 ### From a list
 
@@ -68,6 +73,7 @@ The dialog shows what is wrong with a label before you print it.
 | The text does not fit                                      | The text was cut off at the smallest allowed size. You can still print.             |
 | The barcode may be too small to scan                       | The bars are thinner than a scanner needs. Use a larger label or a DataMatrix.      |
 | No value for the barcode                                   | The field is empty, so the label has no barcode.                                    |
+| The field no longer exists                                 | Its value stays empty. Remove the field from the template.                          |
 | Sticks out of the label                                    | A part of the template lies outside this label size.                                |
 | The barcode does not fit, or the value cannot be a barcode | An error: this label cannot be printed. Set its copies to `0` or correct the value. |
 
@@ -77,13 +83,21 @@ digit.
 ## Limits
 
 One print can have 500 different labels, 1,000 copies of each and 5,000 labels
-altogether.
+altogether. Very large labels full of barcodes reach a limit earlier, because
+they take long to draw; the dialog then asks you to print fewer rows. A text is
+cut after 2,000 characters.
+
+You can have ten prints waiting at the same time.
 
 ## The print log
 
 **Administration > Label Print Log** shows who printed what, when, on which
 label and how many. You see your own prints and can download their files again;
 people who manage templates see everybody's prints, but not their files.
+
+A print that failed says why. One that has waited for half an hour, for example
+because the server was down, fails as well: print it again. The log keeps who
+printed what, but no printed values.
 
 If you may no longer read one of the printed documents, you cannot download its
 labels either.
@@ -101,7 +115,7 @@ drawing on the form shows what the measures mean.
 - **Orientation:** landscape turns the print by 90 degrees, for labels that
   come out of the printer sideways.
 
-Switch on **Disabled** for a size you no longer use.
+Switch on **Disabled** for a size you no longer use. Nobody can print on it then.
 
 ## Templates
 

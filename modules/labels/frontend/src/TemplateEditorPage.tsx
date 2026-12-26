@@ -486,7 +486,10 @@ function EditorPreview({
               <ul className="flex flex-col gap-1" aria-label={t("labels.print.problems")}>
                 {preview.data.issues.map((issue) => (
                   <IssueLine key={`${issue.element}:${issue.code}`} level={issue.level}>
-                    <span className="font-medium">{nameOf(issue.element)}:</span> {issueText(issue)}
+                    {issue.element !== "" ? (
+                      <span className="font-medium">{nameOf(issue.element)}: </span>
+                    ) : null}
+                    {issueText(issue)}
                   </IssueLine>
                 ))}
               </ul>

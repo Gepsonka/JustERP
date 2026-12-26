@@ -258,9 +258,21 @@ def _stock_of(document: Mapping[str, Any]) -> Stock:
     return parse_stock(raw)
 
 
-async def load_stock(engine: EngineHandle, stock_id: UUID) -> tuple[str, Stock]:
-    """Title and measures of a stock the caller may read."""
+async def load_stock(
+    engine: EngineHandle, stock_id: UUID, *, to_print: bool = False
+) -> tuple[str, Stock]:
+    """Title and measures of a stock the caller may read.
+
+    ``to_print`` refuses a disabled one; its template can still be edited.
+    """
     document = await read_document(engine, LABEL_STOCK, stock_id)
+    if to_print and document.get("disabled"):
+        raise errors.ValidationError(
+            f"the label size {document['title']} is disabled",
+            code="labels.error.stock_disabled",
+            params={"title": str(document["title"])},
+            field_errors=[{"field": "stock_id", "message": "disabled"}],
+        )
     return str(document["title"]), _stock_of(document)
 
 

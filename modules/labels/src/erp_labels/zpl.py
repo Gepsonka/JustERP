@@ -11,7 +11,7 @@ Text and barcodes go out as pictures (``^GFA``), not as ZPL text fields:
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from itertools import groupby
 from typing import Final
 
@@ -133,8 +133,17 @@ def _across(labels: Sequence[tuple[Label, int]], columns: int) -> Iterator[tuple
         yield row, 1
 
 
-def render_zpl(labels: Sequence[tuple[Label, int]], stock: Stock, dpi: int) -> bytes:
-    """The labels with their number of copies as one ZPL file for a roll."""
+def render_zpl(
+    labels: Sequence[tuple[Label, int]],
+    stock: Stock,
+    dpi: int,
+    *,
+    check: Callable[[int], None] = lambda _size: None,
+) -> bytes:
+    """The labels with their number of copies as one ZPL file for a roll.
+
+    ``check`` gets the size so far after every row and may raise to stop.
+    """
     scale = DOTS_PER_MM[dpi]
     cache: dict[int, list[tuple[int, int, str]]] = {}
 
@@ -144,7 +153,10 @@ def render_zpl(labels: Sequence[tuple[Label, int]], stock: Stock, dpi: int) -> b
         return cache[id(label)]
 
     out = []
+    size = 0
     for row, copies in _across(labels, stock.columns):
         text = _format([fields(label) for label in row], stock, scale)
         out.append(f"{text}\n^PQ{min(copies, _MAX_COPIES)}\n^XZ\n")
+        size += len(out[-1])
+        check(size)
     return "".join(out).encode("ascii")

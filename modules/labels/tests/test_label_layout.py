@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import time
 from typing import Any
 
 import pytest
@@ -155,6 +156,25 @@ def test_text_alignment(align: str, share: float) -> None:
     assert isinstance(text, Text)
     free = 30 - text_width("db", bold=False) * 12 * MM_PER_POINT
     assert text.x == pytest.approx(free * share)
+
+
+@pytest.mark.parametrize(
+    "value", ["alma " * 20_000, "W" * 100_000, "a\n" * 50_000], ids=["words", "word", "lines"]
+)
+@pytest.mark.parametrize("wrap", [False, True])
+def test_huge_text_is_cut_quickly(value: str, wrap: bool) -> None:
+    started = time.perf_counter()
+    label = lay_out({**FIELD, "wrap": wrap, "min_font_size": 5}, value)
+    assert time.perf_counter() - started < 1
+    assert ("overflow", "warning") in codes(label)
+    assert lines(label)[-1].endswith("…")
+    assert sum(map(len, lines(label))) < 500
+
+
+def test_text_beyond_the_limit_is_reported_even_if_the_rest_fits() -> None:
+    label = lay_out({**FIELD, "wrap": True, "height": 25}, "Csavar" + " " * 3000 + "M8")
+    assert lines(label) == ["Csavar…"]
+    assert codes(label) == [("overflow", "warning")]
 
 
 def test_missing_glyph_is_reported() -> None:

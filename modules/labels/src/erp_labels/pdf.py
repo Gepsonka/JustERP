@@ -8,7 +8,7 @@ a small file.
 from __future__ import annotations
 
 import io
-from collections.abc import Iterator, Sequence
+from collections.abc import Callable, Iterator, Sequence
 
 from reportlab.lib.units import mm
 from reportlab.pdfbase import pdfmetrics
@@ -59,12 +59,18 @@ def _slots(stock: Stock, start: int) -> Iterator[tuple[bool, float, float]]:
 
 
 def render_pdf(
-    labels: Sequence[tuple[Label, int]], stock: Stock, *, title: str, start: int = 1
+    labels: Sequence[tuple[Label, int]],
+    stock: Stock,
+    *,
+    title: str,
+    start: int = 1,
+    check: Callable[[int], None] = lambda _size: None,
 ) -> bytes:
     """The labels with their number of copies as one PDF.
 
     ``start`` is the first free label of a partly used sheet, counted from
-    the top left, row by row.
+    the top left, row by row. ``check`` is called after every different label
+    and once with the size of the file; it may raise to stop.
     """
     page = (
         (stock.roll_width, stock.height_mm) if stock.kind == "roll" else PAGE_SIZES[stock.page_size]
@@ -87,6 +93,7 @@ def render_pdf(
         canvas.beginForm(form, 0, 0, label.width * mm, label.height * mm)
         _draw(canvas, label)
         canvas.endForm()
+        check(0)
         for _ in range(copies):
             new_page, left, top = next(slots)
             if new_page and started:
@@ -101,4 +108,5 @@ def render_pdf(
             canvas.doForm(form)
             canvas.restoreState()
     canvas.save()
+    check(buffer.tell())
     return buffer.getvalue()

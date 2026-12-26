@@ -6,10 +6,10 @@ requires-python = ">=3.12"
 # The platform never carries a module's libraries (ARCHITECTURE.md §9.11).
 # `reportlab` (BSD) writes the PDF, `pystrich` (Apache-2.0, pure Python)
 # encodes all four barcode types, Pillow turns text and codes into the dots of
-# a ZPL label and of the preview. `font-roboto` (Apache-2.0) only carries the
-# font files: PDF, ZPL and preview draw the same glyphs on every machine, so
-# nothing depends on the fonts of the host or the printer.
-dependencies = ["font-roboto==0.0.1", "pillow>=13.0", "pystrich>=0.21", "reportlab>=5.2"]
+# a ZPL label and of the preview. The font files are part of the module
+# (`erp_labels/assets`), so PDF, ZPL and preview draw the same glyphs on every
+# machine and nothing depends on the fonts of the host or the printer.
+dependencies = ["pillow>=13.0", "pystrich>=0.21", "reportlab>=5.2"]
 
 # Test only: `zxing-cpp` (Apache-2.0) reads the generated codes back, `pypdf`
 # (BSD-3-Clause) reads the generated PDFs; no production code imports them.

@@ -428,7 +428,7 @@ async def make_shop(admin: asyncpg.Connection, tag: str) -> Shop:
     )
 
 
-async def run_job(tenant_id: UUID, job_id: str) -> dict[str, Any]:
+async def run_job(tenant_id: UUID, job_id: str, *, attempts: int = 0) -> dict[str, Any]:
     """Let the worker handle a queued job, in a transaction like the real one."""
     event = WorkerEvent(
         event_id=uuid.uuid4(),
@@ -437,6 +437,7 @@ async def run_job(tenant_id: UUID, job_id: str) -> dict[str, Any]:
         entity_key="labels.PrintJob",
         document_id=UUID(job_id),
         payload={"job_id": job_id},
+        attempts=attempts,
     )
     pool = await get_pool()
     async with engine_transaction_for_job(tenant_id=tenant_id, pool=pool) as tx:

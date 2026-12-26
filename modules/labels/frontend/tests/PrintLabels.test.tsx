@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import { PrintLabelsFormAction, PrintLabelsToolbar } from "../src/PrintLabelsButton.js";
@@ -155,11 +155,33 @@ describe("print labels", () => {
   });
 
   it("says when the job failed and downloads nothing", async () => {
-    serve(api({ [`GET ${API}/jobs/job`]: { ...JOB, status: "failed", error: "x" } }));
+    serve(api({ [`GET ${API}/jobs/job`]: { ...JOB, status: "failed", error: "no_file" } }));
     const user = await openList();
     await user.click(screen.getByRole("button", { name: "Print" }));
-    expect(await screen.findByText(/could not be made/)).toBeVisible();
+    expect(await screen.findByText(/could not be made or stored/)).toBeVisible();
     expect(click).not.toHaveBeenCalled();
+  });
+
+  it("stops asking after a while, says so, and asks again when told to", async () => {
+    const calls = serve(api({ [`GET ${API}/jobs/job`]: JOB }));
+    const asked = (): number => calls.filter((call) => call.path === `${API}/jobs/job`).length;
+    await openList();
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      fireEvent.click(screen.getByRole("button", { name: "Print" }));
+      await act(() => vi.advanceTimersByTimeAsync(30_000));
+      expect(screen.getByRole("status")).toHaveTextContent("Waiting for the label service");
+      await act(() => vi.advanceTimersByTimeAsync(120_000));
+      expect(screen.getByRole("status")).toHaveTextContent("takes longer than usual");
+      const before = asked();
+      await act(() => vi.advanceTimersByTimeAsync(60_000));
+      expect(asked()).toBe(before);
+      fireEvent.click(screen.getByRole("button", { name: "Check again" }));
+      await act(() => vi.advanceTimersByTimeAsync(10_000));
+      expect(asked()).toBeGreaterThan(before + 5);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("shows why the rows cannot be listed", async () => {

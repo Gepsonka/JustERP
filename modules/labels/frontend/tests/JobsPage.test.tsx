@@ -28,7 +28,7 @@ it("logs who printed what and offers only one's own finished files", async () =>
     "GET /api/v1/m/labels/jobs": [
       JOB,
       { ...JOB, id: "2", requested_by: "Bence", own: false },
-      { ...JOB, id: "3", requested_by: "Kata", status: "failed", error: "does not fit" },
+      { ...JOB, id: "3", requested_by: "Kata", status: "failed", error: "too_heavy" },
     ],
   });
   show(<JobsPage />);
@@ -38,7 +38,7 @@ it("logs who printed what and offers only one's own finished files", async () =>
   expect(within(mine).getByRole("button", { name: "Download Item label" })).toBeVisible();
   for (const [name, text] of [
     ["Bence", "Done"],
-    ["Kata", "does not fit"],
+    ["Kata", "Too much work for one print"],
   ] as const) {
     const row = screen.getByText(name).closest("tr") as HTMLElement;
     expect(row).toHaveTextContent(text);

@@ -82,7 +82,7 @@ def _bars(pattern: str, *, left: int, right: int, text: str) -> Symbol:
 
 def _ean13(value: str) -> Symbol:
     if len(value) != MAX_DATA["ean13"] or not (value.isascii() and value.isdigit()):
-        raise BarcodeError("ean13_digits", "an EAN-13 code has 13 digits", value=value)
+        raise BarcodeError("ean13_digits", "an EAN-13 code has 13 digits", value=value[:40])
     expected = ean13_check_digit(value)
     if int(value[12]) != expected:
         raise BarcodeError(
@@ -96,7 +96,8 @@ def _ean13(value: str) -> Symbol:
     return _bars(pattern, left=11, right=7, text=value)
 
 
-@lru_cache(maxsize=2048)
+# A large QR code has thousands of marks: keep a few, for equal labels in a row.
+@lru_cache(maxsize=32)
 def encode(symbology: str, value: str) -> Symbol:
     """Encode ``value``; :class:`BarcodeError` when it is not valid."""
     if len(value) > MAX_DATA[symbology] and symbology != "ean13":

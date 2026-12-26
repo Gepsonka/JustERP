@@ -92,7 +92,9 @@ export function JobsPage(): JSX.Element {
                     {t(`labels.jobs.status.${job.status}`)}
                   </StatusBadge>
                   {job.error !== null ? (
-                    <span className="block text-xs text-destructive">{job.error}</span>
+                    <span className="block text-xs text-destructive">
+                      {t(`labels.jobs.error.${job.error}`)}
+                    </span>
                   ) : null}
                 </TableCell>
                 <TableCell>

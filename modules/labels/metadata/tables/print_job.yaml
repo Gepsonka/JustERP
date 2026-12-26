@@ -25,7 +25,6 @@ columns:
     options: { choices: [queued, rendering, done, failed] }
     default: queued
   - { name: pinned, type: json, default: {} }
-  - { name: warnings, type: json, default: [] }
   - { name: error, type: text }
   - { name: result_key, type: data }
   - { name: result_size, type: int }

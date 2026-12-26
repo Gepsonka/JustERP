@@ -5,11 +5,16 @@ from __future__ import annotations
 import base64
 import io
 import json
+import socket
+import time
 import uuid
 from typing import Any
 
 import pytest
+from erp_core.db import engine_transaction_for_job, get_pool
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_labels import jobs
+from erp_worker.runner import HandlerContext
 from labels_helpers import API, Shop, call, pdf_text, print_file, read_zpl, run_job, scan
 from PIL import Image, ImageChops
 from pypdf import PdfReader
@@ -159,6 +164,18 @@ async def test_print_language_follows_the_tenant(shop: Shop) -> None:
     assert "2026. dec. 20." in text
 
 
+async def test_label_does_not_depend_on_who_prints(shop: Shop) -> None:
+    """The label is read by others: the goods get the company's language."""
+    await shop.admin_connection.execute(
+        "UPDATE core.tenant_member SET language = 'hu' WHERE tenant_id = $1", shop.tenant_id
+    )
+    key = await add_template(
+        shop, {**FIELD, "id": "to", "value": "doc.uom", "prefix": {"en": "To: ", "hu": "Címzett: "}}
+    )
+    data = await print_file(shop, shop.worker, template=key)
+    assert "To: db" in pdf_text(data)
+
+
 async def test_barcode_value_is_for_machines(shop: Shop) -> None:
     await shop.admin_connection.execute(
         "UPDATE core.tenant SET default_language = 'hu' WHERE id = $1", shop.tenant_id
@@ -273,6 +290,62 @@ async def test_disabled_template_does_not_print(shop: Shop) -> None:
     await call(shop.worker, "POST", f"{API}/jobs", status=404, json=shop.request())
 
 
+async def test_disabled_size_does_not_print(shop: Shop) -> None:
+    await shop.admin_connection.execute(
+        "UPDATE labels.label_stock SET disabled = true WHERE id = $1",
+        uuid.UUID(shop.stocks["roll-50x30"]),
+    )
+    for route in ("preview", "jobs"):
+        refused = await call(shop.worker, "POST", f"{API}/{route}", status=400, json=shop.request())
+        assert "is disabled" in refused["detail"]
+
+
+async def test_deleted_field_is_reported(shop: Shop) -> None:
+    await shop.customize(
+        "inventory.Item", "custom_field", {"name": "shelf", "type": "data", "label": "Shelf"}
+    )
+    key = await add_template(
+        shop,
+        {**FIELD, "id": "name", "value": "doc.item_name", "min_font_size": 4},
+        {**FIELD, "id": "shelf", "value": "doc.shelf", "y": 8},
+    )
+    request = shop.request(template=key)
+    assert issues(await call(shop.worker, "POST", f"{API}/preview", status=200, json=request)) == []
+    await shop.admin_connection.execute(
+        "DELETE FROM meta.customization WHERE tenant_id = $1 AND kind = 'custom_field'",
+        shop.tenant_id,
+    )
+    invalidate_all_cached()
+    preview = await call(shop.worker, "POST", f"{API}/preview", status=200, json=request)
+    assert issues(preview) == [("field_missing", "shelf", 0)]
+    assert preview["issues"][0]["params"] == {"field": "shelf"}
+
+
+async def test_hopeless_print_is_refused_at_once(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("erp_labels.limits._MAX_MARKS", 20)
+    refused = await call(shop.worker, "POST", f"{API}/jobs", status=400, json=shop.request())
+    assert "too much work" in refused["detail"]
+    count = "SELECT count(*) FROM labels.print_job WHERE tenant_id = $1"
+    assert await shop.admin_connection.fetchval(count, shop.tenant_id) == 0
+
+
+async def test_one_person_cannot_fill_the_queue(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr("erp_labels.api._MAX_WAITING", 2)
+    made = [
+        await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+        for _ in range(2)
+    ]
+    refused = await call(shop.worker, "POST", f"{API}/jobs", status=409, json=shop.request())
+    assert "2 of your prints are still waiting" in refused["detail"]
+    await call(shop.boss, "POST", f"{API}/jobs", status=202, json=shop.request())
+    await run_job(shop.tenant_id, made[0]["id"])
+    await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+
+
 async def test_without_storage_printing_says_why(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -347,7 +420,7 @@ async def test_label_that_cannot_print_fails_the_job(shop: Shop) -> None:
     assert (await run_job(shop.tenant_id, job["id"]))["status"] == "failed"
     failed = await call(shop.worker, "GET", f"{API}/jobs/{job['id']}", status=200)
     assert failed["status"] == "failed"
-    assert "code128_characters" in failed["error"]
+    assert failed["error"] == "not_printable"
     await call(shop.worker, "GET", f"{API}/jobs/{job['id']}/file", status=404)
 
 
@@ -366,3 +439,101 @@ async def test_storage_failure_leaves_the_job_for_a_retry(
     waiting = await call(shop.worker, "GET", f"{API}/jobs/{job['id']}", status=200)
     assert waiting["status"] == "queued"
     assert (await run_job(shop.tenant_id, job["id"]))["status"] == "done"
+
+
+async def failure(shop: Shop, job_id: str) -> str:
+    """Why the job failed; also checks that it keeps no values."""
+    job = await call(shop.worker, "GET", f"{API}/jobs/{job_id}", status=200)
+    assert job["status"] == "failed"
+    assert job["finished_at"]
+    pinned = "SELECT pinned::text FROM labels.print_job WHERE id = $1"
+    assert await shop.admin_connection.fetchval(pinned, uuid.UUID(job_id)) == "{}"
+    return str(job["error"])
+
+
+async def test_last_failed_attempt_ends_the_job(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+
+    def broken(*_: Any) -> None:
+        raise ConnectionError("storage is down")
+
+    monkeypatch.setattr(jobs, "_store", broken)
+    with pytest.raises(ConnectionError):
+        await run_job(shop.tenant_id, job["id"], attempts=1)
+    assert (await run_job(shop.tenant_id, job["id"], attempts=2))["status"] == "failed"
+    assert await failure(shop, job["id"]) == "no_file"
+
+
+async def test_silent_storage_fails_the_attempt(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+    monkeypatch.setattr(jobs, "_STORE_SECONDS", 0.3)
+    with socket.create_server(("127.0.0.1", 0)) as silent:
+        monkeypatch.setenv("S3_ENDPOINT_URL", f"http://127.0.0.1:{silent.getsockname()[1]}")
+        started = time.monotonic()
+        await run_job(shop.tenant_id, job["id"], attempts=2)
+        assert time.monotonic() - started < 5
+    assert await failure(shop, job["id"]) == "no_file"
+
+
+async def test_job_that_takes_too_long_fails_for_good(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+    monkeypatch.setattr(jobs, "RENDER_SECONDS", -1)
+    assert (await run_job(shop.tenant_id, job["id"]))["status"] == "failed"
+    assert await failure(shop, job["id"]) == "too_heavy"
+
+
+async def test_unreadable_template_fails_for_good(shop: Shop) -> None:
+    job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+    await shop.admin_connection.execute(
+        "UPDATE labels.print_job SET pinned = jsonb_set(pinned, '{definition}', '{}')"
+        " WHERE id = $1",
+        uuid.UUID(job["id"]),
+    )
+    assert (await run_job(shop.tenant_id, job["id"]))["status"] == "failed"
+    assert await failure(shop, job["id"]) == "not_printable"
+
+
+async def test_forgotten_job_is_given_up(shop: Shop) -> None:
+    """A worker that died, or an event that was lost, leaves nobody waiting."""
+    old, young = [
+        await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+        for _ in range(2)
+    ]
+    await shop.admin_connection.execute(
+        "UPDATE labels.print_job SET created_at = now() - make_interval(mins => $2) WHERE id = $1",
+        uuid.UUID(old["id"]),
+        jobs.WAIT_MINUTES + 1,
+    )
+    pool = await get_pool()
+    async with engine_transaction_for_job(tenant_id=shop.tenant_id, pool=pool) as tx:
+        await jobs.fail_forgotten(
+            HandlerContext(
+                tenant_id=shop.tenant_id, event_id=uuid.uuid4(), connection=tx.connection
+            )
+        )
+    assert await failure(shop, old["id"]) == "expired"
+    # Its event may still arrive.
+    assert await run_job(shop.tenant_id, old["id"]) == {"skipped": "already_claimed"}
+    assert (await run_job(shop.tenant_id, young["id"]))["status"] == "done"
+
+
+async def test_audit_trail_holds_no_printed_value(shop: Shop) -> None:
+    job = await call(shop.worker, "POST", f"{API}/jobs", status=202, json=shop.request())
+    await run_job(shop.tenant_id, job["id"])
+    rows = await shop.admin_connection.fetch(
+        "SELECT row_to_json(c)::text AS entry FROM audit.change_log AS c"
+        " WHERE tenant_id = $1 AND document_id = $2",
+        shop.tenant_id,
+        uuid.UUID(job["id"]),
+    )
+    entries = [row["entry"] for row in rows]
+    assert len(entries) >= 2  # requested, done
+    assert any('"done"' in entry for entry in entries)
+    for value in ("CSAV-1", "Tűzőkapocs", "definition"):
+        assert not any(value in entry for entry in entries)

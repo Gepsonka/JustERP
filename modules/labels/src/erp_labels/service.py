@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import io
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
@@ -21,6 +21,7 @@ from erp_core.sdk import EngineHandle
 from erp_labels.barcodes import ean13_check_digit
 from erp_labels.data import MAX_COPIES, Reader, RowValues, enabled_modules, expressions_of
 from erp_labels.layout import DOTS_PER_MM, Issue, Label, layout_label
+from erp_labels.limits import Budget, TooHeavyError
 from erp_labels.model import (
     BarcodeElement,
     Definition,
@@ -37,6 +38,7 @@ __all__ = [
     "Prepared",
     "RowRequest",
     "check_output",
+    "in_thread",
     "prepare",
     "preview_png",
     "sample_values",
@@ -46,6 +48,9 @@ __all__ = [
 #: 1000 to 2500 labels; the limits keep a job at a few seconds.
 MAX_ROWS: Final = 500
 MAX_LABELS: Final = 5000
+
+#: For checking all labels of a request; 500 shipped labels take under a second.
+_LAYOUT_SECONDS: Final = 15.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,10 +64,12 @@ class RowRequest:
 
 @dataclass(slots=True)
 class Prepared:
-    """Checked rows with their labels."""
+    """Checked rows. Only one label is kept: hundreds of QR codes fill the memory."""
 
     rows: list[RowValues]
-    labels: list[Label]
+    shown: Label
+    #: What the layout found, by row.
+    issues: list[tuple[Issue, ...]]
     copies: list[int]
     reader: Reader
 
@@ -70,11 +77,11 @@ class Prepared:
     def problems(self) -> list[tuple[int, Issue]]:
         """Every issue with the index of its row."""
         found: list[tuple[int, Issue]] = []
-        for index, (row, label) in enumerate(zip(self.rows, self.labels, strict=True)):
+        for index, (row, issues) in enumerate(zip(self.rows, self.issues, strict=True)):
             # A value that failed leaves an empty barcode: one message is enough.
             failed = {issue.element for issue in row.issues}
             found.extend((index, issue) for issue in row.issues)
-            found.extend((index, i) for i in label.issues if i.element not in failed)
+            found.extend((index, i) for i in issues if i.element not in failed)
         return found
 
 
@@ -100,6 +107,24 @@ def check_output(stock: Stock, output: str, dpi: int | None, start: int) -> None
         )
 
 
+async def in_thread[T](work: Callable[[], T], budget: Budget) -> T:
+    """Run ``work`` in a thread and never leave it behind.
+
+    A thread cannot be cancelled. When the caller is, the budget tells the
+    thread to stop, and the caller waits for that: a retry then never runs
+    beside the attempt it replaces.
+    """
+    task = asyncio.ensure_future(asyncio.to_thread(work))
+    try:
+        return await asyncio.shield(task)
+    except asyncio.CancelledError:
+        budget.stop()
+        await asyncio.wait({task})
+        if not task.cancelled():
+            task.exception()  # seen: nobody else asks for it
+        raise
+
+
 async def prepare(
     engine: EngineHandle,
     *,
@@ -108,8 +133,9 @@ async def prepare(
     stock: Stock,
     dots_per_mm: float | None,
     requested: Sequence[RowRequest],
+    show: int = 0,
 ) -> Prepared:
-    """Read, evaluate and lay out the requested rows."""
+    """Read, evaluate and lay out the requested rows; keep the label ``show``."""
     if len(requested) > MAX_ROWS:
         raise errors.ValidationError(f"at most {MAX_ROWS} different labels at once")
     total = sum(item.copies for item in requested)
@@ -132,13 +158,28 @@ async def prepare(
             raise errors.NotFound("A row to print is no longer in its document")
         rows.append(row)
 
-    def lay_out() -> list[Label]:
-        return [
-            layout_label(definition, stock, row.values, dots_per_mm=dots_per_mm) for row in rows
-        ]
+    budget = Budget(seconds=_LAYOUT_SECONDS, dots_per_mm=dots_per_mm)
 
-    labels = await asyncio.to_thread(lay_out)
-    return Prepared(rows, labels, [item.copies for item in requested], reader)
+    def lay_out() -> tuple[Label, list[tuple[Issue, ...]]]:
+        shown, issues = None, []
+        for index, row in enumerate(rows):
+            label = layout_label(definition, stock, row.values, dots_per_mm=dots_per_mm)
+            budget.add(label, row.values)
+            issues.append(label.issues)
+            if shown is None or index == show:
+                shown = label
+        assert shown is not None  # noqa: S101 -- a request has at least one row
+        return shown, issues
+
+    try:
+        shown, issues = await in_thread(lay_out, budget)
+    except TooHeavyError as exc:
+        raise errors.ValidationError(
+            "these labels are too much work for one print",
+            code="labels.error.too_heavy",
+            field_errors=[{"field": "rows", "message": "too much work"}],
+        ) from exc
+    return Prepared(rows, shown, issues, [item.copies for item in requested], reader)
 
 
 def sample_values(definition: Definition, language: str) -> dict[str, str]:

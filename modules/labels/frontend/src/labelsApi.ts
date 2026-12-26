@@ -115,7 +115,8 @@ export interface PrintJob {
   requested_by: string;
   created_at: string;
   finished_at: string | null;
-  error: string | null;
+  /** Why it failed; the texts are `labels.jobs.error.*`. */
+  error: "expired" | "no_file" | "not_printable" | "too_heavy" | null;
   own: boolean;
 }
 

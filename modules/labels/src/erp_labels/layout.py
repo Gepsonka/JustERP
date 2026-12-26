@@ -19,7 +19,14 @@ from dataclasses import dataclass, field
 from typing import Any, Final
 
 from erp_labels.barcodes import MIN_MODULE_MM, BarcodeError, Symbol, encode
-from erp_labels.fonts import ASCENT, LINE_HEIGHT, MM_PER_POINT, missing_glyphs, text_width
+from erp_labels.fonts import (
+    ASCENT,
+    LINE_HEIGHT,
+    MM_PER_POINT,
+    char_width,
+    missing_glyphs,
+    text_width,
+)
 from erp_labels.model import (
     EPSILON,
     BarcodeElement,
@@ -32,6 +39,7 @@ from erp_labels.model import (
 
 __all__ = [
     "DOTS_PER_MM",
+    "MAX_CHARACTERS",
     "Issue",
     "Label",
     "Rect",
@@ -41,6 +49,10 @@ __all__ = [
 
 #: What Zebra means by 203 and 300 dpi.
 DOTS_PER_MM: Final[dict[int, float]] = {203: 8.0, 300: 300 / 25.4}
+
+#: Longer text is cut before the layout: no label holds more, and the time a
+#: label takes stays bounded whatever a document contains.
+MAX_CHARACTERS: Final = 2000
 
 #: Widest module of a one-dimensional code: more only wastes ribbon.
 _MAX_BAR_MM: Final = 0.5
@@ -134,40 +146,61 @@ def clean(text: str) -> str:
 # -- Text -----------------------------------------------------------------------
 
 
+#: The words of a paragraph with their widths, measured once for every size.
+_Words = list[tuple[str, float]]
+
+
+def _measure(text: str, *, bold: bool) -> list[_Words]:
+    return [
+        [(word, text_width(word, bold=bold)) for word in paragraph.split()]
+        for paragraph in text.split("\n")
+    ]
+
+
+def _fitting(text: str, limit: float, *, bold: bool) -> int:
+    """How many characters from the start fit into ``limit``."""
+    width = 0.0
+    for index, char in enumerate(text):
+        width += char_width(char, bold=bold)
+        if width > limit:
+            return index
+    return len(text)
+
+
 def _split_word(word: str, limit: float, *, bold: bool) -> list[str]:
     """Break a word that is wider than the box."""
-    parts, current = [], ""
-    for char in word:
-        if current and text_width(current + char, bold=bold) > limit:
-            parts.append(current)
-            current = ""
-        current += char
-    return [*parts, current]
+    parts = []
+    while len(word) > (count := max(_fitting(word, limit, bold=bold), 1)):
+        parts.append(word[:count])
+        word = word[count:]
+    return [*parts, word]
 
 
-def _wrap(text: str, limit: float, *, bold: bool) -> list[str]:
+def _wrap(paragraphs: list[_Words], limit: float, *, bold: bool) -> list[str]:
     """Break text into lines of at most ``limit`` (relative to the size)."""
+    space = char_width(" ", bold=bold)
     lines = []
-    for paragraph in text.split("\n"):
-        line = ""
-        for word in paragraph.split():
-            candidate = f"{line} {word}" if line else word
-            if text_width(candidate, bold=bold) <= limit:
-                line = candidate
+    for words in paragraphs:
+        line, used = "", 0.0
+        for word, width in words:
+            if line and used + space + width <= limit:
+                line, used = f"{line} {word}", used + space + width
                 continue
             if line:
                 lines.append(line)
-            *full, line = _split_word(word, limit, bold=bold)
-            lines.extend(full)
+            line, used = word, width
+            if width > limit:
+                *full, line = _split_word(word, limit, bold=bold)
+                lines.extend(full)
+                used = text_width(line, bold=bold)
         lines.append(line)
     return lines
 
 
 def _cut(line: str, limit: float, *, bold: bool) -> str:
     """The start of a line with an ellipsis, so a cut is visible."""
-    while line and text_width(line + "…", bold=bold) > limit:
-        line = line[:-1]
-    return line.rstrip() + "…"
+    room = limit - char_width("…", bold=bold)
+    return line[: _fitting(line, room, bold=bold)].rstrip() + "…"
 
 
 def _sizes(largest: float, smallest: float | None) -> list[float]:
@@ -178,7 +211,8 @@ def _sizes(largest: float, smallest: float | None) -> list[float]:
 
 
 def _text(element: Any, frame: _Frame, text: str, issues: list[Issue]) -> list[Rect | Text]:
-    text = clean(text)
+    capped = len(text) > MAX_CHARACTERS
+    text = clean(text[:MAX_CHARACTERS])
     if not element.wrap:
         text = " ".join(text.split())
     if not text.strip():
@@ -187,10 +221,14 @@ def _text(element: Any, frame: _Frame, text: str, issues: list[Issue]) -> list[R
     if missing:
         issues.append(Issue("missing_glyph", "warning", element.id, {"characters": missing[:20]}))
 
+    paragraphs = _measure(text, bold=element.bold)
+    whole = text_width(text, bold=element.bold)
+    widest_word = max(width for words in paragraphs for _, width in words)
+
     def attempt(size: float) -> tuple[list[str], float, int]:
         limit = (frame.width + EPSILON) / (size * MM_PER_POINT)
         room = max(int((frame.height + EPSILON) / (size * MM_PER_POINT * LINE_HEIGHT)), 0)
-        lines = _wrap(text, limit, bold=element.bold) if element.wrap else [text]
+        lines = _wrap(paragraphs, limit, bold=element.bold) if element.wrap else [text]
         allowed = min(room, element.max_lines or 1000) if element.wrap else min(room, 1)
         return lines, limit, allowed
 
@@ -198,20 +236,24 @@ def _text(element: Any, frame: _Frame, text: str, issues: list[Issue]) -> list[R
     for size in _sizes(element.font_size, element.min_font_size):
         lines, limit, allowed = attempt(size)
         # Shrink before breaking a word: a code in two pieces is hard to read.
-        broken = size > smallest and any(
-            text_width(word, bold=element.bold) > limit for word in text.split()
-        )
+        broken = size > smallest and widest_word > limit
         if (
-            not broken
+            not capped
+            and not broken
             and len(lines) <= allowed
-            and all(text_width(line, bold=element.bold) <= limit for line in lines)
+            # Wrapped lines fit, unless one character is wider than the box.
+            and (
+                all(text_width(line, bold=element.bold) <= limit for line in lines)
+                if element.wrap
+                else whole <= limit
+            )
         ):
             break
     else:
         issues.append(Issue("overflow", "warning", element.id, {"text": text[:60]}))
         # One line always prints, even when the box is too low for it.
         kept = lines[: max(allowed, 1)]
-        if len(kept) < len(lines) or text_width(kept[-1], bold=element.bold) > limit:
+        if capped or len(kept) < len(lines) or text_width(kept[-1], bold=element.bold) > limit:
             kept[-1] = _cut(kept[-1], limit, bold=element.bold)
         lines = kept
 

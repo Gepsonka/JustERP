@@ -160,6 +160,7 @@ async def test_own_template_can_be_made_changed_and_deleted(shop: Shop) -> None:
         ("doc.item_code.name", "'item_code' is not a link"),
         ("item_code", "starts with doc."),
         ("doc", "name a field"),
+        ("user", "user.id instead of user"),
     ],
 )
 async def test_unknown_field_is_refused_when_saving(shop: Shop, value: str, problem: str) -> None:

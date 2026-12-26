@@ -8,9 +8,9 @@ on paper, on the label printer and on screen.
 from __future__ import annotations
 
 from functools import lru_cache
+from pathlib import Path
 from typing import Final
 
-import font_roboto
 from PIL import ImageFont
 from reportlab.pdfbase.ttfonts import TTFont
 
@@ -27,6 +27,9 @@ __all__ = [
 
 MM_PER_POINT: Final = 25.4 / 72
 
+#: Roboto, Apache-2.0 (``assets/Roboto-LICENSE.txt``).
+_ASSETS: Final = Path(__file__).parent / "assets"
+
 #: Distance from the top of a line to its baseline, and between two lines,
 #: relative to the font size (from the metrics of the font).
 ASCENT: Final = 1900 / 2048
@@ -35,7 +38,7 @@ LINE_HEIGHT: Final = 2400 / 2048
 
 def font_path(*, bold: bool) -> str:
     """The font file for a weight."""
-    return str(font_roboto.RobotoBold if bold else font_roboto.Roboto)
+    return str(_ASSETS / f"Roboto-{'Bold' if bold else 'Regular'}.ttf")
 
 
 @lru_cache(maxsize=2)
@@ -50,16 +53,24 @@ def pixel_font(size_px: float, *, bold: bool) -> ImageFont.FreeTypeFont:
     return ImageFont.truetype(font_path(bold=bold), size_px, layout_engine=ImageFont.Layout.BASIC)
 
 
+@lru_cache(maxsize=2)
+def _widths(*, bold: bool) -> tuple[dict[int, float], float]:
+    """Width by code point, and the one of a character the font lacks."""
+    face = metrics_font(bold=bold).face
+    known = {code: float(width) / 1000 for code, width in face.charWidths.items()}
+    return known, float(face.defaultWidth) / 1000
+
+
 def char_width(char: str, *, bold: bool) -> float:
     """Advance width of a character, relative to the font size."""
-    face = metrics_font(bold=bold).face
-    return float(face.charWidths.get(ord(char), face.defaultWidth)) / 1000
+    known, default = _widths(bold=bold)
+    return known.get(ord(char), default)
 
 
-@lru_cache(maxsize=20_000)
 def text_width(text: str, *, bold: bool) -> float:
     """Width of a line relative to the font size."""
-    return sum(char_width(char, bold=bold) for char in text)
+    known, default = _widths(bold=bold)
+    return sum(known.get(ord(char), default) for char in text)
 
 
 def missing_glyphs(text: str, *, bold: bool) -> str:

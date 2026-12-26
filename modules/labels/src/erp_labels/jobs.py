@@ -8,13 +8,14 @@ row stays as the log of who printed what and when.
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 from typing import Any, Final
 from uuid import UUID, uuid4
 
+from erp_core import errors
 from erp_core.events import WorkerEvent, on_event
+from erp_core.jobs import scheduled
 from erp_core.outbox import emit_event
 from erp_core.sdk import (
     NOW,
@@ -28,15 +29,36 @@ from erp_core.sdk import (
 from erp_core.storage import attachment_key, get_s3_client, s3_settings_from_env
 
 from erp_labels.layout import DOTS_PER_MM, Label, layout_label
+from erp_labels.limits import Budget, TooHeavyError
 from erp_labels.model import Definition, Stock, parse_definition, parse_stock
 from erp_labels.pdf import render_pdf
+from erp_labels.service import in_thread
 from erp_labels.zpl import render_zpl
 
-__all__ = ["CONTENT_TYPES", "PRINT_EVENT", "insert_job", "print_labels", "render"]
+__all__ = [
+    "CONTENT_TYPES",
+    "PRINT_EVENT",
+    "fail_forgotten",
+    "insert_job",
+    "print_labels",
+    "render",
+]
 
 logger = logging.getLogger(__name__)
 
 PRINT_EVENT: Final = "labels.print_requested"
+
+#: For the layout and the file. Under the 60 s after which the queue hands a
+#: message to a second worker.
+RENDER_SECONDS: Final = 40.0
+#: Storage that stays silent for this long fails the attempt.
+_STORE_SECONDS: Final = 15.0
+#: Never reached by the two above; the runner's own safety net.
+_HANDLER_SECONDS: Final = 180.0
+_ATTEMPTS: Final = 3
+#: After this a job is given up. All attempts take a few minutes, the rest is
+#: for a queue that is behind or a worker that was down.
+WAIT_MINUTES: Final = 30
 
 CONTENT_TYPES: Final[dict[str, str]] = {
     "pdf": "application/pdf",
@@ -59,7 +81,6 @@ PRINT_JOB: Final = Table(
         "label_count",
         "status",
         "pinned",
-        "warnings",
         "error",
         "result_key",
         "result_size",
@@ -69,9 +90,10 @@ PRINT_JOB: Final = Table(
         "deleted_at",
     ),
 )
-_JSON_COLUMNS: Final = ("sources", "warnings", "pinned")
+_JSON_COLUMNS: Final = ("sources", "pinned")
 register_document_rules(PRINT_JOB, lifecycle=True, version=True)
-audit_table(PRINT_JOB)
+# The audit trail is for ever: it records who printed, not the printed values.
+audit_table(PRINT_JOB, redact=("pinned",))
 
 
 class LabelsDoNotFitError(RuntimeError):
@@ -87,19 +109,21 @@ def render(
     dpi: int | None,
     start: int,
     title: str,
+    budget: Budget,
 ) -> bytes:
     """Lay out every row once and write the file."""
     scale = DOTS_PER_MM[dpi] if output == "zpl" and dpi else None
     labels: list[tuple[Label, int]] = []
     for values, copies in rows:
         label = layout_label(definition, stock, values, dots_per_mm=scale)
+        budget.add(label, values)
         failed = [issue.code for issue in label.issues if issue.level == "error"]
         if failed:
             raise LabelsDoNotFitError(f"a label cannot be printed: {failed[0]}")
         labels.append((label, copies))
     if output == "zpl":
-        return render_zpl(labels, stock, dpi or 203)
-    return render_pdf(labels, stock, title=title, start=start)
+        return render_zpl(labels, stock, dpi or 203, check=budget.check)
+    return render_pdf(labels, stock, title=title, start=start, check=budget.check)
 
 
 async def insert_job(
@@ -130,7 +154,15 @@ async def insert_job(
     return job_id
 
 
-async def _finish(connection: Any, job_id: UUID, tenant_id: UUID, values: dict[str, Any]) -> None:
+def _failed(reason: str) -> dict[str, Any]:
+    """A failure; the client translates the reason (``labels.jobs.error.*``)."""
+    return {"status": "failed", "error": reason}
+
+
+async def _finish(
+    connection: Any, job_id: UUID, tenant_id: UUID, values: dict[str, Any], *, was: str
+) -> None:
+    """End a job that is still in the state ``was``, and forget what it printed."""
     await update(
         connection,
         PRINT_JOB,
@@ -142,26 +174,56 @@ async def _finish(connection: Any, job_id: UUID, tenant_id: UUID, values: dict[s
             "modified_at": NOW,
             "version": Increment(1),
         },
-        where={"status": "rendering"},
+        where={"status": was, "deleted_at": None},
         tenant_id=tenant_id,
     )
 
 
 def _store(key: str, data: bytes, content_type: str) -> None:
     settings = s3_settings_from_env()
-    get_s3_client(settings).put_object(
+    get_s3_client(settings, timeout_seconds=_STORE_SECONDS).put_object(
         Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type
     )
 
 
-@on_event(PRINT_EVENT, timeout=300.0, retries=2)
+async def _produce(job: Any, tenant_id: UUID) -> dict[str, Any]:
+    """Render and store the file of a claimed job; returns what the row keeps."""
+    pinned = json.loads(job["pinned"])
+    output = str(job["format"])
+    budget = Budget(
+        seconds=RENDER_SECONDS,
+        dots_per_mm=DOTS_PER_MM[job["dpi"]] if output == "zpl" else None,
+    )
+
+    def work() -> tuple[str, int]:
+        data = render(
+            parse_definition(pinned["definition"]),
+            parse_stock(pinned["stock"]),
+            [(row["values"], int(row["copies"])) for row in pinned["rows"]],
+            output=output,
+            dpi=job["dpi"],
+            start=int(pinned["start"]),
+            title=str(job["template_title"]),
+            budget=budget,
+        )
+        key = attachment_key(str(tenant_id), "labels", str(job["id"]), f"labels.{output}")
+        _store(key, data, CONTENT_TYPES[output])
+        return key, len(data)
+
+    # Off the event loop, so the worker keeps its heartbeat while it draws.
+    key, size = await in_thread(work, budget)
+    return {"status": "done", "result_key": key, "result_size": size}
+
+
+@on_event(PRINT_EVENT, timeout=_HANDLER_SECONDS, retries=_ATTEMPTS - 1)
 async def print_labels(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     """Render a queued job and store the file.
 
     The claim (``queued`` -> ``rendering``) makes a redelivered event a
-    no-op. A label that cannot be printed fails the job for good; anything
+    no-op. Labels that cannot be printed fail the job for good; anything
     else, such as storage that does not answer, rolls the claim back and is
-    tried again.
+    tried again. The last attempt fails the job, so nobody waits for ever.
+    :func:`fail_forgotten` ends what no attempt could end.
     """
     job_id, tenant_id = UUID(str(event.payload["job_id"])), UUID(str(ctx.tenant_id))
     job = await update(
@@ -175,33 +237,47 @@ async def print_labels(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     if job is None:
         logger.info("label print job %s is already taken or finished", job_id)
         return {"skipped": "already_claimed"}
-    pinned = json.loads(job["pinned"])
-    output = str(job["format"])
     try:
-        # Rendering is pure computation: off the event loop, so the worker
-        # keeps its heartbeat while it draws thousands of labels.
-        data = await asyncio.to_thread(
-            render,
-            parse_definition(pinned["definition"]),
-            parse_stock(pinned["stock"]),
-            [(row["values"], int(row["copies"])) for row in pinned["rows"]],
-            output=output,
-            dpi=job["dpi"],
-            start=int(pinned["start"]),
-            title=str(job["template_title"]),
-        )
-    except LabelsDoNotFitError as exc:
-        await _finish(
-            ctx.connection, job_id, tenant_id, {"status": "failed", "error": str(exc)[:2000]}
-        )
-        logger.warning("label print job %s failed: %s", job_id, exc)
-        return {"job_id": str(job_id), "status": "failed"}
-    key = attachment_key(str(tenant_id), "labels", str(job_id), f"labels.{output}")
-    await asyncio.to_thread(_store, key, data, CONTENT_TYPES[output])
-    await _finish(
-        ctx.connection,
-        job_id,
+        outcome = await _produce(job, tenant_id)
+    except TooHeavyError:
+        outcome = _failed("too_heavy")
+    except (LabelsDoNotFitError, errors.ValidationError) as exc:
+        # The message of a validation error can quote the template: log the type.
+        reason = exc if isinstance(exc, LabelsDoNotFitError) else type(exc).__name__
+        logger.warning("label print job %s cannot be printed: %s", job_id, reason)
+        outcome = _failed("not_printable")
+    except Exception:
+        if event.attempts + 1 < _ATTEMPTS:
+            raise
+        logger.exception("label print job %s failed in its last attempt", job_id)
+        outcome = _failed("no_file")
+    await _finish(ctx.connection, job_id, tenant_id, outcome, was="rendering")
+    return {"job_id": str(job_id), "status": outcome["status"]}
+
+
+@scheduled(
+    "*/10 * * * *",
+    name="labels.fail_forgotten",
+    queue="default",
+    timeout=300.0,
+    retries=1,
+    base_delay_seconds=60.0,
+    backoff="constant",
+)
+async def fail_forgotten(ctx: Any) -> None:
+    """End the jobs that have waited too long, whatever became of their event.
+
+    An attempt that is cut off, by a timeout or because the worker died, is
+    rolled back and cannot write down that it failed.
+    """
+    tenant_id = UUID(str(ctx.tenant_id))
+    rows = await ctx.connection.fetch(
+        "SELECT id FROM labels.print_job WHERE tenant_id = $1 AND status = 'queued'"
+        " AND deleted_at IS NULL AND created_at < now() - make_interval(mins => $2)",
         tenant_id,
-        {"status": "done", "result_key": key, "result_size": len(data)},
+        WAIT_MINUTES,
     )
-    return {"job_id": str(job_id), "status": "done", "size": len(data)}
+    for row in rows:
+        await _finish(ctx.connection, row["id"], tenant_id, _failed("expired"), was="queued")
+    if rows:
+        logger.warning("%d label print job(s) waited too long and failed", len(rows))

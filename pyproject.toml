@@ -168,7 +168,7 @@ module = "jsonschema.*"
 ignore_missing_imports = true  # jsonschema ships no stubs/py.typed; schema validation is fully annotated at our boundary
 
 [[tool.mypy.overrides]]
-module = ["reportlab.*", "font_roboto.*"]
+module = ["reportlab.*"]
 ignore_missing_imports = true  # no stubs/py.typed; only the labels module's PDF writer and font loader touch them
 
 [[tool.mypy.overrides]]

@@ -1057,12 +1057,6 @@ wheels = [
 ]
 
 [[package]]
-name = "font-roboto"
-version = "0.0.1"
-source = { registry = "https://pypi.org/simple" }
-sdist = { url = "https://files.pythonhosted.org/packages/79/9d/1e44c56b126ade67ed034fc8ba5a75f3dc926dd339820755bb71899d59b5/font-roboto-0.0.1.tar.gz", hash = "sha256:8bc9136bf46609fbb13af4783016799b14e23dda294a61791171de7ea2ec457f", size = 2357688, upload-time = "2019-10-11T10:23:02.179Z" }
-
-[[package]]
 name = "fonttools"
 version = "4.68.0"
 source = { registry = "https://pypi.org/simple" }
@@ -1550,7 +1544,6 @@ name = "justerp-module-labels"
 version = "0.1.0"
 source = { editable = "modules/labels" }
 dependencies = [
-    { name = "font-roboto" },
     { name = "pillow" },
     { name = "pystrich" },
     { name = "reportlab" },
@@ -1564,7 +1557,6 @@ dev = [
 
 [package.metadata]
 requires-dist = [
-    { name = "font-roboto", specifier = "==0.0.1" },
     { name = "pillow", specifier = ">=13.0" },
     { name = "pystrich", specifier = ">=0.21" },
     { name = "reportlab", specifier = ">=5.2" },

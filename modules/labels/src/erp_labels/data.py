@@ -34,7 +34,7 @@ from erp_core.sdk import (
     read_document,
 )
 
-from erp_labels.layout import Issue
+from erp_labels.layout import MAX_CHARACTERS, Issue
 from erp_labels.model import BarcodeElement, Definition, FieldElement, TextElement, localize
 
 __all__ = [
@@ -178,8 +178,9 @@ def _paths(node: Any) -> list[tuple[str, ...]]:
             raise errors.ValidationError(
                 f"unknown name {node.segments[0]!r}: a value starts with doc., for example doc.name"
             )
-        if node.segments == ("doc",):
-            raise errors.ValidationError("name a field: doc.name instead of doc")
+        if len(node.segments) == 1 and node.segments[0] != "today":
+            example = {"doc": "doc.name", "user": "user.id"}[node.segments[0]]
+            raise errors.ValidationError(f"name a field: {example} instead of {node.segments[0]}")
         return [node.segments[1:]] if node.segments[0] == "doc" else []
     found: list[tuple[str, ...]] = []
     if is_dataclass(node) and not isinstance(node, type):
@@ -437,10 +438,32 @@ class Reader:
         rows = [_Row(entity, document, entity, document) for document in documents]
         if definition.rows:
             rows = await self._lines(entity, documents, definition.rows, tree)
-        evaluator = _Evaluator(definition, self._entities, self._engine)
+        missing = await self._missing(entity, definition)
+        evaluator = _Evaluator(definition, self._entities, self._engine, missing)
         return [
             evaluator.values(row, language=await self.language_of(row.document)) for row in rows
         ]
+
+    async def _missing(self, entity: _Entity, definition: Definition) -> dict[str, str]:
+        """Fields the template uses that are gone, by element id."""
+        table = entity.fields.get(definition.rows) if definition.rows else None
+        root = await self.entity(table.target) if table is not None and table.target else entity
+        missing = {}
+        for element_id, expression in expressions_of(definition).items():
+            for path in _paths(parse(expression)):
+                level: _Entity | None = root
+                if definition.rows and path[0] == "parent":
+                    level, path = entity, path[1:]  # noqa: PLW2901
+                for name in path:
+                    if level is None:
+                        break  # the module of the linked document is switched off
+                    if level.type_of(name) is None:
+                        missing[element_id] = name
+                        break
+                    shape = level.fields.get(name)
+                    target = shape.target if shape is not None else None
+                    level = await self.entity(target) if target else None
+        return missing
 
     async def _printable_documents(
         self, entity: _Entity, ids: Sequence[UUID], tree: Tree
@@ -508,7 +531,9 @@ class _Evaluator:
         definition: Definition,
         entities: Mapping[str, _Entity | None],
         engine: EngineHandle,
+        missing: Mapping[str, str],
     ) -> None:
+        self._missing = missing
         self._definition = definition
         self._entities = entities
         self._user = {"id": str(engine.user_id), "roles": list(engine.roles)}
@@ -527,6 +552,11 @@ class _Evaluator:
                     issues.append(
                         Issue("expression_failed", "error", element.id, {"message": str(exc)})
                     )
+            if element.id in self._missing:
+                field_name = {"field": self._missing[element.id]}
+                issues.append(Issue("field_missing", "warning", element.id, field_name))
+        if "" in self._missing:
+            issues.append(Issue("field_missing", "warning", "", {"field": self._missing[""]}))
         title = _title(row.parent, row.document)
         if row.is_line:
             # The first text of the label tells lines apart better than a number.
@@ -547,7 +577,9 @@ class _Evaluator:
         if isinstance(element, BarcodeElement):
             return _plain_text(value)
         entity, name = self._field_of(element.value, row)
-        text = _display_text(value, entity, name, language)
+        # One character more than fits, so the layout sees that there was more.
+        # Never done to a barcode: it would hold another value.
+        text = _display_text(value, entity, name, language)[: MAX_CHARACTERS + 1]
         if not text:
             return ""
         return localize(element.prefix, language) + text + localize(element.suffix, language)

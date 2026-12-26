@@ -4,6 +4,8 @@
 # NOTE (issue #220): the ReDoc bundle (apps/api/src/erp_api/static/redoc.standalone.js,
 # pinned 2.5.1) is vendored, not installed, so the checker never sees it. It is MIT
 # (REDOC-LICENSE.txt next to the bundle); keep that file next to any future upgrade.
+# The same holds for the Roboto fonts of label printing
+# (modules/labels/src/erp_labels/assets, version 2.138): Apache-2.0, Roboto-LICENSE.txt.
 
 allowed = [
   # Requested core set

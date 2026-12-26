@@ -17,6 +17,7 @@ Who may do what:
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import Sequence
 from datetime import datetime
@@ -74,6 +75,9 @@ MayEdit = Annotated[RequestContext, Depends(require_permission(LABEL_TEMPLATE, "
 #: The link in a download answer works this long.
 _LINK_SECONDS = 300
 _DOCUMENTS_SHOWN = 5
+#: Prints of one person that wait at the same time. A few requests at the very
+#: same moment can pass together; the point is that nobody queues hundreds.
+_MAX_WAITING = 10
 
 Language = Annotated[str, Query(max_length=35)]
 EntityKey = Annotated[str, Field(min_length=3, max_length=200)]
@@ -400,7 +404,7 @@ async def preview_template(_ctx: MayEdit, engine: Engine, body: EditorPreviewIn)
         rows = await reader.rows(body.entity, definition, [document_id])
         row = rows[0] if rows else None
     values = row.values if row else sample_values(definition, await reader.language_of({}))
-    label = layout_label(definition, stock, values, dots_per_mm=scale)
+    label = await asyncio.to_thread(layout_label, definition, stock, values, dots_per_mm=scale)
     issues = [*(row.issues if row else []), *label.issues]
     return PreviewOut(
         image=await preview_png(label, body.dpi),
@@ -481,7 +485,7 @@ async def list_rows(_ctx: MayPrint, engine: Engine, body: RowsIn) -> RowsOut:
 async def preview_print(_ctx: MayPrint, engine: Engine, body: PrintPreviewIn) -> PreviewOut:
     """Draw one row of a print and check all of them."""
     template = await _template_for(engine, body.template, body.entity)
-    _, stock = await load_stock(engine, body.stock_id)
+    _, stock = await load_stock(engine, body.stock_id, to_print=True)
     check_output(stock, body.format, body.dpi, body.start)
     dpi = body.dpi or 300
     prepared = await prepare(
@@ -491,8 +495,9 @@ async def preview_print(_ctx: MayPrint, engine: Engine, body: PrintPreviewIn) ->
         stock=stock,
         dots_per_mm=DOTS_PER_MM[dpi] if body.format == "zpl" else None,
         requested=[RowRequest(**row.model_dump()) for row in body.rows],
+        show=body.show,
     )
-    label = prepared.labels[min(body.show, len(prepared.labels) - 1)]
+    label = prepared.shown
     return PreviewOut(
         image=await preview_png(label, dpi),
         width_mm=label.width,
@@ -511,6 +516,22 @@ def _unavailable(reason: str) -> errors.FeatureUnavailable:
     )
 
 
+async def _check_waiting(engine: EngineHandle) -> None:
+    """Keep one person from filling the queue all tenants share."""
+    waiting = await engine.tx.connection.fetchval(
+        "SELECT count(*) FROM labels.print_job WHERE tenant_id = $1 AND requested_by = $2"
+        " AND status = 'queued' AND deleted_at IS NULL",
+        engine.tenant_id,
+        engine.user_id,
+    )
+    if waiting >= _MAX_WAITING:
+        raise errors.ConflictError(
+            f"{waiting} of your prints are still waiting",
+            code="labels.error.too_many_waiting",
+            params={"count": waiting},
+        )
+
+
 @router.post("/jobs", status_code=202)
 async def print_labels(
     _ctx: MayPrint, tx: TransactionContext, engine: Engine, body: PrintIn
@@ -519,8 +540,9 @@ async def print_labels(
     status = await tx.features.status("labels.print")
     if not status.available:
         raise _unavailable(str(status.reason))
+    await _check_waiting(engine)
     template = await _template_for(engine, body.template, body.entity)
-    stock_title, stock = await load_stock(engine, body.stock_id)
+    stock_title, stock = await load_stock(engine, body.stock_id, to_print=True)
     check_output(stock, body.format, body.dpi, body.start)
     dpi = body.dpi if body.format == "zpl" else None
     prepared = await prepare(
@@ -562,7 +584,6 @@ async def print_labels(
             "format": body.format,
             "dpi": dpi,
             "label_count": sum(prepared.copies),
-            "warnings": [issue_json(issue, row) for row, issue in prepared.problems[:100]],
             "pinned": {
                 "definition": template.definition.model_dump(mode="json"),
                 "stock": stock.model_dump(mode="json"),

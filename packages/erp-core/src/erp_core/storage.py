@@ -65,16 +65,29 @@ def s3_settings_from_env() -> S3Settings:
     )
 
 
-def get_s3_client(settings: S3Settings) -> Any:
-    """Build a boto3 S3 client pinned to our endpoint/credentials (import is lazy)."""
+def get_s3_client(settings: S3Settings, *, timeout_seconds: float | None = None) -> Any:
+    """Build a boto3 S3 client pinned to our endpoint/credentials (import is lazy).
+
+    With ``timeout_seconds`` a call that gets no answer for that long fails and
+    is not repeated: for a caller that has its own retries. boto3 would
+    otherwise try for minutes.
+    """
     import boto3
+    from botocore.config import Config
 
     session = boto3.session.Session(
         aws_access_key_id=settings.access_key,
         aws_secret_access_key=settings.secret_key,
         region_name=settings.region,
     )
-    return session.client("s3", endpoint_url=settings.endpoint_url)
+    config = None
+    if timeout_seconds is not None:
+        config = Config(
+            connect_timeout=timeout_seconds,
+            read_timeout=timeout_seconds,
+            retries={"total_max_attempts": 1},
+        )
+    return session.client("s3", endpoint_url=settings.endpoint_url, config=config)
 
 
 def _check_segment(name: str, value: str) -> str:

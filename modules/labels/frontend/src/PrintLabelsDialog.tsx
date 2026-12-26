@@ -32,6 +32,7 @@ import {
   previewPrint,
   startPrint,
   type LabelRow,
+  type PrintJob,
   type PrintRequest,
   type PrintSource,
   type Stock,
@@ -526,18 +527,26 @@ function PrintJobButton({
   );
 }
 
+const ended = (job: PrintJob | undefined): boolean =>
+  job?.status === "done" || job?.status === "failed";
+
+/** Asked once a second, this often; most prints take a few seconds. */
+const MAX_POLLS = 90;
+
 /** Follows the job and downloads the file once, as soon as it is there. */
 function JobProgress({ jobId, onClose }: { jobId: string; onClose: () => void }): JSX.Element {
   const { t } = useI18n();
+  const [polls, setPolls] = useState(0);
+  const [maxPolls, setMaxPolls] = useState(MAX_POLLS);
   const job = useQuery({
     queryKey: [...labelKeys.all, "job", jobId],
     queryFn: async () => {
+      setPolls((count) => count + 1);
       const current = await getJob(jobId);
       if (current.status === "done") await downloadJob(jobId);
       return current;
     },
-    refetchInterval: (query) =>
-      query.state.data?.status === "done" || query.state.data?.status === "failed" ? false : 1000,
+    refetchInterval: (query) => (ended(query.state.data) || polls >= maxPolls ? false : 1000),
     refetchOnWindowFocus: false,
     staleTime: Infinity,
     retry: false,
@@ -545,15 +554,38 @@ function JobProgress({ jobId, onClose }: { jobId: string; onClose: () => void })
   const again = useMutation({ mutationFn: () => downloadJob(jobId) });
   const error = job.error ?? again.error;
   const status = job.data?.status ?? "queued";
+  const { data } = job;
+  const slow = polls >= maxPolls && !ended(data);
   return (
     <div className="flex items-center justify-between gap-4 rounded-md border border-border p-3">
       <p role="status" className="text-sm">
         {error !== null ? (
           <span className="text-destructive">{error.message}</span>
         ) : (
-          t(`labels.print.progress.${status}`)
+          t(`labels.print.progress.${slow ? "slow" : status}`)
         )}
+        {data?.status === "failed" && data.error !== null
+          ? ` ${t(`labels.jobs.error.${data.error}`)}`
+          : null}
       </p>
+      {slow ? (
+        <div className="flex gap-2">
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => {
+              setMaxPolls(polls + MAX_POLLS);
+              void job.refetch();
+            }}
+          >
+            {t("labels.print.check_again")}
+          </Button>
+          <Button type="button" variant="outline" size="sm" onClick={onClose}>
+            {t("labels.print.close")}
+          </Button>
+        </div>
+      ) : null}
       {status === "done" ? (
         <div className="flex gap-2">
           <Button type="button" variant="outline" size="sm" onClick={() => again.mutate()}>
