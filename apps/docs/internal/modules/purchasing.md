@@ -85,9 +85,12 @@ submitted orders) but engine-managed, and only the hooks move it.
 Cancelled. `POST /orders/{id}/make-receipt` (`erp_purchasing.api`)
 gates on the order `read` grant, judges `write` against the loaded
 document (`can(..., doc)`, like the CRM conversion), refuses
-non-approved orders (400) and fully received ones (409), pre-checks the
-remainder (advisory), and creates the draft receipt through the single
-write path. The receipt `before_submit`/`on_submit` hooks re-check the
+non-approved orders (400) and orders with nothing left (409), and creates
+the draft receipt through the single write path. It takes the order's row
+lock before it reads the order, and what draft receipts hold is not offered
+again; refusals name those drafts (`erp_core.competing_drafts`). Submitting
+counts submitted receipts only: goods physically arrive, so a forgotten
+draft must not stop them. The receipt `before_submit`/`on_submit` hooks re-check the
 remainder authoritatively under the order's row lock (concurrent submits
 serialize instead of over-receiving), refresh the status from the
 aggregate with the in-flight delta (the aggregate cannot see the receipt

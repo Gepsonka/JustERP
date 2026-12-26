@@ -10,11 +10,10 @@ and enablement guard, so the route below only declares its own grant
 not-yet-received quantities of an Approved order (partial receipts
 allowed): the single write path creates the receipt, so grants,
 validation, audit and the outbox behave exactly like the generic API.
-What earlier drafts hold is not offered again, so simultaneous or repeated
-requests do not draft the same goods twice (issue #456); with nothing left
-the answer is a 409 that names those drafts. The quantities only move when
-a receipt submits, and that check counts submitted receipts alone: goods
-that arrived can always be received, whatever drafts lie around.
+The quantities only move when the receipt submits — the submit hook
+re-checks the remainder authoritatively — so a draft never promises
+stock, and a fully received order answers 409 instead of drafting an
+empty receipt.
 """
 
 from __future__ import annotations
@@ -25,7 +24,6 @@ from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.competing_drafts import competing_drafts
 from erp_core.deps import RequestContext, TransactionContext
 from erp_core.permissions import require_permission
 from erp_core.sdk import (
@@ -39,7 +37,8 @@ from erp_core.sdk import (
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from erp_purchasing.hooks import lock_order, remaining_for_order
+from erp_purchasing.hooks import remaining_for_order
+from erp_purchasing.receipt_drafts import ReceiptDrafts
 from erp_purchasing.totals import to_decimal
 
 ORDER = "purchasing.PurchaseOrder"
@@ -108,26 +107,6 @@ class MakeReceiptResponse(BaseModel):
     order: MadeRef = Field(description="The approved order being received")
 
 
-async def _drafted_per_line(
-    connection: Any, *, tenant_id: UUID, order_id: UUID
-) -> dict[str, dict[UUID, Decimal]]:
-    """What draft receipts hold: quantity per receipt, by order line id."""
-    rows = await connection.fetch(
-        "SELECT l.purchase_order_line AS order_line, r.id AS receipt, SUM(l.qty) AS qty"
-        " FROM purchasing.purchase_receipt_line l"
-        " JOIN purchasing.purchase_receipt r ON r.id = l.parent_id AND r.tenant_id = l.tenant_id"
-        " WHERE l.tenant_id = $1 AND r.purchase_order = $2 AND r.docstatus = 0"
-        " AND l.deleted_at IS NULL AND r.deleted_at IS NULL"
-        " GROUP BY l.purchase_order_line, r.id",
-        tenant_id,
-        order_id,
-    )
-    drafted: dict[str, dict[UUID, Decimal]] = {}
-    for row in rows:
-        drafted.setdefault(str(row["order_line"]), {})[row["receipt"]] = to_decimal(row["qty"])
-    return drafted
-
-
 @router.post(
     "/orders/{order_id}/make-receipt",
     response_model=MakeReceiptResponse,
@@ -158,11 +137,10 @@ async def make_receipt(
     receipt is created through the single write path, so the receipt
     ``create`` grant, validation, the audit trail and the outbox apply
     unchanged; the remainder is pre-checked here for a clear error, and
-    the submit hook enforces it authoritatively. The order is locked before
-    it is read, so that simultaneous requests see each other's drafts.
+    the submit hook enforces it authoritatively.
     """
     engine = _engine(ctx, tx, registries)
-    await lock_order(tx.connection, tenant_id=engine.tenant_id, order_id=order_id)
+    drafts = await ReceiptDrafts.load(engine, order_id)
     order = await read_document(engine, ORDER, order_id)
     await ensure_document_right(engine, ORDER, "write", order)
 
@@ -173,15 +151,11 @@ async def make_receipt(
         )
 
     stored = await remaining_for_order(tx.connection, tenant_id=engine.tenant_id, order_id=order_id)
-    drafted = await _drafted_per_line(tx.connection, tenant_id=engine.tenant_id, order_id=order_id)
     open_lines: dict[UUID, dict[str, Any]] = {
         UUID(str(row["id"])): {
             "item": UUID(str(row["item"])),
             "rate": to_decimal(row["rate"] or 0),
-            "remaining": max(
-                to_decimal(row["remaining"]) - sum(drafted.get(str(row["id"]), {}).values()),
-                Decimal(0),
-            ),
+            "remaining": drafts.left(UUID(str(row["id"])), to_decimal(row["remaining"])),
         }
         for row in stored
     }
@@ -220,24 +194,14 @@ async def make_receipt(
                     code="purchasing.error.over_received",
                     params={
                         "left": f"{info['remaining'].normalize():f}",
-                        **await competing_drafts(
-                            engine, RECEIPT, drafted.get(str(requested.purchase_order_line), {})
-                        ),
+                        **await drafts.in_the_way(requested.purchase_order_line),
                     },
                 )
             wanted.append(
                 (requested.purchase_order_line, info["item"], requested.qty, info["rate"])
             )
     if not wanted:
-        holding = {receipt for receipts in drafted.values() for receipt in receipts}
-        conflict = errors.ConflictError(
-            f"{ORDER} {order['name']} has nothing left to receive",
-            code="purchasing.error.nothing_to_receive",
-            params={
-                "document": order["name"],
-                **await competing_drafts(engine, RECEIPT, holding),
-            },
-        )
+        conflict = await drafts.nothing_left(order)
         conflict.details["order"] = {"id": str(order["id"])}
         raise conflict
 
