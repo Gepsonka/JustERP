@@ -48,7 +48,7 @@ __all__ = [
 
 SETTINGS_TABLE_NAME: Final = "invoicing.invoice_settings"
 _SETTINGS: Final = Table(
-    SETTINGS_TABLE_NAME, columns=("name", "base_currency", "deleted_at", "modified_at")
+    SETTINGS_TABLE_NAME, columns=("name", "base_currency", "deleted_at", "modified_at", "version")
 )
 #: The singleton's name, as the settings API creates it.
 _SETTINGS_NAME: Final = "invoicing.InvoiceSettings"
@@ -144,15 +144,21 @@ async def guard_base_currency(event: WriteEvent) -> None:
         return
     for change in event.changes:
         new = change.new
-        if event.op == "upsert" and "base_currency" in event.assigned:
+        # An upsert that leaves the currency alone on a conflict only ever inserts it.
+        inserting = event.op == "insert" or (
+            event.op == "upsert" and "base_currency" not in event.assigned
+        )
+        if inserting and not _stored(new):
+            continue
+        if event.op == "update" and not event.assigned & {"base_currency", "deleted_at"}:
+            continue
+        if event.op == "upsert" and not inserting:
             # A first posting may be creating the row right now.
             await _ensure_row(connection, tenant_id=tenant_id)
-        elif event.op == "upsert" or (event.op == "insert" and not _stored(new)):
-            continue  # nothing about the currency of an existing row
-        elif event.op == "update" and not event.assigned & {"base_currency", "deleted_at"}:
-            continue
         # The lock waits for running postings; the reads after it see them.
         row = await connection.fetchrow(f"{_SELECT} FOR NO KEY UPDATE", tenant_id)
+        if event.op == "upsert" and inserting and row is not None:
+            continue  # the row stays as it is
         stored, proposed = _stored(row), _stored(new)
         if stored == proposed:
             continue
@@ -169,7 +175,7 @@ async def guard_base_currency(event: WriteEvent) -> None:
         raise errors.ValidationError(
             f"The base currency cannot be changed from {current}: the ledger already has"
             f" entries, and their amounts are stated in {current}. To keep the books in another"
-            " currency, set up a new organization and enter the closing balances there.",
+            " currency, set up a new tenant and enter the closing balances there.",
             field_errors=[
                 {
                     "field": "base_currency",

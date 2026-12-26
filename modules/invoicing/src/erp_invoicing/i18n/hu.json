@@ -150,7 +150,7 @@
   "invoicing.SalesInvoice.views.form.sec_totals.label": "Összegek",
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Megjegyzések",
   "invoicing.error.due_before_posting": "Az esedékesség dátuma nem lehet korábbi a könyvelési dátumnál.",
-  "invoicing.error.base_currency_fixed": "Az alappénznem nem módosítható erről: {currency}. A főkönyvben már vannak tételek, és az összegeik ebben a pénznemben vannak megadva. Ha a könyvelést más pénznemben kell vezetni, hozzon létre új szervezetet, és ott rögzítse a záróegyenlegeket.",
+  "invoicing.error.base_currency_fixed": "Az alappénznem nem módosítható erről: {currency}. A főkönyvben már vannak tételek, és az összegeik ebben a pénznemben vannak megadva. Ha a könyvelést más pénznemben kell vezetni, hozzon létre új bérlőt, és ott rögzítse a záróegyenlegeket.",
   "invoicing.error.unknown_currency": "A(z) {currency} pénznem nem aktív a törzsadatokban.",
   "invoicing.error.missing_exchange_rate": "Nincs {currency}–{base} árfolyam a könyvelési dátumhoz.",
   "invoicing.error.invalid_tax_id": "A(z) {label} nem érvényes ehhez az országhoz.",

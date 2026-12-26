@@ -44,11 +44,11 @@ import logging
 from collections.abc import Iterable, Sequence
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal, localcontext
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import FeaturesView, WriteEvent, write_hooks
+from erp_core.sdk import FeaturesView, WriteEvent, WriteHook, write_hooks
 from erp_core.services import get_service_registry
 
 from erp_accounting.posting import ACCOUNT, FISCAL_PERIOD, JOURNAL_ENTRY
@@ -663,8 +663,10 @@ def register_write_hooks() -> None:
     Called from the module's registration; registering twice (several
     apps in one process, tests) keeps one copy of each hook.
     """
-    hooks = [(table, hook, "after") for table, hook in _HOOKS]
-    for table, hook, when in [*hooks, (GL_ENTRY_TABLE, fix_base_currency, "before")]:
+    after: list[tuple[str, WriteHook, Literal["before", "after"]]] = [
+        (table, hook, "after") for table, hook in _HOOKS
+    ]
+    for table, hook, when in [*after, (GL_ENTRY_TABLE, fix_base_currency, "before")]:
         known = write_hooks.registrations(table, when)
         if not any(registration.hook is hook for registration in known):
             write_hooks.register(table, hook, when=when, module=MODULE)

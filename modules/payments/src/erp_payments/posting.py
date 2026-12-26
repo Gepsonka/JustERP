@@ -487,7 +487,7 @@ async def _plan_allocations(
             raise errors.ValidationError(
                 f"Invalid payment: {invoice['name']} was booked while the base currency was"
                 f" {booked}, and it is {base} now, so it cannot be settled. Cancel the invoice"
-                f" and amend it, so that it is booked again in {base}.",
+                f" and enter it again, so that it is booked in {base}.",
                 field_errors=[
                     {
                         "field": f"allocations[{index}].invoice",

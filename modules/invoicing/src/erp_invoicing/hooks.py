@@ -417,6 +417,10 @@ def entity_hooks(entity: str) -> dict[HookEvent, Hook]:
 async def book_for_journal_entry(doc: Any, ctx: Any) -> None:
     """A journal entry posts base amounts: fix the currency before it does (#443)."""
     del doc
+    # Module hooks run for every tenant: without Invoicing there is no
+    # base currency to write down.
+    if not await ctx.features.available("invoicing.invoices"):
+        return
     engine, tenant_id, _ = _request_state(ctx, "accounting.JournalEntry")
     await book_base_currency(
         engine.tx.connection, tenant_id=tenant_id, services=ctx.services, features=ctx.features

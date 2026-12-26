@@ -15,7 +15,9 @@ fields:
     type: data
     label: Base currency
     default: ""
-    description: Leave blank to use the country pack currency (or USD when no pack is enabled)
+    description: >-
+      Cannot change once the ledger has entries. Leave blank to use the country pack
+      currency (or USD when no pack is enabled)
 
   - name: receivable_account
     type: link

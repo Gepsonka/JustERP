@@ -16,6 +16,7 @@ from invoicing_helpers import (
     api_request,
     app_for,
     cancel_doc,
+    change_base_behind_the_guard,
     connect_admin,
     fetch_gl,
     seed_invoice,
@@ -103,13 +104,14 @@ async def test_amendment_drops_a_rate_stated_against_another_base(
 ) -> None:
     """390.5 is forints per euro: in a dollar ledger it is not a rate at all.
 
-    Without a Currency Rate to replace it the amendment is refused rather
-    than drafted with the old one.
+    A tenant can have changed its base before that was refused (#443). Without
+    a Currency Rate to replace the old rate the amendment is refused rather
+    than drafted with it.
     """
     app = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
     await _set_base(app, "HUF")
     original = await _cancelled(app, entity, "390.5")
-    await _set_base(app, "USD")
+    await change_base_behind_the_guard(invoicing_tenants["tenant_id"], "USD")
 
     response = await _amend(app, entity, original)
 

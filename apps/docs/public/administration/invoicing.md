@@ -46,20 +46,54 @@ unqualified if you bill only in the base currency; keep one receivable
 and payable per foreign currency you invoice in, and point Invoice
 Settings at the base-currency ones.
 
-The base currency is an ISO-4217 code (three letters, stored uppercase)
-and, with Master data enabled, must be an active currency. Leave it
-blank to mean “no explicit choice”: the enabled country pack’s currency
-is used, then USD. A draft keeps its resolved base snapshot until the
-tenant base, its currency or its posting date changes; when the base
-changes, the exchange rate is re-resolved from Currency Rates rather than
-keeping the old rate. The Payments
-module reads it as the ledger base for payment postings; its advance
-account is configured separately in [Payment
-Settings](./payments.md). The general
-ledger's base legs are always kept with two decimals; the transaction
-currency's own places drive the invoice amounts. Change the base
-currency only before the first posting in a new deployment: the ledger
-does not re-value history.
+The base currency is described in [the next section](#choosing-the-base-currency).
+The Payments module reads it as the ledger base for payment postings; its
+advance account is configured separately in [Payment
+Settings](./payments.md).
+
+## Choosing the base currency
+
+The base currency is the currency your books are kept in: every amount in the
+general ledger is stated in it. It is set once per tenant, in **Base currency**
+on Invoice Settings, as an ISO-4217 code (three letters, stored uppercase) that
+with Master data enabled must be an active currency. The ledger keeps two
+decimals in it; a document's own currency drives the document's amounts.
+
+**Choose it before the first posting.** Until then:
+
+- you can change it as often as you like;
+- an empty value means "no explicit choice": the enabled country pack's
+  currency applies (chosen by the company's country), then `USD`;
+- a draft invoice or payment in a foreign currency takes a new rate against the
+  new base when you submit it. A rate typed against the old one is not used:
+  without a stored rate, enter it again;
+- a **draft journal entry** keeps its amounts and rates as you typed them, so
+  check it before you submit it.
+
+**The first posting fixes it** (an invoice, a payment, a journal entry or any
+other general ledger entry). The currency in force is written into Invoice
+Settings, so changing the company's country or enabling a country pack no
+longer moves it. From then on no change is accepted, from the form, the API, a
+configuration apply or module code, also after the postings were cancelled.
+Stock movements alone do not fix it: they carry quantities, not money. If
+Accounting was used without Invoicing, enabling Invoicing fixes the currency
+that was in force, so set the company's country (with its country pack) first.
+
+**When a company really changes its currency**, the old books stay as they are
+and the new currency starts new books:
+
+1. Finish the old books: post what belongs to the period, close it and close
+   the fiscal year. Keep this tenant for reporting and audits.
+2. Set up a new tenant and choose the new base currency before anything is
+   posted.
+3. Enter the closing balances as an opening journal entry, converted at the
+   rate your accountant or the law prescribes for the changeover.
+4. Enter the open invoices again, so that they can be paid there.
+
+**Invoices booked in another base currency** can exist in a tenant whose base
+currency was changed before this was refused. They cannot be settled: clearing
+them would mix two currencies in one account. Cancel such an invoice (cancel
+its payments first) and enter it again; it is then booked in the current base.
 
 ## Exchange rates
 

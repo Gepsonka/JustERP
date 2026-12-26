@@ -113,9 +113,10 @@ provider and its accounts in [Tax settings](../administration/tax.md).
 
 ## Settings and roles
 
-Invoice Settings holds the base currency and the default accounts for
-receivables, income, tax payable, payables, expenses and tax
-receivable. Every account is optional: an empty field falls back to the
+Invoice Settings holds the base currency, which [cannot change once something
+is posted](../administration/invoicing.md#choosing-the-base-currency), and the
+default accounts for receivables, income, tax payable, payables, expenses and
+tax receivable. Every account is optional: an empty field falls back to the
 seeded chart's account types and the submit refuses only when neither
 exists. The **Register payment** action on a submitted invoice opens the
 [Payments](../modules/payments.md) dialog and settles it without leaving

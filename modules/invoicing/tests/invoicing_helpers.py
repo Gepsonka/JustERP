@@ -324,3 +324,16 @@ async def cleanup_tenant(admin: asyncpg.Connection, tenant_id: UUID, user_ids: l
     await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
     for user_id in user_ids:
         await delete_identity_user(admin, user_id)
+
+
+async def change_base_behind_the_guard(tenant_id: UUID, code: str) -> None:
+    """What a tenant could do before #443: change the base under posted books."""
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE invoicing.invoice_settings SET base_currency = $2 WHERE tenant_id = $1",
+            tenant_id,
+            code,
+        )
+    finally:
+        await admin.close()
