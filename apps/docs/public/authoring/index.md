@@ -333,6 +333,12 @@ rights are denied. The generic API enforces them on every request, and
 the per-tenant OpenAPI document only lists operations the caller's roles
 allow. Users with no grant on the entity do not see it at all.
 
+If only administrators (Tenant Admin, Administrator, System Manager) may write
+an entity, say in its definition whether
+[service accounts](../administration/service-accounts.md) may use it:
+`people_only: true` for records that configure the system, `people_only: false`
+for plain data. Installing the module fails without that choice.
+
 A child table (`is_child: true`) needs grants of its own: they decide who
 may use the type and which of its fields show. Which rows a user sees is
 not up to them: a row is visible exactly when the document it belongs to

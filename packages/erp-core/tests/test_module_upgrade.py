@@ -89,6 +89,7 @@ def _entity_yaml(module: str, fields: list[dict[str, Any]]) -> str:
         f"module: {module}",
         f"table: {module}.widget",
         "label: Widget",
+        "people_only: false",
         "fields:",
     ]
     for field in fields:
