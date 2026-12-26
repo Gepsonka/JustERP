@@ -518,7 +518,6 @@ export async function moduleRouteError(response: Response): Promise<ApiError> {
   const { status } = response;
   if (status === 401) return new ApiError(401, "Session expired — please sign in again");
   const body: unknown = await response.json().catch(() => null);
-  const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const fieldErrors = fieldErrorsFrom(body);
   const detail = detailFrom(body);
   const fields = fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ");
