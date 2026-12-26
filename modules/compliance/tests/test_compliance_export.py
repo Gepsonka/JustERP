@@ -31,6 +31,7 @@ from compliance_testkit import (
     request,
     storage_key_for,
 )
+from erp_compliance import service
 from erp_compliance.service import _config_as_code_payload
 from erp_core.kernel.audit import audited_tables, unaudit_table
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -375,6 +376,7 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
         assert ran.status_code == 200, ran.text
         job = ran.json()
         assert job["status"] == "done", job
+        assert (job["done_entities"], job["total_entities"]) == (1, 1)
         assert job["result_name"]
         assert job["file_sha256"]
         # Another tenant's record reads as 404, never as data.
@@ -417,6 +419,17 @@ async def test_module_less_tenant_export_works(seed: dict[str, Any]) -> None:
     assert "audit/change_log.ndjson" in zf.namelist()
     assert "manifest.json" in zf.namelist()
     assert "README.txt" in zf.namelist()
+
+
+async def test_progress_counts_only_the_files_an_export_writes(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """An entity whose table is left out must not stay "to do" for ever."""
+    excluded = (*service.EXCLUDED_TABLES, ("app", "t71_person", "test"))
+    monkeypatch.setattr(service, "EXCLUDED_TABLES", excluded)
+    app = app_for(seed["tenant_a"], FakeS3(), ("Tenant Admin",))
+    job, _ = await _create_and_run(app, "full")
+    assert job["done_entities"] == job["total_entities"]
 
 
 async def test_requester_isolation(seed: dict[str, Any]) -> None:

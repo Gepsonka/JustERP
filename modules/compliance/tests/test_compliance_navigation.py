@@ -61,8 +61,12 @@ async def test_a_module_profile_block_removes_the_pages_and_the_module(
         )
         menu = await _menu(tenant, ("Tenant Admin",))
     finally:
-        for table in ("core.user_module_profile", "core.module_profile"):
-            await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant["tenant_id"])
+        await admin.execute(
+            "DELETE FROM core.user_module_profile WHERE tenant_id = $1", tenant["tenant_id"]
+        )
+        await admin.execute(
+            "DELETE FROM core.module_profile WHERE tenant_id = $1", tenant["tenant_id"]
+        )
         await admin.close()
     assert not [e for e in menu["navigation"] if e["path"].startswith("/compliance")]
     assert "compliance" not in menu["enabled_modules"]
