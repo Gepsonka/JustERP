@@ -1,4 +1,5 @@
 import {
+  ApiError,
   choiceLabel,
   fieldLabel,
   recordTitle,
@@ -240,6 +241,20 @@ function blankValues(meta: EntityMeta): Record<string, unknown> {
   return values;
 }
 
+/** What to say when the server refuses the record or its metadata. */
+interface Refusal {
+  title: string;
+  detail: string;
+}
+
+/**
+ * Forbidden or not found. Anything else can pass: the network, a 5xx, too many
+ * requests, and an ended session, which the session handling takes care of.
+ */
+function isRefusal(error: unknown): boolean {
+  return error instanceof ApiError && (error.status === 403 || error.status === 404);
+}
+
 /**
  * Metadata-driven form: the compiled form layout tree (or a synthesized
  * one-section layout) renders through the widget registry, validated by a
@@ -291,6 +306,18 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       </div>
     );
   }
+  // A failed refetch keeps the form, unless the server says the record or the
+  // right to it is gone. A new document has none: its disabled query shares
+  // the cache entry, and so the errors, of the list.
+  const recordError = settings ? settingsQuery.error : documentId === null ? null : docQuery.error;
+  const refused = isRefusal(metaQuery.error)
+    ? { title: `Could not load ${entity}.`, detail: queryErrorMessage(metaQuery.error) }
+    : isRefusal(recordError)
+      ? {
+          title: settings ? `Could not load ${entity} settings.` : "Could not load this record.",
+          detail: queryErrorMessage(recordError),
+        }
+      : null;
   if (!settings && documentId !== null && docQuery.isError && docQuery.data === undefined) {
     return (
       <div role="alert">
@@ -388,6 +415,12 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
       workflowState={settings ? null : workflowState}
       docstatus={docstatus}
       isSubmittable={isSubmittable}
+      refused={refused}
+      onRetry={() => {
+        void metaQuery.refetch();
+        if (settings) void settingsQuery.refetch();
+        else if (documentId !== null) void docQuery.refetch();
+      }}
       reloadDocument={() =>
         (settings ? settingsQuery : docQuery)
           .refetch()
@@ -431,6 +464,10 @@ interface FormBodyProps {
   docstatus?: DocLifecycleStatus | null;
   /** True when the entity moves through Draft → Submitted → Cancelled. */
   isSubmittable?: boolean;
+  /** The server no longer hands out what the form shows (403 or 404). */
+  refused?: Refusal | null;
+  /** Ask for the refused data again. */
+  onRetry: () => void;
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
@@ -587,6 +624,8 @@ function FormBody({
   workflowState = null,
   docstatus = null,
   isSubmittable = false,
+  refused = null,
+  onRetry,
   reloadDocument,
 }: FormBodyProps): JSX.Element {
   const { t } = useI18n();
@@ -653,6 +692,11 @@ function FormBody({
     [totals, failures],
   );
   useUnsavedChanges(isDirty);
+  // Edits that a refusal found stay until Discard, also while retyping them
+  // makes the form look clean for a moment.
+  const [editsKept, setEditsKept] = useState(false);
+  if (refused !== null && isDirty && !editsKept) setEditsKept(true);
+  if (refused === null && editsKept) setEditsKept(false);
   const root = useRef<HTMLElement>(null);
   useRevealProblem({
     root,
@@ -759,6 +803,7 @@ function FormBody({
         disabled={!isDirty || isSubmitting || transitioning}
         onClick={() => {
           actions.takeHeldUpdate();
+          setEditsKept(false);
           // No argument: back to what the server last confirmed, which the
           // form keeps as its defaults. `initial` lags behind a save.
           reset();
@@ -801,6 +846,19 @@ function FormBody({
       )}
     </>
   );
+
+  // Nothing typed to protect: a record that is gone is not shown on.
+  if (refused !== null && !isDirty && !editsKept) {
+    return (
+      <div role="alert">
+        <p>{refused.title}</p>
+        <p className="text-sm text-muted-foreground">{refused.detail}</p>
+        <Button type="button" variant="outline" onClick={onRetry}>
+          Retry
+        </Button>
+      </div>
+    );
+  }
 
   return (
     <section ref={root} aria-label={meta.label} className="mx-auto w-full max-w-7xl">
@@ -941,6 +999,11 @@ function FormBody({
             Reload
           </Button>
         </div>
+      )}
+      {refused !== null && (
+        <p role="alert" className="mb-3 text-sm text-destructive">
+          {refused.title} {refused.detail}
+        </p>
       )}
       {serverError !== null && (
         <div

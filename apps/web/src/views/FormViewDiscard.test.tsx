@@ -182,6 +182,14 @@ async function changeAndDiscard(user: UserEvent, label: string, confirmed: strin
   expect(unsaved()).not.toBeInTheDocument();
 }
 
+const RECORD = `/api/v1/resource/${ENTITY}/doc-1`;
+
+/** The server stops handing out `path`, and the form hears of it. */
+async function refuse(queryClient: QueryClient, path: string, status: number): Promise<void> {
+  server.use(http.get(path, () => HttpResponse.json({ title: "gone" }, { status })));
+  await refetch(queryClient);
+}
+
 /** Let the next save reach the server, and keep its answer back. */
 function holdAnswer(backend: Backend): () => void {
   let release = (): void => undefined;
@@ -355,6 +363,135 @@ describe("<FormView> Discard", () => {
       expect(banner()).not.toBeInTheDocument();
     },
   );
+
+  // One save first: the form has then been allowed to take a held update once.
+  it("keeps a held back update out also after an earlier save", async () => {
+    const backend = useBackend();
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Saved");
+    await save(user);
+    await type(user, "Qty", "25");
+    await liveUpdate(queryClient, backend, { qty: 9, version: 3 });
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    await user.type(field("Qty"), "{Backspace}1");
+    expect(field("Qty")).toHaveValue("21");
+    expect(banner()).toBeInTheDocument();
+  });
+
+  it.each([400, 500])("keeps the banner when a save fails with %i", async (status) => {
+    const backend = useBackend();
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Mine");
+    await liveUpdate(queryClient, backend, { title: "Theirs", version: 2 });
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    server.use(
+      http.patch(`/api/v1/resource/${ENTITY}/doc-1`, () =>
+        HttpResponse.json({ title: "not now" }, { status }),
+      ),
+    );
+    await user.click(button("Save"));
+    await screen.findByText("not now");
+    expect(banner()).toBeInTheDocument();
+  });
+
+  it("takes a newer update that arrived during the user's own save", async () => {
+    const backend = useBackend();
+    const answer = holdAnswer(backend);
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Mine");
+    await user.click(button("Save"));
+    await waitFor(() => expect(backend.writes).toHaveLength(1));
+    await liveUpdate(queryClient, backend, { title: "Theirs", version: 3 });
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    answer();
+    await waitFor(() => expect(field("Title")).toHaveValue("Theirs"));
+    expect(banner()).not.toBeInTheDocument();
+  });
+
+  it("cannot discard what a workflow step is saving", async () => {
+    const backend = useBackend(WORKFLOW_META, { workflow_state: "Draft" });
+    const answer = holdAnswer(backend);
+    const { user } = await open();
+    useSessionStore.setState({ roles: ["Clerk"] });
+    await type(user, "Title", "Sent");
+    await user.click(await screen.findByRole("button", { name: "Send" }));
+    await waitFor(() => expect(backend.writes).toHaveLength(1));
+    expect(unsaved()).toBeInTheDocument();
+    expect(button("Discard")).toBeDisabled();
+    answer();
+    await waitFor(() => expect(unsaved()).not.toBeInTheDocument());
+  });
+
+  it.each([
+    ["a deleted record", RECORD, 404, false],
+    ["a record without the right to it", RECORD, 403, false],
+    ["refused settings", `/api/v1/settings/${ENTITY}`, 403, true],
+    ["refused metadata", `/api/v1/meta/${ENTITY}`, 403, false],
+  ])("replaces an untouched form with the error page for %s", async (_, path, status, settings) => {
+    useBackend(settings ? { ...META, singleton: true } : META);
+    const { queryClient } = await open(settings ? null : "doc-1", { settings });
+
+    await refuse(queryClient, path, status);
+    expect(screen.getByText(/Could not load/)).toBeInTheDocument();
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+  });
+
+  it("keeps edits under the server's message until they are discarded", async () => {
+    useBackend();
+    const { user, queryClient } = await open();
+    await type(user, "Title", "Orders");
+
+    await refuse(queryClient, RECORD, 403);
+    expect(screen.getByRole("alert")).toHaveTextContent("Could not load this record. gone");
+    // Retyping through the old value must not take the form away.
+    await user.type(field("Title"), "{Backspace}");
+    expect(field("Title")).toHaveValue("Order");
+    await user.type(field("Title"), "X");
+    expect(field("Title")).toHaveValue("OrderX");
+
+    await user.click(button("Discard"));
+    expect(screen.queryByLabelText("Title")).not.toBeInTheDocument();
+  });
+
+  it("does not show a refused record again from the cache", async () => {
+    useBackend();
+    const queryClient = testQueryClient();
+    const form = <FormView entity={ENTITY} documentId="doc-1" />;
+    const view = renderWithProviders(form, { queryClient });
+    await screen.findByLabelText("Title");
+    await refuse(queryClient, RECORD, 403);
+    view.unmount();
+
+    renderWithProviders(form, { queryClient });
+    expect(screen.getByText("Could not load this record.")).toBeInTheDocument();
+    expect(screen.queryByDisplayValue("Order")).not.toBeInTheDocument();
+  });
+
+  it("says so when Reload in the banner finds nothing", async () => {
+    const backend = useBackend();
+    const { user } = await open();
+    await type(user, "Title", "Mine");
+    Object.assign(backend.record, { title: "Theirs", version: 2 });
+    await user.click(button("Save"));
+    await waitFor(() => expect(banner()).toBeInTheDocument());
+
+    server.use(http.get(RECORD, () => HttpResponse.json({ title: "gone" }, { status: 404 })));
+    await user.click(button("Reload"));
+    expect(await screen.findByText(/^Could not load this record\. Not found/)).toBeInTheDocument();
+    expect(field("Title")).toHaveValue("Mine");
+  });
+
+  // Too many requests passes; an ended session is the session handling's to deal with.
+  it.each([429, 401])("keeps an untouched form when a refetch gets %i", async (status) => {
+    useBackend();
+    const { queryClient } = await open();
+    await refuse(queryClient, RECORD, status);
+    expect(field("Title")).toHaveValue("Order");
+    expect(screen.queryByText(/Could not load/)).not.toBeInTheDocument();
+  });
 
   it("waits for Discard through a second update to a form that looks clean", async () => {
     const backend = useBackend();

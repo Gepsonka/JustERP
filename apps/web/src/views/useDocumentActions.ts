@@ -304,7 +304,7 @@ export function useDocumentActions({
       setRetryAction(null);
       return;
     }
-    if (!versionMoved && !heldBack && (settingsMode || documentId === null)) {
+    if (!versionMoved && (settingsMode || documentId === null)) {
       // Settings and new-document forms only follow version moves (every
       // settings write bumps the version); same-version refetches carry
       // nothing new for them.
@@ -319,9 +319,7 @@ export function useDocumentActions({
       // The cache lags behind an adopt we just performed (own save,
       // transition or Reload): the props still carry the pre-adopt
       // document at an older version. Leave the form alone — the fresh
-      // refetch echoes the baseline when it lands. A held-back update that
-      // is older than what was just adopted has nothing left to warn about.
-      if (heldBack) setConflict(false);
+      // refetch echoes the baseline when it lands.
       return;
     }
     const content = JSON.stringify(documentValues(meta, doc));
@@ -602,7 +600,6 @@ export function useDocumentActions({
    */
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
-    setConflict(false);
     const payload =
       isSubmittable && lifecycleStatus === 1
         ? Object.fromEntries(
@@ -630,6 +627,8 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
+      // Only now: a save that fails leaves a held-back update to warn about.
+      setConflict(false);
       if (settingsMode) {
         // What a field says about the saved settings follows them.
         void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
