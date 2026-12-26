@@ -206,7 +206,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.5.0"
+SDK_VERSION = "1.6.0"
 
 
 # ---------------------------------------------------------------------------
