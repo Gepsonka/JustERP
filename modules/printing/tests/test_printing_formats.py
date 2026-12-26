@@ -109,6 +109,35 @@ async def test_what_does_not_change_the_print_makes_no_version(shop: Shop, save:
     assert [row["version"] for row in await _history(shop, made["id"])] == [1]
 
 
+async def _defaults(shop: Shop) -> list[tuple[str, str]]:
+    rows = await shop.db.fetch(
+        "SELECT entity_key, title FROM printing.print_format"
+        " WHERE tenant_id = $1 AND is_default AND deleted_at IS NULL"
+        " AND title LIKE 'Mine%' ORDER BY entity_key, title",
+        shop.tenant_id,
+    )
+    return [(row["entity_key"], row["title"]) for row in rows]
+
+
+@pytest.mark.parametrize("save", [_edit, _edit_as_record])
+async def test_a_new_default_takes_over_from_the_old_one(shop: Shop, save: Any) -> None:
+    await shop.format("Mine: contact", entity="crm.Contact", is_default=True)
+    first = await shop.format("Mine 1", is_default=True)
+    second = await shop.format("Mine 2")
+    await save(shop, second["id"], is_default=True)
+    assert await _defaults(shop) == [("crm.Contact", "Mine: contact"), (CUSTOMER, "Mine 2")]
+    # An edit of another format leaves the default alone.
+    await save(shop, first["id"], title="Mine first")
+    assert await _defaults(shop) == [("crm.Contact", "Mine: contact"), (CUSTOMER, "Mine 2")]
+
+
+async def test_a_format_created_as_the_default_takes_over(shop: Shop) -> None:
+    await shop.format("Mine 1", is_default=True)
+    body = {"entity_key": CUSTOMER, "title": "Mine 2", "template": "<p>x</p>", "is_default": True}
+    await shop.call(shop.admin, "POST", FORMAT, status=201, json=body)
+    assert await _defaults(shop) == [(CUSTOMER, "Mine 2")]
+
+
 async def test_a_format_created_as_a_record_has_its_first_version(shop: Shop) -> None:
     body = {"entity_key": CUSTOMER, "title": "By form", "template": "<p>{{ doc.name }}</p>"}
     made = await shop.call(shop.admin, "POST", FORMAT, status=201, json=body)

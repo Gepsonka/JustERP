@@ -396,6 +396,12 @@ async def load_format_for_render(
     return dict(row)
 
 
+def _margin(format_row: Mapping[str, Any], name: str) -> int:
+    """A margin in mm; 0 is one, only a missing one falls back to 15."""
+    value = format_row.get(name)
+    return 15 if value is None else int(value)
+
+
 def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
     """Page geometry from a format row (validated by check constraints)."""
     custom_width = format_row.get("custom_width_mm")
@@ -403,10 +409,10 @@ def page_options_from_format(format_row: Mapping[str, Any]) -> PageOptions:
     return PageOptions(
         paper_size=str(format_row.get("paper_size") or "A4"),
         orientation=str(format_row.get("orientation") or "portrait"),
-        margin_top_mm=int(format_row.get("margin_top_mm") or 15),
-        margin_bottom_mm=int(format_row.get("margin_bottom_mm") or 15),
-        margin_left_mm=int(format_row.get("margin_left_mm") or 15),
-        margin_right_mm=int(format_row.get("margin_right_mm") or 15),
+        margin_top_mm=_margin(format_row, "margin_top_mm"),
+        margin_bottom_mm=_margin(format_row, "margin_bottom_mm"),
+        margin_left_mm=_margin(format_row, "margin_left_mm"),
+        margin_right_mm=_margin(format_row, "margin_right_mm"),
         custom_width_mm=int(custom_width) if custom_width is not None else None,
         custom_height_mm=int(custom_height) if custom_height is not None else None,
         show_page_numbers=bool(format_row.get("show_page_numbers", True)),

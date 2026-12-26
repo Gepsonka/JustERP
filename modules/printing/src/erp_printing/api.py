@@ -40,14 +40,12 @@ from erp_core.sdk import (
     EngineHandle,
     EngineRegistries,
     Increment,
-    Ne,
     get_engine_registries,
     insert,
     insert_many,
     list_documents,
     read_document,
     update,
-    update_where,
 )
 from erp_core.storage import s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
@@ -430,18 +428,6 @@ async def _change_format(
     if updated is None:
         raise errors.NotFound(f"unknown print format {format_id}")
     return updated
-
-
-async def _clear_other_defaults(
-    tx: TransactionContext, ctx: CurrentContext, *, entity_key: str, keep_id: UUID
-) -> None:
-    await update_where(
-        tx.connection,
-        PRINT_FORMAT,
-        {"is_default": False, "modified_at": NOW, "version": Increment(1)},
-        {"entity_key": entity_key, "id": Ne(keep_id), "is_default": True, "deleted_at": None},
-        tenant_id=UUID(ctx.tenant_id),
-    )
 
 
 async def _read_document_snapshot(
@@ -839,9 +825,6 @@ async def create_format(
         raise errors.ConflictError(
             f"a print format titled {body.title!r} already exists for {body.entity}"
         ) from exc
-    if body.is_default:
-        await _clear_other_defaults(tx, ctx, entity_key=body.entity, keep_id=row["id"])
-        row = await _load_format_or_404(tx, ctx, row["id"])
     return _row_to_out(row)
 
 
@@ -912,10 +895,6 @@ async def update_format(
         }
     await check_format(to_check)
     updated = await _change_format(tx, ctx, format_id, updates)
-    if updates.get("is_default"):
-        await _clear_other_defaults(
-            tx, ctx, entity_key=str(updated["entity_key"]), keep_id=updated["id"]
-        )
     return _row_to_out(updated)
 
 

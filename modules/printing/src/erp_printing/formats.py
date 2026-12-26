@@ -5,7 +5,7 @@ Formats are saved by Printing's own API, by the generic record API (which the
 are therefore hooks, not code of one route:
 
 - the write hooks number and keep a version of every change to what a format
-  prints, in the transaction of the change;
+  prints and leave one default per entity, in the transaction of the change;
 - the document hook checks the templates of a format saved as a record. The
   printing API calls the same check.
 """
@@ -19,7 +19,15 @@ from uuid import UUID, uuid4
 import asyncpg
 from erp_core import errors
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.sdk import Increment, WriteEvent, insert_many, write_hooks
+from erp_core.sdk import (
+    NOW,
+    Increment,
+    Ne,
+    WriteEvent,
+    insert_many,
+    update_where,
+    write_hooks,
+)
 
 from erp_printing.sandbox import PrintTemplateError, validate_templates_async
 from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION
@@ -192,8 +200,31 @@ async def _keep_versions(event: WriteEvent) -> None:
         ) from exc
 
 
+async def _keep_one_default(event: WriteEvent) -> None:
+    """After a write: a format saved as the default takes over from the one before.
+
+    The update below runs this hook again, for formats that are no default.
+    """
+    for change in event.changes:
+        row = change.new
+        if row is None or not row["is_default"] or row["deleted_at"] is not None:
+            continue
+        await update_where(
+            event.connection,
+            PRINT_FORMAT,
+            {"is_default": False, "modified_at": NOW, "version": Increment(1)},
+            {
+                "entity_key": row["entity_key"],
+                "id": Ne(row["id"]),
+                "is_default": True,
+                "deleted_at": None,
+            },
+            tenant_id=event.tenant_id,
+        )
+
+
 def register_write_hooks() -> None:
-    """Keep versions on every write to the format table (idempotent).
+    """Keep versions and one default on every write to the format table (idempotent).
 
     For all tenants, enabled or not: Purchasing and Sales ship their formats
     while Printing may still be off, and those need their first version too.
@@ -204,6 +235,7 @@ def register_write_hooks() -> None:
     ):
         write_hooks.register(PRINT_FORMAT.name, _guard_and_number, when="before")
         write_hooks.register(PRINT_FORMAT.name, _keep_versions, when="after")
+        write_hooks.register(PRINT_FORMAT.name, _keep_one_default, when="after")
 
 
 register_write_hooks()

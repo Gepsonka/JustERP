@@ -78,7 +78,8 @@ write hooks on the table (`formats.register_write_hooks`), not code of a route:
   `template_version`; changing `entity_key` or deleting a shipped format is
   refused;
 - after it, every new `template_version` gets its row in
-  `print_format_version`, in the same transaction.
+  `print_format_version`, in the same transaction, and a format saved as the
+  default clears the entity's old default.
 
 They run for tenants without Printing too, because Purchasing seeds its formats
 there. A document hook (`check_format_document`) compiles the templates and
@@ -145,13 +146,13 @@ only). Both PDF backends resolve only `data:` image URIs.
 
 ### Every print ends
 
-| `error`          | When                                                                                          | Tried again               |
-| ---------------- | --------------------------------------------------------------------------------------------- | ------------------------- |
-| `template_error` | the template or the PDF backend cannot render this document                                   | no                        |
-| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout   | no                        |
-| `unavailable`    | no PDF backend, or no storage configured                                                      | no                        |
-| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`              | yes; the last one ends it |
-| `expired`        | it waited longer than `WAIT_MINUTES`: no worker, a lost event, or a worker killed mid-attempt | —                         |
+| `error`          | When                                                                                                                                 | Tried again               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
+| `template_error` | the template or the PDF backend cannot render this document                                                                          | no                        |
+| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout                                          | no                        |
+| `unavailable`    | no PDF backend, or no storage configured                                                                                             | no                        |
+| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`                                                     | yes; the last one ends it |
+| `expired`        | it waited longer than `WAIT_MINUTES` (no worker, a lost event, or a worker killed mid-attempt), or `printing.end_waiting` stopped it | —                         |
 
 The runner runs an attempt in one transaction and rolls it back when it raises,
 is cut off or dies: the job is `queued` again, and the failure cannot be written
@@ -160,6 +161,14 @@ a savepoint, so a database error does not stop the failure from being stored.
 What is left `queued` for good is ended by `printing.end_overdue_prints`, every
 ten minutes per tenant; it skips rows a worker has locked. It also deletes input
 whose print is gone.
+
+**Anonymization stops prints.** Compliance calls the `printing.end_waiting`
+feature at the end of a run. It ends all waiting prints of the tenant and
+deletes their input. A print the worker is making is locked, and the run does
+not wait for it: right before storing the file the worker deletes the input
+itself (`take_input`), and when it is gone the print ends as `expired` without a
+file. So keep `take_input` in front of every upload. What stays possible: a
+print requested in a transaction that overlaps the last moment of the run.
 
 The error column holds the reason only. The log names just the exception type of
 template and PDF errors, because their messages can quote the document.
@@ -246,8 +255,9 @@ the wrapped HTML, so backends need no extra configuration.
 
 ## Feature and permissions
 
-`provides.features: [printing.render, printing.formats]`
-(`printing.formats` is the format seeding service above), with
+`provides.features: [printing.render, printing.formats, printing.end_waiting]`
+(`printing.formats` is the format seeding service above, `printing.end_waiting`
+is what anonymization calls), with
 `printing.render` carrying an availability probe on
 S3 configuration (no file store, no finished PDFs). The API returns
 503 with the feature id when it is unavailable. Permissions ship in

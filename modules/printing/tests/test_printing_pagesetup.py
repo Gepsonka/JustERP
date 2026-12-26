@@ -20,6 +20,7 @@ from erp_printing.sandbox import (
 )
 from erp_printing.sanitize import sanitize_pdf_html, sanitize_preview_html
 from erp_printing.service import (
+    page_options_from_format,
     watermark_for_snapshot,
     wrap_document_html,
     wrap_list_html,
@@ -32,6 +33,13 @@ def test_paper_sizes_cover_a3_and_custom() -> None:
     assert "200mm 250mm" in custom.page_css
     landscape = PageOptions(paper_size="A4", orientation="landscape")
     assert "297mm 210mm" in landscape.page_css
+
+
+def test_a_margin_of_zero_is_printed_as_zero() -> None:
+    sides = ("top", "right", "bottom", "left")
+    borderless = page_options_from_format({f"margin_{side}_mm": 0 for side in sides})
+    assert "margin: 0mm 0mm 0mm 0mm" in borderless.page_css
+    assert "margin: 15mm 15mm 15mm 15mm" in page_options_from_format({}).page_css
 
 
 def test_page_numbers_use_paged_media_counters() -> None:
