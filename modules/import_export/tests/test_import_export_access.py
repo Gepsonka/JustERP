@@ -158,9 +158,10 @@ async def test_a_shipped_role_exports_what_its_description_says(
     readable = await catalog.fetch(
         "SELECT DISTINCT p.entity_key AS key FROM meta.permission p"
         " JOIN meta.entity e ON e.key = p.entity_key"
-        " WHERE p.role = $1 AND p.can_read AND NOT e.is_singleton AND e.key <> $2",
+        " LEFT JOIN meta.installed_module m ON m.name = e.module"
+        " WHERE p.role = $1 AND p.can_read AND NOT e.is_singleton"
+        " AND (m.name IS NOT NULL OR e.module = 'core')",
         role,
-        WIDGET,
     )
     for entity in (str(row["key"]) for row in readable):
         response = await _request(

@@ -212,7 +212,12 @@ async def pilot() -> AsyncIterator[dict[str, Any]]:
                     module,
                     module != "inventory",
                 )
-            for entity, module in ((SALES.child, "sales"), (PURCHASING.child, "purchasing")):
+            for entity, module in (
+                (SALES.parent, "sales"),
+                (SALES.child, "sales"),
+                (PURCHASING.parent, "purchasing"),
+                (PURCHASING.child, "purchasing"),
+            ):
                 await admin.execute(
                     "INSERT INTO meta.permission (entity_key, role, permlevel, module, can_export)"
                     " VALUES ($1, $2, 0, $3, TRUE)",
