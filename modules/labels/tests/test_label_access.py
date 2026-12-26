@@ -298,3 +298,13 @@ async def test_changes_stay_in_the_tenant(shop: Shop, other_shop: Shop) -> None:
     theirs = await call(other_shop.boss, "GET", path, status=200)
     assert theirs["definition"]["elements"][0]["font_size"] == 12
     assert theirs["changed"] is False
+
+
+async def test_menu_opens_the_label_pages(shop: Shop) -> None:
+    """The template page replaces the raw list of its entity."""
+    menu = await call(shop.worker, "GET", "/api/v1/meta/navigation", status=200)
+    assert {entry["path"] for entry in menu["navigation"] if "labels" in entry["path"]} == {
+        "/labels/templates",
+        "/app/labels.LabelStock",
+        "/labels/jobs",
+    }

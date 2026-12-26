@@ -17,6 +17,7 @@ navigation:
   - label: Label Templates
     icon: Tag
     path: /labels/templates
+    entity: labels.LabelTemplate
     section: Administration
   - label: Label Stock
     icon: LayoutGrid
