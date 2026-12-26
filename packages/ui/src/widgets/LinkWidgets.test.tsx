@@ -6,12 +6,8 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
-import {
-  clearLinkLabelCache,
-  LINK_LABEL_TTL_MS,
-  LinkWidget,
-  type LinkOption,
-} from "./LinkWidget.js";
+import { clearLinkLabelCache, LINK_LABEL_TTL_MS } from "./link-labels.js";
+import { LinkWidget, type LinkOption } from "./LinkWidget.js";
 
 const customers: LinkOption[] = [
   { id: "c1", label: "Acme Corp", name: "CUST-00001" },
@@ -243,13 +239,75 @@ describe("LinkWidget", () => {
     await waitFor(() => expect(loadLabel).toHaveBeenCalledTimes(2));
   });
 
-  it("falls back to the raw id when the record is hidden", async () => {
+  it("never shows the id of a record that is hidden", async () => {
     const loadLabel = vi.fn(async () => {
       await Promise.resolve();
       return null;
     });
     render(<LinkWidget def={def()} value="c-hidden" onChange={() => {}} loadLabel={loadLabel} />);
-    expect(await screen.findByRole("combobox", { name: "Customer" })).toHaveTextContent("c-hidden");
+    expect(await screen.findByRole("combobox", { name: "Customer" })).toHaveTextContent(
+      "Not available",
+    );
+  });
+
+  it("is worked with the keyboard alone: type, Tab picks and moves on, Backspace clears", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const onSearch = (query: string) =>
+      Promise.resolve(customers.filter(({ label }) => label.toLowerCase().includes(query)));
+    function Form() {
+      const [value, setValue] = useState<string | null>(null);
+      return (
+        <>
+          <LinkWidget
+            def={def()}
+            value={value}
+            onChange={(next) => {
+              setValue(next as string | null);
+              onChange(next);
+            }}
+            onSearch={onSearch}
+            searchDelay={0}
+          />
+          <button type="button">Next</button>
+        </>
+      );
+    }
+    render(<Form />);
+    await user.tab();
+    await user.keyboard("glo");
+    await screen.findByRole("option", { name: /Globex/ });
+    await user.keyboard("{Tab}");
+    expect(onChange).toHaveBeenLastCalledWith("c2");
+    expect(screen.queryByRole("option")).not.toBeInTheDocument();
+    const box = screen.getByRole("combobox", { name: "Customer" });
+    expect(box).toHaveTextContent("Globex");
+    box.focus();
+    await user.keyboard("{Backspace}");
+    expect(onChange).toHaveBeenLastCalledWith(null);
+  });
+
+  it("does not take the first of several matches when Enter comes before the answer", async () => {
+    const onChange = vi.fn();
+    const user = userEvent.setup();
+    const onSearch = vi.fn((query: string) =>
+      Promise.resolve(query === "globex" ? customers.slice(1) : query === "" ? [] : customers),
+    );
+    render(
+      <LinkWidget
+        def={def()}
+        value={null}
+        onChange={onChange}
+        onSearch={onSearch}
+        searchDelay={5_000}
+      />,
+    );
+    await user.tab();
+    await user.keyboard("o{Enter}");
+    expect(await screen.findAllByRole("option")).toHaveLength(2);
+    expect(onChange).not.toHaveBeenCalled();
+    await user.keyboard("{Backspace}globex{Enter}");
+    await waitFor(() => expect(onChange).toHaveBeenCalledWith("c2"));
   });
 
   it("sends the plain UUID as the value and clears it", async () => {

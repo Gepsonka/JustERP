@@ -23,6 +23,10 @@ export interface FieldOptions {
   variant?: string;
   /** Child-table columns for `table` fields. */
   fields?: FieldDef[];
+  /** Child entities: the parent's grid shows this column (without any marked one, all show). */
+  in_grid?: boolean;
+  /** Child entities: width of the column in the parent's grid, in pixels. */
+  width?: number;
   /** Accepted file types for `attachment` / `image` fields. */
   accept?: string;
   /** Input placeholder. */
@@ -83,7 +87,8 @@ export type LayoutNode =
       children?: LayoutNode[];
     }
   | {
-      column: { id: string; field: string; label?: string; hidden?: boolean };
+      /** A column of a list, or of the rows of the table field it stands below. */
+      column: { id: string; field: string; label?: string; width?: number; hidden?: boolean };
       children?: LayoutNode[];
     }
   | { kanban: KanbanConfig; children?: LayoutNode[] }

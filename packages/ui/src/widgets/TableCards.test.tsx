@@ -8,7 +8,7 @@ import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vites
 import { rotateToLandscape, usePhoneViewport } from "../../tests/viewport.js";
 import { registerDefaultWidgets } from "./defaults.js";
 import { HideFieldLabels } from "./field.js";
-import { clearLinkLabelCache } from "./LinkWidget.js";
+import { clearLinkLabelCache } from "./link-labels.js";
 import { TableWidget, type TableWidgetExtra } from "./TableWidget.js";
 
 type Row = Record<string, unknown>;
@@ -360,7 +360,7 @@ describe("TableWidget on a phone", () => {
     await user.click(screen.getByRole("button", { name: "Done" }));
     expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "88" }]);
     // Closed, the table follows the width again.
-    expect(await screen.findByRole("table", { name: "Lines" })).toBeInTheDocument();
+    expect(await screen.findByRole("grid", { name: "Lines" })).toBeInTheDocument();
   });
 
   it("leaves no empty row behind when the phone is turned right after Add row", async () => {

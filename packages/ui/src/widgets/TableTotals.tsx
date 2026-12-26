@@ -14,8 +14,8 @@ export interface TableTotalsProps {
 }
 
 /**
- * The document's amounts next to its rows, so phone users need not scroll
- * to a later section. The server computes them, so edited rows say that the
+ * The document's amounts next to its rows, so nobody has to scroll to a
+ * later section. The server computes them, so edited rows say that the
  * figures follow on save instead of showing a guess.
  */
 export function TableTotals({
@@ -34,7 +34,10 @@ export function TableTotals({
     ...(currency === undefined ? {} : { currency }),
   };
   return (
-    <section aria-label={t("ui.table.totals")} className="rounded-md bg-muted p-3 text-sm">
+    <section
+      aria-label={t("ui.table.totals")}
+      className="rounded-md bg-muted p-3 text-sm md:min-w-72 md:self-end"
+    >
       <dl className="flex flex-col gap-1">
         {totals.map((field) => {
           const amount = formatFieldValue(field, values[field.name], options);

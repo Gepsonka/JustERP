@@ -7,6 +7,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "../components/ui/select.js";
+import { useUiText } from "../text.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 import { type LinkOption, LinkCombobox } from "./LinkWidget.js";
 
@@ -63,6 +64,7 @@ function targetList(def: WidgetProps["def"], extra: DynamicLinkWidgetExtra): Dyn
  */
 export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): JSX.Element {
   const { def, value, onChange, error } = props;
+  const { t } = useUiText();
   const locked = isLocked(def, props);
   const current = asValue(value);
   const targets = targetList(def, props);
@@ -117,7 +119,7 @@ export function DynamicLinkWidget(props: WidgetProps & DynamicLinkWidgetExtra): 
             readOnly={props.readOnly}
             disabled={props.disabled}
             error={error}
-            placeholder={def.options?.placeholder ?? "Search…"}
+            placeholder={def.options?.placeholder ?? t("ui.link.search")}
             value={current?.id ?? null}
             onChange={(id) =>
               onChange(

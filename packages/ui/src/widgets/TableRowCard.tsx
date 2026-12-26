@@ -11,9 +11,10 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { useUiText } from "../text.js";
 import { formatFieldValue } from "./field-display.js";
-import { type LinkWidgetExtra, useLinkLabel } from "./LinkWidget.js";
 import { cardColumns, visibleDetails } from "./table-columns.js";
-import type { ChildRow, RowViewProps } from "./TableCards.js";
+import type { RowViewProps } from "./TableCards.js";
+import { LinkText } from "./TableGridCell.js";
+import type { ChildRow } from "./useTableRows.js";
 
 export interface TableRowCardProps extends RowViewProps {
   row: ChildRow;
@@ -157,14 +158,4 @@ function RowSummary({
       </span>
     </>
   );
-}
-
-function LinkText({
-  id,
-  loadLabel,
-}: {
-  id: string;
-  loadLabel: LinkWidgetExtra["loadLabel"];
-}): JSX.Element {
-  return <>{useLinkLabel(id, loadLabel)}</>;
 }

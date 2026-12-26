@@ -29,21 +29,11 @@ describe("TableWidget", () => {
     const onChange = vi.fn();
     const user = userEvent.setup();
     render(<TableWidget def={def()} value={rows} onChange={onChange} />);
-    expect(screen.getByRole("table", { name: "Items" })).toBeInTheDocument();
+    expect(screen.getByRole("grid", { name: "Items" })).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Item row 1"), { target: { value: "Nut" } });
     expect(onChange).toHaveBeenLastCalledWith([{ item: "Nut", qty: 4, done: false }]);
     await user.click(screen.getByLabelText("Done row 1"));
     expect(onChange).toHaveBeenLastCalledWith([{ item: "Bolt", qty: 4, done: true }]);
-  });
-
-  it("adds and removes rows", async () => {
-    const onChange = vi.fn();
-    const user = userEvent.setup();
-    render(<TableWidget def={def()} value={rows} onChange={onChange} />);
-    await user.click(screen.getByRole("button", { name: "Add row" }));
-    expect(onChange).toHaveBeenLastCalledWith([...rows, {}]);
-    await user.click(screen.getByRole("button", { name: "Remove row 1" }));
-    expect(onChange).toHaveBeenLastCalledWith([]);
   });
 
   it("renders read-only text when locked and explains missing columns", () => {
@@ -125,7 +115,7 @@ describe("TableWidget", () => {
 
     const cell = screen.getByLabelText("Item row 1");
     expect(cell).toHaveAttribute("aria-invalid", "true");
-    expect(cell).toHaveAccessibleDescription("Item is required");
+    expect(cell).toHaveAccessibleDescription("Row 1: Item is required");
     await user.click(cell);
     rerender(table([]));
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();

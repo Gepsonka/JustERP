@@ -9,7 +9,8 @@ export function formatInt(value: number, locale?: string): string {
   return new Intl.NumberFormat(locale, { maximumFractionDigits: 0 }).format(value);
 }
 
-function toNumber(value: unknown): number | null {
+/** The integer in a stored value, `null` without one. */
+export function toInteger(value: unknown): number | null {
   if (typeof value === "number" && Number.isFinite(value)) return Math.trunc(value);
   if (typeof value === "string" && value.trim().length > 0) {
     const parsed = Number(value.replace(/[\s,]/g, ""));
@@ -19,10 +20,10 @@ function toNumber(value: unknown): number | null {
 }
 
 /** Typed digits as an integer. A separator can only split thousands here: `1.234` is 1234. */
-function parseTypedInt(text: string, locale?: string): number | null {
+export function parseTypedInt(text: string, locale?: string): number | null {
   const digits = text.trim().replace(/^([+-]?[1-9]\d{0,2})[.,](\d{3})$/, "$1$2");
   const parsed = parseDecimalInput(digits, locale);
-  return parsed === null ? null : toNumber(parsed);
+  return parsed === null ? null : toInteger(parsed);
 }
 
 /**
@@ -32,7 +33,7 @@ function parseTypedInt(text: string, locale?: string): number | null {
 export function IntWidget(props: WidgetProps & { locale?: string }): JSX.Element {
   const { def, value, onChange, error } = props;
   const locked = isLocked(def, props);
-  const current = toNumber(value);
+  const current = toInteger(value);
   const input = useNumberDraft({
     value: current,
     plain: current === null ? "" : String(current),

@@ -1,15 +1,18 @@
 import { type FieldDef, type WidgetProps, fieldLabel, useWidget } from "@justerp/engine";
 import { Trash2 } from "lucide-react";
 import type { ComponentType, JSX } from "react";
+import { cn } from "../cn.js";
 import { ErrorBoundary } from "../components/error-boundary.js";
 import { Button } from "../components/ui/button.js";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "../components/ui/sheet.js";
 import { useUiText } from "../text.js";
+import { useIsCompact } from "../use-media-query.js";
 import { DataWidget } from "./DataWidget.js";
 import { ShowFieldLabels } from "./field.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
 import { cardColumns } from "./table-columns.js";
-import type { ChildRow, RowViewProps } from "./TableCards.js";
+import type { RowViewProps } from "./TableCards.js";
+import type { ChildRow } from "./useTableRows.js";
 
 /** Column types whose widget needs more of the document than one cell: edited as text. */
 const TEXT_ONLY_TYPES = new Set(["dynamic_link", "attachment", "image"]);
@@ -49,8 +52,11 @@ export function TableRowSheet({
   onClosed,
 }: TableRowSheetProps): JSX.Element {
   const { t } = useUiText();
+  const compact = useIsCompact();
+  // On a phone the most important field comes first, like on the card; next to
+  // the grid the order is the grid's.
   const { title, details } = cardColumns(columns);
-  const columnOrder = title === undefined ? details : [title, ...details];
+  const columnOrder = !compact ? columns : title === undefined ? details : [title, ...details];
   return (
     <Sheet
       open={row !== undefined}
@@ -59,7 +65,7 @@ export function TableRowSheet({
       }}
     >
       <SheetContent
-        side="bottom"
+        side={compact ? "bottom" : "right"}
         aria-describedby={undefined}
         onOpenAutoFocus={(event) => {
           // Focusing the first field would open the keyboard over the sheet;
@@ -70,7 +76,10 @@ export function TableRowSheet({
           (invalid instanceof HTMLElement ? invalid : event.currentTarget).focus();
         }}
         onCloseAutoFocus={onClosed}
-        className="flex max-h-[90dvh] flex-col gap-0 rounded-t-lg p-0"
+        className={cn(
+          "flex flex-col gap-0 p-0",
+          compact ? "max-h-[90dvh] rounded-t-lg" : "sm:max-w-md",
+        )}
       >
         <SheetHeader className="border-b border-border p-4 text-start">
           <SheetTitle>
