@@ -59,6 +59,8 @@ Surface:
 - **whether anything is hidden from the caller** (since 1.8.0) —
   :func:`erp_core.sdk.query.sees_every_row`, for SQL that cannot carry the
   record clause;
+- **the hook ``before_transition``** (since 1.9.0) — refuses a workflow step
+  with the module's own message (:mod:`erp_core.hooks`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
 
@@ -215,7 +217,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.8.0"
+SDK_VERSION = "1.9.0"
 
 
 # ---------------------------------------------------------------------------

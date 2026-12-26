@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import re
 import uuid
 from collections.abc import Mapping, Sequence
@@ -71,6 +72,8 @@ __all__ = [
     "rebuild_balances",
     "reverse_entries",
 ]
+
+logger = logging.getLogger(__name__)
 
 #: Amount fields must be numeric: the balance cache sums them.
 _AMOUNT_TYPES: Final = frozenset({"int", "decimal", "currency", "percent", "quantity"})
@@ -491,9 +494,17 @@ def _check_non_negative(
     for name in spec.amounts:
         projected = current[name] + delta[name]
         if projected < 0:
+            # Ids and amounts are for the log: the form shows the sentence to its user.
+            logger.info(
+                "%s posting refused: %s balance would go negative for %s (current %s, delta %s)",
+                spec.entity_key,
+                name,
+                {dimension: str(value) for dimension, value in combo.items()},
+                current[name],
+                delta[name],
+            )
             raise errors.ValidationError(
-                f"{spec.entity_key} posting refused: {name} balance would go negative"
-                f" for {dict(combo)} (current {current[name]}, delta {delta[name]})",
+                f"{spec.entity_key} posting refused: {name} balance would go negative",
                 field_errors=[{"field": name, "message": "balance would go negative"}],
             )
 

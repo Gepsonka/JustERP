@@ -27,6 +27,7 @@ import {
   type JSX,
   type KeyboardEvent,
 } from "react";
+import { Link } from "react-router-dom";
 import {
   createPaymentFromLine,
   fetchReconciliation,
@@ -35,6 +36,7 @@ import {
   matchLine,
   unmatchLine,
   type ReconciliationResponse,
+  type PaymentRef,
 } from "./paymentsApi.js";
 
 const KEY = ["payments", "reconciliation"] as const;
@@ -55,6 +57,8 @@ export function ReconciliationPage(): JSX.Element {
   const [importOpen, setImportOpen] = useState(false);
   const [party, setParty] = useState("");
   const [error, setError] = useState<string | null>(null);
+  /** The payment just created from a line that still waits for its approval. */
+  const [waiting, setWaiting] = useState<PaymentRef | null>(null);
   const lineRefs = useRef<Record<string, HTMLDivElement | null>>({});
   const money = (value: string | null, currency: string): string =>
     value === null ? "" : formatCurrencyDecimal(value, currency, language);
@@ -171,7 +175,13 @@ export function ReconciliationPage(): JSX.Element {
   const createPayment = useMutation({
     mutationFn: (input: { lineId: string; party: string }) =>
       createPaymentFromLine(input.lineId, input.party === "" ? {} : { party: input.party }),
-    onSuccess: () => {
+    onMutate: () => {
+      setError(null);
+      setWaiting(null);
+    },
+    onSuccess: ({ payment }) => {
+      // With an approval workflow the payment is a draft and the line stays open.
+      if (payment.docstatus === 0) setWaiting(payment);
       void queryClient.invalidateQueries({ queryKey: [...KEY, bankAccount] });
     },
     onError: (caught) => {
@@ -247,6 +257,13 @@ export function ReconciliationPage(): JSX.Element {
       {error !== null && (
         <p role="alert" className="text-sm text-destructive">
           {error}
+        </p>
+      )}
+      {waiting !== null && (
+        <p role="status" className="text-sm">
+          <Link className="underline" to={`/app/payments.PaymentEntry/${waiting.id}`}>
+            {t("payments.reconciliation.draft_created", { name: waiting.name })}
+          </Link>
         </p>
       )}
       {reconciliation.data !== undefined && (

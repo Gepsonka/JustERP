@@ -17,6 +17,7 @@ import {
 } from "@justerp/ui";
 import { Ban, Check, Copy, ListChecks } from "lucide-react";
 import { useRef, useState, type JSX, type MouseEvent } from "react";
+import { keepMovedFocus } from "./keepMovedFocus.js";
 import type { DocLifecycleStatus } from "./useDocumentActions.js";
 
 export type LifecycleActionName = "submit" | "cancel" | "amend";
@@ -252,16 +253,7 @@ export function LifecycleButtons({
             // Radix has no trigger to restore (controlled dialog): put
             // focus back on the opener, or leave the hook's status-region
             // focus alone when the button unmounted with the new state.
-            const focused = document.activeElement;
-            if (
-              focused !== null &&
-              focused !== document.body &&
-              event.currentTarget instanceof HTMLElement &&
-              !event.currentTarget.contains(focused)
-            ) {
-              // The action failed and the focus is on the problem already.
-              event.preventDefault();
-            } else if (opener.current?.isConnected) {
+            if (!keepMovedFocus(event) && opener.current?.isConnected) {
               event.preventDefault();
               opener.current.focus();
             }

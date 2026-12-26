@@ -255,3 +255,39 @@ export const settingsRecord: Record<string, unknown> = {
   sender: "ops@example.com",
   version: 3,
 };
+
+/** Customers under an approval workflow, with a board by its states. */
+export const approvalMeta: EntityMeta = {
+  ...customerMeta,
+  workflow: {
+    workflow: "Approval",
+    entity: "test.Customer",
+    state_field: "workflow_state",
+    initial_state: "Draft",
+    states: [
+      { name: "Draft", docstatus: 0 },
+      { name: "Approved", docstatus: 1 },
+      { name: "On Hold", docstatus: 1 },
+    ],
+    transitions: [],
+  },
+};
+
+export const approvalKanbanView: CompiledView = {
+  ...customerKanbanView,
+  layout: [
+    {
+      kanban: {
+        id: "kb",
+        group_by: "workflow_state",
+        title_field: "customer_name",
+        column_order: ["Approved", "Draft"],
+      },
+    },
+  ],
+};
+
+export const approvalRecords: Record<string, unknown>[] = customerRecords.map((record, index) => ({
+  ...record,
+  workflow_state: index === 0 ? "Approved" : "Draft",
+}));

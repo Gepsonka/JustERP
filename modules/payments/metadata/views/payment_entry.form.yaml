@@ -17,6 +17,7 @@ layout:
           - field: { id: f_exchange_rate, field: exchange_rate }
           - field: { id: f_base_currency, field: base_currency }
           - field: { id: f_status, field: status }
+          - field: { id: f_statement_line, field: statement_line }
       - section: { id: sec_amount, label: Amount }
         children:
           - field: { id: f_amount, field: amount }

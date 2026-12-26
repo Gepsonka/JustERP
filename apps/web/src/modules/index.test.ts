@@ -137,6 +137,12 @@ describe("generated modules index", () => {
         depends: ["accounting"],
       },
       {
+        moduleName: "labels",
+        version: "0.1.0",
+        packageName: "@justerp/module-labels",
+        depends: [],
+      },
+      {
         moduleName: "notifications",
         version: "0.1.0",
         packageName: "@justerp/module-notifications",
@@ -156,7 +162,7 @@ describe("generated modules index", () => {
       },
       {
         moduleName: "purchasing",
-        version: "0.2.0",
+        version: "0.3.0",
         packageName: "@justerp/module-purchasing",
         depends: ["inventory"],
       },

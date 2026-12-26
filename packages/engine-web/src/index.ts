@@ -259,6 +259,16 @@ export type {
 export { useIsTenantAdmin, useIsPlatformAdmin, useSessionStore } from "./store/session.js";
 export { useUiStore } from "./store/ui.js";
 export {
+  cancelPendingLeave,
+  forgetUnsavedChanges,
+  hasUnsavedChanges,
+  leaveSafely,
+  subscribeToUnsavedChanges,
+  useHasUnsavedChanges,
+  usePendingLeave,
+  useUnsavedChanges,
+} from "./unsaved-changes.js";
+export {
   UNCATEGORIZED,
   canDisable,
   canEnable,

@@ -30,13 +30,13 @@ changes must keep.
   (see `remaining_for_order`).
 - `metadata/workflows/purchase_order_approval.yaml` — the `ARCHITECTURE.md`
   §16 example as module data (Draft, Pending Approval, Approved at
-  docstatus 1, Rejected, Cancelled at docstatus 2). The threshold reads
-  `approval_cents` (grand total in minor units, maintained by the order
-  hooks), not the example's `doc.grand_total`: transitions evaluate
-  conditions against the serialized document, where decimals arrive as
-  strings that the safe expression language never coerces — a decimal
-  comparison is always false at runtime, while integers survive (see the
-  workflow file comment and the open question below).
+  docstatus 1, Rejected, Cancelled at docstatus 2), plus **Revise** from
+  Rejected to Draft for the buyer. Its conditions compare
+  `approval_cents` with `approval_limit_cents`, not the example's
+  `doc.grand_total`: transitions evaluate conditions against the
+  serialized document, where decimals arrive as strings that the safe
+  expression language never coerces, while integers survive (see "The
+  approval limit" and the open question below).
 - `metadata/permissions.yaml` — Tenant Admin holds everything;
   Purchase Manager holds the full purchasing set; Purchase User reads
   and creates everything, writes only owned rows (`if_owner`) and
@@ -50,13 +50,15 @@ changes must keep.
 - `metadata/views/` — list plus form for every entity; kanban for
   Purchase Order grouped by `workflow_state`. Element ids are stable:
   new fields only append new ids, never rename.
-- `migrations/` — `0001_init.sql`, generated from the entity metadata by
-  `erp db revision`.
+- `migrations/` — generated from the entity metadata by `erp db revision`:
+  `0001_init.sql`, and `0002_approval_limit.sql` (the settings table, and the
+  order's exchange rate and approval limit).
 - `demo/` — suppliers, then one draft order for one of them. The loader inserts
   no child rows, so its lines are added in the app.
 - `src/erp_purchasing/` — `totals.py` (pure Decimal money: per-line
-  net, header slices, approval cents, plus the currency rounder that
-  degrades to 2-decimal half-up without masterdata), `hooks.py` (thin
+  net, header slices, plus the currency rounder that
+  degrades to 2-decimal half-up without masterdata), `approval.py` (what
+  the workflow compares: value, rate and limit), `hooks.py` (thin
   `(doc, ctx)` adapters over the totals and the receipt flow),
   `api.py` (`POST /orders/{id}/make-receipt`), `fixtures.py` (the two
   default print formats). `on_install`/`on_upgrade` seed only the print
@@ -70,12 +72,52 @@ validate-time code ever sees the final line set — totals apply in
 database-visible lines (the response re-reads the row, so every read
 sees computed money). Each write recomputes every line `amount`
 (rounded pre-tax net, so amounts sum to the subtotal exactly) and the
-header `subtotal`/`tax_total`/`grand_total`/`approval_cents` (rounded
-tax on each rounded net, in the order currency's own places, as on the
-invoice), overwriting whatever the client sent. A `before_update`
+header `subtotal`/`tax_total`/`grand_total` (rounded tax on each rounded
+net, in the order currency's own places, as on the invoice) and the approval
+fields, overwriting whatever the client sent. A `before_update`
 hook refuses direct `status` edits: the field is `allow_on_submit` (the
 only way the kernel's lifecycle rule permits the receipt hooks' writes on
 submitted orders) but engine-managed, and only the hooks move it.
+
+## The approval limit
+
+`approval.py` (#426). Keep these rules, each closes a way around the
+Director:
+
+- The value is the grand total of the **positive** lines, computed and rounded
+  by the function that computes the order's own. Receipts are per line, so a
+  negative line must not lower it.
+- It is compared in hundredths of the base currency, a fraction counting as a
+  whole one, and the limit has at most two decimals. So the comparison is
+  exact, also for three-decimal currencies and converted amounts.
+- It is in the base currency: `invoicing.invoices` when that feature is on,
+  else the country pack's currency, else USD.
+- The rate is compared with **today's** quote, never the one of the order
+  date, because the buyer chooses that date. The value goes by the higher of
+  rate and quote. An amendment takes the latest quote; without one its rate and
+  value stay empty, since the copied rate may be against an older base currency. `rate_tolerance_percent` of the settings is how far they may differ.
+  Without a quote `approval_limit_cents` is `-1` (`DIRECTOR_ONLY`).
+- The limit is `purchasing.PurchasingSettings.approval_limit`. Only the Tenant
+  Admin may write it. `reroute_open_orders` copies a new limit to all drafts,
+  so they get a new version and an approval in flight answers 409.
+- The condition goes by what the last save stored. `_check_approval_basis`
+  values the order again, with today's quote and base currency, and refuses if
+  the answer is stricter now: in `before_transition` when the order is sent for
+  approval or approved, and in `before_submit` under the row lock.
+- An order without `approval_limit_cents` (saved before the limit existed) gets
+  its own message, and `MissingLimitNote` shows it on the form.
+- An order counts as approved in the states `approved_states` returns, not by
+  `docstatus`: `Approved`, and a company's own submitted stages that are only
+  reached through it.
+  `make-receipt`, the receipt submit and `purchasing.invoice_sources` check it.
+  The receipt submit locks the order before it looks.
+- A receipt line has the order line's price or none: Invoicing bills the
+  receipt's price.
+
+`RelatedOrdersNote` on the form lists the supplier's other orders of the last
+30 days through the generic list endpoint, so it counts only what the reader
+may see. It goes by `created_at`, which the buyer cannot set. The route has no
+grant of its own: whoever can read the order, also through a share, can ask.
 
 ## Approval and receiving
 
@@ -124,11 +166,10 @@ cancel rolls back.
 
 ## Upgrade notes
 
-`0001` is the whole schema; `0002` relaxes server-filled numerics to
-nullable; `0003` drops the unmaintainable `received_qty`. Later changes
-are additive-first: new columns arrive nullable or defaulted, select
-choices change through new check-constraint migrations — never edit
-`0001`, `0002` or `0003`.
+Change the entity metadata and generate the next migration; never edit an
+applied one. An order saved before `0002` has no approval limit, so it cannot
+be approved: reject it, and the buyer revises and saves it, or save the
+Purchasing Settings, which sets the limit on every open order.
 
 ## Open questions for the platform
 

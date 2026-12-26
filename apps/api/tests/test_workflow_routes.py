@@ -22,6 +22,7 @@ from uuid import UUID, uuid4
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_api.resource.lifecycle import run_workflow_transition
 from erp_core import errors, sdk
 from erp_core.controllers import ControllerRegistry
 from erp_core.data import In, Table, insert, insert_many, raw_write, update, update_where, upsert
@@ -481,6 +482,29 @@ async def test_a_hook_cannot_store_the_move_it_runs_in(shop: dict[str, Any]) -> 
             await sdk.submit_document(
                 engine, WIDGET, UUID(document["id"]), {"version": 1}, skip_workflow="why"
             )
+
+
+async def test_a_module_refuses_a_step_before_its_condition(shop: dict[str, Any]) -> None:
+    """``before_transition`` describes the step, and its message beats the condition's."""
+    definition = copy.deepcopy(WORKFLOW)
+    [send] = [t for t in definition["transitions"] if t["name"] == "Submit for Approval"]
+    send.update(roles=["Tenant Admin"], condition="doc.status == 'Nothing'")
+    await _set_workflow(definition)
+    document = await _walk(_boss(shop))
+    seen: list[Any] = []
+
+    async def refuse(doc: Any, ctx: Any) -> None:
+        seen.append((dict(doc), ctx.document_id))
+        raise errors.ValidationError("say why")
+
+    async with _engine(shop) as engine:
+        engine.registries.hooks.register(WIDGET, "before_transition", refuse)
+        with pytest.raises(errors.ValidationError, match="say why"):
+            await run_workflow_transition(
+                engine, WIDGET, UUID(document["id"]), send["name"], {"version": 1}
+            )
+    step = {"transition": send["name"], "from_state": "Draft", "to_state": send["to"]}
+    assert seen == [({**step, "docstatus": 0}, UUID(document["id"]))]
 
 
 async def test_a_submit_in_progress_does_not_pass_a_new_workflow(shop: dict[str, Any]) -> None:

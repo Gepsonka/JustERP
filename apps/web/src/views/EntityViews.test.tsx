@@ -3,6 +3,9 @@ import { screen, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
+  approvalKanbanView,
+  approvalMeta,
+  approvalRecords,
   customerKanbanView,
   customerListView,
   customerMeta,
@@ -144,5 +147,45 @@ describe("<EntityViews>", () => {
     });
 
     expect(await screen.findByRole("heading", { name: "Lead" })).toBeInTheDocument();
+  });
+
+  it("offers a board by workflow state, which no field lists", async () => {
+    server.use(
+      ...fakeBackend(CUSTOMER, {
+        meta: approvalMeta,
+        listView: customerListView,
+        kanbanView: approvalKanbanView,
+        records: approvalRecords,
+      }),
+    );
+    window.localStorage.clear();
+    const { unmount } = renderWithProviders(<EntityViews entity={CUSTOMER} />);
+    await userEvent.click(await screen.findByRole("button", { name: "Kanban" }));
+    const approved = await screen.findByRole("region", { name: /Approved/ });
+    expect(await within(approved).findByText("Acme")).toBeInTheDocument();
+    unmount();
+
+    window.localStorage.clear();
+    renderWithProviders(<EntityViews entity={CUSTOMER} />, {
+      route: `/app/${CUSTOMER}?view=kanban`,
+    });
+    expect(await screen.findByRole("region", { name: /Approved/ })).toBeInTheDocument();
+  });
+
+  it("offers no board by workflow state without a workflow", async () => {
+    server.use(
+      ...fakeBackend(CUSTOMER, {
+        meta: customerMeta,
+        listView: customerListView,
+        kanbanView: approvalKanbanView,
+        records: customerRecords,
+      }),
+    );
+    window.localStorage.clear();
+    renderWithProviders(<EntityViews entity={CUSTOMER} />, {
+      route: `/app/${CUSTOMER}?view=kanban`,
+    });
+    expect(await screen.findByText("Acme")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Kanban" })).not.toBeInTheDocument();
   });
 });
