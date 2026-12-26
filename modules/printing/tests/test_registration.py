@@ -110,6 +110,6 @@ def test_module_provides_render_feature_and_routes() -> None:
     assert len(handlers) == 2
     # The generic record API checks the templates of a format too.
     assert hooks == [("printing.PrintFormat", "validate")]
-    assert provided.provided == ["printing.render", "printing.formats"]
+    assert provided.provided == ["printing.render", "printing.end_waiting", "printing.formats"]
     # Other modules seed their default formats through this service.
     assert hasattr(services.provided["printing.formats"], "ensure_defaults")
