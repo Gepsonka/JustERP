@@ -577,10 +577,13 @@ async def print_labels(
     return await _job(engine, job_id)
 
 
-_JOB_COLUMNS = (
-    "j.id, j.status, j.entity_key, j.template_title, j.stock_title, j.format, j.dpi,"
+#: Every log query starts here; the first parameter is the tenant.
+_JOBS = (
+    "SELECT j.id, j.status, j.entity_key, j.template_title, j.stock_title, j.format, j.dpi,"
     " j.label_count, j.document_ids, j.requested_by, j.created_at, j.finished_at, j.error,"
     " j.result_size, u.display_name"
+    ' FROM labels.print_job AS j LEFT JOIN core."user" AS u ON u.id = j.requested_by'
+    " WHERE j.tenant_id = $1 AND j.deleted_at IS NULL"
 )
 
 
@@ -642,8 +645,7 @@ async def list_jobs(
     The caller's own prints, or everybody's for those who manage templates.
     """
     rows = await engine.tx.connection.fetch(
-        f'SELECT {_JOB_COLUMNS} FROM labels.print_job AS j LEFT JOIN core."user" AS u'
-        " ON u.id = j.requested_by WHERE j.tenant_id = $1 AND j.deleted_at IS NULL"
+        f"{_JOBS}"
         " AND ($2::uuid IS NULL OR j.requested_by = $2)"
         " AND ($3::timestamptz IS NULL OR j.created_at < $3)"
         " ORDER BY j.created_at DESC, j.id DESC LIMIT $4",
@@ -657,8 +659,7 @@ async def list_jobs(
 
 async def _job(engine: EngineHandle, job_id: UUID) -> JobOut:
     row = await engine.tx.connection.fetchrow(
-        f'SELECT {_JOB_COLUMNS} FROM labels.print_job AS j LEFT JOIN core."user" AS u'
-        " ON u.id = j.requested_by WHERE j.tenant_id = $1 AND j.id = $2 AND j.deleted_at IS NULL",
+        f"{_JOBS} AND j.id = $2",
         engine.tenant_id,
         job_id,
     )

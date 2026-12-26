@@ -55,7 +55,8 @@ elements:
     hidden: true
 sizes:
   32x25:
-    item_name: { y: 1, margin_end_x: 1, x: 1, height: 11, font_size: 9, min_font_size: 6, max_lines: 3 }
+    item_name:
+      { y: 1, margin_end_x: 1, x: 1, height: 11, font_size: 9, min_font_size: 6, max_lines: 3 }
     item_code: { symbology: datamatrix, x: 1, y: 1, height: 11, align: left }
     code_text: { hidden: false }
     uom: { hidden: true }

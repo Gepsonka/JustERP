@@ -11,23 +11,13 @@
         },
         "anchor_x": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right",
-            "stretch"
-          ],
+          "enum": ["left", "center", "right", "stretch"],
           "title": "Anchor X",
           "type": "string"
         },
         "anchor_y": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom",
-            "stretch"
-          ],
+          "enum": ["top", "middle", "bottom", "stretch"],
           "title": "Anchor Y",
           "type": "string"
         },
@@ -84,12 +74,7 @@
           "type": "string"
         },
         "symbology": {
-          "enum": [
-            "code128",
-            "ean13",
-            "qr",
-            "datamatrix"
-          ],
+          "enum": ["code128", "ean13", "qr", "datamatrix"],
           "title": "Symbology",
           "type": "string"
         },
@@ -106,21 +91,12 @@
         },
         "align": {
           "default": "center",
-          "enum": [
-            "left",
-            "center",
-            "right"
-          ],
+          "enum": ["left", "center", "right"],
           "title": "Align",
           "type": "string"
         }
       },
-      "required": [
-        "id",
-        "type",
-        "symbology",
-        "value"
-      ],
+      "required": ["id", "type", "symbology", "value"],
       "title": "BarcodeElement",
       "type": "object"
     },
@@ -134,23 +110,13 @@
         },
         "anchor_x": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right",
-            "stretch"
-          ],
+          "enum": ["left", "center", "right", "stretch"],
           "title": "Anchor X",
           "type": "string"
         },
         "anchor_y": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom",
-            "stretch"
-          ],
+          "enum": ["top", "middle", "bottom", "stretch"],
           "title": "Anchor Y",
           "type": "string"
         },
@@ -214,10 +180,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "type"
-      ],
+      "required": ["id", "type"],
       "title": "BoxElement",
       "type": "object"
     },
@@ -231,23 +194,13 @@
         },
         "anchor_x": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right",
-            "stretch"
-          ],
+          "enum": ["left", "center", "right", "stretch"],
           "title": "Anchor X",
           "type": "string"
         },
         "anchor_y": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom",
-            "stretch"
-          ],
+          "enum": ["top", "middle", "bottom", "stretch"],
           "title": "Anchor Y",
           "type": "string"
         },
@@ -312,21 +265,13 @@
         },
         "align": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right"
-          ],
+          "enum": ["left", "center", "right"],
           "title": "Align",
           "type": "string"
         },
         "valign": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom"
-          ],
+          "enum": ["top", "middle", "bottom"],
           "title": "Valign",
           "type": "string"
         },
@@ -405,11 +350,7 @@
           "title": "Suffix"
         }
       },
-      "required": [
-        "id",
-        "type",
-        "value"
-      ],
+      "required": ["id", "type", "value"],
       "title": "FieldElement",
       "type": "object"
     },
@@ -423,23 +364,13 @@
         },
         "anchor_x": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right",
-            "stretch"
-          ],
+          "enum": ["left", "center", "right", "stretch"],
           "title": "Anchor X",
           "type": "string"
         },
         "anchor_y": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom",
-            "stretch"
-          ],
+          "enum": ["top", "middle", "bottom", "stretch"],
           "title": "Anchor Y",
           "type": "string"
         },
@@ -503,10 +434,7 @@
           "type": "number"
         }
       },
-      "required": [
-        "id",
-        "type"
-      ],
+      "required": ["id", "type"],
       "title": "LineElement",
       "type": "object"
     },
@@ -520,23 +448,13 @@
         },
         "anchor_x": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right",
-            "stretch"
-          ],
+          "enum": ["left", "center", "right", "stretch"],
           "title": "Anchor X",
           "type": "string"
         },
         "anchor_y": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom",
-            "stretch"
-          ],
+          "enum": ["top", "middle", "bottom", "stretch"],
           "title": "Anchor Y",
           "type": "string"
         },
@@ -601,21 +519,13 @@
         },
         "align": {
           "default": "left",
-          "enum": [
-            "left",
-            "center",
-            "right"
-          ],
+          "enum": ["left", "center", "right"],
           "title": "Align",
           "type": "string"
         },
         "valign": {
           "default": "top",
-          "enum": [
-            "top",
-            "middle",
-            "bottom"
-          ],
+          "enum": ["top", "middle", "bottom"],
           "title": "Valign",
           "type": "string"
         },
@@ -672,11 +582,7 @@
           "title": "Text"
         }
       },
-      "required": [
-        "id",
-        "type",
-        "text"
-      ],
+      "required": ["id", "type", "text"],
       "title": "TextElement",
       "type": "object"
     }
@@ -783,12 +689,7 @@
       "type": "string"
     }
   },
-  "required": [
-    "elements",
-    "name",
-    "title",
-    "entity"
-  ],
+  "required": ["elements", "name", "title", "entity"],
   "title": "JustERP label template",
   "type": "object"
 }
