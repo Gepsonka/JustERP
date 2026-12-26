@@ -27,6 +27,7 @@ except ImportError:  # pragma: no cover - Sales is an optional module
 D = Decimal
 SPEC = document_source(INVOICE_KINDS[SALES_INVOICE])
 RULE = (2, "half_up")
+MOST_ROUNDING = D("0.04")
 
 
 @dataclass(frozen=True)
@@ -112,6 +113,8 @@ class OrderLine:
             share = shares.take(self._line(qty, note))
             assert share is not None
             assert share.tax_rate == self.row["tax_rate"]
+            # Rounding moves a part by a few cents at most, never more.
+            assert abs(share.amounts.total - self._price(qty).total) <= MOST_ROUNDING
             assert min(share.amounts.net, share.amounts.discount, share.amounts.tax) >= 0
             self.billed.append(Billed(qty, share.amounts, note))
 
@@ -146,6 +149,16 @@ def test_cent_sized_lines_bill_what_their_notes_say() -> None:
             line.invoice((D(1), note.id))
     assert line.whole.total == D("0.28")
     line.check(by_note=True)
+
+
+def test_a_note_beyond_the_order_keeps_its_price() -> None:
+    """A draft that bills too much shows what it bills; submitting it is refused."""
+    line = OrderLine(D(3), D(40), D(10), D(27))
+    line.invoice((D(3), None))
+    line.deliver(D(1))
+    line.invoice((D(1), line.notes[0].id))
+    assert line.billed[-1].amounts == line.notes[0].amounts
+    assert line.notes[0].amounts.total == D("45.72")
 
 
 @pytest.mark.parametrize("by_note", [True, False], ids=["from-notes", "also-from-the-order"])

@@ -468,13 +468,12 @@ async def billed_lines(
 def _open_line(line: Any, *, order: Any | None, remaining: Decimal) -> dict[str, object]:
     """One line to bill, on its own terms; what it does not state is the order line's.
 
-    A tax rate of 0 is a line's default and states nothing. Neither does a
-    discount of 0 on a line without amounts of its own.
+    A tax rate of 0 is a line's default and states nothing.
     """
 
-    def term(name: str, *, zero_is_stated: bool = True) -> Decimal:
+    def term(name: str) -> Decimal:
         value = getattr(line, name)
-        stated = value is not None and (zero_is_stated or value != 0)
+        stated = value is not None and (name != "tax_rate" or value != 0)
         return to_decimal(value if stated or order is None else getattr(order, name))
 
     return {
@@ -482,8 +481,8 @@ def _open_line(line: Any, *, order: Any | None, remaining: Decimal) -> dict[str,
         "item": line.item,
         "qty": to_decimal(line.qty),
         "rate": term("rate"),
-        "discount_percent": term("discount_percent", zero_is_stated=line.amounts is not None),
-        "tax_rate": term("tax_rate", zero_is_stated=False),
+        "discount_percent": term("discount_percent"),
+        "tax_rate": term("tax_rate"),
         "remaining": remaining,
     }
 

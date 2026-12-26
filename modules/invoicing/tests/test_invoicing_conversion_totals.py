@@ -765,8 +765,10 @@ async def test_the_upgrade_notes_follow_delivery_notes_in_the_orders_currency(
     assert await _overbilled(sales_tenant) == []
 
 
-async def _note_without_tax(app: Any, order: Mapping[str, Any], *, discount: str) -> dict[str, Any]:
-    """A delivery note entered by a client that states no tax rate."""
+async def _note_by_hand(
+    app: Any, order: Mapping[str, Any], *, discount: str, **terms: str
+) -> dict[str, Any]:
+    """A delivery note a client entered itself; without ``tax_rate`` it states none."""
     note = await create_doc(
         app,
         DELIVERY,
@@ -782,12 +784,24 @@ async def _note_without_tax(app: Any, order: Mapping[str, Any], *, discount: str
                     "rate": line["rate"],
                     "discount_percent": discount,
                     "sales_order_line": line["id"],
+                    **terms,
                 }
                 for line in order["lines"]
             ],
         },
     )
     return await _submit(app, DELIVERY, note)
+
+
+async def test_a_note_with_another_tax_rate_is_billed_at_its_own(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """36 at 27% is 9.72, although the order has only 5.40 of tax."""
+    app = _app(sales_tenant)
+    order = await _order(app, [("3", "40", "10", "5")])
+    note = await _note_by_hand(app, order, discount="10", tax_rate="27", qty="1")
+    invoice = await _invoice(app, "delivery-notes", note["id"])
+    assert (invoice["tax_total"], invoice["grand_total"]) == ("9.72", "45.72")
 
 
 @pytest.mark.parametrize(
@@ -799,7 +813,7 @@ async def test_a_delivery_note_without_tax_is_billed_at_the_orders_rate(
     """Its discount is its own, 0 included: the note shows that price."""
     app = _app(sales_tenant)
     order = await _order(app, LINES[:1])
-    note = await _note_without_tax(app, order, discount=discount)
+    note = await _note_by_hand(app, order, discount=discount)
     assert note["tax_total"] == "0.00"
     invoice = await _submit(app, SALES_INVOICE, await _invoice(app, "delivery-notes", note["id"]))
     assert invoice["grand_total"] == total
@@ -812,56 +826,13 @@ async def test_parts_of_a_note_without_tax_add_up_to_the_order(
     """A tax of 0.0054 a piece is 0.01 on each invoice, but 0.03 on all five."""
     app = _app(sales_tenant)
     order = await _order(app, [("5", "0.02", "0", "27")])
-    note = await _note_without_tax(app, order, discount="0")
+    note = await _note_by_hand(app, order, discount="0")
     line = note["lines"][0]["id"]
     parts = [
         await _invoice(app, "delivery-notes", note["id"], [{"line": line, "qty": "1"}])
         for _ in range(5)
     ]
     assert _sum(parts) == _totals(order)
-
-
-async def test_a_note_from_before_the_upgrade_is_billed_like_its_order(
-    sales_tenant: dict[str, Any],
-) -> None:
-    """Old notes lost the order's discount and tax, and have no amounts per line."""
-    app = _app(sales_tenant)
-    order = await _order(app, LINES[:1])
-    note = await _note_without_tax(app, order, discount="0")
-    admin = await connect_admin()
-    try:
-        await admin.execute(
-            "UPDATE sales.delivery_note_line SET discount_amount = NULL, tax_amount = NULL"
-            " WHERE tenant_id = $1 AND parent_id = $2",
-            sales_tenant["tenant_id"],
-            UUID(note["id"]),
-        )
-    finally:
-        await admin.close()
-    invoice = await _submit(app, SALES_INVOICE, await _invoice(app, "delivery-notes", note["id"]))
-    assert _totals(invoice) == _totals(order)
-
-
-async def test_an_invoice_from_before_the_upgrade_keeps_the_rest_taxed_alone(
-    sales_tenant: dict[str, Any],
-) -> None:
-    """Its lines state no tax, so the rest cannot make up for it: 2 x 40 is 21.60 tax."""
-    app = _app(sales_tenant)
-    order = await _order(app, [("3", "40", "0", "27")])
-    line = order["lines"][0]["id"]
-    first = await _invoice(app, "sales-orders", order["id"], [{"line": line, "qty": "1"}])
-    admin = await connect_admin()
-    try:
-        await admin.execute(
-            "UPDATE invoicing.sales_invoice_line SET tax_amount = NULL"
-            " WHERE tenant_id = $1 AND parent_id = $2",
-            sales_tenant["tenant_id"],
-            UUID(first["id"]),
-        )
-    finally:
-        await admin.close()
-    rest = await _invoice(app, "sales-orders", order["id"])
-    assert (rest["subtotal"], rest["tax_total"]) == ("80.00", "21.60")
 
 
 async def _rounds_down(app: Any, tenant: Mapping[str, Any]) -> str:

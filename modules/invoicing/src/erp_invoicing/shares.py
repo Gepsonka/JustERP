@@ -253,14 +253,11 @@ class SourceShares:
     ) -> None:
         """Count another invoice's line against its sources."""
         discount = to_decimal(row.get("discount_amount"))
-        tax = row["tax_amount"]
-        amounts = LineAmounts(row["amount"] + discount, discount, to_decimal(tax))
+        amounts = LineAmounts(row["amount"] + discount, discount, row["tax_amount"])
         terms = _Terms.of(row, currency=normalize_currency(row["currency_code"]))
         for source in self._on_terms(terms, order_id, document_id):
             if source is not None:
                 source.add(row, amounts)
-                if tax is None:  # from before the upgrade: how much is not known
-                    source.tax_shared = False
 
     def _on_terms(
         self, terms: _Terms, order_id: UUID | None, document_id: UUID | None
@@ -279,22 +276,15 @@ class SourceShares:
         The line that completes the order takes what is left of the order.
         Otherwise a delivery note's line counts before the order's, because
         the invoice then shows what that delivery note shows, unless the
-        note has another tax rate, such as none. It takes no more than the
-        order has left, which direct invoices of the order can have reduced.
+        note has another tax rate, such as none.
         """
-        qty = to_decimal(line.get("qty"))
+        qty, tax_rate = to_decimal(line.get("qty")), to_decimal(line.get("tax_rate"))
         terms = _Terms.of(line, currency=self._currency)
         order, document = self._on_terms(terms, *self._links(line))
         if document is not None and (
-            order is None
-            or not (order.completes(qty) or document.tax_rate != to_decimal(line.get("tax_rate")))
+            order is None or (not order.completes(qty) and document.tax_rate == tax_rate)
         ):
-            share = document.share(qty)
-            left = order.left(qty) if order is not None else None
-            if order is not None and left is not None:
-                if not (order.tax_shared and order.tax_rate == document.tax_rate):
-                    left = replace(left, tax=share.amounts.tax)
-                share = replace(share, amounts=share.amounts.at_most(left))
+            share = self._document_share(document, order, qty)
         elif order is not None:
             share = order.share(qty)
         else:
@@ -303,3 +293,18 @@ class SourceShares:
             if source is not None:
                 source.add(line, share.amounts)
         return share
+
+    @staticmethod
+    def _document_share(document: _Source, order: _Source | None, qty: Decimal) -> Share:
+        """``qty`` of a delivery line, but no more than its order line has left.
+
+        Direct invoices of the order can have taken some of it. The order limits
+        the tax only when both are taxed at the same rate.
+        """
+        share = document.share(qty)
+        left = order.left(qty) if order is not None else None
+        if order is None or left is None:
+            return share
+        if not (order.tax_shared and order.tax_rate == document.tax_rate):
+            left = replace(left, tax=share.amounts.tax)
+        return replace(share, amounts=share.amounts.at_most(left))
