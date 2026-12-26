@@ -151,7 +151,7 @@ findings = 4
 path = "packages/erp-core/src/erp_core/metadata/indexes.py"
 scope = "drop_orphan_custom_field_indexes"
 reason = "The worker's daily orphan sweep reads the whole index registry across tenants by design, to drop indexes whose tenant, entity or field is gone."
-findings = 3
+findings = 2
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/metadata/customizations.py"
