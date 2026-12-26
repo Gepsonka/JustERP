@@ -99,7 +99,9 @@ as the platform component. Creating fails when the field is not flagged
 `in_filter`, the tenant is unknown, the quota is hit, or the field is a date,
 datetime or time, which Postgres cannot index inside JSON. A failed request
 leaves nothing behind. Writes to the table wait while the index is built, and a
-second request waits for the first. If another transaction keeps the table in
+second request waits for the first. The `ANALYZE` after it can take a minute on
+a table with many such indexes, but nobody waits for it; if the log says it
+failed, repeat the request. The connection must have no open transaction. If another transaction keeps the table in
 use for more than 5 seconds, creating and dropping stop with "try again" and
 change nothing; look for a long transaction in `pg_stat_activity` if it happens
 repeatedly:

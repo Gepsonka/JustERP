@@ -275,7 +275,7 @@ Tenant custom fields are stored in `custom` JSONB:
 ```
 
 - **Validation:** the engine validates values against field metadata (type, options, required) before writing.
-- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'`. A field of another type is cast, but only in the tenant's own rows: `CASE WHEN tenant_id = $1 THEN CAST(custom ->> 'score' AS BIGINT) END`. Tenants share the table, the same field can hold another tenant's text, and a condition on `tenant_id` beside the cast does not keep Postgres from evaluating it for that text first. `erp_core.custom_values` builds the expression for filters, links, aggregates, reports and indexes, and the tenant SQL guard (6.4) finds any other cast of a custom value.
+- **Querying:** the query builder translates `loyalty_tier = gold` into `(custom ->> 'loyalty_tier') = 'gold'`. A field of another type is cast, but only in the tenant's own rows: `CASE WHEN tenant_id = $1 THEN CAST(custom ->> 'score' AS BIGINT) END`. Tenants share the table, the same field can hold another tenant's text, and a condition on `tenant_id` beside the cast does not keep Postgres from evaluating it for that text first. `erp_core.custom_values` builds the expression for filters, links, aggregates, reports and indexes, and the tenant SQL guard (6.4) finds the usual casts made any other way.
 - **Indexing:** a custom field marked `in_filter` can have a partial expression index for one tenant. The worker proposes candidates on large tables, and an administrator requests the index (`erp_core.metadata.indexes`, ADR 0006):
 
 ```sql
@@ -286,7 +286,7 @@ create index sales_order_cf_score_<hash>_<tenant>
 ```
 
 - **Index rules:**
-  - An index is never built in a user's request. The administrator's request builds the index, its statistics and its registry row in one transaction and ends with `ANALYZE`, so a failure leaves nothing behind. It is a plain `create index`: writes to the table wait until it is done. If the table is in use for more than 5 seconds, the request gives up and can be repeated.
+  - An index is never built in a user's request. The administrator's request builds the index, its statistics and its registry row in one transaction, so a failure leaves nothing behind. `ANALYZE` runs after the commit, because it can take long and writes would wait for it; if it fails, the index stays, and autovacuum gathers the statistics later. It is a plain `create index`: writes to the table wait until it is done. If the table is in use for more than 5 seconds, the request gives up and can be repeated.
   - Every partial index on a shared table adds write cost for **all** tenants, because each insert or update checks every index predicate. Custom-field indexes are capped per tenant (default 20, `core.custom_field_index_quota`). Without an index a field stays filterable, by reading the tenant's rows.
   - Date, datetime and time fields cannot be indexed: what a text means as a date depends on session settings.
   - Nothing that covers the whole table (statistics, constraints, generated columns) may cast a custom value outside that `CASE`: one value that does not fit fails the statement for all tenants.

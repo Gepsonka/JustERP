@@ -63,7 +63,10 @@ tenant tables, so a typo fails closed. A CTE name is not a table.
 A custom field's value may be cast only inside ``CASE WHEN alias.tenant_id = $n
 THEN ... END``, which :mod:`erp_core.custom_values` builds: the same field can
 hold another tenant's text, and a condition beside the cast does not keep
-Postgres from evaluating it for that row (issue #474).
+Postgres from evaluating it for that row (issue #474). The analysis finds
+``::`` and ``CAST`` of a value read by an operator, a subscript or a function,
+and ``jsonb_to_record``. It does not see conversion functions (``to_number``) or
+a cast outside the subquery that read the value.
 
 Refused outright: SQL that does not parse and names a tenant table, more than
 one statement, statements ``sqlglot`` only knows as commands (``DO``,

@@ -10,7 +10,7 @@ So the tenant is part of the expression, ``CASE WHEN tenant_id = ... THEN
 CAST(...) END``: ``CASE`` evaluates the cast only for the tenant's own rows.
 Filters, links, aggregates and the custom-field indexes all build it here, which
 also lets Postgres match an index to a query. The tenant SQL guard
-(:mod:`erp_core.data.tenant_sql`) finds any other cast of a custom value.
+(:mod:`erp_core.data.tenant_sql`) finds the usual casts made any other way.
 """
 
 from __future__ import annotations

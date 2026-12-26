@@ -118,8 +118,8 @@ latency if done inline.
   of a table, and when the bitmap of a bitmap scan outgrows `work_mem`, it
   checks the index's condition again for every row of a page, before the
   tenant. `CASE` evaluates the cast only for the tenant's own rows. The tenant
-  SQL guard fails any other cast of a custom value in tests and CI, and logs it
-  in production.
+  SQL guard finds the usual casts of a custom value made any other way: it fails
+  them in tests and CI, and logs them in production.
 - Types: text family, numbers, `check` and `link`. A `date`, `datetime` or
   `time` field is refused and never proposed: reading a date from text depends
   on session settings, and Postgres indexes only expressions that do not. Such
@@ -127,22 +127,36 @@ latency if done inline.
 - Cap: at most 20 per tenant by default, overridable per tenant via
   `core.custom_field_index_quota`. Each index covers one tenant's rows, so
   the write-amplification cost stays bounded.
-- One transaction per request: index, statistics, registry row and `ANALYZE`
-  all succeed or none stays. Writes to the table wait until it ends.
+- Price of the cap: Postgres looks at every index and statistics object of a
+  table when it plans a query on it, whichever tenant asks. Planning a lookup by
+  id took 0.4 ms with 100 custom-field indexes on the table and 1.2 ms with
+  their statistics too; with 500 it took 3 and 5 ms. That is about 0.01 ms per
+  index for every query. 100 tenants that all use their cap have 2,000 indexes,
+  about 20 ms. Weigh that before you raise a cap on a shared table.
+- One transaction per request: index, statistics object and registry row all
+  succeed or none stays. Writes to the table wait until it ends. The functions
+  refuse a connection with an open transaction, whose end they cannot see.
+- `ANALYZE` follows after the commit, if the statistics object has no data yet.
+  It takes longer with every number index on the table (11 s with 500 of them),
+  and inside the transaction all tenants' writes would wait for it. If it fails,
+  or the process dies before it, the index is valid, registered and used; only
+  its row estimates are rough. The log says so, and the same request again, or
+  the next autovacuum of the table, makes up for it.
 - Five seconds: if the table is still in use after that (an open transaction
   that wrote to it), the request changes nothing and says to try again. Without
   the limit, every later write would wait behind the request. A deadlock with
   another index build gives the same answer. Dropping has the same limit, and
   the worker leaves an orphan on a busy table to its next run.
-- One request at a time: each takes a table lock on `core.managed_index` that
-  only another request waits for. The second request for the same field gets
+- One request at a time: creating, `ANALYZE` and dropping each take a table lock
+  on `core.managed_index` that only another of them waits for. So a request
+  waits for a running `ANALYZE` there, and not at the table, where it would hold
+  up every write. The second request for the same field gets
   the index the first one built, and two requests cannot pass the cap together.
 - Lifecycle: `ensure` registers the index in `core.managed_index` (every
   engine-managed index is attributable; drop functions refuse unmanaged
   names). Column-field indexes are dropped by the metadata sync when the
   field is deactivated; custom-field orphans (customization removed,
-  tenant gone) are dropped by the worker job. `ANALYZE` runs after every
-  creation.
+  tenant gone) are dropped by the worker job.
 - Access: `erp_core.data.components` declares who may touch the index
   registry: the worker and the platform components, never the engine that
   serves requests.
@@ -165,7 +179,9 @@ another tenant declared as a number stopped `ANALYZE` for all of them (#474).
   `tenant_id` and the expression together. On the expression alone, Postgres
   would count the tenant's share of the table twice and expect far too few rows
   for a small tenant. For common values the object avoids that; for a range of
-  a small tenant the estimate stays too low.
+  a small tenant the estimate stays too low. It gathers the list of common
+  values only (`mcv`): the estimates are as good as with the other kinds, and
+  every `ANALYZE`, also autovacuum's, pays for each kind.
 
 Measured on 26 December 2026 with 100,000 customers in each of two tenants and
 the list queries the engine generates (first page of 20, median of 7 runs of

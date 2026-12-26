@@ -69,8 +69,10 @@ casts the value inside `CASE WHEN tenant_id = $n THEN … END`, so the cast neve
 meets another tenant's value: the same field can be a number for one tenant and
 a text for another, and a `tenant_id` condition beside the cast does not keep
 Postgres from evaluating it for the other tenant's row (issue #474,
-[ADR 0006](./adr/0006-index-management.md)). `analyze()` refuses any other cast
-of a value from a `custom` column.
+[ADR 0006](./adr/0006-index-management.md)). `analyze()` finds the usual casts
+made any other way: `::` and `CAST` of `custom ->> 'x'`, `custom['x']` or a JSON
+function, and `jsonb_to_record`. It does not see a cast by a function such as
+`to_number`, or one outside the subquery that read the value.
 
 ## SQL functions
 
