@@ -89,6 +89,7 @@ from erp_printing.service import (
     render_job_html,
     resolve_print_language,
     theme_for_snapshot,
+    watermark_on_first_page,
     wrap_list_html,
 )
 
@@ -380,19 +381,26 @@ async def _combined(
     snapshots: Sequence[Mapping[str, Any]],
     context_of: _ContextOf,
 ) -> _Finished:
-    """One PDF; its header, footer and watermark are those of the first document."""
+    """One PDF; its header and footer are those of the first document.
+
+    So is a watermark they all share. Otherwise each has its own, on its first
+    page: a cancelled invoice must not mark a valid one, or hide behind it.
+    """
     bodies: list[str] = []
+    one_watermark = len({snapshot.get("docstatus") for snapshot in snapshots}) <= 1
     async for _start, chunk in _chunks(ctx, claimed, snapshots):
         for snapshot in chunk:
             template = str(format_row.get("template") or "")
-            bodies.append(
-                await render_html_async(template, await context_of(snapshot), caller=claimed.caller)
-            )
+            context = await context_of(snapshot)
+            body = await render_html_async(template, context, caller=claimed.caller)
+            mark = "" if one_watermark else watermark_on_first_page(format_row, context)
+            bodies.append(mark + body)
     page = await render_format_page(
         format_row,
         await context_of(snapshots[0] if snapshots else {}),
         caller=claimed.caller,
         body='<div style="break-after: page;"></div>'.join(bodies) or "<p>No documents</p>",
+        show_watermark=one_watermark,
     )
     [pdf] = await render_pdfs(
         [page], page_options_from_format(format_row), seconds=claimed.seconds, caller=claimed.caller

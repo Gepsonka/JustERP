@@ -10,9 +10,11 @@ the CRM default appears only where CRM is enabled. Enabling CRM later
 does not retro-seed; the administrator copies the documented template
 (or calls this function) instead.
 
-Other modules ship their own defaults (Sales, Purchasing) and seed them
-through the ``printing.formats`` service (:class:`PrintFormatsService`),
-so the format and version tables stay Printing's own (issue #348).
+Other modules ship their own defaults and seed them through the
+``printing.formats`` service (:class:`PrintFormatsService`), so the format and
+version tables stay Printing's own (issue #348). Whichever is enabled first,
+the tenant gets them: the module calls the service when it is enabled, and
+printing asks the modules when it is (:data:`SHIPPED_PREFIX`).
 """
 
 from __future__ import annotations
@@ -21,14 +23,18 @@ from collections.abc import Iterable, Mapping
 from typing import Any, Final
 from uuid import UUID
 
+import asyncpg
 from erp_core.sdk import insert_many
+from erp_core.services import get_service_registry
 
 from erp_printing.formats import new_format_name
+from erp_printing.layout import document_template
 from erp_printing.service import PRINT_FORMAT
 
 __all__ = [
     "DEFAULT_FORMATS",
     "FORMATS_SERVICE",
+    "SHIPPED_PREFIX",
     "PrintFormatsService",
     "ensure_default_formats",
     "seed_formats",
@@ -37,10 +43,21 @@ __all__ = [
 #: Service (and feature) other modules seed their default formats through.
 FORMATS_SERVICE: Final = "printing.formats"
 
-#: One shipped format: ``key``, ``entity_key``, ``title``, ``template``,
-#: ``header_html`` and ``footer_html``. The key, ``<module>.<document>.<name>``,
-#: is for ever: change it, and every tenant gets the format once more.
-type DefaultFormat = Mapping[str, str]
+#: A module offers its formats as the service ``print_formats.<module>``, so
+#: that a tenant that enables printing later gets them too.
+SHIPPED_PREFIX: Final = "print_formats."
+
+#: One shipped format: ``key``, ``entity_key``, ``title`` and either ``layout``
+#: (:class:`~erp_printing.layout.Layout`) or ``template``, ``header_html`` and
+#: ``footer_html``. The key, ``<module>.<document>.<name>``, is for ever: change
+#: it, and every tenant gets the format once more.
+type DefaultFormat = Mapping[str, Any]
+
+#: Under every page of a :class:`~erp_printing.layout.Layout` format. The page
+#: number and the number of the document stand beside it.
+DOCUMENT_FOOTER: Final = (
+    '<p class="print-printed-at">{{ labels.printed_at }}: {{ now()|format_datetime }} UTC</p>'
+)
 
 DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
 <p>Customer record {{ doc.name }} &mdash; printed {{ now()|format_datetime }}</p>
@@ -73,8 +90,26 @@ DEFAULT_FORMATS: Final[tuple[DefaultFormat, ...]] = (
 
 
 async def ensure_default_formats(connection: Any, *, tenant_id: UUID) -> list[str]:
-    """Insert this module's missing defaults (see :func:`seed_formats`)."""
-    return await seed_formats(connection, tenant_id=tenant_id, formats=DEFAULT_FORMATS)
+    """Insert the missing defaults of this module and of the tenant's other modules."""
+    formats = [*DEFAULT_FORMATS]
+    services = get_service_registry()
+    offered = services.names(prefix=SHIPPED_PREFIX)
+    enabled = await connection.fetch(
+        "SELECT module FROM meta.tenant_module WHERE tenant_id = $1 AND state = 'enabled'",
+        tenant_id,
+    )
+    for row in enabled:
+        if (name := f"{SHIPPED_PREFIX}{row['module']}") in offered:
+            formats += services.optional(name) or ()
+    return await seed_formats(connection, tenant_id=tenant_id, formats=formats)
+
+
+def _texts(item: DefaultFormat) -> dict[str, str]:
+    """The template, header and footer of a shipped format."""
+    if "layout" not in item:
+        return {name: item[name] for name in ("template", "header_html", "footer_html")}
+    template = document_template(item["layout"])
+    return {"template": template, "header_html": "", "footer_html": DOCUMENT_FOOTER}
 
 
 async def seed_formats(
@@ -110,7 +145,7 @@ async def seed_formats(
             title, number = f"{item['title']} ({number})", number + 1
         missing.append(
             {
-                **{name: item[name] for name in ("template", "header_html", "footer_html")},
+                **_texts(item),
                 "name": new_format_name(),
                 "shipped_key": item["key"],
                 "entity_key": entity_key,
@@ -135,5 +170,14 @@ class PrintFormatsService:
     async def ensure_defaults(
         self, connection: Any, *, tenant_id: UUID, formats: Iterable[DefaultFormat]
     ) -> list[str]:
-        """Insert the missing ``formats`` (see :func:`seed_formats`); returns inserted titles."""
-        return await seed_formats(connection, tenant_id=tenant_id, formats=formats)
+        """Insert the missing ``formats`` (see :func:`seed_formats`); returns inserted titles.
+
+        None where the printing tables are missing: the package is there, but
+        the module is not installed.
+        """
+        try:
+            # A savepoint: callers run inside the enable transaction.
+            async with connection.transaction():
+                return await seed_formats(connection, tenant_id=tenant_id, formats=formats)
+        except asyncpg.UndefinedTableError:
+            return []

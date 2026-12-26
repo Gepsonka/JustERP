@@ -44,7 +44,7 @@ import json
 import re
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
@@ -58,6 +58,7 @@ from erp_core.child_process import (
     live_children,
     run_child,
 )
+from erp_core.i18n.formats import decimal_places
 from erp_core.i18n.formats import (
     format_currency as _kernel_currency,
 )
@@ -296,15 +297,30 @@ def format_time(value: Any, fmt: str | None = None, *, locale: str | None = None
         return str(value)
 
 
-def format_number(value: Any, decimals: int = 2, *, locale: str | None = None) -> str:
-    """Format a number with grouping (``{{ line.qty|format_number(0) }}``)."""
+def _as_number(value: Any) -> Decimal | float:
+    """A stored number (text) exactly as it is; a calculated one stays a float."""
+    if isinstance(value, Decimal):
+        return value
+    if isinstance(value, str):
+        try:
+            return Decimal(value)
+        except InvalidOperation:
+            raise ValueError(f"{value!r} is no number") from None
+    return float(value)
+
+
+def format_number(value: Any, decimals: int | None = 2, *, locale: str | None = None) -> str:
+    """Format a number with grouping (``{{ line.qty|format_number(0) }}``).
+
+    ``none`` for ``decimals`` shows every digit the number has, and no more.
+    """
     if value is None or value is False:
         return ""
     try:
-        number = float(value)
+        number = _as_number(value)
+        places = decimal_places(number) if decimals is None else max(0, int(decimals))
     except (TypeError, ValueError):
         return str(value)
-    places = max(0, int(decimals))
     if locale is None:
         return f"{number:,.{places}f}"
     try:
@@ -326,34 +342,36 @@ _CURRENCY_SYMBOLS: Final[Mapping[str, str]] = {
 
 
 def format_currency(
-    value: Any, currency: str = "USD", decimals: int = 2, *, locale: str | None = None
+    value: Any, currency: str = "USD", decimals: int | None = None, *, locale: str | None = None
 ) -> str:
     """Format money (``{{ doc.total|format_currency(doc.currency) }}``).
 
     With a document locale the kernel CLDR rule decides (HUF keeps fillér
     when stored, whole forint without them; EUR two places; JPY none).
     Without a locale the tiny built-in symbol table keeps the old output.
+    A stored amount is never rounded: one with more digits than its currency
+    usually has, such as a unit price, shows them all.
     """
     if value is None or value is False:
         return ""
     try:
-        number = float(value)
+        number = _as_number(value)
     except (TypeError, ValueError):
         return str(value)
     code = (currency or "USD").upper()
+    exact = isinstance(number, Decimal)
     if locale is not None:
         try:
-            return _kernel_currency(value, code, locale=locale)
+            return _kernel_currency(value, code, locale=locale, exact=exact)
         except (TypeError, ValueError, OverflowError):
             return str(value)
-    symbol = _CURRENCY_SYMBOLS.get(code, f"{code} ")
-    places = max(0, int(decimals))
-    if code == "JPY" and decimals == 2:
-        places = 0
-    amount = f"{number:,.{places}f}"
-    if symbol.endswith(" "):
-        return f"{symbol}{amount}"
-    return f"{symbol}{amount}"
+    if decimals is not None:
+        places = max(0, int(decimals))
+    else:
+        places = 0 if code == "JPY" else 2
+        if exact:
+            places = max(places, decimal_places(number))
+    return f"{_CURRENCY_SYMBOLS.get(code, f'{code} ')}{number:,.{places}f}"
 
 
 #: Longest value a barcode/QR filter encodes, in UTF-8 bytes (output

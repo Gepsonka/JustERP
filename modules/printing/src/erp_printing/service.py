@@ -24,12 +24,15 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Mapping
+from dataclasses import replace
+from html import escape
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core.child_process import ChildCaller
 from erp_core.sdk import Table, audit_table, register_document_rules
 
+from erp_printing.layout import DOCUMENT_CSS, print_labels
 from erp_printing.pdf import PageOptions
 from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS, render_parts_async
 
@@ -49,6 +52,7 @@ __all__ = [
     "snapshot_size_ok",
     "theme_for_snapshot",
     "watermark_for_snapshot",
+    "watermark_on_first_page",
     "wrap_document_html",
     "wrap_list_html",
 ]
@@ -153,13 +157,16 @@ TEMPLATE_PARTS: Final = (
 MAX_SNAPSHOT_BYTES: Final[int] = 256_000
 
 
-def watermark_for_snapshot(snapshot: Mapping[str, Any], *, show: bool = True) -> str:
+def watermark_for_snapshot(
+    snapshot: Mapping[str, Any], *, show: bool = True, submittable: bool = True
+) -> str:
     """Draft/cancelled watermark from ``docstatus`` (slice 1, §5).
 
     ``docstatus`` 0 (draft) renders ``DRAFT``, 2 (cancelled) renders
-    ``CANCELLED``; submitted (1) or missing renders nothing. Disabled per
-    format via ``show_watermark``. The text is allowlisted here, never
-    from the template, so it cannot carry markup.
+    ``CANCELLED``; submitted (1) or missing renders nothing. A document
+    nobody can submit, such as a customer, is no draft. Disabled per
+    format via ``show_watermark``. The page shows the word in the language
+    of the document (:func:`_watermark_text`), never one of the template.
     """
     if not show:
         return ""
@@ -167,11 +174,35 @@ def watermark_for_snapshot(snapshot: Mapping[str, Any], *, show: bool = True) ->
         status = int(snapshot.get("docstatus"))  # type: ignore[arg-type]
     except (TypeError, ValueError):
         return ""
-    if status == 0:
+    if status == 0 and submittable:
         return "DRAFT"
     if status == 2:
         return "CANCELLED"
     return ""
+
+
+def _watermark_text(format_row: Mapping[str, Any], context: Mapping[str, Any]) -> str:
+    """What stands across the pages of a document, in its language; usually nothing."""
+    mark = watermark_for_snapshot(
+        context["doc"],
+        show=bool(format_row.get("show_watermark", True)),
+        submittable=bool(format_row.get("is_submittable", True)),
+    )
+    return str(context["labels"].get(mark.lower(), mark)) if mark else ""
+
+
+def watermark_on_first_page(format_row: Mapping[str, Any], context: Mapping[str, Any]) -> str:
+    """The watermark of one document among others, whose pages must stay without it.
+
+    To put before its body: a watermark of the page itself is on every page.
+    """
+    text = _watermark_text(format_row, context)
+    if not text:
+        return ""
+    return (
+        '<div class="print-own-watermark">'
+        f'<div class="print-watermark" aria-hidden="true">{escape(text)}</div></div>'
+    )
 
 
 def wrap_document_html(
@@ -192,9 +223,8 @@ def wrap_document_html(
     while the test double (which has no layout engine) keeps them inline
     at the top and bottom. First-page variants (``header_first_html`` /
     ``footer_first_html``) override via ``@page :first``; empty falls back
-    to the running header/footer. ``watermark`` (``DRAFT``/``CANCELLED``
-    from :func:`watermark_for_snapshot`) renders as a fixed translucent
-    overlay. Table headers repeat (``thead``) and rows stay together
+    to the running header/footer. ``watermark`` (a word such as ``DRAFT``)
+    renders as a fixed translucent overlay. Table headers repeat (``thead``) and rows stay together
     (``break-inside: avoid``) via CSS paged media.
     """
     page = options or PageOptions()
@@ -210,8 +240,10 @@ def wrap_document_html(
             + ".print-footer-first { position: running(footer-first); }"
         )
     watermark_html = ""
-    if watermark in ("DRAFT", "CANCELLED"):
-        watermark_html = f'<div class="print-watermark" aria-hidden="true">{watermark}</div>'
+    if watermark:
+        watermark_html = (
+            f'<div class="print-watermark" aria-hidden="true">{escape(watermark)}</div>'
+        )
     return (
         '<!DOCTYPE html><html><head><meta charset="utf-8">'
         f"<title>{safe_title}</title>"
@@ -232,6 +264,13 @@ def wrap_document_html(
         " transform: translate(-50%, -50%) rotate(-30deg);"
         " font-size: 72pt; font-weight: bold; color: rgba(180, 0, 0, 0.12);"
         " letter-spacing: 8pt; z-index: 999; pointer-events: none; }"
+        # Browsers have no running elements and show the footer where it stands.
+        # WeasyPrint skips the rule.
+        "@supports (display: flex) { body { display: flex; flex-direction: column; }"
+        " .print-footer, .print-footer-first { order: 1; } }"
+        ".print-own-watermark { position: relative; height: 0; }"
+        ".print-own-watermark .print-watermark { position: absolute; top: 110mm; }"
+        f"{DOCUMENT_CSS}"
         "</style></head><body>"
         f'<div class="print-header">{header_html}</div>'
         + (
@@ -244,10 +283,10 @@ def wrap_document_html(
             if footer_first_html
             else ""
         )
+        # Before the body, or only its last page would have it.
+        + f'<div class="print-footer">{footer_html}</div>'
         + watermark_html
-        + f'<main class="print-body">{body_html}</main>'
-        f'<div class="print-footer">{footer_html}</div>'
-        "</body></html>"
+        + f'<main class="print-body">{body_html}</main></body></html>'
     )
 
 
@@ -304,7 +343,8 @@ def build_template_context(
     the tenant (or company) brand tokens from :func:`load_theme_for_print`
     — letterhead colors should come from ``theme.colors`` so print and
     screen stay consistent (issue #109); ``{}`` when the caller renders
-    without a database (unit previews).
+    without a database (unit previews). ``labels`` are the texts of
+    :func:`~erp_printing.layout.print_labels` in ``language``.
     """
     return {
         "doc": dict(document),
@@ -315,6 +355,7 @@ def build_template_context(
         },
         "tenant": {"id": str(tenant_id), "name": tenant_name},
         "theme": dict(theme) if theme is not None else {},
+        "labels": print_labels(entity_key, language),
         "document_version": document_version,
         # The render language controls date/number/currency filters in the
         # sandbox (issue #64); ``None`` keeps the historical English/ISO
@@ -395,7 +436,9 @@ async def load_format_for_render(
         " margin_left_mm, margin_right_mm, custom_width_mm, custom_height_mm,"
         " show_page_numbers, show_watermark,"
         " is_default, disabled, is_system,"
-        " template_version, version"
+        " template_version, version,"
+        " (SELECT e.is_submittable FROM meta.entity AS e WHERE e.key = entity_key)"
+        " IS NOT FALSE AS is_submittable"
         " FROM printing.print_format WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
         format_id,
         tenant_id,
@@ -477,12 +520,14 @@ async def render_format_page(
     caller: ChildCaller,
     timeout: float = RENDER_TIMEOUT_SECONDS,
     body: str | None = None,
+    show_watermark: bool = True,
 ) -> str:
     """The full HTML page of a format for one document.
 
     ``context`` comes from :func:`build_template_context`. A ``body`` that is
     rendered already, such as that of many documents, replaces the template of
-    the format; header, footer and watermark are those of ``context``.
+    the format; header, footer and watermark are those of ``context``, unless
+    ``show_watermark`` is off because not all documents of the body share it.
     """
     parts = {part: str(format_row.get(part) or "") for part in TEMPLATE_PARTS}
     if body is not None:
@@ -500,10 +545,10 @@ async def render_format_page(
         footer_html=parts["footer_html"],
         header_first_html=parts["header_first_page_html"],
         footer_first_html=parts["footer_first_page_html"],
-        watermark=watermark_for_snapshot(
-            context["doc"], show=bool(format_row.get("show_watermark", True))
+        watermark=_watermark_text(format_row, context) if show_watermark else "",
+        options=replace(
+            page_options_from_format(format_row), page_number_text=context["labels"]["page_of"]
         ),
-        options=page_options_from_format(format_row),
         title=str(format_row.get("title") or ""),
     )
 

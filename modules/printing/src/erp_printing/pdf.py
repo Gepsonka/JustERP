@@ -98,6 +98,8 @@ class PageOptions:
     custom_width_mm: int | None = None
     custom_height_mm: int | None = None
     show_page_numbers: bool = True
+    #: The page number, in the language of the document.
+    page_number_text: str = "Page {page} of {pages}"
 
     @property
     def page_css(self) -> str:
@@ -116,10 +118,19 @@ class PageOptions:
         )
         if self.show_page_numbers:
             css += (
-                '\n@page { @bottom-right { content: "Page " counter(page) " of "'
-                " counter(pages); font-size: 8pt; color: #555; } }"
+                f"\n@page {{ @bottom-right {{ content: {self._page_number_css};"
+                " font-family: sans-serif; font-size: 8pt; color: #555; } }"
             )
         return css
+
+    @property
+    def _page_number_css(self) -> str:
+        """:attr:`page_number_text` as CSS ``content``."""
+        counters = {"{page}": "counter(page)", "{pages}": "counter(pages)"}
+        parts = re.split(r"({pages?})", self.page_number_text)
+        return " ".join(
+            counters.get(part) or '"' + re.sub(r'["\\<\n]', "", part) + '"' for part in parts if part
+        )
 
 
 class PdfRenderer(Protocol):
