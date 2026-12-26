@@ -24,7 +24,10 @@ fields:
     type: check
     label: Accept large changes
     default: false
-    description: Store rates that were held back because they moved more than 20 percent. Compare them with the website of the bank first
+    options:
+      {
+        help: "Store rates that were held back because they moved more than 20 percent. Compare them with the website of the bank first",
+      }
 
   - name: started_by
     type: select
@@ -55,7 +58,7 @@ fields:
   - name: rate_type
     type: select
     label: Rate type
-    options: { choices: [Mid, Buy, Sell] }
+    options: { choices: [Mid] }
     read_only: true
 
   - name: expected_date

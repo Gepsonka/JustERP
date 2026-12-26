@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import json
 from datetime import date
 from decimal import Decimal
 from typing import Any
 
 import pytest
 from erp_exchange_rates.jobs import FETCH_DUE_JOB, FETCH_NOW_JOB
+from erp_exchange_rates.providers import PROVIDERS
 from rates_helpers import FETCH, ORIGIN, RATE, SETTINGS, Office, open_office
 
 pytestmark = pytest.mark.db
@@ -160,12 +162,16 @@ async def test_turning_it_on_asks_the_worker_right_away(office: Office) -> None:
     assert [job["handler"] for job in await office.queued_jobs()] == [FETCH_DUE_JOB]
 
 
-async def test_a_rate_type_the_bank_does_not_publish_is_refused(office: Office) -> None:
+async def test_a_rate_type_the_bank_does_not_publish_is_refused(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Every bank here has a mid rate; a later one may publish others only."""
     company = await office.company(currency="HUF")
-    response = await office.patch(SETTINGS, await office.settings(company), rate_type="Buy")
+    monkeypatch.setattr(type(PROVIDERS["ECB"]), "rate_types", frozenset({"Buy"}))
+    response = await office.patch(SETTINGS, await office.settings(company), provider="ECB")
     assert response.status_code == 400
     assert response.json()["errors"][0]["field"] == "rate_type"
-    assert (await office.settings(company))["rate_type"] == "Mid"
+    assert (await office.settings(company))["provider"] == "MNB"
 
 
 async def test_a_company_without_a_currency_cannot_be_turned_on(office: Office) -> None:
@@ -288,3 +294,51 @@ async def test_tenants_do_not_see_each_other(office: Office) -> None:
         response = await other.request("GET", f"resource/{ORIGIN}")
         assert response.json()["items"] == []
         assert await other.schedule(TUESDAY) == 0
+
+
+# -- the screens' metadata -------------------------------------------------------
+@pytest.mark.parametrize(
+    ("language", "provider", "status"),
+    [
+        ("en", "Hungarian National Bank (MNB)", "Up to date"),
+        ("hu", "Magyar Nemzeti Bank (MNB)", "Naprakész"),
+    ],
+)
+async def test_choices_keep_their_values_in_every_language(
+    office: Office, language: str, provider: str, status: str
+) -> None:
+    """A form saves and a list filters what the metadata calls ``value``."""
+    company = await office.company(currency="EUR")
+    response = await office.request(
+        "GET", f"meta/{SETTINGS}", headers={"Accept-Language": language}
+    )
+    fields = {field["name"]: field for field in response.json()["fields"]}
+    choices = {
+        name: {
+            choice if isinstance(choice, str) else choice["label"]: (
+                choice if isinstance(choice, str) else choice["value"]
+            )
+            for choice in fields[name]["options"]["choices"]
+        }
+        for name in ("provider", "status")
+    }
+    assert choices["provider"][provider] == "MNB"
+    assert choices["status"][status] == "Up to date"
+    assert fields["base_currency"]["options"]["help"].startswith(
+        {"en": "Rates are stored", "hu": "Az árfolyamok"}[language]
+    )
+
+    saved = await office.patch(
+        SETTINGS, await office.settings(company), provider=choices["provider"][provider]
+    )
+    assert saved.status_code == 200, saved.text
+    found = await office.request(
+        "GET",
+        f"resource/{SETTINGS}",
+        params={
+            "filters": json.dumps(
+                {"field": "provider", "op": "=", "value": choices["provider"][provider]}
+            )
+        },
+    )
+    assert [item["provider"] for item in found.json()["items"]] == ["MNB"]

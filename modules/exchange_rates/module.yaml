@@ -26,7 +26,7 @@ navigation:
     entity: exchange_rates.RateSettings
     section: Master data
   - label: Rate Fetches
-    icon: ScrollText
+    icon: History
     entity: exchange_rates.RateFetch
     section: Master data
   - label: Rate Origins

@@ -8,7 +8,8 @@ from decimal import Decimal
 
 import asyncpg
 import pytest
-from rates_helpers import SETTINGS, Office, admin_dsn, utc
+from erp_exchange_rates import module
+from rates_helpers import SETTINGS, Office, admin_dsn, open_office
 
 pytestmark = pytest.mark.db
 
@@ -325,11 +326,7 @@ async def test_a_tenant_without_the_module_is_left_alone(office: Office) -> None
 
 
 async def test_administrators_are_told_once(office: Office) -> None:
-    await office.admin.execute(
-        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
-        " VALUES ($1, 'notifications', 'enabled')",
-        office.tenant_id,
-    )
+    await office.enable("notifications")
     await office.turn_on(await office.company("Kft", currency="HUF"))
     await office.schedule("2026-12-22T12:20")
     office.bank.down = True
@@ -375,7 +372,6 @@ async def test_a_new_choice_starts_over(office: Office) -> None:
     assert (response.json()["status"], response.json()["latest_rate_date"]) == ("Waiting", None)
     assert await office.schedule(WEDNESDAY) == 1
     assert (await office.rates("EUR", "HUF"))[date(2026, 12, 23)][1] == "ECB (Mid)"
-    assert utc(WEDNESDAY).date() == date(2026, 12, 23)
 
 
 async def test_changing_the_bank_after_an_outage_fetches_at_once(office: Office) -> None:
@@ -501,55 +497,172 @@ async def test_a_fetch_writes_many_rates_with_few_statements(office: Office) -> 
     assert sum("exchange_rates.fetched_rate" in text for text in statements) <= 6
 
 
-@pytest.mark.parametrize("held_for", [0.7, 1.8])
-async def test_a_person_never_loses_against_a_fetch(office: Office, held_for: float) -> None:
-    """A person holds a rate the fetch wants to correct, and then needs another one.
+@pytest.mark.parametrize(
+    ("first", "second"), [("USD", "CHF"), ("CHF", "USD")], ids=["crossing", "same order"]
+)
+async def test_a_person_never_loses_against_a_fetch(
+    office: Office, first: str, second: str
+) -> None:
+    """A person enters two rates of a day the fetch is storing at the same time.
 
-    Whoever waits longer than a second is a deadlock victim; the fetch gives
-    way before that and starts over.
+    In the crossing order each side waits for the other. Postgres ends that by
+    refusing whoever notices first; the fetch gives way before it comes to that
+    and starts over, and the person notices nothing.
     """
-    company = await office.company(currency="HUF")
-    await office.turn_on(company)
-    await office.schedule("2026-12-22T12:20")
-    office.bank.correct(MNB, "365,55", "365,95")
-    office.bank.correct(MNB, "341,13", "341,53")
-    change = (
-        "UPDATE masterdata.currency_rate SET rate = 400, version = version + 1,"
-        " modified_by = $4 WHERE tenant_id = $1 AND from_currency = $2 AND to_currency = $3"
-        " AND rate_date = '2026-12-22'"
-    )
+    await office.turn_on(await office.company(currency="HUF"))
+    asked = asyncio.Event()
+    loop = asyncio.get_running_loop()
+    office.bank.meanwhile = lambda: loop.call_soon_threadsafe(asked.set)
 
     async def person() -> None:
         async with office.admin.transaction():
-            for currency in ("EUR", "USD"):
+            for number, currency in enumerate((first, second)):
                 await office.admin.execute(
-                    change,
+                    "INSERT INTO masterdata.currency_rate"
+                    " (tenant_id, name, from_currency, to_currency, rate_date, rate, modified_by)"
+                    " VALUES ($1, $2, $3, $4, '2026-12-23', 400, $5)",
                     office.tenant_id,
+                    f"FX-P-{number}",
                     office.currencies[currency],
                     office.currencies["HUF"],
                     office.user_id,
                 )
-                await asyncio.sleep(held_for)
+                if number == 0:
+                    await asked.wait()
+                    await asyncio.sleep(1.8)  # longer than Postgres's deadlock check
 
-    await asyncio.gather(person(), office.schedule(WEDNESDAY))
+    # Give the person's first rate a head start: the fetch has to run into it.
+    writing = asyncio.create_task(person())
+    await asyncio.sleep(0.2)
+    await asyncio.gather(writing, office.schedule(WEDNESDAY))
 
-    day = date(2026, 12, 22)
-    assert (await office.rates("EUR", "HUF"))[day][0] == 400
-    assert (await office.rates("USD", "HUF"))[day][0] == 400
-    assert (await office.runs())[-1]["status"] == "Succeeded"
+    day = date(2026, 12, 23)
+    for currency in (first, second):
+        assert (await office.rates(currency, "HUF"))[day][0] == 400
+    assert (await office.rates("EUR", "HUF"))[day][0] == Decimal("366.98")
+    (run,) = await office.runs()
+    assert (run["status"], run["rates_kept"]) == ("Succeeded", 2)
 
 
-async def test_two_people_changing_settings_do_not_deadlock(office: Office) -> None:
-    companies = [await office.company(name, currency="HUF") for name in ("A", "B", "C", "D")]
-    for _ in range(3):
-        responses = await asyncio.gather(
-            *(
-                office.request(
-                    "PATCH",
-                    f"resource/{SETTINGS}/{settings['id']}",
-                    json={"version": settings["version"], "enabled": not settings["enabled"]},
-                )
-                for settings in [await office.settings(company) for company in companies]
+async def test_two_conflicting_companies_turned_on_at_once(office: Office) -> None:
+    """Only one gets through, however close they are."""
+    companies = [await office.company(name, currency="HUF") for name in ("A", "B")]
+    responses = await asyncio.gather(
+        *(
+            office.patch(SETTINGS, settings, enabled=True, provider=provider)
+            for settings, provider in zip(
+                [await office.settings(company) for company in companies],
+                ("MNB", "ECB"),
+                strict=True,
             )
         )
-        assert [response.status_code for response in responses] == [200] * 4
+    )
+    assert sorted(response.status_code for response in responses) == [200, 400]
+
+
+async def test_outdated_stays_until_the_rates_arrive(office: Office) -> None:
+    """A fetch by a person does not turn the warning back into "Waiting"."""
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    # 24 December is no publication day; pretend the 23rd never came either.
+    page = office.bank.answers[MNB].decode()
+    row = page.index('<td class="rotate">2026. december 23.')
+    start, end = page.rindex("<tr>", 0, row), page.index("</tr>", row) + 5
+    office.bank.answers[MNB] = (page[:start] + page[end:]).encode()
+    for hour in (12, 13, 14):
+        await office.schedule(f"2026-12-23T{hour}:20")
+    assert (await office.settings(company))["status"] == "Outdated"
+
+    await office.fetch_now(company, "2026-12-23T14:30")
+    assert (await office.settings(company))["status"] == "Outdated"
+
+
+async def test_the_warning_speaks_the_language_of_the_tenant(office: Office) -> None:
+    await office.admin.execute(
+        "UPDATE core.tenant SET default_language = 'hu' WHERE id = $1", office.tenant_id
+    )
+    await office.enable("notifications")
+    await office.turn_on(await office.company("Kft", currency="HUF"))
+    office.bank.down = True
+    for hour in (12, 13, 14):
+        await office.schedule(f"2026-12-23T{hour}:20")
+    told = await office.admin.fetchrow(
+        "SELECT subject, body_text FROM notifications.notification WHERE tenant_id = $1",
+        office.tenant_id,
+    )
+    assert told["subject"] == "Hiányzó árfolyamok"
+    assert "A bank nem érhető el" in told["body_text"]
+
+
+async def test_a_refused_message_does_not_undo_the_log() -> None:
+    """Nobody is Tenant Admin here, so Notifications has no one to tell."""
+    async with open_office(
+        modules=("masterdata", "exchange_rates", "notifications"), roles=("Accounts User",)
+    ) as office:
+        await office.turn_on(await office.company(currency="HUF"))
+        office.bank.down = True
+        for hour in (12, 13, 14):
+            await office.schedule(f"2026-12-23T{hour}:20")
+        (run,) = await office.runs()
+        assert (run["attempts"], run["problem"]) == (3, "Bank unreachable")
+
+
+async def test_a_currency_changed_behind_the_applications_back(office: Office) -> None:
+    """The settings say into which currency the stored rates are."""
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+    await office.schedule("2026-12-23T12:20")
+    await office.admin.execute(
+        "UPDATE core.company SET currency = 'USD' WHERE id = $1::uuid", company["id"]
+    )
+    assert await office.schedule("2026-12-23T13:20") == 1
+    assert (await office.settings(company))["stored_currency"] == "USD"
+    assert date(2026, 12, 23) in await office.rates("EUR", "USD")
+
+
+async def test_a_crashing_provider_is_an_internal_error(office: Office) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+
+    def crash() -> None:
+        raise RuntimeError("a bug")
+
+    office.bank.meanwhile = crash
+    await office.schedule(WEDNESDAY)
+    (run,) = await office.runs()
+    assert (run["status"], run["problem"]) == ("Failed", "Internal error")
+    assert run["details"] == "RuntimeError"
+
+
+async def test_a_crash_while_storing_is_an_internal_error(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    company = await office.company(currency="HUF")
+    await office.turn_on(company)
+
+    async def crash(*_args: object, **_kwargs: object) -> None:
+        raise RuntimeError("a bug")
+
+    monkeypatch.setattr("erp_exchange_rates.fetching.store_rates", crash)
+    await office.schedule(WEDNESDAY)
+    (run,) = await office.runs()
+    assert (run["problem"], run["details"]) == ("Internal error", "RuntimeError")
+    assert run["next_attempt_at"] is not None
+
+
+async def test_enabling_the_module_gives_existing_companies_settings(office: Office) -> None:
+    await office.company("First")  # builds the registries
+    await office.admin.execute(
+        "INSERT INTO core.company (tenant_id, name, company_name, currency)"
+        " VALUES ($1, 'COMP-OLD', 'Old', 'HUF')",
+        office.tenant_id,
+    )
+    async with office.worker.transaction() as tx:
+        await module.on_install(tx)
+        await module.on_install(tx)
+    rows = await office.admin.fetch(
+        "SELECT provider, enabled FROM exchange_rates.rate_settings WHERE tenant_id = $1"
+        " ORDER BY created_at",
+        office.tenant_id,
+    )
+    assert [tuple(row) for row in rows] == [("ECB", False), ("MNB", False)]

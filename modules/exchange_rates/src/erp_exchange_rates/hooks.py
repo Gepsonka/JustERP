@@ -83,8 +83,8 @@ async def _companies(ctx: Any, *, lock: bool = False) -> tuple[Currencies, list[
 async def lock_settings(_doc: dict[str, Any], ctx: Any) -> None:
     """Lock every settings row before one is written, in the order a fetch does.
 
-    Whoever locks its own row first and the others for the comparison below
-    could meet another transaction doing the same from the other end.
+    Two companies turned on at the same moment are then compared one after the
+    other, and the second one sees the first.
     """
     await _companies(ctx, lock=True)
 

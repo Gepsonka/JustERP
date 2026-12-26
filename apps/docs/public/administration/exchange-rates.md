@@ -11,7 +11,8 @@ module, or while it is switched off, you enter rates by hand as before.
 
 ## Turn it on
 
-Enable **Exchange Rates** in the Apps catalog. Every company gets an entry
+Enable **Exchange Rates** in the Apps catalog (switch off **Apps only** to see
+it: it is a helper module, not an app). Every company gets an entry
 under **Master data → Automatic Rates**, switched off: nothing is fetched until
 you turn it on. A new company gets its entry when you create it.
 
@@ -21,7 +22,7 @@ Open the entry of a company and set:
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | **Fetch rates automatically** | On or off. Turning it on starts the first fetch right away.                                                                                                             |
 | **Provider**                  | The European Central Bank (ECB) or the Hungarian National Bank (MNB). A company in forints starts with the MNB, every other one with the ECB. Neither needs an account. |
-| **Rate type**                 | Mid, buy or sell. The ECB and the MNB publish a mid rate only, so the other two are refused for them.                                                                   |
+| **Rate type**                 | Mid: the only type the ECB and the MNB publish.                                                                                                                         |
 | **Base currency**             | The currency rates are stored into. Leave it blank to use the currency of the company, or of its country.                                                               |
 
 Use the currency your ledger is kept in as the base currency. When the
@@ -52,7 +53,7 @@ holidays nothing is requested, and the last rates stay in use.
 
 Each fetch reads the last two weeks again, or everything since the last stored
 day after a longer gap (up to 90 days). A rate the bank corrected or
-published late is taken over with the next fetch; **Rate Fetches** counts it
+published late is taken over with the next fetch; **Rate Fetch** counts it
 under **Rates corrected** and the history of the currency rate shows the old
 value. **Documents that are already posted keep the rate they were posted
 with.** A draft keeps its rate too, until its date or currency changes.
@@ -72,7 +73,7 @@ Rates quoted for 100 or 1000 units are stored for one unit.
 ## Where a rate came from
 
 **Currency Rates** names the source of each rate, for example `MNB (Mid)`.
-**Master data → Rate Origins** has the details: the numbers as the bank
+**Master data → Rate Origin** has the details: the numbers as the bank
 published them, how the rate was calculated, when it was fetched and by which
 fetch. Everyone who can read currency rates can read the origins.
 
@@ -82,7 +83,7 @@ A rate you enter or change yourself always wins and is never overwritten, not
 even by a correction of the bank.
 
 - Enter it before or after the fetch, or change an automatic rate. Its source
-  becomes `Manual` unless you name one, and Rate Origins marks the replaced rate.
+  becomes `Manual` unless you name one, and Rate Origin marks the replaced rate.
 - You may enter it in either direction. When EUR → HUF is fetched and you enter
   HUF → EUR for a day, yours is used for that day.
 - It counts for its own day. The next published rate applies from the next
@@ -111,7 +112,7 @@ The last known rates stay in use, and **Automatic Rates** shows a warning:
 that is missing. The module tries again every hour, after six tries every six
 hours, until the rates arrive.
 
-**Master data → Rate Fetches** is the log: one entry per company and day with
+**Master data → Rate Fetch** is the log: one entry per company and day with
 the number of attempts, the problem, technical details and the time of the next
 attempt. After the third failed try, every **Tenant Admin** gets a message in
 the inbox when the [Notifications](notifications.md) module is enabled. Without
@@ -136,23 +137,23 @@ currencies are stored as usual, and the last known rate stays in use. The fetch
 log shows both numbers under **Technical details**.
 
 Compare them with the website of the bank. When the rate is right, create a new
-entry in **Rate Fetches** and tick **Accept large changes**. When it is wrong,
+entry in **Rate Fetch** and tick **Accept large changes**. When it is wrong,
 enter your own rate until the bank corrects it.
 
 ## Fetch now
 
-Create a new entry in **Rate Fetches** and choose the company. The worker
+Create a new entry in **Rate Fetch** and choose the company. The worker
 fetches within seconds and fills in the result; reload the entry to see it. One
 fetch per company can wait at a time, and automatic rates must be turned on. An
 answer from the last minute is used again instead of asking the bank twice.
 
 ## Permissions
 
-| Role                                        | Automatic Rates | Rate Fetches    | Rate Origins |
-| ------------------------------------------- | --------------- | --------------- | ------------ |
-| Tenant Admin, Administrator, System Manager | read, change    | read, fetch now | read         |
-| Accounts Manager                            | read            | read            | read         |
-| All                                         | none            | none            | read         |
+| Role                                        | Automatic Rates | Rate Fetch      | Rate Origin |
+| ------------------------------------------- | --------------- | --------------- | ----------- |
+| Tenant Admin, Administrator, System Manager | read, change    | read, fetch now | read        |
+| Accounts Manager                            | read            | read            | read        |
+| All                                         | none            | none            | read        |
 
 Choosing a company needs the right to read companies. A role you create for
 this job needs that right as well.

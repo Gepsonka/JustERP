@@ -27,8 +27,8 @@ an optional default link target.
 The module ships two defaults: `comment_mentioned`, and `admin_warning` with the
 placeholders `title` and `message`, which other modules use to warn
 administrators (missing [exchange rates](exchange-rates.md), for example). A
-tenant can override `comment_mentioned` (see [Customizing forms](customizing-forms.md)): enabling the module seeds
-it via `on_install` (idempotent), and editing the subject or body text in
+tenant can override both (see [Customizing forms](customizing-forms.md)): enabling the module seeds
+them via `on_install` (idempotent), and editing the subject or body text in
 place keeps the key, so module code keeps resolving. Validation rejects
 anything that is not one of the two channels, and template reads fall back
 to the module default when a tenant has not customized that key.

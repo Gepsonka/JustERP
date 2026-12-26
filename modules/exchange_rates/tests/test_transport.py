@@ -137,7 +137,9 @@ def test_a_trickling_answer_runs_into_the_deadline(
             client.recv(4096)
             try:
                 client.sendall(start)
-                while not done.wait(0.02):
+                # An end of its own, so a missing deadline fails instead of hanging.
+                stop = time.monotonic() + 5
+                while time.monotonic() < stop and not done.wait(0.02):
                     client.sendall(drop)
             except OSError:
                 return

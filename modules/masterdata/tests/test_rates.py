@@ -14,6 +14,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.db import close_pool
+from erp_core.sdk import ensure_catalog_hooks
 from erp_masterdata.fixtures import ensure_fixtures
 from erp_masterdata.money import CurrencyService, get_rate
 from erp_masterdata.rates import StoredRate
@@ -28,6 +29,8 @@ pytestmark = pytest.mark.db
 async def connection() -> AsyncIterator[asyncpg.Connection]:
     opened = await asyncpg.connect(ADMIN_DSN)
     try:
+        # As every engine transaction does: the version rule is a kernel hook.
+        await ensure_catalog_hooks(opened)
         yield opened
     finally:
         await opened.close()

@@ -31,27 +31,30 @@ fields:
   - name: provider
     type: select
     label: Provider
-    options: { choices: [ECB, MNB] }
+    options:
+      choices: [ECB, MNB]
     default: ECB
     required: true
     in_list_view: true
     in_filter: true
-    description: ECB is the European Central Bank, MNB the Hungarian National Bank
 
   - name: rate_type
     type: select
     label: Rate type
-    options: { choices: [Mid, Buy, Sell] }
+    options:
+      choices: [Mid]
     default: Mid
     required: true
     in_list_view: true
-    description: The ECB and the MNB publish a mid rate only
 
   - name: base_currency
     type: link
     target: masterdata.Currency
     label: Base currency
-    description: Rates are stored into this currency. Leave blank to use the currency of the company
+    options:
+      {
+        help: "Rates are stored into this currency. Leave blank to use the currency of the company",
+      }
 
   - name: status
     type: select
@@ -84,14 +87,14 @@ fields:
     type: long_text
     label: Currencies concerned
     read_only: true
-    description: These currencies keep their last known rate; see the latest rate fetch
+    options: { help: "These currencies keep their last known rate; see the latest rate fetch" }
 
   - name: latest_rate_date
     type: date
     label: Latest rates
     read_only: true
     in_list_view: true
-    description: Documents use these rates until newer ones arrive
+    options: { help: "Documents use these rates until newer ones arrive" }
 
   - name: expected_rate_date
     type: date
@@ -107,7 +110,7 @@ fields:
     type: long_text
     label: Active currencies without a rate
     read_only: true
-    description: The provider does not publish these; enter their rates by hand
+    options: { help: "The provider does not publish these; enter their rates by hand" }
 
   - name: checked_at
     type: datetime

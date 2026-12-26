@@ -57,7 +57,7 @@ fields:
   - name: rate_type
     type: select
     label: Rate type
-    options: { choices: [Mid, Buy, Sell] }
+    options: { choices: [Mid] }
     required: true
     read_only: true
 

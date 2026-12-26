@@ -282,6 +282,14 @@ class Office:
         )
         assert response.status_code == 204, response.text
 
+    async def enable(self, module: str) -> None:
+        """Enable another module for the tenant."""
+        await self.admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, $2, 'enabled')",
+            self.tenant_id,
+            module,
+        )
+
     async def set_module(self, state: str) -> None:
         """Enable or disable the module for the tenant."""
         await self.admin.execute(
