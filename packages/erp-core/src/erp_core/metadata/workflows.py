@@ -36,9 +36,11 @@ __all__ = [
     "first_state_with",
     "invalid_workflow_refusal",
     "normalize_workflow",
+    "offered_steps",
     "place_in_workflow",
     "require_submitted_state",
     "salvage_workflow",
+    "step_label",
     "transitions_from",
     "unknown_locked_field",
     "validate_workflow",
@@ -671,8 +673,16 @@ def check_workflow_ceiling(
     state ``S``: every transition into it comes from ``S`` (or from
     another side state of ``S``), every transition out of it goes to
     ``S`` or to another side state of ``S``, and its ``docstatus`` equals
-    ``S``'s. Removing a module state or transition, or changing a
-    module state's docstatus, is rejected.
+    ``S``'s. A state's edit rights may only narrow: ``edit_roles`` within the
+    module's, every module ``read_only`` lock kept, and a side state no wider
+    than ``S``. Changing a module state's docstatus, or where documents
+    start, is rejected.
+
+    Leaving a module state or transition out makes nothing looser, so it is
+    accepted: a module version that adds a step must not stop a tenant whose
+    copy lacks it (:func:`offered_steps` names what it could take over). The
+    exception is cancelling: without a cancelled state the plain cancel right
+    would do, whatever roles the module's own step asks for.
     """
     base_transitions = base.get("transitions")
     tenant_transitions = tenant.get("transitions")
@@ -684,9 +694,14 @@ def check_workflow_ceiling(
     tenant_states = {
         state["name"]: state for state in tenant.get("states", []) if isinstance(state, Mapping)
     }
-    for missing in sorted(set(base_states) - set(tenant_states)):
-        raise _fail(source, f"tenant workflow may not remove module state {missing!r}")
+    if cancels_by_transition(base) and not cancels_by_transition(tenant):
+        raise _fail(source, "tenant workflow may not leave out the module's cancelled state")
+    start, own_start = _first_state(base), _first_state(tenant)
+    if own_start in base_states and own_start != start:
+        raise _fail(source, f"documents must start in the module state {start!r}")
     for state_name, base_state in base_states.items():
+        if state_name not in tenant_states:
+            continue
         tenant_state = tenant_states[state_name]
         assert isinstance(base_state, Mapping)
         assert isinstance(tenant_state, Mapping)
@@ -695,6 +710,7 @@ def check_workflow_ceiling(
                 source,
                 f"tenant workflow may not change docstatus of module state {state_name!r}",
             )
+        _check_edit_rights(base_state, tenant_state, source=source)
     base_by_key = {
         (item["from"], item["name"]): item for item in base_transitions if isinstance(item, Mapping)
     }
@@ -707,13 +723,7 @@ def check_workflow_ceiling(
         assert isinstance(base_item, Mapping)
         tenant_item = tenant_by_key.get(key)
         if tenant_item is None:
-            action_name = base_item["name"]
-            from_name = base_item["from"]
-            raise _fail(
-                source,
-                f"tenant workflow may not remove module transition {action_name!r} "
-                f"from {from_name!r}",
-            )
+            continue
         assert isinstance(tenant_item, Mapping)
         if tenant_item.get("to") != base_item.get("to"):
             action_name = base_item["name"]
@@ -746,6 +756,45 @@ def check_workflow_ceiling(
             )
         _check_condition_ceiling(base_item, tenant_item, source=source)
     _check_side_states(base, tenant, base_by_key, tenant_by_key, source=source)
+
+
+def _first_state(workflow: Mapping[str, Any]) -> str:
+    """Where documents start: the first state listed."""
+    return str(workflow["states"][0]["name"])
+
+
+def _check_edit_rights(limit: Mapping[str, Any], state: Mapping[str, Any], *, source: str) -> None:
+    """``state`` lets no role edit, and no field change, that ``limit`` does not."""
+    allowed, roles = limit.get("edit_roles"), state.get("edit_roles")
+    if allowed is not None and (roles is None or not set(roles) <= set(allowed)):
+        who = ", ".join(allowed) or "nobody"
+        raise _fail(
+            source,
+            f"state {state['name']!r} may be edited only by {who}, as {limit['name']!r} in the"
+            " module's workflow",
+            field_name="states",
+        )
+    unlocked = sorted(set(limit.get("read_only") or []) - set(state.get("read_only") or []))
+    if unlocked:
+        raise _fail(
+            source,
+            f"state {state['name']!r} must keep the module's lock on {', '.join(unlocked)}",
+            field_name="states",
+        )
+
+
+def offered_steps(
+    base: Mapping[str, Any] | None, tenant: Mapping[str, Any]
+) -> list[dict[str, Any]]:
+    """The module's transitions a tenant's copy lacks, for administrators to take over."""
+    own = {(item["from"], item["name"]) for item in tenant["transitions"]}
+    transitions = base["transitions"] if base is not None else []
+    return [dict(item) for item in transitions if (item["from"], item["name"]) not in own]
+
+
+def step_label(step: Mapping[str, Any]) -> str:
+    """A transition as administrators read it: ``Revise: Rejected → Draft``."""
+    return f"{step['name']}: {step['from']} → {step['to']}"
 
 
 def _check_condition_ceiling(
@@ -875,6 +924,8 @@ def _check_side_states(
             )
         host = next(iter(incident))
         host_docstatus = module_states[host].get("docstatus", 0)
+        if _first_state(tenant) in members and host != _first_state(base):
+            raise _fail(source, f"documents must start in the module state {_first_state(base)!r}")
         for name in sorted(members):
             if tenant_states[name].get("docstatus", 0) != host_docstatus:
                 raise _fail(
@@ -882,3 +933,4 @@ def _check_side_states(
                     f"tenant state {name!r} must share the docstatus of its module"
                     f" state {host!r} ({host_docstatus})",
                 )
+            _check_edit_rights(module_states[host], tenant_states[name], source=source)

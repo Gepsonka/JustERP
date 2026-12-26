@@ -656,6 +656,16 @@
             ],
             "title": "Workflow"
           },
+          "workflow_offers": {
+            "items": {
+              "additionalProperties": {
+                "$ref": "#/components/schemas/JsonValue"
+              },
+              "type": "object"
+            },
+            "title": "Workflow Offers",
+            "type": "array"
+          },
           "workflow_problem": {
             "anyOf": [
               {

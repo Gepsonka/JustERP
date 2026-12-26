@@ -25,15 +25,31 @@ const WORKFLOW: WorkflowDefinition = {
   ],
 };
 
-function answer(problem: string | null): WorkflowResponse {
+function answer(problem: string | null, base: WorkflowDefinition | null = null): WorkflowResponse {
   return {
     entity: ENTITY,
     workflow: WORKFLOW,
-    base: null,
+    base,
     customized: true,
     orphaned: problem !== null,
     orphan_reason: problem,
   };
+}
+
+function openDesigner(): void {
+  renderWithProviders(
+    <Routes>
+      <Route path="/app/admin/workflows/:entity" element={<WorkflowDesignerPage />} />
+    </Routes>,
+    { route: `/app/admin/workflows/${ENTITY}` },
+  );
+  useSessionStore.getState().setSession({
+    tenantId: "tenant-1",
+    userId: "user-1",
+    email: "test@example.com",
+    accessToken: "test-token",
+    roles: ["Tenant Admin"],
+  });
 }
 
 describe("<WorkflowDesignerPage>", () => {
@@ -46,19 +62,7 @@ describe("<WorkflowDesignerPage>", () => {
         return HttpResponse.json(answer(null));
       }),
     );
-    renderWithProviders(
-      <Routes>
-        <Route path="/app/admin/workflows/:entity" element={<WorkflowDesignerPage />} />
-      </Routes>,
-      { route: `/app/admin/workflows/${ENTITY}` },
-    );
-    useSessionStore.getState().setSession({
-      tenantId: "tenant-1",
-      userId: "user-1",
-      email: "test@example.com",
-      accessToken: "test-token",
-      roles: ["Tenant Admin"],
-    });
+    openDesigner();
 
     expect(await screen.findByText(/locks x_gone/)).toBeInTheDocument();
     await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
@@ -67,5 +71,40 @@ describe("<WorkflowDesignerPage>", () => {
     const states = saved!.states;
     expect(states.find((state) => state.name === "Pending")?.edit_roles).toEqual([]);
     expect(states.find((state) => state.name === "Draft")).not.toHaveProperty("edit_roles");
+  });
+
+  it("takes over a step the module added, with its state", async () => {
+    let saved: Pick<WorkflowDefinition, "states" | "transitions"> | null = null;
+    const base: WorkflowDefinition = {
+      ...WORKFLOW,
+      states: [...WORKFLOW.states, { name: "Rejected", docstatus: 0, edit_roles: ["Clerk"] }],
+      transitions: [
+        ...WORKFLOW.transitions,
+        { name: "Reject", from: "Pending", to: "Rejected", roles: ["Boss"], require_comment: true },
+      ],
+    };
+    server.use(
+      http.get(`/api/v1/meta/${ENTITY}/workflow`, () => HttpResponse.json(answer(null, base))),
+      http.put(`/api/v1/meta/${ENTITY}/workflow`, async ({ request }) => {
+        saved = (await request.json()) as typeof saved;
+        return HttpResponse.json({ ...answer(null, base), workflow: base });
+      }),
+    );
+    openDesigner();
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Add Reject: Pending → Rejected" }),
+    );
+    expect(screen.queryByRole("note")).not.toBeInTheDocument();
+    const [draftLock] = screen.getAllByRole("checkbox", { name: "Nobody edits in this state" });
+    await userEvent.click(draftLock!);
+    await userEvent.click(screen.getByRole("button", { name: "Save workflow" }));
+    expect(await screen.findByText("Workflow saved.")).toBeInTheDocument();
+    expect(saved!.transitions.at(-1)).toMatchObject({
+      name: "Reject",
+      roles: ["Boss"],
+      require_comment: true,
+    });
+    expect(saved!.states.at(-1)).toMatchObject({ name: "Rejected", edit_roles: ["Clerk"] });
+    expect(saved!.states[0]).toMatchObject({ name: "Draft", edit_roles: [] });
   });
 });

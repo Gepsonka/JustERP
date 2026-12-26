@@ -117,6 +117,7 @@ async def ensure_modules(
     is applied.
     """
     from erp_core.kernel import KERNEL_NAME
+    from erp_core.metadata.customizations import announce_new_steps, load_module_steps
 
     for name in names:
         if not is_valid_module_name(name):
@@ -130,6 +131,7 @@ async def ensure_modules(
     await verify_module_migrations(conn, targets)
     outcomes: dict[str, ModuleOutcome] = {}
     warnings: list[str] = []
+    steps_before = await load_module_steps(conn)
     for name in names:
         applied = await apply_module_migrations(conn, name, modules_dir / name / "migrations")
         warnings.extend(applied.warnings)
@@ -169,5 +171,11 @@ async def ensure_modules(
         warnings.append(
             f"revived customization {row['tenant_id'][:8]}: "
             f"{row['kind']} on {row['target']} applies again"
+        )
+    for offer in await announce_new_steps(conn, steps_before):
+        warnings.append(
+            f"tenant {offer['tenant_id'][:8]}: the module's workflow on {offer['target']} now"
+            f" offers {', '.join(offer['steps'])}. The tenant's own workflow works without it;"
+            " a Tenant Admin can take it over in the workflow designer"
         )
     return outcomes, warnings

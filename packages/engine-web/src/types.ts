@@ -177,6 +177,8 @@ export interface EntityMeta {
    * administrator fixes it; `workflow` holds what is still readable.
    */
   workflow_problem?: string | null;
+  /** Steps of the module's workflow that the tenant's own copy lacks; nothing stops without them. */
+  workflow_offers?: WorkflowTransition[];
 }
 
 /** A stored document: standard columns plus metadata fields, all flattened. */

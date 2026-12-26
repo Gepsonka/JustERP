@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
@@ -16,7 +17,9 @@ from erp_core.metadata.workflows import (
     find_available_transitions,
     first_state_with,
     normalize_workflow,
+    offered_steps,
     place_in_workflow,
+    step_label,
     transitions_from,
 )
 
@@ -168,12 +171,106 @@ def test_condition_evaluation_uses_doc_user_today() -> None:
     assert evaluate_transition_condition("user.roles = 'x'", doc={}, user={"roles": "x"}) is False
 
 
-def test_ceiling_forbids_removing_module_transition() -> None:
+def _ceiling(change: Callable[[dict[str, Any]], None]) -> dict[str, Any]:
+    """Check a changed copy of the module's workflow; returns the copy."""
     base = normalize_workflow(_base(), source="base")
-    tenant = normalize_workflow(_base(), source="tenant")
-    tenant["transitions"] = [t for t in tenant["transitions"] if t["name"] != "Cancel"]
-    with pytest.raises(errors.ValidationError, match="may not remove module transition"):
-        check_workflow_ceiling(base, tenant, source="tenant")
+    payload = _base()
+    change(payload)
+    tenant = normalize_workflow(payload, source="t")
+    check_workflow_ceiling(base, tenant, source="t")
+    return tenant
+
+
+def _state(payload: dict[str, Any], name: str) -> dict[str, Any]:
+    return next(state for state in payload["states"] if state["name"] == name)
+
+
+def test_a_copy_without_a_module_step_is_not_looser() -> None:
+    """A module version that adds a step must not stop the tenants with a copy (#424)."""
+
+    def drop_reject(payload: dict[str, Any]) -> None:
+        payload["states"] = [s for s in payload["states"] if s["name"] != "Rejected"]
+        payload["transitions"] = [t for t in payload["transitions"] if t["name"] != "Reject"]
+
+    tenant = _ceiling(drop_reject)
+    offered = offered_steps(normalize_workflow(_base(), source="base"), tenant)
+    assert [step_label(step) for step in offered] == ["Reject: Pending Approval → Rejected"]
+    assert offered_steps(None, tenant) == []
+
+
+def test_a_copy_without_the_cancelled_state_is_looser() -> None:
+    """The plain cancel right would do then, whatever roles the module asks for."""
+
+    def drop_cancel(payload: dict[str, Any]) -> None:
+        payload["states"] = [s for s in payload["states"] if s["name"] != "Cancelled"]
+        payload["transitions"] = [t for t in payload["transitions"] if t["name"] != "Cancel"]
+
+    with pytest.raises(errors.ValidationError, match="cancelled state"):
+        _ceiling(drop_cancel)
+
+
+@pytest.mark.parametrize("roles", [None, ["Purchase User"]])
+def test_a_state_may_not_open_to_more_editors(roles: list[str] | None) -> None:
+    with pytest.raises(errors.ValidationError, match="edited only by nobody"):
+        _ceiling(lambda payload: _state(payload, "Pending Approval").update(edit_roles=roles))
+
+
+def test_edit_rights_may_narrow() -> None:
+    _ceiling(lambda payload: _state(payload, "Draft").update(edit_roles=[], read_only=["supplier"]))
+    # The module leaves Approved to the document rules: any list is narrower.
+    _ceiling(lambda payload: _state(payload, "Approved").update(edit_roles=["Boss"]))
+
+
+def test_a_module_lock_stays() -> None:
+    base, tenant = _base(), _base()
+    _state(base, "Draft")["read_only"] = ["supplier", "currency"]
+    _state(tenant, "Draft")["read_only"] = ["currency", "notes"]
+    with pytest.raises(errors.ValidationError, match="lock on supplier"):
+        check_workflow_ceiling(
+            normalize_workflow(base, source="b"), normalize_workflow(tenant, source="t"), source="t"
+        )
+
+
+def _hold(payload: dict[str, Any], **state: Any) -> None:
+    payload["states"].append({"name": "On Hold", "docstatus": 0, **state})
+    for name, start, end in (
+        ("Hold", "Pending Approval", "On Hold"),
+        ("Resume", "On Hold", "Pending Approval"),
+    ):
+        payload["transitions"].append(
+            {"name": name, "from": start, "to": end, "roles": ["Purchase Manager"]}
+        )
+
+
+def test_a_side_state_is_no_way_around_the_edit_rights() -> None:
+    _ceiling(lambda payload: _hold(payload, edit_roles=[]))
+    with pytest.raises(errors.ValidationError, match="'On Hold' may be edited only by nobody"):
+        _ceiling(_hold)
+
+
+def test_documents_start_where_the_module_starts_them() -> None:
+    """A later first state would skip the steps before it."""
+    revise = {"name": "Revise", "from": "Rejected", "to": "Draft", "roles": ["Purchase User"]}
+    base = _base()
+    base["transitions"].append(revise)
+
+    def check(first: str, **hold: Any) -> None:
+        payload = _base()
+        payload["transitions"].append(dict(revise))
+        if hold:
+            _hold(payload, **hold)
+        payload["states"].sort(key=lambda state: state["name"] != first)
+        check_workflow_ceiling(
+            normalize_workflow(base, source="b"),
+            normalize_workflow(payload, source="t"),
+            source="t",
+        )
+
+    check("Draft")
+    with pytest.raises(errors.ValidationError, match="must start in the module state 'Draft'"):
+        check("Pending Approval")
+    with pytest.raises(errors.ValidationError, match="must start in the module state 'Draft'"):
+        check("On Hold", edit_roles=[])
 
 
 def test_ceiling_allows_narrowing_roles() -> None:
@@ -289,7 +386,7 @@ def test_ceiling_rejects_direct_transition_between_module_states() -> None:
 def test_ceiling_accepts_side_state_loop() -> None:
     base = normalize_workflow(_base(), source="base")
     payload = _base()
-    payload["states"].append({"name": "On Hold", "docstatus": 0})
+    payload["states"].append({"name": "On Hold", "docstatus": 0, "edit_roles": []})
     payload["transitions"].append(
         {
             "name": "Hold",

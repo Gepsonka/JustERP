@@ -46,9 +46,12 @@ __all__ = [
     "CUSTOMIZATION_KINDS",
     "TIGHTENING_RULES",
     "WORKFLOW_INVALID_EVENT",
+    "WORKFLOW_STEPS_EVENT",
+    "announce_new_steps",
     "check_permission_ceiling",
     "check_tightening",
     "find_orphan_reason",
+    "load_module_steps",
     "load_patch_fields",
     "refresh_orphan_flags",
     "validate_customization_payload",
@@ -90,6 +93,10 @@ CONSUMED_KINDS: Final = frozenset(
 #: time it happens (payload: ``entity``, ``reason``). The notifications module
 #: tells the administrators.
 WORKFLOW_INVALID_EVENT: Final = "core.workflow_invalid"
+
+#: Outbox event of an upgrade whose module workflow gained steps that the
+#: tenant's own copy lacks (payload: ``entity``, ``steps``).
+WORKFLOW_STEPS_EVENT: Final = "core.workflow_steps_offered"
 
 _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -657,6 +664,73 @@ async def _workflow_problem(connection: Any, *, tenant_id: Any, entity_key: str)
         entity_key=entity_key,
     )
     return compiled.workflow_problem
+
+
+async def load_module_steps(connection: Any) -> dict[str, set[tuple[str, str]]]:
+    """The steps of every module workflow, as ``(from, name)`` per entity."""
+    import json as _json
+
+    rows = await connection.fetch(
+        "select entity_key, definition from meta.workflow where is_active"
+    )
+    steps: dict[str, set[tuple[str, str]]] = {}
+    for row in rows:
+        raw = row["definition"]
+        definition = _json.loads(raw) if isinstance(raw, str) else raw
+        steps[str(row["entity_key"])] = {
+            (str(item["from"]), str(item["name"])) for item in definition["transitions"]
+        }
+    return steps
+
+
+async def announce_new_steps(
+    connection: Any, before: Mapping[str, set[tuple[str, str]]]
+) -> list[dict[str, Any]]:
+    """Tell tenants with their own copy which steps this upgrade added to the module's workflow.
+
+    ``before`` is :func:`load_module_steps` from before the upgrade, so each
+    step is announced once. The copy keeps working without it. An invalid
+    copy is left out: its administrators hear about that instead.
+    """
+    from erp_core.db import EngineTransaction
+    from erp_core.metadata.compiler import get_compiled_entity
+    from erp_core.metadata.workflows import step_label
+
+    gained = {
+        entity: steps - before[entity]
+        for entity, steps in (await load_module_steps(connection)).items()
+        if entity in before and steps - before[entity]
+    }
+    announced: list[dict[str, Any]] = []
+    for row in await connection.fetch(
+        "select tenant_id, target from meta.customization"
+        " where kind = 'workflow' and target = any($1::text[]) order by tenant_id, target",
+        sorted(gained),
+    ):
+        entity = str(row["target"])
+        try:
+            compiled, _ = await get_compiled_entity(
+                EngineTransaction(connection, tenant_id=row["tenant_id"]),
+                tenant_id=row["tenant_id"],
+                entity_key=entity,
+            )
+        except errors.ValidationError:
+            continue  # another layer broke the entity: the compile check reports it
+        steps = [
+            step_label(step)
+            for step in compiled.workflow_offers
+            if (step["from"], step["name"]) in gained[entity]
+        ]
+        if not steps or compiled.workflow_problem is not None:
+            continue
+        await emit_event(
+            connection,
+            tenant_id=row["tenant_id"],
+            event_type=WORKFLOW_STEPS_EVENT,
+            payload={"entity": entity, "steps": steps},
+        )
+        announced.append({"tenant_id": str(row["tenant_id"]), "target": entity, "steps": steps})
+    return announced
 
 
 async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list[dict[str, Any]]]:

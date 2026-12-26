@@ -33,8 +33,24 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
       </p>
     );
   }
+  const offers = metaQuery.data?.data.workflow_offers ?? [];
+  const offerNote = offers.length > 0 && (
+    <p role="note" className="text-sm">
+      {t("workflow.offers.message", {
+        steps: offers.map((step) => `${step.name}: ${step.from} → ${step.to}`).join(", "),
+      })}{" "}
+      <Link to={`/app/admin/workflows/${encodeURIComponent(entity)}`} className="underline">
+        {t("workflow.invalid.open_designer")}
+      </Link>
+    </p>
+  );
   if (orphans.length === 0) {
-    return <p className="text-sm text-muted-foreground">{t("custom.orphans.empty")}</p>;
+    return (
+      <div className="flex flex-col gap-3">
+        {offerNote}
+        <p className="text-sm text-muted-foreground">{t("custom.orphans.empty")}</p>
+      </div>
+    );
   }
 
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
@@ -44,6 +60,7 @@ export function OrphanPanel({ entity }: { entity: string }): JSX.Element {
 
   return (
     <div className="flex flex-col gap-3">
+      {offerNote}
       <p className="text-sm text-muted-foreground">
         {t("custom.orphans.intro", { count: orphans.length })}
       </p>

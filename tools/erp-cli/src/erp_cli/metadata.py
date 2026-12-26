@@ -20,6 +20,7 @@ from erp_core import errors
 from erp_core.db import CheckedConnection, EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.patches import PatchError
+from erp_core.metadata.workflows import step_label
 
 from erp_cli.workflow_states import workflow_states
 
@@ -47,11 +48,13 @@ def compile_metadata(
     workflow is a failure: its documents cannot move until it is fixed.
     """
     url = resolve_database_url(database_url)
-    failures, warnings = asyncio.run(_compile_all(url, url))
+    failures, warnings, offers = asyncio.run(_compile_all(url, url))
     for tenant_slug, entity_key, message in failures:
         typer.echo(f"FAIL {tenant_slug}: {entity_key}: {message}")
     for tenant_slug, target, kind, reason in warnings:
         typer.echo(f"WARN {tenant_slug}: orphaned {kind} on {target}: {reason}")
+    for tenant_slug, entity_key, steps in offers:
+        typer.echo(f"NOTE {tenant_slug}: {entity_key}: the module's workflow also offers {steps}")
     if failures:
         raise typer.Exit(code=1)
     if not check:
@@ -112,8 +115,12 @@ async def _fetch_orphans(
 
 async def _compile_all(
     url: str, engine_url: str
-) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str, str | None]]]:
-    """Return failures (tenant slug, entity key, error) plus orphan warnings."""
+) -> tuple[
+    list[tuple[str, str, str]],
+    list[tuple[str, str, str, str | None]],
+    list[tuple[str, str, str]],
+]:
+    """Return failures (tenant slug, entity key, error), orphan warnings and offered steps."""
     owner = await asyncpg.connect(url, connection_class=CheckedConnection)
     try:
         tenants = await owner.fetch("select id, slug from core.tenant order by slug")
@@ -148,20 +155,23 @@ async def _compile_all(
             entity = _longest_prefix(target, entity_keys)
             extra.setdefault(tenant_id, set()).add(entity or target)
     failures: list[tuple[str, str, str]] = []
+    offers: list[tuple[str, str, str]] = []
     for tenant in tenants:
         keys = {str(r["key"]) for r in entities} | extra.get(str(tenant["id"]), set())
-        tenant_failures = await _compile_tenant(engine_url, tenant, sorted(keys))
+        tenant_failures, tenant_offers = await _compile_tenant(engine_url, tenant, sorted(keys))
         failures.extend(tenant_failures)
+        offers.extend(tenant_offers)
     warnings = [
         (str(r["slug"]), str(r["target"]), str(r["kind"]), r["orphan_reason"]) for r in orphans
     ]
-    return failures, warnings
+    return failures, warnings, offers
 
 
 async def _compile_tenant(
     engine_url: str, tenant: asyncpg.Record, keys: list[str]
-) -> list[tuple[str, str, str]]:
+) -> tuple[list[tuple[str, str, str]], list[tuple[str, str, str]]]:
     failures: list[tuple[str, str, str]] = []
+    offers: list[tuple[str, str, str]] = []
     conn = await asyncpg.connect(engine_url, connection_class=CheckedConnection)
     try:
         async with conn.transaction():
@@ -177,6 +187,9 @@ async def _compile_tenant(
                     failures.append(
                         (str(tenant["slug"]), key, f"approvals blocked: {entity.workflow_problem}")
                     )
+                elif entity.workflow_offers:
+                    steps = ", ".join(step_label(step) for step in entity.workflow_offers)
+                    offers.append((str(tenant["slug"]), key, steps))
     finally:
         await conn.close()
-    return failures
+    return failures, offers

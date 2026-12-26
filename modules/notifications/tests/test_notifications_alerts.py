@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from types import SimpleNamespace
 from typing import Any
 from uuid import uuid4
 
 import pytest
 from erp_core.events import WorkerEvent
-from erp_core.metadata.customizations import WORKFLOW_INVALID_EVENT
+from erp_core.metadata.customizations import WORKFLOW_INVALID_EVENT, WORKFLOW_STEPS_EVENT
 from erp_notifications.alerts import handlers, warn_invalid_workflow
 from test_notifications_api import _EngineScope, notify_seed
 
@@ -57,3 +58,21 @@ async def test_a_tenant_without_an_administrator_is_no_failure(
         await conn.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tenant_id)
         ctx = SimpleNamespace(connection=conn, tenant_id=str(tenant_id))
         assert await warn_invalid_workflow(_event(tenant_id), ctx) == {"notified": 0}
+
+
+async def test_new_module_steps_are_announced(notify_seed: dict[str, Any]) -> None:
+    [(_, handler)] = handlers.handlers_for(WORKFLOW_STEPS_EVENT)
+    member = notify_seed["member"]
+    event = replace(
+        _event(member["tenant_id"]),
+        event_type=WORKFLOW_STEPS_EVENT,
+        payload={"entity": "sales.SalesOrder", "steps": ["Revise: Rejected → Draft"]},
+    )
+    async with _EngineScope(member["tenant_id"]) as conn:
+        ctx = SimpleNamespace(connection=conn, tenant_id=str(member["tenant_id"]))
+        assert await handler(event, ctx) == {"notified": 1}
+        body = await conn.fetchval(
+            "SELECT body_text FROM notifications.notification WHERE tenant_id = $1",
+            member["tenant_id"],
+        )
+    assert "The module now offers Revise: Rejected → Draft" in body

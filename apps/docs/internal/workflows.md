@@ -27,11 +27,13 @@ submit/cancel semantics allow). A `meta.workflow` write publishes
 `get_compiled_entity` reads the module row (tolerating a missing table
 on old databases) and passes it to `compile_entity_document`, which
 merges the tenant's latest `workflow` customization: validated with the
-same rules, then ceiling-checked (`check_workflow_ceiling` — base
-transitions stay with the same target, narrowed-or-equal roles, kept
-`require_comment`, added-or-AND-tightened conditions, no new paths
-between module states, added states only as side states of one module
-state with matching docstatus), then
+same rules, then ceiling-checked (`check_workflow_ceiling`: the transitions
+it shares with the module keep their target, have the same or fewer roles, keep
+`require_comment` and the condition or tighten it; no new paths between module
+states; added states only as side states of one module state with its docstatus;
+`edit_roles` within the module's and every `read_only` lock kept, for side
+states measured against the state they hang on; the same initial state; a
+cancelled state if the module has one), then
 `read_only` fields checked against the compiled fields, the tenant's custom
 fields included. The effective
 workflow rides on `CompiledEntity.workflow`, so the fingerprint/ETag
@@ -165,10 +167,23 @@ compiler finds the workflow invalid.
 `check_tenant_workflow` is the one definition of a valid tenant workflow. The
 compiler, the designer's endpoints and configuration as code all call it.
 
+### Steps the module has and the copy lacks
+
+A missing module step makes nothing looser, so it never blocks: every later
+step of a shipped workflow would otherwise stop the tenants with a copy.
+`offered_steps` lists the missing ones in `CompiledEntity.workflow_offers`. The
+designer adds one with the states it connects. `erp metadata compile` prints
+them as `NOTE`.
+
+`ensure_modules` compares the module workflows before and after its sync
+(`load_module_steps`, `announce_new_steps`). A step that is new is printed and
+emitted as `core.workflow_steps_offered` once, for each tenant whose valid copy
+lacks it. A step an administrator left out on purpose is not announced again.
+
 ## An invalid workflow
 
 A tenant's workflow can become invalid after it was saved: an upgrade removed
-a field it locks, or changed the module workflow that is its ceiling. It then
+a field it locks, or made the module workflow, its ceiling, stricter. It then
 fails closed (#424):
 
 - `_compile_workflow` keeps the workflow and sets

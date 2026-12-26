@@ -351,6 +351,10 @@ class CompiledEntity(BaseModel):
     #: an administrator fixes it; ``workflow`` holds what is still readable,
     #: whose per-state edit rules keep applying (#424).
     workflow_problem: str | None = None
+    #: Steps of the module's workflow that the tenant's own copy lacks, such
+    #: as those a newer module version added. They change nothing until an
+    #: administrator takes them over in the designer.
+    workflow_offers: list[dict[str, JsonValue]] = Field(default_factory=list)
     #: The caller's entity-level rights (``GET /api/v1/meta/{entity}``,
     #: issue #272). Owner-blind role grants mirroring the lifecycle
     #: route gate: the UI hides what the caller cannot do, the server
@@ -1045,7 +1049,7 @@ def compile_entity_document(
     has_attachments = (
         bool(definition.get("attachments", False)) if isinstance(definition, Mapping) else False
     )
-    compiled_workflow, workflow_problem = _compile_workflow(
+    compiled_workflow, workflow_problem, workflow_offers = _compile_workflow(
         workflow,
         customizations,
         entity_key=entity_key,
@@ -1077,6 +1081,7 @@ def compile_entity_document(
         views=stored_views,
         workflow=compiled_workflow,
         workflow_problem=workflow_problem,
+        workflow_offers=workflow_offers,
     )
 
 
@@ -1402,8 +1407,8 @@ def _compile_workflow(
     entity_key: str,
     field_names: set[str],
     submittable: bool,
-) -> tuple[dict[str, Any] | None, str | None]:
-    """The effective workflow, and what is wrong with it (``None``: nothing).
+) -> tuple[dict[str, Any] | None, str | None, list[dict[str, Any]]]:
+    """The effective workflow, what is wrong with it, and the module steps it lacks.
 
     The module row (``meta.workflow``) is validated like any module YAML and
     fails the compile when it is invalid. The tenant's latest ``workflow``
@@ -1415,6 +1420,7 @@ def _compile_workflow(
     from erp_core.metadata.workflows import (
         check_tenant_workflow,
         normalize_workflow,
+        offered_steps,
         salvage_workflow,
         unknown_locked_field,
     )
@@ -1435,7 +1441,7 @@ def _compile_workflow(
             problem = unknown_locked_field(base, field_names)
             if problem is not None:
                 raise MetadataCompileError(problem, entity_key=entity_key, layer="workflow")
-        return base, None
+        return base, None, []
     payload = _coerce_json(overrides[-1].get("payload")) or {}
     problem = None
     try:
@@ -1453,7 +1459,7 @@ def _compile_workflow(
             effective = normalize_workflow(payload, source=entity_key)
         except errors.ValidationError:
             effective = salvage_workflow(payload, name=f"{entity_key} workflow")
-    return effective, problem
+    return effective, problem, offered_steps(base, effective)
 
 
 def _row_dict(row: asyncpg.Record) -> dict[str, Any]:

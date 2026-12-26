@@ -10,9 +10,10 @@ module upgrades, and it applies to every record of that type for your
 tenant only. Other tenants never see it. The module's flow stays the
 ceiling: your version may narrow step roles (never add approvers), add
 requirement comments and conditions, and add side stages that loop
-through one module stage — but it may never remove a module step, drop
-a module stage, replace a condition, or add a shortcut between module
-stages.
+through one module stage. It may leave a module step out. It may not
+replace a condition, add a shortcut between module stages, start records in
+another stage, let more roles edit in a stage, unlock a field the module
+locks there, or leave out the cancelled stage.
 
 ## Opening the designer
 
@@ -25,7 +26,8 @@ diagram.
 
 - **Stages** have a name, a lifecycle state (draft, submitted,
   cancelled), a badge style, the roles that may edit records sitting in
-  the stage (empty locks the stage to transitions only), fields locked
+  the stage (empty means no restriction; tick **Nobody edits in this state** to
+  allow steps only), fields locked
   read-only in the stage, and an optional SLA in hours.
 - **Steps** move one stage to another for listed roles, with an optional
   condition (for example `doc.total > 100`), an optional comment
@@ -77,11 +79,19 @@ state. The command changes nothing:
 erp metadata workflow-states --tenant <slug>
 ```
 
+## When the module's own flow changes
+
+A module upgrade can add a step to the module's flow. Your workflow keeps
+working without it. Tenant Admins are told which step is new: in the designer,
+under **Overrides** in the Customize dialog, and as a notification if the
+Notifications module is enabled. To use the step, open the designer, choose
+**Add** next to it and save.
+
 ## When a workflow becomes invalid
 
 A module upgrade can make your workflow invalid: it removes a field that one
-of your stages locks, or adds a step to the module's own flow that yours does
-not have. Nothing is then approved by accident:
+of your stages locks, or makes the module's own flow stricter, so that yours
+would now allow more. Nothing is then approved by accident:
 
 - Records of this type cannot be submitted, cancelled or moved. The message
   says what is wrong. Drafts can still be edited, under the rules of their

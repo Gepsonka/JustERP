@@ -42,6 +42,8 @@ import { getApi } from "../app/api.js";
 
 interface EditableState extends WorkflowState {
   edit_roles_text: string;
+  /** Nobody edits here: only steps move the document on (`edit_roles: []`). */
+  edit_locked: boolean;
   read_only_text: string;
   sla_text: string;
 }
@@ -57,6 +59,7 @@ function toEditableState(state: WorkflowState): EditableState {
   return {
     ...state,
     edit_roles_text: (state.edit_roles ?? []).join(", "),
+    edit_locked: state.edit_roles?.length === 0,
     read_only_text: (state.read_only ?? []).join(", "),
     sla_text: state.sla_hours?.toString() ?? "",
   };
@@ -79,9 +82,9 @@ function toPayloadState(state: EditableState): WorkflowState {
     docstatus: state.docstatus,
     style: state.style ?? "neutral",
   };
-  if (state.edit_roles_text.trim() !== "") payload.edit_roles = splitRoles(state.edit_roles_text);
-  // An empty list means "nobody edits here"; leaving it out would unlock the state.
-  else if (state.edit_roles?.length === 0) payload.edit_roles = [];
+  if (state.edit_locked) payload.edit_roles = [];
+  else if (state.edit_roles_text.trim() !== "")
+    payload.edit_roles = splitRoles(state.edit_roles_text);
   if (state.read_only_text.trim() !== "") payload.read_only = splitRoles(state.read_only_text);
   if (state.sla_text.trim() !== "") payload.sla_hours = Number(state.sla_text);
   return payload;
@@ -212,6 +215,21 @@ export function WorkflowDesignerPage(): JSX.Element {
       cancelled = true;
     };
   }, [entity]);
+
+  /** The module's steps that this workflow lacks. */
+  const offered = (response?.base?.transitions ?? []).filter(
+    (step) => !transitions.some((own) => own.from === step.from && own.name === step.name),
+  );
+
+  /** Take a module step over, with the states it connects. Saving stores it. */
+  function takeOver(step: WorkflowTransition): void {
+    const known = new Set(states.map((state) => state.name));
+    const missing = (response?.base?.states ?? []).filter(
+      (state) => (state.name === step.from || state.name === step.to) && !known.has(state.name),
+    );
+    setStates((prev) => [...prev, ...missing.map(toEditableState)]);
+    setTransitions((prev) => [...prev, toEditableTransition(step)]);
+  }
 
   const stateNames = useMemo(() => states.map((state) => state.name), [states]);
 
@@ -371,6 +389,25 @@ export function WorkflowDesignerPage(): JSX.Element {
               <p>{t("workflow.invalid.fix", { problem: response.orphan_reason })}</p>
             </div>
           )}
+          {offered.length > 0 && (
+            <div role="note" className="rounded-md border border-border bg-card p-3 text-sm">
+              <p>{t("workflow.offers.hint")}</p>
+              <div className="mt-2 flex flex-wrap gap-2">
+                {offered.map((step) => (
+                  <Button
+                    key={`${step.from}-${step.name}`}
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    onClick={() => takeOver(step)}
+                  >
+                    <Plus className="size-4" aria-hidden="true" />
+                    {t("workflow.offers.add", { step: `${step.name}: ${step.from} → ${step.to}` })}
+                  </Button>
+                ))}
+              </div>
+            </div>
+          )}
           {response !== null && response.workflow === null && response.base === null && (
             <p className="text-sm text-muted-foreground">{t("workflow.no_base", { entity })}</p>
           )}
@@ -467,6 +504,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                       <Input
                         id={`state-edit-${index}`}
                         value={state.edit_roles_text}
+                        disabled={state.edit_locked}
                         placeholder={t("workflow.roles_placeholder")}
                         onChange={(event) =>
                           setStates((prev) =>
@@ -478,6 +516,22 @@ export function WorkflowDesignerPage(): JSX.Element {
                           )
                         }
                       />
+                    </div>
+                    <div className="flex items-center gap-2">
+                      <Checkbox
+                        id={`state-edit-locked-${index}`}
+                        checked={state.edit_locked}
+                        onCheckedChange={(checked) =>
+                          setStates((prev) =>
+                            prev.map((item, at) =>
+                              at === index ? { ...item, edit_locked: checked === true } : item,
+                            ),
+                          )
+                        }
+                      />
+                      <Label htmlFor={`state-edit-locked-${index}`}>
+                        {t("workflow.edit_locked")}
+                      </Label>
                     </div>
                     <div className="flex flex-col gap-1.5">
                       <Label htmlFor={`state-readonly-${index}`}>
@@ -537,6 +591,7 @@ export function WorkflowDesignerPage(): JSX.Element {
                         docstatus: 0,
                         style: "neutral",
                         edit_roles_text: "",
+                        edit_locked: false,
                         read_only_text: "",
                         sla_text: "",
                       },

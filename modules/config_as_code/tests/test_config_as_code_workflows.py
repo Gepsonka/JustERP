@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
 import pytest
+import yaml
 from erp_config_as_code.engine import apply_plan, plan_for_apply
 from test_config_as_code_engine import env, parse_desired
 
@@ -69,4 +71,42 @@ async def test_an_invalid_workflow_fails_the_apply(
     report, stored = await _apply(env, "wf-bad", config)
     assert not report.ok
     assert problem in str(report.errors)
+    assert stored == 0
+
+
+ORDER = "purchasing.PurchaseOrder"
+
+
+def _shipped() -> dict[str, Any]:
+    path = Path(__file__).parents[3] / (
+        "modules/purchasing/metadata/workflows/purchase_order_approval.yaml"
+    )
+    workflow: dict[str, Any] = yaml.safe_load(path.read_text())
+    return {key: workflow[key] for key in ("workflow", "states", "transitions")}
+
+
+def _order_config(workflow: dict[str, Any]) -> dict[str, Any]:
+    item = {"target": ORDER, "kind": "workflow", "payload": workflow}
+    return {"format_version": 1, "kinds": {"customizations": [item]}}
+
+
+async def test_a_file_from_before_a_module_step_still_applies(env: SimpleNamespace) -> None:
+    """The copy lacks a step the module has: nothing in it is looser."""
+    workflow = _shipped()
+    workflow["transitions"] = [t for t in workflow["transitions"] if t["name"] != "Revise"]
+    report, stored = await _apply(env, "wf-old", _order_config(workflow))
+    assert report.ok, report.errors
+    assert stored == 1
+
+
+@pytest.mark.parametrize("loosen", ["roles", "edit_roles", "condition"])
+async def test_a_file_looser_than_the_module_fails(env: SimpleNamespace, loosen: str) -> None:
+    workflow = _shipped()
+    if loosen == "edit_roles":
+        next(s for s in workflow["states"] if s["name"] == "Pending Approval").pop("edit_roles")
+    else:
+        approve = next(t for t in workflow["transitions"] if t["name"] == "Approve")
+        approve[loosen] = ["Purchase User"] if loosen == "roles" else "true"
+    report, stored = await _apply(env, "wf-loose", _order_config(workflow))
+    assert not report.ok
     assert stored == 0

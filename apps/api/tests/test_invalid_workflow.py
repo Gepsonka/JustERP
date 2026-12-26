@@ -19,7 +19,13 @@ from erp_core import errors, sdk
 from erp_core.data import update
 from erp_core.kernel._workflow_moves import WorkflowMoveError
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.metadata.customizations import WORKFLOW_INVALID_EVENT, refresh_orphan_flags
+from erp_core.metadata.customizations import (
+    WORKFLOW_INVALID_EVENT,
+    WORKFLOW_STEPS_EVENT,
+    announce_new_steps,
+    load_module_steps,
+    refresh_orphan_flags,
+)
 from fastapi import FastAPI
 from test_workflow import WIDGET, WORKFLOW, _app_for, _create_widget, _request, _transition, members
 from test_workflow_routes import (
@@ -241,20 +247,88 @@ async def test_a_workflow_without_readable_states_blocks_too(
     assert (await _create_widget(boss))["workflow_state"] is None
 
 
-async def test_a_module_workflow_that_changed_blocks_an_outdated_copy(
+REVISE = {"name": "Revise", "from": "Rejected", "to": "Draft", "roles": ["Purchase User"]}
+
+
+def _module_version(*steps: dict[str, Any], **roles: list[str]) -> dict[str, Any]:
+    """The module's workflow in another version: more steps, other approvers."""
+    workflow = copy.deepcopy(WORKFLOW)
+    workflow["transitions"] += copy.deepcopy(list(steps))
+    for step in workflow["transitions"]:
+        step["roles"] = roles.get(step["name"], step["roles"])
+    return workflow
+
+
+async def _upgrade_module(
+    shop: dict[str, Any], before: dict[str, Any], after: dict[str, Any]
+) -> list[list[str]]:
+    """An upgrade from one version to the next; the steps announced to the tenant."""
+    await _set_workflow(before)
+    async with _admin() as admin:
+        steps = await load_module_steps(admin)
+        await _set_workflow(after)
+        await refresh_orphan_flags(admin)
+        announced = await announce_new_steps(admin, steps)
+    invalidate_all_cached()
+    return [row["steps"] for row in announced if row["tenant_id"] == str(shop["tenant_id"])]
+
+
+async def _own_copy(shop: dict[str, Any]) -> None:
+    """The tenant's copy of the module's workflow, with one more lock."""
+    own = copy.deepcopy(WORKFLOW)
+    del own["entity"]
+    own["states"][0]["read_only"].append(FIELD)
+    saved = await _request(_boss(shop), "PUT", f"{META}/workflow", json=own)
+    assert saved.status_code == 200, saved.text
+
+
+async def test_a_new_module_step_is_offered_and_work_goes_on(approvals: dict[str, Any]) -> None:
+    await _own_copy(approvals)
+    announced = await _upgrade_module(approvals, _module_version(), _module_version(REVISE))
+    assert announced == [["Revise: Rejected → Draft"]]
+    boss = _boss(approvals)
+    draft = await _create_widget(boss, status="Active")
+    moved = await _transition(boss, draft["id"], "Submit for Approval", draft["version"])
+    assert moved.status_code == 200, moved.text
+    meta = (await _request(boss, "GET", META)).json()
+    assert meta["workflow_problem"] is None
+    assert [step["name"] for step in meta["workflow_offers"]] == ["Revise"]
+    assert (await _request(boss, "GET", f"{META}/orphans")).json() == []
+    # Announced once: the next upgrade brings nothing new.
+    again = await _upgrade_module(approvals, _module_version(REVISE), _module_version(REVISE))
+    assert again == []
+    async with _admin() as admin:
+        told = await admin.fetch(
+            "SELECT payload FROM events.outbox WHERE tenant_id = $1 AND event_type = $2",
+            approvals["tenant_id"],
+            WORKFLOW_STEPS_EVENT,
+        )
+    assert [json.loads(row["payload"]) for row in told] == [
+        {"entity": WIDGET, "steps": ["Revise: Rejected → Draft"]}
+    ]
+    # The designer takes it over: a copy with the step has nothing left to offer.
+    designer = (await _request(boss, "GET", f"{META}/workflow")).json()
+    [offered] = [step for step in designer["base"]["transitions"] if step["name"] == "Revise"]
+    own = {key: designer["workflow"][key] for key in ("states", "transitions")}
+    own["transitions"].append(offered)
+    taken = await _request(boss, "PUT", f"{META}/workflow", json=own)
+    assert taken.status_code == 200, taken.text
+    assert (await _request(boss, "GET", META)).json()["workflow_offers"] == []
+
+
+async def test_a_copy_looser_than_the_new_module_version_blocks(
     approvals: dict[str, Any],
 ) -> None:
-    """The tenant's copy misses a step the new module version added."""
-    newer = copy.deepcopy(WORKFLOW)
-    newer["transitions"].append(
-        {"name": "Revise", "from": "Rejected", "to": "Draft", "roles": ["Purchase User"]}
-    )
-    await _set_workflow(newer)
+    """The module took a role off a step, so the tenant's copy allows more than it."""
+    await _own_copy(approvals)
+    stricter = _module_version(REVISE, Approve=["Purchase Manager"])
+    # It hears about the problem, not about the new step.
+    assert await _upgrade_module(approvals, _module_version(), stricter) == []
     boss = _boss(approvals)
     draft = await _create_widget(boss, status="Active")  # the entity itself still works
     refused = await _transition(boss, draft["id"], "Submit for Approval", draft["version"])
     assert INVALID in refused.json()["detail"]
-    assert "Revise" in refused.json()["detail"]
+    assert "'Approve'" in refused.json()["detail"]
 
 
 async def test_administrators_see_and_fix_it(approvals: dict[str, Any]) -> None:
