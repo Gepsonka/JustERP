@@ -33,7 +33,8 @@ from fastapi import FastAPI
 OPEN_ROUTES = {
     # Who am I: answers from the token and the account.
     "GET /api/v1/me",
-    # The description of a record type, cut to the scope on it.
+    # The record types it can read, and one of them cut to the scope on it.
+    "GET /api/v1/meta/navigation",
     "GET /api/v1/meta/{entity}",
     # Documents, their rows, files, comments and history.
     "GET /api/v1/resource/{entity}",

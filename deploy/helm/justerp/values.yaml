@@ -128,6 +128,8 @@ auth:
   requireEmailVerification: true
   # -- Password sign-in attempts per client address and minute.
   signInRateLimit: 10
+  # -- Service account token requests per client address and minute.
+  serviceTokenRateLimit: 30
   # -- Proxies (addresses or IPv4 CIDRs) whose X-Forwarded-For is
   # believed: your ingress controller's pod addresses. Empty keys the
   # rate limit on the socket address.

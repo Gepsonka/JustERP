@@ -70,6 +70,8 @@ spec:
               value: {{ .Values.auth.requireEmailVerification | quote }}
             - name: AUTH_SIGN_IN_RATE_LIMIT
               value: {{ .Values.auth.signInRateLimit | quote }}
+            - name: AUTH_SERVICE_TOKEN_RATE_LIMIT
+              value: {{ .Values.auth.serviceTokenRateLimit | quote }}
             - name: JWT_ISS
               value: {{ printf "%s/auth" (include "justerp.publicUrl" .) | quote }}
             - name: JWT_AUD

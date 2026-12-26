@@ -62,8 +62,7 @@ The JWT plugin issues ES256 access tokens valid for one hour, served by
 `GET /auth/token` and published at `GET /auth/jwks`; the API verifies them
 with `JWT_JWKS_URL`, `JWT_ISS` and `JWT_AUD`. The payload is the user's
 `email` plus the claims the engine builds (`tenant_id`, `principal_type`,
-`roles` or `scopes`, `platform_admin`; `erp_core.kernel.claims`, the single
-place claims are built): the sidecar's JWT payload callback calls the API's
+`roles`, `platform_admin`; `erp_core.kernel.claims`): the sidecar's JWT payload callback calls the API's
 `GET /internal/v1/token-claims/{user_id}` at `ENGINE_INTERNAL_URL` with
 `Authorization: Bearer <AUTH_INTERNAL_SECRET>`. That URL is the API's
 internal listener (`ENGINE_INTERNAL_HOST`/`ENGINE_INTERNAL_PORT`, 8003 in
@@ -72,13 +71,32 @@ port stops it) and that deployments never publish or route; the public API
 port answers 404 for `/internal/*`. The API compares the secret in constant
 time and answers 503 while it is unset and 401 on a wrong one. The sidecar
 accepts only the claims shape the engine builds (`tenant_id` a UUID or
-absent, `principal_type` `user` or `service`, `roles`/`scopes` string
-arrays, `platform_admin` a boolean, no other keys). A failed call or any
+absent, `principal_type` `user`, `roles` a string
+array, `platform_admin` a boolean, no other keys). A failed call or any
 other answer fails the token request: a token is never issued with an
 empty or forged claim set. The web client fetches a fresh token before
 expiry and after `POST /api/v1/session/switch-tenant`. Public BetterAuth
 endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 `/auth/token`, `/auth/sign-out` and `/auth/jwks`.
+
+## Service accounts
+
+`POST /auth/service-account/token` (`src/service-account.ts`) exchanges the
+secret of a [service account](adr/0014-service-account-scopes.md) for a token
+of 15 minutes. It takes `client_id` and `client_secret` as JSON or as a form.
+The sidecar hashes the secret (SHA-256) and sends the account id and the hash
+to the engine's `POST /internal/v1/service-account-claims`. The engine answers
+with the subject and the claims (`tenant_id`, `principal_type: "service"`,
+`secret_id`, `platform_admin: false`), or with 404 for every reason to refuse.
+
+- Every refusal is the same `401 invalid_client`, so the answer doesn't tell
+  whether an account exists. `503` means that the engine could not be asked.
+- The secret is never logged, and it is not sent to the engine.
+- The token has no scopes. The API reads the account, the secret and the scopes
+  for every request, so revoking and disabling work at once.
+- The account's identity user has no password and an address under
+  `service-accounts.invalid`. The engine refuses `token-claims` for it, so
+  `GET /auth/token` can never issue a token for an account.
 
 ## Database
 
@@ -107,9 +125,9 @@ endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 - `core."user".id` and `core.service_account.auth_user_id` hold the
   sidecar's user ids, without a foreign key across databases: the kernel
   write hook `erp_core.kernel.access_guards.require_identity_user` refuses
-  a `core."user"` insert whose id the directory does not know. Only
-  `core."user"` is checked (nothing writes service accounts yet; their
-  writer adds the same hook), and nothing cascades: deleting a user here
+  a `core."user"` insert whose id the directory does not know, or that
+  belongs to a service account; `require_account_identity` does the same for
+  service accounts. Nothing cascades: deleting a user here
   leaves its kernel rows, which stay until someone removes them.
 - Tests and seeds create users without the sidecar. pgTAP runs on the main
   database only and inserts `core."user"` rows directly. Python tests use
@@ -235,6 +253,7 @@ on `/auth/reset-password`.
 | `AUTH_INTERNAL_SECRET`                                   | Bearer for both internal APIs; also set on the API, worker and CLI                            |
 | `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                             |
 | `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas               |
+| `AUTH_SERVICE_TOKEN_RATE_LIMIT`                          | Service account token requests per client address per minute (default 30), shared by replicas |
 | `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                                     |
 | `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                         |
 

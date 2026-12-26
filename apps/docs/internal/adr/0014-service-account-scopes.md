@@ -31,12 +31,20 @@ A scope names one **record type** and the **actions** allowed on it:
   `report`, `export`. The other rights people have (`share`, `import`, `print`,
   `email`, `set_user_permissions`) can't be given to an account yet.
 - Every scope includes `read`: the API answers each write with the document.
+- `amend` makes a new document out of a cancelled one, so it needs `create` in
+  the same scope.
 - `create` covers the fields that the new document is filled with. Changing a
   stored document needs `write`.
 - `field_levels` opens fields above level 0. Level 0 is always included, higher
   levels never are unless they are named.
 - Rows of a child table follow the scope of their document. A child type can't
   be named in a scope.
+- Settings pages can't be named, and neither can record types marked
+  `people_only: true` in their definition: records that configure the system or
+  run with other rights than the caller's (webhook subscriptions, saved reports
+  and dashboards, print formats, label and mail templates, exchange rate
+  settings), and what belongs to one person (saved list settings). Without the
+  mark, `write` on webhook subscriptions would send every document elsewhere.
 - There are no wildcards. `sales.*` would grow with every module upgrade
   without anybody having decided it.
 
@@ -45,7 +53,7 @@ As text (command line, `GET /api/v1/me`) a scope reads `sales.SalesOrder:create`
 **Limits to certain records** belong to the account, not to one scope:
 
 ```json
-{ "entity": "masterdata.Customer", "values": ["<document id>"] }
+{ "entity": "crm.Customer", "values": ["<document id>"] }
 ```
 
 A limit works like a User Permission: every record type with a link to a
@@ -89,6 +97,11 @@ blocked modules.
 
 - _When it is given:_ the API refuses a scope that the caller doesn't hold.
   This covers all scopes and limits of the account, not only the changed ones.
+- _What counts as holding it:_ roles have no separate say about every action.
+  Whoever may create may amend, as in the web app. `report` needs `read`, as it
+  does for people. `create` needs `write` as well (for owned documents is
+  enough), because a new document is filled in under that right. `export` needs
+  the export right of a role.
 - _When a secret is issued or an account is enabled:_ refused as well unless the
   caller holds everything the account may do. Otherwise a new secret would be a
   way to more rights.
@@ -119,7 +132,9 @@ take away.
   **15 minutes**. The sign-in service hashes the secret and asks the engine
   (`POST /internal/v1/service-account-claims`), so the secret itself never
   reaches the engine. Every failure gives the same `401 invalid_client`. The
-  endpoint has a rate limit per client address.
+  endpoint has a rate limit per client address
+  (`AUTH_SERVICE_TOKEN_RATE_LIMIT`, 30 a minute). It is separate from the one for
+  passwords, since several programs often share an address.
 - The token carries `tenant_id`, `principal_type: "service"` and `secret_id`. It
   carries no scopes: they would be out of date after a change.
 - **Everything works at once.** For every request the API reads the account and
@@ -148,7 +163,7 @@ take away.
 | Comments                                                                                                    | reading and writing need `read` on the document, as for people                                                                                           |
 | Exports                                                                                                     | need `export` (and `read`) on the record type; an account sees its own exports only                                                                      |
 | Reports                                                                                                     | a report built on one record type needs `report`; saved reports and query reports are refused, since their access is a list of roles                     |
-| Metadata                                                                                                    | the description of a record type needs `read` on it, with the fields the account may see                                                                 |
+| Metadata                                                                                                    | the description of a record type needs `read` on it, with the fields the account may see; the menu lists the types it can read                           |
 | Settings pages, users, roles, sharing, customising, modules, platform, imports, notifications, live updates | closed                                                                                                                                                   |
 | Module routes                                                                                               | closed until the module marks a route                                                                                                                    |
 | MCP                                                                                                         | the MCP server calls the same API with the same token, so nothing is different                                                                           |
@@ -182,6 +197,8 @@ take away.
   when they create an account.
 - To link a customer or an item, an account needs `read` on those types, as a
   person does. A typical order integration has a handful of scopes.
+- A new record type that configures the system needs `people_only: true`. Nothing
+  can detect that by itself; the module guide and review have to.
 - Opening a route to accounts is one line plus an entry in the test. Its handler
   must take its rights from the engine and not from role names.
 - The rights that accounts can't have yet (`import`, `print`, `email`) and the

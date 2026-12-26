@@ -3362,7 +3362,7 @@ class _IdentityAdminClient(_FakeAdminClient):
 async def test_service_accounts_are_tenant_scoped(seed: dict[str, Any]) -> None:
     """An administrator of B neither sees nor changes an account of A (issue #412)."""
     client = _IdentityAdminClient()
-    set_admin_client(client)  # type: ignore[arg-type]
+    set_admin_client(client)
     base = "/api/v1/access/service-accounts"
     app_a, app_b = _app_for(seed["tenant_a"]), _app_for(seed["tenant_b"])
     scopes = [{"entity": COMPANY, "actions": ["read"]}]

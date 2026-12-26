@@ -70,6 +70,10 @@
           "type": "integer",
           "minimum": 1
         },
+        "serviceTokenRateLimit": {
+          "type": "integer",
+          "minimum": 1
+        },
         "replicaCount": {
           "type": "integer",
           "minimum": 0

@@ -71,8 +71,8 @@ the whole main database once per-component grants were gone.
 7. **The link from `core."user"` to the identity user is checked in
    code**, a kernel write hook that asks the directory whether the id exists
    before the insert, instead of a foreign key across databases.
-   `core.service_account.auth_user_id` is not checked: nothing writes it
-   yet, and its writer adds the same hook. Nothing cascades across the
+   `core.service_account.auth_user_id` has a hook of its own since
+   [ADR 0014](0014-service-account-scopes.md). Nothing cascades across the
    databases (formerly `ON DELETE CASCADE`): deleting a user in the sidecar
    leaves its kernel rows, and the engine has no user deletion that would
    need one. Kernel rows are removed explicitly.

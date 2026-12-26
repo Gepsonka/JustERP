@@ -63,43 +63,48 @@ function AccountCard({
   return (
     <section aria-label={account.name} className="flex flex-col gap-2 rounded-lg border p-3">
       <div className="flex flex-wrap items-center gap-2">
-        <Bot className="size-4 text-muted-foreground" aria-hidden="true" />
-        <h2 className="min-w-0 flex-1 truncate text-sm font-semibold">{account.name}</h2>
-        {!account.enabled && (
-          <Badge variant="secondary">{t("access.service_accounts.disabled")}</Badge>
-        )}
-        <Button type="button" variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
-          {t("access.service_accounts.secrets", { count: account.secrets.length })}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          disabled={enable.isPending}
-          onClick={() => enable.mutate({ account, enabled: !account.enabled })}
-        >
-          {account.enabled
-            ? t("access.service_accounts.disable")
-            : t("access.service_accounts.enable")}
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t("access.roles.edit_label", { name: account.name })}
-          onClick={onEdit}
-        >
-          <Pencil className="size-4" aria-hidden="true" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          size="icon"
-          aria-label={t("access.roles.delete_label", { name: account.name })}
-          onClick={onDelete}
-        >
-          <Trash2 className="size-4" aria-hidden="true" />
-        </Button>
+        {/* On a phone the name has a line of its own. */}
+        <div className="flex min-w-0 grow basis-full items-center gap-2 sm:basis-0">
+          <Bot className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
+          <h2 className="min-w-0 truncate text-sm font-semibold">{account.name}</h2>
+          {!account.enabled && (
+            <Badge variant="secondary">{t("access.service_accounts.disabled")}</Badge>
+          )}
+        </div>
+        <div className="flex items-center sm:gap-2">
+          <Button type="button" variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
+            {t("access.service_accounts.secrets", { count: account.secrets.length })}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="sm"
+            disabled={enable.isPending}
+            onClick={() => enable.mutate({ account, enabled: !account.enabled })}
+          >
+            {account.enabled
+              ? t("access.service_accounts.disable")
+              : t("access.service_accounts.enable")}
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t("access.roles.edit_label", { name: account.name })}
+            onClick={onEdit}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t("access.roles.delete_label", { name: account.name })}
+            onClick={onDelete}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </Button>
+        </div>
       </div>
       {account.description !== null && (
         <p className="text-xs text-muted-foreground">{account.description}</p>

@@ -32,11 +32,12 @@ resolves the caller's tenant memberships from it:
   `GET /api/v1/session/tenants`; switch with
   `POST /api/v1/session/switch-tenant`, then fetch a fresh token from
   `GET /auth/token` so it carries the new tenant.
-- Service accounts (JWTs without a user claim) can call only the
-  endpoints that explicitly allow them, such as the membership list.
+- A program signs in with a [service account](service-accounts.md). It has
+  scopes instead of roles, and can call only the endpoints that are open to
+  service accounts.
 
-Planned (ticket #104): **personal API keys** for scripts and
-integrations. A key belongs to one user, is limited to that user's tenant
+Planned (ticket #104): **personal API keys** for a person's own scripts.
+A key belongs to one user, is limited to that user's tenant
 and permissions, can be revoked, and is stored only as a hash. OAuth client
 credentials may follow. Until keys exist, use an access token from
 `GET /auth/token` (signed in through the web app's auth sidecar session).

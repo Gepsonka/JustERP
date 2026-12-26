@@ -23,6 +23,7 @@ const sidebars: SidebarsConfig = {
         "administration/workflows",
         "administration/permissions",
         "administration/users-and-invitations",
+        "administration/service-accounts",
         "administration/languages",
         "administration/modules",
         "administration/naming-and-audit",
@@ -97,6 +98,7 @@ const sidebars: SidebarsConfig = {
       items: [
         "api/index",
         "api/conventions",
+        "api/service-accounts",
         "api/ai-agents",
         "api-reference/index",
         "api-reference/paths",

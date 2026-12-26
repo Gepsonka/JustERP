@@ -540,3 +540,12 @@ async def test_a_report_needs_its_own_action(world: AccountWorld) -> None:
         assert answer.json().get("rows") or answer.json()["groups"]
         # People need the right to read, as before.
         assert (await api_request(world.person(), "POST", REPORT, json=body)).status_code == 200
+
+
+async def test_the_menu_lists_what_the_account_can_read(world: AccountWorld) -> None:
+    """How the MCP server finds out what an agent can use, without pages for people."""
+    account = await world.account()
+    menu = (await account.call("GET", "/api/v1/meta/navigation")).json()["navigation"]
+    assert {entry["path"] for entry in menu} == {f"/app/{key}" for key in (ORDER, CUSTOMER, ITEM)}
+    nothing = await world.account([])
+    assert (await nothing.call("GET", "/api/v1/meta/navigation")).json()["navigation"] == []
