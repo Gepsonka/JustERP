@@ -175,7 +175,7 @@ class HookContext(Protocol):
         """On a create, the rows the new document gets, by table field.
 
         ``before_insert`` can lock what they refer to: the document takes its
-        number after it. Changing them changes nothing. Empty otherwise; an
+        number after it. They are read-only copies. Empty otherwise; an
         amendment copies its rows after the insert.
         """
         ...

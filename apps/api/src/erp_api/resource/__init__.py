@@ -10,8 +10,8 @@ One set of endpoints serves every entity from its compiled metadata, for
 - ``GET /api/v1/resource/{entity}/{id}`` — read one
 - ``PATCH /api/v1/resource/{entity}/{id}`` — optimistic-locking update
 
-Writes run the §11 lifecycle (defaults, naming, ``before_validate`` /
-``validate`` / ``before_insert`` / INSERT / ``after_insert`` and the update
+Writes run the §11 lifecycle (defaults, ``before_validate`` / ``validate`` /
+``before_insert`` / naming / INSERT / ``after_insert`` and the update
 counterpart) through the controller and hook registries, with the audit
 trigger and one outbox row in the same transaction. Link fields (issue #25,
 §11 step 9) verify every referenced document exists and is visible to the

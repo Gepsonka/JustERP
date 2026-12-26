@@ -688,6 +688,19 @@ async def test_a_new_document_takes_its_number_after_before_insert(
     assert seen == [False, False]
 
 
+async def test_a_hook_does_not_name_a_new_document(seed: dict[str, Any]) -> None:
+    """The series does. Overwriting the hook's name in silence would hide the mistake."""
+
+    async def name_it(doc: Any, ctx: Any) -> None:
+        doc["name"] = "MINE-1"
+
+    refused = await _create(_app_for(seed["tenant_a"], _registries(hook=name_it)))
+
+    assert refused.status_code == 400, refused.text
+    assert "names come from the naming series" in refused.json()["detail"]
+    assert refused.json()["errors"][0]["field"] == "name"
+
+
 async def test_concurrent_creates_never_duplicate_names(seed: dict[str, Any]) -> None:
     """30 concurrent widget creates through the API stay distinct (issue #27).
 

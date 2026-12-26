@@ -2,9 +2,11 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
+from types import MappingProxyType
 from typing import Any, cast
 from uuid import UUID
 
@@ -520,8 +522,9 @@ async def create_document(
     ctx.provided_fields = frozenset(
         name for name, value in values.items() if value is not None and value != ""
     )
+    # Copies: the rows themselves are validated and stored as they are.
     ctx.new_rows = {
-        name: [row_values for _, row_values in rows]
+        name: tuple(MappingProxyType(copy.deepcopy(row_values)) for _, row_values in rows)
         for name, (_, rows) in prepared_children.items()
     }
     controller = _build_controller(
@@ -531,6 +534,12 @@ async def create_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    if "name" in doc:
+        raise errors.ValidationError(
+            f"A hook or controller of {entity_key} set the name of a new document;"
+            " names come from the naming series",
+            field_errors=[{"field": "name", "message": "comes from the naming series"}],
+        )
 
     column_types = await _column_types(engine.tx.connection, schema, table, etag=etag)
     stored_columns, stored_custom = spec.split_storage(

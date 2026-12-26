@@ -105,7 +105,8 @@ maintain, on every new document.
 ## Locks before a new document
 
 A new document takes its number right before the insert, after
-`before_insert`: earlier hooks see no `name` on a create. A
+`before_insert`: earlier hooks see no `name` on a create, and one that sets
+it is refused with an error. A
 [gap-free](../authoring/definition.md) number locks its series until the
 commit. If an `after_insert` hook then waits for a row that another create
 holds, while that create waits for the number, neither can go on, and
@@ -113,14 +114,15 @@ Postgres cancels one of them.
 
 So lock the rows a new document depends on in `before_insert`. Its own rows
 are not stored yet at that point, but on a create `ctx.new_rows` (since SDK
-1.10.0) has them by table field. An amendment needs no number from the
+1.11.0) has read-only copies of them by table field. An amendment needs no number from the
 series: its name is the original's with a suffix, and `ctx.new_rows` is
 empty.
 
 ```python
 async def lock_orders(doc, ctx):
-    lines = [row["order_line"] for row in ctx.new_rows.get("lines", ())]
-    await lock_order_lines(ctx, sorted(set(lines)))
+    rows = ctx.new_rows.get("lines", ())
+    lines = {row["order_line"] for row in rows if row.get("order_line")}
+    await lock_order_lines(ctx, sorted(lines))
 ```
 
 ## Rules
