@@ -456,11 +456,13 @@ async def test_dot_path_filter_and_order(shop: dict[str, Any]) -> None:
         items = filtered.json()["items"]
         assert [item["widget_name"] for item in items] == ["Alpha"], items
 
+        # The link itself is not selected: the cursor still needs the sort value.
+        ordering = {"order_by": "primary_company.company_name", "fields": "widget_name"}
         ordered = await _request(
             app_a,
             "GET",
             f"/api/v1/resource/{WIDGET}",
-            params={"order_by": "primary_company.company_name", "limit": 1},
+            params={**ordering, "limit": 1},
         )
         assert ordered.status_code == 200, ordered.text
         first = ordered.json()
@@ -472,7 +474,7 @@ async def test_dot_path_filter_and_order(shop: dict[str, Any]) -> None:
             "GET",
             f"/api/v1/resource/{WIDGET}",
             params={
-                "order_by": "primary_company.company_name",
+                **ordering,
                 "limit": 1,
                 "cursor": first["next_cursor"],
             },
