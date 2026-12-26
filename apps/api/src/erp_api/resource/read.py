@@ -440,13 +440,21 @@ async def list_documents(
                     f' OR ({third} = ${value_pos} AND "id" > ${id_pos}))'
                 )
         else:
-            params.append(cursor_value)
+            if cursor_value is not None:  # Postgres refuses a parameter no condition uses
+                params.append(cursor_value)
             value_pos = len(params)
             params.append(cursor_id)
             id_pos = len(params)
             quoted = f'"{sort.column}"'
             if cursor_value is None:
                 clauses.append(f'({quoted} IS NULL AND "id" > ${id_pos})')
+            elif not sort.nullable:
+                # The first condition alone lets the index start at the cursor.
+                comparator = ">" if sort.direction == "asc" else "<"
+                clauses.append(
+                    f"{quoted} {comparator}= ${value_pos}"
+                    f' AND ({quoted} {comparator} ${value_pos} OR "id" > ${id_pos})'
+                )
             elif sort.direction == "asc":
                 clauses.append(
                     f"({quoted} > ${value_pos} OR {quoted} IS NULL"
@@ -459,16 +467,8 @@ async def list_documents(
                 )
     params.append(limit + 1)
     limit_pos = len(params)
-    if sort.is_dot:
-        ordered = _offset_placeholders(sort.expr_sql, len(params))
-        params.extend(sort.expr_params)
-        order_clause = (
-            f'{ordered} {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
-        )
-    else:
-        order_clause = (
-            f'"{sort.column}" {"DESC" if sort.direction == "desc" else "ASC"} NULLS LAST, "id" ASC'
-        )
+    order_clause = _offset_placeholders(sort.order_sql, len(params))
+    params.extend(sort.expr_params)
     rows = await engine.tx.connection.fetch(
         f"SELECT {select_list} FROM {_qualified(bundle)}"
         f" WHERE {' AND '.join(clauses)}"

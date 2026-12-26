@@ -63,6 +63,11 @@ compiled to one tenant-scoped, depth-bounded, cycle-safe recursive CTE;
 unknown anchors answer an empty result, never an existence leak. Pagination
 is keyset (`order_by` + `limit` + `cursor`); mismatched cursors return `400`.
 
+`order_by` takes one field, with `-` in front for descending; without it the
+last changed document comes first. Documents without a value come last in both
+directions, and documents with the same value are ordered by `id`.
+[ADR 0006](../adr/0006-index-management.md) says which sorts read an index.
+
 Every write passes through the same path: validation, permissions, record
 rules, hooks, naming, audit and outbox. Optimistic locking is mandatory on
 update and delete (`version` in the body; stale returns `409`).

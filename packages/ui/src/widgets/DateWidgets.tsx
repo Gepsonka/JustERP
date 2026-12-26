@@ -102,7 +102,9 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
             <PopoverContent className="w-auto p-0" align="start">
               <Calendar
                 mode="single"
-                month={selected ?? undefined}
+                // On the chosen day or today: arrows and Enter pick a date.
+                // eslint-disable-next-line jsx-a11y/no-autofocus -- the person just opened it
+                autoFocus
                 selected={selected ?? undefined}
                 defaultMonth={selected ?? undefined}
                 onSelect={(day) => {

@@ -29,6 +29,7 @@ fields:
   - name: rate
     type: currency
     label: Rate
+    options: { unit_price: true }
 
   - name: sales_order_line
     type: data

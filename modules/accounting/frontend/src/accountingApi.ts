@@ -5,10 +5,10 @@
  * `/api/v1/accounting/...`): trial balance and account balances. The
  * chart itself reads through the generic resource list
  * (`/api/v1/resource/accounting.Account`), so the tree and the generic
- * forms can never disagree. The shell owns auth — the bearer token comes
- * from the session store exactly like the notifications module client.
+ * forms can never disagree. The shell owns auth: requests go through the
+ * engine's module request helper.
  */
-import { ApiError, useSessionStore } from "@justerp/engine";
+import { ApiError, sendModuleRequest } from "@justerp/engine";
 import type { LinkOption } from "@justerp/ui";
 
 /** Stable module mount (manifest `api_prefix`, issue #59). */
@@ -80,24 +80,20 @@ export interface FiscalYearStatus {
   periods: FiscalPeriodStatus[];
 }
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 
-function authHeaders(extra?: Record<string, string>): Record<string, string> {
-  const token = useSessionStore.getState().accessToken;
-  return {
-    ...(extra ?? {}),
-
-    ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-  };
+/** A refusal (a tenant switch mid-write included) already says what happened. */
+function asNetworkError(error: unknown): ApiError {
+  return error instanceof ApiError ? error : new ApiError(0, `Network error: ${String(error)}`);
 }
 
 async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, { ...init, headers: authHeaders(init?.headers) });
+    res = await sendModuleRequest(`${BASE}${path}`, init);
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
@@ -107,9 +103,9 @@ async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
 async function resourceRequest<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(path, { ...init, headers: authHeaders(init?.headers) });
+    res = await sendModuleRequest(path, init);
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
@@ -172,12 +168,12 @@ export async function fetchBalance(account: string): Promise<BalanceResponse> {
 async function post<T>(path: string): Promise<T> {
   let res: Response;
   try {
-    res = await fetch(`${BASE}${path}`, {
+    res = await sendModuleRequest(`${BASE}${path}`, {
       method: "POST",
-      headers: authHeaders({ "content-type": "application/json" }),
+      headers: { "content-type": "application/json" },
     });
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) {
@@ -496,11 +492,9 @@ export async function downloadStatementCsv(
   const query = statementSearch(options);
   let res: Response;
   try {
-    res = await fetch(`${BASE}/statements/${kind}/export${query ? `?${query}` : ""}`, {
-      headers: authHeaders(),
-    });
+    res = await sendModuleRequest(`${BASE}/statements/${kind}/export${query ? `?${query}` : ""}`);
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);

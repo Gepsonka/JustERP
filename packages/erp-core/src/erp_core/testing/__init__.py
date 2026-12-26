@@ -11,7 +11,9 @@
   through the ``erp.sdk:host`` entry point so module tests never import
   ``erp_api``;
 - :func:`create_identity_user` / :func:`delete_identity_user` — identity
-  users in the sign-in service's own identity database (issues #327, #362).
+  users in the sign-in service's own identity database (issues #327, #362);
+- :func:`logged_queries` / :func:`index_plan` — the SQL a connection really
+  ran, and whether an index gives its rows in order (issue #481).
 """
 
 from __future__ import annotations
@@ -27,6 +29,7 @@ from erp_core.testing.memory import (
     override_documents,
 )
 from erp_core.testing.notifications import PublishedMessages, record_published
+from erp_core.testing.queries import LoggedQuery, index_plan, logged_queries
 from erp_core.testing.tables import InMemoryTables, MemoryTransaction, NoDatabaseError
 
 if TYPE_CHECKING:
@@ -38,6 +41,7 @@ __all__ = [
     "InMemoryDocuments",
     "InMemoryTables",
     "IntegrationHost",
+    "LoggedQuery",
     "MemoryTransaction",
     "NoDatabaseError",
     "PublishedMessages",
@@ -45,6 +49,8 @@ __all__ = [
     "create_app",
     "create_identity_user",
     "delete_identity_user",
+    "index_plan",
+    "logged_queries",
     "memory_engine",
     "override_documents",
     "record_published",

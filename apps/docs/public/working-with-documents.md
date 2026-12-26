@@ -89,6 +89,40 @@ Fields marked read-only are shown but cannot be changed. Link fields — referen
 target document — offer search-as-you-type so you pick an existing record
 instead of typing an id.
 
+### Rows
+
+Orders, invoices and other documents have rows. You can enter them without
+the mouse. In the item column, type a part of the name; `Tab` takes the
+match and goes on to the next cell.
+
+You never have to wait for the search: keep typing, and the item is filled in
+as soon as it is found. Type the whole item code, or the beginning of a word of
+the name. If it is not clear which item you mean, your text stays in the cell
+and the cell is marked. Open it to choose, or press `Esc` to get the old item
+back. Clicking or tapping elsewhere keeps your text too, but never takes the
+match that is highlighted in the list: use `Tab`, `Enter` or a click on it for
+that. **Save** waits for searches that still run, and does not save while a
+cell is marked. While it waits, **Discard** calls it off.
+
+| Key                    | What it does                                            |
+| ---------------------- | ------------------------------------------------------- |
+| `Tab`, `Shift+Tab`     | next or previous cell                                   |
+| `Enter`                | next row; in the last row, a new one                    |
+| `↑`, `↓`               | same column, one row up or down                         |
+| `Esc`                  | undo what you typed in the cell; leave a new, empty row |
+| `Alt+Enter`            | open the row with all its fields                        |
+| `Ctrl+D` (Mac: `⌘D`)   | duplicate the row                                       |
+| `Alt+↑`, `Alt+↓`       | move the row                                            |
+| `Ctrl+Shift+Backspace` | remove the row                                          |
+| `Shift+F10`            | menu with all of these                                  |
+
+With the mouse, use the `⋯` menu at the end of a row, or drag its number to
+move it. A new row that you leave empty is not saved. The totals are right
+below the rows and update when you save.
+
+If a cell is missing or wrong, **Save** takes you to it and says what to
+change.
+
 ### The conflict banner
 
 If someone else changes the record while you are editing it, saving shows
@@ -110,6 +144,8 @@ panel toggle; your choice is remembered):
 - One entry per event: created, updated, and — for document types that
   support it — submitted, cancelled, amended, deleted, plus system entries
   and comments.
+- A changed row names its table and the values that changed, in the same
+  words and formats as the form.
 - Each entry shows who acted and when (relative age, exact time on hover).
 - **Comment** at the top of the panel to discuss the record. Type `@` to
   mention a colleague — a picker lists matching people; arrow keys, `Tab`

@@ -53,7 +53,9 @@ class PilotSummary(TypedDict):
     customer_id: str
     supplier_id: str
     item_a_id: str
+    item_a_name: str
     item_b_id: str
+    item_b_name: str
     warehouse_id: str
 
 
@@ -225,7 +227,9 @@ async def _seed(slug: str, password: str, out: Path | None) -> PilotSummary:
             "customer_id": masters["customer"]["id"],
             "supplier_id": masters["supplier"]["id"],
             "item_a_id": masters["item_a"]["id"],
+            "item_a_name": masters["item_a"]["item_name"],
             "item_b_id": masters["item_b"]["id"],
+            "item_b_name": masters["item_b"]["item_name"],
             "warehouse_id": masters["warehouse"]["id"],
         }
         if out is not None:

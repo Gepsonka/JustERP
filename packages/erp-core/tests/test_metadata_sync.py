@@ -336,6 +336,47 @@ def test_load_accepts_table_field_with_target(tmp_path: Path) -> None:
     }
 
 
+@pytest.mark.parametrize(
+    ("table", "column", "message"),
+    [
+        ("lines", "{ id: c, field: item_code, width: 220 }", None),
+        ("lines", "{ id: c, field: item_cod }", "'item_cod' below 'lines': 'testmod.Line' has no"),
+        ("lines", "{ id: c }", "None below 'lines': 'testmod.Line' has no such field"),
+        ("lines", "{ id: c, field: item_code, width: '220' }", "'width' must be .* not '220'"),
+        ("lines", "{ id: c, field: item_code, width: 0 }", "'width' must be .* not 0"),
+        ("lines", "{ id: c, field: item_code, width: true }", "'width' must be .* not True"),
+        ("title", "{ id: c, field: item_code }", "'title' is no table field of 'testmod.Order'"),
+        ("line", "{ id: c, field: item_code }", "'line' is no table field of 'testmod.Order'"),
+    ],
+)
+def test_load_checks_the_columns_a_form_chooses(
+    tmp_path: Path, table: str, column: str, message: str | None
+) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "views").mkdir(parents=True)
+    (module_dir / "metadata" / "entities" / "line.yaml").write_text(
+        "entity: Line\nmodule: testmod\ntable: testmod.line\nlabel: Line\n"
+        "is_child: true\nfields:\n"
+        "    - { name: item_code, type: data }\n"
+    )
+    _write_order_module(
+        module_dir,
+        "{ name: title, type: data }",
+        "{ name: lines, type: table, target: testmod.Line, storage: virtual }",
+    )
+    (module_dir / "metadata" / "views" / "order.form.yaml").write_text(
+        "view: Order.form\nentity: Order\ntype: form\nlayout:\n"
+        "  - section: { id: s }\n    children:\n"
+        f"      - field: {{ id: f, field: {table} }}\n"
+        f"        children: [{{ column: {column} }}]\n"
+    )
+    if message is None:
+        assert len(load_module_metadata("testmod", tmp_path).views) == 1
+        return
+    with pytest.raises(MetadataValidationError, match=message):
+        load_module_metadata("testmod", tmp_path)
+
+
 def test_load_rejects_table_field_without_target(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     _write_order_module(module_dir, "{ name: lines, type: table, storage: virtual }")

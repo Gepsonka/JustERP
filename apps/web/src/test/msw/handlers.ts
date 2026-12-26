@@ -9,6 +9,8 @@ export interface FakeBackendOptions {
   calendarView?: CompiledView;
   records?: Record<string, unknown>[];
   etag?: string;
+  /** `enabled_modules` of the navigation answer (omitted by default). */
+  enabledModules?: string[];
   /** Sidebar entries for `GET /meta/navigation` (defaults to one per entity). */
   navigation?: {
     section: string;
@@ -98,6 +100,8 @@ function matchesCondition(
   switch (condition.op) {
     case "=":
       return actual === condition.value;
+    case "in":
+      return Array.isArray(condition.value) && condition.value.includes(actual);
     case "is_null":
       return actual === null || actual === undefined || actual === "";
     case "like": {
@@ -253,6 +257,7 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
         navigation: options.navigation ?? [
           { section: "Entities", label: entity, path: `/app/${entity}` },
         ],
+        enabled_modules: options.enabledModules,
       });
     }),
     http.post("/api/v1/session/switch-tenant", () => {

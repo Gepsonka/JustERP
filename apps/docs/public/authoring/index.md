@@ -116,7 +116,10 @@ Rules that matter:
   `entity` or a `path` of your own. Every entity without an entry gets an
   automatic one. If your page replaces the list of an entity, name both: the
   entry then opens the page, only people who may read the entity see it, and
-  no second entry opens the plain list.
+  no second entry opens the plain list. `roles: [Tenant Admin]` shows an
+  entry only to members with one of those roles. It filters the menu only:
+  your routes must check access themselves. A module blocked by a member's
+  module profile has no entries for that member.
 
 Validate the manifest offline before going further:
 
@@ -241,6 +244,9 @@ layout:
       - column: { id: c_inspection_date, field: inspection_date }
       - column: { id: c_result, field: result }
 ```
+
+Below a `table` field, `column` elements choose the columns of its grid; see
+[Child tables](../frontend/child-tables.md).
 
 A `kanban` view boards records by a select or workflow-state field
 (`group_by`), with `title_field`, a few `card_fields`, `badge_fields`, an

@@ -1,4 +1,4 @@
-import { recordDocField, useI18n, type RecordActionSlotProps } from "@justerp/engine";
+import { recordDocField, useI18n, type RecordActionSlotProps, useMayCreate } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -10,6 +10,8 @@ import {
   Input,
   Label,
   LinkWidget,
+  PendingLinksScope,
+  useAfterLinks,
   type LinkOption,
 } from "@justerp/ui";
 import { HandCoins } from "lucide-react";
@@ -54,11 +56,15 @@ export function RegisterPaymentButton(props: RecordActionSlotProps): JSX.Element
   const [open, setOpen] = useState(false);
   const entity = props.entity;
   const documentId = props.documentId;
-  if (entity === undefined || !INVOICE_ENTITIES.has(entity)) return null;
-  if (typeof documentId !== "string") return null;
-  if (props.canWrite === false || props.docstatus !== 1) return null;
-  const outstanding = recordDocField(props.doc, "outstanding_amount");
-  if (parseAmount(outstanding) <= 0) return null;
+  const offered =
+    entity !== undefined &&
+    INVOICE_ENTITIES.has(entity) &&
+    typeof documentId === "string" &&
+    props.canWrite !== false &&
+    props.docstatus === 1 &&
+    parseAmount(recordDocField(props.doc, "outstanding_amount")) > 0;
+  const mayCreate = useMayCreate(offered ? "payments.PaymentEntry" : null);
+  if (entity === undefined || typeof documentId !== "string" || !mayCreate) return null;
   return (
     <>
       <Button type="button" variant="outline" size="sm" onClick={() => setOpen(true)}>
@@ -100,7 +106,7 @@ function PaymentDialog({
   const [paymentAccount, setPaymentAccount] = useState<string | null>(null);
   const [reference, setReference] = useState("");
   const [exchangeRate, setExchangeRate] = useState("");
-  const [busy, setBusy] = useState(false);
+  const [sending, setSending] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
   async function onCreate(): Promise<void> {
@@ -112,7 +118,7 @@ function PaymentDialog({
       setError(t("payments.invoice.payment_account"));
       return;
     }
-    setBusy(true);
+    setSending(true);
     setError(null);
     try {
       const input: RegisterPaymentInput = {
@@ -129,9 +135,12 @@ function PaymentDialog({
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : t("payments.invoice.failed"));
     } finally {
-      setBusy(false);
+      setSending(false);
     }
   }
+
+  const { links, run, waiting } = useAfterLinks(() => void onCreate());
+  const busy = sending || waiting;
 
   return (
     <Dialog
@@ -172,24 +181,26 @@ function PaymentDialog({
             />
           </div>
           <div className="flex flex-col gap-1.5">
-            <LinkWidget
-              def={{
-                name: "payment_account",
-                type: "link",
-                label: t("payments.invoice.payment_account"),
-                target: "accounting.Account",
-                options: { placeholder: t("payments.invoice.payment_account") },
-              }}
-              value={paymentAccount}
-              onChange={(value: unknown) =>
-                setPaymentAccount(typeof value === "string" && value !== "" ? value : null)
-              }
-              disabled={busy}
-              onSearch={(query: string, signal: AbortSignal): Promise<LinkOption[]> =>
-                searchAccounts(query, signal)
-              }
-              loadLabel={(id: string): Promise<string | null> => loadAccountLabel(id)}
-            />
+            <PendingLinksScope links={links}>
+              <LinkWidget
+                def={{
+                  name: "payment_account",
+                  type: "link",
+                  label: t("payments.invoice.payment_account"),
+                  target: "accounting.Account",
+                  options: { placeholder: t("payments.invoice.payment_account") },
+                }}
+                value={paymentAccount}
+                onChange={(value: unknown) =>
+                  setPaymentAccount(typeof value === "string" && value !== "" ? value : null)
+                }
+                disabled={busy}
+                onSearch={(query: string, signal: AbortSignal): Promise<LinkOption[]> =>
+                  searchAccounts(query, signal)
+                }
+                loadLabel={(id: string): Promise<string | null> => loadAccountLabel(id)}
+              />
+            </PendingLinksScope>
           </div>
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="payments-reference">{t("payments.invoice.reference")}</Label>
@@ -217,10 +228,10 @@ function PaymentDialog({
           )}
         </div>
         <DialogFooter>
-          <Button type="button" variant="ghost" disabled={busy} onClick={onClose}>
+          <Button type="button" variant="ghost" disabled={sending} onClick={onClose}>
             {t("payments.invoice.cancel")}
           </Button>
-          <Button type="button" disabled={busy} onClick={() => void onCreate()}>
+          <Button type="button" disabled={busy} onClick={run}>
             {t("payments.invoice.create")}
           </Button>
         </DialogFooter>

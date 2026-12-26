@@ -149,13 +149,14 @@ describe("MakeInvoiceButton", () => {
   it("shows the server error and stays open", async () => {
     vi.stubGlobal(
       "fetch",
-      vi.fn().mockImplementation(() =>
-        Promise.resolve({
-          ok: false,
-          status: 409,
-          json: () => Promise.resolve({ title: "nothing left to invoice" }),
-        }),
-      ),
+      vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
+        const refused = init?.method === "POST";
+        return Promise.resolve({
+          ok: !refused,
+          status: refused ? 409 : 200,
+          json: () => Promise.resolve(refused ? { title: "nothing left to invoice" } : {}),
+        });
+      }),
     );
     renderButton(
       <MakeInvoiceButton entity="sales.DeliveryNote" documentId="d1" doc={{}} docstatus={1} />,
@@ -165,5 +166,19 @@ describe("MakeInvoiceButton", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create invoice" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("nothing left to invoice");
     expect(screen.getByRole("dialog")).toBeInTheDocument();
+  });
+
+  // The page belongs to another module: it says nothing about this right.
+  it.each([
+    ["may not create", { caller_rights: { create: false } }],
+    ["may not read", 403],
+  ])("is not offered to a caller who %s the record it writes", async (_, meta) => {
+    const { calls } = mockFetch(() => meta);
+    renderButton(
+      <MakeInvoiceButton entity="sales.SalesOrder" documentId="o1" doc={{}} docstatus={1} />,
+    );
+    await waitFor(() => expect(calls).toContain("GET /api/v1/meta/invoicing.SalesInvoice"));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
   });
 });

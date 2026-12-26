@@ -166,5 +166,37 @@ describe("PrintFormatEditor", () => {
     await screen.findByRole("heading", { name: /Standard Customer/ });
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("forbidden");
+
+    // The preview that follows an edit succeeds; the change is still not saved.
+    const previews = (): number =>
+      vi.mocked(fetch).mock.calls.filter(([url]) => (url as string).endsWith("/preview")).length;
+    const before = previews();
+    await user.type(screen.getByLabelText("Title"), "!");
+    await waitFor(() => expect(previews()).toBeGreaterThan(before), { timeout: 5000 });
+    await waitFor(() =>
+      expect(screen.getByTitle("Print preview").getAttribute("srcdoc")).toContain("<p>x</p>"),
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent("forbidden");
+  });
+
+  it("sends the default only when it was changed here", async () => {
+    const { calls } = installFetch();
+    const bodies = (): Record<string, unknown>[] =>
+      calls
+        .filter((call) => call.init?.method === "PATCH")
+        .map((call) => JSON.parse(call.init?.body as string) as Record<string, unknown>);
+    const user = userEvent.setup();
+    renderEditor();
+    await screen.findByRole("heading", { name: /Standard Customer/ });
+
+    // An old tab: another format may have become the default in the meantime.
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await screen.findByText(/Saved at/);
+    expect(bodies()[0]).not.toHaveProperty("is_default");
+
+    await user.click(screen.getByRole("checkbox", { name: /default/i }));
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(bodies()).toHaveLength(2));
+    expect(bodies()[1]).toHaveProperty("is_default", false);
   });
 });

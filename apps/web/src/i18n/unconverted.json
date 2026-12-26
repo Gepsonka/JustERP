@@ -1,6 +1,5 @@
 [
   "apps/web/src/app/RuntimeModuleBoundary.tsx",
-  "apps/web/src/views/ActivityPanel.tsx",
   "apps/web/src/views/CalendarView.tsx",
   "apps/web/src/views/EntityViews.tsx",
   "apps/web/src/views/FormView.tsx",
@@ -19,7 +18,5 @@
   "packages/ui/src/components/ui/dialog.tsx",
   "packages/ui/src/components/ui/sheet.tsx",
   "packages/ui/src/widgets/AttachmentWidget.tsx",
-  "packages/ui/src/widgets/DynamicLinkWidget.tsx",
-  "packages/ui/src/widgets/LinkWidget.tsx",
-  "packages/ui/src/widgets/TableWidget.tsx"
+  "packages/ui/src/widgets/DynamicLinkWidget.tsx"
 ]

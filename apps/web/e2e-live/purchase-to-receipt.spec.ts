@@ -16,6 +16,7 @@
 import { expect, test } from "@playwright/test";
 import {
   binQty,
+  pickItem,
   pilotEmail,
   pilotPassword,
   readPilot,
@@ -23,6 +24,7 @@ import {
   signIn,
   submitThroughUi,
 } from "./helpers.js";
+import { moneyValue } from "./money.js";
 
 /** Sign the browser out by dropping the session, then sign in as another user. */
 async function signInAs(
@@ -43,7 +45,7 @@ test("pilot purchase to receipt", async ({ page }) => {
   const pilot = readPilot();
   test.skip(pilot.skipped, "live stack absent");
   if (pilot.users === undefined) throw new Error("pilot users missing");
-  if (pilot.item_b_id === undefined || pilot.warehouse_id === undefined) {
+  if (pilot.item_b_name === undefined || pilot.warehouse_id === undefined) {
     throw new Error("pilot masters missing");
   }
 
@@ -64,12 +66,12 @@ test("pilot purchase to receipt", async ({ page }) => {
     .first()
     .click();
   await page.getByRole("button", { name: "Add row" }).click();
-  await page.getByLabel("Item row 1").fill(pilot.item_b_id);
+  await pickItem(page, 1, pilot.item_b_name);
   await page.getByLabel("Quantity row 1").fill("10");
   await page.getByLabel("Rate row 1").fill("100");
   await page.getByRole("button", { name: "Save" }).click();
   // Totals are server-side (formatted with the currency decimals).
-  await expect(page.getByLabel("Grand total")).toHaveValue("1,000.00");
+  await expect(page.getByLabel("Grand total")).toHaveValue(moneyValue("1,000.00"));
   await page.waitForURL(/\/app\/purchasing\.PurchaseOrder\/[^/]+$/);
   const orderId = recordIdFromUrl(page.url());
 
@@ -99,7 +101,7 @@ test("pilot purchase to receipt", async ({ page }) => {
   await page.waitForURL(/\/app\/purchasing\.PurchaseReceipt\/[^/]+$/);
   const receiptId = recordIdFromUrl(page.url());
   // Relative stock assertion so a retry against received stock passes.
-  const beforeQty = await binQty(page, pilot.item_b_id);
+  const beforeQty = await binQty(page, pilot.item_b_name);
   // Submit the receipt through the form's own Submit button.
   await page.goto(`/app/purchasing.PurchaseReceipt/${receiptId}`);
   await submitThroughUi(page);
@@ -110,6 +112,6 @@ test("pilot purchase to receipt", async ({ page }) => {
   await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
     "Completed",
   );
-  const afterQty = await binQty(page, pilot.item_b_id);
+  const afterQty = await binQty(page, pilot.item_b_name);
   expect(afterQty).toBe(beforeQty + 10);
 });

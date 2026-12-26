@@ -88,6 +88,28 @@ export function BoardEditor(): JSX.Element {
 
 Add no `beforeunload` listener of your own.
 
+## Link fields in a dialog of your own
+
+A link field shows what was typed last, and its value follows when the search
+answers. A button that sends the value at once can therefore send another
+record than the one on the screen. Give the button to `useAfterLinks`:
+
+```tsx
+const [account, setAccount] = useState<string | null>(null);
+const { links, run, waiting } = useAfterLinks(() => void send(account));
+
+<PendingLinksScope links={links}>
+  <LinkWidget value={account} onChange={/* … */} disabled={waiting} /* … */ />
+</PendingLinksScope>
+<Button disabled={waiting} onClick={run}>Record payment</Button>
+```
+
+`run` waits for searches that are still running and then calls the function of
+the latest render, so it reads the new value. It does nothing when a name has
+no clear match, because the field says so, or when the dialog was closed. If a
+confirmation follows, open it in that function. Use `LinkWidget` outside the
+generic form only like this.
+
 ## Slot names
 
 Slots address another module's views without touching its code. The
@@ -121,14 +143,54 @@ Return `null` unless the action applies (wrong entity, unusable
 state, no write grant); the outlet renders nothing while no enabled
 module contributes, and makes no request itself. Run the module route
 with `callModuleRoute(path, init)` (or the stable `useModuleRoute()`
-callback): it attaches the caller's session, throws the server's
-problem title on 400/403/404/409, and leaves display, `reload`, and
-navigation to the new draft to the component. Narrow the document
-with `recordDocField(doc, field)` / `recordDocLines(doc, field)`.
+callback, see [Calling your API](#calling-your-api)), and leave
+display, `reload`, and navigation to the new draft to the component.
+Narrow the document with `recordDocField(doc, field)` /
+`recordDocLines(doc, field)`.
 
 Use `useSlotComponents(slot, props)` to render a region and `useWidget(entity,
 field)` to resolve an override. Read regions with `<Slot name={...} />`
 in custom pages so other modules can inject into yours.
+
+## Calling your API
+
+Call your module's routes through `@justerp/engine`, never with a bare
+`fetch`: the API refuses a request without the session's token, and lint
+rejects `fetch` in `modules/<name>/frontend/src`. The helpers send
+through the app's own API client, so an expired token is renewed,
+signing out and switching tenants behave as on the app's pages, and the
+server answers in the user's language.
+
+| Helper                           | Use it for                                                                                                            |
+| -------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `callModuleRoute<T>(path, init)` | A JSON route. Returns the body; a refusal throws `ApiError` with the `status`, `fieldErrors` and the server's detail. |
+| `fetchModuleRoute(path, init)`   | A successful `Response`, for downloads and other bodies; a refusal throws the same `ApiError`.                        |
+| `readModuleFile(response)`       | The `blob`, `filename` and `contentType` of a download.                                                               |
+| `sendModuleRequest(path, init)`  | The `Response` whatever its status, when the module maps refusals itself.                                             |
+
+```ts
+import { callModuleRoute, fetchModuleRoute, readModuleFile } from "@justerp/engine";
+
+await callModuleRoute("/api/v1/m/quality/checks", {
+  method: "POST",
+  body: JSON.stringify({ item }),
+});
+const file = await readModuleFile(await fetchModuleRoute("/api/v1/m/quality/report"));
+```
+
+A string `body` is sent as `application/json` unless you set another
+type; `FormData` keeps the browser's multipart header. `path` must be on
+the app's own origin (it starts with `/`), so the token cannot reach
+another host. A presigned storage link carries its own signature: open
+it as a link, do not request it through these helpers.
+
+A page that keeps what it loaded in local state has to start over on a
+tenant switch, for example by keying its component on
+`useSessionStore((state) => state.tenantId)`.
+
+In tests, set a token with `useSessionStore.getState().setSession(...)`
+and stub the global `fetch` to refuse requests without it, so the test
+goes through the real helper.
 
 ## Registry and enablement
 
@@ -137,7 +199,17 @@ unique and match `module.yaml`, widget keys must be `Entity.field`,
 slots must use known regions, routes need a leading `/`. Violations
 throw at startup — misconfigurations fail the build, not the click.
 `setEnabledModules` filters the registry per tenant, so disabled
-modules contribute no routes, slots or navigation.
+modules contribute no routes, slots or navigation. The shell takes the
+enabled list from the navigation endpoint: every module the tenant has
+enabled and the user's module profile does not block, with or without
+menu entries. So a module that only adds buttons to other modules' pages
+is mounted too. The kernel's own widgets are always on.
+
+Being mounted says nothing about what the user may do. A button your
+module puts on another module's page has to check the right it needs: the
+`canWrite` or `canCreate` prop of the slot for the entity on screen, and
+`useMayCreate("<module>.<Entity>")` from `@justerp/engine` for an entity
+of your own that the button creates.
 
 ## Build wiring
 

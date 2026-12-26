@@ -112,6 +112,9 @@ def unique_conflict_error(
             else []
         ),
     )
+    # A module may word the conflict of its own index, `<module>.conflict.<index>`
+    # in its catalog; without one the title above stays.
+    conflict.code = f"{entity_key.partition('.')[0]}.conflict.{constraint}"
     conflict.details["constraint"] = constraint
     if field is not None:
         conflict.details["field"] = field

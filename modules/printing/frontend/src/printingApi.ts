@@ -1,20 +1,25 @@
 /**
  * Typed client for the printing module API (`/api/v1/m/printing/...`).
  *
- * The shell owns auth: callers pass the bearer token (or a fetch
- * carrying it) so this package stays usable in tests and embeds.
+ * Requests carry the signed-in person's session token; an embed can pass
+ * another token.
  * Errors surface as {@link PrintingApiError} with the HTTP status, so
  * the editor can tell 403 (not an admin) from 404 and 409 apart.
  */
+import { useSessionStore } from "@justerp/engine";
+
 /** Plain-object headers only: they are spread into the merged header object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 export class PrintingApiError extends Error {
   readonly status: number;
+  /** What the API calls this refusal, when the screen has its own words for it. */
+  readonly reason: string | null;
 
-  constructor(status: number, message: string) {
+  constructor(status: number, message: string, reason: string | null = null) {
     super(message);
     this.name = "PrintingApiError";
     this.status = status;
+    this.reason = reason;
   }
 }
 
@@ -65,14 +70,25 @@ export interface PrintFormatPatch {
   disabled?: boolean;
 }
 
+/** Everything a version holds; restoring it brings all of this back. */
 export interface FormatVersion {
   version: number;
   title: string;
   template: string;
   header_html: string;
   footer_html: string;
+  header_first_page_html: string;
+  footer_first_page_html: string;
   paper_size: string;
   orientation: string;
+  margin_top_mm: number;
+  margin_bottom_mm: number;
+  margin_left_mm: number;
+  margin_right_mm: number;
+  custom_width_mm: number | null;
+  custom_height_mm: number | null;
+  show_page_numbers: boolean;
+  show_watermark: boolean;
   created_at: string | null;
 }
 
@@ -94,7 +110,7 @@ export interface PrintBatch {
   mode: string;
   total: number;
   done: number;
-  error: string | null;
+  error: FailureReason | null;
   download_url: string | null;
   result_size: number | null;
   result_mime: string | null;
@@ -111,6 +127,16 @@ export interface PreviewResult {
   content_security_policy: string;
 }
 
+/** Why a print failed; each has a text, `printing.jobs.error.<reason>`. */
+export const FAILURE_REASONS = [
+  "template_error",
+  "too_heavy",
+  "unavailable",
+  "no_file",
+  "expired",
+] as const;
+export type FailureReason = (typeof FAILURE_REASONS)[number];
+
 export interface PrintJob {
   job_id: string;
   status: "queued" | "rendering" | "done" | "failed";
@@ -119,7 +145,7 @@ export interface PrintJob {
   format_id: string;
   format_version: number;
   document_version: number;
-  error: string | null;
+  error: FailureReason | null;
   download_url: string | null;
   pdf_size: number | null;
 }
@@ -128,10 +154,11 @@ const BASE = "/api/v1/m/printing";
 
 async function request(
   fetchImpl: typeof fetch,
-  token: string | null,
+  givenToken: string | null,
   path: string,
   init?: ApiRequestInit,
 ): Promise<unknown> {
+  const token = givenToken ?? useSessionStore.getState().accessToken;
   const response = await fetchImpl(path, {
     ...init,
     headers: {
@@ -148,11 +175,18 @@ async function request(
     body = null;
   }
   if (!response.ok) {
-    const message =
-      typeof body === "object" && body !== null && "title" in body
-        ? String(body.title)
-        : `printing API: HTTP ${response.status}`;
-    throw new PrintingApiError(response.status, message);
+    // `detail` says what is wrong here; `title` only names the kind of error.
+    const { detail, title, details } = (body ?? {}) as {
+      detail?: unknown;
+      title?: unknown;
+      details?: { reason?: unknown } | null;
+    };
+    const message = [detail, title].find((text) => typeof text === "string" && text !== "");
+    throw new PrintingApiError(
+      response.status,
+      typeof message === "string" ? message : `printing API: HTTP ${response.status}`,
+      typeof details?.reason === "string" ? details.reason : null,
+    );
   }
   return body;
 }

@@ -21,7 +21,7 @@ from __future__ import annotations
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Final
@@ -49,6 +49,7 @@ from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.metadata.grid_columns import grid_column_problems
 from erp_core.metadata.indexes import (
     ensure_field_index,
     field_needs_index,
@@ -609,6 +610,18 @@ def _normalize_view(module: str, data: dict[str, Any], source: str) -> ViewRow:
     )
 
 
+def _validate_views(views: Iterable[ViewRow], entities: Iterable[EntityRow]) -> None:
+    """Check the views of one module against its entities."""
+    definitions = {entity.key: json.loads(entity.definition) for entity in entities}
+    for view in views:
+        if view.entity_key not in definitions:
+            raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+        if view.view_type != "form":
+            continue
+        for problem in grid_column_problems(json.loads(view.layout), view.entity_key, definitions):
+            raise MetadataValidationError(f"view {view.key!r}: {problem}")
+
+
 def _normalize_workflow(
     module: str,
     data: dict[str, Any],
@@ -800,9 +813,7 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
             views.append(_normalize_view(module, _read_yaml(path), str(path)))
 
     entity_keys = {entity.key for entity in entities}
-    for view in views:
-        if view.entity_key not in entity_keys:
-            raise MetadataValidationError(f"view {view.key!r}: unknown entity {view.entity_key!r}")
+    _validate_views(views, entities)
     workflows: list[WorkflowRow] = []
     workflows_dir = module_dir / "metadata" / "workflows"
     if workflows_dir.is_dir():

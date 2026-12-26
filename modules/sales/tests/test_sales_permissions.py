@@ -293,7 +293,7 @@ async def test_pure_sales_role_cannot_reach_inventory_masters(
         },
     )
     assert refused.status_code == 400
-    assert refused.json()["errors"][0]["field"] == "item"
+    assert refused.json()["errors"][0]["field"] == "lines[0].item"
 
 
 async def test_visitor_is_refused_everywhere(sales_tenants: dict[str, Any]) -> None:

@@ -15,8 +15,8 @@ rendering goes through :class:`PdfRenderer`:
   without a system dependency.
 
 Both backends sanitize with :func:`erp_printing.sanitize.sanitize_pdf_html`
-first and WeasyPrint additionally resolves URLs through
-:func:`print_url_fetcher`, which allows only size-capped ``data:`` URIs:
+first and WeasyPrint additionally resolves URLs through :func:`data_image`,
+which allows only size-capped ``data:`` URIs:
 a tenant template can never make the worker fetch ``http(s)``/``file``/
 ``ftp`` URLs or read local files (blind SSRF at least, exfiltrated file
 contents at worst). Logos arrive as ``data:`` URIs pasted into the
@@ -31,6 +31,7 @@ a clear reason when WeasyPrint is unavailable.
 from __future__ import annotations
 
 import base64
+import logging
 import os
 import re
 from dataclasses import dataclass
@@ -46,14 +47,17 @@ __all__ = [
     "PdfUnavailableError",
     "TestDoublePdfRenderer",
     "WeasyPrintPdfRenderer",
+    "data_image",
     "get_pdf_renderer",
     "pdf_backend_available",
-    "print_url_fetcher",
 ]
 
 
 class PdfUnavailableError(Exception):
-    """No PDF backend can render here (WeasyPrint/Pango missing, S3 down).
+    """No PDF backend can render here (WeasyPrint/Pango missing, no storage).
+
+    Never for a document the backend cannot lay out: that is any other
+    exception of :meth:`PdfRenderer.render_pdf`.
 
     The worker records this on the print job and the API surfaces it as
     ``503`` with this message, so the operator knows exactly what to
@@ -120,7 +124,7 @@ class PdfRenderer(Protocol):
     name: str
 
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
-        """Render full HTML to PDF bytes (raises :class:`PdfUnavailableError`)."""
+        """Render full HTML to PDF bytes; an exception means it cannot be laid out."""
         ...  # pragma: no cover - interface
 
 
@@ -136,16 +140,16 @@ def _pdf_escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def print_url_fetcher(url: str) -> dict[str, Any]:
-    """WeasyPrint ``url_fetcher``: only size-capped ``data:`` URIs resolve.
+def data_image(url: str) -> tuple[str, bytes]:
+    """The type and bytes of an embedded image, the only URL a print resolves.
 
     ``file://``, ``http(s)://``, ``ftp://``, protocol-relative, and
     relative URLs all raise :class:`ValueError` — the worker never
     fetches or reads for a tenant template. WeasyPrint catches the
     failure per resource and skips it, so a hostile reference degrades
-    to a missing image instead of a request. Surprise subdirectory:
-    ``base_url`` is always ``None`` and ``attachments`` are never
-    passed, so there is no second resolution path.
+    to a missing image instead of a request. An embedded SVG resolves its
+    own references here too. ``base_url`` is always ``None`` and
+    ``attachments`` are never passed, so there is no second resolution path.
     """
     if not url.lower().startswith("data:"):
         raise ValueError(f"URL fetching is disabled for print templates: {url!r}")
@@ -165,7 +169,24 @@ def print_url_fetcher(url: str) -> dict[str, Any]:
         raise ValueError(f"invalid base64 data: URI: {exc}") from exc
     if len(raw) > MAX_DATA_URI_BYTES:
         raise ValueError(f"data: URI of {len(raw)} bytes exceeds {MAX_DATA_URI_BYTES} bytes")
-    return {"string": raw, "mime_type": mime}
+    return mime, raw
+
+
+def _embedded_images_only() -> Any:
+    """WeasyPrint's URL fetcher, reduced to :func:`data_image`.
+
+    It must be a subclass: WeasyPrint reads more than the result from it.
+    Its own ways to open a URL are never reached, and are closed anyway.
+    """
+    from weasyprint.urls import URLFetcher, URLFetcherResponse
+
+    class EmbeddedImagesOnly(URLFetcher):  # type: ignore[misc]  # no stubs
+        def fetch(self, url: str, headers: Any = None) -> Any:
+            _ = headers
+            mime, raw = data_image(url)
+            return URLFetcherResponse(url, raw, {"Content-Type": mime})
+
+    return EmbeddedImagesOnly(allowed_protocols=("data",), allow_redirects=False)
 
 
 class TestDoublePdfRenderer:
@@ -251,9 +272,11 @@ class WeasyPrintPdfRenderer:
                 f" {exc}. Set PRINTING_PDF_BACKEND=test-double for development,"
                 " or install Pango and the weasyprint package."
             ) from exc
+        # Its warnings quote the CSS and the URLs of the document.
+        logging.getLogger("weasyprint").setLevel(logging.CRITICAL)
 
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
-        """Typeset ``html`` to PDF bytes (raises :class:`PdfUnavailableError`)."""
+        """Typeset ``html`` to PDF bytes."""
         _ = options
         html = sanitize_pdf_html(html)
         try:
@@ -264,15 +287,11 @@ class WeasyPrintPdfRenderer:
                 f" {exc}. Set PRINTING_PDF_BACKEND=test-double for development,"
                 " or install Pango and the weasyprint package."
             ) from exc
-        try:
-            # base_url=None plus the deny-all fetcher: templates cannot
-            # make the worker fetch URLs or read files. attachments= is
-            # never passed, so there is no second resolution path.
-            return bytes(
-                HTML(string=html, base_url=None, url_fetcher=print_url_fetcher).write_pdf()
-            )
-        except Exception as exc:
-            raise PdfUnavailableError(f"WeasyPrint failed to render the PDF: {exc}") from exc
+        # base_url=None plus the deny-all fetcher: templates cannot
+        # make the worker fetch URLs or read files. attachments= is
+        # never passed, so there is no second resolution path.
+        fetcher = _embedded_images_only()
+        return bytes(HTML(string=html, base_url=None, url_fetcher=fetcher).write_pdf())
 
 
 def get_pdf_renderer(backend: str | None = None) -> PdfRenderer:

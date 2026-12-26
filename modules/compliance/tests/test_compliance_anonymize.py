@@ -20,9 +20,11 @@ from uuid import UUID
 import asyncpg
 import pytest
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
+from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import placeholder_for
 from erp_compliance.tables import ANONYMIZATION_LOG, ANONYMIZATION_RUN
 from erp_core import errors, sdk
+from erp_core.modules.features import FeaturesView
 from erp_core.sdk import TenantConnection, audit_scrub, delete_where, insert, update, update_where
 from erp_core.tables import CHANGE_LOG
 
@@ -113,7 +115,16 @@ async def _audit_texts(admin: asyncpg.Connection, doc_id: UUID) -> list[str]:
 async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
     assert response.status_code == 201, response.text
+    _PREVIEWED[response.json()["id"]] = scope
     return response.status_code, response.json()
+
+
+#: What each run was previewed for: the person confirms what the page shows.
+_PREVIEWED: dict[str, dict[str, Any]] = {}
+
+
+def _confirmed(run_id: str, confirmation: str) -> dict[str, Any]:
+    return {"run_id": run_id, "confirmation": confirmation, "scope": _PREVIEWED[run_id]}
 
 
 async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
@@ -121,7 +132,7 @@ async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
         app,
         "POST",
         "/api/v1/compliance/anonymizations/execute",
-        json={"run_id": run_id, "confirmation": confirmation},
+        json=_confirmed(run_id, confirmation),
     )
 
 
@@ -615,6 +626,75 @@ async def test_attachments_deleted_only_on_request(seed: dict[str, Any]) -> None
         await admin.close()
 
 
+@pytest.mark.parametrize("fails_after_the_files", [False, True])
+async def test_a_failed_run_can_be_repeated_to_the_end(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch, fails_after_the_files: bool
+) -> None:
+    """Files cannot be brought back, so they go last; and a repeat finds them gone."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-RP", "repeat@example.com", "+31-6-745"
+        )
+        fake = FakeS3()
+        key = storage_key_for(tenant_a["tenant_id"], "t71.Person", person_id, "photo.png")
+        fake.objects[key] = b"png-bytes"
+        attachment_id = uuid.uuid4()
+        await admin.execute(
+            "INSERT INTO core.attachment"
+            " (id, tenant_id, parent_entity, parent_id, storage_key, filename,"
+            "  content_type, size_bytes, status, attached_at)"
+            " VALUES ($1, $2, 't71.Person', $3, $4, 'photo.png', 'image/png', 9,"
+            "  'attached', now())",
+            attachment_id,
+            tenant_a["tenant_id"],
+            person_id,
+            key,
+        )
+        app = app_for(tenant_a, fake)
+        scope = {
+            "kind": "document",
+            "entity": "t71.Person",
+            "document_id": str(person_id),
+            "include_attachments": True,
+        }
+
+        async def _fails(*_: Any, **__: Any) -> None:
+            raise errors.ConflictError("another step failed")
+
+        async def _state() -> tuple[Any, Any]:
+            return (
+                await admin.fetchval("SELECT email FROM t71.person WHERE id = $1", person_id),
+                await admin.fetchval(
+                    "SELECT status FROM core.attachment WHERE id = $1", attachment_id
+                ),
+            )
+
+        _, run = await _preview(app, scope)
+        with monkeypatch.context() as broken:
+            if fails_after_the_files:
+                broken.setattr(compliance_tables, "finish_run", _fails)
+            else:
+                broken.setattr(FeaturesView, "call", _fails)
+            failed = await _execute(app, run["id"], run["confirmation"])
+        assert failed.status_code == 409, failed.text
+        # Nothing of the failed run is left but, at worst, the deleted file.
+        assert await _state() == ("repeat@example.com", "attached")
+        assert (key in fake.objects) is not fails_after_the_files
+
+        _, again = await _preview(app, scope)
+        executed = await _execute(app, again["id"], again["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert executed.json()["result"]["attachments_deleted"] == [str(attachment_id)]
+        email, status = await _state()
+        assert email != "repeat@example.com"
+        assert status == "deleted"
+        assert key not in fake.objects
+    finally:
+        await admin.close()
+
+
 async def test_anonymization_log_is_append_only(seed: dict[str, Any]) -> None:
     """The audit trail cannot be rewritten: the write hooks refuse it (raw SQL is CI-guarded)."""
     admin = await _admin()
@@ -905,7 +985,7 @@ async def test_anonymize_setting_does_not_leak_across_requests(seed: dict[str, A
                 app,
                 "POST",
                 "/api/v1/compliance/anonymizations/execute",
-                json={"run_id": run2["id"], "confirmation": run2["confirmation"]},
+                json=_confirmed(run2["id"], run2["confirmation"]),
                 expect_server_error=True,
             )
             assert failed.status_code == 500, failed.text
@@ -997,7 +1077,7 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
                 app,
                 "POST",
                 "/api/v1/compliance/anonymizations/execute",
-                json={"run_id": run["id"], "confirmation": run["confirmation"]},
+                json=_confirmed(run["id"], run["confirmation"]),
                 expect_server_error=True,
             )
         finally:
@@ -1204,6 +1284,67 @@ async def test_s3_delete_failure_keeps_key_and_reports(seed: dict[str, Any]) -> 
             await admin.fetchval("SELECT status FROM core.attachment WHERE id = $1", attachment_id)
             == "attached"
         )
+    finally:
+        await admin.close()
+
+
+async def test_execute_refuses_what_was_not_previewed(seed: dict[str, Any]) -> None:
+    """Only what was previewed runs.
+
+    Another record or other filters than the run's are refused, and the run
+    stays usable.
+    """
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        first = await _insert_person(admin, tenant_a["tenant_id"], "PRS-A", "a@example.com", "+1")
+        second = await _insert_person(admin, tenant_a["tenant_id"], "PRS-B", "b@example.com", "+2")
+        app = app_for(tenant_a, FakeS3())
+        scope = {"kind": "document", "entity": "t71.Person", "document_id": str(first)}
+        _, run = await _preview(app, scope)
+        assert run["record"]["id"] == str(first)
+        assert run["record"]["name"] == "PRS-A"
+        stored = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
+        assert "record" not in stored.json() and "PRS-A" not in stored.text
+
+        others = [
+            {**scope, "document_id": str(second)},
+            {**scope, "kind": "subject"},
+            {**scope, "include_attachments": True},
+        ]
+        for other in others:
+            _PREVIEWED[run["id"]] = other
+            refused = await _execute(app, run["id"], run["confirmation"])
+            assert refused.status_code == 409, (other, refused.text)
+
+        unconfirmed = await request(
+            app,
+            "POST",
+            "/api/v1/compliance/anonymizations/execute",
+            json={"run_id": run["id"], "confirmation": run["confirmation"]},
+        )
+        assert unconfirmed.status_code == 409, unconfirmed.text
+
+        named = {
+            "kind": "entity",
+            "entity": "t71.Person",
+            "filters": json.dumps({"field": "name", "op": "=", "value": "PRS-A"}),
+        }
+        _, by_filter = await _preview(app, named)
+        _PREVIEWED[by_filter["id"]] = {
+            **named,
+            "filters": json.dumps({"field": "name", "op": "=", "value": "PRS-B"}),
+        }
+        refused = await _execute(app, by_filter["id"], by_filter["confirmation"])
+        assert refused.status_code == 409, refused.text
+
+        for doc_id, email in ((first, "a@example.com"), (second, "b@example.com")):
+            assert (await _person(admin, doc_id))["email"] == email
+        _PREVIEWED[by_filter["id"]] = named
+        executed = await _execute(app, by_filter["id"], by_filter["confirmation"])
+        assert executed.status_code == 200, executed.text
+        assert (await _person(admin, first))["email"] != "a@example.com"
+        assert (await _person(admin, second))["email"] == "b@example.com"
     finally:
         await admin.close()
 
