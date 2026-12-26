@@ -192,6 +192,33 @@ describe("provisioning", () => {
     expect((await call("POST", "/users", { id: "7", email: "x@example.com" })).status).toBe(422);
   });
 
+  it("refuses an id that belongs to another address", async () => {
+    const call = internal(memoryAuth());
+    const id = "3b1f0c52-7a4e-4d0b-9c1d-5e6f7a8b9c11";
+    const first = await call("POST", "/users", { id, email: "first@example.com" });
+    expect(first.status).toBe(201);
+    const second = await call("POST", "/users", { id, email: "second@example.com" });
+    expect(second.status).toBe(409);
+    expect(bodyOf(second)).toMatchObject({ code: "id_taken" });
+    const lookup = await call("POST", "/users/lookup", { email: "second@example.com" });
+    expect(bodyOf(lookup).users).toEqual([]);
+  });
+
+  it("refuses an id that another request took a moment earlier", async () => {
+    const target = memoryAuth();
+    const id = "3b1f0c52-7a4e-4d0b-9c1d-5e6f7a8b9c12";
+    const ctx = await target.auth.$context;
+    const create = ctx.internalAdapter.createUser;
+    // As on Postgres: the other user is saved first, then the key is a duplicate.
+    ctx.internalAdapter.createUser = (async (user: { name: string }, source: never) => {
+      await create({ ...user, id, email: "faster@example.com" }, source);
+      throw new Error("duplicate key value violates unique constraint");
+    }) as typeof create;
+    const late = await internal(target)("POST", "/users", { id, email: "late@example.com" });
+    expect(late.status).toBe(409);
+    expect(bodyOf(late).code).toBe("id_taken");
+  });
+
   it("deletes users and reports unknown ids", async () => {
     const target = memoryAuth();
     const id = await provision(target, "gone@example.com");

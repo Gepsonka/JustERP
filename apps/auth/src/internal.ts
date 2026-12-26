@@ -147,9 +147,16 @@ export function internalHandler(deps: InternalDependencies) {
     return await ctx.internalAdapter.findUserById(id);
   }
 
+  /** Whether a user has the address already, or the id the caller chose. */
+  async function taken(email: string, id: string | undefined): Promise<boolean> {
+    const ctx = await auth.$context;
+    if (await ctx.internalAdapter.findUserByEmail(email)) return true;
+    return id !== undefined && (await findUser(id)) !== null;
+  }
+
   /**
-   * Create an identity user (and its password credential); null when the
-   * address is taken, including when a concurrent request won the race.
+   * Create an identity user (and its password credential); null when the address
+   * or the id is taken, including when a concurrent request won the race.
    * `id` is the caller's choice of user id; without one BetterAuth makes it.
    */
   async function createUser(
@@ -159,7 +166,7 @@ export function internalHandler(deps: InternalDependencies) {
     id?: string,
   ): Promise<IdentityUser | null> {
     const ctx = await auth.$context;
-    if (await ctx.internalAdapter.findUserByEmail(email)) return null;
+    if (await taken(email, id)) return null;
     const hash = password === undefined ? undefined : await ctx.password.hash(password);
     let user: IdentityUser;
     try {
@@ -173,8 +180,8 @@ export function internalHandler(deps: InternalDependencies) {
         { method: "admin" },
       );
     } catch (error) {
-      // The unique email constraint lost a race: report it as taken.
-      if (await ctx.internalAdapter.findUserByEmail(email)) return null;
+      // A unique constraint lost a race: report it as taken.
+      if (await taken(email, id)) return null;
       throw error;
     }
     if (hash !== undefined) {
@@ -230,7 +237,8 @@ export function internalHandler(deps: InternalDependencies) {
     const user = await createUser(email, password, field(body, "email_verified") === true, id);
     if (user !== null) return json(201, userOut(user));
     const earlier = id === undefined ? null : await findUser(id);
-    if (earlier?.email !== email) return userExists();
+    if (earlier === null) return userExists();
+    if (earlier.email !== email) return problem(409, "id_taken", "another user has this id");
     // The first request may still be between the user and its password.
     const ctx = await auth.$context;
     if (password !== undefined && !(await ctx.internalAdapter.findCredentialAccount(earlier.id))) {

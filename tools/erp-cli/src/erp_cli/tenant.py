@@ -148,14 +148,20 @@ def _auth_request(
 
 
 def _auth_request_until_answered(
-    base_url: str, key: str, method: str, path: str, payload: dict[str, object] | None = None
+    base_url: str,
+    key: str,
+    method: str,
+    path: str,
+    payload: dict[str, object] | None = None,
+    *,
+    wait_seconds: float | None = None,
 ) -> dict[str, object]:
-    """:func:`_auth_request`, repeated for up to a minute while no answer comes.
+    """:func:`_auth_request`, repeated while no answer comes, for up to a minute by default.
 
     Right after a start the service may still be on its way up. Only for calls
     that may arrive twice: the answer can be lost after the work was done.
     """
-    deadline = time.monotonic() + SIGN_IN_WAIT_SECONDS
+    deadline = time.monotonic() + (SIGN_IN_WAIT_SECONDS if wait_seconds is None else wait_seconds)
     told = False
     while True:
         left = max(1.0, deadline - time.monotonic())
@@ -175,25 +181,43 @@ def _auth_request_until_answered(
 
 def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str:
     # The id is chosen here, so that the service recognises a repeated request
-    # and answers it with the account the first one made.
-    response = _auth_request_until_answered(
-        base_url,
-        key,
-        "POST",
-        "/users",
-        {"id": str(uuid4()), "email": email, "password": password, "email_verified": True},
-    )
+    # and answers it with the account the first one made. It is new: whoever has
+    # it was made by this call, and no account that existed before can have it.
+    chosen_id = str(uuid4())
+    try:
+        response = _auth_request_until_answered(
+            base_url,
+            key,
+            "POST",
+            "/users",
+            {"id": chosen_id, "email": email, "password": password, "email_verified": True},
+        )
+    except _NoAnswerError:
+        # A request may have made the account, or half of it, all the same. It
+        # would keep the address from the next attempt.
+        _delete_auth_user(base_url, key, chosen_id, wait_seconds=SIGN_IN_CALL_SECONDS)
+        raise
     user_id = response.get("id")
     if not isinstance(user_id, str) or not user_id:
         raise typer.BadParameter(f"auth admin API did not return a user id: {response!r}")
     return user_id
 
 
-def _delete_auth_user(base_url: str, key: str, user_id: str) -> None:
+def _delete_auth_user(
+    base_url: str, key: str, user_id: str, *, wait_seconds: float | None = None
+) -> None:
+    """Delete an account this command made, or say which one is left and how to delete it."""
+    path = f"/users/{user_id}"
     try:
-        _auth_request_until_answered(base_url, key, "DELETE", f"/users/{user_id}")
+        _auth_request_until_answered(base_url, key, "DELETE", path, wait_seconds=wait_seconds)
     except typer.BadParameter as exc:
-        typer.echo(f"warning: could not clean up auth user {user_id}: {exc}")
+        typer.echo(
+            f"warning: the sign-in account {user_id} may be left over: {exc}\n"
+            "Delete it before you run the command again, or the address counts as taken:"
+            f" send DELETE {base_url}/internal/v1{path} with the header"
+            ' "Authorization: Bearer <AUTH_INTERNAL_SECRET>".',
+            err=True,
+        )
 
 
 def _read_password(password_stdin: bool) -> tuple[str, bool]:

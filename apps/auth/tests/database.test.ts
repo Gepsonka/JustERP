@@ -1,6 +1,6 @@
 /** The identity pool keeps a connection, so a quiet spell costs nobody a wait. */
-import { createServer, type AddressInfo, type Server, type Socket } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { createServer, Socket, type AddressInfo, type Server } from "node:net";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CONNECT_TIMEOUT_MS, createIdentityPool, identityPoolConfig } from "../src/database.ts";
 
 const servers: Server[] = [];
@@ -48,6 +48,16 @@ describe("createIdentityPool", () => {
     expect(pool.idleCount).toBe(1);
     await pool.query("select 1");
     expect(database.connections()).toBe(1);
+    await pool.end();
+  });
+
+  it("has the system check that the open connection is still there", async () => {
+    const database = await fakePostgres();
+    const keepAlive = vi.spyOn(Socket.prototype, "setKeepAlive");
+    const pool = createIdentityPool(database.url);
+    await pool.query("select 1");
+    expect(keepAlive.mock.calls.map(([on]) => on)).toEqual([true]);
+    keepAlive.mockRestore();
     await pool.end();
   });
 

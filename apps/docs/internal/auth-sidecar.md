@@ -214,7 +214,8 @@ the secret is unset, and the web proxies never route it to browsers.
 that got no answer sends the same request again: if the first one arrived,
 the answer is 200 with that user instead of 201, and 503 `user_pending`
 while it is still being made. `erp tenant create` does this for up to a
-minute. A 409 still means that somebody else has the address.
+minute, and deletes that id when it gives up. A 409 means that somebody else
+has the address (`user_exists`) or the id (`id_taken`).
 
 Invitation mail links to `/accept-invitation?token=…`, recovery mail to
 `/reset-password?token=…`, both on `AUTH_WEB_URL`. The invitation token

@@ -45,14 +45,22 @@ fail() {
   echo "self-hosting smoke test failed: $*" >&2
   exit 1
 }
+answer_start() { head -c 500 "$answer"; }
+# Only the error code of the answer, for a step whose answer may hold a token.
+answer_code() {
+  python3 -c 'import json, re, sys
+code = json.load(sys.stdin)["code"]
+print(code if re.fullmatch("[A-Za-z_]{1,60}", code) else "")' < "$answer" 2> /dev/null || true
+}
 # request <what it is for> <curl arguments>: the answer goes to $answer.
-# Anything but a 2xx ends the test with the status and what the server said.
+# Anything but a 2xx ends the test with the status and what the server said
+# (`said=answer_code` in front: only the code).
 request() {
   local what="$1" status
   shift
   status="$(curl -sS -o "$answer" -w '%{http_code}' "$@" 2> "$answer.error")" \
     || fail "$what: no answer ($(head -c 300 "$answer.error"))"
-  [[ "$status" == 2?? ]] || fail "$what: HTTP $status $(head -c 500 "$answer")"
+  [[ "$status" == 2?? ]] || fail "$what: HTTP $status $("${said:-answer_start}")"
 }
 # read_answer <what it is for> <Python expression over the JSON `answer`>.
 # Never prints the answer itself: it may hold a token.
@@ -75,7 +83,7 @@ request "opening the web app" "$web/"
 request "signing in" -c "$jar" -X POST "$web/auth/sign-in/email" \
   -H "Origin: $web" -H "Content-Type: application/json" \
   -d "{\"email\": \"admin@smoke.test\", \"password\": \"$password\"}"
-request "getting an access token" -b "$jar" -H "Origin: $web" "$web/auth/token"
+said=answer_code request "getting an access token" -b "$jar" -H "Origin: $web" "$web/auth/token"
 token="$(read_answer "getting an access token" 'answer["token"]')"
 request "reading the sample customers" -H "Authorization: Bearer $token" \
   "$web/api/v1/resource/crm.Customer?limit=100"

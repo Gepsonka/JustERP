@@ -1815,6 +1815,9 @@ def render_compose(
     # A lookup whose packet gets lost is repeated after 1 s, not 5 (the
     # repository's docker-compose.yml says why).
     resolver = '    dns_opt: ["timeout:1", "attempts:5"]\n'
+    # The web image is Alpine, whose resolver takes `timeout` for the whole
+    # lookup and spreads the attempts over it.
+    web_resolver = '    dns_opt: ["timeout:5", "attempts:5"]\n'
     return f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
@@ -1903,7 +1906,7 @@ services:
         condition: service_completed_successfully
   web:
     image: {web_tag(dist)}
-{resolver}{web_build}    ports:
+{web_resolver}{web_build}    ports:
       - "8080:80"
     networks:
       default:

@@ -113,8 +113,21 @@ def test_names_the_step_that_failed(
     assert "Traceback" not in result.stderr
 
 
-def test_never_prints_an_answer_that_may_hold_a_token(tmp_path: Path, web: _Web) -> None:
-    web.answers["/auth/token"] = (200, f'{{"tokens": "{TOKEN}"}}')
+@pytest.mark.parametrize(
+    ("status", "body"),
+    [
+        (200, f'{{"tokens": "{TOKEN}"}}'),
+        (500, f'{{"code": "claims_unavailable", "token": "{TOKEN}"}}'),
+        (500, f'{{"code": "{TOKEN}"}}'),
+        (502, TOKEN),
+    ],
+)
+def test_never_prints_an_answer_that_may_hold_a_token(
+    tmp_path: Path, web: _Web, status: int, body: str
+) -> None:
+    web.answers["/auth/token"] = (status, body)
     result = _run(tmp_path, web)
     assert result.returncode == 1
+    assert "getting an access token: " in result.stderr
     assert TOKEN not in result.stdout + result.stderr
+    assert ("claims_unavailable" in result.stderr) == ("claims_unavailable" in body)
