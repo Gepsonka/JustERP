@@ -39,7 +39,7 @@ ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0
 
 pytestmark = pytest.mark.db
 
-TABLES = ("currency_rate", "currency", "uom_conversion", "uom", "country")
+TABLES = ("country", "currency_rate", "currency", "uom_conversion", "uom")
 
 
 async def _make_member(admin: asyncpg.Connection, tag: str, roles: list[str]) -> dict[str, Any]:

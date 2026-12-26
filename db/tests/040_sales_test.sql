@@ -32,12 +32,17 @@ select ok(not has_table_privilege('public', 'sales.item_price',
 
 select has_index('sales', 'quotation', 'quotation_tenant_id_name_key',
   'quotation naming uniqueness index exists');
-select has_index('sales', 'delivery_note', 'ix_delivery_note_sales_order',
+select has_index('sales', 'delivery_note', 'ix_delivery_note_sales_order_fk',
   'delivery note order lookup index exists');
 select has_index('sales', 'delivery_note_line', 'ix_delivery_note_line_order_line',
   'delivery line order-line lookup index exists');
 select has_index('sales', 'item_price', 'ix_item_price_lookup',
   'item price lookup index exists');
+
+-- What the documents below link to.
+insert into crm.customer (id, tenant_id, name, customer_name)
+  values ('22222222-2222-2222-2222-222222222222',
+    '11111111-1111-1111-1111-111111111111', 'CUST-T40-1', 'Tap Customer');
 
 -- Every tenant insert defaults through the engine role; cross-tenant
 -- reads are the engine's concern (scoped by tenant_id in Python).
@@ -73,8 +78,7 @@ select throws_ok(
              '11111111-1111-1111-1111-111111111111')$$,
   '23514'::char(5), null::text, 'bad sales order status rejected by the check');
 
--- Child checks need a stored parent: the parent-existence trigger
--- (23503) fires before the CHECKs below, like the engine write path.
+-- Child rows need a stored parent.
 select lives_ok(
   $$insert into sales.quotation (id, tenant_id, name, customer, valid_until, owner_id, created_by, modified_by)
      values ('33333333-3333-3333-3333-333333333333',

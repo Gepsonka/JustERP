@@ -39,6 +39,7 @@ CREATE TABLE exchange_rates.fetched_rate (
     CONSTRAINT ck_fetched_rate_method CHECK (method IN ('Published', 'Inverted', 'Cross rate')),
     CONSTRAINT ck_fetched_rate_positive CHECK (rate > 0),
     CONSTRAINT ck_fetched_rate_provider CHECK (provider IN ('ECB', 'MNB')),
+    CONSTRAINT ck_fetched_rate_rate_finite CHECK (rate > '-Infinity' AND rate < 'Infinity'),
     CONSTRAINT ck_fetched_rate_rate_type CHECK (rate_type IN ('Mid')),
     CONSTRAINT fetched_rate_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT fetched_rate_docstatus_check CHECK (docstatus IN (0, 1, 2)),
@@ -126,11 +127,11 @@ CREATE TABLE exchange_rates.rate_settings (
     CONSTRAINT rate_settings_tenant_id_name_key UNIQUE (tenant_id, name)
 );
 
-CREATE INDEX ix_fetched_rate_currency_rate_fk ON exchange_rates.fetched_rate (tenant_id, currency_rate);
+CREATE INDEX ix_fetched_rate_currency_rate_fk ON exchange_rates.fetched_rate (tenant_id, currency_rate, id);
 
-CREATE INDEX ix_fetched_rate_from_currency_fk ON exchange_rates.fetched_rate (tenant_id, from_currency);
+CREATE INDEX ix_fetched_rate_from_currency_fk ON exchange_rates.fetched_rate (tenant_id, from_currency, id);
 
-CREATE INDEX ix_fetched_rate_rate_fetch_fk ON exchange_rates.fetched_rate (tenant_id, rate_fetch);
+CREATE INDEX ix_fetched_rate_rate_fetch_fk ON exchange_rates.fetched_rate (tenant_id, rate_fetch, id);
 
 CREATE INDEX ix_fetched_rate_tenant_id ON exchange_rates.fetched_rate (tenant_id);
 
@@ -138,11 +139,11 @@ CREATE UNIQUE INDEX ix_fetched_rate_tenant_id_id ON exchange_rates.fetched_rate 
 
 CREATE INDEX ix_fetched_rate_tenant_id_modified ON exchange_rates.fetched_rate (tenant_id, modified_at DESC, id);
 
-CREATE INDEX ix_fetched_rate_to_currency_fk ON exchange_rates.fetched_rate (tenant_id, to_currency);
+CREATE INDEX ix_fetched_rate_to_currency_fk ON exchange_rates.fetched_rate (tenant_id, to_currency, id);
 
 CREATE UNIQUE INDEX uq_fetched_rate_pair_day ON exchange_rates.fetched_rate (tenant_id, from_currency, to_currency, rate_date) WHERE deleted_at IS NULL;
 
-CREATE INDEX ix_rate_fetch_company_fk ON exchange_rates.rate_fetch (tenant_id, company);
+CREATE INDEX ix_rate_fetch_company_fk ON exchange_rates.rate_fetch (tenant_id, company, id);
 
 CREATE INDEX ix_rate_fetch_tenant_id ON exchange_rates.rate_fetch (tenant_id);
 
@@ -152,9 +153,9 @@ CREATE INDEX ix_rate_fetch_tenant_id_modified ON exchange_rates.rate_fetch (tena
 
 CREATE UNIQUE INDEX uq_rate_fetch_schedule_day ON exchange_rates.rate_fetch (tenant_id, company, expected_date) WHERE started_by = 'Schedule' AND deleted_at IS NULL;
 
-CREATE INDEX ix_rate_settings_base_currency_fk ON exchange_rates.rate_settings (tenant_id, base_currency);
+CREATE INDEX ix_rate_settings_base_currency_fk ON exchange_rates.rate_settings (tenant_id, base_currency, id);
 
-CREATE INDEX ix_rate_settings_company_fk ON exchange_rates.rate_settings (tenant_id, company);
+CREATE INDEX ix_rate_settings_company_fk ON exchange_rates.rate_settings (tenant_id, company, id);
 
 CREATE INDEX ix_rate_settings_tenant_id ON exchange_rates.rate_settings (tenant_id);
 

@@ -32,6 +32,7 @@ fields:
     type: data
     label: Sales order line
     description: UUID of the sales order line this shipment delivers
+    column: { type: uuid } # no link: links may not target child tables
 
   - name: discount_percent
     type: percent
@@ -46,3 +47,16 @@ fields:
   - name: amount
     type: currency
     label: Amount
+
+checks:
+  - name: ck_delivery_note_line_qty_positive
+    expression: qty > 0
+  - name: ck_delivery_note_line_discount_range
+    expression: discount_percent >= 0 AND discount_percent <= 100
+  - name: ck_delivery_note_line_tax_range
+    expression: tax_rate >= 0 AND tax_rate <= 100
+
+indexes:
+  - name: ix_delivery_note_line_order_line
+    columns: [sales_order_line]
+    where: sales_order_line IS NOT NULL AND deleted_at IS NULL

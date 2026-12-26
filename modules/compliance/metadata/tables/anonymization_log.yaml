@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# Who, when, which entity and how many rows, with field names and never values.
+# Append-only: erp_compliance.guards refuses updates and deletes.
+table: compliance.anonymization_log
+description: The audit trail of anonymizations, append-only, so no entity may offer to edit it
+columns:
+  - name: run_id
+    type: link
+    target: compliance.anonymization_run
+    required: true
+    on_delete: cascade
+  - { name: requested_by, type: uuid, required: true }
+  - { name: scope, type: json, default: {} }
+  - { name: entity_key, type: data, required: true }
+  - { name: document_id, type: uuid } # any entity: `entity_key` names it
+  - { name: rows_affected, type: int, default: 0 }
+  - { name: fields, type: multi_select, default: [] }
+  - { name: created_at, type: datetime, required: true }
+checks:
+  - name: ck_anonymization_log_scope_object
+    expression: jsonb_typeof(scope) = 'object'
+  - name: ck_anonymization_log_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_anonymization_log_rows_nonnegative
+    expression: rows_affected >= 0
+indexes:
+  - name: ix_anonymization_log_tenant_created
+    columns: [{ column: created_at, descending: true }]

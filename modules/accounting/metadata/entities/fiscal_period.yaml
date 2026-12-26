@@ -49,3 +49,15 @@ fields:
     read_only: true
     in_list_view: true
     in_filter: true
+
+checks:
+  - name: ck_fiscal_period_range
+    expression: end_date >= start_date
+
+indexes:
+  - name: uq_fiscal_period_year_name
+    columns: [fiscal_year, period_name]
+    unique: true
+    where: deleted_at IS NULL
+  - name: ix_fiscal_period_dates
+    columns: [start_date, end_date]

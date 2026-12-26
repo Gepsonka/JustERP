@@ -180,8 +180,6 @@ async def create_delivery(
     resolved = (
         delivery_id if delivery_id is not None else delivery_id_for(subscription_id, event_id)
     )
-    # The unique key (subscription_id, event_id) has no tenant column: a key
-    # held by another tenant is skipped (DO NOTHING) and never returned.
     row = await upsert(
         connection,
         DELIVERY_LOG,
@@ -192,9 +190,10 @@ async def create_delivery(
             "event_type": event_type,
             "status": "pending",
             "payload": Cast(json.dumps(dict(payload) if payload is not None else {}), "jsonb"),
+            "created_at": NOW,
+            "updated_at": NOW,
         },
         conflict=["subscription_id", "event_id"],
-        tenant_in_conflict=False,
         update=None,
         tenant_id=tenant_id,
     )

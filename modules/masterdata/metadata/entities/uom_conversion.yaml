@@ -28,3 +28,16 @@ fields:
     label: Factor
     required: true
     in_list_view: true
+
+checks:
+  - name: ck_uom_conversion_positive
+    expression: factor > 0
+  - name: ck_uom_conversion_pair
+    expression: from_uom <> to_uom
+
+indexes:
+  # One direction per pair: the service derives the inverse.
+  - name: uq_uom_conversion_pair
+    columns: [from_uom, to_uom]
+    unique: true
+    where: deleted_at IS NULL

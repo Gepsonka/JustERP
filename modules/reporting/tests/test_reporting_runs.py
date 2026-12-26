@@ -10,6 +10,7 @@ reads the id as 404. Formula-injection cells stay inert in CSV.
 
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Any
 from uuid import UUID
 
@@ -66,6 +67,11 @@ async def test_create_run_and_status_flow(seed: dict[str, Any]) -> None:
         status = await _request(app, "GET", f"{RUNS}/{run_id}")
         assert status.status_code == 200, status.text
         assert status.json()["status"] == "pending"
+        # Its results can be downloaded for a week.
+        kept = await admin.fetchval(
+            "SELECT expires_at - created_at FROM reporting.report_run WHERE id = $1", UUID(run_id)
+        )
+        assert abs(kept - timedelta(days=7)) < timedelta(minutes=1)
         # The outbox wake-up row rides in the same transaction.
         pending = await admin.fetchval(
             "SELECT COUNT(*) FROM events.outbox WHERE tenant_id = $1"

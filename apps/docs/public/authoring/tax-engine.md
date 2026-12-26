@@ -130,10 +130,8 @@ provider picks the row whose `valid_from` is on or before the document
 date and whose `valid_to` is empty or on/after it. A submitted document
 keeps its stored tax rows, so history is never recalculated.
 
-Refuse NaN and Infinity by giving every numeric `checks` entry an upper bound
-(`rate >= 0 AND rate <= 100`): Postgres sorts both above every number. `tax_hu`
-itself still has hand-written migrations with an `is_finite_amount` function;
-do not copy that. Use composite `(tenant_id, x)` foreign keys, scope every query by
+Give a rate its range in `checks` (`rate >= 0 AND rate <= 100`); the platform
+refuses NaN and Infinity in every numeric field. Use composite `(tenant_id, x)` foreign keys, scope every query by
 `tenant_id`, keep client roles without grants, and seed tenant
 rows from `on_install` idempotently. Add a module migration, never a
 platform migration.

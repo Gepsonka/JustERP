@@ -21,6 +21,7 @@
   "accounting.Account.fields.is_group.label": "Csoport",
   "accounting.Account.fields.currency.label": "Pénznem",
   "accounting.Account.fields.disabled.label": "Letiltva",
+  "accounting.Account.fields.is_system.label": "Rendszer által létrehozott",
   "accounting.GLEntry.label": "Főkönyvi tétel",
   "accounting.GLEntry.fields.account.label": "Számla",
   "accounting.GLEntry.fields.posting_date.label": "Könyvelési dátum",

@@ -14,7 +14,7 @@ field permission levels and hidden fields apply exactly like the list.
 from __future__ import annotations
 
 import json
-from datetime import UTC, date, datetime, time, timedelta
+from datetime import UTC, date, datetime, time
 from typing import Any
 from uuid import UUID
 
@@ -409,7 +409,7 @@ async def run_import(
         done_rows=created + updated,
         failed_rows=failed,
         summary=summary,
-        expires_at=_expiry(),
+        expires_at=limits.result_expiry(),
     )
     return {
         "job_id": str(job_id),
@@ -591,7 +591,7 @@ async def start_export(
         total_rows=total,
         done_rows=total,
         summary={"rows": total, "format": file_format, "truncated": truncated},
-        expires_at=_expiry(),
+        expires_at=limits.result_expiry(),
     )
     return {
         "job_id": str(job["id"]),
@@ -614,10 +614,6 @@ def _export_cell(value: Any) -> str:
 
         return _json.dumps(value, default=str)
     return str(value)
-
-
-def _expiry() -> datetime:
-    return datetime.now(UTC) + timedelta(days=limits.RESULT_TTL_DAYS)
 
 
 # ---------------------------------------------------------------------------

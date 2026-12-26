@@ -1,0 +1,22 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+table: notifications.notification
+description: One inbox row per recipient; the inbox API reads only the caller's own rows
+columns:
+  - { name: user_id, type: uuid, required: true }
+  - { name: template, type: data, required: true }
+  - { name: subject, type: text, required: true }
+  - { name: body_text, type: text, required: true }
+  - { name: body_html, type: text }
+  - { name: link_entity, type: data }
+  - { name: link_id, type: uuid } # any entity: `link_entity` names it
+  - { name: read_at, type: datetime }
+  - { name: created_at, type: datetime, required: true }
+indexes:
+  - name: ix_notification_inbox
+    columns:
+      - user_id
+      - { column: created_at, descending: true }
+      - { column: id, descending: true }
+  - name: ix_notification_unread
+    columns: [user_id]
+    where: read_at IS NULL
