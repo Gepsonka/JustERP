@@ -150,6 +150,8 @@ describe("<FormView> workflow transitions", () => {
     signInAs("Sales User");
     await user.click(await screen.findByRole("button", { name: "Submit for Approval" }));
     expect(await screen.findByText(/The limit is missing. Save the customer again/)).toBeVisible();
+    // The form's own text for a field that is not on the page would say less.
+    expect(screen.queryByText(/not shown here/)).not.toBeInTheDocument();
   });
 
   it("names the field when the server only calls its value invalid", async () => {
