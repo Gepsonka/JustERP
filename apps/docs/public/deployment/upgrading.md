@@ -40,6 +40,75 @@ explicit **first** save of `simple` with no later edit, so such a row also
 becomes empty and starts using its country pack’s suggested provider. This
 limitation is documented on the column and checked by pgTAP `052`.
 
+## Amended foreign-currency invoices (issue #436)
+
+Before this fix, amending a cancelled invoice in a foreign currency gave a
+draft in the base currency at rate 1, with the same numbers: a 100 EUR
+invoice became a 100 USD one. The upgrade does not change stored invoices.
+This read-only query lists the amendments whose currency or rate differs from
+the invoice they were amended from:
+
+```sql
+WITH invoices AS (
+    SELECT 'sales' AS kind, tenant_id, name, docstatus, deleted_at,
+           currency_code, exchange_rate
+    FROM invoicing.sales_invoice
+    UNION ALL
+    SELECT 'purchase', tenant_id, name, docstatus, deleted_at,
+           currency_code, exchange_rate
+    FROM invoicing.purchase_invoice
+)
+SELECT a.tenant_id, a.kind, a.docstatus,
+       o.name AS original, o.currency_code, o.exchange_rate,
+       a.name AS amendment,
+       a.currency_code AS amended_currency, a.exchange_rate AS amended_rate
+FROM invoices a
+JOIN invoices o
+  ON o.tenant_id = a.tenant_id AND o.kind = a.kind AND o.docstatus = 2
+ AND starts_with(a.name, o.name || '-')
+ AND substr(a.name, length(o.name) + 1) ~ '^(-[0-9]+)+$'
+WHERE a.deleted_at IS NULL
+  AND (a.currency_code, a.exchange_rate)
+      IS DISTINCT FROM (o.currency_code, o.exchange_rate)
+ORDER BY a.tenant_id, a.name;
+```
+
+`docstatus` is the amendment's: 0 draft, 1 submitted (posted to the ledger),
+2 cancelled. A listed invoice is not necessarily wrong: someone may have
+changed the currency or rate on purpose. An amendment made after the tenant's
+base currency changed is listed too, although its new rate is correct. A wrong
+amendment that was cancelled since stays listed with `docstatus` 2 and needs no
+action. For a wrong one:
+
+- **Draft:** delete it and amend the original again. If you edit it instead,
+  set both the currency and the rate.
+- **Submitted:** cancel the payments against it, cancel it, then amend the
+  **original** again. Amending the wrong invoice would copy its wrong values.
+
+An amended **payment** kept its rate even when the tenant's base currency had
+changed since the original, and posted it against the new one. This query lists
+the posted ones:
+
+```sql
+SELECT a.tenant_id, a.docstatus, o.name AS original, o.base_currency,
+       a.name AS amendment, a.base_currency AS amended_base,
+       a.currency_code, a.exchange_rate
+FROM payments.payment_entry a
+JOIN payments.payment_entry o
+  ON o.tenant_id = a.tenant_id AND o.docstatus = 2
+ AND starts_with(a.name, o.name || '-')
+ AND substr(a.name, length(o.name) + 1) ~ '^(-[0-9]+)+$'
+WHERE a.deleted_at IS NULL AND a.docstatus <> 0
+  AND a.base_currency IS DISTINCT FROM o.base_currency
+  AND a.currency_code <> a.base_currency
+  AND a.exchange_rate = o.exchange_rate
+ORDER BY a.tenant_id, a.name;
+```
+
+Cancel a wrong one and amend the **original** again. A draft amendment made
+before the upgrade still holds the copied rate and does not show here: if the
+base currency changed, check its rate before you submit it.
+
 ## Verify metadata after an upgrade
 
 Compile every installed entity for every tenant; the command exits non-zero

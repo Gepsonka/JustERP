@@ -69,10 +69,14 @@ import logging
 import time
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Any, Final, Literal, Protocol, TypeVar, runtime_checkable
+from typing import TYPE_CHECKING, Any, Final, Literal, Protocol, TypeVar, runtime_checkable
 from uuid import UUID
 
 from erp_core.errors import ValidationError
+
+if TYPE_CHECKING:
+    from erp_core.modules.features import FeaturesView
+    from erp_core.services import ServiceRegistry
 
 __all__ = [
     "HOOK_EVENTS",
@@ -151,6 +155,30 @@ class HookContext(Protocol):
 
     tenant_id: UUID
     user_id: UUID | None
+
+    @property
+    def provided_fields(self) -> frozenset[str]:
+        """Fields a new document already has a value for.
+
+        What the client sent on a create, or what an amendment copied,
+        tables with rows included. A default may only fill the others.
+        """
+        ...
+
+    @property
+    def amended_from(self) -> Mapping[str, Any] | None:
+        """On an amendment, the header of the cancelled original; else ``None``."""
+        ...
+
+    @property
+    def features(self) -> FeaturesView:
+        """The tenant's feature view (``ARCHITECTURE.md`` section 9.12)."""
+        ...
+
+    @property
+    def services(self) -> ServiceRegistry:
+        """The process-wide services; ``optional(name)`` never raises."""
+        ...
 
     async def get(self, entity: str, document_id: Any) -> Any:
         """Load one document the user is allowed to see."""

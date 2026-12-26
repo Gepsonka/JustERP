@@ -90,6 +90,17 @@ class PurchasingModule(Module):
             "on_cancel",
             purchasing_hooks.reverse_receipt_on_cancel,
         )
+        # Server-managed values an amendment must not carry over.
+        ctx.hooks.register(
+            purchasing_hooks.ORDER,
+            "before_insert",
+            purchasing_hooks.draft_order_status_before_insert,
+        )
+        ctx.hooks.register(
+            purchasing_hooks.RECEIPT,
+            "before_insert",
+            purchasing_hooks.drop_receipt_stock_link_before_insert,
+        )
         ctx.routers.add(purchasing_api.router)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:

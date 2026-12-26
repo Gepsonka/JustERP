@@ -57,6 +57,8 @@ __all__ = [
     "STOCK_ENTRY",
     "cancel_order_on_cancel",
     "check_order_before_transition",
+    "draft_order_status_before_insert",
+    "drop_receipt_stock_link_before_insert",
     "guard_order_status_before_update",
     "lock_order",
     "normalize_order_currency",
@@ -295,9 +297,8 @@ async def normalize_order_currency(doc: Any, ctx: Any) -> None:
         return
     connection, tenant_id, document_id = _request_state(ctx)
     code = str(doc.get("currency_code") or "").strip().upper()
-    # An amendment provides nothing: it keeps the currency it copied.
-    provided: frozenset[str] = getattr(ctx, "provided_fields", frozenset())
-    if document_id is None and provided and "currency_code" not in provided:
+    # Not the metadata default; an amendment keeps the currency it copied.
+    if document_id is None and "currency_code" not in ctx.provided_fields:
         code = ""
     if not code:
         code = await approval.base_currency(ctx, connection, tenant_id=tenant_id)
@@ -328,8 +329,7 @@ async def recompute_order_totals_after_insert(doc: Any, ctx: Any) -> None:
         connection,
         tenant_id=tenant_id,
         order_id=order_id,
-        # Only an amendment provides nothing.
-        amended=not ctx.provided_fields,
+        amended=ctx.amended_from is not None,
     )
     if isinstance(doc, dict):
         doc.update(stored)
@@ -540,6 +540,20 @@ def _items_service(services: Any) -> Any:
     if service is None:
         raise errors.IntegrationError(f"{ITEMS_SERVICE} is not registered; is Inventory installed?")
     return service
+
+
+async def draft_order_status_before_insert(doc: Any, ctx: Any) -> None:
+    """A new order is Draft; an amendment would copy the Cancelled status (#436)."""
+    del ctx
+    if isinstance(doc, dict):
+        doc["status"] = "Draft"
+
+
+async def drop_receipt_stock_link_before_insert(doc: Any, ctx: Any) -> None:
+    """A new receipt has posted no stock; an amendment would copy the link (#436)."""
+    del ctx
+    if isinstance(doc, dict):
+        doc["stock_entry"] = None
 
 
 async def guard_order_status_before_update(doc: Any, ctx: Any) -> None:

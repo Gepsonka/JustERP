@@ -34,6 +34,7 @@ from erp_api.resource.children import (
     _child_request,
     _copy_child_rows,
     _delete_child_rows,
+    _has_child_rows,
     _require_parent_entity,
 )
 from erp_api.resource.common import (
@@ -560,7 +561,25 @@ async def amend_document(
     initial_state = first_state_with(bundle.entity.workflow, 0) if bundle.entity.workflow else None
     if initial_state is not None:
         doc["workflow_state"] = initial_state
-    ctx = RequestHookContext(tenant_id=engine.tenant_id, user_id=engine.user_id, engine=engine)
+    # Hooks must not default over what is copied (#436). Rows are copied after
+    # the insert, so they are counted here.
+    copied = {key for key, value in source.items() if value != ""}
+    child_bundles = {
+        field_name: await _child_request(engine, child_key)
+        for field_name, child_key in spec.child_targets.items()
+    }
+    for field_name, child_bundle in child_bundles.items():
+        if await _has_child_rows(
+            engine, child_bundle=child_bundle, parent_id=document_id, parent_field=field_name
+        ):
+            copied.add(field_name)
+    ctx = RequestHookContext(
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        engine=engine,
+        provided_fields=frozenset(copied),
+        amended_from=current,
+    )
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )
@@ -605,8 +624,7 @@ async def amend_document(
     ctx.document_id = amended_id
     # The amendment owns its own rows: copy each table field so editing
     # the draft never touches the cancelled original's children.
-    for field_name, child_key in spec.child_targets.items():
-        child_bundle = await _child_request(engine, child_key)
+    for field_name, child_bundle in child_bundles.items():
         await _copy_child_rows(
             engine,
             child_bundle=child_bundle,
