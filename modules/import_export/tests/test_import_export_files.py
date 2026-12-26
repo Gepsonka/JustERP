@@ -25,11 +25,13 @@ from fastapi import FastAPI
 from test_import_export_access import _download, _export, _run, _uploaded
 from test_import_export_transfer import (
     ADMIN_DSN,
+    CSV_TWO_ROWS,
     EXPORT,
     IMPORT,
     _app_for,
     _close_engine_pool,  # noqa: F401 autouse fixture of the transfer suite
     _request,
+    _upload,
     _widget_count,
     seed,  # noqa: F401 the transfer suite's fixture
 )
@@ -155,7 +157,11 @@ async def test_no_file_is_written_during_an_anonymization(
     await _enable(db, tenant_id)
     async with db.transaction(), asyncio.timeout(30):
         await forget_files(TenantConnection(db, tenant_id), tenant_id=tenant_id)
-        for refused in (await _request(app, "POST", EXPORT, json={}), await _run(app, upload_id)):
+        for refused in (
+            await _upload(app, CSV_TWO_ROWS, "w.csv"),
+            await _request(app, "POST", EXPORT, json={}),
+            await _run(app, upload_id),
+        ):
             assert refused.status_code == 409, refused.text
             assert refused.json()["details"]["reason"] == "anonymizing"
     assert (await _request(app, "POST", EXPORT, json={})).status_code == 201

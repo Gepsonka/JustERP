@@ -29,7 +29,7 @@ const PREVIEW = {
     failed_rows: 0,
     expires_at: new Date(Date.now() + 86_400_000).toISOString(),
     summary: null,
-    has_result: false,
+    available: false,
   },
   columns: ["Customer name", "Email", "Phone"],
   suggested_mapping: { "Customer name": "customer_name", Email: "email", Phone: null },

@@ -295,11 +295,38 @@ async def test_a_file_is_gone_with_a_field_or_record_it_shows(
     assert (await _download(manager, names)).status_code == 404
 
 
+async def test_a_file_is_gone_when_a_record_moves_out_of_sight(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    """The rule stays the same here, the record no longer matches it."""
+    admin = _app_for(seed["tenant_a"])
+    widget = await _add_widget(admin, "Handed over", email="mine@example.com")
+    await _add_rule(
+        catalog,
+        "Sales Manager",
+        ["read"],
+        {"field": "email", "op": "=", "value": "mine@example.com"},
+    )
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _export(manager)
+    assert (await _download(manager, job_id)).status_code == 200
+    moved = await _request(
+        admin,
+        "PATCH",
+        f"{DOCS}/{widget['id']}",
+        json={"version": widget["version"], "email": "theirs@example.com"},
+    )
+    assert moved.status_code == 200, moved.text
+    assert (await _download(manager, job_id)).status_code == 404
+
+
 async def test_a_file_is_gone_when_the_right_shrinks_to_own_records(
     seed: dict[str, Any],  # noqa: F811
     catalog: asyncpg.Connection,
 ) -> None:
-    await _add_widget(_app_for(seed["tenant_a"]), "Theirs")
+    admin = _app_for(seed["tenant_a"])
+    theirs = await _add_widget(admin, "Theirs")
     both = _app_for(seed["viewer"], roles=("Visitor", "Sales Manager"))
     await _add_widget(both, "Mine")
     everything = await _export(both)
@@ -309,6 +336,12 @@ async def test_a_file_is_gone_when_the_right_shrinks_to_own_records(
     await _set_right(catalog, "Sales Manager", "export", True, own=True)
     assert (await _download(both, everything)).status_code == 404
     assert (await _download(both, mine)).status_code == 200
+    # The file still shows the record of somebody else after it was deleted.
+    deleted = await _request(
+        admin, "DELETE", f"{DOCS}/{theirs['id']}", json={"version": theirs["version"]}
+    )
+    assert deleted.status_code in (200, 204), deleted.text
+    assert (await _download(both, everything)).status_code == 404
 
 
 async def test_the_status_says_whether_the_file_is_available(
