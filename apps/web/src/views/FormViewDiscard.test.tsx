@@ -499,7 +499,8 @@ describe("<FormView> Discard", () => {
 
     await changeAndDiscard(user, "Title", "Untitled");
     expect(field("Note")).toHaveValue("");
-    expect(screen.queryByLabelText("Item row 1")).not.toBeInTheDocument();
+    // Not the row as such: an untouched empty one may be on offer.
+    expect(screen.queryByDisplayValue("Nut")).not.toBeInTheDocument();
     expect(await nextWrite(user, backend)).toEqual({ title: "Untitled" });
   });
 
