@@ -18,6 +18,7 @@ import pytest
 import pytest_asyncio
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs
+from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.metadata import custom_fields as service
 from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_core.testing.schema import create_entity_table
@@ -56,6 +57,7 @@ async def ctx(admin: asyncpg.Connection) -> AsyncIterator[DetachedContext]:
         " VALUES ($1, 'tcf', 'tcf.item', 'Item') ON CONFLICT (key) DO NOTHING",
         ENTITY,
     )
+    mark_catalog_hooks_stale()  # so the new table is audited
     pool = await asyncpg.create_pool(DSN, min_size=1, max_size=2, statement_cache_size=0)
     try:
         yield DetachedContext(tenant_id=tenant_id, event_id=None, engine_pool=pool)
@@ -67,6 +69,7 @@ async def ctx(admin: asyncpg.Connection) -> AsyncIterator[DetachedContext]:
         )
         await admin.execute("DELETE FROM meta.entity WHERE key = $1", ENTITY)
         await admin.execute("DROP SCHEMA tcf CASCADE")
+        mark_catalog_hooks_stale()
         await admin.execute("DELETE FROM core.tenant WHERE id = $1", tenant_id)
         await admin.execute("DELETE FROM audit.change_log WHERE tenant_id = $1", tenant_id)
 
