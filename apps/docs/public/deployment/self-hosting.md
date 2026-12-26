@@ -249,8 +249,16 @@ again (platform first, then modules; never against a shared database).
 `erp tenant create` provisions the admin user through the sidecar, so it
 needs `AUTH_INTERNAL_URL` and `AUTH_INTERNAL_SECRET` (or
 `--auth-internal-url`; add `--allow-remote` for a non-local sidecar).
+Right after a start it waits up to a minute for the sidecar and says so.
 `--with-sample-data` loads each enabled module's `demo/*.yaml` rows once
 per tenant on the same `DATABASE_URL`.
+
+The Compose files set `dns_opt: ["timeout:1", "attempts:5"]` on the JustERP
+services, and the Helm chart sets the same as `dnsConfig`. A name lookup whose
+packet gets lost is then repeated after 1 second. The usual 5 seconds are as
+long as the services wait for each other, and Podman's name server loses
+lookups while containers start and stop (aardvark-dns before 1.11, which
+Ubuntu 24.04 ships). Keep the setting if you write your own files.
 
 ## Upgrading
 
