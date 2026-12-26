@@ -43,8 +43,9 @@ async def report() -> AsyncIterator[dict[str, UUID]]:
         ids["tenant"],
     )
     await admin.execute(
-        "INSERT INTO reporting.report_run (id, tenant_id, name, report_id, entity_key)"
-        " VALUES ($1, $2, 'RUN-357', $3, 'crm.Customer')",
+        "INSERT INTO reporting.report_run "
+        " (id, tenant_id, name, report_id, entity_key, expires_at)"
+        " VALUES ($1, $2, 'RUN-357', $3, 'crm.Customer', now())",
         ids["run"],
         ids["tenant"],
         ids["report"],

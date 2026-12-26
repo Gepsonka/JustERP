@@ -1,213 +1,287 @@
--- Payments module storage (issue #61, ARCHITECTURE.md §20).
+-- payments: init
 --
--- Strict absence: every table the optional `payments` module owns lives
--- here under schema `payments`. Payment Entry is a submittable document
--- whose allocated child rows settle Sales/Purchase Invoices; submitting
--- posts one balanced voucher through `accounting.posting` and moves each
--- invoice's outstanding amount through the invoicing service. Bank
--- Account, Bank Statement and Bank Statement Line model imported bank
--- statements and their reconciliation against payments.
---
--- Forward-only: created through `core.create_entity_table` so standard
--- columns, grants, lifecycle guards, version bumps and the
--- audit trigger stay consistent. No foreign keys to other modules'
--- tables: accounting and invoicing are hard dependencies of the module
--- at the build level, but their rows are validated through services and
--- the database guards below, never joined into the schema ownership.
+-- Generated from modules/payments/metadata by `erp db revision payments`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-set lock_timeout = '5s';
+SET LOCAL lock_timeout = '5s';
 
-create schema if not exists payments;
+CREATE SCHEMA IF NOT EXISTS payments;
 
--- Finiteness predicate for the money columns below (NaN defeats every
--- comparison it touches). IMMUTABLE so CHECK constraints may use it.
-create or replace function payments.is_finite_amount(value numeric)
-returns boolean language sql immutable as $$
-  select value <> 'NaN'::numeric
-    and value < 'Infinity'::numeric
-    and value > '-Infinity'::numeric
-$$;
+CREATE TABLE payments.bank_account (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    bank_name TEXT NOT NULL,
+    account_number TEXT,
+    iban TEXT,
+    account UUID NOT NULL,
+    currency_code TEXT DEFAULT 'USD' NOT NULL,
+    active BOOLEAN DEFAULT TRUE NOT NULL,
+    CONSTRAINT bank_account_pkey PRIMARY KEY (id),
+    CONSTRAINT bank_account_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT bank_account_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT bank_account_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-revoke all on function payments.is_finite_amount(numeric)
-  from public;
+CREATE TABLE payments.bank_statement (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    bank_account UUID NOT NULL,
+    statement_date DATE NOT NULL,
+    period_start DATE,
+    period_end DATE,
+    opening_balance NUMERIC DEFAULT 0 NOT NULL,
+    closing_balance NUMERIC DEFAULT 0 NOT NULL,
+    currency_code TEXT DEFAULT 'USD' NOT NULL,
+    source_file_name TEXT,
+    source_hash TEXT,
+    imported_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT bank_statement_pkey PRIMARY KEY (id),
+    CONSTRAINT bank_statement_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT bank_statement_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT bank_statement_tenant_id_name_key UNIQUE (tenant_id, name),
+    CONSTRAINT ck_bank_statement_closing CHECK (abs(closing_balance) < 10000000000000000),
+    CONSTRAINT ck_bank_statement_closing_balance_finite CHECK (closing_balance > '-Infinity' AND closing_balance < 'Infinity'),
+    CONSTRAINT ck_bank_statement_opening CHECK (abs(opening_balance) < 10000000000000000),
+    CONSTRAINT ck_bank_statement_opening_balance_finite CHECK (opening_balance > '-Infinity' AND opening_balance < 'Infinity'),
+    CONSTRAINT ck_bank_statement_period CHECK (period_start IS NULL OR period_end IS NULL OR period_end >= period_start)
+);
 
--- Payment Settings: the per-tenant singleton with the account the
--- unallocated part of a payment posts to (customer advance / supplier
--- advance / clearing). Every field is optional in the database; a
--- payment with no remainder submits without it, a remainder without it
--- is refused with a clear error before anything posts.
-select core.create_entity_table('payments', 'payment_settings', false);
+CREATE TABLE payments.bank_statement_line (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    bank_account UUID NOT NULL,
+    statement UUID NOT NULL,
+    line_date DATE NOT NULL,
+    description TEXT NOT NULL,
+    amount NUMERIC NOT NULL,
+    currency_code TEXT DEFAULT 'USD' NOT NULL,
+    reference TEXT,
+    status TEXT DEFAULT 'Unmatched' NOT NULL,
+    payment_entry UUID,
+    matched_amount NUMERIC DEFAULT 0 NOT NULL,
+    fingerprint TEXT NOT NULL,
+    CONSTRAINT bank_statement_line_pkey PRIMARY KEY (id),
+    CONSTRAINT bank_statement_line_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT bank_statement_line_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT bank_statement_line_tenant_id_name_key UNIQUE (tenant_id, name),
+    CONSTRAINT ck_bank_statement_line_amount CHECK (amount <> 0 AND abs(amount) < 10000000000000000),
+    CONSTRAINT ck_bank_statement_line_amount_finite CHECK (amount > '-Infinity' AND amount < 'Infinity'),
+    CONSTRAINT ck_bank_statement_line_matched CHECK (matched_amount >= 0 AND matched_amount <= abs(amount)),
+    CONSTRAINT ck_bank_statement_line_matched_amount_finite CHECK (matched_amount > '-Infinity' AND matched_amount < 'Infinity'),
+    CONSTRAINT ck_bank_statement_line_status CHECK (status IN ('Unmatched', 'Matched'))
+);
 
-alter table payments.payment_settings
-  add column advance_account uuid,
-  add column exchange_gain_loss_account uuid;
+CREATE TABLE payments.payment_allocation (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    parent_id UUID NOT NULL,
+    parent_field TEXT NOT NULL,
+    idx INTEGER DEFAULT 0 NOT NULL,
+    invoice_type TEXT NOT NULL,
+    invoice UUID NOT NULL,
+    invoice_name TEXT,
+    allocated_amount NUMERIC NOT NULL,
+    invoice_base_amount NUMERIC DEFAULT 0 NOT NULL,
+    CONSTRAINT payment_allocation_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_payment_allocation_allocated_amount_finite CHECK (allocated_amount > '-Infinity' AND allocated_amount < 'Infinity'),
+    CONSTRAINT ck_payment_allocation_amount CHECK (allocated_amount > 0 AND allocated_amount < 10000000000000000),
+    CONSTRAINT ck_payment_allocation_invoice_base CHECK (invoice_base_amount >= 0 AND invoice_base_amount < 10000000000000000),
+    CONSTRAINT ck_payment_allocation_invoice_base_amount_finite CHECK (invoice_base_amount > '-Infinity' AND invoice_base_amount < 'Infinity'),
+    CONSTRAINT ck_payment_allocation_invoice_type CHECK (invoice_type IN ('Sales Invoice', 'Purchase Invoice')),
+    CONSTRAINT payment_allocation_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT payment_allocation_docstatus_check CHECK (docstatus IN (0, 1, 2))
+);
 
-select core.make_singleton('payments', 'payment_settings');
+CREATE TABLE payments.payment_entry (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    payment_type TEXT DEFAULT 'Receive' NOT NULL,
+    party TEXT NOT NULL,
+    posting_date DATE NOT NULL,
+    payment_account UUID NOT NULL,
+    bank_account UUID,
+    amount NUMERIC NOT NULL,
+    currency_code TEXT DEFAULT 'USD' NOT NULL,
+    exchange_rate NUMERIC,
+    base_currency TEXT DEFAULT 'USD' NOT NULL,
+    reference TEXT,
+    status TEXT DEFAULT 'Draft' NOT NULL,
+    unallocated_amount NUMERIC DEFAULT 0 NOT NULL,
+    remarks TEXT,
+    CONSTRAINT payment_entry_pkey PRIMARY KEY (id),
+    CONSTRAINT ck_payment_entry_amount CHECK (amount > 0 AND amount < 10000000000000000),
+    CONSTRAINT ck_payment_entry_amount_finite CHECK (amount > '-Infinity' AND amount < 'Infinity'),
+    CONSTRAINT ck_payment_entry_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity'),
+    CONSTRAINT ck_payment_entry_payment_type CHECK (payment_type IN ('Receive', 'Pay')),
+    CONSTRAINT ck_payment_entry_rate CHECK (exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)),
+    CONSTRAINT ck_payment_entry_status CHECK (status IN ('Draft', 'Submitted', 'Cancelled')),
+    CONSTRAINT ck_payment_entry_unallocated CHECK (unallocated_amount >= 0 AND unallocated_amount <= amount),
+    CONSTRAINT ck_payment_entry_unallocated_amount_finite CHECK (unallocated_amount > '-Infinity' AND unallocated_amount < 'Infinity'),
+    CONSTRAINT payment_entry_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT payment_entry_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT payment_entry_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
--- Payment Entry: money received from a customer or paid to a supplier.
--- `payment_type` decides the direction and which invoice kind the
--- allocations may name. `status` is server-managed (Draft -> Submitted,
--- Cancelled on cancel); `unallocated_amount` is the part posted to the
--- advance account (read-only, filled at submit).
-select core.create_entity_table('payments', 'payment_entry', false);
+CREATE TABLE payments.payment_settings (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    advance_account UUID,
+    exchange_gain_loss_account UUID,
+    CONSTRAINT payment_settings_pkey PRIMARY KEY (id),
+    CONSTRAINT payment_settings_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT payment_settings_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT payment_settings_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-alter table payments.payment_entry
-  add column payment_type text not null default 'Receive'
-    constraint ck_payment_entry_type check (payment_type in ('Receive', 'Pay')),
-  add column party text not null,
-  add column posting_date date not null,
-  add column payment_account uuid not null,
-  add column bank_account uuid,
-  add column amount numeric not null
-    constraint ck_payment_entry_amount check (
-      payments.is_finite_amount(amount) and amount > 0 and amount < 10000000000000000),
-  add column currency_code text not null default 'USD',
-  add column exchange_rate numeric
-    constraint ck_payment_entry_rate check (
-      exchange_rate is null
-      or (payments.is_finite_amount(exchange_rate) and exchange_rate > 0)),
-  add column base_currency text not null default 'USD',
-  add column reference text,
-  add column status text not null default 'Draft'
-    constraint ck_payment_entry_status
-    check (status in ('Draft', 'Submitted', 'Cancelled')),
-  add column unallocated_amount numeric not null default 0
-    constraint ck_payment_entry_unallocated check (
-      payments.is_finite_amount(unallocated_amount)
-      and unallocated_amount >= 0
-      and unallocated_amount <= amount),
-  add column remarks text;
+CREATE INDEX ix_bank_account_account_fk ON payments.bank_account (tenant_id, account, id);
 
-create index if not exists ix_payment_entry_party
-  on payments.payment_entry (tenant_id, party);
-create index if not exists ix_payment_entry_posting_date
-  on payments.payment_entry (tenant_id, posting_date desc);
-create index if not exists ix_payment_entry_bank_account
-  on payments.payment_entry (tenant_id, bank_account)
-  where bank_account is not null;
-create index if not exists ix_payment_entry_payment_account
-  on payments.payment_entry (tenant_id, payment_account);
+CREATE INDEX ix_bank_account_tenant_id ON payments.bank_account (tenant_id);
 
--- Payment Allocation: one invoice settled by a payment. `invoice_type`
--- picks the invoice entity; the invoice id stays a plain UUID so the
--- optional payments module never owns the invoice tables. The database
--- guard below refuses a row above the payment amount, above the invoice
--- outstanding amount, a cancelled/draft invoice, or an invoice in
--- another currency, whatever code writes it.
-select core.create_entity_table('payments', 'payment_allocation', true);
+CREATE UNIQUE INDEX ix_bank_account_tenant_id_id ON payments.bank_account (tenant_id, id);
 
-alter table payments.payment_allocation
-  add column invoice_type text not null
-    constraint ck_payment_allocation_invoice_type
-    check (invoice_type in ('Sales Invoice', 'Purchase Invoice')),
-  add column invoice uuid not null,
-  add column invoice_name text,
-  add column allocated_amount numeric not null
-    constraint ck_payment_allocation_amount check (
-      payments.is_finite_amount(allocated_amount)
-      and allocated_amount > 0
-      and allocated_amount < 10000000000000000),
-  add column invoice_base_amount numeric not null default 0
-    constraint ck_payment_allocation_invoice_base check (
-      payments.is_finite_amount(invoice_base_amount)
-      and invoice_base_amount >= 0
-      and invoice_base_amount < 10000000000000000);
+CREATE INDEX ix_bank_account_tenant_id_modified ON payments.bank_account (tenant_id, modified_at DESC, id);
 
-create unique index if not exists uq_payment_allocation_invoice
-  on payments.payment_allocation (tenant_id, parent_id, parent_field, invoice)
-  where deleted_at is null;
-create index if not exists ix_payment_allocation_invoice
-  on payments.payment_allocation (tenant_id, invoice);
+CREATE INDEX ix_bank_statement_date ON payments.bank_statement (tenant_id, bank_account, statement_date DESC);
 
--- Bank Account: the tenant's real-world bank/cash account, linked to a
--- chart account. `account` is the GL account postings and the
--- reconciliation balance use; `iban`/`account_number` identify it on a
--- statement.
-select core.create_entity_table('payments', 'bank_account', false);
+CREATE INDEX ix_bank_statement_tenant_id ON payments.bank_statement (tenant_id);
 
-alter table payments.bank_account
-  add column bank_name text not null,
-  add column account_number text,
-  add column iban text,
-  add column account uuid not null,
-  add column currency_code text not null default 'USD',
-  add column active boolean not null default true;
+CREATE UNIQUE INDEX ix_bank_statement_tenant_id_id ON payments.bank_statement (tenant_id, id);
 
-create index if not exists ix_bank_account_account
-  on payments.bank_account (tenant_id, account);
+CREATE INDEX ix_bank_statement_tenant_id_modified ON payments.bank_statement (tenant_id, modified_at DESC, id);
 
--- Bank Statement: one imported batch for a bank account. `source_hash`
--- makes re-importing the same file idempotent: the same hash for the
--- same bank account returns the existing statement instead of a copy.
--- `closing_balance` is what the bank says the account held; the
--- reconciliation report compares it with the GL balance.
-select core.create_entity_table('payments', 'bank_statement', false);
+CREATE UNIQUE INDEX uq_bank_statement_source ON payments.bank_statement (tenant_id, bank_account, source_hash) WHERE source_hash IS NOT NULL AND deleted_at IS NULL;
 
-alter table payments.bank_statement
-  add column bank_account uuid not null,
-  add column statement_date date not null,
-  add column period_start date,
-  add column period_end date,
-  add column opening_balance numeric not null default 0
-    constraint ck_bank_statement_opening check (
-      payments.is_finite_amount(opening_balance)
-      and abs(opening_balance) < 10000000000000000),
-  add column closing_balance numeric not null default 0
-    constraint ck_bank_statement_closing check (
-      payments.is_finite_amount(closing_balance)
-      and abs(closing_balance) < 10000000000000000),
-  add column currency_code text not null default 'USD',
-  add column source_file_name text,
-  add column source_hash text,
-  add column imported_at timestamptz not null default now(),
-  add constraint ck_bank_statement_period check (
-    period_start is null or period_end is null or period_end >= period_start);
+CREATE INDEX ix_bank_statement_line_bank_account_fk ON payments.bank_statement_line (tenant_id, bank_account, id);
 
-create unique index if not exists uq_bank_statement_source
-  on payments.bank_statement (tenant_id, bank_account, source_hash)
-  where source_hash is not null and deleted_at is null;
-create index if not exists ix_bank_statement_date
-  on payments.bank_statement (tenant_id, bank_account, statement_date desc);
+CREATE INDEX ix_bank_statement_line_payment_entry_fk ON payments.bank_statement_line (tenant_id, payment_entry, id);
 
--- Bank Statement Line: one transaction of an imported statement. The
--- amount is signed (deposit positive, withdrawal negative), `status`
--- moves Unmatched -> Matched, and a matched line is locked by the
--- module's write hook. `fingerprint` deduplicates identical rows on retry.
-select core.create_entity_table('payments', 'bank_statement_line', false);
+CREATE INDEX ix_bank_statement_line_status ON payments.bank_statement_line (tenant_id, statement, status);
 
-alter table payments.bank_statement_line
-  add column bank_account uuid not null,
-  add column statement uuid not null,
-  add column line_date date not null,
-  add column description text not null,
-  add column amount numeric not null
-    constraint ck_bank_statement_line_amount check (
-      payments.is_finite_amount(amount)
-      and amount <> 0
-      and abs(amount) < 10000000000000000),
-  add column currency_code text not null default 'USD',
-  add column reference text,
-  add column status text not null default 'Unmatched'
-    constraint ck_bank_statement_line_status
-    check (status in ('Unmatched', 'Matched')),
-  add column payment_entry uuid,
-  add column matched_amount numeric not null default 0
-    constraint ck_bank_statement_line_matched check (
-      payments.is_finite_amount(matched_amount)
-      and matched_amount >= 0
-      and matched_amount <= abs(amount)),
-  add column fingerprint text not null;
+CREATE INDEX ix_bank_statement_line_tenant_id ON payments.bank_statement_line (tenant_id);
 
-create unique index if not exists uq_bank_statement_line_fingerprint
-  on payments.bank_statement_line (tenant_id, bank_account, fingerprint)
-  where deleted_at is null;
-create index if not exists ix_bank_statement_line_status
-  on payments.bank_statement_line (tenant_id, statement, status);
-create index if not exists ix_bank_statement_line_payment
-  on payments.bank_statement_line (tenant_id, payment_entry)
-  where payment_entry is not null;
+CREATE UNIQUE INDEX ix_bank_statement_line_tenant_id_id ON payments.bank_statement_line (tenant_id, id);
 
--- The allocation guard (payment amount, invoice outstanding amount,
--- lifecycle and currency) and the matched statement line lock are the
--- module's after-write hooks (`erp_payments.guards`, issue #359), not
--- triggers: Postgres is plain storage (epic #364).
+CREATE INDEX ix_bank_statement_line_tenant_id_modified ON payments.bank_statement_line (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_bank_statement_line_fingerprint ON payments.bank_statement_line (tenant_id, bank_account, fingerprint) WHERE deleted_at IS NULL;
+
+CREATE INDEX ix_payment_allocation_invoice ON payments.payment_allocation (tenant_id, invoice);
+
+CREATE INDEX ix_payment_allocation_parent ON payments.payment_allocation (parent_id, parent_field, idx);
+
+CREATE INDEX ix_payment_allocation_tenant_id ON payments.payment_allocation (tenant_id);
+
+CREATE UNIQUE INDEX ix_payment_allocation_tenant_id_id ON payments.payment_allocation (tenant_id, id);
+
+CREATE INDEX ix_payment_allocation_tenant_id_modified ON payments.payment_allocation (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_payment_allocation_invoice ON payments.payment_allocation (tenant_id, parent_id, parent_field, invoice) WHERE deleted_at IS NULL;
+
+CREATE INDEX ix_payment_entry_bank_account_fk ON payments.payment_entry (tenant_id, bank_account, id);
+
+CREATE INDEX ix_payment_entry_party ON payments.payment_entry (tenant_id, party);
+
+CREATE INDEX ix_payment_entry_payment_account_fk ON payments.payment_entry (tenant_id, payment_account, id);
+
+CREATE INDEX ix_payment_entry_posting_date ON payments.payment_entry (tenant_id, posting_date DESC);
+
+CREATE INDEX ix_payment_entry_tenant_id ON payments.payment_entry (tenant_id);
+
+CREATE UNIQUE INDEX ix_payment_entry_tenant_id_id ON payments.payment_entry (tenant_id, id);
+
+CREATE INDEX ix_payment_entry_tenant_id_modified ON payments.payment_entry (tenant_id, modified_at DESC, id);
+
+CREATE INDEX ix_payment_settings_tenant_id ON payments.payment_settings (tenant_id);
+
+CREATE UNIQUE INDEX ix_payment_settings_tenant_id_id ON payments.payment_settings (tenant_id, id);
+
+CREATE INDEX ix_payment_settings_tenant_id_modified ON payments.payment_settings (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX ux_payment_settings_singleton_tenant ON payments.payment_settings (tenant_id);
+
+ALTER TABLE payments.bank_account ADD CONSTRAINT fk_bank_account_account FOREIGN KEY(tenant_id, account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.bank_statement ADD CONSTRAINT fk_bank_statement_bank_account FOREIGN KEY(tenant_id, bank_account) REFERENCES payments.bank_account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.bank_statement_line ADD CONSTRAINT fk_bank_statement_line_bank_account FOREIGN KEY(tenant_id, bank_account) REFERENCES payments.bank_account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.bank_statement_line ADD CONSTRAINT fk_bank_statement_line_payment_entry FOREIGN KEY(tenant_id, payment_entry) REFERENCES payments.payment_entry (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.bank_statement_line ADD CONSTRAINT fk_bank_statement_line_statement FOREIGN KEY(tenant_id, statement) REFERENCES payments.bank_statement (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.payment_allocation ADD CONSTRAINT fk_payment_allocation_parent_id FOREIGN KEY(tenant_id, parent_id) REFERENCES payments.payment_entry (tenant_id, id) ON DELETE CASCADE;
+
+ALTER TABLE payments.payment_entry ADD CONSTRAINT fk_payment_entry_bank_account FOREIGN KEY(tenant_id, bank_account) REFERENCES payments.bank_account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.payment_entry ADD CONSTRAINT fk_payment_entry_payment_account FOREIGN KEY(tenant_id, payment_account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.payment_settings ADD CONSTRAINT fk_payment_settings_advance_account FOREIGN KEY(tenant_id, advance_account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;
+
+ALTER TABLE payments.payment_settings ADD CONSTRAINT fk_payment_settings_exchange_gain_loss_account FOREIGN KEY(tenant_id, exchange_gain_loss_account) REFERENCES accounting.account (tenant_id, id) ON DELETE RESTRICT;

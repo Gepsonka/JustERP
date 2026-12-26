@@ -11,12 +11,12 @@ import json
 from typing import Any
 
 import pytest
+from erp_core.metadata.field_types import COLUMN_SQL_TYPES, UNSTORED_TYPES
 from erp_core.metadata.indexes import MAX_IDENTIFIER_BYTES
 from erp_core.metadata.patches import FIELD_TYPES
+from erp_core.metadata.sync import _LEDGER_RESERVED_FIELDS
 from erp_core.modules.manifest import FeatureUse, ModuleManifest
 from erp_core.schema import SchemaError, check_module_links, compile_module_schema, schema_ddl
-from erp_core.schema.fields import COLUMN_TYPES, UNSTORED_TYPES
-from erp_core.store import _VIRTUAL_TYPES
 
 
 def _manifest(*, depends: tuple[str, ...] = (), uses: tuple[str, ...] = ()) -> ModuleManifest:
@@ -148,20 +148,12 @@ def test_a_singleton_has_one_row_per_tenant() -> None:
     )
 
 
-def test_ledgers_are_refused_until_they_are_generated() -> None:
-    _fails(
-        "by hand and add 'shop' to HAND_WRITTEN_MODULES",
-        ledger={"dimensions": ["a"], "amounts": ["b"]},
-    )
-
-
 # ---------------------------------------------------------------------------
 # Fields
 # ---------------------------------------------------------------------------
 def test_every_field_type_is_either_a_column_or_known_to_have_none() -> None:
-    assert set(COLUMN_TYPES) | UNSTORED_TYPES >= FIELD_TYPES
-    # What the store never reads or writes as a column has none.
-    assert not _VIRTUAL_TYPES & set(COLUMN_TYPES)
+    assert set(COLUMN_SQL_TYPES) | UNSTORED_TYPES >= FIELD_TYPES
+    assert not UNSTORED_TYPES & set(COLUMN_SQL_TYPES)
 
 
 @pytest.mark.parametrize(
@@ -214,11 +206,12 @@ def test_custom_and_virtual_storage_have_no_column() -> None:
         ({"type": "data", "default": "a:b %s"}, "TEXT DEFAULT 'a:b %s' NOT NULL"),
         ({"type": "check", "default": True}, "BOOLEAN DEFAULT TRUE NOT NULL"),
         ({"type": "int", "default": 15}, "BIGINT DEFAULT 15 NOT NULL"),
+        ({"type": "int", "default": 2.0}, "BIGINT DEFAULT 2 NOT NULL"),
         ({"type": "decimal", "default": 0.00001}, "NUMERIC DEFAULT 0.00001 NOT NULL"),
         ({"type": "json", "default": {"b": [], "a": 1}},
          """JSONB DEFAULT '{"a": 1, "b": []}' NOT NULL"""),
         ({"type": "multi_select", "default": ["x"]},
-         "TEXT[] DEFAULT ARRAY['x']::text[] NOT NULL"),
+         "TEXT[] DEFAULT ARRAY['x']::TEXT[] NOT NULL"),
         # The engine resolves these when it writes the row.
         ({"type": "date", "default": "today"}, "DATE"),
         # The `column` block says where the database differs from the field.
@@ -226,10 +219,18 @@ def test_custom_and_virtual_storage_have_no_column() -> None:
         ({"type": "currency", "column": {"default": 0}}, "NUMERIC DEFAULT 0 NOT NULL"),
         ({"type": "data", "required": True, "column": {"nullable": True}}, "TEXT"),
         ({"type": "data", "column": {"nullable": False}}, "TEXT NOT NULL"),
+        ({"type": "data", "required": True, "column": {"type": "uuid"}}, "UUID NOT NULL"),
     ],
 )  # fmt: skip
 def test_required_and_defaults(field: dict[str, Any], expected: str) -> None:
     assert _columns(_doc({"name": "f", **field}))["f"] == expected
+
+
+@pytest.mark.parametrize("kind", ["decimal", "currency", "percent", "quantity"])
+def test_numbers_are_finite(kind: str) -> None:
+    columns = _columns(_doc({"name": "f", "type": kind}))
+    assert columns["ck_doc_f_finite"] == "CHECK (f > '-Infinity' AND f < 'Infinity')"
+    assert "ck_doc_f_finite" not in _columns(_doc({"name": "f", "type": "int"}))
 
 
 def test_choices_become_a_check() -> None:
@@ -242,7 +243,7 @@ def test_choices_become_a_check() -> None:
     )
     assert columns["ck_doc_a"] == "CHECK (a IN ('x', 'o''y'))"
     assert columns["ck_doc_b"] == "CHECK (b IS NULL OR b IN ('x'))"
-    assert columns["ck_doc_c"] == "CHECK (c <@ ARRAY['x']::text[])"
+    assert columns["ck_doc_c"] == "CHECK (c <@ ARRAY['x']::TEXT[])"
 
 
 @pytest.mark.parametrize("text", ["100%", "50% :off", r"\:d", "a:b", r"c\\d", "it's", "a  b "])
@@ -315,6 +316,9 @@ def test_unique_is_per_tenant_and_ignores_deleted_rows() -> None:
         ({"name": "f", "type": "select", "default": "z", "options": {"choices": ["x"]}},
          "not one of its choices"),
         ({"name": "f", "type": "date", "column": {"default": "today"}}, "no database default"),
+        ({"name": "f", "type": "int", "default": 1.5}, "does not fit a int field"),
+        ({"name": "f", "type": "decimal", "default": float("nan")}, "does not fit"),
+        ({"name": "f", "type": "text", "column": {"type": "uuid"}}, "'column.type' is for a"),
     ],
 )  # fmt: skip
 def test_bad_fields_are_refused(field: dict[str, Any], match: str) -> None:
@@ -433,7 +437,7 @@ def test_links_to_present_modules_get_a_composite_foreign_key(
     assert _foreign_keys(statements) == [
         f"{key} REFERENCES {table} (tenant_id, id) ON DELETE RESTRICT"
     ]
-    assert "CREATE INDEX ix_doc_ref_fk ON shop.doc (tenant_id, ref)" in statements
+    assert "CREATE INDEX ix_doc_ref_fk ON shop.doc (tenant_id, ref, id)" in statements
     # The other module's table is referenced, never created.
     assert not [s for s in statements if s.startswith("CREATE TABLE") and "shop." not in s]
 
@@ -483,7 +487,7 @@ def test_list_and_filter_flags_never_change_the_schema(
 ) -> None:
     statements = _doc(_link("shop.Doc", **flags), search_fields=search)
     assert statements == _doc(_link("shop.Doc"))
-    assert "CREATE INDEX ix_doc_ref_fk ON shop.doc (tenant_id, ref)" in statements
+    assert "CREATE INDEX ix_doc_ref_fk ON shop.doc (tenant_id, ref, id)" in statements
 
 
 def test_a_singletons_foreign_key_needs_no_index() -> None:
@@ -497,6 +501,296 @@ def test_a_foreign_key_reuses_a_declared_index_that_covers_every_row() -> None:
     partial = {**full, "where": "deleted_at IS NULL"}
     assert not [s for s in _doc(_link("shop.Doc"), indexes=[full]) if "ix_doc_ref_fk" in s]
     assert [s for s in _doc(_link("shop.Doc"), indexes=[partial]) if "ix_doc_ref_fk" in s]
+
+
+# ---------------------------------------------------------------------------
+# Columns that are not fields, and tables without an entity
+# ---------------------------------------------------------------------------
+def test_internal_columns_are_compiled_like_fields() -> None:
+    statements = _doc(
+        internal_columns=[
+            {"name": "blob", "type": "binary"},
+            {"name": "ids", "type": "uuid_list", "required": True},
+            {"name": "by", "type": "uuid"},
+            {"name": "size", "type": "int", "default": 0},
+            {"name": "ref", "type": "link", "target": "shop.Doc", "on_delete": "set_null"},
+            {"name": "kind", "type": "select", "options": {"choices": ["a"]}, "required": True},
+            {"name": "rate", "type": "decimal"},
+        ],
+        checks=[{"name": "ck_doc_size", "expression": "size >= 0"}],
+    )
+    columns = _columns(statements)
+    assert columns["blob"] == "BYTEA"
+    assert columns["ids"] == "UUID[] NOT NULL"
+    assert columns["by"] == "UUID"
+    assert columns["size"] == "BIGINT DEFAULT 0 NOT NULL"
+    assert columns["ck_doc_kind"] == "CHECK (kind IN ('a'))"
+    assert "ck_doc_rate_finite" in columns
+    assert "ck_doc_size" in columns
+    assert len(_foreign_keys(statements)) == 1
+    assert "CREATE INDEX ix_doc_ref_fk ON shop.doc (tenant_id, ref, id)" in statements
+
+
+@pytest.mark.parametrize("kind", ["uuid", "uuid_list", "binary"])
+def test_storage_types_are_not_field_types(kind: str) -> None:
+    _fails("unknown field type", {"name": "f", "type": kind})
+
+
+def test_a_declared_column_takes_no_default_the_code_must_set() -> None:
+    _fails(
+        "takes no database default",
+        internal_columns=[{"name": "at", "type": "datetime", "default": "now"}],
+    )
+
+
+def _table(name: str, *columns: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {"table": name, "description": "x", "columns": list(columns), **extra}
+
+
+def _module(*definitions: dict[str, Any], manifest: ModuleManifest | None = None) -> list[str]:
+    catalog = {
+        f"{d['module']}.{d['entity']}" if "entity" in d else d["table"]: d for d in definitions
+    }
+    return schema_ddl(compile_module_schema(manifest or _manifest(), catalog))
+
+
+def test_a_plain_table_has_an_id_and_a_tenant_and_nothing_else() -> None:
+    statements = _module(_table("shop.log", {"name": "note", "type": "text", "required": True}))
+    assert _columns(statements, "shop.log") == {
+        "id": "UUID DEFAULT core.uuid_v7() NOT NULL",
+        "tenant_id": "UUID NOT NULL",
+        "note": "TEXT NOT NULL",
+        "log_pkey": "PRIMARY KEY (tenant_id, id)",
+    }
+    assert not [s for s in statements if "INDEX" in s]
+
+
+def test_a_document_table_has_the_shape_of_an_entity() -> None:
+    entity = _module(_entity("shop.Log"))
+    table = _module(_table("shop.log", document=True))
+    assert table == entity
+
+
+def test_a_table_may_choose_its_key() -> None:
+    order = {"name": "doc", "type": "link", "target": "shop.Doc", "required": True}
+    where = {"name": "place", "type": "link", "target": "shop.Doc", "required": True}
+    statements = _module(
+        _entity("shop.Doc"), _table("shop.state", order, where, primary_key=["doc", "place"])
+    )
+    columns = _columns(statements, "shop.state")
+    assert "id" not in columns
+    assert columns["state_pkey"] == "PRIMARY KEY (tenant_id, doc, place)"
+    # The key serves the first link; the second has an index without an id.
+    assert [s for s in statements if "INDEX ix_state" in s] == [
+        "CREATE INDEX ix_state_place_fk ON shop.state (tenant_id, place)"
+    ]
+
+
+@pytest.mark.parametrize(
+    ("extra", "match"),
+    [
+        ({"primary_key": ["nope"]}, "'nope' is not one of its declared columns"),
+        ({"primary_key": ["note"]}, "'note' must be 'required'"),
+        ({"primary_key": ["note"], "document": True}, "leave 'primary_key' out"),
+    ],
+)
+def test_bad_keys_are_refused(extra: dict[str, Any], match: str) -> None:
+    with pytest.raises(SchemaError, match=match):
+        _module(_table("shop.log", {"name": "note", "type": "text"}, **extra))
+
+
+def _link_column(target: str) -> dict[str, Any]:
+    return {"name": "ref", "type": "link", "target": target, "on_delete": "cascade"}
+
+
+def test_a_table_links_to_a_table_of_its_module() -> None:
+    log = _table("shop.log", _link_column("shop.run"))
+    assert _foreign_keys(_module(_table("shop.run"), log)) == [
+        (
+            "fk_log_ref FOREIGN KEY(tenant_id, ref)"
+            " REFERENCES shop.run (tenant_id, id) ON DELETE CASCADE"
+        )
+    ]
+
+
+def test_links_to_internal_tables_stay_inside_the_module() -> None:
+    manifest = _manifest(depends=("books >=1.0",))
+    with pytest.raises(SchemaError, match="another module's internal table"):
+        _module(
+            _table("books.run"), _table("shop.log", _link_column("books.run")), manifest=manifest
+        )
+    with pytest.raises(SchemaError, match=r"needs an entity, 'shop\.run' is a table"):
+        _module(_table("shop.run"), _entity("shop.Doc", _link("shop.run")))
+    keyed = _table("shop.run", {"name": "k", "type": "data", "required": True}, primary_key=["k"])
+    with pytest.raises(SchemaError, match="no id to link"):
+        _module(keyed, _table("shop.log", _link_column("shop.run")))
+
+
+def test_links_to_child_tables_are_refused() -> None:
+    line = _entity("shop.Line", is_child=True)
+    message = r"links to 'shop\.Line', a child table.*'column: \{type: uuid\}'"
+    link = {"name": "ref", "type": "link", "target": "shop.Line"}
+    for doc in (_entity("shop.Doc", link), _entity("shop.Doc", internal_columns=[link])):
+        with pytest.raises(SchemaError, match=message):
+            _ddl(doc, line)
+        # `erp build` and `erp modules check` refuse it without compiling.
+        with pytest.raises(SchemaError, match=message):
+            check_module_links(_manifest(), {"shop.Doc": doc, "shop.Line": line})
+
+
+@pytest.mark.parametrize(
+    ("column", "match"),
+    [
+        ({"type": "uuid", "target": "shop.Doc"}, "'target' is only for a 'link'"),
+        ({"type": "uuid", "on_delete": "cascade"}, "'on_delete' is only for a 'link'"),
+        ({"type": "data", "options": {"choices": ["a"]}}, "'options' is only for a select"),
+        ({"type": "select"}, r"needs 'options\.choices'"),
+    ],
+)
+def test_keys_without_effect_are_refused(column: dict[str, Any], match: str) -> None:
+    column = {"name": "f", **column}
+    _fails(rf"shop\.Doc\.f: .*{match}", internal_columns=[column])
+    with pytest.raises(SchemaError, match=rf"shop\.log\.f: .*{match}"):
+        _module(_table("shop.log", column))
+
+
+def test_declared_links_to_optional_modules_stay_plain_columns() -> None:
+    link = {"name": "ref", "type": "link", "target": "books.Account"}
+    manifest = _manifest(uses=("books.accounts",))
+    for definition in (_table("shop.log", link), _entity("shop.Log", internal_columns=[link])):
+        statements = _module(definition, manifest=manifest)
+        assert _columns(statements, "shop.log")["ref"] == "UUID"
+        assert not _foreign_keys(statements)
+        assert not [s for s in statements if "ix_log_ref_fk" in s]
+
+
+def test_links_of_tables_and_internal_columns_need_a_dependency() -> None:
+    link = _link_column("books.Account")
+    for definition in (_table("shop.log", link), _entity("shop.Doc", internal_columns=[link])):
+        key = "shop.log" if "entity" not in definition else "shop.Doc"
+        with pytest.raises(SchemaError, match="neither depends on 'books'"):
+            check_module_links(_manifest(), {key: definition})
+
+
+def test_a_table_is_declared_once() -> None:
+    with pytest.raises(SchemaError, match=r"'shop\.doc' is declared by both"):
+        _module(_entity("shop.Doc"), _table("shop.doc"))
+
+
+# ---------------------------------------------------------------------------
+# Ledgers
+# ---------------------------------------------------------------------------
+_ENTRY = _entity(
+    "shop.Entry",
+    {"name": "item", "type": "link", "target": "shop.Doc", "required": True},
+    {"name": "bin", "type": "data", "required": True},
+    {"name": "qty", "type": "quantity", "required": True},
+    {"name": "note", "type": "text"},
+    ledger={"dimensions": ["item", "bin"], "amounts": ["qty"]},
+    checks=[{"name": "ck_entry_link", "expression": "NOT is_reversal OR reversal_of IS NOT NULL"}],
+)
+
+
+def test_a_ledger_has_its_posting_links_and_its_balance_cache() -> None:
+    statements = _ddl(_entity("shop.Doc"), _ENTRY)
+    entry = _columns(statements, "shop.entry")
+    assert {name: entry[name] for name in _LEDGER_RESERVED_FIELDS} == {
+        "source_entity": "TEXT",
+        "source_id": "UUID",
+        "reversal_of": "UUID",
+        "is_reversal": "BOOLEAN DEFAULT FALSE NOT NULL",
+    }
+    assert "ck_entry_link" in entry
+    balance = _columns(statements, "shop.entry_balance")
+    assert balance["item"] == "UUID NOT NULL"
+    assert balance["bin"] == "TEXT NOT NULL"
+    assert balance["qty"] == "NUMERIC DEFAULT 0 NOT NULL"
+    assert "ck_entry_balance_qty_finite" in balance
+    assert not {"note", "is_reversal"} & set(balance)
+    assert {
+        "CREATE INDEX ix_entry_source ON shop.entry (tenant_id, source_entity, source_id)",
+        "CREATE INDEX ix_entry_reversal_of_fk ON shop.entry (tenant_id, reversal_of, id)",
+        "CREATE UNIQUE INDEX uq_entry_balance_dims ON shop.entry_balance (tenant_id, item, bin)",
+    } <= set(statements)
+    assert [key.split()[0] for key in _foreign_keys(statements)] == [
+        "fk_entry_balance_item", "fk_entry_item", "fk_entry_reversal_of"
+    ]  # fmt: skip
+
+
+def test_the_cache_keeps_the_type_and_choices_of_a_dimension() -> None:
+    entry = _entity(
+        "shop.Entry",
+        {"name": "kind", "type": "select", "options": {"choices": ["a", "b"]}, "required": True},
+        {"name": "row_id", "type": "data", "column": {"type": "uuid"}, "required": True},
+        {"name": "qty", "type": "quantity", "required": True},
+        ledger={"dimensions": ["kind", "row_id"], "amounts": ["qty"]},
+    )
+    balance = _columns(_ddl(entry), "shop.entry_balance")
+    assert balance["row_id"] == "UUID NOT NULL"
+    assert balance["ck_entry_balance_kind"] == "CHECK (kind IN ('a', 'b'))"
+
+
+@pytest.mark.parametrize("field", [None, {"name": "qty", "type": "quantity", "storage": "custom"}])
+def test_a_ledger_field_without_a_column_is_refused(field: dict[str, Any] | None) -> None:
+    fields = [{"name": "bin", "type": "data"}, *([field] if field else [])]
+    with pytest.raises(SchemaError, match=r"shop\.Entry: ledger field\(s\) qty have no column"):
+        _ddl(_entity("shop.Entry", *fields, ledger={"dimensions": ["bin"], "amounts": ["qty"]}))
+
+
+def _balance_view(*fields: dict[str, Any], **extra: Any) -> dict[str, Any]:
+    return {**_entity("shop.Stock", *fields, **extra), "table": "shop.entry_balance"}
+
+
+def test_an_entity_that_shows_the_balance_does_not_change_it() -> None:
+    view = _balance_view({"name": "qty", "type": "quantity", "read_only": True})
+    assert _ddl(_entity("shop.Doc"), _ENTRY, view) == _ddl(_entity("shop.Doc"), _ENTRY)
+
+
+@pytest.mark.parametrize(
+    ("view", "match"),
+    [
+        (_balance_view({"name": "note", "type": "text"}), "holds only the ledger's dimensions"),
+        (_balance_view({"name": "qty", "type": "int"}), "type 'int' differs from shop.Entry.qty"),
+        (
+            _balance_view({"name": "item", "type": "link", "target": "shop.Other"}),
+            "target 'shop.Other' differs from shop.Entry.item",
+        ),
+        (
+            _balance_view({"name": "bin", "type": "data", "options": {"x": 1}}),
+            "options .* differs from shop.Entry.bin",
+        ),
+        *(
+            (
+                _balance_view({"name": "qty", "type": "quantity", **extra}),
+                f"{next(iter(extra))} would",
+            )
+            for extra in (
+                {"unique": True},
+                {"unique_field": True},
+                {"default": 1},
+                {"on_delete": "cascade"},
+                {"column": {"nullable": True}},
+            )
+        ),
+        *(
+            (_balance_view(**extra), f"{next(iter(extra))} have no place")
+            for extra in (
+                {"checks": [{"name": "ck_x", "expression": "qty > 0"}]},
+                {"indexes": [{"name": "ix_x", "columns": ["qty"]}]},
+                {"internal_columns": [{"name": "x", "type": "data"}]},
+                {"singleton": True},
+                {"submittable": True},
+                {"is_child": True},
+                {"ledger": {"dimensions": ["bin"], "amounts": ["qty"]}},
+            )
+        ),
+    ],
+)
+def test_an_entity_that_disagrees_with_the_balance_is_refused(
+    view: dict[str, Any], match: str
+) -> None:
+    with pytest.raises(SchemaError, match=match):
+        _ddl(_entity("shop.Doc"), _ENTRY, view)
 
 
 # ---------------------------------------------------------------------------

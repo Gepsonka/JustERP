@@ -191,6 +191,23 @@ async def test_admin_still_sees_job_details(shop: dict[str, Any]) -> None:
     assert "secret_note" in str(got.json()["error"]), got.text
 
 
+async def test_no_role_sees_or_filters_internal_columns(shop: dict[str, Any]) -> None:
+    """The snapshot and the file key are columns of the row, not fields of the entity."""
+    admin_app = _app_for(shop["admin"], "Tenant Admin")
+    got = await _request(admin_app, "GET", f"/api/v1/resource/{JOB}/{shop['job_id']}")
+    listed = await _request(admin_app, "GET", f"/api/v1/resource/{JOB}")
+    for name in ("format_id", "document_snapshot", "requested_by", "pdf_key", "pdf_size"):
+        assert name not in got.json(), (name, got.text)
+        assert name not in listed.json()["items"][0], (name, listed.text)
+    filtered = await _request(
+        admin_app,
+        "GET",
+        f"/api/v1/resource/{JOB}",
+        params={"filters": '{"field": "pdf_key", "op": "like", "value": "%a%"}'},
+    )
+    assert filtered.status_code == 400, filtered.text
+
+
 async def test_member_cannot_filter_or_select_hidden_job_fields(shop: dict[str, Any]) -> None:
     other = _app_for(shop["other"], "Sales User")
     filtered = await _request(

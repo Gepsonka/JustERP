@@ -14,6 +14,8 @@ from uuid import UUID
 
 from erp_core.sdk import NOW, Table, insert, update
 
+from erp_import_export import limits
+
 TRANSFER_JOB = Table(
     "import_export.transfer_job",
     columns=(
@@ -33,6 +35,7 @@ TRANSFER_JOB = Table(
         "failed_rows",
         "summary",
         "expires_at",
+        "created_at",
         "updated_at",
     ),
 )
@@ -128,6 +131,9 @@ async def create_job(
             "content_type": content_type,
             "file_data": file_data,
             "total_rows": total_rows,
+            "expires_at": limits.result_expiry(),
+            "created_at": NOW,
+            "updated_at": NOW,
         },
         tenant_id=tenant_id,
     )

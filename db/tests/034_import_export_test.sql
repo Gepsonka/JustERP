@@ -18,14 +18,16 @@ select ok(not has_table_privilege('public', 'import_export.transfer_job',
 
 -- Kind and status accept only the documented values.
 select throws_ok(
-  $$ insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by)
+  $$ insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by,
+                                             expires_at, created_at, updated_at)
      values ('00000000-0000-0000-0000-000000000000', 'sideways', 't99.Widget',
-             '00000000-0000-0000-0000-000000000000') $$,
+             '00000000-0000-0000-0000-000000000000', now(), now(), now()) $$,
   '23514'::char(5), null::text, 'transfer_job rejects unknown kinds');
 select throws_ok(
-  $$ insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by, status)
+  $$ insert into import_export.transfer_job (tenant_id, kind, entity_key, requested_by, status,
+                                             expires_at, created_at, updated_at)
      values ('00000000-0000-0000-0000-000000000000', 'import', 't99.Widget',
-             '00000000-0000-0000-0000-000000000000', 'sideways') $$,
+             '00000000-0000-0000-0000-000000000000', 'sideways', now(), now(), now()) $$,
   '23514'::char(5), null::text, 'transfer_job rejects unknown statuses');
 
 select * from finish();

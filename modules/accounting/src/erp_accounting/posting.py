@@ -354,7 +354,7 @@ async def post_journal_entry(
             source_id=entry_id,
             entries=entries,
         )
-    except (asyncpg.RaiseError, asyncpg.CheckViolationError) as exc:
+    except rules.POSTING_DB_ERRORS as exc:
         raise rules.map_db_error(exc, voucher=f"{JOURNAL_ENTRY} document") from exc
 
 
@@ -482,5 +482,5 @@ async def reverse_journal_entry(
         return await reverse_entries(
             connection, tenant_id=tenant_id, source_entity=JOURNAL_ENTRY, source_id=entry_id
         )
-    except (asyncpg.RaiseError, asyncpg.CheckViolationError) as exc:
+    except rules.POSTING_DB_ERRORS as exc:
         raise rules.map_db_error(exc, voucher=f"{JOURNAL_ENTRY} document") from exc

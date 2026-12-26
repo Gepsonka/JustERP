@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import asyncpg
 import pytest
+from erp_accounting import rules
 from erp_accounting.service import PostingService
 from erp_core import errors
 from test_accounting_helpers import ADMIN_DSN, api_request, app_for, create_doc
@@ -230,3 +231,34 @@ async def test_post_voucher_account_and_period_rules(
             )
     finally:
         await admin.close()
+
+
+async def test_an_account_deleted_while_posting_is_a_400(
+    accounting_tenants: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The account passes the check and is gone at the insert: its foreign key refuses it."""
+    admin_app = app_for(accounting_tenants["users"]["admin"], ("Tenant Admin",))
+    tenant_id = accounting_tenants["tenant_id"]
+    _, income = await _accounts(admin_app)
+
+    async def passes(*_: Any, **__: Any) -> None:
+        return None
+
+    monkeypatch.setattr(rules, "check_postable_account", passes)
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        with pytest.raises(errors.ValidationError) as refused:
+            await _posted(
+                admin,
+                PostingService(),
+                tenant_id=tenant_id,
+                voucher_type="sales.SalesInvoice",
+                voucher_id=uuid4(),
+                posting_date=date(2026, 2, 1),
+                lines=_legs(str(uuid4()), income),
+            )
+    finally:
+        await admin.close()
+    message = "Invalid GL voucher: a linked account or fiscal year no longer exists"
+    assert str(refused.value) == message
+    assert refused.value.field_errors == [{"field": "lines", "message": message}]

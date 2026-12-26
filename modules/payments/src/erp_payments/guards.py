@@ -8,9 +8,10 @@ writes in a savepoint):
 - :func:`check_payment_allocation`: an allocation names a live payment and
   a live, submitted invoice in the payment's currency, and neither the
   payment amount nor the invoice outstanding amount is exceeded by the
-  payment's allocations. It locks the payments ``FOR UPDATE`` in id order
-  before summing their allocations, so two transactions allocating from
-  one payment queue and the second sees the first's rows. Invoices are read
+  payment's allocations. It locks the payments ``FOR NO KEY UPDATE`` (an
+  allocation's foreign key already holds ``KEY SHARE``) in id order before
+  summing their allocations, so two transactions allocating from one payment
+  queue and the second sees the first's rows. Invoices are read
   (and locked) through the ``invoicing.invoices`` service, never by table.
 - :func:`lock_matched_statement_line`: a matched bank statement line cannot
   be deleted or edited, except clearing its payment link (un-matching).
@@ -18,6 +19,9 @@ writes in a savepoint):
 
 Both refuse with the ``[user-facing]`` sentence the triggers raised, in
 the shape the resource API gave it (a 400 on ``body`` naming the entity).
+
+A before-write hook, :func:`stamp_statement_import`, sets the import time of
+a new bank statement: ``imported_at`` is read-only, so no document hook may.
 """
 
 from __future__ import annotations
@@ -25,11 +29,11 @@ from __future__ import annotations
 import logging
 from collections.abc import Sequence
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.sdk import WriteEvent, write_hooks
+from erp_core.sdk import NOW, WriteEvent, WriteHook, write_hooks
 from erp_core.services import get_service_registry
 
 from erp_payments.documents import (
@@ -40,13 +44,19 @@ from erp_payments.documents import (
     SALES_INVOICE,
 )
 
-__all__ = ["check_payment_allocation", "lock_matched_statement_line", "register_write_hooks"]
+__all__ = [
+    "check_payment_allocation",
+    "lock_matched_statement_line",
+    "register_write_hooks",
+    "stamp_statement_import",
+]
 
 logger = logging.getLogger(__name__)
 
 MODULE: Final = "payments"
 ALLOCATION_TABLE: Final = "payments.payment_allocation"
 STATEMENT_LINE_TABLE: Final = "payments.bank_statement_line"
+STATEMENT_TABLE: Final = "payments.bank_statement"
 
 #: Columns un-matching may change on a matched statement line.
 _UNMATCH_COLUMNS: Final = frozenset(
@@ -83,7 +93,7 @@ async def check_payment_allocation(event: WriteEvent) -> None:
     payments = await event.connection.fetch(
         "SELECT id, amount, upper(currency_code) AS currency_code FROM payments.payment_entry"
         " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL"
-        " ORDER BY id FOR UPDATE",
+        " ORDER BY id FOR NO KEY UPDATE",
         event.tenant_id,
         payment_ids,
     )
@@ -192,16 +202,24 @@ async def lock_matched_statement_line(event: WriteEvent) -> None:
             )
 
 
-#: (table, hook); every hook runs after the write.
-_HOOKS: Final = (
-    (ALLOCATION_TABLE, check_payment_allocation),
-    (STATEMENT_LINE_TABLE, lock_matched_statement_line),
+async def stamp_statement_import(event: WriteEvent) -> None:
+    """A new statement was imported now, whoever writes it."""
+    for change in event.changes:
+        if change.old is None and change.new is not None:
+            change.new["imported_at"] = NOW
+
+
+#: (table, moment, hook).
+_HOOKS: Final[tuple[tuple[str, Literal["before", "after"], WriteHook], ...]] = (
+    (ALLOCATION_TABLE, "after", check_payment_allocation),
+    (STATEMENT_LINE_TABLE, "after", lock_matched_statement_line),
+    (STATEMENT_TABLE, "before", stamp_statement_import),
 )
 
 
 def register_write_hooks() -> None:
-    """Register the guards as payments-owned after-write hooks (idempotent)."""
-    for table, hook in _HOOKS:
-        known = write_hooks.registrations(table, "after")
+    """Register the guards as payments-owned write hooks (idempotent)."""
+    for table, when, hook in _HOOKS:
+        known = write_hooks.registrations(table, when)
         if not any(registration.hook is hook for registration in known):
-            write_hooks.register(table, hook, when="after", module=MODULE)
+            write_hooks.register(table, hook, when=when, module=MODULE)

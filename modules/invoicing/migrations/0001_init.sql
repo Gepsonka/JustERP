@@ -72,13 +72,18 @@ CREATE TABLE invoicing.purchase_invoice (
     remarks TEXT,
     CONSTRAINT purchase_invoice_pkey PRIMARY KEY (id),
     CONSTRAINT ck_purchase_invoice_due_date CHECK (due_date IS NULL OR due_date >= posting_date),
+    CONSTRAINT ck_purchase_invoice_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_grand_total CHECK (grand_total >= 0 AND grand_total < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_grand_total_finite CHECK (grand_total > '-Infinity' AND grand_total < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_outstanding CHECK (outstanding_amount >= 0 AND outstanding_amount <= grand_total AND outstanding_amount < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_outstanding_amount_finite CHECK (outstanding_amount > '-Infinity' AND outstanding_amount < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_rate CHECK (exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)),
     CONSTRAINT ck_purchase_invoice_status CHECK (status IN ('Draft', 'Unpaid', 'Partially Paid', 'Paid', 'Cancelled')),
     CONSTRAINT ck_purchase_invoice_subtotal CHECK (subtotal >= 0 AND subtotal < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_subtotal_finite CHECK (subtotal > '-Infinity' AND subtotal < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_tax_status CHECK (tax_status IS NULL OR tax_status IN ('Business', 'Consumer', 'Exempt')),
     CONSTRAINT ck_purchase_invoice_tax_total CHECK (tax_total >= 0 AND tax_total < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_tax_total_finite CHECK (tax_total > '-Infinity' AND tax_total < 'Infinity'),
     CONSTRAINT purchase_invoice_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT purchase_invoice_docstatus_check CHECK (docstatus IN (0, 1, 2)),
     CONSTRAINT purchase_invoice_tenant_id_name_key UNIQUE (tenant_id, name)
@@ -113,9 +118,13 @@ CREATE TABLE invoicing.purchase_invoice_line (
     purchase_receipt_line TEXT,
     CONSTRAINT purchase_invoice_line_pkey PRIMARY KEY (id),
     CONSTRAINT ck_purchase_invoice_line_amount CHECK (amount >= 0 AND amount < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_line_amount_finite CHECK (amount > '-Infinity' AND amount < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_line_qty CHECK (qty > 0 AND qty < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_line_qty_finite CHECK (qty > '-Infinity' AND qty < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_line_rate CHECK (rate >= 0 AND rate < 10000000000000000),
+    CONSTRAINT ck_purchase_invoice_line_rate_finite CHECK (rate > '-Infinity' AND rate < 'Infinity'),
     CONSTRAINT ck_purchase_invoice_line_tax_rate CHECK (tax_rate >= 0 AND tax_rate <= 100),
+    CONSTRAINT ck_purchase_invoice_line_tax_rate_finite CHECK (tax_rate > '-Infinity' AND tax_rate < 'Infinity'),
     CONSTRAINT purchase_invoice_line_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT purchase_invoice_line_docstatus_check CHECK (docstatus IN (0, 1, 2))
 );
@@ -149,6 +158,9 @@ CREATE TABLE invoicing.purchase_invoice_tax (
     CONSTRAINT ck_purchase_invoice_tax_amount CHECK (tax_amount >= 0 AND tax_amount < 10000000000000000),
     CONSTRAINT ck_purchase_invoice_tax_base CHECK (taxable_base >= 0 AND taxable_base < 10000000000000000),
     CONSTRAINT ck_purchase_invoice_tax_rate CHECK (rate >= 0 AND rate <= 100),
+    CONSTRAINT ck_purchase_invoice_tax_rate_finite CHECK (rate > '-Infinity' AND rate < 'Infinity'),
+    CONSTRAINT ck_purchase_invoice_tax_tax_amount_finite CHECK (tax_amount > '-Infinity' AND tax_amount < 'Infinity'),
+    CONSTRAINT ck_purchase_invoice_tax_taxable_base_finite CHECK (taxable_base > '-Infinity' AND taxable_base < 'Infinity'),
     CONSTRAINT purchase_invoice_tax_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT purchase_invoice_tax_docstatus_check CHECK (docstatus IN (0, 1, 2))
 );
@@ -190,13 +202,18 @@ CREATE TABLE invoicing.sales_invoice (
     remarks TEXT,
     CONSTRAINT sales_invoice_pkey PRIMARY KEY (id),
     CONSTRAINT ck_sales_invoice_due_date CHECK (due_date IS NULL OR due_date >= posting_date),
+    CONSTRAINT ck_sales_invoice_exchange_rate_finite CHECK (exchange_rate > '-Infinity' AND exchange_rate < 'Infinity'),
     CONSTRAINT ck_sales_invoice_grand_total CHECK (grand_total >= 0 AND grand_total < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_grand_total_finite CHECK (grand_total > '-Infinity' AND grand_total < 'Infinity'),
     CONSTRAINT ck_sales_invoice_outstanding CHECK (outstanding_amount >= 0 AND outstanding_amount <= grand_total AND outstanding_amount < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_outstanding_amount_finite CHECK (outstanding_amount > '-Infinity' AND outstanding_amount < 'Infinity'),
     CONSTRAINT ck_sales_invoice_rate CHECK (exchange_rate IS NULL OR (exchange_rate > 0 AND exchange_rate < 10000000000000000)),
     CONSTRAINT ck_sales_invoice_status CHECK (status IN ('Draft', 'Unpaid', 'Partially Paid', 'Paid', 'Cancelled')),
     CONSTRAINT ck_sales_invoice_subtotal CHECK (subtotal >= 0 AND subtotal < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_subtotal_finite CHECK (subtotal > '-Infinity' AND subtotal < 'Infinity'),
     CONSTRAINT ck_sales_invoice_tax_status CHECK (tax_status IS NULL OR tax_status IN ('Business', 'Consumer', 'Exempt')),
     CONSTRAINT ck_sales_invoice_tax_total CHECK (tax_total >= 0 AND tax_total < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_tax_total_finite CHECK (tax_total > '-Infinity' AND tax_total < 'Infinity'),
     CONSTRAINT sales_invoice_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT sales_invoice_docstatus_check CHECK (docstatus IN (0, 1, 2)),
     CONSTRAINT sales_invoice_tenant_id_name_key UNIQUE (tenant_id, name)
@@ -231,9 +248,13 @@ CREATE TABLE invoicing.sales_invoice_line (
     delivery_note_line TEXT,
     CONSTRAINT sales_invoice_line_pkey PRIMARY KEY (id),
     CONSTRAINT ck_sales_invoice_line_amount CHECK (amount >= 0 AND amount < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_line_amount_finite CHECK (amount > '-Infinity' AND amount < 'Infinity'),
     CONSTRAINT ck_sales_invoice_line_qty CHECK (qty > 0 AND qty < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_line_qty_finite CHECK (qty > '-Infinity' AND qty < 'Infinity'),
     CONSTRAINT ck_sales_invoice_line_rate CHECK (rate >= 0 AND rate < 10000000000000000),
+    CONSTRAINT ck_sales_invoice_line_rate_finite CHECK (rate > '-Infinity' AND rate < 'Infinity'),
     CONSTRAINT ck_sales_invoice_line_tax_rate CHECK (tax_rate >= 0 AND tax_rate <= 100),
+    CONSTRAINT ck_sales_invoice_line_tax_rate_finite CHECK (tax_rate > '-Infinity' AND tax_rate < 'Infinity'),
     CONSTRAINT sales_invoice_line_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT sales_invoice_line_docstatus_check CHECK (docstatus IN (0, 1, 2))
 );
@@ -267,6 +288,9 @@ CREATE TABLE invoicing.sales_invoice_tax (
     CONSTRAINT ck_sales_invoice_tax_amount CHECK (tax_amount >= 0 AND tax_amount < 10000000000000000),
     CONSTRAINT ck_sales_invoice_tax_base CHECK (taxable_base >= 0 AND taxable_base < 10000000000000000),
     CONSTRAINT ck_sales_invoice_tax_rate CHECK (rate >= 0 AND rate <= 100),
+    CONSTRAINT ck_sales_invoice_tax_rate_finite CHECK (rate > '-Infinity' AND rate < 'Infinity'),
+    CONSTRAINT ck_sales_invoice_tax_tax_amount_finite CHECK (tax_amount > '-Infinity' AND tax_amount < 'Infinity'),
+    CONSTRAINT ck_sales_invoice_tax_taxable_base_finite CHECK (taxable_base > '-Infinity' AND taxable_base < 'Infinity'),
     CONSTRAINT sales_invoice_tax_custom_check CHECK (jsonb_typeof(custom) = 'object'),
     CONSTRAINT sales_invoice_tax_docstatus_check CHECK (docstatus IN (0, 1, 2))
 );
@@ -289,7 +313,7 @@ CREATE INDEX ix_purchase_invoice_purchase_receipt ON invoicing.purchase_invoice 
 
 CREATE INDEX ix_purchase_invoice_supplier ON invoicing.purchase_invoice (tenant_id, supplier);
 
-CREATE INDEX ix_purchase_invoice_tax_account_fk ON invoicing.purchase_invoice (tenant_id, tax_account);
+CREATE INDEX ix_purchase_invoice_tax_account_fk ON invoicing.purchase_invoice (tenant_id, tax_account, id);
 
 CREATE INDEX ix_purchase_invoice_tenant_id ON invoicing.purchase_invoice (tenant_id);
 
@@ -297,7 +321,7 @@ CREATE UNIQUE INDEX ix_purchase_invoice_tenant_id_id ON invoicing.purchase_invoi
 
 CREATE INDEX ix_purchase_invoice_tenant_id_modified ON invoicing.purchase_invoice (tenant_id, modified_at DESC, id);
 
-CREATE INDEX ix_purchase_invoice_line_expense_account_fk ON invoicing.purchase_invoice_line (tenant_id, expense_account);
+CREATE INDEX ix_purchase_invoice_line_expense_account_fk ON invoicing.purchase_invoice_line (tenant_id, expense_account, id);
 
 CREATE INDEX ix_purchase_invoice_line_item ON invoicing.purchase_invoice_line (tenant_id, item_id) WHERE item_id IS NOT NULL;
 
@@ -317,7 +341,7 @@ CREATE INDEX ix_purchase_invoice_tax_code ON invoicing.purchase_invoice_tax (ten
 
 CREATE INDEX ix_purchase_invoice_tax_parent ON invoicing.purchase_invoice_tax (parent_id, parent_field, idx);
 
-CREATE INDEX ix_purchase_invoice_tax_tax_account_fk ON invoicing.purchase_invoice_tax (tenant_id, tax_account);
+CREATE INDEX ix_purchase_invoice_tax_tax_account_fk ON invoicing.purchase_invoice_tax (tenant_id, tax_account, id);
 
 CREATE INDEX ix_purchase_invoice_tax_tenant_id ON invoicing.purchase_invoice_tax (tenant_id);
 
@@ -335,7 +359,7 @@ CREATE INDEX ix_sales_invoice_posting_date ON invoicing.sales_invoice (tenant_id
 
 CREATE INDEX ix_sales_invoice_sales_order ON invoicing.sales_invoice (tenant_id, sales_order) WHERE sales_order IS NOT NULL;
 
-CREATE INDEX ix_sales_invoice_tax_account_fk ON invoicing.sales_invoice (tenant_id, tax_account);
+CREATE INDEX ix_sales_invoice_tax_account_fk ON invoicing.sales_invoice (tenant_id, tax_account, id);
 
 CREATE INDEX ix_sales_invoice_tenant_id ON invoicing.sales_invoice (tenant_id);
 
@@ -345,7 +369,7 @@ CREATE INDEX ix_sales_invoice_tenant_id_modified ON invoicing.sales_invoice (ten
 
 CREATE INDEX ix_sales_invoice_line_delivery_line ON invoicing.sales_invoice_line (tenant_id, delivery_note_line) WHERE delivery_note_line IS NOT NULL;
 
-CREATE INDEX ix_sales_invoice_line_income_account_fk ON invoicing.sales_invoice_line (tenant_id, income_account);
+CREATE INDEX ix_sales_invoice_line_income_account_fk ON invoicing.sales_invoice_line (tenant_id, income_account, id);
 
 CREATE INDEX ix_sales_invoice_line_item ON invoicing.sales_invoice_line (tenant_id, item_id) WHERE item_id IS NOT NULL;
 
@@ -363,7 +387,7 @@ CREATE INDEX ix_sales_invoice_tax_code ON invoicing.sales_invoice_tax (tenant_id
 
 CREATE INDEX ix_sales_invoice_tax_parent ON invoicing.sales_invoice_tax (parent_id, parent_field, idx);
 
-CREATE INDEX ix_sales_invoice_tax_tax_account_fk ON invoicing.sales_invoice_tax (tenant_id, tax_account);
+CREATE INDEX ix_sales_invoice_tax_tax_account_fk ON invoicing.sales_invoice_tax (tenant_id, tax_account, id);
 
 CREATE INDEX ix_sales_invoice_tax_tenant_id ON invoicing.sales_invoice_tax (tenant_id);
 

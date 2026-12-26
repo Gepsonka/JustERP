@@ -148,12 +148,13 @@ async def lock_order(connection: Any, *, tenant_id: UUID, order_id: UUID) -> Non
     Received quantities live as the aggregate over submitted receipts
     (never as stored counters: the kernel's child lifecycle rule freezes
     order lines once the order submits), so concurrent receipts for
-    the same order serialize here instead of over-receiving. The lock
+    the same order serialize here instead of over-receiving. ``NO KEY``:
+    a receipt being drafted holds ``KEY SHARE`` on its order. The lock
     releases at transaction end, covering the whole submit/cancel.
     """
     row = await connection.fetchrow(
         "SELECT id FROM purchasing.purchase_order"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR UPDATE",
+        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL FOR NO KEY UPDATE",
         order_id,
         tenant_id,
     )
@@ -166,9 +167,9 @@ async def remaining_for_order(
 ) -> list[dict[str, Any]]:
     """Per-line remaining quantities: ordered minus submitted receipts.
 
-    The single source of truth for what is still open (see migration
-    0003): each line's ``received`` sums the submitted receipts
-    pointing at it, and ``remaining`` is what `make-receipt` drafts
+    The single source of truth for what is still open: each line's
+    ``received`` sums the submitted receipts pointing at it, and
+    ``remaining`` is what `make-receipt` drafts
     and the submit hook enforces. Draft receipts never count.
     """
     rows = await connection.fetch(

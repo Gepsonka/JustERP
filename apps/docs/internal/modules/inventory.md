@@ -33,10 +33,9 @@ false`), `Bin` (the read-only cache over
   field writes pass, see `erp_core.permissions.can`). `Bin` and
   `StockLedgerEntry` carry read-only grants for every role: the generic
   API lists and inspects but never writes them.
-- `migrations/0001_init.sql` — the six entity tables through
-  `core.create_entity_table`, the ledger wiring through
-  `core.apply_ledger_standards`, the balance dimension unique index, and
-  the engine-internal `inventory.reorder_state` (no metadata entity, no
+- `migrations/0001_init.sql` — generated from the entities, the
+  `ledger` block of `StockLedgerEntry` (posting links and balance cache) and
+  `metadata/tables/reorder_state.yaml` (engine-internal: no entity, no
   generic API surface).
 - `demo/` — items, one warehouse and one draft receipt. The loader
   inserts parent rows only (no lines, no submit), so the receipt is an

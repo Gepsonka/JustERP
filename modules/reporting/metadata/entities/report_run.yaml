@@ -18,6 +18,7 @@ fields:
     label: Entity
     in_list_view: true
     in_filter: true
+    column: { nullable: false } # no form: the reporting API always writes it
   - name: kind
     type: select
     label: Kind
@@ -44,9 +45,11 @@ fields:
   - name: params
     type: json
     label: Parameters
+    column: { default: {} }
   - name: definition
     type: json
     label: Definition
+    column: { default: {} }
   - name: result_key
     type: data
     label: Result key
@@ -64,3 +67,41 @@ fields:
     type: text
     label: Error
     read_only: true
+
+# Who ran it, with which roles, is for the reporting API only.
+internal_columns:
+  # Deleting a saved report keeps its runs, which then have no target.
+  - { name: report_id, type: link, target: reporting.Report, on_delete: set_null }
+  - { name: query_name, type: data }
+  - { name: requested_by, type: uuid }
+  - { name: roles, type: json, default: [] }
+  - { name: expires_at, type: datetime, required: true }
+  - { name: finished_at, type: datetime }
+
+checks:
+  - name: ck_report_run_query_name_length
+    expression: query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300
+  - name: ck_report_run_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_report_run_roles_array
+    expression: jsonb_typeof(roles) = 'array'
+  - name: ck_report_run_params_object
+    expression: jsonb_typeof(params) = 'object'
+  - name: ck_report_run_definition_object
+    expression: jsonb_typeof(definition) = 'object'
+  - name: ck_report_run_result_key_length
+    expression: result_key IS NULL OR char_length(result_key) BETWEEN 1 AND 500
+  - name: ck_report_run_result_size
+    expression: result_size IS NULL OR result_size >= 0
+  - name: ck_report_run_total_rows
+    expression: total_rows >= 0
+  # One target at most; none is left once the saved report is deleted.
+  - name: ck_report_run_target
+    expression: |
+      (report_id IS NOT NULL AND query_name IS NULL AND definition = '{}'::JSONB)
+      OR (report_id IS NULL AND query_name IS NOT NULL AND definition = '{}'::JSONB)
+      OR (report_id IS NULL AND query_name IS NULL)
+
+indexes:
+  - name: ix_reporting_run_recent
+    columns: [{ column: created_at, descending: true }]

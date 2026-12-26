@@ -19,6 +19,7 @@ fields:
     type: data
     label: Title
     required: true
+    unique: true
     in_list_view: true
     in_filter: true
   - name: kind
@@ -44,6 +45,25 @@ fields:
     type: json
     label: Definition
     required: true
+    column: { default: {} }
   - name: allowed_roles
     type: json
     label: Allowed roles
+    column: { default: [] }
+
+checks:
+  - name: ck_report_title_length
+    expression: char_length(title) BETWEEN 1 AND 200
+  - name: ck_report_entity_key_length
+    expression: char_length(entity_key) BETWEEN 1 AND 300
+  - name: ck_report_query_name_length
+    expression: query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300
+  - name: ck_report_definition_object
+    expression: jsonb_typeof(definition) = 'object'
+  - name: ck_report_allowed_roles_array
+    expression: jsonb_typeof(allowed_roles) = 'array'
+  # A query report names its YAML report, a builder report has none.
+  - name: ck_report_kind_pointer
+    expression: |
+      (kind = 'query' AND query_name IS NOT NULL)
+      OR (kind = 'builder' AND query_name IS NULL)

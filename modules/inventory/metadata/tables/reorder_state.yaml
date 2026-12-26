@@ -1,0 +1,18 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# One row per open below-reorder breach. The reorder job adds it when it emits
+# `inventory.stock.below_reorder` and deletes it when the balance recovers, so
+# each breach emits exactly one event.
+table: inventory.reorder_state
+description: Open below-reorder breaches; the reorder job's memory, not a document
+primary_key: [item_id, warehouse_id]
+columns:
+  # Only a note about the pair: it goes with the item or the warehouse.
+  - { name: item_id, type: link, target: inventory.Item, required: true, on_delete: cascade }
+  - name: warehouse_id
+    type: link
+    target: inventory.Warehouse
+    required: true
+    on_delete: cascade
+  - { name: bin_qty, type: quantity, required: true }
+  - { name: reorder_level, type: quantity, required: true }
+  - { name: detected_at, type: datetime, required: true }

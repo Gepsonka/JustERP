@@ -1,0 +1,28 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# `notifications.send_email` owns the retry schedule and moves `status` from
+# queued through failed to sent or dead. The bodies stay here, so a retry never
+# renders the template again.
+table: notifications.notification_email
+description: Email outbox, one row per recipient; the worker drains it
+columns:
+  - name: notification_id
+    type: link
+    target: notifications.notification
+    on_delete: set_null
+  - { name: to_user_id, type: uuid, required: true }
+  - { name: to_email, type: data, required: true }
+  - { name: subject, type: text, required: true }
+  - { name: body_text, type: text, required: true }
+  - { name: body_html, type: text }
+  - name: status
+    type: select
+    options: { choices: [queued, sent, failed, dead] }
+    default: queued
+  - { name: attempts, type: int, default: 0 }
+  - { name: last_error, type: text }
+  - { name: next_attempt_at, type: datetime }
+  - { name: created_at, type: datetime, required: true }
+  - { name: updated_at, type: datetime, required: true }
+indexes:
+  - name: ix_notification_email_outbox
+    columns: [status, next_attempt_at, id]

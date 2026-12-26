@@ -1,6 +1,6 @@
 -- pgTAP: printing slice 1 (issue #91) — page setup, versions, log, batches.
 --
--- Proves migration 0003/0004 created tenant-scoped tables with the new
+-- Proves that the tables are tenant-scoped, with the page-setup
 -- columns, no RLS or policy, no client grants,
 -- the expanded paper sizes, custom-dimension guard, version uniqueness,
 -- log/batch modes and statuses, cascade-on-format-delete, and composite
@@ -79,8 +79,8 @@ select throws_ok(
      values ('41414141-0000-0000-0000-000000000001', 'T41-L1', 'crm.Customer', 'fax')$$,
   '23514'::char(5), null::text, 'unknown log output kinds are rejected');
 select throws_ok(
-  $$insert into printing.print_batch (tenant_id, name, entity_key, mode)
-     values ('41414141-0000-0000-0000-000000000001', 'T41-B1', 'crm.Customer', 'carrier-pigeon')$$,
+  $$insert into printing.print_batch (tenant_id, name, entity_key, mode, document_ids)
+     values ('41414141-0000-0000-0000-000000000001', 'T41-B1', 'crm.Customer', 'carrier-pigeon', '{}')$$,
   '23514'::char(5), null::text, 'unknown batch modes are rejected');
 
 select * from finish();

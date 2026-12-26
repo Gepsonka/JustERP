@@ -10,6 +10,7 @@ submit/cancel rights on ``t99.Widget`` come from the scratch grants.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -606,3 +607,27 @@ async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> N
             )
     finally:
         await admin.close()
+
+
+@pytest.mark.parametrize("action", ["submit", "cancel"])
+async def test_an_action_does_not_wait_for_a_foreign_key_check(
+    members: dict[str, Any], action: str
+) -> None:
+    """Deleting a record the document links to must not deadlock with its submit.
+
+    That delete checks the linking rows with ``KEY SHARE`` and holds the
+    record, which the submit's own postings may need. So the action locks
+    the document without waiting for the check.
+    """
+    app = _app_for(members["users"]["admin"], ("Tenant Admin",))
+    doc = await _create_widget(app)
+    if action == "cancel":
+        doc = (await _act(app, doc["id"], "submit", doc["version"])).json()
+    other = await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with other.transaction():
+            await other.fetch("SELECT 1 FROM t99.widget WHERE id = $1 FOR KEY SHARE", doc["id"])
+            moved = await asyncio.wait_for(_act(app, doc["id"], action, doc["version"]), 5)
+        assert moved.status_code == 200, moved.text
+    finally:
+        await other.close()

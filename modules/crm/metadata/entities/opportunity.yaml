@@ -1,6 +1,6 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
 # Opportunity: qualified deal with a Customer (issue #47). `probability`
-# is a 0-100 percent (migration 0002 enforces the range; violations are
+# is a 0-100 percent (a check enforces the range; violations are
 # a 400 through the single write path); `currency_code` stays a plain
 # 3-letter code until the optional masterdata module provides currencies.
 entity: Opportunity

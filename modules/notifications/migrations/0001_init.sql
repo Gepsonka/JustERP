@@ -1,106 +1,87 @@
--- Notifications module storage (issues #54, #225, ARCHITECTURE.md §9.11).
+-- notifications: init
 --
--- Strict absence: everything the optional `notifications` module needs
--- lives here in its own migration under schema `notifications` — never in
--- the platform migrations. A build without this module has none of these
--- tables (the project has no release, so no data migration from the old
--- `core.notification*` tables on the held `pi/issue-54` branch).
---
--- notifications.notification_template is a metadata-driven entity (Tenant
--- Admin only): one row per template key, tenant overrides for the shipped
--- YAML defaults (seeded by `on_install`). notifications.notification is a
--- plain engine table (one row per recipient, custom inbox API);
--- notifications.notification_email is the email outbox the worker drains.
--- A recipient's address comes from the sign-in service (issue #362,
--- erp_notifications.service.recipient_email): only for users holding a role
--- in the given tenant.
+-- Generated from modules/notifications/metadata by `erp db revision notifications`
+-- (ADR 0013). Review it before you commit it; once applied it is
+-- checksummed and never edited.
 
-create schema if not exists notifications;
+SET LOCAL lock_timeout = '5s';
 
-select core.create_entity_table('notifications', 'notification_template', false);
+CREATE SCHEMA IF NOT EXISTS notifications;
 
-alter table notifications.notification_template
-  add column if not exists template_key text,
-  add column if not exists subject text,
-  add column if not exists body_text text,
-  add column if not exists body_html text,
-  add column if not exists channels text[] not null default '{in_app}',
-  add column if not exists link_entity text;
-
--- New table: no rows yet, so tightening to NOT NULL is safe on re-run.
-alter table notifications.notification_template alter column template_key set not null;
-alter table notifications.notification_template alter column subject set not null;
-alter table notifications.notification_template alter column body_text set not null;
-
--- The human key hooks and workflows reference (`template="..."`);
--- hard-unique like the entity `name` (deleted rows keep their key).
-alter table notifications.notification_template
-  add constraint uq_notification_template_key unique (tenant_id, template_key);
-
-select core.apply_entity_standards('notifications', 'notification_template', false);
-
--- One inbox row per recipient: the custom inbox API only ever reads a
--- caller's own rows, so this stays a plain table (no generic CRUD).
-create table if not exists notifications.notification (
-  id uuid primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  -- composite FK target for notification_email (issue #343)
-  constraint uq_notification_tenant_id_id unique (tenant_id, id),
-  user_id uuid not null,
-  template text not null,
-  subject text not null,
-  body_text text not null,
-  body_html text,
-  link_entity text,
-  link_id uuid,
-  read_at timestamptz,
-  created_at timestamptz not null default now()
+CREATE TABLE notifications.notification (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    user_id UUID NOT NULL,
+    template TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    body_html TEXT,
+    link_entity TEXT,
+    link_id UUID,
+    read_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT notification_pkey PRIMARY KEY (tenant_id, id)
 );
 
-revoke all on notifications.notification from public;
-
-create index if not exists ix_notification_inbox
-  on notifications.notification (tenant_id, user_id, created_at desc, id desc);
-create index if not exists ix_notification_unread
-  on notifications.notification (tenant_id, user_id)
-  where read_at is null;
-
--- Email outbox: one row per email-channel recipient. The worker's
--- `notifications.send_email` job owns the retry schedule and advances
--- `status` (queued → failed → … → sent|dead); bodies stay here so a
--- retry never re-renders the template.
-create table if not exists notifications.notification_email (
-  id uuid primary key default core.uuid_v7(),
-  tenant_id uuid not null,
-  notification_id uuid,
-  constraint fk_notification_email_notification foreign key (tenant_id, notification_id)
-    references notifications.notification (tenant_id, id) on delete set null (notification_id),
-  to_user_id uuid not null,
-  to_email text not null,
-  subject text not null,
-  body_text text not null,
-  body_html text,
-  status text not null default 'queued'
-    check (status in ('queued', 'sent', 'failed', 'dead')),
-  attempts integer not null default 0,
-  last_error text,
-  next_attempt_at timestamptz,
-  created_at timestamptz not null default now(),
-  updated_at timestamptz not null default now()
+CREATE TABLE notifications.notification_email (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    notification_id UUID,
+    to_user_id UUID NOT NULL,
+    to_email TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    body_html TEXT,
+    status TEXT DEFAULT 'queued' NOT NULL,
+    attempts BIGINT DEFAULT 0 NOT NULL,
+    last_error TEXT,
+    next_attempt_at TIMESTAMP WITH TIME ZONE,
+    created_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    updated_at TIMESTAMP WITH TIME ZONE NOT NULL,
+    CONSTRAINT notification_email_pkey PRIMARY KEY (tenant_id, id),
+    CONSTRAINT ck_notification_email_status CHECK (status IN ('queued', 'sent', 'failed', 'dead'))
 );
 
-revoke all on notifications.notification_email from public;
+CREATE TABLE notifications.notification_template (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    name TEXT NOT NULL,
+    docstatus SMALLINT DEFAULT 0 NOT NULL,
+    workflow_state TEXT,
+    owner_id UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    created_by UUID,
+    modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    modified_by UUID,
+    version INTEGER DEFAULT 1 NOT NULL,
+    custom JSONB DEFAULT '{}' NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
+    template_key TEXT NOT NULL,
+    subject TEXT NOT NULL,
+    body_text TEXT NOT NULL,
+    body_html TEXT,
+    channels TEXT[] DEFAULT ARRAY['in_app']::TEXT[] NOT NULL,
+    link_entity TEXT,
+    CONSTRAINT notification_template_pkey PRIMARY KEY (id),
+    CONSTRAINT notification_template_custom_check CHECK (jsonb_typeof(custom) = 'object'),
+    CONSTRAINT notification_template_docstatus_check CHECK (docstatus IN (0, 1, 2)),
+    CONSTRAINT notification_template_tenant_id_name_key UNIQUE (tenant_id, name)
+);
 
-create index if not exists ix_notification_email_outbox
-  on notifications.notification_email (tenant_id, status, next_attempt_at, id);
+CREATE INDEX ix_notification_inbox ON notifications.notification (tenant_id, user_id, created_at DESC, id DESC);
 
--- Notification retry enqueue: engine rights on the default queue
--- (issue #54: `0038_notification_enqueue_default` on the held branch).
--- The email job re-enqueues itself with a delay after a transient SMTP
--- failure (`notifications.send_email` → `enqueue_email_job` on
--- `default`). Like the webhook fanout, the engine connection needs table
--- rights: `erp_core.queue.send` inserts as the caller. The engine only
--- ever enqueues job rows, so this grants exactly that: INSERT plus a
--- column-scoped SELECT on just `msg_id` (enough for
--- `insert ... returning msg_id`; the engine cannot read queued payloads).
--- Reads/archives stay worker-only.
+CREATE INDEX ix_notification_unread ON notifications.notification (tenant_id, user_id) WHERE read_at IS NULL;
+
+CREATE INDEX ix_notification_email_notification_id_fk ON notifications.notification_email (tenant_id, notification_id, id);
+
+CREATE INDEX ix_notification_email_outbox ON notifications.notification_email (tenant_id, status, next_attempt_at, id);
+
+CREATE INDEX ix_notification_template_tenant_id ON notifications.notification_template (tenant_id);
+
+CREATE UNIQUE INDEX ix_notification_template_tenant_id_id ON notifications.notification_template (tenant_id, id);
+
+CREATE INDEX ix_notification_template_tenant_id_modified ON notifications.notification_template (tenant_id, modified_at DESC, id);
+
+CREATE UNIQUE INDEX uq_notification_template_key ON notifications.notification_template (tenant_id, template_key);
+
+ALTER TABLE notifications.notification_email ADD CONSTRAINT fk_notification_email_notification_id FOREIGN KEY(tenant_id, notification_id) REFERENCES notifications.notification (tenant_id, id) ON DELETE SET NULL (notification_id);
