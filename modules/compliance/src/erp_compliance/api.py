@@ -45,6 +45,7 @@ from erp_compliance import tables as compliance_tables
 from erp_compliance.anonymize import (
     AnonymizationCancelled,
     build_preview,
+    describe_record,
     execute_run,
     sanitize_scope,
 )
@@ -478,12 +479,19 @@ class AnonymizationScope(BaseModel):
 
 
 class AnonymizationExecute(BaseModel):
-    """Execute a previewed run: the run id plus the typed confirmation."""
+    """Execute a previewed run: what was confirmed, and the typed phrase.
+
+    ``scope`` is what the person saw when they confirmed. Anonymization cannot
+    be undone, so an execute without it, or with one that is not the run's, is
+    refused (409). Optional in the schema only: a required field would count
+    as a breaking change of the merged contract.
+    """
 
     model_config = ConfigDict(extra="forbid")
 
     run_id: UUID
     confirmation: str = Field(min_length=1, max_length=100)
+    scope: AnonymizationScope | None = None
 
 
 def _scope_params(body: AnonymizationScope) -> dict[str, Any]:
@@ -544,9 +552,11 @@ async def preview_anonymization(
         preview_hash=preview["hash"],
         confirmation=preview["confirmation"],
     )
-    return await compliance_tables.get_run(
+    stored = await compliance_tables.get_run(
         tx.connection, tenant_id=UUID(ctx.tenant_id), run_id=UUID(str(run["id"]))
     )
+    # The record's name is personal data: in the answer only, never stored.
+    return {**stored, "record": await describe_record(engine, scope)}
 
 
 @router.post(
@@ -582,7 +592,12 @@ async def execute_anonymization(
         await _owned_run(tx.connection, UUID(ctx.tenant_id), UUID(ctx.user_id), body.run_id)
         try:
             return await execute_run(
-                engine, body.run_id, confirmation=body.confirmation, s3=s3, s3_settings=s3_settings
+                engine,
+                body.run_id,
+                confirmation=body.confirmation,
+                confirmed=None if body.scope is None else _scope_params(body.scope),
+                s3=s3,
+                s3_settings=s3_settings,
             )
         except AnonymizationCancelled:
             return await compliance_tables.get_run(

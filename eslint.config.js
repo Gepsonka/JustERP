@@ -31,8 +31,8 @@ const testFiles = [
 ];
 
 const moduleFetchMessage =
-  "A bare fetch sends no session token. Call the module's API with callModuleRoute, " +
-  "fetchModuleRoute or sendModuleRequest from @justerp/engine.";
+  "A bare fetch, XMLHttpRequest or EventSource sends no session token. Use callModuleRoute, " +
+  "fetchModuleRoute or sendModuleRequest from @justerp/engine for the module's API.";
 
 export default tseslint.config(
   {
@@ -203,14 +203,22 @@ export default tseslint.config(
     // and a test with an injected fetch never notices.
     files: ["modules/*/frontend/src/**/*.{ts,tsx}"],
     rules: {
-      "no-restricted-globals": ["error", { name: "fetch", message: moduleFetchMessage }],
-      "no-restricted-properties": [
+      "no-restricted-globals": [
         "error",
-        ...["window", "globalThis", "self"].map((object) => ({
-          object,
-          property: "fetch",
+        ...["fetch", "XMLHttpRequest", "EventSource"].map((name) => ({
+          name,
           message: moduleFetchMessage,
         })),
+      ],
+      "no-restricted-properties": [
+        "error",
+        ...["window", "globalThis", "self"].flatMap((object) =>
+          ["fetch", "XMLHttpRequest", "EventSource"].map((property) => ({
+            object,
+            property,
+            message: moduleFetchMessage,
+          })),
+        ),
       ],
     },
   },

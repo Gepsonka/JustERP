@@ -1,12 +1,12 @@
 import { I18nProvider } from "@justerp/engine";
-import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { SubjectRequest } from "../src/SubjectRequest.js";
 // Side-effect import: registers the module catalog loaders (issue 254 §5),
 // so these tests prove the real load path, not a stubbed one.
 import "../src/index.js";
-import { mockApi } from "./server.js";
+import { mockApi, signIn } from "./server.js";
 
 function renderSubject(element: ReactElement): ReturnType<typeof render> {
   return render(<I18nProvider initialLanguage="en">{element}</I18nProvider>);
@@ -45,8 +45,8 @@ describe("SubjectRequest", () => {
     expect(calls).toContain("POST /api/v1/m/compliance/exports/job-9/run");
   });
 
-  it("surfaces a forbidden backend as an error", async () => {
-    mockApi(() => 403);
+  it("surfaces a refused export", async () => {
+    mockApi((_url, init) => (init?.method === "POST" ? 409 : []));
     renderSubject(<SubjectRequest />);
     fireEvent.change(await screen.findByLabelText("Entity"), {
       target: { value: "t71.Person" },
@@ -56,6 +56,32 @@ describe("SubjectRequest", () => {
     });
     fireEvent.click(await screen.findByRole("button", { name: "Export subject data" }));
     expect(await screen.findByRole("alert")).toBeInTheDocument();
+  });
+
+  it("forgets the finished export when the record or the tenant changes", async () => {
+    mockApi((url) => {
+      if (url === "/api/v1/m/compliance/exports") return { id: "job-9", status: "queued" };
+      return { id: "job-9", status: "done" };
+    });
+    renderSubject(<SubjectRequest />);
+    const fill = async (id: string): Promise<void> => {
+      fireEvent.change(await screen.findByLabelText("Entity"), {
+        target: { value: "t71.Person" },
+      });
+      fireEvent.change(screen.getByLabelText("Document ID"), { target: { value: id } });
+    };
+    const exported = async (): Promise<void> => {
+      fireEvent.click(screen.getByRole("button", { name: "Export subject data" }));
+      await screen.findByRole("button", { name: "Download JSON" });
+    };
+    await fill("doc-1");
+    await exported();
+    fireEvent.change(screen.getByLabelText("Document ID"), { target: { value: "doc-2" } });
+    expect(screen.queryByRole("button", { name: "Download JSON" })).not.toBeInTheDocument();
+    await exported();
+    act(() => signIn("tenant-2"));
+    expect(screen.queryByRole("button", { name: "Download JSON" })).not.toBeInTheDocument();
+    expect(await screen.findByLabelText("Document ID")).toHaveValue("");
   });
 
   it("offers the finished subject file as a download", async () => {

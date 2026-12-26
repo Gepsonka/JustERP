@@ -102,6 +102,19 @@ describe("module requests on their own", () => {
     expect(error.message).toBe("This link was already used");
   });
 
+  it("shows the server's sentence first and adds the refused fields", async () => {
+    serve(
+      json(400, {
+        title: "Invalid request",
+        detail: "This run was already executed",
+        errors: [{ field: "run", message: "execute once" }],
+      }),
+    );
+    const error = await refusal(callModuleRoute("/api/v1/a"));
+    expect(error.message).toBe("This run was already executed (run: execute once)");
+    expect(error.detail).toBe("This run was already executed");
+  });
+
   it("names the refused fields, and falls back to the title, then the status", async () => {
     serve(
       json(400, { title: "Invalid", errors: [{ field: "scope", message: "is required" }] }),

@@ -42,7 +42,7 @@ export const notificationKeys = {
   emailPreference: () => [...notificationKeys.all, "email-preference"] as const,
 };
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 
 async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {

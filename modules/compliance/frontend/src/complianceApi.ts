@@ -57,6 +57,8 @@ export interface AnonymizationRun {
   id: string;
   status: "preview" | "running" | "done" | "failed" | "cancelled";
   scope: Record<string, unknown>;
+  /** The one record a preview names; `null` for a filtered set. */
+  record?: { id: string; name: string | null; title: string | null } | null;
   preview: AnonymizationPreview & Record<string, unknown>;
   preview_hash: string | null;
   confirmation: string | null;
@@ -142,10 +144,11 @@ export function createComplianceClient() {
         method: "POST",
         body: JSON.stringify(scope),
       }),
-    executeAnonymization: (runId: string, confirmation: string) =>
+    /** `scope` is what the person confirmed; the server refuses any other. */
+    executeAnonymization: (runId: string, confirmation: string, scope: AnonymizationScope) =>
       callModuleRoute<AnonymizationRun>(`${base}/anonymizations/execute`, {
         method: "POST",
-        body: JSON.stringify({ run_id: runId, confirmation }),
+        body: JSON.stringify({ run_id: runId, confirmation, scope }),
       }),
     listRuns: () => callModuleRoute<AnonymizationRun[]>(`${base}/anonymizations`),
     getRun: (runId: string) => callModuleRoute<AnonymizationRun>(`${base}/anonymizations/${runId}`),

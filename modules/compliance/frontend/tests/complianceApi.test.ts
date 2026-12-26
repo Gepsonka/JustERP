@@ -44,7 +44,11 @@ describe("complianceApi", () => {
       document_id: "doc-1",
     });
     expect(preview.confirmation).toBe("ANONYMIZE 1 ROW");
-    const done = await client.executeAnonymization(preview.id, preview.confirmation ?? "");
+    const done = await client.executeAnonymization(preview.id, preview.confirmation ?? "", {
+      kind: "document",
+      entity: "crm.Contact",
+      document_id: "doc-1",
+    });
     expect(done.status).toBe("done");
   });
 

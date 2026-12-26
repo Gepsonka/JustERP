@@ -3,6 +3,7 @@ import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "
 import { FileJson } from "lucide-react";
 import { useState, type JSX } from "react";
 import { createComplianceClient, saveDownload } from "./complianceApi.js";
+import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
 function TenantSubjectRequest(): JSX.Element {
   const { t } = useI18n();
@@ -62,7 +63,10 @@ function TenantSubjectRequest(): JSX.Element {
               id="compliance-subject-entity"
               value={entity}
               placeholder={t("compliance.subject.entity_placeholder")}
-              onChange={(event) => setEntity(event.target.value)}
+              onChange={(event) => {
+                setEntity(event.target.value);
+                setDone(null);
+              }}
             />
           </div>
           <div>
@@ -73,7 +77,10 @@ function TenantSubjectRequest(): JSX.Element {
               id="compliance-subject-document"
               value={documentId}
               placeholder={t("compliance.subject.document_id_placeholder")}
-              onChange={(event) => setDocumentId(event.target.value)}
+              onChange={(event) => {
+                setDocumentId(event.target.value);
+                setDone(null);
+              }}
             />
           </div>
         </div>
@@ -110,5 +117,9 @@ function TenantSubjectRequest(): JSX.Element {
  */
 export function SubjectRequest(): JSX.Element {
   // What the page loaded belongs to one tenant: a switch starts it over.
-  return <TenantSubjectRequest key={useSessionStore((state) => state.tenantId)} />;
+  return (
+    <TenantAdminOnly key={useSessionStore((state) => state.tenantId)}>
+      <TenantSubjectRequest />
+    </TenantAdminOnly>
+  );
 }

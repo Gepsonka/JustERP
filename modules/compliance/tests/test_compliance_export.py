@@ -47,7 +47,16 @@ async def _admin() -> asyncpg.Connection:
 async def _preview(app: Any, scope: dict[str, Any]) -> tuple[int, dict[str, Any]]:
     response = await request(app, "POST", "/api/v1/compliance/anonymizations/preview", json=scope)
     assert response.status_code == 201, response.text
+    _PREVIEWED[response.json()["id"]] = scope
     return response.status_code, response.json()
+
+
+#: What each run was previewed for: the person confirms what the page shows.
+_PREVIEWED: dict[str, dict[str, Any]] = {}
+
+
+def _confirmed(run_id: str, confirmation: str) -> dict[str, Any]:
+    return {"run_id": run_id, "confirmation": confirmation, "scope": _PREVIEWED[run_id]}
 
 
 async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
@@ -55,7 +64,7 @@ async def _execute(app: Any, run_id: str, confirmation: str) -> Any:
         app,
         "POST",
         "/api/v1/compliance/anonymizations/execute",
-        json={"run_id": run_id, "confirmation": confirmation},
+        json=_confirmed(run_id, confirmation),
     )
 
 
@@ -425,7 +434,7 @@ async def test_progress_counts_only_the_files_an_export_writes(
     seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """An entity whose table is left out must not stay "to do" for ever."""
-    excluded = (*service.EXCLUDED_TABLES, ("app", "t71_person", "test"))
+    excluded = (*service.EXCLUDED_TABLES, ("t71", "person", "test"))
     monkeypatch.setattr(service, "EXCLUDED_TABLES", excluded)
     app = app_for(seed["tenant_a"], FakeS3(), ("Tenant Admin",))
     job, _ = await _create_and_run(app, "full")
@@ -1032,6 +1041,7 @@ async def test_non_admin_forbidden_everywhere(seed: dict[str, Any]) -> None:
         "/api/v1/compliance/anonymizations/execute": {
             "run_id": probe_id,
             "confirmation": "ANONYMIZE 1 ROW",
+            "scope": {"kind": "entity", "entity": "t71.Person"},
         },
     }
     for method, path in checks:

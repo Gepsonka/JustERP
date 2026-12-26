@@ -6,7 +6,7 @@
  */
 import { sendModuleRequest } from "@justerp/engine";
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 
 export class ReportingApiError extends Error {

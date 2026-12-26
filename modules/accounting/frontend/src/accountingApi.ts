@@ -5,8 +5,8 @@
  * `/api/v1/accounting/...`): trial balance and account balances. The
  * chart itself reads through the generic resource list
  * (`/api/v1/resource/accounting.Account`), so the tree and the generic
- * forms can never disagree. The shell owns auth — the bearer token comes
- * from the session store exactly like the notifications module client.
+ * forms can never disagree. The shell owns auth: requests go through the
+ * engine's module request helper.
  */
 import { ApiError, sendModuleRequest } from "@justerp/engine";
 import type { LinkOption } from "@justerp/ui";
@@ -80,15 +80,20 @@ export interface FiscalYearStatus {
   periods: FiscalPeriodStatus[];
 }
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
+
+/** A refusal (a tenant switch mid-write included) already says what happened. */
+function asNetworkError(error: unknown): ApiError {
+  return error instanceof ApiError ? error : new ApiError(0, `Network error: ${String(error)}`);
+}
 
 async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
   let res: Response;
   try {
     res = await sendModuleRequest(`${BASE}${path}`, init);
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
@@ -100,7 +105,7 @@ async function resourceRequest<T>(path: string, init?: ApiRequestInit): Promise<
   try {
     res = await sendModuleRequest(path, init);
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
@@ -168,7 +173,7 @@ async function post<T>(path: string): Promise<T> {
       headers: { "content-type": "application/json" },
     });
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) {
@@ -483,7 +488,7 @@ export async function downloadStatementCsv(
   try {
     res = await sendModuleRequest(`${BASE}/statements/${kind}/export${query ? `?${query}` : ""}`);
   } catch (error) {
-    throw new ApiError(0, `Network error: ${String(error)}`);
+    throw asNetworkError(error);
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);

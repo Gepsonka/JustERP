@@ -3,10 +3,9 @@
  *
  * Shapes mirror `erp_import_export` (served at the stable `api_prefix`
  * `/api/v1/import_export/...`): preview upload, confirmed run, job
- * status, error-report and export downloads. The shell owns auth — the
- * bearer token comes from the session store exactly like the webhooks
- * module client — and failures surface as engine `ApiError`, so the
- * dialogs share the kernel's error renderer (403 reads as a permission
+ * status, error-report and export downloads. Requests go through the
+ * engine's module request helper, and failures surface as engine `ApiError`,
+ * so the dialogs share the kernel's error renderer (403 reads as a permission
  * message, 400 carries the field errors).
  */
 import { ApiError, readModuleFile, sendModuleRequest, type ModuleFile } from "@justerp/engine";
@@ -106,7 +105,7 @@ export const transferKeys = {
     [...transferKeys.all, kind, entity, jobId] as const,
 };
 
-/** Plain-object headers only: they are spread into the merged header object. */
+/** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
 
 function errorMessage(body: unknown, fallback: string): string {

@@ -589,11 +589,52 @@ async def _count_preview(
     return counts, ids_by_entity, fingerprints, max_created
 
 
+async def describe_record(
+    engine: common.EngineHandle, scope: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Which record a document or subject scope names, for the person to check."""
+    if scope.get("kind") == "entity":
+        return None
+    from erp_core.sdk import read_document
+
+    entity_key = str(scope["entity"])
+    document = await read_document(engine, entity_key, UUID(str(scope["document_id"])))
+    title_field = (await _compiled(engine, entity_key)).title_field
+    title = document.get(title_field) if title_field else None
+    return {
+        "id": str(scope["document_id"]),
+        "name": document.get("name"),
+        "title": None if title is None else str(title),
+    }
+
+
+async def _require_confirmed(
+    engine: common.EngineHandle,
+    confirmed: dict[str, Any] | None,
+    run: dict[str, Any],
+) -> None:
+    """Refuse unless what the person confirmed is what the run previewed.
+
+    The stored scope keeps only the shape of the filters, so for filters the
+    confirmed ones are resolved again and must select the previewed rows.
+    """
+    mismatch = confirmed is None or sanitize_scope(confirmed) != sanitize_scope(dict(run["scope"]))
+    if confirmed is not None and not mismatch and confirmed.get("filters") is not None:
+        resolved, _ = await _resolve_ids(engine, confirmed)
+        ids = {key: sorted(str(item) for item in value) for key, value in resolved.items()}
+        mismatch = ids != (run.get("preview") or {}).get("ids")
+    if mismatch:
+        raise errors.ConflictError(
+            "What you confirmed is not what was previewed: preview again before executing"
+        )
+
+
 async def execute_run(
     engine: common.EngineHandle,
     run_id: UUID,
     *,
     confirmation: str,
+    confirmed: dict[str, Any] | None,
     s3: Any = None,
     s3_settings: Any = None,
 ) -> dict[str, Any]:
@@ -630,6 +671,7 @@ async def execute_run(
             "Confirmation phrase does not match the preview",
             field_errors=[{"field": "confirmation", "message": "type the shown phrase exactly"}],
         )
+    await _require_confirmed(engine, confirmed, run)
     scope = sanitize_scope(dict(run["scope"]))
     if await common.cancel_requested(tenant_id, job_id=run_id, kind="anonymize"):
         await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)

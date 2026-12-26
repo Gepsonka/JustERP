@@ -10,6 +10,7 @@ import {
   AlertDialogTitle,
   AlertDialogTrigger,
   Button,
+  buttonVariants,
   Card,
   CardContent,
   CardHeader,
@@ -30,6 +31,13 @@ import {
   type AnonymizationRun,
   type AnonymizationScope,
 } from "./complianceApi.js";
+import { TenantAdminOnly } from "./TenantAdminOnly.js";
+
+/** The record by number and title, as the person knows it. */
+function recordName(record: NonNullable<AnonymizationRun["record"]>): string {
+  const names = [record.name, record.title].filter((item) => item !== null && item !== "");
+  return names.length === 0 ? record.id : [...new Set(names)].join(" — ");
+}
 
 function TenantAnonymizationWizard(): JSX.Element {
   const { t } = useI18n();
@@ -43,6 +51,10 @@ function TenantAnonymizationWizard(): JSX.Element {
   const [result, setResult] = useState<AnonymizationRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
+  const [executing, setExecuting] = useState(false);
+  // Which scope the page shows: an answer for an earlier one is dropped.
+  const shown = useRef(0);
+  const sent = useRef(false);
   const previewRef = useRef<HTMLDivElement>(null);
 
   const step = result !== null ? 3 : run !== null ? 2 : 1;
@@ -52,41 +64,65 @@ function TenantAnonymizationWizard(): JSX.Element {
     if (run !== null) previewRef.current?.focus();
   }, [run]);
 
-  async function preview(): Promise<void> {
-    setBusy(true);
-    setError(null);
+  /** The scope is no longer the previewed one: nothing of it stays. */
+  function scopeChanged(): void {
+    shown.current += 1;
+    setRun(null);
     setResult(null);
+    setConfirmation("");
+    setError(null);
+  }
+
+  function currentScope(): AnonymizationScope {
+    const scope: AnonymizationScope = {
+      kind,
+      entity: entity.trim(),
+      include_attachments: includeAttachments,
+    };
+    if (documentId.trim().length > 0) scope.document_id = documentId.trim();
+    if (filters.trim().length > 0) scope.filters = filters.trim();
+    return scope;
+  }
+
+  async function preview(): Promise<void> {
+    scopeChanged();
+    const asked = shown.current;
+    setBusy(true);
     try {
-      const scope: AnonymizationScope = {
-        kind,
-        entity: entity.trim(),
-        include_attachments: includeAttachments,
-      };
-      if (documentId.trim().length > 0) scope.document_id = documentId.trim();
-      if (filters.trim().length > 0) scope.filters = filters.trim();
-      const created = await createComplianceClient().previewAnonymization(scope);
-      setRun(created);
-      setConfirmation("");
+      const created = await createComplianceClient().previewAnonymization(currentScope());
+      if (asked === shown.current) setRun(created);
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      if (asked === shown.current) {
+        setError(caught instanceof Error ? caught.message : String(caught));
+      }
     } finally {
       setBusy(false);
     }
   }
 
   async function execute(): Promise<void> {
-    if (run === null) return;
-    setBusy(true);
+    if (run === null || sent.current) return;
+    sent.current = true;
+    setExecuting(true);
     setError(null);
     try {
-      const finished = await createComplianceClient().executeAnonymization(run.id, confirmation);
+      const finished = await createComplianceClient().executeAnonymization(
+        run.id,
+        confirmation,
+        currentScope(),
+      );
       setResult(finished);
+      setRun(null);
+      setConfirmation("");
     } catch (caught) {
       setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
-      setBusy(false);
+      sent.current = false;
+      setExecuting(false);
     }
   }
+
+  const status = result?.status ?? run?.status;
 
   return (
     <Card>
@@ -98,7 +134,11 @@ function TenantAnonymizationWizard(): JSX.Element {
       </CardHeader>
       <CardContent>
         <div aria-live="polite" role="status" className="sr-only">
-          {result?.status ?? run?.status ?? ""}
+          {status === undefined
+            ? ""
+            : t(
+                `compliance.anonymization.status.${status}` as "compliance.anonymization.status.done",
+              )}
         </div>
         <ol className="mb-4 flex gap-4 text-sm" aria-label={t("compliance.wizard.steps")}>
           {[1, 2, 3].map((number) => (
@@ -116,12 +156,17 @@ function TenantAnonymizationWizard(): JSX.Element {
             {error}
           </p>
         ) : null}
-        <div className="grid gap-3 sm:grid-cols-2">
+        {/* Nothing about the scope may move under a running execute. */}
+        <fieldset disabled={executing} className="grid gap-3 sm:grid-cols-2">
           <div>
             <Label htmlFor="compliance-scope">{t("compliance.anonymization.scope")}</Label>
             <Select
               value={kind}
-              onValueChange={(value) => setKind(value as AnonymizationScope["kind"])}
+              onValueChange={(value) => {
+                setKind(value as AnonymizationScope["kind"]);
+                scopeChanged();
+              }}
+              disabled={executing}
             >
               <SelectTrigger id="compliance-scope">
                 <SelectValue />
@@ -143,7 +188,10 @@ function TenantAnonymizationWizard(): JSX.Element {
               id="compliance-entity"
               value={entity}
               placeholder={t("compliance.anonymization.entity_placeholder")}
-              onChange={(event) => setEntity(event.target.value)}
+              onChange={(event) => {
+                setEntity(event.target.value);
+                scopeChanged();
+              }}
             />
           </div>
           <div>
@@ -152,7 +200,10 @@ function TenantAnonymizationWizard(): JSX.Element {
               id="compliance-document"
               value={documentId}
               placeholder={t("compliance.anonymization.document_id_placeholder")}
-              onChange={(event) => setDocumentId(event.target.value)}
+              onChange={(event) => {
+                setDocumentId(event.target.value);
+                scopeChanged();
+              }}
             />
           </div>
           <div>
@@ -161,19 +212,26 @@ function TenantAnonymizationWizard(): JSX.Element {
               id="compliance-filters"
               value={filters}
               placeholder={t("compliance.anonymization.filters_placeholder")}
-              onChange={(event) => setFilters(event.target.value)}
+              onChange={(event) => {
+                setFilters(event.target.value);
+                scopeChanged();
+              }}
             />
           </div>
-        </div>
+        </fieldset>
         <Label className="mt-3 flex items-center gap-2 text-sm font-normal">
           <Checkbox
             checked={includeAttachments}
-            onCheckedChange={(checked) => setIncludeAttachments(checked === true)}
+            disabled={executing}
+            onCheckedChange={(checked) => {
+              setIncludeAttachments(checked === true);
+              scopeChanged();
+            }}
           />
           {t("compliance.anonymization.include_attachments")}
         </Label>
         <div className="mt-3">
-          <Button disabled={busy} onClick={() => void preview()}>
+          <Button disabled={busy || executing} onClick={() => void preview()}>
             {t("compliance.anonymization.preview")}
           </Button>
         </div>
@@ -191,6 +249,11 @@ function TenantAnonymizationWizard(): JSX.Element {
                 entities: Object.keys(run.preview.entities).length,
               })}
             </p>
+            {run.record ? (
+              <p className="mt-1 text-sm font-medium">
+                {t("compliance.anonymization.record", { record: recordName(run.record) })}
+              </p>
+            ) : null}
             <ul className="mt-1 list-disc ps-5 text-sm">
               {Object.entries(run.preview.entities).map(([name, counts]) => (
                 <li key={name}>
@@ -216,7 +279,7 @@ function TenantAnonymizationWizard(): JSX.Element {
             <div className="mt-3">
               <AlertDialog>
                 <AlertDialogTrigger asChild>
-                  <Button variant="destructive" disabled={busy || !phraseMatches}>
+                  <Button variant="destructive" disabled={executing || !phraseMatches}>
                     {t("compliance.anonymization.execute")}
                   </Button>
                 </AlertDialogTrigger>
@@ -229,11 +292,21 @@ function TenantAnonymizationWizard(): JSX.Element {
                       {t("compliance.anonymization.execute_description", {
                         rows: run.preview.total_rows,
                       })}
+                      {run.record ? (
+                        <span className="mt-2 block font-medium text-foreground">
+                          {t("compliance.anonymization.record", {
+                            record: recordName(run.record),
+                          })}
+                        </span>
+                      ) : null}
                     </AlertDialogDescription>
                   </AlertDialogHeader>
                   <AlertDialogFooter>
                     <AlertDialogCancel>{t("compliance.dialog.cancel")}</AlertDialogCancel>
-                    <AlertDialogAction onClick={() => void execute()}>
+                    <AlertDialogAction
+                      className={buttonVariants({ variant: "destructive" })}
+                      onClick={() => void execute()}
+                    >
                       {t("compliance.anonymization.execute_confirm")}
                     </AlertDialogAction>
                   </AlertDialogFooter>
@@ -248,7 +321,13 @@ function TenantAnonymizationWizard(): JSX.Element {
             className="mt-4 rounded border p-3 text-sm"
             aria-label={t("compliance.anonymization.result")}
           >
-            <p>{t("compliance.anonymization.result_status", { status: result.status })}</p>
+            <p>
+              {t("compliance.anonymization.result_status", {
+                status: t(
+                  `compliance.anonymization.status.${result.status}` as "compliance.anonymization.status.done",
+                ),
+              })}
+            </p>
             <ul className="mt-1 list-disc ps-5">
               {Object.entries(
                 (result.result as { entities?: Record<string, { rows: number }> }).entities ?? {},
@@ -277,5 +356,9 @@ function TenantAnonymizationWizard(): JSX.Element {
  */
 export function AnonymizationWizard(): JSX.Element {
   // What the page loaded belongs to one tenant: a switch starts it over.
-  return <TenantAnonymizationWizard key={useSessionStore((state) => state.tenantId)} />;
+  return (
+    <TenantAdminOnly key={useSessionStore((state) => state.tenantId)}>
+      <TenantAnonymizationWizard />
+    </TenantAdminOnly>
+  );
 }

@@ -520,12 +520,15 @@ export async function moduleRouteError(response: Response): Promise<ApiError> {
   const body: unknown = await response.json().catch(() => null);
   const record = typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
   const fieldErrors = fieldErrorsFrom(body);
+  const detail = detailFrom(body);
+  const fields = fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ");
+  // The detail says what happened, the fields say where; the title only names
+  // the kind of problem.
   const message =
-    fieldErrors.length > 0
-      ? fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ")
-      : // The detail says what happened; the title only names the kind of problem.
-        errorMessage({ title: record.detail }, errorMessage(body, `Request failed: ${status}`));
-  return new ApiError(status, message, { fieldErrors, details: detailsFrom(body) });
+    detail !== null && fields !== ""
+      ? `${detail} (${fields})`
+      : (detail ?? (fields || errorMessage(body, `Request failed: ${status}`)));
+  return new ApiError(status, message, { fieldErrors, details: detailsFrom(body), detail });
 }
 
 /**
