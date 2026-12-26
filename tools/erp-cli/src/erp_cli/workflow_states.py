@@ -17,7 +17,7 @@ from uuid import UUID
 import asyncpg
 import typer
 from erp_core import errors
-from erp_core.db import EngineTransaction, resolve_database_url
+from erp_core.db import CheckedConnection, EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.metadata.patches import PatchError
 from erp_core.metadata.workflows import cancels_by_transition
@@ -93,7 +93,7 @@ async def find_disagreements(
     database_url: str, tenant_slug: str | None = None
 ) -> tuple[list[Disagreement], list[str]]:
     """The disagreeing documents, and the entities whose metadata does not compile."""
-    connection = await asyncpg.connect(database_url)
+    connection = await asyncpg.connect(database_url, connection_class=CheckedConnection)
     try:
         async with connection.transaction(isolation="repeatable_read", readonly=True):
             tenants = await connection.fetch(
