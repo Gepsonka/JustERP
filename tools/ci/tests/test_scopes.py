@@ -487,6 +487,13 @@ def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -
     # A reference in the tests without a declaration: invoicing prices with the tax_hu pack.
     assert "invoicing" in modules_of(db_dirs("modules/tax_hu/src/erp_tax_hu/x.py"))
 
+    # The kernel reads every ledger when a document is cancelled: an accounting
+    # ledger change reaches the stock documents, which never name accounting.
+    accounting = modules_of(db_dirs("modules/accounting/metadata/entities/gl_entry.yaml"))
+    assert {"accounting", "inventory", "purchasing", "sales"} <= accounting
+    ledgers = {m.name for m in ci.ROOT.glob("modules/*") if ci.declares_ledger(m)}
+    assert ledgers == {"accounting", "inventory"}
+
     both = modules_of(db_dirs("modules/webhooks/x.py", "modules/tax_hu/x.py"))
     assert {"webhooks", "tax_hu", "invoicing"} <= both
 

@@ -53,7 +53,10 @@ A module change can affect:
    `crm.Customer`, or the quoted module name). A module only acts for a tenant
    that enabled it, and tests enable modules by name;
 3. the `walkers` in `[db_tests]`: module suites that work on whatever is
-   installed (export, anonymization, configuration kinds, query reports).
+   installed (export, anonymization, configuration kinds, query reports);
+4. for a module with a ledger entity (accounting, inventory), every module that
+   works with a ledger: cancelling a document makes the kernel read all
+   installed ledgers.
 
 The platform suites (`apps/api`, `packages/erp-core`, `apps/worker`,
 `apps/mcp`, `tools/erp-cli`) always run with a module change: they run against

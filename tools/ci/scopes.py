@@ -194,11 +194,21 @@ def module_references(root: Path, names: set[str]) -> dict[str, set[str]]:
     return found
 
 
+def declares_ledger(module: Path) -> bool:
+    """Whether one of the module's entities is a ledger (a top-level `ledger:` key)."""
+    return any(
+        re.search(r"^ledger:", path.read_text(), re.MULTILINE)
+        for path in module.glob("metadata/entities/*.yaml")
+    )
+
+
 def affected_module_tests(changed: set[str], root: Path, db_tests: DbTests) -> set[str]:
     """Modules whose database tests a change to the ``changed`` modules can affect.
 
     The changed modules and everything that depends on them; then every module that `uses`
-    one of their features or names one of them in its tests; then the walkers.
+    one of their features or names one of them in its tests; then the walkers. Cancelling a
+    document makes the kernel read every installed ledger, so a change to a module with a
+    ledger entity also selects the modules that work with any ledger.
     """
     manifests = {m.parent.name: m for m in root.glob("modules/*/module.yaml")}
     depends = {name: set(module_depends(m)) for name, m in manifests.items()}
@@ -212,6 +222,9 @@ def affected_module_tests(changed: set[str], root: Path, db_tests: DbTests) -> s
     users = {
         name for name in manifests if features[name][1] & offered or references[name] & impacted
     }
+    ledgers = {name for name, m in manifests.items() if declares_ledger(m.parent)}
+    if impacted & ledgers:
+        users |= {n for n in manifests if ({n} | depends[n] | references[n]) & ledgers}
     return impacted | users | (set(db_tests.walkers) & set(manifests))
 
 
