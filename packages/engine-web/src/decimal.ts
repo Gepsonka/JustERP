@@ -302,6 +302,15 @@ export function currencyValueFractionDigits(
     : currencyFractionDigits(currency, locale);
 }
 
+/**
+ * Digits a price per unit should show: the currency's, and every further one
+ * that is stored. Rounded like an amount, a screw for 0.0035 would cost 0.00.
+ */
+export function unitPriceFractionDigits(value: string, currency: string, locale?: string): number {
+  const stored = parseDecimal(value).frac.replace(/0+$/, "").length;
+  return Math.max(stored, currencyValueFractionDigits(value, currency, locale));
+}
+
 function currencyAffixes(
   locale: string | undefined,
   currency: string,

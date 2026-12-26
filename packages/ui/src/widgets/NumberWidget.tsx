@@ -6,6 +6,7 @@ import {
   formatDecimalString,
   formatPercentValue,
   parseDecimalInput,
+  unitPriceFractionDigits,
   type WidgetProps,
 } from "@justerp/engine";
 import type { JSX } from "react";
@@ -45,7 +46,9 @@ export function formatNumber(
   if (kind === "currency") {
     const currency = currencyOf(def);
     if (currency !== undefined) {
-      const places = precision ?? currencyValueFractionDigits(raw, currency, locale);
+      const digits =
+        def.options?.unit_price === true ? unitPriceFractionDigits : currencyValueFractionDigits;
+      const places = precision ?? digits(raw, currency, locale);
       return formatCurrencyDecimal(raw, currency, locale, places);
     }
   }

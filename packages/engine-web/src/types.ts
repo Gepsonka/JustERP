@@ -19,6 +19,8 @@ export interface FieldOptions {
   currency?: string;
   /** Document field holding the ISO currency code. */
   currency_field?: string;
+  /** Currency widgets: a price per unit, shown with every stored decimal place. */
+  unit_price?: boolean;
   /** Check widget presentation: `"checkbox"` (default) or `"switch"`. */
   variant?: string;
   /** Child-table columns for `table` fields. */
