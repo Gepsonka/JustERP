@@ -56,6 +56,8 @@ NARROWED: tuple[tuple[Rule, bool], ...] = (
 ADMIN = "Tenant Admin"
 #: Reads documents, but holds nothing on the type of their rows.
 DOCS_ONLY = "T415 documents only"
+#: The other way round, which opens nothing.
+ROWS_ONLY = "T415 rows only"
 
 _FIELDS: dict[str, list[dict[str, Any]]] = {
     PARTY: [{"name": "title", "type": "data"}],
@@ -173,6 +175,7 @@ async def _build(admin: asyncpg.Connection) -> None:
         await _grant(admin, entity, ADMIN, "read", "write", "submit", "delete", "share")
         await _grant(admin, entity, ADMIN, "read", "write", level=1)
     await _grant(admin, DOC, DOCS_ONLY, "read")
+    await _grant(admin, LINE, ROWS_ONLY, "read")
     for read, act in itertools.product(GRANTS, GRANTS):
         role = _role(read, act)
         for entity in (DOC, LINE):
@@ -327,7 +330,7 @@ class World:
         assert response.status_code == 200, response.text
         return {UUID(item["id"]) for item in response.json()["items"]}
 
-    async def inspected(self, entity: str, document_id: UUID, right: str) -> bool:
+    async def inspected(self, entity: str, document_id: UUID | None, right: str) -> bool:
         """The inspector's verdict on the user's stored role."""
         response = await api_request(
             self.app(ADMIN, self.boss),
@@ -337,7 +340,7 @@ class World:
                 "user_id": str(self.user),
                 "entity_key": entity,
                 "right": right,
-                "document_id": str(document_id),
+                **({"document_id": str(document_id)} if document_id is not None else {}),
             },
         )
         assert response.status_code == 200, response.text
@@ -355,7 +358,11 @@ async def world() -> AsyncIterator[World]:
         tenant_id,
         f"table415-{tenant_id.hex[:12]}",
     )
-    roles = [ADMIN, *(_role(read, act) for read, act in itertools.product(GRANTS, GRANTS))]
+    roles = [
+        ADMIN,
+        ROWS_ONLY,
+        *(_role(read, act) for read, act in itertools.product(GRANTS, GRANTS)),
+    ]
     for role in roles:
         await admin.execute(
             "INSERT INTO core.role (tenant_id, name) VALUES ($1, $2)", tenant_id, role
@@ -751,6 +758,13 @@ async def test_rows_need_a_grant_on_their_own_type_or_a_share(world: World) -> N
     _, row = await world.add(Traits(mine=False, rule_ok=True, permitted=True, share="read"))
     assert await world.listed(DOCS_ONLY, LINE) == {row}
     assert other_row != row
+    # Nor is a grant on the rows alone worth anything, also in the inspector's words.
+    await world.configure(rule="no", permission=False, role=ROWS_ONLY)
+    assert await world.listed(ROWS_ONLY, LINE) == {row}
+    assert not await world.inspected(LINE, other_row, "read")
+    await world.admin.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", world.tenant_id)
+    assert await world.listed(ROWS_ONLY, LINE) == set()
+    assert not await world.inspected(LINE, None, "read")
 
 
 async def test_modules_ask_the_same_question(world: World) -> None:
