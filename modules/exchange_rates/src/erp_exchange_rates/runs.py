@@ -259,7 +259,9 @@ async def _update_settings(
     expected: date,
     now: datetime,
 ) -> None:
-    latest = outcome.latest_date or company.latest_rate_date
+    # Rates into a former currency of the company say nothing about this one.
+    same_currency = company.stored_currency == company.base_currency
+    latest = outcome.latest_date or (company.latest_rate_date if same_currency else None)
     current = latest is not None and latest >= expected
     values: dict[str, Any] = {
         "checked_at": now,

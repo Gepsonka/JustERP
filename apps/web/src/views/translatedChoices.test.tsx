@@ -1,7 +1,7 @@
 import type { Document, EntityMeta } from "@justerp/engine";
 import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { http } from "msw";
 import { describe, expect, it } from "vitest";
 import {
   customerFormView,

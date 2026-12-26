@@ -608,16 +608,18 @@ async def test_a_refused_message_does_not_undo_the_log() -> None:
 
 
 async def test_a_currency_changed_behind_the_applications_back(office: Office) -> None:
-    """The settings say into which currency the stored rates are."""
-    company = await office.company(currency="HUF")
-    await office.turn_on(company)
-    await office.schedule("2026-12-23T12:20")
+    """Rates into the new currency are there, but another company supplies them."""
+    forint = await office.company("Forint", currency="HUF")
+    dollar = await office.company("Dollar", currency="USD")
+    await office.turn_on(forint)
+    await office.turn_on(dollar)
+    await office.schedule(WEDNESDAY)
     await office.admin.execute(
-        "UPDATE core.company SET currency = 'USD' WHERE id = $1::uuid", company["id"]
+        "UPDATE core.company SET currency = 'USD' WHERE id = $1::uuid", forint["id"]
     )
-    assert await office.schedule("2026-12-23T13:20") == 1
-    assert (await office.settings(company))["stored_currency"] == "USD"
-    assert date(2026, 12, 23) in await office.rates("EUR", "USD")
+    assert await office.schedule("2026-12-23T17:20") == 1
+    assert (await office.settings(forint))["problem"] == "Conflicting settings"
+    assert (await office.settings(dollar))["status"] == "Up to date"
 
 
 async def test_a_crashing_provider_is_an_internal_error(office: Office) -> None:

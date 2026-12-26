@@ -54,11 +54,11 @@ select lives_ok('by_person', 'more than once');
 
 prepare origin as
 insert into exchange_rates.fetched_rate
-(tenant_id, name, from_currency, to_currency, rate_date, rate, method, currency_rate,
-  written_version)
+(tenant_id, name, from_currency, to_currency, rate_date, rate, provider, rate_type, method,
+  currency_rate, written_version)
 values ('95959595-9595-9595-9595-959595959595', core.uuid_v7()::text,
   '95950000-0000-0000-0000-000000000002', '95950000-0000-0000-0000-000000000003',
-  '2026-12-23', 366.98, 'Published', '95950000-0000-0000-0000-000000000004', 1);
+  '2026-12-23', 366.98, 'MNB', 'Mid', 'Published', '95950000-0000-0000-0000-000000000004', 1);
 select lives_ok('origin', 'a rate has an origin');
 select throws_ok('origin', '23505', null, 'exactly one per pair and day');
 
