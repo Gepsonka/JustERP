@@ -198,8 +198,8 @@ async def widgets(admin: asyncpg.Connection) -> AsyncIterator[tuple[UUID, list[d
             f"sorts481-{tenant_id.hex[:12]}",
         )
         await admin.executemany(
-            f"INSERT INTO t99.widget (tenant_id, {', '.join(rows[0])})"
-            f" VALUES ($1, {', '.join(f'${n + 2}' for n in range(len(rows[0])))})",
+            "INSERT INTO t99.widget (tenant_id, id, name, widget_name, phone, status,"
+            " created_at, modified_at) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
             [(tenant_id, *row.values()) for row in rows],
         )
         yield tenant_id, rows
