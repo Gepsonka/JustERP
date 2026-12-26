@@ -56,7 +56,10 @@ Surface:
 - **what a hook knows of a new document** (since 1.7.0) — ``provided_fields``
   (on an amendment, the copied ones) and ``amended_from`` on
   :class:`HookContext`, which also declares ``features`` and ``services``;
-- **the hook ``before_transition``** (since 1.8.0) — refuses a workflow step
+- **whether anything is hidden from the caller** (since 1.8.0) —
+  :func:`erp_core.sdk.query.sees_every_row`, for SQL that cannot carry the
+  record clause;
+- **the hook ``before_transition``** (since 1.9.0) — refuses a workflow step
   with the module's own message (:mod:`erp_core.hooks`);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
@@ -214,7 +217,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.8.0"
+SDK_VERSION = "1.9.0"
 
 
 # ---------------------------------------------------------------------------
@@ -322,7 +325,8 @@ async def ensure_document_right(
     """Raise ``PermissionDenied`` unless the caller holds ``right`` on ``document``.
 
     ``document`` is a stored document (as read): owner-only grants
-    (``if_owner``) judge its ``owner_id``.
+    (``if_owner``) judge its ``owner_id``. A document the caller sees only
+    because it was shared needs ``right`` on the share.
     """
     await document_backend().ensure_document_right(engine, entity_key, right, document)
 

@@ -11931,7 +11931,7 @@
     },
     "/api/v1/shares": {
       "get": {
-        "description": "List one document's shares; needs the ``share`` right on its entity.",
+        "description": "List one document's shares; needs the ``share`` right on that document.",
         "operationId": "list_shares_api_v1_shares_get",
         "parameters": [
           {
@@ -11970,7 +11970,7 @@
             "description": "Missing the share right."
           },
           "404": {
-            "description": "Unknown entity."
+            "description": "Unknown entity or document."
           },
           "422": {
             "content": {
@@ -12050,7 +12050,7 @@
     },
     "/api/v1/shares/{share_id}": {
       "delete": {
-        "description": "Revoke one share; needs the ``share`` right on its entity.",
+        "description": "Revoke one share; needs the ``share`` right on its document.",
         "operationId": "delete_share_api_v1_shares__share_id__delete",
         "parameters": [
           {

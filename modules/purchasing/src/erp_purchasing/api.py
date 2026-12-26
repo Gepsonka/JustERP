@@ -29,11 +29,12 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import RequestContext, TransactionContext
-from erp_core.permissions import PermissionStore, can, forbidden, require_permission
+from erp_core.permissions import require_permission
 from erp_core.sdk import (
     EngineHandle,
     EngineRegistries,
     create_document,
+    ensure_document_right,
     get_engine_registries,
     list_documents,
     read_document,
@@ -154,19 +155,7 @@ async def make_receipt(
     """
     engine = _engine(ctx, tx, registries)
     order = await read_document(engine, ORDER, order_id)
-
-    bundle = await PermissionStore().for_entity(
-        tx.connection, tenant_id=engine.tenant_id, entity_key=ORDER
-    )
-    if not can(
-        bundle,
-        roles=ctx.roles,
-        user_id=ctx.user_id,
-        entity_key=ORDER,
-        right="write",
-        doc=order,
-    ):
-        raise forbidden(ORDER, "write")
+    await ensure_document_right(engine, ORDER, "write", order)
 
     if int(order.get("docstatus", 0)) != 1 or order.get(
         "workflow_state"

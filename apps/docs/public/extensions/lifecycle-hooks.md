@@ -71,7 +71,7 @@ before_update -> [UPDATE] -> after_update
 before_delete -> [DELETE] -> after_delete
 ```
 
-`before_transition` (since SDK 1.8.0) refuses a workflow step with a message
+`before_transition` (since SDK 1.9.0) refuses a workflow step with a message
 of your own. Its `doc` is not the document but the step: `transition`,
 `from_state`, `to_state` and the `docstatus` afterwards; `ctx.document_id` is
 the document. It runs before the document is locked, so do not write or emit

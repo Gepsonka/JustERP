@@ -1,0 +1,238 @@
+# Functions that read child rows without asking about their document (issue #415).
+#
+# Rows of a child table belong to a document and follow its access. A read that
+# reaches a user goes through the document API or appends the record clause; the
+# functions below serve no user directly: posting, validation, conversions and
+# locks, for a document the caller was already checked against, or totals that
+# must count every document.
+# The guard is tools/ci/check_row_access.py. An entry that no longer matches a
+# finding fails the guard (remove it), and so does a function whose finding count
+# changes.
+#
+# [[allow]]
+# path = "<repository-relative file>"
+# scope = "<Class.function as the guard prints it, without the brackets>"
+# reason = "<why no access rule is needed here, as a sentence>."
+# findings = <how many findings the guard reports in that function>
+
+[[allow]]
+path = "apps/api/src/erp_api/inspector.py"
+scope = "_narrowed_away"
+reason = "The permission inspector explains each layer to an admin; the record clause gives the verdict, for rows as well."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/inspector.py"
+scope = "_shares"
+reason = "Looks up which document a row belongs to, for an admin who inspects that row; only the shares of that document are shown."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/inspector.py"
+scope = "_matches"
+reason = "Runs the condition the permission inspector was asked about, the record clause among them, and returns only whether it holds."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/children.py"
+scope = "_load_child_rows"
+reason = "Embeds or compares the rows of a parent its callers already loaded through the read path, skipping table fields the caller cannot see."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/children.py"
+scope = "_copy_child_rows"
+reason = "Amending copies the rows of a document that was loaded through the read path under the same rules."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/children.py"
+scope = "_has_child_rows"
+reason = "Asks whether such a copy has any rows, for the same document the amendment has already loaded."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/lifecycle.py"
+scope = "_lock_version_for_action"
+reason = "Locks a document that _load_for_action just read under the caller's rules, and refuses child types there."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/lifecycle.py"
+scope = "_move_document"
+reason = "Reads back the version of the document the action already loaded and locked; child types are refused at the load."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/write.py"
+scope = "ensure_settings_document"
+reason = "Finds the one row of a singleton, and a singleton is never a child type."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/write.py"
+scope = "load_settings_snapshot"
+reason = "Finds the one row of a singleton, which is then read through read_document."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/write.py"
+scope = "patch_document"
+reason = "Reads back the version of a document it already read under the caller's rules; child types are refused before."
+findings = 1
+
+[[allow]]
+path = "modules/accounting/src/erp_accounting/posting.py"
+scope = "_line_rows"
+reason = "Posting reads the lines of the entry being saved, submitted or cancelled."
+findings = 1
+
+[[allow]]
+path = "modules/compliance/src/erp_compliance/common.py"
+scope = "fetch_child_rows"
+reason = "Rows of a subject its callers read through the document API first; the export leaves out table fields the document hides."
+findings = 1
+
+[[allow]]
+path = "modules/inventory/src/erp_inventory/posting.py"
+scope = "_line_rows"
+reason = "Posting reads the lines of the entry being saved, submitted or cancelled."
+findings = 1
+
+[[allow]]
+path = "modules/invoicing/src/erp_invoicing/documents.py"
+scope = "load_lines"
+reason = "Pricing and posting read the lines of the invoice being saved or submitted."
+findings = 1
+
+[[allow]]
+path = "modules/invoicing/src/erp_invoicing/sources.py"
+scope = "billed_quantities"
+reason = "The over-billing check must count every invoice of the source, also those the caller cannot see."
+findings = 1
+
+[[allow]]
+path = "modules/invoicing/src/erp_invoicing/tax.py"
+scope = "tax_table"
+reason = "Only names the table; the functions that query it are listed below."
+findings = 2
+
+[[allow]]
+path = "modules/invoicing/src/erp_invoicing/tax.py"
+scope = "load_tax_lines"
+reason = "Posting reads the stored tax rows of the invoice being submitted."
+findings = 1
+
+[[allow]]
+path = "modules/payments/src/erp_payments/documents.py"
+scope = "load_allocations"
+reason = "Posting reads the allocations of the payment being saved, submitted or cancelled."
+findings = 1
+
+[[allow]]
+path = "modules/payments/src/erp_payments/guards.py"
+scope = "_allocated"
+reason = "The write guard sums every allocation of the payments being written, whoever writes them."
+findings = 1
+
+[[allow]]
+path = "modules/payments/src/erp_payments/posting.py"
+scope = "_settled_base"
+reason = "Posting must count every submitted payment of an invoice, also those the caller cannot see."
+findings = 1
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/hooks.py"
+scope = "_order_lines"
+reason = "Submit and receipt hooks read the lines of the order being processed."
+findings = 1
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/hooks.py"
+scope = "remaining_for_order"
+reason = "Conversion and submit checks count every receipt of an order that was read through the document API first."
+findings = 2
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/hooks.py"
+scope = "_receipt_lines"
+reason = "Posting reads the lines of the receipt being submitted or cancelled."
+findings = 1
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
+scope = "InvoiceSourcesService.lines"
+reason = "Reads source lines by id for invoicing's conversions, which read the source through the document API first, and for the checks of any submitted invoice, which take the ids as written and do not ask whether the user may see that source."
+findings = 2
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
+scope = "InvoiceSourcesService.lines_of"
+reason = "Only invoicing's conversions call it, for a source the caller read through the document API first."
+findings = 2
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
+scope = "InvoiceSourcesService.lock_lines"
+reason = "Locks the source lines a submitted invoice names, so that two invoices cannot bill one quantity; it returns nothing."
+findings = 2
+
+[[allow]]
+path = "modules/purchasing/src/erp_purchasing/invoice_sources.py"
+scope = "InvoiceSourcesService.document_lines_for"
+reason = "Over-billing checks count what every invoice of an order line took, also through deliveries or receipts the user cannot see."
+findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
+scope = "recalculate_totals"
+reason = "Sums the lines of the document being saved, inside its own write."
+findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
+scope = "delivered_per_order_line"
+reason = "The over-delivery check must count every note of an order that was read through the document API first."
+findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
+scope = "undelivered_lines"
+reason = "Conversion and submit checks read the lines of an order that was read through the document API first."
+findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/hooks.py"
+scope = "refuse_empty_delivery_before_submit"
+reason = "The submit hook reads the lines of the note being submitted and of its order."
+findings = 2
+
+[[allow]]
+path = "modules/sales/src/erp_sales/hooks.py"
+scope = "post_delivery_on_submit"
+reason = "Posting reads the lines of the note being submitted and of its order."
+findings = 2
+
+[[allow]]
+path = "modules/sales/src/erp_sales/invoice_sources.py"
+scope = "InvoiceSourcesService.lines"
+reason = "Reads source lines by id for invoicing's conversions, which read the source through the document API first, and for the checks of any submitted invoice, which take the ids as written and do not ask whether the user may see that source."
+findings = 2
+
+[[allow]]
+path = "modules/sales/src/erp_sales/invoice_sources.py"
+scope = "InvoiceSourcesService.lines_of"
+reason = "Only invoicing's conversions call it, for a source the caller read through the document API first."
+findings = 2
+
+[[allow]]
+path = "modules/sales/src/erp_sales/invoice_sources.py"
+scope = "InvoiceSourcesService.lock_lines"
+reason = "Locks the source lines a submitted invoice names, so that two invoices cannot bill one quantity; it returns nothing."
+findings = 2
+
+[[allow]]
+path = "modules/sales/src/erp_sales/invoice_sources.py"
+scope = "InvoiceSourcesService.document_lines_for"
+reason = "Over-billing checks count what every invoice of an order line took, also through deliveries or receipts the user cannot see."
+findings = 1

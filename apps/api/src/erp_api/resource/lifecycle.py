@@ -49,13 +49,18 @@ from erp_api.resource.compiled import (
     CompiledRequest,
     _build_controller,
     _bundle_for,
+    _ensure_action_allowed,
     _ensure_any_grant,
     _flush_hook_side_effects,
     _insert_outbox,
     _qualified,
+    _readable_names,
     _record_clause,
+    _strip_unreadable,
     entity_table,
+    level0_field_names,
     reject_ledger_write,
+    shared_document_ids,
 )
 from erp_api.resource.errors import (
     _column_types,
@@ -136,7 +141,8 @@ async def _load_for_action(
 
     The first listed right is the action right; every right is enforced
     through :func:`_ensure_any_grant`, then the row loads under the read
-    record clause so foreign or hidden rows read as 404, never 403.
+    record clause so foreign or hidden rows read as 404, never 403. A row
+    visible only through a share needs the action right on the share (403).
     """
     _check_entity_key(entity_key)
     try:
@@ -174,6 +180,7 @@ async def _load_for_action(
     row = await engine.tx.connection.fetchrow(query, *params)
     if row is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
+    await _ensure_action_allowed(engine, grants, bundle, document_id, rights[0])
     return bundle, _row_to_document(row)
 
 
@@ -393,6 +400,9 @@ async def _refuse_outside_workflow(
             entity_key=entity_key,
             right=_TRANSITION_RIGHT,
             document_id=current["id"],
+        )
+        await _ensure_action_allowed(
+            engine, grants, bundle, UUID(str(current["id"])), _TRANSITION_RIGHT
         )
         available = find_available_transitions(
             workflow, doc=current, roles=engine.roles, user=_condition_user(engine)
@@ -771,10 +781,16 @@ async def delete_document(
         docstatus=status,
         version=int(stamped["version"]),
     )
+    grants = await _bundle_for(engine, entity_key)
     stamped_doc = dict(current)
     stamped_doc["deleted_at"] = stamped["deleted_at"].isoformat()
     stamped_doc["version"] = int(stamped["version"])
-    return stamped_doc
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
+    )
+    if str(document_id) in await shared_document_ids(engine, entity_key=entity_key):
+        readable |= level0_field_names(bundle.entity)
+    return _strip_unreadable(stamped_doc, readable=readable)
 
 
 # ---------------------------------------------------------------------------

@@ -131,6 +131,7 @@
   "error.code.invalid": "Ez az érték nem érvényes.",
   "error.code.not_found": "Nem található.",
   "error.code.forbidden": "Nincs {right} jogosultsága ehhez: {entity}.",
+  "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right} jogosultsága ({entity}).",
   "error.code.conflict": "A módosítás ütközik a jelenlegi adatokkal.",
   "error.code.duplicate": "Ez a(z) {field} már használatban van.",
   "error.code.stale_version": "A rekord megváltozott a megnyitás óta. Töltse újra, majd próbálja újra.",
