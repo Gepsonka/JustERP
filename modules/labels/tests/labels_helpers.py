@@ -275,6 +275,7 @@ async def drop_tenant(admin: asyncpg.Connection, tenant_id: UUID) -> None:
         "meta.customization",
         "core.user_role",
         "core.role",
+        "core.tenant_member",
         "audit.change_log",
     ):
         await admin.execute(f"DELETE FROM {table} WHERE tenant_id = $1", tenant_id)  # noqa: S608 -- fixed names above

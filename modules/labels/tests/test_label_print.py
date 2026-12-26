@@ -167,7 +167,10 @@ async def test_print_language_follows_the_tenant(shop: Shop) -> None:
 async def test_label_does_not_depend_on_who_prints(shop: Shop) -> None:
     """The label is read by others: the goods get the company's language."""
     await shop.admin_connection.execute(
-        "UPDATE core.tenant_member SET language = 'hu' WHERE tenant_id = $1", shop.tenant_id
+        "INSERT INTO core.tenant_member (tenant_id, user_id, language) VALUES ($1, $2, 'hu')"
+        " ON CONFLICT (tenant_id, user_id) DO UPDATE SET language = 'hu'",
+        shop.tenant_id,
+        shop.worker["user_id"],
     )
     key = await add_template(
         shop, {**FIELD, "id": "to", "value": "doc.uom", "prefix": {"en": "To: ", "hu": "Címzett: "}}
