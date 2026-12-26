@@ -494,10 +494,13 @@ def _child_column_defs(
     Shipped inside a parent ``table`` field's ``options.fields`` so the
     frontend can build row schemas without a second metadata fetch (§7.5,
     §17.2). Only base field rows are included (depth 1): a child's own
-    ``table`` fields are not expanded further.
+    ``table`` fields are not expanded further. The columns come in the order
+    of the entity file, the order a person fills them in (issue #414).
     """
+    position = {name: index for index, name in enumerate(definition_fields)}
+    ordered = sorted(field_rows, key=lambda row: position.get(str(row["fieldname"]), len(position)))
     defs: list[dict[str, JsonValue]] = []
-    for row in field_rows:
+    for row in ordered:
         name = str(row["fieldname"])
         raw = definition_fields.get(name, {})
         entry: dict[str, JsonValue] = {

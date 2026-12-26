@@ -645,6 +645,40 @@ async def test_timeline_pagination(timeline_seed: dict[str, Any]) -> None:
     assert bad.status_code == 400
 
 
+async def test_history_leaves_out_bookkeeping_but_keeps_the_events(
+    timeline_seed: dict[str, Any],
+) -> None:
+    """No ids, owners or empty values; submitting still shows although only
+    the document status changed (issue #414)."""
+    app = _app_for(timeline_seed["member"], ("Tenant Admin",))
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PARENT}",
+        json={"title": "Desk", "lines": [{"item_code": "OAK", "qty": 2}]},
+    )
+    doc = created.json()
+    submitted = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{PARENT}/{doc['id']}/actions/submit",
+        json={"version": doc["version"]},
+    )
+    assert submitted.status_code == 200
+
+    items = (await _timeline(app, doc["id"])).json()["items"]
+
+    [creation] = [item for item in items if item["kind"] == "created" and "child" not in item]
+    assert {change["label"] for change in creation["changes"]} == {"Name", "Title"}
+    [row] = [item for item in items if "child" in item]
+    assert {(change["label"], change["new"]) for change in row["changes"]} == {
+        ("Item", "OAK"),
+        ("Qty", 2),
+    }
+    [submission] = [item for item in items if item["kind"] == "submitted"]
+    assert submission["changes"] == []
+
+
 async def test_rows_route_to_month_partition_and_default(
     timeline_seed: dict[str, Any],
 ) -> None:

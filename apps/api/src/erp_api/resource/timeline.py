@@ -21,8 +21,9 @@ Visibility mirrors reads: the caller needs a read grant on the entity and
 the document must pass tenant scope plus record rules, otherwise the
 timeline is 404 like a normal read. ``changes`` only contains fields the
 caller may read at their permlevel (system columns are always hidden and
-``custom`` is expanded to its own keys); an update whose changes are all
-hidden is omitted rather than shown empty. ``system`` (sudo) entries are
+``custom`` is expanded to its own keys) and only values that say something
+(no empty to empty); an update whose changes are all hidden is omitted
+rather than shown empty. ``system`` (sudo) entries are
 visible only to the Tenant Admin role. Child-table rows of the document
 are included with a ``child`` marker. Other tenants' rows are never
 visible (the forced ``tenant_isolation`` policy plus an explicit
@@ -60,8 +61,14 @@ from erp_api.resource.compiled import (
 _TIMELINE_LIMIT_DEFAULT = 50
 _TIMELINE_LIMIT_MAX = 200
 
-#: Audit payload keys that are engine bookkeeping, never user data.
-_SYSTEM_COLUMNS = frozenset({"tenant_id", "modified_at", "modified_by", "version", "deleted_at"})
+#: Standard columns whose changes tell a person something, with their labels.
+#: The document's own fields bring theirs from the metadata.
+_STANDARD_LABELS = {"name": "Name", "workflow_state": "State"}
+
+#: Audit payload keys that are engine bookkeeping, never user data. Leaving
+#: them out is the server's job: every client gets the same history, and a
+#: page is counted in entries that are shown.
+_SYSTEM_COLUMNS = frozenset(READABLE_STANDARD_FIELDS) - _STANDARD_LABELS.keys()
 
 _ADMIN_ROLE = "Tenant Admin"
 
@@ -102,6 +109,10 @@ def _derive_kind(action: str, diff: dict[str, Any]) -> str:
     return "updated"
 
 
+def _is_empty(value: Any) -> bool:
+    return value is None or value in ("", [], {})
+
+
 def _change_entries(
     action: str,
     diff: dict[str, Any],
@@ -113,7 +124,8 @@ def _change_entries(
 
     Inserts and deletes carry the full row (old ``None`` / new ``None``
     respectively); updates carry ``{field: {old, new}}`` pairs. ``custom``
-    is expanded to its own keys; system columns are hidden.
+    is expanded to its own keys; system columns and fields that were empty
+    and still are stay out.
     """
 
     def visible(field: str) -> bool:
@@ -124,7 +136,7 @@ def _change_entries(
     def entry(field: str, old: Any, new: Any) -> dict[str, Any]:
         return {
             "field": field,
-            "label": labels.get(field, field),
+            "label": labels.get(field) or _STANDARD_LABELS.get(field, field),
             "old": old,
             "new": new,
         }
@@ -149,7 +161,7 @@ def _change_entries(
                 changes.extend(expanded)
                 continue
             changes.append(entry(field, None if old_none else value, value if old_none else None))
-        return changes
+        return _telling(changes)
     for field, transition in diff.items():
         if field in _SYSTEM_COLUMNS or (field != "custom" and not visible(field)):
             continue
@@ -161,7 +173,14 @@ def _change_entries(
         if not isinstance(transition, dict):
             continue
         changes.append(entry(field, transition.get("old"), transition.get("new")))
-    return changes
+    return _telling(changes)
+
+
+def _telling(changes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The changes without the fields that were empty and still are."""
+    return [
+        change for change in changes if not (_is_empty(change["old"]) and _is_empty(change["new"]))
+    ]
 
 
 async def read_timeline(
@@ -244,7 +263,7 @@ async def read_timeline(
             if row["action"] in _SYSTEM_ACTIONS
             else _change_entries(row["action"], diff, readable=readable, labels=labels)
         )
-        if row["action"] == "update" and not changes:
+        if kind == "updated" and not changes:
             continue  # every visible change is hidden: omit, don't show empty
         actor = row["actor"]
         items.append(

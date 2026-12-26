@@ -18,11 +18,13 @@ fields:
     target: inventory.Item
     label: Item
     required: true
+    options: { in_grid: true }
 
   - name: qty
     type: quantity
     label: Quantity
     required: true
+    options: { in_grid: true }
 
   - name: purchase_order_line
     type: data
@@ -32,6 +34,7 @@ fields:
   - name: rate
     type: decimal
     label: Rate
+    options: { in_grid: true }
 
 checks:
   - name: ck_purchase_receipt_line_qty_positive

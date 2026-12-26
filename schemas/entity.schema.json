@@ -259,7 +259,9 @@
           "depends_on": {
             "type": "string"
           },
-          "options": {},
+          "options": {
+            "description": "Settings of the field type and its widget. Two are about the columns of a child entity in the parent's line grid: 'in_grid: true' shows the column (without any marked column the grid shows all of them; the rest stays reachable in the row's sheet), 'width' sets its width in pixels at the browser's normal text size (without it the type decides). The parent's form view can choose otherwise."
+          },
           "default": {},
           "default_val": {
             "description": "Alias of 'default'"
