@@ -342,3 +342,12 @@ async def test_menu_opens_the_label_pages(shop: Shop) -> None:
         "/app/labels.LabelStock",
         "/labels/jobs",
     }
+
+
+async def test_menu_hides_the_label_pages_without_the_right(shop: Shop) -> None:
+    """The print log has no entity of its own; it opens with the right on templates."""
+    stranger = await add_member(
+        shop.admin_connection, shop.tenant_id, f"Visitor {uuid.uuid4().hex}"
+    )
+    menu = await call(stranger, "GET", "/api/v1/meta/navigation", status=200)
+    assert [entry for entry in menu["navigation"] if "labels" in entry["path"]] == []

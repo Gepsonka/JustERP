@@ -26,4 +26,5 @@ navigation:
   - label: Label Print Log
     icon: History
     path: /labels/jobs
+    entity: labels.LabelTemplate
     section: Administration
