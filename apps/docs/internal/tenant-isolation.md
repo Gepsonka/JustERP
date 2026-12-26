@@ -61,6 +61,19 @@ kernel and module code reach tenant rows.
   without tenant data; `packages/erp-core/tests/test_tenant_sql.py` keeps it
   in sync with the catalogue, so a new global table must be added there.
 
+## Custom field values
+
+Read a custom field that is not text through `erp_core.custom_values`
+(`custom_value` for a SQLAlchemy expression, `custom_value_sql` for text). It
+casts the value inside `CASE WHEN tenant_id = $n THEN … END`, so the cast never
+meets another tenant's value: the same field can be a number for one tenant and
+a text for another, and a `tenant_id` condition beside the cast does not keep
+Postgres from evaluating it for the other tenant's row (issue #474,
+[ADR 0006](./adr/0006-index-management.md)). `analyze()` finds the usual casts
+made any other way: `::` and `CAST` of `custom ->> 'x'`, `custom['x']` or a JSON
+function, and `jsonb_to_record`. It does not see a cast by a function such as
+`to_number`, or one outside the subquery that read the value.
+
 ## SQL functions
 
 A function call is checked wherever it appears (select list, `FROM`,

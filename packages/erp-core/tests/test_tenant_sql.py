@@ -35,6 +35,39 @@ CASES: list[tuple[str, bool]] = [
         False,
     ),
     ("SELECT * FROM sales.order WHERE id = $1", False),
+    # A cast of a custom value, bare and under the tenant (issue #474).
+    ("SELECT 1 FROM s.t WHERE tenant_id = $1 AND (custom ->> 'tier')::int = 3", False),
+    ("SELECT 1 FROM s.t WHERE tenant_id = $1 AND CAST(custom #>> '{tier}' AS numeric) = 3", False),
+    ("SELECT sum((custom -> 'tier')::numeric) FROM s.t WHERE tenant_id = $1", False),
+    (
+        (
+            "SELECT 1 FROM s.t WHERE tenant_id = $1"
+            " AND CASE WHEN tenant_id = $1 THEN (custom ->> 'tier')::int END = 3"
+        ),
+        True,
+    ),
+    (
+        (
+            "SELECT 1 FROM s.t WHERE tenant_id = $1"
+            " AND CASE WHEN custom ? 'tier' THEN (custom ->> 'tier')::int END = 3"
+        ),
+        False,
+    ),
+    (
+        (
+            "SELECT 1 FROM s.t WHERE tenant_id = $1"
+            " AND CASE WHEN tenant_id = $1 THEN 1 ELSE (custom ->> 'tier')::int END = 3"
+        ),
+        False,
+    ),
+    (
+        (
+            "SELECT 1 FROM s.t a JOIN s.u b ON b.tenant_id = a.tenant_id WHERE a.tenant_id = $1"
+            " AND CASE WHEN a.tenant_id = $1 THEN (b.custom ->> 'tier')::int END = 3"
+        ),
+        False,
+    ),
+    ("SELECT 1 FROM s.t WHERE tenant_id = $1 AND (custom ->> 'tier')::text = 'gold'", True),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 AND id = $1", True),
     ("SELECT * FROM sales.order WHERE tenant_id = $2 OR id = $1", False),
     (
@@ -424,6 +457,52 @@ def test_set_of_the_tenant_column_is_a_checked_parameter() -> None:
     result = analyze("UPDATE sales.sales_order SET tenant_id = $2 WHERE tenant_id = $1")
     assert result.ok
     assert result.tenant_params == frozenset({1, 2})
+
+
+def _select(expression: str) -> str:
+    return f"SELECT {expression} FROM s.t WHERE tenant_id = $1"  # noqa: S608 fixed values
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "NULLIF(custom ->> 'x', '')::numeric",
+        "jsonb_extract_path_text(custom, 'x')::int",
+        "jsonb_extract_path_text(custom -> 'a', 'x')::int",
+        "jsonb_path_query_first(custom, '$.x')::int",
+        "(custom['x'])::int",
+        "((custom ->> 'x')::int = 3)::text",
+        "CASE WHEN true THEN custom ->> 'x' END::int",
+    ],
+)
+def test_a_cast_of_a_custom_value_is_refused(expression: str) -> None:
+    assert "a custom value is cast to" in str(analyze(_select(expression)).violations)
+
+
+def test_a_record_made_of_custom_values_is_refused() -> None:
+    sql = "SELECT r.x FROM s.t a, jsonb_to_record(a.custom) AS r(x int) WHERE a.tenant_id = $1"
+    assert "a custom value is cast to a record" in str(analyze(sql).violations)
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "(custom ->> 'x' = 'a')::int",
+        "(custom ->> 'x' IS NOT NULL)::int",
+        "(custom ? 'x')::int",
+        "COUNT(custom ->> 'x')::numeric",
+        "length(custom ->> 'x')::numeric",
+        "jsonb_array_length(custom -> 'x')::numeric",
+        "SUM(CASE WHEN custom ->> 'x' = 'a' THEN 1 ELSE 0 END)::numeric",
+        "SUM(CASE custom ->> 'x' WHEN 'a' THEN 1 ELSE 0 END)::numeric",
+        "(custom -> 'x')::jsonb",
+        "(custom ->> 'x')::varchar",
+        "CASE WHEN tenant_id = $1 THEN ((custom ->> 'x')::int > 3) END",
+        "CASE WHEN tenant_id = $1 THEN custom ->> 'x' END::int",
+    ],
+)
+def test_what_only_tells_about_a_custom_value_may_be_cast(expression: str) -> None:
+    assert analyze(_select(expression)).violations == ()
 
 
 @pytest.mark.parametrize(("sql", "scoped"), CASES)
