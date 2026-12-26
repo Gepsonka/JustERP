@@ -4,14 +4,15 @@
 tenant member) outside the recipient's roles; ``GET`` lists a document's
 shares and ``DELETE`` revokes one. Sharing needs the ``share`` right on
 the document, which must be visible to the sharer, and (unless the sharer
-is a System Manager) only rights the sharer holds on that document can be
-granted. Every change is audited by the ``core.doc_share`` trigger
+is a System Manager) a share gives nothing the sharer could not do to that
+document and its rows. Every change is audited by the ``core.doc_share`` trigger
 (§19) and applies on the next request. Notifications ride issue #54.
 """
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from dataclasses import replace
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from erp_core import errors
@@ -19,7 +20,13 @@ from erp_core.data import delete, insert
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import PermissionBundle, forbidden
+from erp_core.permissions import (
+    PermissionBundle,
+    can,
+    forbidden,
+    granted_permlevels,
+    share_allows,
+)
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.tables import DOC_SHARE
 from fastapi import Depends, Query
@@ -34,6 +41,7 @@ from erp_api.resource.compiled import (
     _bundle_for,
     _ensure_any_grant,
     _read_spec,
+    level0_field_names,
     right_held,
 )
 from erp_api.resource.read import read_document
@@ -47,10 +55,10 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 _SYSTEM_MANAGER = "System Manager"
 
-# Share flag → role right the granter must hold themselves (unless they
-# are a System Manager). Read is implied by every share and needs nothing
-# beyond the ``share`` right that gates the endpoint itself.
-_GRANTABLE: tuple[tuple[str, str], ...] = (("can_write", "write"), ("can_submit", "submit"))
+# Share flag → right on the document the granter must hold themselves (unless
+# they are a System Manager). ``read``, implied by every share, and ``write``
+# open fields as well: :func:`_require_base_fields` checks those.
+_GRANTABLE: tuple[tuple[str, str], ...] = (("can_submit", "submit"), ("can_share", "share"))
 
 
 class ShareCreate(BaseModel):
@@ -91,17 +99,60 @@ def _engine(
 
 
 async def _require_sharer(
-    engine: EngineHandle, grants: PermissionBundle, entity_key: str, document_id: UUID
-) -> tuple[dict[str, Any], CompiledRequest]:
-    """The document, for a caller who may read it (404) and pass it on (403)."""
+    engine: EngineHandle, grants: PermissionBundle, document: dict[str, Any]
+) -> CompiledRequest:
+    """403 unless the caller may pass on this document, which they can read."""
+    entity_key = grants.entity_key
     await _ensure_any_grant(
-        grants, engine=engine, entity_key=entity_key, right="share", document_id=document_id
+        grants, engine=engine, entity_key=entity_key, right="share", document_id=document["id"]
     )
-    document = await read_document(engine, entity_key, document_id)
     request, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     if not await right_held(engine, grants, request, document, "share"):
         raise forbidden(entity_key, "share")
-    return document, request
+    return request
+
+
+async def _require_base_fields(
+    engine: EngineHandle,
+    grants: PermissionBundle,
+    request: CompiledRequest,
+    document: dict[str, Any],
+    right: Literal["read", "write"],
+) -> None:
+    """403 unless the caller holds all that a share with ``right`` opens.
+
+    That is every field of permission level 0, in the document and in the rows
+    of its level-0 tables. A share they have themselves gives them the same;
+    a role must grant ``right`` at level 0 on the document and on each row type.
+    """
+    entity_key = grants.entity_key
+    if await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+        right=right,
+        document_id=document["id"],
+    ):
+        return
+    level0 = tuple(row for row in grants.permissions if row.permlevel == 0)
+    if not can(
+        replace(grants, permissions=level0),
+        roles=engine.roles,
+        user_id=str(engine.user_id),
+        entity_key=entity_key,
+        right=right,
+        doc=document,
+    ) or not await right_held(engine, grants, request, document, right):
+        raise forbidden(entity_key, right)
+    spec = request.spec
+    tables = spec.writable_child_targets if right == "write" else spec.child_targets
+    for name in sorted(tables.keys() & level0_field_names(request.entity)):
+        rows = await _bundle_for(engine, tables[name])
+        levels = granted_permlevels(rows, roles=engine.roles, entity_key=tables[name], right=right)
+        if 0 not in levels:
+            raise forbidden(tables[name], right)
 
 
 def _row_to_out(row: dict[str, object]) -> dict[str, object]:
@@ -148,11 +199,15 @@ async def create_share(
             f"Cannot share {body.entity_key} directly: rows follow their parent document",
             field_errors=[{"field": "entity_key", "message": "share the parent document instead"}],
         )
-    document, request = await _require_sharer(engine, grants, body.entity_key, body.document_id)
+    document = await read_document(engine, body.entity_key, body.document_id)
+    request = await _require_sharer(engine, grants, document)
     # Nobody passes on more than they hold on this very document, unless
     # they are a System Manager.
     if _SYSTEM_MANAGER not in engine.roles:
-        for flag, right in (*_GRANTABLE, ("can_share", "share")):
+        await _require_base_fields(engine, grants, request, document, "read")
+        if body.can_write:
+            await _require_base_fields(engine, grants, request, document, "write")
+        for flag, right in _GRANTABLE:
             if getattr(body, flag) and not await right_held(
                 engine, grants, request, document, right
             ):
@@ -214,7 +269,8 @@ async def list_shares(
     engine = _engine(ctx, tx, registries)
     await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
     grants = await _bundle_for(engine, entity_key)
-    await _require_sharer(engine, grants, entity_key, document_id)
+    document = await read_document(engine, entity_key, document_id)
+    await _require_sharer(engine, grants, document)
     rows = await tx.connection.fetch(
         "SELECT id, entity_key, document_id, shared_with_user_id,"
         " can_write, can_submit, can_share, created_by, created_at"
@@ -242,6 +298,7 @@ async def delete_share(
     registries: RegistriesContext,
 ) -> Response:
     """Revoke one share; needs the ``share`` right on its document."""
+    # Somebody who cannot read the document gets the answer for an unknown share.
     engine = _engine(ctx, tx, registries)
     row = await tx.connection.fetchrow(
         "SELECT id, entity_key, document_id FROM core.doc_share WHERE id = $1 AND tenant_id = $2",
@@ -251,11 +308,10 @@ async def delete_share(
     if row is None:
         raise errors.NotFound(f"Unknown share {share_id}")
     entity_key = str(row["entity_key"])
-    await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)
-    grants = await _bundle_for(engine, entity_key)
     try:
-        await _require_sharer(engine, grants, entity_key, row["document_id"])
-    except errors.NotFound:  # Never name the hidden document.
+        document = await read_document(engine, entity_key, row["document_id"])
+    except (errors.NotFound, errors.PermissionDenied):
         raise errors.NotFound(f"Unknown share {share_id}") from None
+    await _require_sharer(engine, await _bundle_for(engine, entity_key), document)
     await delete(tx.connection, DOC_SHARE, share_id)
     return Response(status_code=204)
