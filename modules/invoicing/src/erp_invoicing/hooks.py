@@ -129,7 +129,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             services=ctx.services,
             features=ctx.features,
         )
-        filled = getattr(ctx, "filled_fields", frozenset())
+        filled: frozenset[str] = getattr(ctx, "filled_fields", frozenset())
         if "currency_code" not in filled:
             doc["currency_code"] = await base_currency(
                 engine.tx.connection,
