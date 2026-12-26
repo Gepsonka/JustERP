@@ -35,6 +35,7 @@ import {
 } from "@justerp/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
+  memo,
   useMemo,
   useRef,
   useState,
@@ -98,8 +99,9 @@ export interface ActivityPanelProps {
  * Document activity: a comment composer plus the merged timeline feed
  * (`ARCHITECTURE.md` §19, §20). Beside the form on wide screens, a
  * section below it on narrow ones — the parent controls placement.
+ * Memoised, because the form around it renders at every keystroke.
  */
-export function ActivityPanel({
+export const ActivityPanel = memo(function ActivityPanel({
   entity,
   documentId,
   fields = NO_FIELDS,
@@ -215,7 +217,7 @@ export function ActivityPanel({
       )}
     </div>
   );
-}
+});
 
 /** Relative age ("2 min ago") with the absolute time on hover (issue 168). */
 export function formatRelativeTime(

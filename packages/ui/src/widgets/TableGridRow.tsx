@@ -62,29 +62,29 @@ export interface TableGridRowProps {
   drop: "before" | "after" | null;
 }
 
-function sameErrors(
-  left: Record<string, string> | undefined,
-  right: Record<string, string> | undefined,
+function sameEntries(
+  left: Record<string, unknown> = {},
+  right: Record<string, unknown> = {},
 ): boolean {
-  const before = Object.entries(left ?? {});
+  const names = Object.keys(right);
   return (
-    before.length === Object.keys(right ?? {}).length &&
-    before.every(([column, message]) => right?.[column] === message)
+    names.length === Object.keys(left).length &&
+    names.every((name) => Object.is(left[name], right[name]))
   );
 }
 
 /**
- * One row of the grid. Memoised: typing changes one row, and with two hundred
- * rows rendering the others would make every keystroke wait.
+ * One row of the grid. Memoised by what is in it (the form hands out new
+ * copies of every row at each edit): typing changes one row, and with two
+ * hundred of them rendering the others would make every keystroke wait.
  */
 export const TableGridRow = memo(TableGridRowInner, (before, after) => {
-  const { errors: errorsBefore, ...propsBefore } = before;
-  const { errors: errorsAfter, ...propsAfter } = after;
+  const { errors: errorsBefore, row: rowBefore, ...propsBefore } = before;
+  const { errors: errorsAfter, row: rowAfter, ...propsAfter } = after;
   return (
-    sameErrors(errorsBefore, errorsAfter) &&
-    (Object.keys(propsAfter) as (keyof typeof propsAfter)[]).every((name) =>
-      Object.is(propsBefore[name], propsAfter[name]),
-    )
+    sameEntries(errorsBefore, errorsAfter) &&
+    sameEntries(rowBefore, rowAfter) &&
+    sameEntries(propsBefore, propsAfter)
   );
 });
 

@@ -295,3 +295,37 @@ describe("what a row shows", () => {
     expect(cell("Quantity", 1)).not.toHaveAttribute("aria-invalid", "true");
   });
 });
+
+describe("many rows", () => {
+  it("renders only the row that is typed into, though every row object is new", async () => {
+    async function callsPerKey(count: number): Promise<number> {
+      const asked = vi.fn(columnExtras);
+      const many = Array.from({ length: count }, (_, index) => ({ ...DESK, id: `l${index}` }));
+      function Copying() {
+        const [rows, setRows] = useState<Row[]>(many);
+        const copies = rows.map((row) => ({ ...row }));
+        return (
+          <TableWidget
+            def={LINES}
+            value={copies}
+            onChange={(next) => setRows(next as Row[])}
+            viewColumns={VIEW}
+            columnExtras={asked}
+          />
+        );
+      }
+      const user = userEvent.setup();
+      const { unmount } = render(<Copying />);
+      await screen.findAllByText("Oak desk");
+      await user.click(cell("Quantity", 1));
+      asked.mockClear();
+      await user.keyboard("5");
+      const calls = asked.mock.calls.length;
+      unmount();
+      return calls;
+    }
+    const alone = await callsPerKey(1);
+    expect(alone).toBeGreaterThan(0);
+    expect(await callsPerKey(20)).toBe(alone);
+  });
+});

@@ -54,8 +54,21 @@ export function decimalStringFromValue(value: unknown): string | null {
   return null;
 }
 
-/** Group/decimal separators for a locale, via `formatToParts`. */
-export function getDecimalSeparators(locale?: string): { group: string; decimal: string } {
+interface Separators {
+  group: string;
+  decimal: string;
+}
+
+const separators = new Map<string | undefined, Separators>();
+
+/** Group/decimal separators for a locale; looked up once, every number on a page asks. */
+export function getDecimalSeparators(locale?: string): Separators {
+  const known = separators.get(locale) ?? readSeparators(locale);
+  separators.set(locale, known);
+  return known;
+}
+
+function readSeparators(locale?: string): Separators {
   try {
     // Seven digits: Spanish and others only group from five digits on.
     const parts = new Intl.NumberFormat(locale, { useGrouping: true }).formatToParts(1111111.1);
