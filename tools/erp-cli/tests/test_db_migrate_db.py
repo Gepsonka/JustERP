@@ -178,7 +178,7 @@ def test_cli_migrates_the_platform_and_reports_status(runner: CliRunner, scratch
 
     first = runner.invoke(app, ["db", "migrate"], env=env)
     assert first.exit_code == 0, first.output
-    assert "applied 0001_platform.sql" in first.output
+    assert "applied 0001_prerequisites.sql" in first.output
 
     again = runner.invoke(app, ["db", "migrate"], env=env)
     assert again.exit_code == 0, again.output
@@ -186,7 +186,7 @@ def test_cli_migrates_the_platform_and_reports_status(runner: CliRunner, scratch
 
     status = runner.invoke(app, ["db", "status"], env=env)
     assert status.exit_code == 0, status.output
-    assert "applied  0001_platform.sql" in status.output
+    assert "applied  0001_prerequisites.sql" in status.output
     assert " 0 pending, 0 changed, 0 missing" in status.output
 
     assert "identity: applied 1 of 1 migrations" in first.output

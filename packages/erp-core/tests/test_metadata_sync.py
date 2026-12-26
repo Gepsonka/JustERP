@@ -66,6 +66,7 @@ def test_load_kernel_company() -> None:
         "reference_id",
         "body",
         "mentions",
+        "edited_at",
         "entity_key",
         "user_id",
         "view_type",
@@ -119,7 +120,7 @@ async def test_sync_kernel_populates_company() -> None:
     try:
         result = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
         assert result.entities == 4
-        assert result.fields == 13
+        assert result.fields == 14
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",

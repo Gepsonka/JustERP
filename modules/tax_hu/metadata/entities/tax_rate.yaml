@@ -67,9 +67,9 @@ checks:
 
 indexes:
   # A rate change closes the old row and adds one with the next start date.
-  - name: ux_tax_hu_rate_code_from
+  - name: ux_tax_rate_code_valid_from
     columns: [code, valid_from]
     unique: true
-  - name: ix_tax_hu_rate_lookup
+  - name: ix_tax_rate_lookup
     columns: [category, { column: valid_from, descending: true }]
     where: active AND deleted_at IS NULL

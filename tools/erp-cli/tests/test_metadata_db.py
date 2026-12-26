@@ -112,6 +112,40 @@ def test_compile_reports_bad_customization(
     assert "FAIL" not in (rerun.output or "")
 
 
+def test_compile_warns_about_an_orphaned_customization(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    installed: list[str],
+    seed_tenant: tuple[uuid.UUID, str],
+    admin_dsn: str,
+) -> None:
+    """Its target is gone, so it is reported, not compiled."""
+    tenant_id, slug = seed_tenant
+
+    async def execute(statement: str) -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute(statement, tenant_id)
+        finally:
+            await conn.close()
+
+    asyncio.run(
+        execute(
+            "insert into meta.customization"
+            " (tenant_id, target, kind, payload, is_orphaned, orphan_reason)"
+            " values ($1, 'gone.Thing', 'custom_field', '{}', true, 'the entity is gone')"
+        )
+    )
+    try:
+        result = runner.invoke(app, ["metadata", "compile", "--check"], env=cli_env)
+    finally:
+        asyncio.run(execute("delete from meta.customization where tenant_id = $1"))
+    assert result.exit_code == 0, result.output
+    assert slug in result.output
+    assert "gone.Thing" in result.output
+    assert "the entity is gone" in result.output
+
+
 def test_compile_reports_layer_errors_with_entity_and_layer(
     runner: CliRunner,
     cli_env: dict[str, str],

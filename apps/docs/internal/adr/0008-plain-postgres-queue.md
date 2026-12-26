@@ -55,7 +55,7 @@ worker relied on.
 ## Consequences
 
 - Handlers stay idempotent via `events.handler_deliveries` and
-  `events.dead_letters` (migrations 0008, 0017); "runs exactly once" is
+  `events.dead_letters`; "runs exactly once" is
   still never promised.
 - Engine enqueue grants changed shape along with the function names:
   `erp_engine` held EXECUTE on `queue.send`/`validate_queue_name`

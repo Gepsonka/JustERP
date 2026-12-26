@@ -39,7 +39,6 @@ from erp_core.data.writes import (
     In,
     Increment,
     InRows,
-    Table,
     insert_many,
     update,
     update_where,
@@ -49,10 +48,10 @@ from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.indexes import (
     ensure_field_index,
     field_needs_index,
-    has_link_index,
     release_field_index,
 )
 from erp_core.naming import is_fixed_series, validate_naming_rule
@@ -65,95 +64,17 @@ _VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
 _PERMISSION_FLAGS: Final = tuple(f"can_{right}" for right in RIGHTS)
 
 # The global metadata tables this sync writes (no tenant column).
-ENTITY: Final = Table(
-    "meta.entity",
-    columns=(
-        "module",
-        "table_name",
-        "label",
-        "is_child",
-        "is_submittable",
-        "is_singleton",
-        "naming_rule",
-        "title_field",
-        "search_fields",
-        "track_changes",
-        "definition",
-        "is_active",
-        "updated_at",
-    ),
-    key=("key",),
-    tenant_column=None,
-)
-FIELD: Final = Table(
-    "meta.field",
-    columns=(
-        "module",
-        "fieldtype",
-        "label",
-        "storage",
-        "options",
-        "required",
-        "read_only",
-        "unique_field",
-        "default_val",
-        "depends_on",
-        "permlevel",
-        "allow_on_submit",
-        "personal_data",
-        "in_list_view",
-        "in_filter",
-        "is_active",
-        "updated_at",
-    ),
-    key=("entity_key", "fieldname"),
-    tenant_column=None,
-)
-VIEW: Final = Table(
-    "meta.view",
-    columns=("entity_key", "view_type", "module", "layout", "is_active", "updated_at"),
-    key=("key",),
-    tenant_column=None,
-)
-WORKFLOW: Final = Table(
-    "meta.workflow",
-    columns=("module", "name", "definition", "is_active", "updated_at"),
-    key=("entity_key",),
-    tenant_column=None,
-)
-PERMISSION: Final = Table(
-    "meta.permission",
-    columns=(
-        "entity_key",
-        "role",
-        "permlevel",
-        "module",
-        "if_owner",
-        *_PERMISSION_FLAGS,
-        "is_active",
-        "updated_at",
-    ),
-    tenant_column=None,
-)
-RECORD_RULE: Final = Table(
-    "meta.record_rule",
-    columns=("entity_key", "module", "roles", "apply_to", "filter", "is_active", "updated_at"),
-    tenant_column=None,
-)
-INSTALLED_MODULE: Final = Table(
-    "meta.installed_module",
-    columns=("version", "state", "updated_at"),
-    key=("name",),
-    tenant_column=None,
-)
+ENTITY: Final = kernel_table("meta.entity")
+FIELD: Final = kernel_table("meta.field")
+VIEW: Final = kernel_table("meta.view")
+WORKFLOW: Final = kernel_table("meta.workflow")
+PERMISSION: Final = kernel_table("meta.permission")
+RECORD_RULE: Final = kernel_table("meta.record_rule")
+INSTALLED_MODULE: Final = kernel_table("meta.installed_module")
 #: Module patches (§10.1). Written by tests and tools; the compiler reads them.
-PATCH: Final = Table(
-    "meta.patch", columns=("module", "target", "kind", "payload", "created_at"), tenant_column=None
-)
+PATCH: Final = kernel_table("meta.patch")
 #: The singleton catalogue version (row ``id = 1``), part of the compiled cache key.
-METADATA_VERSION: Final = Table(
-    "meta.metadata_version", columns=("version", "updated_at"), tenant_column=None
-)
+METADATA_VERSION: Final = kernel_table("meta.metadata_version")
 
 
 class MetadataError(Exception):
@@ -398,7 +319,7 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
 #: Depth cap applied when a tree block omits ``max_depth`` (issue #263).
 _TREE_DEFAULT_MAX_DEPTH: Final = 32
 
-#: Hard cap on a tree entity's depth (matches ``apply_tree_standards``).
+#: Hard cap on a tree entity's depth.
 _TREE_MAX_DEPTH_LIMIT: Final = 1000
 
 
@@ -1146,91 +1067,6 @@ async def _sync_field_indexes(
             await release_field_index(conn, location[0], location[1], fieldname)
 
 
-def _desired_tree(definition: str | None) -> tuple[str, int] | None:
-    """Parse the ``tree`` block of a stored entity definition (issue #263).
-
-    Returns ``(parent, max_depth)`` or ``None`` when the entity declares no
-    tree. Stored definitions passed sync validation, so a malformed block
-    here is a programmer error and fails fast instead of wiring a broken
-    trigger.
-    """
-    if not definition:
-        return None
-    try:
-        data = json.loads(definition)
-    except (ValueError, TypeError):
-        raise MetadataError(f"entity definition is not JSON: {definition!r}") from None
-    if not isinstance(data, dict):
-        return None
-    tree = data.get("tree")
-    if tree is None:
-        return None
-    if not isinstance(tree, dict) or not isinstance(tree.get("parent"), str):
-        raise MetadataError(f"entity definition has an invalid tree block: {tree!r}")
-    max_depth = tree.get("max_depth", _TREE_DEFAULT_MAX_DEPTH)
-    if (
-        isinstance(max_depth, bool)
-        or not isinstance(max_depth, int)
-        or not 1 <= max_depth <= _TREE_MAX_DEPTH_LIMIT
-    ):
-        raise MetadataError(f"entity definition has an invalid tree.max_depth: {max_depth!r}")
-    return tree["parent"], max_depth
-
-
-async def _sync_tree_standards(
-    conn: asyncpg.Connection,
-    metadata: ModuleMetadata,
-    existing_entities: dict[str, Any],
-) -> None:
-    """Wire ``core.apply_tree_standards`` for entities declaring ``tree`` (#263).
-
-    The engine's DDL path for tree entities: after module migrations add
-    the parent column, the sync installs the ``(tenant_id, parent)`` index
-    unless the parent's foreign key brought one (or drops it when an entity
-    stops declaring ``tree``); the tree rule
-    itself is a kernel write hook, reloaded from the catalog after the
-    sync. Helpers are idempotent and validate
-    identifiers server-side. Tables that do not exist yet (metadata-only
-    sync callers) are skipped: the next sync with the table present
-    wires them.
-    """
-    for entity in metadata.entities:
-        location = entity.table_name.split(".")
-        if len(location) != 2:
-            continue
-        schema, table = location
-        desired = _desired_tree(entity.definition)
-        record = existing_entities.get(entity.key)
-        previous = _desired_tree(record["definition"] if record is not None else None)
-        if desired is None:
-            if previous is not None:
-                await conn.execute("select core.drop_tree_standards($1, $2)", schema, table)
-            continue
-        if desired == previous:
-            continue
-        exists = await conn.fetchval("select to_regclass($1)", f"{schema}.{table}")
-        if exists is None:
-            continue
-        parent, max_depth = desired
-        if await has_link_index(conn, schema, table, parent):
-            continue  # the parent link's foreign key already has the access path
-        await conn.execute(
-            "select core.apply_tree_standards($1, $2, $3, $4)",
-            schema,
-            table,
-            parent,
-            max_depth,
-        )
-    desired_keys = {entity.key for entity in metadata.entities}
-    for key, record in existing_entities.items():
-        if key in desired_keys or _desired_tree(record["definition"]) is None:
-            continue
-        location = str(record["table_name"]).split(".")
-        if len(location) != 2:
-            continue
-        await conn.execute("select core.drop_tree_standards($1, $2)", location[0], location[1])
-
-
 async def _sync_in_transaction(
     conn: asyncpg.Connection, metadata: ModuleMetadata, *, update_installed: bool = True
 ) -> SyncResult:
@@ -1398,7 +1234,6 @@ async def _sync_in_transaction(
         changed = True
 
     await _sync_field_indexes(conn, metadata, existing_fields, deactivated_fields)
-    await _sync_tree_standards(conn, metadata, existing_entities)
 
     desired_views = {view.key: view for view in metadata.views}
     new_views: list[dict[str, Any]] = []

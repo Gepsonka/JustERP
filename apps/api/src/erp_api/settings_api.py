@@ -3,8 +3,8 @@
 ``GET /api/v1/settings/{entity}`` returns the tenant's document, creating
 it from the field defaults on first read in the caller's transaction
 (idempotent under concurrent first reads: ``INSERT ... ON CONFLICT DO
-NOTHING`` on the ``(tenant_id)`` unique index from
-``core.make_singleton``, then read the winner's row), and
+NOTHING`` on the ``(tenant_id)`` unique index of every singleton table,
+then read the winner's row), and
 ``PATCH /api/v1/settings/{entity}`` updates it with optimistic locking
 (``version``, 409 on conflict, same error shapes as the resource API).
 

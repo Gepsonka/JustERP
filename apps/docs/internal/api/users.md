@@ -6,7 +6,7 @@ title: "Users and invitations"
 
 Kernel user management lives in the platform, not a module: the tenant
 directory, the invitation lifecycle, deactivation, sessions, and the
-self-service profile (`apps/api/src/erp_api/users.py`, migration `0041`).
+self-service profile (`apps/api/src/erp_api/users.py`).
 
 ## Threat model: the email claim proves nothing
 

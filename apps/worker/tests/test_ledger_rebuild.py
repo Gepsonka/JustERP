@@ -21,6 +21,7 @@ import pytest_asyncio
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs, get_schedules
 from erp_core.ledger import LedgerEntry, post_entries
+from erp_core.testing.schema import create_entity_table
 from erp_worker.ledger import SCHEDULE_CRON, SCHEDULE_NAME, ledger_rebuild
 from erp_worker.runner import HandlerContext
 
@@ -37,7 +38,7 @@ pytestmark = pytest.mark.db
 async def _ensure_flow(admin: asyncpg.Connection) -> None:
     """Scratch ``t99.Flow`` ledger (neutral movement entries, no business)."""
     await admin.execute("CREATE SCHEMA IF NOT EXISTS t99")
-    await admin.execute("SELECT core.create_entity_table('t99', 'flow', false)")
+    await create_entity_table(admin, "t99", "flow", ledger=True)
     await admin.execute(
         "ALTER TABLE t99.flow"
         " ADD COLUMN IF NOT EXISTS region text,"
@@ -45,8 +46,7 @@ async def _ensure_flow(admin: asyncpg.Connection) -> None:
         " ADD COLUMN IF NOT EXISTS qty numeric,"
         " ADD COLUMN IF NOT EXISTS amount numeric"
     )
-    await admin.execute("SELECT core.apply_ledger_standards('t99', 'flow')")
-    await admin.execute("SELECT core.create_entity_table('t99', 'flow_balance', false)")
+    await create_entity_table(admin, "t99", "flow_balance")
     await admin.execute(
         "ALTER TABLE t99.flow_balance"
         " ADD COLUMN IF NOT EXISTS region text,"

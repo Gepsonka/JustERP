@@ -28,13 +28,13 @@ from erp_core.metadata.indexes import (
     ensure_field_index,
     field_index_name,
     field_needs_index,
-    has_link_index,
     list_custom_field_indexes,
     propose_custom_field_indexes,
     release_field_index,
     tenant_suffix,
     validate_identifier,
 )
+from erp_core.testing.schema import create_entity_table
 
 
 def _database_url() -> str:
@@ -197,7 +197,7 @@ async def test_ensure_and_drop_field_index_round_trip() -> None:
     conn = await _connect()
     try:
         await conn.execute("create schema if not exists tst")
-        await conn.execute("select core.create_entity_table('tst', 'pyidx', false)")
+        await create_entity_table(conn, "tst", "pyidx")
         await conn.execute("alter table tst.pyidx add column if not exists colour text")
         name = await ensure_field_index(conn, "tst", "pyidx", "colour")
         assert name == "ix_pyidx_tenant_id_colour"
@@ -242,9 +242,7 @@ async def test_a_links_own_index_serves_its_field(link_table: asyncpg.Connection
     """The migrations index every foreign key: the sync adds no second one (ADR 0013)."""
     # Created before the migration added the foreign key, so there is one of each.
     assert await ensure_field_index(link_table, "tst", "pylink", "ref") == "ix_pylink_tenant_id_ref"
-    assert not await has_link_index(link_table, "tst", "pylink", "ref")
     await link_table.execute("create index ix_pylink_ref_fk on tst.pylink (tenant_id, ref, id)")
-    assert await has_link_index(link_table, "tst", "pylink", "ref")
     for _ in range(2):
         assert await ensure_field_index(link_table, "tst", "pylink", "ref") == "ix_pylink_ref_fk"
         assert await _index_names(link_table) == ["ix_pylink_ref_fk"]
@@ -283,7 +281,7 @@ async def test_custom_field_index_lifecycle() -> None:
     tenant_id = uuid.uuid4()
     try:
         await conn.execute("create schema if not exists tst")
-        await conn.execute("select core.create_entity_table('tst', 'pycf', false)")
+        await create_entity_table(conn, "tst", "pycf")
         await conn.execute(
             "insert into core.tenant (id, name, slug) values ($1, 'Py CF', $2)",
             tenant_id,

@@ -1,7 +1,8 @@
 """Module SQL migration runner with checksums (ARCHITECTURE.md §9.5, issue #19).
 
 Applies ``modules/<name>/migrations/*.sql`` once per database, tracked in
-``meta.module_migrations (module, filename, checksum, applied_at)``. The
+``meta.module_migrations (module, filename, checksum, applied_at)``, which the
+platform migrations create (``erp db migrate`` runs first). The
 checksum is the SHA-256 of the raw file bytes (normalized nothing, so a
 line-ending change counts as an edit) and is recorded in the same
 transaction as the migration's SQL.
@@ -12,8 +13,6 @@ Behavior:
 - A file whose bytes no longer match its recorded checksum raises
   :class:`MigrationChecksumError` naming the module, the file, and both
   hashes, before any other migration is applied.
-- Rows applied before checksums existed (null checksum) adopt the current
-  file's hash on the next run instead of failing.
 - A file removed from disk after being applied is reported in
   :attr:`MigrationResult.warnings`, not treated as an error.
 - Concurrent installers serialize on a session-level advisory lock keyed by
@@ -35,8 +34,9 @@ from typing import Final
 import asyncpg
 
 from erp_core.data.publish import publishing_transaction
-from erp_core.data.writes import Table, insert, update
+from erp_core.data.writes import insert
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
+from erp_core.kernel.schema.writes import kernel_table
 from erp_core.modules.errors import ModuleError
 
 __all__ = [
@@ -44,7 +44,6 @@ __all__ = [
     "MigrationChecksumError",
     "MigrationResult",
     "apply_module_migrations",
-    "ensure_migrations_table",
     "migration_files",
     "read_applied",
     "sha256_bytes",
@@ -107,49 +106,12 @@ def migration_files(migrations_dir: Path) -> list[Path]:
     return sorted(migrations_dir.glob("*.sql"), key=lambda path: path.name)
 
 
-async def ensure_migrations_table(conn: asyncpg.Connection) -> None:
-    """Create ``meta.module_migrations`` hardened, or heal older copies.
-
-    New tables are created with the checksum column; tables created by
-    older installers gain the nullable column and the checksum-shape
-    check constraint. Engine-only grants and no client grants (same
-    posture as ``db/migrations/0011_*``).
-    """
-    await conn.execute(
-        """
-        create table if not exists meta.module_migrations (
-          module text not null,
-          filename text not null,
-          checksum text,
-          applied_at timestamptz not null default now(),
-          primary key (module, filename),
-          constraint ck_module_migrations_checksum
-            check (checksum is null or checksum ~ '^[0-9a-f]{64}$')
-        )
-        """
-    )
-    await conn.execute("alter table meta.module_migrations add column if not exists checksum text")
-    await conn.execute(
-        "alter table meta.module_migrations drop constraint if exists ck_module_migrations_checksum"
-    )
-    await conn.execute(
-        "alter table meta.module_migrations"
-        " add constraint ck_module_migrations_checksum"
-        " check (checksum is null or checksum ~ '^[0-9a-f]{64}$')"
-    )
-    await conn.execute("revoke all on meta.module_migrations from public")
-
-
-async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str | None]:
-    """Recorded ``{filename: checksum}`` for ``module`` (null = pre-checksum row)."""
-    applied: dict[str, str | None] = {}
+async def read_applied(conn: asyncpg.Connection, module: str) -> dict[str, str]:
+    """Recorded ``{filename: checksum}`` for ``module``."""
     rows = await conn.fetch(
         "select filename, checksum from meta.module_migrations where module = $1", module
     )
-    for row in rows:
-        raw: object = row["checksum"]
-        applied[str(row["filename"])] = None if raw is None else str(raw)
-    return applied
+    return {str(row["filename"]): str(row["checksum"]) for row in rows}
 
 
 async def verify_module_migrations(
@@ -161,12 +123,9 @@ async def verify_module_migrations(
     tampered file later in dependency order blocks earlier modules' new
     migrations too (the per-module check inside
     :func:`apply_module_migrations` stays for direct library callers).
-    Rows with a null checksum (applied before checksums existed) are
-    skipped here; they are adopted, not rejected, at apply time.
     """
     await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
     try:
-        await ensure_migrations_table(conn)
         for module, migrations_dir in modules:
             digests = {
                 path.name: sha256_bytes(path.read_bytes())
@@ -186,9 +145,7 @@ async def verify_module_migrations(
         await conn.execute("select pg_advisory_unlock($1)", MIGRATION_LOCK_KEY)
 
 
-MODULE_MIGRATIONS: Final = Table(
-    "meta.module_migrations", columns=("checksum",), key=("module", "filename"), tenant_column=None
-)
+MODULE_MIGRATIONS: Final = kernel_table("meta.module_migrations")
 
 
 async def apply_module_migrations(
@@ -197,13 +154,11 @@ async def apply_module_migrations(
     """Apply pending migrations for one module, checksummed and lock-serialized.
 
     Verifies every on-disk file against its recorded checksum first, so a
-    tampered file fails before anything else is applied; then adopts null
-    checksums (pre-checksum rows) and applies new files in filename order,
-    each in the same transaction as its ledger row.
+    tampered file fails before anything else is applied; then applies new
+    files in filename order, each in the same transaction as its ledger row.
     """
     await conn.execute("select pg_advisory_lock($1)", MIGRATION_LOCK_KEY)
     try:
-        await ensure_migrations_table(conn)
         files = migration_files(migrations_dir)
         contents = {path.name: path.read_bytes() for path in files}
         digests = {name: sha256_bytes(data) for name, data in contents.items()}
@@ -225,10 +180,6 @@ async def apply_module_migrations(
             for name in sorted(applied)
             if name not in digests
         )
-
-        for name in sorted(digests):
-            if name in applied and applied[name] is None:
-                await update(conn, MODULE_MIGRATIONS, (module, name), {"checksum": digests[name]})
 
         fresh = [name for name in sorted(digests) if name not in applied]
         for name in fresh:

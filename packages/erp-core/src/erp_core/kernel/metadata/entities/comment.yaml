@@ -27,3 +27,22 @@ fields:
   - name: mentions
     type: json
     label: Mentions
+    column:
+      default: []
+  - name: edited_at
+    type: datetime
+    label: Edited at
+    read_only: true
+checks:
+  - name: ck_comment_body_length
+    expression: char_length(body) BETWEEN 1 AND 10000
+indexes:
+  # The comments of one document, newest first.
+  - name: ix_comment_reference
+    columns:
+      - reference_entity
+      - reference_id
+      - column: created_at
+        descending: true
+      - column: id
+        descending: true
