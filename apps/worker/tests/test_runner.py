@@ -31,6 +31,7 @@ from erp_core.db import CheckedConnection
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_worker.runner import (
+    DetachedContext,
     HandlerContext,
     consume_queue,
     enqueue_job,
@@ -485,6 +486,74 @@ async def test_job_success_claims_delivery_and_skips_redelivery(
         jobs,
     )
     assert calls == [f"w-1:{tenant_id}:{tenant_id}"]
+
+
+async def test_a_detached_job_holds_no_connection_and_skips_a_finished_delivery(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """``transaction=False``: no open transaction while waiting, short ones on demand."""
+    tenant_id = seed.new_tenant()
+    event_id = uuid.uuid4()
+    calls: list[tuple[int, UUID]] = []
+    jobs = JobRegistry()
+
+    @job(name="t.fetch", queue="default", retries=0, transaction=False, registry=jobs)
+    async def fetch(ctx: DetachedContext, page: str) -> None:
+        assert page == "p-1"
+        held = engine_pool.get_size() - engine_pool.get_idle_size()
+        async with ctx.transaction() as tx:
+            assert tx.connection.is_in_transaction()
+            calls.append((held, tx.connection.tenant_id))
+
+    for _ in range(2):  # delivered twice
+        message_id = await enqueue_job(
+            worker,
+            queue="default",
+            handler="t.fetch",
+            tenant_id=tenant_id,
+            payload={"kwargs": {"page": "p-1"}},
+            event_id=event_id,
+        )
+        body = (await _only_msg(seed, "default"))[1]
+        await _process_msg(
+            worker, engine_pool, "default", message_id, body, EventHandlerRegistry(), jobs
+        )
+
+    assert calls == [(0, tenant_id)]
+    (delivery,) = await seed.delivery_rows(tenant_id, "t.fetch")
+    assert delivery["finished_at"] is not None
+
+
+async def test_a_failing_detached_job_is_retried(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: RunnerSeed,
+) -> None:
+    """A failure leaves no delivery behind, so the retry runs."""
+    tenant_id = seed.new_tenant()
+    jobs = JobRegistry()
+
+    @job(name="t.down", queue="default", retries=1, transaction=False, registry=jobs)
+    async def down(_ctx: DetachedContext) -> None:
+        raise ConnectionError("no answer")
+
+    message_id = await enqueue_job(
+        worker,
+        queue="default",
+        handler="t.down",
+        tenant_id=tenant_id,
+        payload={},
+        event_id=uuid.uuid4(),
+    )
+    body = (await _only_msg(seed, "default"))[1]
+    await _process_msg(
+        worker, engine_pool, "default", message_id, body, EventHandlerRegistry(), jobs
+    )
+
+    assert (await _only_msg(seed, "default"))[1]["attempts"] == 1
+    assert await seed.delivery_rows(tenant_id, "t.down") == []
 
 
 async def test_job_exhaustion_files_dead_letter(

@@ -398,11 +398,15 @@ async def test_apps_api_enable_goes_through_service(
 ) -> None:
     """The Apps API enable route runs hooks via the activation service."""
     import erp_api.modules as api_modules
+    from erp_api.module_routers import kernel_app_route_paths
     from erp_core.deps import RequestContext
 
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls)
     monkeypatch.setattr(api_modules, "_load_module_instances", lambda: modules)
+    # The route builds the kernel app once per process, with the installed
+    # modules: do it while their manifests (and dependencies) are still found.
+    kernel_app_route_paths()
     modules_dir = tmp_path / "api236"
     modules_dir.mkdir()
     for name, manifest in scratch_manifests.items():

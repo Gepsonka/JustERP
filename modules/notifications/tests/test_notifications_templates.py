@@ -117,7 +117,7 @@ def test_defaults_unknown_key_is_none() -> None:
 
 
 def test_defaults_cover_all_shipped_keys() -> None:
-    assert set(defaults.default_template_keys()) == {"comment_mentioned"}
+    assert set(defaults.default_template_keys()) == {"admin_warning", "comment_mentioned"}
 
 
 def test_email_backoff_grows_then_stops() -> None:

@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -22,6 +22,7 @@ members = [
     "justerp-module-compliance",
     "justerp-module-config-as-code",
     "justerp-module-crm",
+    "justerp-module-exchange-rates",
     "justerp-module-import-export",
     "justerp-module-inventory",
     "justerp-module-invoicing",
@@ -1510,6 +1511,11 @@ requires-dist = [{ name = "jsonschema", specifier = ">=4.26.0" }]
 name = "justerp-module-crm"
 version = "0.1.0"
 source = { editable = "modules/crm" }
+
+[[package]]
+name = "justerp-module-exchange-rates"
+version = "0.1.0"
+source = { editable = "modules/exchange_rates" }
 
 [[package]]
 name = "justerp-module-import-export"
