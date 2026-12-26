@@ -10,7 +10,8 @@ Execution compiles through the SAME engine path as the generic list and
 aggregate endpoints via the module SDK's query blocks (``erp_core.sdk.query``):
 metadata resolution (``read_spec``), the read grant gate
 (``ensure_any_grant``), the filter compiler (``compile_list_filter``),
-the record-rule predicate (``record_clause``), readable-field projection
+the record-rule predicate (``record_clause``), the values of linked
+documents (``resolve_link_column``), readable-field projection
 (``readable_names``/``strip_unreadable``) and the aggregate field
 resolvers. No raw SQL anywhere: field names are identifiers from
 compiled metadata, values travel as bound parameters. Bounds are
@@ -41,10 +42,10 @@ from erp_core.sdk.query import (
     readable_standard_fields,
     record_clause,
     resolve_group_field,
+    resolve_link_column,
     resolve_measure_field,
     resolve_sort,
     row_to_document,
-    split_table,
     strip_unreadable,
     text_label,
 )
@@ -67,6 +68,11 @@ BUILDER_MAX_MEASURES = 5
 BUILDER_TIMEOUT_MS = 10_000
 
 _MEASURES: frozenset[str] = frozenset({"count", "sum", "avg", "min", "max"})
+
+
+#: What every statement here calls the entity's table. Statements spell it out
+#: for the CI tenant-SQL guard; conditions take it from the read spec.
+_BASE = "_base"
 
 
 def _definition_error(message: str, field: str = "definition") -> errors.ValidationError:
@@ -148,7 +154,7 @@ async def _base_where(
     out in each caller's statement so the CI tenant-SQL guard can prove it.
     """
     params: list[Any] = [engine.tenant_id]
-    clauses = ["deleted_at IS NULL"]
+    clauses = [f'"{_BASE}".deleted_at IS NULL']
     filter_sql, filter_params = await compile_list_filter(
         engine,
         bundle=bundle,
@@ -159,7 +165,13 @@ async def _base_where(
         clauses.append(f"({offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
     clause, record_params = await record_clause(
-        engine, grants, bundle.spec, entity_key, "read", offset=len(params)
+        engine,
+        grants,
+        bundle.spec,
+        entity_key,
+        "read",
+        offset=len(params),
+        table_alias=bundle.alias,
     )
     if clause is not None:
         params.extend(record_params)
@@ -171,7 +183,7 @@ async def _run_table(
     engine: EngineHandle, entity_key: str, cleaned: dict[str, Any]
 ) -> dict[str, Any]:
     """Select readable fields for the caller's visible rows (list path)."""
-    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key, alias=_BASE)
     spec = bundle.spec
     grants = await permission_bundle(engine, entity_key)
     # NOTE: the grant gate runs before field validation (like the list
@@ -210,11 +222,6 @@ async def _run_table(
     clauses, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
-    joins, join_params = await _dot_joins(
-        engine, bundle=bundle, names=dotted, readable=readable, base_params=len(params)
-    )
-    params.extend(join_params)
-
     column_fields = set(spec.column_fields)
     select_names = [
         "custom",
@@ -230,16 +237,17 @@ async def _run_table(
         ),
     ]
     select_list = ", ".join(f'"{check_identifier("column", name)}"' for name in select_names)
-    for alias, expr in joins.selects.items():
-        select_list += f", {expr} AS {alias}"
+    linked: dict[str, str] = {}
+    for name in dict.fromkeys(dotted):
+        alias = f"_c{len(linked)}"
+        value_sql, value_params = await resolve_link_column(
+            engine, bundle=bundle, grants=grants, name=name
+        )
+        select_list += f', {offset_placeholders(value_sql, len(params))} AS "{alias}"'
+        params.extend(value_params)
+        linked[alias] = name
 
-    # NOTE: the base table is aliased so dot-path subqueries correlate
-    # to the outer row; unqualified base predicates stay unambiguous
-    # because no join adds a second table to the FROM clause.
     sort = await resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
-    if sort.is_dot:
-        select_list += f', ({offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
-        params.extend(sort.expr_params)
     order_clause = offset_placeholders(sort.order_sql, len(params))
     params.extend(sort.expr_params)
     params.append(cleaned["limit"] + 1)
@@ -255,7 +263,7 @@ async def _run_table(
     items = []
     for row in page:
         document = strip_unreadable(row_to_document(dict(row)), readable=readable)
-        for alias, name in joins.aliases.items():
+        for alias, name in linked.items():
             document[name] = _jsonable(row[alias])
         items.append({key: _jsonable(value) for key, value in document.items()})
     columns = [{"name": name, "label": name} for name in cleaned["fields"]]
@@ -268,150 +276,11 @@ async def _run_table(
     }
 
 
-class _DotJoins:
-    """Scalar subqueries for single-level dot-path link fields.
-
-    Each ``link.leaf`` becomes ``(SELECT leaf FROM target WHERE
-    id = base.link AND tenant + record rules)`` — the same correlated
-    scalar-subquery shape the list endpoint uses for dot-path sorts.
-    A FROM join would force every base predicate to be table-qualified
-    (and breaks self-joins outright); subqueries keep the base query
-    untouched. Rows hidden by the target's record rules come back
-    NULL, exactly as if the caller could not read them.
-    """
-
-    def __init__(self) -> None:
-        self.selects: dict[str, str] = {}
-        self.aliases: dict[str, str] = {}
-
-
-async def _dot_joins(
-    engine: EngineHandle,
-    *,
-    bundle: Any,
-    names: list[str],
-    readable: set[str],
-    base_params: int,
-) -> tuple[_DotJoins, list[Any]]:
-    """Build scalar subqueries for ``link.leaf`` fields the caller may read.
-
-    Each subquery carries the tenant guard, the soft-delete guard and
-    the target's record-rule predicate: rows hidden by the target's
-    record rules come back NULL, exactly as if the caller could not
-    read them. A link whose target the caller may not read at all
-    falls back to the raw link id, mirroring the aggregate
-    link-label path.
-
-    ``base_params`` is the number of bound parameters already in the
-    query: the target record predicate is offset past them and its
-    values are returned for the caller to append in the same order.
-    """
-    from erp_core.metadata.compiler import get_compiled_entity
-
-    result = _DotJoins()
-    extra: list[Any] = []
-    by_link: dict[str, list[str]] = {}
-    for name in names:
-        link, _, leaf = name.partition(".")
-        by_link.setdefault(link, []).append(leaf)
-    fields_by_name = {field.name: field for field in bundle.entity.fields}
-    for link, leaves in by_link.items():
-        base = fields_by_name.get(link)
-        if (
-            base is None
-            or base.type != "link"
-            or base.target is None
-            or link not in readable
-            or link not in bundle.spec.column_fields
-        ):
-            raise errors.ValidationError(
-                f"Invalid field {link!r}: not a readable link field",
-                field_errors=[{"field": link, "message": f"field {link!r} is not a readable link"}],
-            )
-        target_key = base.target
-        try:
-            target_compiled, _ = await get_compiled_entity(
-                engine.tx, tenant_id=engine.tenant_id, entity_key=target_key
-            )
-            target_bundle, _ = await read_spec(engine.tx, engine.tenant_id, target_key)
-        except errors.NotFound:
-            raise errors.ValidationError(
-                f"Invalid field {link!r}: unknown link target",
-                field_errors=[{"field": link, "message": "unknown link target"}],
-            ) from None
-        target_grants = await permission_bundle(engine, target_key)
-        try:
-            await ensure_any_grant(
-                target_grants, engine=engine, entity_key=target_key, right="read"
-            )
-            target_readable = readable_names(
-                target_grants,
-                engine=engine,
-                entity_key=target_key,
-                spec=target_bundle.spec,
-                compiled=target_bundle.entity,
-            )
-        except errors.PermissionDenied:
-            target_readable = set()
-        target_fields = {field.name: field for field in target_compiled.fields}
-        link_column = check_identifier("column", link)
-        schema, table = split_table(target_compiled.table)
-        # NOTE: the base table is aliased ``_base`` by the caller, so
-        # the correlated reference binds to the outer row even for
-        # self-joins (a bare table name would bind to the inner scan).
-        where = f'"id" = "_base"."{link_column}" AND "deleted_at" IS NULL'
-        target_clause, target_extra = await record_clause(
-            engine,
-            target_grants,
-            target_bundle.spec,
-            target_key,
-            "read",
-            offset=base_params + len(extra),
-        )
-        if target_clause is not None and target_readable:
-            where += f" AND {target_clause}"
-            extra.extend(target_extra)
-        for leaf in leaves:
-            full = f"{link}.{leaf}"
-            target_field = target_fields.get(leaf)
-            if (
-                target_field is None
-                or leaf not in target_readable
-                or (
-                    leaf not in target_bundle.spec.column_fields
-                    and leaf not in target_bundle.spec.custom_fields
-                )
-            ):
-                raise errors.ValidationError(
-                    f"Invalid field {full!r}: not readable for your roles",
-                    field_errors=[
-                        {
-                            "field": full,
-                            "message": f"field {full!r} is not readable for your roles",
-                        }
-                    ],
-                )
-            select_alias = f'"_c{len(result.selects)}"'
-            if leaf in target_bundle.spec.custom_fields:
-                key = check_identifier("custom key", leaf)
-                leaf_expr = f"(custom ->> '{key}')"
-            else:
-                column = check_identifier("column", leaf)
-                leaf_expr = f'"{column}"'
-            subquery = (
-                f'SELECT {leaf_expr} FROM "{schema}"."{table}" AS "_t"'
-                f' WHERE "_t"."tenant_id" = $1 AND {where}'
-            )
-            result.selects[select_alias] = f"({subquery})"
-            result.aliases[select_alias.strip('"')] = full
-    return result, extra
-
-
 async def _run_grouped(
     engine: EngineHandle, entity_key: str, cleaned: dict[str, Any]
 ) -> dict[str, Any]:
     """Group visible rows and reduce each group (aggregate path)."""
-    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key, alias=_BASE)
     spec = bundle.spec
     grants = await permission_bundle(engine, entity_key)
     await ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")

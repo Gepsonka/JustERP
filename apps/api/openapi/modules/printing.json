@@ -564,7 +564,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/html": {
       "post": {
-        "description": "Full HTML for browser print (logged as ``html``; sanitised preview CSP).\n\nRequires ``read`` and ``print`` on the document: the same snapshot the\nworker would pin renders here, so the browser sees exactly what the\nPDF would contain.",
+        "description": "Full HTML for browser print (logged as ``html``; sanitised preview CSP).\n\nRequires ``read`` and ``print`` on the document: the same snapshot the\nworker would pin renders here, so the browser sees exactly what the\nPDF would contain. The log is written first, as for a PDF, so it also has a\npage that then could not be made.",
         "operationId": "printing_format_html",
         "parameters": [
           {
@@ -623,7 +623,7 @@
     },
     "/api/v1/m/printing/formats/{format_id}/preview": {
       "post": {
-        "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Disabled formats still preview: the editor edits\nthem before re-enabling.",
+        "description": "Render HTML for the editor preview (sanitised, with a strict CSP).\n\nPass ``document_id`` for real data (the document's ``read`` grant\napplies; hidden rows read as 404) or ``sample: true`` for generated\nplaceholder data. Disabled formats still preview: the editor edits\nthem before re-enabling. Rendering stops when the caller hangs up.",
         "operationId": "printing_preview_format",
         "parameters": [
           {

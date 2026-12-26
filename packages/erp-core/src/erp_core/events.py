@@ -31,6 +31,7 @@ __all__ = [
     "EventHandlerRegistry",
     "EventHandlerRegistryError",
     "EventHandlerSpec",
+    "TryLaterError",
     "UnknownEventHandlerError",
     "WorkerEvent",
     "discover_event_handlers",
@@ -45,6 +46,19 @@ F = TypeVar("F", bound=Callable[..., Awaitable[object]])
 
 #: Attribute stamped onto ``@on_event`` functions for module discovery.
 HANDLER_SPEC_ATTRIBUTE: Final[str] = "__event_handler_spec__"
+
+
+class TryLaterError(Exception):
+    """Raised by a handler or job that cannot start its work yet.
+
+    What it did is rolled back, and it runs again after ``seconds``. That is no
+    failed attempt, so it may go on for ever: the handler must know when to give
+    up. For something that is in the way for a while, such as a lock.
+    """
+
+    def __init__(self, seconds: float) -> None:
+        super().__init__(f"asked to run again in {seconds:g} s")
+        self.seconds = seconds
 
 
 @dataclass(frozen=True, slots=True)

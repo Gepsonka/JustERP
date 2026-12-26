@@ -61,13 +61,28 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class CompiledRequest:
-    """A resource request resolved against the compiled entity metadata."""
+    """A resource request resolved against the compiled entity metadata.
+
+    ``alias`` is the name a statement gives the table (``FROM … AS "alias"``).
+    Filters and sorts take it from here, and nowhere else.
+    """
 
     entity: CompiledEntity
     etag: str
     spec: WriteSpec
     schema: str
     table: str
+    alias: str | None = None
+
+    @property
+    def table_name(self) -> str:
+        """What a condition calls the table: its alias, or its own name."""
+        return self.alias or self.table
+
+    def column(self, name: str) -> str:
+        """A column in SQL; it names the table only where a statement renamed it."""
+        quoted = f'"{_check_identifier("column", name)}"'
+        return quoted if self.alias is None else f'"{self.alias}".{quoted}'
 
 
 async def _compiled_request(
@@ -729,14 +744,18 @@ async def _flush_hook_side_effects(
 
 
 async def _read_spec(
-    tx: TransactionContext, tenant_id: UUID, entity_key: str
+    tx: TransactionContext, tenant_id: UUID, entity_key: str, *, alias: str | None = None
 ) -> tuple[CompiledRequest, str]:
     """Compile metadata and return the request bundle plus SELECT column list."""
+    if alias is not None:
+        _check_identifier("alias", alias)
     _check_entity_key(entity_key)
     compiled, etag = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=entity_key)
     spec = get_write_spec(str(tenant_id), entity_key, compiled, etag)
     schema, table = _split_table(compiled.table)
-    bundle = CompiledRequest(entity=compiled, etag=etag, spec=spec, schema=schema, table=table)
+    bundle = CompiledRequest(
+        entity=compiled, etag=etag, spec=spec, schema=schema, table=table, alias=alias
+    )
     columns = [
         "custom",
         *(name for name in READABLE_STANDARD_FIELDS if name != "deleted_at"),

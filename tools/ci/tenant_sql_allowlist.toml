@@ -125,8 +125,8 @@ findings = 4
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/filters.py"
-scope = "_dot_sort_expr"
-reason = "Dot-path sort subquery over dynamic tables; every hop carries alias.tenant_id = $n bound to engine.tenant_id."
+scope = "_dot_value_sql"
+reason = "Dot-path value subquery over dynamic tables; every hop carries alias.tenant_id = $n bound to engine.tenant_id."
 findings = 1
 
 [[allow]]
