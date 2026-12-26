@@ -171,6 +171,28 @@ describe("saving while a typed name waits for its record", () => {
     await waitFor(() => expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument());
   });
 
+  it.each([
+    ["sku-1", "item-nut"],
+    ["sku-10", "item-bolt"],
+    ["item-2", "item-nut"],
+  ])("takes the item with exactly the code “%s”", async (code, id) => {
+    const codes = [
+      { ...itemRecords[0], item_code: "SKU-10" },
+      { ...itemRecords[1], item_code: "SKU-1" },
+    ];
+    server.use(
+      http.get(`/api/v1/resource/${ITEM}/search`, () => HttpResponse.json({ items: codes })),
+      ...fakeBackend(ITEM, {
+        meta: { ...itemMeta, search_fields: ["item_code", "item_name"] },
+        records: codes,
+      }),
+    );
+    const user = userEvent.setup();
+    await typeItem(user, 1, code);
+    await click(user, "Save");
+    await waitFor(() => expect(savedItems()[0]).toBe(id));
+  });
+
   it("does not save without it: the cell says why and has the focus", async () => {
     const user = userEvent.setup();
     await typeItem(user, 2, "m8");

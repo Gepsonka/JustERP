@@ -16,10 +16,14 @@ function targetList(def: FieldDef): string[] {
 /** One search hit, under the name it will have once it is picked. */
 function toLinkOption(meta: EntityMeta, item: Record<string, unknown>): LinkOption {
   const { id, name } = item;
+  const codes = (meta.search_fields ?? [])
+    .map((field) => item[field])
+    .filter((value): value is string => typeof value === "string" && value !== "");
   return {
     id: typeof id === "string" ? id : "",
     label: linkTitle(meta, item),
     ...(typeof name === "string" ? { name } : {}),
+    codes,
   };
 }
 

@@ -34,7 +34,7 @@ function beginsWord(name: string, text: string): boolean {
 
 /**
  * The one record a text can only mean when nobody saw the matches: the one
- * with exactly this name or code, or the only match if a word of its name
+ * with exactly this name or one of its codes, or the only match if a word of its name
  * begins like the text. Otherwise why there is none.
  */
 export function recordMeant(
@@ -43,7 +43,9 @@ export function recordMeant(
 ): LinkOption | "none" | "several" | "unlike" {
   const wanted = text.trim().toLocaleLowerCase();
   const exact = options.filter((option) =>
-    [option.label, option.name].some((known) => known?.toLocaleLowerCase() === wanted),
+    [option.label, option.name, ...(option.codes ?? [])].some(
+      (known) => known?.toLocaleLowerCase() === wanted,
+    ),
   );
   const [first, second] = exact.length === 1 ? exact : options;
   if (first === undefined) return "none";

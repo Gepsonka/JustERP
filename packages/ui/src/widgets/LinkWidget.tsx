@@ -40,6 +40,8 @@ export interface LinkOption {
   label: string;
   /** Naming-series `name` shown next to the title when it differs. */
   name?: string | null;
+  /** Other values the record is searched by, such as an item's code. */
+  codes?: string[];
 }
 
 /** Extra props the renderer may pass; all optional so registry use still works. */
