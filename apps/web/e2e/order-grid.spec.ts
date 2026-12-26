@@ -1,0 +1,117 @@
+/**
+ * Entering order lines on a desktop screen with the keyboard alone
+ * (issue #414): items by name, five rows, one corrected, one removed, saved.
+ */
+import type { Page } from "@playwright/test";
+import { ORDER, orderFormView } from "../src/test/orderFixtures.js";
+import { expect, test } from "./hermetic.js";
+import { expectAccessible, expectNoSideScroll, installOrders } from "./order-backend.js";
+
+test.use({ viewport: { width: 1280, height: 900 } });
+
+/** The form view puts the item first, though the entity starts with the amount. */
+async function showItemFirst(page: Page): Promise<void> {
+  const columns = ["item", "qty", "amount"].map((field) => ({
+    column: { id: `c_${field}`, field },
+  }));
+  const lines = { field: { id: "f_lines", field: "lines" }, children: columns };
+  await page.route(`**/api/v1/meta/${ORDER}/views/form**`, (route) =>
+    route.fulfill({ json: { ...orderFormView, layout: [lines] } }),
+  );
+}
+
+/** The form without the shell around it. */
+const FORM = { part: "main" };
+
+/** Types part of an item's name; the only match is taken on the way to Quantity. */
+async function enterLine(page: Page, row: number, item: string, quantity: string): Promise<void> {
+  await expect(page.getByLabel(`Item row ${row}`, { exact: true })).toBeFocused();
+  await page.keyboard.type(item);
+  await expect(page.getByRole("option")).toHaveCount(1);
+  await page.keyboard.press("Tab");
+  await expect(page.getByLabel(`Quantity row ${row}`, { exact: true })).toBeFocused();
+  await page.keyboard.type(quantity);
+}
+
+for (const scheme of ["light", "dark"] as const) {
+  test(`enter five order lines with the keyboard (${scheme})`, async ({ page }) => {
+    await page.emulateMedia({ colorScheme: scheme });
+    const backend = await installOrders(page, scheme, { signedIn: true });
+    await showItemFirst(page);
+    await page.goto(`/app/${ORDER}/order-2`);
+
+    // An empty table is ready to be typed into.
+    const grid = page.getByRole("grid", { name: "Lines" });
+    await expect(grid.getByLabel("Item row 1", { exact: true })).toBeVisible();
+    await expectAccessible(page, FORM);
+    await page.getByLabel("Item row 1", { exact: true }).focus();
+
+    const lines = [
+      ["bolt", "4"],
+      ["nut", "10"],
+      ["bolt", "2.5"],
+      ["nut", "7"],
+      ["bolt", "99"],
+    ] as const;
+    for (const [index, [item, quantity]] of lines.entries()) {
+      await enterLine(page, index + 1, item, quantity);
+      await page.keyboard.press("Enter");
+    }
+
+    // Escape leaves the sixth row, which was never part of the order.
+    await expect(page.getByLabel("Item row 6", { exact: true })).toBeFocused();
+    await page.keyboard.press("Escape");
+    await expect(page.getByLabel("Item row 6", { exact: true })).toHaveCount(0);
+    await expect(page.getByLabel("Item row 5", { exact: true })).toBeFocused();
+
+    // Row 5 goes above row 4, and is then removed.
+    await page.keyboard.press("Alt+ArrowUp");
+    await expect(page.getByLabel("Quantity row 4", { exact: true })).toHaveValue("99");
+    await expect(page.getByLabel("Item row 4", { exact: true })).toBeFocused();
+    await page.keyboard.press("Control+Shift+Backspace");
+    await expect(page.getByLabel("Item row 5", { exact: true })).toHaveCount(0);
+
+    // The row menu, without a mouse.
+    await page.keyboard.press("Shift+F10");
+    await expect(page.getByRole("menuitem", { name: /Duplicate/ })).toBeVisible();
+    await expectAccessible(page, { part: "[role=menu]" });
+    await page.keyboard.press("Escape");
+    await expect(page.getByLabel("Item row 4", { exact: true })).toBeFocused();
+
+    await expect(grid).toContainText("Bolt M8");
+    await expect(page.locator("main")).not.toContainText("item-bolt");
+    await expectNoSideScroll(page);
+    await expectAccessible(page, FORM);
+
+    await page.getByRole("button", { name: "Save" }).focus();
+    await page.keyboard.press("Enter");
+    await expect(page.getByLabel("Unsaved changes")).toHaveCount(0);
+    expect(backend.orders[1]?.lines).toMatchObject([
+      { item: "item-bolt", qty: "4" },
+      { item: "item-nut", qty: "10" },
+      { item: "item-bolt", qty: "2.5" },
+      { item: "item-nut", qty: "7" },
+    ]);
+  });
+}
+
+test("a refused row says so once, at the cell", async ({ page }) => {
+  const backend = await installOrders(page, "light", { signedIn: true });
+  backend.refuse = {
+    status: 400,
+    body: {
+      title: "Invalid request",
+      detail: "Invalid order: Invalid lines[1].qty: must not be negative.",
+      errors: [{ field: "lines[1]", message: "Invalid lines[1].qty: must not be negative." }],
+    },
+  };
+  await page.goto(`/app/${ORDER}/order-1`);
+  const quantity = page.getByLabel("Quantity row 2", { exact: true });
+  await quantity.fill("-3");
+  await page.getByRole("button", { name: "Save" }).click();
+
+  await expect(quantity).toBeFocused();
+  await expect(page.getByRole("alert")).toHaveText("Row 2, Quantity: must not be negative.");
+  await expect(page.locator("main")).not.toContainText("lines[1]");
+  await expectAccessible(page, FORM);
+});
