@@ -34,7 +34,7 @@ token and reuse it, since the number of token requests per minute is limited.
 | Answer | Meaning                                                                                                                                           |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `401`  | The client ID or the secret is wrong, or the account is disabled or deleted, or the secret has ended. The answer is the same for all, on purpose. |
-| `429`  | Too many requests from your address. Wait as long as the `X-Retry-After` header says, in seconds.                                                             |
+| `429`  | Too many requests from your address. Wait as long as the `X-Retry-After` header says, in seconds.                                                 |
 | `503`  | Sign-in is not available right now. Try again later.                                                                                              |
 
 The token belongs to one tenant, the one the account was created in.
