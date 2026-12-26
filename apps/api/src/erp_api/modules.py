@@ -39,7 +39,6 @@ from erp_core.modules.features import build_degradation, invalidate_feature_cach
 from erp_core.modules.manifest import ModuleManifest, load_manifest
 from erp_core.modules.registration import Module
 from erp_core.permissions import PermissionStore, forbidden
-from erp_core.registries import get_engine_registries
 from fastapi import Depends
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, Field
@@ -378,13 +377,7 @@ async def module_detail(name: str, ctx: CurrentContext, tx: TransactionContext) 
     )
 
 
-@router.post(
-    "/{name}/enable",
-    response_model=EnableResultOut,
-    # Install hooks write and ask other modules' services: these must be
-    # registered, even on the first request of a process (#443).
-    dependencies=[Depends(get_engine_registries)],
-)
+@router.post("/{name}/enable", response_model=EnableResultOut)
 async def enable_module(
     name: str, body: EnableRequest, ctx: CurrentContext, tx: TransactionContext
 ) -> EnableResultOut:

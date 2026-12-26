@@ -65,7 +65,6 @@ from erp_core.platform.tenants import (
     fetch_tenant_id,
     is_valid_slug,
 )
-from erp_core.registries import get_engine_registries
 from erp_core.tables import ROLE, TENANT, TENANT_MODULE, USER, USER_ROLE
 from fastapi import Depends, Query, Response
 from fastapi.routing import APIRouter
@@ -658,12 +657,7 @@ async def platform_get_tenant(ctx: PlatformContext, slug: str) -> TenantDetailOu
         await conn.close()
 
 
-@router.post(
-    "/tenants/{slug}/modules/{module}/enable",
-    response_model=TenantModuleEnableOut,
-    # As on the tenant's own route: install hooks need the services (#443).
-    dependencies=[Depends(get_engine_registries)],
-)
+@router.post("/tenants/{slug}/modules/{module}/enable", response_model=TenantModuleEnableOut)
 async def platform_enable_tenant_module(
     ctx: PlatformContext, slug: str, module: str, body: TenantModuleEnableRequest
 ) -> TenantModuleEnableOut:
