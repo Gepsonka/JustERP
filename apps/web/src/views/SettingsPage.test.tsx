@@ -99,6 +99,23 @@ describe("<SettingsPage>", () => {
     expect(screen.queryByRole("button", { name: /delete/i })).not.toBeInTheDocument();
   });
 
+  it("reads what hangs below the settings again after saving them", async () => {
+    useSettingsBackend();
+    const seen: string[] = [];
+    const record = ({ request }: { request: Request }) => {
+      if (request.url.includes("/api/v1/settings/")) seen.push(request.method);
+    };
+    server.events.on("request:start", record);
+    const user = userEvent.setup();
+    renderRoutes(SETTINGS_PATH, []);
+
+    await user.type(await screen.findByLabelText(/Sender/), "x");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(seen).toEqual(["GET", "PATCH", "GET"]));
+    server.events.removeListener("request:start", record);
+  });
+
   it("shows the conflict banner when the version moved", async () => {
     useSettingsBackend({ conflictOnce: true });
     const user = userEvent.setup();

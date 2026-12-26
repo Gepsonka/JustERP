@@ -94,7 +94,9 @@ From then on no change is accepted, from the form, the API, a configuration
 apply or module code. That includes books in which every posting was cancelled:
 the cancelled entries stay in the ledger. If you only tried the system out in
 the wrong currency, start again with a new tenant. A configuration file that
-leaves the base currency blank still applies and does not change it. Stock
+leaves the base currency blank still applies and does not change it; one
+exported before the first posting reports a conflict first, like any other
+setting changed since, and needs `--force`. Stock
 movements do not fix it: they carry quantities, not money.
 
 **If the ledger has entries and nobody chose a currency**, for example because
