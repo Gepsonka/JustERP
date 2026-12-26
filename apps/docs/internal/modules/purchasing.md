@@ -71,7 +71,8 @@ database-visible lines (the response re-reads the row, so every read
 sees computed money). Each write recomputes every line `amount`
 (rounded pre-tax net, so amounts sum to the subtotal exactly) and the
 header `subtotal`/`tax_total`/`grand_total`/`approval_cents` (rounded
-per-line slices), overwriting whatever the client sent. A `before_update`
+tax on each rounded net, in the order currency's own places, as on the
+invoice), overwriting whatever the client sent. A `before_update`
 hook refuses direct `status` edits: the field is `allow_on_submit` (the
 only way the kernel's lifecycle rule permits the receipt hooks' writes on
 submitted orders) but engine-managed, and only the hooks move it.
