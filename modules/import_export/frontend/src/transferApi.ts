@@ -9,12 +9,7 @@
  * dialogs share the kernel's error renderer (403 reads as a permission
  * message, 400 carries the field errors).
  */
-import {
-  ApiError,
-  readModuleFile,
-  sendModuleRequest,
-  type ModuleFile,
-} from "@justerp/engine";
+import { ApiError, readModuleFile, sendModuleRequest, type ModuleFile } from "@justerp/engine";
 
 /** Stable module mount (manifest `api_prefix`, issue #223). */
 const BASE = "/api/v1/import_export";

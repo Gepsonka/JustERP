@@ -37,19 +37,25 @@ function problemMessage(body: Record<string, unknown>, fallback: string): string
 }
 
 export async function fetchLead(leadId: string, signal?: AbortSignal): Promise<LeadDocument> {
-  const response = await sendModuleRequest(`/api/v1/resource/crm.Lead/${encodeURIComponent(leadId)}`, {
-    signal,
-  });
+  const response = await sendModuleRequest(
+    `/api/v1/resource/crm.Lead/${encodeURIComponent(leadId)}`,
+    {
+      signal,
+    },
+  );
   if (!response.ok) throw new Error(`lead: HTTP ${response.status}`);
   return (await response.json()) as LeadDocument;
 }
 
 export async function convertLead(leadId: string): Promise<ConvertLeadResult> {
-  const response = await sendModuleRequest(`/api/v1/m/crm/leads/${encodeURIComponent(leadId)}/convert`, {
-    method: "POST",
-    headers: { "content-type": "application/json" },
-    body: JSON.stringify({}),
-  });
+  const response = await sendModuleRequest(
+    `/api/v1/m/crm/leads/${encodeURIComponent(leadId)}/convert`,
+    {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({}),
+    },
+  );
   const body = await parseJson(response);
   if (response.status === 409) {
     throw new Error(problemMessage(body, "This lead is already converted."));

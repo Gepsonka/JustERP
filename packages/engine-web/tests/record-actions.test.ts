@@ -1,9 +1,5 @@
-import { describe, expect, it, } from "vitest";
-import {
-  problemMessage,
-  recordDocField,
-  recordDocLines,
-} from "../src/record-actions.js";
+import { describe, expect, it } from "vitest";
+import { problemMessage, recordDocField, recordDocLines } from "../src/record-actions.js";
 
 describe("problemMessage", () => {
   it("prefers the server title over the fallback", () => {
