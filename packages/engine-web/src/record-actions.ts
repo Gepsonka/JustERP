@@ -51,9 +51,14 @@ export function recordDocLines(doc: unknown, field: string): Record<string, unkn
   );
 }
 
-/** Server `title` (or `message`) from a problem JSON body, else the fallback. */
+/**
+ * The server's own explanation (`detail`) from a problem JSON body: it is in
+ * the reader's language and says what to do, where `title` may only name the
+ * kind of error ("Invalid request"). Without it `title` or `message`, else the
+ * fallback.
+ */
 export function problemMessage(body: Record<string, unknown>, fallback: string): string {
-  for (const key of ["title", "message", "detail"]) {
+  for (const key of ["detail", "title", "message"]) {
     const value = body[key];
     if (typeof value === "string" && value.length > 0) return value;
   }
@@ -69,7 +74,7 @@ async function parseJson(response: Response): Promise<Record<string, unknown>> {
  * Call a module route (`/api/v1/...`) with the caller's session, for
  * record-action slot components. Reads the access token from the
  * session store (like every other authenticated call), sends JSON, and
- * throws an `Error` carrying the server's problem title on failure
+ * throws an `Error` carrying the server's explanation on failure
  * (400/403/404/409 all arrive with a human-readable message). The
  * caller decides what to show and when to `reload` the form.
  */

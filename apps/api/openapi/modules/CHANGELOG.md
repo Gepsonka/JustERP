@@ -30,6 +30,12 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
 Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
 
+- Base currency in force (issue #443): the additive path
+  `GET /api/v1/invoicing/base-currency` returns the currency, where it comes
+  from (`settings`, `company`, `country_pack` or `default`), the company, and
+  whether the ledger has entries. It requires read on
+  `invoicing.InvoiceSettings`.
+
 - Baseline (issue #60): 4 conversion paths — make a Sales Invoice from
   a submitted Sales Order or Delivery Note and a Purchase Invoice from
   a submitted Purchase Order or Purchase Receipt, with optional partial
@@ -118,3 +124,12 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 No stable prefix: serves under `/api/v1/m/printing`.
 
 - Baseline (#221 split): print-format CRUD, field listing and preview.
+
+## labels (`0.1.0`)
+
+Mount `/api/v1/m/labels`.
+
+- Baseline (issue #90): label templates (list, read, create, change, reset
+  or delete, fields, preview), the rows of a print with its preview, and
+  print jobs with the log and the link to the file. Label stock uses the
+  generic resource API (`labels.LabelStock`).

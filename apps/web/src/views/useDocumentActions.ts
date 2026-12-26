@@ -9,9 +9,11 @@ import {
   lockedFieldsForState,
   newIdempotencyKey,
   resourceKeys,
+  settingsKeys,
   useI18n,
   useSessionStore,
   useUiStore,
+  forgetUnsavedChanges,
   type Document,
   type EntityMeta,
   type FieldDef,
@@ -24,7 +26,6 @@ import { useEffect, useMemo, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
-import { forgetUnsavedChanges } from "../app/unsavedChanges.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -616,6 +617,10 @@ export function useDocumentActions({
             version: currentVersion,
           });
       adoptSaved(saved, currentVersion);
+      if (settingsMode) {
+        // What a field says about the saved settings follows them.
+        void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
+      }
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {

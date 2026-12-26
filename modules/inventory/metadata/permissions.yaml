@@ -3,8 +3,9 @@
 # issue #50). Tenant Admin holds every right on the writable entities;
 # Stock Manager holds the full stock set; Stock User reads everything
 # and creates + submits Stock Entries (draft edits stay with the
-# managers). Bin and Stock Ledger Entry are read-only for everyone —
-# balances rebuild from the ledger, they are never edited.
+# managers), and prints items and entries (labels, issue #90). Bin and
+# Stock Ledger Entry are read-only for everyone — balances rebuild from
+# the ledger, they are never edited.
 permissions:
   - entity: inventory.Item
     role: Tenant Admin
@@ -32,6 +33,7 @@ permissions:
     role: Stock User
     permlevel: 0
     read: true
+    print: true
   - entity: inventory.Warehouse
     role: Tenant Admin
     permlevel: 0
@@ -86,6 +88,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: inventory.StockEntry
     role: Stock User
     permlevel: 0

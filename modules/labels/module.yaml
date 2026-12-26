@@ -1,0 +1,30 @@
+# yaml-language-server: $schema=../../schemas/module.schema.json
+name: labels
+title: Labels
+version: 0.1.0
+python_package: erp_labels
+frontend_package: "@justerp/module-labels"
+application: false
+category: Productivity
+summary: Print labels with text and barcodes from any document or list, as PDF or as ZPL for Zebra printers.
+icon: Tag
+provides:
+  entities: [LabelStock, LabelTemplate]
+  features: [labels.print]
+i18n:
+  languages: [hu]
+navigation:
+  - label: Label Templates
+    icon: Tag
+    path: /labels/templates
+    entity: labels.LabelTemplate
+    section: Administration
+  - label: Label Stock
+    icon: LayoutGrid
+    entity: labels.LabelStock
+    section: Administration
+  - label: Label Print Log
+    icon: History
+    path: /labels/jobs
+    entity: labels.LabelTemplate
+    section: Administration

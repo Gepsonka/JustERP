@@ -1,0 +1,94 @@
+# yaml-language-server: $schema=../../../../schemas/label.schema.json
+# Stock entry label (issue #90): one label per line, as many as the quantity,
+# with the item, the warehouse the goods go to and the number of the entry.
+name: stock_entry
+title: { en: Stock entry labels, hu: Készletmozgás címkéi }
+entity: inventory.StockEntry
+rows: lines
+quantity: doc.qty
+elements:
+  - id: item_name
+    type: field
+    value: doc.item.item_name
+    anchor_x: stretch
+    x: 2
+    margin_end_x: 2
+    y: 1.5
+    height: 8
+    font_size: 10
+    min_font_size: 7
+    bold: true
+    wrap: true
+    max_lines: 2
+  - id: warehouse
+    type: field
+    value: doc.target_warehouse
+    prefix: { en: "To: ", hu: "Ide: " }
+    anchor_x: stretch
+    x: 2
+    margin_end_x: 22
+    y: 10
+    height: 3.5
+    font_size: 8
+    min_font_size: 6
+  - id: entry
+    type: field
+    value: doc.parent.name
+    anchor_x: right
+    x: 2
+    y: 10
+    width: 19
+    height: 3.5
+    font_size: 7
+    min_font_size: 5
+    align: right
+  - id: item_code
+    type: barcode
+    symbology: code128
+    value: doc.item.item_code
+    anchor_x: stretch
+    anchor_y: bottom
+    x: 1
+    margin_end_x: 1
+    y: 1.5
+    height: 13
+  # Small labels only: a DataMatrix code still scans where bars get too thin.
+  - id: code_text
+    type: field
+    value: doc.item.item_code
+    anchor_x: stretch
+    anchor_y: bottom
+    x: 14
+    margin_end_x: 1
+    y: 1
+    height: 11
+    font_size: 9
+    min_font_size: 5
+    valign: middle
+    wrap: true
+    hidden: true
+sizes:
+  32x25:
+    item_name: { y: 1, font_size: 9, min_font_size: 6 }
+    item_code: { symbology: datamatrix, x: 1, y: 1, height: 11, align: left }
+    code_text: { hidden: false }
+    entry: { hidden: true }
+    warehouse: { y: 9, margin_end_x: 2 }
+  38.1x21.2:
+    item_name: { y: 1, height: 7, font_size: 9, min_font_size: 6 }
+    item_code: { symbology: datamatrix, x: 1, y: 1, height: 11, align: left }
+    code_text: { hidden: false }
+    entry: { hidden: true }
+    warehouse: { hidden: true }
+  66.7x25.4:
+    item_code: { y: 1, height: 11 }
+  100x50:
+    item_name: { height: 16, font_size: 18 }
+    warehouse: { y: 19, height: 6, font_size: 12, margin_end_x: 37 }
+    entry: { y: 19, width: 34, height: 6, font_size: 12 }
+    item_code: { height: 22 }
+  100x150:
+    item_name: { y: 5, height: 40, font_size: 30, max_lines: 3 }
+    warehouse: { y: 50, height: 9, font_size: 18, margin_end_x: 2 }
+    entry: { y: 62, width: 60, height: 8, font_size: 14 }
+    item_code: { y: 5, height: 45 }

@@ -5,6 +5,7 @@ describe("invoicing frontend module", () => {
   it("registers the conversion action on the four source forms", () => {
     expect(definition.name).toBe("invoicing");
     expect(definition.widgets ?? {}).toEqual({
+      "invoicing.InvoiceSettings.base_currency": expect.any(Function),
       "invoicing.SalesInvoice.tax_number": expect.any(Function),
       "invoicing.PurchaseInvoice.tax_number": expect.any(Function),
     });

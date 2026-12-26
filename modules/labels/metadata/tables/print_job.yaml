@@ -1,0 +1,39 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# One row per print: the queue entry while it waits, the log entry afterwards.
+# `pinned` holds the values the requester was allowed to read, so the worker
+# needs no permissions of its own; it is emptied when the job ends.
+table: labels.print_job
+description: Label print jobs and their log; only the module's own API reads it
+document: true
+columns:
+  - { name: requested_by, type: uuid, required: true }
+  - { name: entity_key, type: data, required: true }
+  - { name: document_ids, type: uuid_list, required: true } # of `entity_key`
+  # What the file shows, to check again on download: entity -> ids and fields.
+  - { name: sources, type: json, default: {} }
+  - { name: template_key, type: data, required: true }
+  - { name: template_title, type: data, required: true }
+  - { name: stock_title, type: data, required: true }
+  - name: format
+    type: select
+    options: { choices: [pdf, zpl] }
+    required: true
+  - { name: dpi, type: int }
+  - { name: label_count, type: int, required: true }
+  - name: status
+    type: select
+    options: { choices: [queued, rendering, done, failed] }
+    default: queued
+  - { name: pinned, type: json, default: {} }
+  - { name: error, type: text }
+  - { name: result_key, type: data }
+  - { name: result_size, type: int }
+  - { name: finished_at, type: datetime }
+checks:
+  - name: ck_print_job_label_count
+    expression: label_count >= 1
+  - name: ck_print_job_dpi
+    expression: dpi IS NULL OR dpi IN (203, 300)
+indexes:
+  - name: ix_print_job_created
+    columns: [created_at]
