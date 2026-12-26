@@ -288,7 +288,10 @@ async def test_amending_ends_with_the_right_to_create(
 
     monkeypatch.setattr(PermissionStore, "_role_bundle", grants)
     account = await world.account(
-        [{"entity": ORDER, "actions": ["create", "amend"], "field_levels": [1]}, *DRAFTING[1:]]
+        [
+            {"entity": ORDER, "actions": ["create", "write", "amend"], "field_levels": [1]},
+            *DRAFTING[1:],
+        ]
     )
     order = await draft(world)
     for action in ("submit", "cancel"):
@@ -303,6 +306,8 @@ async def test_amending_ends_with_the_right_to_create(
     assert (await account.order()).status_code == 403
     rights = (await account.call("GET", f"/api/v1/meta/{ORDER}")).json()["caller_rights"]
     assert rights["create"] is False
+    comments = f"{RESOURCE}/{ORDER}/{order['id']}/comments"
+    assert (await account.call("POST", comments, json={"body": "hi"})).status_code == 403
     everything.add("at level 0")
     assert (await account.call("POST", amend, json=version)).status_code < 300
 

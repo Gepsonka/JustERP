@@ -135,7 +135,9 @@ async def _require_more_than_reading(engine: EngineHandle, entity_key: str) -> N
     if engine.account is None:
         return
     grants = await _bundle_for(engine, entity_key)
-    if not any({"create", "write"} & row.rights for row in grants.permissions):
+    if not any(
+        row.permlevel == 0 and {"create", "write"} & row.rights for row in grants.permissions
+    ):
         raise forbidden(entity_key, "write")
 
 
