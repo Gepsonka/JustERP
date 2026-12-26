@@ -10,6 +10,7 @@ scratch table, which Postgres runs at commit time.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import os
 import uuid
@@ -24,9 +25,10 @@ import pytest
 import pytest_asyncio
 from erp_api.settings import ApiSettings
 from erp_core.db import close_pool, get_pool
-from erp_core.deps import RequestContext
+from erp_core.deps import RequestContext, TransactionContext
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import create_identity_user, delete_identity_user
+from fastapi import APIRouter
 from live_server import live_server
 from scratch import disable_modules, drop_widget, enable_modules, ensure_widget
 
@@ -73,30 +75,30 @@ async def ctx(admin: asyncpg.Connection) -> AsyncIterator[RequestContext]:
     """A Tenant Admin of a fresh tenant, with the scratch entity and its commit trigger."""
     tenant_id, user_id, role_id = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
     await drop_widget(admin)
-    await ensure_widget(admin)
-    await admin.execute(_COMMIT_TRIGGER)
-    await create_identity_user(admin, user_id, f"t409-{user_id.hex}@test.example")
-    await admin.execute(
-        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'Commit', $2)",
-        tenant_id,
-        f"t409-{tenant_id.hex[:12]}",
-    )
-    await admin.execute(
-        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
-    )
-    await admin.execute(
-        "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
-        role_id,
-        tenant_id,
-    )
-    await admin.execute(
-        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
-        tenant_id,
-        user_id,
-        role_id,
-    )
-    await enable_modules(admin, tenant_id)
     try:
+        await ensure_widget(admin)
+        await admin.execute(_COMMIT_TRIGGER)
+        await create_identity_user(admin, user_id, f"t409-{user_id.hex}@test.example")
+        await admin.execute(
+            "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'Commit', $2)",
+            tenant_id,
+            f"t409-{tenant_id.hex[:12]}",
+        )
+        await admin.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+        )
+        await admin.execute(
+            "INSERT INTO core.role (id, tenant_id, name) VALUES ($1, $2, 'Tenant Admin')",
+            role_id,
+            tenant_id,
+        )
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+            tenant_id,
+            user_id,
+            role_id,
+        )
+        await enable_modules(admin, tenant_id)
         yield RequestContext(
             user_id=str(user_id), tenant_id=str(tenant_id), roles=("Tenant Admin",)
         )
@@ -222,6 +224,31 @@ async def _wait_until(condition: Callable[[], Awaitable[bool]]) -> None:
     async with asyncio.timeout(10):
         while not await condition():  # noqa: ASYNC110 state of Postgres and the pool, no event to wait for
             await asyncio.sleep(0.01)
+
+
+swallowing = APIRouter()
+
+
+@swallowing.post("/__t418_swallow")
+async def _swallow(tx: TransactionContext) -> dict[str, bool]:
+    """Save something, then catch a database error without a savepoint."""
+    await tx.emit("t418.Swallowed", entity_key="t99.Widget")
+    with contextlib.suppress(asyncpg.DivisionByZeroError):
+        await tx.connection.fetchval("SELECT 1 / 0")
+    return {"saved": True}
+
+
+async def test_an_endpoint_that_swallows_a_database_error_fails(
+    admin: asyncpg.Connection, ctx: RequestContext
+) -> None:
+    async with (
+        live_server(ctx, router=swallowing) as base_url,
+        httpx.AsyncClient(base_url=base_url) as client,
+    ):
+        response = await client.post("/__t418_swallow")
+    assert response.status_code == 500, response.text
+    assert set(response.json()) == {"type", "title", "status"}
+    assert await _stored(admin, ctx) == NOTHING
 
 
 async def _post_and_hang_up(

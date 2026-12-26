@@ -20,20 +20,24 @@ from erp_api.main import create_app
 from erp_api.realtime import hub
 from erp_api.settings import ApiSettings
 from erp_core.deps import RequestContext, get_request_context
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 
 
 @asynccontextmanager
 async def live_server(
     ctx: RequestContext | None = None,
     settings: ApiSettings | None = None,
+    router: APIRouter | None = None,
 ) -> AsyncIterator[str]:
     """Serve the app on ``127.0.0.1:<ephemeral>``; yield its base URL.
 
     ``ctx`` (when given) stubs the bearer-token context for every request,
     exactly like the ``dependency_overrides`` the non-streaming tests use.
+    ``router`` adds a test's own endpoints.
     """
     app: FastAPI = create_app(settings) if settings is not None else create_app()
+    if router is not None:
+        app.include_router(router)
     if ctx is not None:
 
         def _override() -> RequestContext:

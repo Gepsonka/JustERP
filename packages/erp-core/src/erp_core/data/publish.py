@@ -39,7 +39,7 @@ import asyncio
 import contextlib
 import logging
 import weakref
-from collections.abc import AsyncIterator, Callable, Coroutine, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Coroutine, Sequence
 from contextlib import asynccontextmanager
 from typing import Any, Final
 
@@ -50,6 +50,7 @@ from erp_core.data.connection import TenantConnection
 __all__ = [
     "Publication",
     "PublishScope",
+    "commit_and_publish",
     "finish_despite_cancellation",
     "publish",
     "publishing_transaction",
@@ -256,13 +257,38 @@ async def publishing_transaction(connection: Any, **options: Any) -> AsyncIterat
     rollback behaviour). Nested in another publishing transaction it is a
     savepoint whose messages join the outer transaction's; nested in a
     plain transaction it sends within that transaction when it succeeds,
-    so they still go out only with its commit.
+    so they still go out only with its commit. A cancellation during the
+    commit takes effect after it.
     """
     scope = PublishScope.open(connection)
+    transaction = connection.transaction(**options)
     try:
-        async with connection.transaction(**options) as transaction:
-            yield transaction
+        entered = await transaction.__aenter__()
+        try:
+            yield entered
+        except BaseException as exc:
+            await transaction.__aexit__(type(exc), exc, exc.__traceback__)
+            raise
     except BaseException:
         scope.rolled_back()
         raise
-    await scope.committed()
+    await commit_and_publish(lambda: transaction.__aexit__(None, None, None), scope)
+
+
+async def commit_and_publish(commit: Callable[[], Awaitable[object]], scope: PublishScope) -> None:
+    """Commit, then send what the transaction published.
+
+    Runs to its end even when the task is cancelled: interrupting a
+    ``COMMIT`` leaves its outcome unknown, and a commit that went through
+    must still publish. Raises only when the commit itself failed.
+    """
+
+    async def _commit_and_publish() -> None:
+        try:
+            await commit()
+        except BaseException:
+            scope.rolled_back()
+            raise
+        await scope.committed()
+
+    await finish_despite_cancellation(_commit_and_publish(), description="commit")

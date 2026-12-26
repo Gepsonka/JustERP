@@ -16,6 +16,7 @@ the setting is harmless.
 
 from __future__ import annotations
 
+import asyncio
 import inspect
 import logging
 import os
@@ -29,9 +30,10 @@ import asyncpg
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_core.data.checked import CheckedConnection, TransactionRolledBackError
 from erp_core.data.components import Component, acting_as
 from erp_core.data.connection import TenantConnection
-from erp_core.data.publish import PublishScope, finish_despite_cancellation
+from erp_core.data.publish import PublishScope, commit_and_publish, publishing_transaction
 from erp_core.data.writes import update
 from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
@@ -45,10 +47,13 @@ if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
 __all__ = [
     "DEFAULT_DATABASE_URL",
     "AfterCommitCallback",
+    "CheckedConnection",
+    "CommitOutcomeUnknownError",
     "EngineSettings",
     "EngineTransaction",
     "MembershipRevokedError",
     "MissingDatabaseUrlError",
+    "TransactionRolledBackError",
     "close_pool",
     "engine_transaction_for",
     "get_naming_pool",
@@ -56,6 +61,7 @@ __all__ = [
     "is_member_active",
     "list_user_tenants",
     "resolve_database_url",
+    "settled_transaction",
     "update_active_tenant",
 ]
 
@@ -151,6 +157,7 @@ async def _create_engine_pool(
         # §6.6: prepared statements break under PgBouncer in
         # transaction mode; harmless for session/direct connections.
         statement_cache_size=0,
+        connection_class=CheckedConnection,
     )
 
 
@@ -217,6 +224,9 @@ class EngineTransaction:
         )
         self._tenant_id = tenant_id
         self._after_commit: list[AfterCommitCallback] = []
+        #: Set once the ``COMMIT`` succeeded: a cancellation raised from the
+        #: transaction then came too late to undo it.
+        self.committed = False
 
     @property
     def tenant_id(self) -> UUID:
@@ -390,23 +400,16 @@ async def current_roles_for(
     return tuple(str(row["name"]) for row in rows)
 
 
-async def _commit(transaction: asyncpg.transaction.Transaction, publishes: PublishScope) -> None:
-    """Commit, then send what the transaction published.
+async def _commit(
+    tx: EngineTransaction, transaction: asyncpg.transaction.Transaction, publishes: PublishScope
+) -> None:
+    """Commit ``tx`` and publish, also when cancelled (:func:`commit_and_publish`)."""
 
-    Runs to its end even when the task is cancelled: interrupting a
-    ``COMMIT`` leaves its outcome unknown, and a commit that went through
-    must still publish. Raises only when the commit itself failed.
-    """
+    async def _mark_committed() -> None:
+        await transaction.commit()
+        tx.committed = True
 
-    async def _commit_and_publish() -> None:
-        try:
-            await transaction.commit()
-        except BaseException:
-            publishes.rolled_back()
-            raise
-        await publishes.committed()
-
-    await finish_despite_cancellation(_commit_and_publish(), description="commit")
+    await commit_and_publish(_mark_committed, publishes)
 
 
 async def _release_committed(pool: asyncpg.Pool, connection: EngineConnection) -> None:
@@ -462,7 +465,7 @@ async def engine_transaction_for(
             publishes.rolled_back()
             await transaction.rollback()
             raise
-        await _commit(transaction, publishes)
+        await _commit(tx, transaction, publishes)
     except BaseException:
         await resolved_pool.release(connection)
         raise
@@ -502,12 +505,70 @@ async def engine_transaction_for_job(
             publishes.rolled_back()
             await transaction.rollback()
             raise
-        await _commit(transaction, publishes)
+        await _commit(tx, transaction, publishes)
     except BaseException:
         await resolved_pool.release(connection)
         raise
     await _release_committed(resolved_pool, connection)
     await tx._run_after_commit()
+
+
+class CommitOutcomeUnknownError(Exception):
+    """A commit failed and nobody can tell whether it went through."""
+
+
+@asynccontextmanager
+async def settled_transaction(
+    connection: EngineConnection, database_url: str
+) -> AsyncIterator[None]:
+    """A publishing transaction for work that something outside the database follows.
+
+    A connection lost during the ``COMMIT`` says nothing about its outcome.
+    This asks Postgres on a new connection instead: a commit that went
+    through ends normally, one that did not raises its error, and
+    :class:`CommitOutcomeUnknownError` means the caller must undo nothing.
+    """
+    transaction_id: str | None = None
+    try:
+        async with publishing_transaction(connection):
+            yield
+            transaction_id = await connection.fetchval("SELECT pg_current_xact_id()::text")
+    except Exception as exc:
+        if transaction_id is None:
+            raise  # before the commit: rolled back
+        committed = await _was_committed(database_url, transaction_id)
+        if committed is None:
+            raise CommitOutcomeUnknownError(
+                "the connection broke during the commit and its outcome is unknown"
+            ) from exc
+        if not committed:
+            raise
+        logger.warning("a commit reported an error but went through", exc_info=True)
+
+
+async def _was_committed(
+    database_url: str, transaction_id: str, *, timeout_seconds: float = 10.0
+) -> bool | None:
+    """Whether a transaction committed; ``None`` when Postgres cannot tell in time.
+
+    Waits while the broken connection's server process is still committing.
+    """
+    try:
+        async with asyncio.timeout(timeout_seconds):
+            connection = await asyncpg.connect(database_url, connection_class=CheckedConnection)
+            try:
+                while True:
+                    status = await connection.fetchval(
+                        "SELECT pg_xact_status($1::text::xid8)", transaction_id
+                    )
+                    if status != "in progress":
+                        return None if status is None else bool(status == "committed")
+                    await asyncio.sleep(0.1)
+            finally:
+                connection.terminate()
+    except (OSError, asyncpg.PostgresError, asyncpg.InterfaceError):
+        logger.warning("could not determine the outcome of a commit", exc_info=True)
+        return None
 
 
 async def update_active_tenant(tx: EngineTransaction, *, user_id: UUID, tenant_id: UUID) -> None:

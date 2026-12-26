@@ -43,7 +43,7 @@ from erp_core.data import (
     update,
     upsert,
 )
-from erp_core.data.publish import publishing_transaction
+from erp_core.db import CheckedConnection, CommitOutcomeUnknownError, settled_transaction
 from erp_core.deps import RequestContext, bearer_scheme, get_verifier
 from erp_core.metadata.sync import INSTALLED_MODULE
 from erp_core.modules.activation import plan_disable
@@ -480,7 +480,7 @@ async def _set_job(
 async def platform_health(ctx: PlatformContext) -> HealthOut:
     """Deployment health for operators: database plus platform-level counts."""
     del ctx  # the platform_admin claim already gated this route.
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         await conn.fetchval("select 1")
         installed = await conn.fetchval("select count(*) from meta.installed_module") or 0
@@ -497,7 +497,7 @@ async def platform_list_tenants(ctx: PlatformContext) -> list[TenantSummaryOut]:
     No personal data: user emails and ids never appear, only the count.
     """
     del ctx
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         rows = await conn.fetch(
             "select t.slug, t.name, t.status,"
@@ -556,7 +556,7 @@ async def platform_create_tenant(
     if not 1 <= len(display_name) <= 200:
         raise errors.ValidationError("tenant name must be 1-200 characters")
 
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         if await fetch_tenant_id(conn, slug) is not None:
             raise errors.ConflictError(f"tenant {slug!r} already exists")
@@ -578,11 +578,11 @@ async def platform_create_tenant(
         await _delete_auth_user(auth_user_id)
         raise errors.ValidationError("auth admin API returned an invalid user id") from exc
 
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         # Re-check the slug inside the write transaction: two concurrent
         # creates race here, and the unique constraint is the arbiter.
-        async with publishing_transaction(conn):
+        async with settled_transaction(conn, owner_dsn()):
             existing = await conn.fetchval("select id from core.tenant where slug = $1", slug)
             if existing is not None:
                 raise errors.ConflictError(f"tenant {slug!r} already exists")
@@ -618,8 +618,9 @@ async def platform_create_tenant(
                 )
             except ModuleActivationError as exc:
                 raise errors.ValidationError(str(exc)) from exc
-    except errors.ValidationError:
-        await _delete_auth_user(auth_user_id)
+    except CommitOutcomeUnknownError:
+        # The tenant may exist: deleting its admin's account would lock it out.
+        logger.exception("creating tenant %s: kept sign-in account %s", slug, auth_user_id)
         raise
     except Exception:
         await _delete_auth_user(auth_user_id)
@@ -643,7 +644,7 @@ async def platform_get_tenant(ctx: PlatformContext, slug: str) -> TenantDetailOu
     del ctx
     if not is_valid_slug(slug):
         raise errors.NotFound(f"Unknown tenant: {slug!r}")
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         row = await conn.fetchrow("select id, name, status from core.tenant where slug = $1", slug)
         if row is None:
@@ -677,7 +678,7 @@ async def platform_enable_tenant_module(
     if not is_valid_slug(slug):
         raise errors.NotFound(f"Unknown tenant: {slug!r}")
     _check_module_name(module)
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         tenant_id = await fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -727,7 +728,7 @@ async def platform_disable_tenant_module(
     if not is_valid_slug(slug):
         raise errors.NotFound(f"Unknown tenant: {slug!r}")
     _check_module_name(module)
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         tenant_id = await fetch_tenant_id(conn, slug)
         if tenant_id is None:
@@ -792,7 +793,7 @@ async def platform_list_modules(ctx: PlatformContext) -> list[PlatformModuleOut]
     from erp_core.kernel import KERNEL_NAME
 
     manifests = _load_manifests()
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         installed_rows = await conn.fetch("select name, version, state from meta.installed_module")
         installed = {str(r["name"]): (str(r["version"]), str(r["state"])) for r in installed_rows}
@@ -866,7 +867,7 @@ async def platform_install_module(
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
     # Preview gate: refuse fast on missing system libs (the job re-validates).
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         if preview:
             _refuse_missing_system_libraries(ordered, manifests)
@@ -938,7 +939,7 @@ async def platform_upgrade_module(
     if modules_dir is None:
         raise errors.ValidationError("no modules directory is available on this deployment")
     # Preview gate: refuse fast on missing system libs (the job re-validates).
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         if preview:
             _refuse_missing_system_libraries(ordered, manifests)
@@ -1019,7 +1020,7 @@ async def platform_uninstall_module(
     manifests = _load_manifests()
     if name not in manifests:
         raise errors.NotFound(f"Unknown module: {name!r}")
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         installed_rows = await conn.fetch(
             "select name from meta.installed_module where name = $1", name
@@ -1119,7 +1120,7 @@ async def platform_get_job(ctx: PlatformContext, job_id: str) -> JobOut:
         job_uuid = UUID(job_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown job: {job_id!r}") from exc
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         row = await conn.fetchrow("select * from core.platform_job where id = $1", job_uuid)
     finally:
@@ -1146,7 +1147,7 @@ async def _run_module_job(
 ) -> None:
     """Execute one platform job, updating progress so polling sees it run."""
     del actor  # recorded on the job row at creation; the runner needs no identity.
-    conn = await asyncpg.connect(owner_dsn())
+    conn = await asyncpg.connect(owner_dsn(), connection_class=CheckedConnection)
     try:
         locked = await conn.fetchval("select pg_try_advisory_lock($1)", PLATFORM_MODULE_LOCK_KEY)
         if not locked:
