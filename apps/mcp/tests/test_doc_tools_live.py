@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import asyncpg
 import pytest
 import pytest_asyncio
 from erp_core.deps import configure_verifier
@@ -31,7 +32,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "apps/api/tests"))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "packages/erp-core/tests"))
 from jwt_helpers import EC_JWK, EC_PEM, StubJwks, make_claims, make_verifier, sign_token
 from live_server import live_server
-from pilot_fixture import pilot_tenant
+from pilot_fixture import ADMIN_DSN, pilot_tenant
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
 
@@ -122,6 +123,24 @@ class Shop:
                 await session.initialize()
                 yield Agent(session, self.tenant_id, token)
         assert token not in log.read_text()
+
+    @asynccontextmanager
+    async def only_customer(self, role: str, customer: uuid.UUID) -> AsyncIterator[None]:
+        """Limit one user to one customer by a User Permission."""
+        admin = await asyncpg.connect(ADMIN_DSN)
+        user_id = self._users[role]["user_id"]
+        try:
+            await admin.execute(
+                "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+                " VALUES ($1, $2, 'crm.Customer', $3)",
+                self.tenant_id,
+                user_id,
+                customer,
+            )
+            yield
+        finally:
+            await admin.execute("DELETE FROM core.user_permission WHERE user_id = $1", user_id)
+            await admin.close()
 
     def order(self, **changes: Any) -> dict[str, Any]:
         """Values of a valid sales order."""
@@ -290,6 +309,34 @@ async def test_a_long_order_is_read_and_changed_whole(shop: Shop) -> None:
         assert cursor is None
         assert [row["id"] for row in rows] == [row["id"] for row in lines]
         assert set(rows[0]) >= {"item", "qty", "rate", "discount_percent", "tax_rate", "amount"}
+
+
+async def test_rows_of_a_hidden_order_stay_hidden(shop: Shop) -> None:
+    """The advice for long tables lists rows by order; a User Permission hides those too (#415)."""
+    async with shop.agent("Sales User") as seller:
+        order = (
+            await seller.do(
+                "doc_create", entity=ORDER, values=shop.order(), idempotency_key=uuid.uuid4().hex
+            )
+        )["document"]
+
+    async def rows(agent: Agent) -> int:
+        table = {"field": "parent_field", "op": "=", "value": "lines"}
+        of_order = {"field": "parent_id", "op": "=", "value": order["id"]}
+        page = await agent.do(
+            "doc_list",
+            entity="sales.SalesOrderLine",
+            order_by="idx",
+            filters={"and": [of_order, table]},
+        )
+        return len(page["items"])
+
+    async with shop.agent("Stock User") as reader:
+        assert await rows(reader) == 1
+        async with shop.only_customer("Stock User", uuid.uuid4()):
+            hidden = await reader.ask("doc_get", entity=ORDER, id=order["id"])
+            assert hidden.failed
+            assert await rows(reader) == 0
 
 
 async def test_a_retried_create_makes_one_document(shop: Shop) -> None:

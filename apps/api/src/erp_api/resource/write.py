@@ -17,7 +17,7 @@ from erp_core.kernel.validation import validate_kernel_document
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.metadata.workflows import place_in_workflow
 from erp_core.modules.features import FeaturesView
-from erp_core.permissions import can, forbidden, writable_fields
+from erp_core.permissions import can, forbidden, share_allows, writable_fields
 from erp_core.services import ServiceRegistry
 from erp_core.settings import (
     get_settings_model,
@@ -47,6 +47,7 @@ from erp_api.resource.compiled import (
     CompiledRequest,
     _build_controller,
     _bundle_for,
+    _ensure_action_allowed,
     _ensure_any_grant,
     _field_levels,
     _flush_hook_side_effects,
@@ -599,6 +600,15 @@ async def create_document(
 # ---------------------------------------------------------------------------
 # Update (PATCH with optimistic locking)
 # ---------------------------------------------------------------------------
+def _changed_values(values: Mapping[str, Any], stored: Mapping[str, Any]) -> dict[str, Any]:
+    """The values that differ from the stored row (read as text)."""
+    return {
+        name: value
+        for name, value in values.items()
+        if value is None or name not in stored or str(value) != str(stored[name])
+    }
+
+
 async def patch_document(
     engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
 ) -> dict[str, Any]:
@@ -633,6 +643,7 @@ async def patch_document(
     reject_ledger_write(entity_key, compiled, action="patch")
     _require_parent_entity(bundle, entity_key, "patch")
     current = await read_document(engine, entity_key, document_id)
+    await _ensure_action_allowed(engine, grants, bundle, document_id, "write")
     _workflow_edit_check(entity_key, compiled, current, body, roles=engine.roles)
     status = int(current["docstatus"])
     if status == 2:
@@ -675,8 +686,22 @@ async def patch_document(
         entity_key, spec, parent_body, exclude={"version"}, partial=True
     )
     child_raw = {key: value for key, value in body.items() if key in spec.writable_child_targets}
+    shared = await share_allows(
+        engine.permissions,
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        entity_key=entity_key,
+        right="write",
+        document_id=document_id,
+    )
     prepared_children = await _prepare_child_rows(
-        engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=True
+        engine,
+        entity_key=entity_key,
+        parent_spec=spec,
+        raw=child_raw,
+        partial=True,
+        shared=shared,
     )
     levels = _field_levels(compiled)
     writable = set(
@@ -734,13 +759,16 @@ async def patch_document(
             engine, child_bundle=child_bundle, parent_id=document_id, parent_field=field_name
         )
         for row_id, row_values in rows:
+            stored = child_existing.get(row_id) if row_id is not None else None
             await _validate_link_values(
                 engine,
                 entity_key=child_bundle.entity.key,
                 compiled=child_bundle.entity,
                 spec=child_bundle.spec,
-                values=row_values,
-                existing=child_existing.get(row_id) if row_id is not None else None,
+                # Somebody given the document may send its rows back, though
+                # the items they name are not open to them: only new links count.
+                values=_changed_values(row_values, stored or {}) if shared else row_values,
+                existing=stored,
             )
     columns, custom = spec.split_storage(validated)
     doc = {**current, **columns, **custom}
@@ -821,6 +849,7 @@ async def patch_document(
             child_bundle=child_bundle,
             parent_id=document_id,
             incoming=rows,
+            shared=shared,
         )
     if attachment_claims:
         # Claim new uploads, soft-delete ids removed from each field (§20).
