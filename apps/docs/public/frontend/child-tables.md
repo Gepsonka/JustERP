@@ -77,12 +77,14 @@ changed. Two decimal places (or what the currency has) always show:
   up in batches with the user's own rights. A record the user may not read
   shows "Not available", never its id. If the titles can not be loaded, the
   cell says so and tries again.
-- `Tab` and `Enter` do not wait for a search. The typed text stays in the cell
-  until the answer is there, and then the only match, or the only one with
-  exactly that name or number, is filled in, without moving the focus.
-  Otherwise the text stays and the cell is marked. Saving waits for running
-  searches and is refused while a cell is marked. All link fields work like
-  this, not only those in rows.
+- `Tab`, `Enter` and a click elsewhere do not wait for a search. The typed text
+  stays in the cell until the answer is there, and then the record is filled
+  in, without moving the focus: the one with exactly that name or number, or
+  the only match if a word of its name begins like the text. A number is never
+  completed: `SKU-1` does not become `SKU-10`. Otherwise the text stays and the
+  cell is marked, also when there is no answer after 10 seconds. Saving waits
+  for running searches and is refused while a cell is marked. All link fields
+  work like this, not only those in rows.
 - The keyboard works as described in [Working with
   documents](../working-with-documents.md#rows).
 - A server error for `lines[1].qty` appears at that cell. Report errors in
@@ -91,4 +93,5 @@ changed. Two decimal places (or what the currency has) always show:
   opens the row.
 
 A widget you registered for `ChildEntity.field` is used in the opened row,
-not in the grid.
+not in the grid. The record found for a typed name goes straight into the cell:
+the row may be closed by then, so do not count on the widget's `onChange` there.

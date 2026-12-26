@@ -6,7 +6,12 @@ import userEvent from "@testing-library/user-event";
 import { useState } from "react";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import { DynamicLinkWidget } from "./DynamicLinkWidget.js";
-import { clearLinkLabelCache, LINK_LABEL_RETRY_MS, LINK_LABEL_TTL_MS } from "./link-labels.js";
+import {
+  clearLinkLabelCache,
+  LINK_LABEL_LONGEST_RETRY_MS,
+  LINK_LABEL_RETRY_MS,
+  LINK_LABEL_TTL_MS,
+} from "./link-labels.js";
 import { LinkWidget, type LinkOption } from "./LinkWidget.js";
 
 const customers: LinkOption[] = [
@@ -301,6 +306,21 @@ describe("LinkWidget", () => {
       working = true;
       await act(() => vi.advanceTimersByTimeAsync(LINK_LABEL_RETRY_MS));
       expect(shown()).toHaveTextContent("Resolved Co");
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("asks for a title less and less often, but does not give up", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    try {
+      const loadLabel = vi.fn(() => Promise.reject(new Error("500")));
+      render(<LinkWidget def={def()} value="c9" onChange={() => {}} loadLabel={loadLabel} />);
+      await screen.findByText("Could not load");
+      await act(() => vi.advanceTimersByTimeAsync(LINK_LABEL_LONGEST_RETRY_MS * 10));
+      loadLabel.mockClear();
+      await act(() => vi.advanceTimersByTimeAsync(LINK_LABEL_LONGEST_RETRY_MS * 3));
+      expect(loadLabel).toHaveBeenCalledTimes(3);
     } finally {
       vi.useRealTimers();
     }

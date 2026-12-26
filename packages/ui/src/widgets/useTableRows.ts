@@ -7,6 +7,8 @@ export type ChildRow = Record<string, unknown>;
 
 /** What can be done to the rows. The object never changes, so rows can be memoised. */
 export interface RowActions {
+  /** What a cell holds now, `null` when it is empty; `undefined` when the row is gone. */
+  readCell: (key: string, column: string) => unknown;
   setCell: (key: string, column: string, cell: unknown) => void;
   /** Like `setCell`, for the grid: its last row belongs to the document only while something is in it. */
   typeCell: (key: string, column: string, cell: unknown) => void;
@@ -136,6 +138,11 @@ export function useTableRows({
       setAnnouncement(latest.current.t("ui.table.removed", { row: at + 1 }));
     };
     return {
+      readCell: (key, column) => {
+        if (key === latest.current.startedKey) return null;
+        const row = latest.current.rows[latest.current.keys.indexOf(key)];
+        return row === undefined ? undefined : (row[column] ?? null);
+      },
       setCell,
       typeCell: (key, column, cell) => {
         if (key === latest.current.startedKey) {

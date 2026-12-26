@@ -52,8 +52,9 @@ export function linkTitleText(t: UiText["t"], found: FoundTitle): string {
   return found.title === "" ? t("ui.link.unnamed") : found.title;
 }
 
-/** First wait before a failed look-up is repeated; it doubles every time. */
+/** First wait before a failed look-up is repeated; it doubles every time, up to the longest. */
 export const LINK_LABEL_RETRY_MS = 2_000;
+export const LINK_LABEL_LONGEST_RETRY_MS = 60_000;
 
 /**
  * Display title of a stored link id, `null` without an id. The id itself
@@ -87,7 +88,7 @@ export function useLinkLabel(id: string | null, loadLabel: LoadLabel | undefined
         if (signal.aborted) return;
         // Not remembered: whoever asks next gets a new try, and so does this one.
         setLoaded({ id, found: "failed" });
-        retry = setTimeout(() => void look(wait * 2), wait);
+        retry = setTimeout(() => void look(Math.min(wait * 2, LINK_LABEL_LONGEST_RETRY_MS)), wait);
       }
     };
     void look(LINK_LABEL_RETRY_MS);

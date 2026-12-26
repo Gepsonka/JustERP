@@ -47,6 +47,8 @@ import {
   linkProblem,
   PendingLinks,
   PendingLinksScope,
+  fieldOf,
+  usePendingLinks,
   Skeleton,
   StatusBadge,
   Tabs,
@@ -67,6 +69,7 @@ import {
   useMemo,
   useRef,
   useState,
+  useSyncExternalStore,
   type ComponentType,
   type JSX,
 } from "react";
@@ -498,7 +501,6 @@ interface FormFrame {
   totalsTable: string | undefined;
   /** Counts failed saves: a tab strip opens the tab with the first problem. */
   failures: number;
-  links: PendingLinks;
   onRowOpenChange: (open: boolean) => void;
 }
 
@@ -506,7 +508,6 @@ const FormFrameContext = createContext<FormFrame>({
   totals: [],
   totalsTable: undefined,
   failures: 0,
-  links: new PendingLinks(),
   onRowOpenChange: () => undefined,
 });
 
@@ -710,8 +711,8 @@ function FormBody({
     [meta, layout],
   );
   const frame = useMemo<FormFrame>(
-    () => ({ totals, totalsTable, failures, links, onRowOpenChange: setRowOpen }),
-    [totals, totalsTable, failures, links],
+    () => ({ totals, totalsTable, failures, onRowOpenChange: setRowOpen }),
+    [totals, totalsTable, failures],
   );
   useUnsavedChanges(isDirty);
   // Edits that a refusal found stay until Discard, also while retyping them
@@ -822,8 +823,7 @@ function FormBody({
       <Button
         type="button"
         variant="ghost"
-        // A running save writes the values anyway: nothing to take back yet.
-        disabled={!isDirty || isSubmitting || transitioning}
+        disabled={!actions.canDiscard}
         onClick={() => {
           actions.takeHeldUpdate();
           setEditsKept(false);
@@ -1284,12 +1284,14 @@ function TabSet({ entity, meta, node, saving, form, documentId }: TabSetProps): 
   );
   const [active, setActive] = useState(tabs[0]?.tab.id ?? "");
   // A failed save opens the tab with the problem if the open one has none.
-  const { failures, links } = useContext(FormFrameContext);
+  const { failures } = useContext(FormFrameContext);
+  const links = usePendingLinks();
+  const typedLinks = useSyncExternalStore(links.subscribe, links.all);
+  const typed = [...typedLinks.values()].map(({ place }) => fieldOf(place));
   const { errors } = useFormState({ control: form.control });
   const [seenFailures, setSeenFailures] = useState(failures);
   if (failures !== seenFailures) {
     setSeenFailures(failures);
-    const typed = [...links.all().values()].map(({ place }) => place.row?.table ?? place.field);
     const hasProblem = (tab: LayoutNode): boolean =>
       shownFields([tab]).some((name) => errors[name] !== undefined || typed.includes(name));
     const open = tabs.find((tab) => tab.tab.id === active) ?? tabs[0];
@@ -1320,18 +1322,28 @@ function TabSet({ entity, meta, node, saving, form, documentId }: TabSetProps): 
           </TabsTrigger>
         ))}
       </TabsList>
-      {current !== undefined && (
-        <TabsContent value={current.tab.id} className="mt-4">
-          <FormNodes
-            entity={entity}
-            meta={meta}
-            nodes={current.children ?? []}
-            saving={saving}
-            form={form}
-            documentId={documentId}
-          />
-        </TabsContent>
-      )}
+      {tabs
+        // The widget with a typed link stays, hidden: it takes the answer of
+        // the search, and still has the text when the tab is opened again.
+        .filter((tab) => tab === current || shownFields([tab]).some((name) => typed.includes(name)))
+        .map((tab) => (
+          <TabsContent
+            key={tab.tab.id}
+            value={tab.tab.id}
+            className="mt-4"
+            forceMount
+            hidden={tab !== current}
+          >
+            <FormNodes
+              entity={entity}
+              meta={meta}
+              nodes={tab.children ?? []}
+              saving={saving}
+              form={form}
+              documentId={documentId}
+            />
+          </TabsContent>
+        ))}
     </Tabs>
   );
 }

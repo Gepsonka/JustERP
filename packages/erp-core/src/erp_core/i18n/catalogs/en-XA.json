@@ -1014,6 +1014,7 @@
   "ui.link.search_failed": "⟦Śêãr̄c̅h̆ ḟäỉl̊e̋ď — t̏r̽ý âg̃āi̅n̆.~~~~~~~~⟧",
   "ui.link.pending_none": "⟦Ńôt̃h̄i̅n̆ġ m̈ảt̊c̋ȟȅs̽ “~~~~~{text}”. Óp̂ẽn̄ t̅h̆ė f̈ỉe̊l̋ď t̏o̽ śêãr̄c̅h̆ ȧg̈ải̊n̋.~~~~~~~~~~~⟧",
   "ui.link.pending_several": "⟦“~~{text}” ḿât̃c̄h̅ĕṡ s̈ẻv̊e̋řȁl̽ ŕêc̃ōr̅d̆ṡ. Öp̉e̊n̋ ťh̏e̽ f́îẽl̄d̅ t̆ȯ c̈h̉o̊őšȅ o̽ńê.~~~~~~~~~~~~~~~~~~⟧",
+  "ui.link.pending_unlike": "⟦“~~{text}” íŝ ñōt̅ t̆ḣë w̉h̊őľȅ n̽ám̂ẽ ōr̅ c̆ȯd̈ẻ o̊f̋ ǎ ȑe̽ćôr̃d̄. O̅p̆ėn̈ t̉h̊e̋ f̌ȉe̽ĺd̂ t̃ō c̅h̆ȯös̉e̊ őňȅ.~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "ui.link.pending_failed": "⟦“~~{text}” ćôũl̄d̅ n̆ȯẗ b̉e̊ l̋ǒȍk̽éd̂ ũp̄. O̅p̆ėn̈ t̉h̊e̋ f̌ȉe̽ĺd̂ t̃ō t̅r̆ẏ äg̉åi̋ň.~~~~~~~~~~~~~~~~~~⟧",
   "ui.link.options_failed": "⟦Ćôũl̄d̅ n̆ȯẗ l̉o̊a̋ď ȍp̽t́îõn̄s̅.~~~~~~~⟧",
   "ui.link.retry": "⟦Ŕêt̃r̄y̅~~⟧",

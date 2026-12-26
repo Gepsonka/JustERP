@@ -213,16 +213,34 @@ export function applyFieldErrors(
     }
     const shared = fieldErrors.some((other) => other !== item && other.message === item.message);
     if (shown.includes(message) && !shared) continue;
-    if (place !== null) stray.push(namePlace(place, message, t));
-    // "body" is the request, not a field.
-    else stray.push(item.field === "body" ? message : `${item.field}: ${message}`);
+    stray.push(nameFieldError(meta, item, t));
   }
   return stray;
 }
 
-/** What the server says about a refused action, with the place if it says no more than that. */
-function refusalText(meta: EntityMeta, refused: ApiError, t: I18nContextValue["t"]): string {
+function nameFieldError(
+  meta: EntityMeta,
+  item: FieldValidationError,
+  t: I18nContextValue["t"],
+): string {
+  const { place, message } = readFieldError(meta, item);
+  if (place !== null) return namePlace(place, message, t);
+  // "body" is the request, not a field.
+  return item.field === "body" ? message : `${item.field}: ${message}`;
+}
+
+/** Names of the server's own: a row by its index, or an entity by its key. */
+const SERVER_NAME = /\w\[\d+\]|^Invalid \w+\.\w+ document\b/;
+
+/**
+ * What the server says about a refused action, with the place if it says no
+ * more than that. `null` when its text is written for developers and the
+ * field errors say the same: the fields show those, or {@link applyFieldErrors}
+ * returns them.
+ */
+function refusalText(meta: EntityMeta, refused: ApiError, t: I18nContextValue["t"]): string | null {
   if (refused.detail === null) return refused.message;
+  if (refused.fieldErrors.length > 0 && SERVER_NAME.test(refused.detail)) return null;
   const only = refused.fieldErrors.length === 1 ? refused.fieldErrors[0] : undefined;
   if (only?.message !== refused.detail) return refused.detail;
   const { place, message } = readFieldError(meta, only);
@@ -353,8 +371,9 @@ export function useDocumentActions({
     formState: { isDirty, isSubmitting, errors },
   } = form;
   const reset = useCallback(
-    (values: Record<string, unknown>): void => {
-      // They were typed for the values that go away here.
+    (values?: Record<string, unknown>): void => {
+      // They were typed for the values that go away here, and so was a save
+      // or an action that waits for them.
       links.cancelAll();
       resetForm(values);
     },
@@ -594,14 +613,19 @@ export function useDocumentActions({
         }
         if (caught.status === 400 || (caught.status === 409 && hasFieldErrors)) {
           const refusal = refusalText(meta, caught, t);
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t, refusal);
-          // Always, also for a field error: the layout may not show the field.
-          setServerError([refusal, ...stray].join(" "));
+          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t, refusal ?? "");
+          // Also for a field error: the layout may not show the field. Without
+          // a text of its own the form names such a field itself, as after a save.
+          const texts = [refusal, ...stray].filter((text) => text !== null);
+          setServerError(texts.length === 0 ? null : texts.join(" "));
           return null;
         }
         // 403 without the right (record rules, shares), 404, 422, 5xx:
         // the server message stands, and there is nothing to retry.
-        setServerError(refusalText(meta, caught, t));
+        setServerError(
+          refusalText(meta, caught, t) ??
+            caught.fieldErrors.map((item) => nameFieldError(meta, item, t)).join(" "),
+        );
         return null;
       }
       setServerError(t("form.lifecycle.network_failed"));
@@ -659,21 +683,28 @@ export function useDocumentActions({
 
   /**
    * Nothing is saved without what was typed: waits for the searches of typed
-   * names. `false` when one found no clear match; its field says so then.
+   * names. `false` when one found no clear match; its field says so then. Also
+   * `false`, with nothing to say, when the edits were given up meanwhile
+   * (Discard, Reload, leaving): whoever waits here must not go on then.
+   *
+   * What goes on after `true` still uses the version of the moment it was
+   * asked for. An update that came in meanwhile is refused as a conflict.
    */
   async function linksSettled(): Promise<boolean> {
     if (!hasTypedLinks) return true;
+    // One save or action waits already.
+    if (settlingLinks) return false;
     setSettlingLinks(true);
-    const settled = await links.settled();
+    const outcome = await links.settled();
     setSettlingLinks(false);
-    if (!settled) noteFailure();
-    return settled;
+    if (outcome === "open") noteFailure();
+    return outcome === "found";
   }
 
   /** The Save button, and Enter in a field. */
   async function save(event?: SyntheticEvent): Promise<void> {
     event?.preventDefault();
-    if (settlingLinks || !(await linksSettled())) return;
+    if (!(await linksSettled())) return;
     await handleSubmit(onSubmit, noteFailure)();
   }
 
@@ -877,6 +908,8 @@ export function useDocumentActions({
   }
 
   async function onReload(): Promise<void> {
+    // The edits go as soon as the answer is here: too late to save them.
+    links.stopWaiting();
     setServerError(null);
     setRetryAction(null);
     const { data } = await reloadDocument();
@@ -894,6 +927,9 @@ export function useDocumentActions({
     reset,
     isDirty: isDirty || hasTypedLinks,
     isSubmitting: isSubmitting || settlingLinks,
+    // A running save writes the values anyway: nothing to take back yet. One
+    // that still waits for a search has sent nothing, and Discard calls it off.
+    canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !transitioning,
     errors,
     serverError,
     setServerError,

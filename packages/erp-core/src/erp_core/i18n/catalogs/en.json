@@ -1014,6 +1014,7 @@
   "ui.link.search_failed": "Search failed — try again.",
   "ui.link.pending_none": "Nothing matches “{text}”. Open the field to search again.",
   "ui.link.pending_several": "“{text}” matches several records. Open the field to choose one.",
+  "ui.link.pending_unlike": "“{text}” is not the whole name or code of a record. Open the field to choose one.",
   "ui.link.pending_failed": "“{text}” could not be looked up. Open the field to try again.",
   "ui.link.options_failed": "Could not load options.",
   "ui.link.retry": "Retry",

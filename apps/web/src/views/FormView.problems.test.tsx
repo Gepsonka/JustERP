@@ -272,22 +272,35 @@ describe.each(["phone", "desktop"])("a failed save on a %s", (device) => {
 describe("a step refused because of a row", () => {
   const REASON = "must not be negative";
   it.each([
-    ["a cell", "lines[1]", `Invalid lines[1].qty: ${REASON}`, `Lines, row 2: Quantity: ${REASON}`],
-    ["a row", "lines[1]", REASON, `Lines, row 2: ${REASON}`],
-  ])("names %s once, without the server's path", async (_which, field, message, shown) => {
+    ["a cell", "lines[1]", `Invalid lines[1].qty: ${REASON}`, null, `Row 2, Quantity: ${REASON}`],
+    ["a row", "lines[1]", REASON, null, `Lines, row 2: ${REASON}`],
+    [
+      "a cell the server words twice",
+      "lines[1].item",
+      "item is unknown or deleted",
+      // As purchasing and stock entries answer.
+      "Invalid purchasing.PurchaseOrder document: lines[1].item points at an unknown item",
+      "Row 2: item is unknown or deleted",
+    ],
+  ])("names %s once, without the server's path", async (_which, field, message, detail, shown) => {
     const user = userEvent.setup();
     openOrder({ workflow });
     act(() => useSessionStore.setState({ roles: ["Sales User"] }));
     const errors = [{ field, message }];
     server.use(
       http.post(`${PATH}/actions/Approve`, () =>
-        HttpResponse.json({ title: "Invalid request", detail: message, errors }, { status: 400 }),
+        HttpResponse.json(
+          { title: "Invalid request", detail: detail ?? message, errors },
+          { status: 400 },
+        ),
       ),
     );
     await user.click(await screen.findByRole("button", { name: "Approve" }));
 
     expect(await screen.findAllByText(shown)).toHaveLength(1);
-    expect(document.body).not.toHaveTextContent("lines[1]");
+    const page = document.body.textContent;
+    expect(page).not.toMatch(/lines\[1\]|purchasing\.PurchaseOrder|unknown item/);
+    expect(page.split(message.replace(/^Invalid \S+ /, ""))).toHaveLength(2);
   });
 });
 

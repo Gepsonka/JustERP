@@ -24,8 +24,13 @@ import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
 import { type LoadLabel, linkTitleText, useLinkLabel, writeLinkLabelCache } from "./link-labels.js";
 import { moveFocus } from "./move-focus.js";
-import { linkProblem } from "./pending-links.js";
-import { PendingLinksScope, usePendingLink, usePendingLinks } from "./PendingLinksScope.js";
+import { linkId, linkProblem } from "./pending-links.js";
+import {
+  PendingLinksScope,
+  useLinkOwner,
+  usePendingLink,
+  usePendingLinks,
+} from "./PendingLinksScope.js";
 import { searchLocally, useLinkSearch } from "./useLinkSearch.js";
 
 /** One searchable target of a `link` field. */
@@ -96,10 +101,11 @@ function startsSearch(event: KeyboardEvent): boolean {
  * Shell-free async combobox: a button trigger shows the selection and a
  * popover holds a Command list that searches the target entity through
  * `onSearch`. Typing on the closed box starts the search, arrow keys move,
- * Enter picks, Tab picks and goes on to the next control, Escape closes, and
- * Backspace or Delete on the closed box clears it. Neither picking key waits
- * for the search: when it has not answered what was typed last, the text stays
- * in the box as pending ({@link PendingLinks}) and its record follows.
+ * Enter picks, Tab picks and goes on to the next control, a click elsewhere
+ * picks too, Escape closes, and Backspace or Delete on the closed box clears
+ * it. None of the ways to pick waits for the search: when it has not answered
+ * what was typed last, the text stays in the box as pending
+ * ({@link PendingLinks}) and its record follows.
  */
 export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const { value, onChange, extra, appearance = "field" } = props;
@@ -116,7 +122,12 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   const focusPlaced = useRef(false);
   const links = usePendingLinks();
   const { place, link: typed } = usePendingLink(props.fieldName);
-  const selectedId = typeof value === "string" && value !== "" ? value : null;
+  const selectedId = linkId(value);
+  // In a row the table is the owner: it stays when the cell or its sheet is gone.
+  useLinkOwner(place.row === undefined ? props.fieldName : null, {
+    read: () => selectedId,
+    write: (_, id) => onChange(id),
+  });
   const storedLabel = useLinkLabel(selectedId, extra.loadLabel);
   const filled = selectedId !== null || typed !== null;
   const inCell = appearance === "cell";
@@ -128,15 +139,16 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   /** Searching again takes over from an answer that is still on its way. */
   function openWith(text: string): void {
     if (typed?.state === "searching") dropTyped();
+    focusPlaced.current = false;
     setQuery(text);
     setOpen(true);
   }
 
-  // Discarded, reloaded or edited elsewhere: the text belonged to the old value.
-  const outdated = typed !== null && typed.value !== selectedId;
-  useEffect(() => {
-    if (outdated) links.cancel(place);
-  }, [outdated, links, place]);
+  /** Behind what is there: the letter that opened the search must not be selected. */
+  function focusSearch(): void {
+    input.current?.focus();
+    input.current?.setSelectionRange(input.current.value.length, input.current.value.length);
+  }
 
   function clear(): void {
     links.cancel(place);
@@ -154,13 +166,8 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     else moveFocus(trigger.current, direction);
   }
 
-  function pick(option: LinkOption, direction?: 1 | -1): void {
+  function take(option: LinkOption): void {
     links.cancel(place);
-    write(option);
-    close(direction);
-  }
-
-  function write(option: LinkOption): void {
     writeLinkLabelCache(option.id, option.label);
     onChange(option.id);
   }
@@ -179,7 +186,27 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       return;
     }
     const lookUp = extra.onSearch ?? ((wanted: string) => searchLocally(options, wanted));
-    links.ask(place, { text, value: selectedId, search: lookUp, write });
+    links.ask(place, { text, value: selectedId, search: lookUp });
+  }
+
+  /** Takes the marked match, or goes on with the text; `false` when there is neither. */
+  function takeOrLeave(): boolean {
+    const active = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
+    const option = search.settled
+      ? options.find(({ id }) => id === active?.dataset.option)
+      : undefined;
+    const text = query.trim();
+    if (option !== undefined) take(option);
+    else if (text !== "") leaveTyped(text);
+    else return false;
+    return true;
+  }
+
+  /** Clicking elsewhere keeps what was typed, as Tab does; the focus goes where the click was. */
+  function onInteractOutside(): void {
+    // Closing with a key moves the focus out as well.
+    if (focusPlaced.current || !isOpen || query.trim() === "") return;
+    takeOrLeave();
   }
 
   function onSearchKeyDown(event: KeyboardEvent<HTMLInputElement>): void {
@@ -188,21 +215,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     if (!tab && event.key !== "Enter") return;
     event.preventDefault();
     const direction = tab ? (event.shiftKey ? -1 : 1) : props.advanceOnPick ? 1 : undefined;
-    const text = query.trim();
-    if (tab && text === "") {
-      close(direction);
-      return;
-    }
-    const active = list.current?.querySelector<HTMLElement>('[aria-selected="true"]');
-    const option = search.settled
-      ? options.find(({ id }) => id === active?.dataset.option)
-      : undefined;
-    if (option !== undefined) {
-      pick(option, direction);
-    } else if (text !== "") {
-      leaveTyped(text);
-      close(direction);
-    }
+    if ((tab && query.trim() === "") || takeOrLeave()) close(direction);
   }
 
   function onTriggerKeyDown(event: KeyboardEvent<HTMLButtonElement>): void {
@@ -221,6 +234,11 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
   }
 
   const isOpen = open && !props.locked;
+  // Opened again while the box before it still fades out: nothing else moves
+  // the focus into it then, and the next letter would start over.
+  useEffect(() => {
+    if (isOpen) focusSearch();
+  }, [isOpen]);
   const onOpenChange = (next: boolean): void => {
     if (next) {
       openWith(typed?.text ?? "");
@@ -302,7 +320,10 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
               data-option={option.id}
               value={optionText(option)}
               keywords={[option.label, option.name ?? "", option.id]}
-              onSelect={() => pick(option)}
+              onSelect={() => {
+                take(option);
+                close();
+              }}
             >
               <Check
                 className={cn(
@@ -336,7 +357,12 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
         // a sheet at the top of the screen, results between field and keyboard.
         <Sheet open={isOpen} onOpenChange={onOpenChange}>
           <SheetTrigger asChild>{triggerButton}</SheetTrigger>
-          <SheetContent side="top" aria-describedby={undefined} className="p-0">
+          <SheetContent
+            side="top"
+            aria-describedby={undefined}
+            className="p-0"
+            onInteractOutside={onInteractOutside}
+          >
             <SheetHeader className="p-4 pe-12 text-start">
               <SheetTitle className="text-base">{props.fieldLabel}</SheetTitle>
             </SheetHeader>
@@ -352,12 +378,10 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
               inCell && "min-w-[min(22rem,90vw)]",
             )}
             align="start"
+            onInteractOutside={onInteractOutside}
             onOpenAutoFocus={(event) => {
-              // Behind the letter that opened the search; the default would
-              // select it, and the next letter would replace it.
               event.preventDefault();
-              input.current?.focus();
-              input.current?.setSelectionRange(query.length, query.length);
+              focusSearch();
             }}
             onEscapeKeyDown={(event) => {
               event.preventDefault();
@@ -400,6 +424,8 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
  * Async combobox for `link` fields. The target entity comes from
  * `options.target`; searching and stored-value titles are injected through
  * `onSearch` / `loadLabel`, and the value sent to the API is the plain UUID.
+ * Outside a form, whatever sends the value must wait for the name that was
+ * typed last: {@link useAfterLinks}.
  */
 export function LinkWidget(props: WidgetProps & LinkWidgetExtra): JSX.Element {
   return (

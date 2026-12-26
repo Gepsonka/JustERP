@@ -4,8 +4,8 @@ import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, isLocked } from "./field.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
-import { linkProblem, type PendingLink } from "./pending-links.js";
-import { PendingLinksScope, usePendingLinks } from "./PendingLinksScope.js";
+import { linkId, linkProblem, type PendingLink } from "./pending-links.js";
+import { PendingLinksScope, useLinkOwner, usePendingLinks } from "./PendingLinksScope.js";
 import { gridColumns } from "./table-columns.js";
 import { type RowErrors, TableCards, cardId } from "./TableCards.js";
 import { TableGrid } from "./TableGrid.js";
@@ -72,7 +72,7 @@ function TableField(props: WidgetProps & TableWidgetExtra): JSX.Element {
     onEditingChange: props.onEditingChange,
   });
   const { actions, openIndex } = table;
-  const typedLinks = useTypedLinks(def.name, rows, table);
+  const typedLinks = useTypedLinks(def.name, table);
   const rowErrors = withTypedLinks(props.rowErrors, typedLinks, table.keys, (link) =>
     linkProblem(t, link),
   );
@@ -169,30 +169,27 @@ function TableField(props: WidgetProps & TableWidgetExtra): JSX.Element {
   );
 }
 
-/**
- * The typed links of this table that wait for their record. One of a removed
- * row, or of a cell that holds something else by now, is forgotten here: on
- * phones nothing else of the row may be on the page.
- */
-function useTypedLinks(name: string, rows: ChildRow[], table: TableRows): PendingLink[] {
+/** The typed links of this table that wait for their record; the table owns them. */
+function useTypedLinks(name: string, { actions, startedKey }: TableRows): PendingLink[] {
   const links = usePendingLinks();
+  useLinkOwner(name, {
+    read: ({ field, row }) => {
+      const cell = actions.readCell(row?.key ?? "", field);
+      return cell === undefined ? undefined : linkId(cell);
+    },
+    write: ({ field, row }, id) => actions.typeCell(row?.key ?? "", field, id),
+  });
   const all = useSyncExternalStore(links.subscribe, links.all);
   const typed = useMemo(
     () => [...all.values()].filter(({ place }) => place.row?.table === name),
     [all, name],
   );
+  // There is something in the started row now: it counts, with its number and
+  // its problems, and Enter may start the next one.
+  const started = typed.some(({ place }) => place.row?.key === startedKey);
   useEffect(() => {
-    for (const { place, value } of typed) {
-      const key = place.row?.key ?? "";
-      if (key === table.startedKey) {
-        // There is something in it now, so Enter may start the next one.
-        table.actions.keepRow(key);
-        continue;
-      }
-      const row = rows[table.keys.indexOf(key)];
-      if (row === undefined || (row[place.field] ?? null) !== value) links.cancel(place);
-    }
-  });
+    if (started && startedKey !== null) actions.keepRow(startedKey);
+  }, [started, startedKey, actions]);
   return typed;
 }
 

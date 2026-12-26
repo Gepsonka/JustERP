@@ -187,22 +187,23 @@ async def test_quantity_and_percent_guards(sales_tenants: dict[str, Any]) -> Non
     customer = await _seed_customer(app)
     item = await _seed_item(app, "TOT-005")
 
-    async def attempt(lines: list[dict[str, Any]]) -> int:
+    async def refused(lines: list[dict[str, Any]]) -> dict[str, Any]:
         response = await api_request(
             app,
             "POST",
             f"/api/v1/resource/{QUOTATION}",
             json={"customer": customer["id"], "valid_until": "2027-01-01", "lines": lines},
         )
-        return response.status_code
+        assert response.status_code == 400, response.text
+        error: dict[str, Any] = response.json()["errors"][0]
+        return error
 
-    assert await attempt([{"item": item["id"], "qty": "0", "rate": "1"}]) == 400
-    assert await attempt([{"item": item["id"], "qty": "-1", "rate": "1"}]) == 400
-    assert (
-        await attempt([{"item": item["id"], "qty": "1", "rate": "1", "discount_percent": "101"}])
-        == 400
-    )
-    assert await attempt([{"item": item["id"], "qty": "1", "rate": "-1"}]) == 400
+    await refused([{"item": item["id"], "qty": "0", "rate": "1"}])
+    await refused([{"item": item["id"], "qty": "-1", "rate": "1"}])
+    await refused([{"item": item["id"], "qty": "1", "rate": "1", "discount_percent": "101"}])
+    # The form shows this at the cell: the reason, and nothing of the value's type.
+    error = await refused([{"item": item["id"], "qty": "1", "rate": "-0.0035"}])
+    assert error["message"] == "Invalid lines[0].rate: must not be negative."
 
 
 async def test_a_wrong_item_names_its_line(sales_tenants: dict[str, Any]) -> None:

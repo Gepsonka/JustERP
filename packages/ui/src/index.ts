@@ -177,9 +177,11 @@ export {
 } from "./widgets/link-labels.js";
 export type { FoundTitle } from "./widgets/link-labels.js";
 export type { LinkOption, LinkWidgetExtra } from "./widgets/LinkWidget.js";
-export { PendingLinks, linkProblem } from "./widgets/pending-links.js";
+export { PendingLinks, fieldOf, linkProblem } from "./widgets/pending-links.js";
 export type { LinkPlace, PendingLink } from "./widgets/pending-links.js";
-export { PendingLinksScope } from "./widgets/PendingLinksScope.js";
+export { useAfterLinks } from "./widgets/useAfterLinks.js";
+export type { AfterLinks } from "./widgets/useAfterLinks.js";
+export { PendingLinksScope, usePendingLinks } from "./widgets/PendingLinksScope.js";
 export { MultiSelectWidget } from "./widgets/MultiSelectWidget.js";
 export {
   CurrencyWidget,

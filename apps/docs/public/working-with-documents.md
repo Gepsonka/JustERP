@@ -95,10 +95,12 @@ the mouse. In the item column, type a part of the name; `Tab` takes the
 match and goes on to the next cell.
 
 You never have to wait for the search: keep typing, and the item is filled in
-as soon as it is found. If nothing or more than one item matches, your text
-stays in the cell and the cell is marked. Open it to choose, or press `Esc` to
-get the old item back. **Save** waits for searches that still run, and does
-not save while a cell is marked.
+as soon as it is found. Type the whole item code, or the beginning of a word of
+the name. If it is not clear which item you mean, your text stays in the cell
+and the cell is marked. Open it to choose, or press `Esc` to get the old item
+back. Clicking elsewhere keeps your text, like `Tab`. **Save** waits for
+searches that still run, and does not save while a cell is marked. While it
+waits, **Discard** calls it off.
 
 | Key                    | What it does                                            |
 | ---------------------- | ------------------------------------------------------- |

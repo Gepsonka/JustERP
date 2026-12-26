@@ -12,17 +12,44 @@ export interface LinkSearch {
   failed: boolean;
 }
 
-/** Text a match can be known by, compared without case. */
-export function linkOptionIs(option: LinkOption, text: string): boolean {
-  const wanted = text.trim().toLocaleLowerCase();
-  return [option.label, option.name].some((known) => known?.toLocaleLowerCase() === wanted);
+const LETTER = /[\p{L}\p{N}]/u;
+
+/**
+ * Whether the text is the beginning of a word in the name: "wid" or "red" for
+ * "Widget red". A word with a digit in it counts as a code and must be there
+ * as a whole: neither "SKU-1" nor "SKU" stands for "SKU-10".
+ */
+function beginsWord(name: string, text: string): boolean {
+  for (let at = name.indexOf(text); at !== -1; at = name.indexOf(text, at + 1)) {
+    const end = at + text.length;
+    const rest = /^\S*/.exec(name.slice(end))?.[0] ?? "";
+    const word = (/\S*$/.exec(name.slice(0, end))?.[0] ?? "") + rest;
+    const starts = at === 0 || !LETTER.test(name.charAt(at - 1));
+    // Punctuation behind a word does not make it longer.
+    const complete = /^[,;:.)]*$/.test(rest);
+    if (starts && (complete || !/\d/.test(word))) return true;
+  }
+  return false;
 }
 
-/** The one option a typed text can only mean: an exact name, or the only match. */
-export function onlyMatch(options: LinkOption[], text: string): LinkOption | undefined {
-  const exact = options.filter((option) => linkOptionIs(option, text));
-  if (exact.length === 1) return exact[0];
-  return options.length === 1 ? options[0] : undefined;
+/**
+ * The one record a text can only mean when nobody saw the matches: the one
+ * with exactly this name or code, or the only match if a word of its name
+ * begins like the text. Otherwise why there is none.
+ */
+export function recordMeant(
+  options: LinkOption[],
+  text: string,
+): LinkOption | "none" | "several" | "unlike" {
+  const wanted = text.trim().toLocaleLowerCase();
+  const exact = options.filter((option) =>
+    [option.label, option.name].some((known) => known?.toLocaleLowerCase() === wanted),
+  );
+  const [first, second] = exact.length === 1 ? exact : options;
+  if (first === undefined) return "none";
+  if (second !== undefined) return "several";
+  if (exact.length === 1 || beginsWord(first.label.toLocaleLowerCase(), wanted)) return first;
+  return "unlike";
 }
 
 /** The search of a widget that has its options and no callback to ask for more. */

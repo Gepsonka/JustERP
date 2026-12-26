@@ -1,9 +1,16 @@
 /** A name typed into a link field is never left out of what is saved (#414). */
-import { hasUnsavedChanges, useSessionStore, type WorkflowDefinition } from "@justerp/engine";
+import {
+  hasUnsavedChanges,
+  useSessionStore,
+  type CompiledView,
+  type EntityMeta,
+  type LayoutNode,
+  type WorkflowDefinition,
+} from "@justerp/engine";
 import { notifyManager } from "@tanstack/react-query";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { http, HttpResponse, type RequestHandler } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
@@ -37,6 +44,7 @@ let stored: Doc;
 let calls: { action: string; body: Doc }[];
 /** Lets the searches answer; until then they stay open. */
 let answer: () => void;
+let orderHandlers: RequestHandler[];
 let queryClient: ReturnType<typeof testQueryClient>;
 
 beforeEach(() => {
@@ -52,12 +60,16 @@ beforeEach(() => {
     stored = { ...stored, ...change, version: Number(stored.version) + 1 };
     return stored;
   };
-  server.use(
+  orderHandlers = [
     http.get(PATH, () => HttpResponse.json(stored)),
     http.patch(PATH, async ({ request }) =>
       HttpResponse.json(act("save", (await request.json()) as Doc)),
     ),
-    http.post(`${PATH}/actions/Approve`, () => HttpResponse.json(act("Approve", {}))),
+    http.post(`${PATH}/actions/:action`, ({ params }) =>
+      HttpResponse.json(act(String(params.action), {})),
+    ),
+  ];
+  server.use(
     http.get(`/api/v1/resource/${ITEM}/search`, async ({ request }) => {
       await answered;
       const text = (new URL(request.url).searchParams.get("q") ?? "").toLowerCase();
@@ -67,11 +79,46 @@ beforeEach(() => {
       return HttpResponse.json({ items });
     }),
     ...fakeBackend(ITEM, { meta: itemMeta, records: itemRecords }),
-    ...fakeBackend(ORDER, { meta: { ...orderMeta, workflow }, formView: orderFormView }),
   );
-  renderWithProviders(<FormView entity={ORDER} documentId="order-1" />, { queryClient });
-  useSessionStore.setState({ roles: ["Sales User"] });
 });
+
+/** Opens the order; the result takes it off the page again. */
+function openOrder(
+  options: { meta?: Partial<EntityMeta>; layout?: LayoutNode[] } = {},
+): () => void {
+  const meta = { ...orderMeta, workflow, ...options.meta };
+  const formView: CompiledView = {
+    ...orderFormView,
+    layout: options.layout ?? orderFormView.layout,
+  };
+  // First match wins.
+  server.use(...orderHandlers, ...fakeBackend(ORDER, { meta, formView }));
+  const { unmount } = renderWithProviders(<FormView entity={ORDER} documentId="order-1" />, {
+    queryClient,
+  });
+  useSessionStore.setState({ roles: ["Sales User"] });
+  return unmount;
+}
+
+/** One tab per section of the usual layout: Main, Lines and Totals. */
+const TABS: LayoutNode[] = [
+  {
+    tab: { id: "root", label: "Order" },
+    children: ["Main", "Lines", "Totals"].map((label, index) => ({
+      tab: { id: label, label },
+      children: [orderFormView.layout[index] as LayoutNode],
+    })),
+  },
+];
+
+/** The live hint of somebody else's save. */
+async function refetch(): Promise<void> {
+  await act(async () => {
+    await queryClient.invalidateQueries();
+    // The components hear about the answer in the client's next turn.
+    await new Promise<void>((resolve) => notifyManager.schedule(resolve));
+  });
+}
 
 const item = (row: number): HTMLElement => screen.getByLabelText(`Item row ${row}`);
 
@@ -84,10 +131,33 @@ async function typeItem(user: UserEvent, row: number, text: string): Promise<voi
 const click = (user: UserEvent, name: string): Promise<void> =>
   user.click(screen.getByRole("button", { name }));
 
+const openTab = (user: UserEvent, name: string): Promise<void> =>
+  user.click(screen.getByRole("tab", { name }));
+
+const quantity = (row: number): HTMLElement => screen.getByLabelText(`Quantity row ${row}`);
+
+async function setQuantity(user: UserEvent, row: number, value: string): Promise<void> {
+  await user.clear(quantity(row));
+  await user.type(quantity(row), value);
+}
+
+/** A request later than all that were sent before: whatever they do is done. */
+async function serverIsIdle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve));
+    await fetch(PATH);
+    await fetch(PATH);
+  });
+}
+
 const savedItems = (): unknown[] =>
   (calls[0]?.body.lines as Doc[] | undefined)?.map((line) => line.item) ?? [];
 
 describe("saving while a typed name waits for its record", () => {
+  beforeEach(() => {
+    openOrder();
+  });
+
   it("waits for the record and saves it", async () => {
     const user = userEvent.setup();
     await typeItem(user, 1, "nut");
@@ -133,7 +203,182 @@ describe("saving while a typed name waits for its record", () => {
   });
 });
 
+describe("saving from a layout that does not show the name", () => {
+  it("writes into the rows as they are by then when the tab was changed", async () => {
+    openOrder({ layout: TABS });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Lines" }));
+    await typeItem(user, 1, "nut");
+    await openTab(user, "Main");
+    await openTab(user, "Lines");
+    await setQuantity(user, 2, "77");
+    answer();
+    await waitFor(() => expect(item(1)).toHaveTextContent("Nut M8"));
+    expect(quantity(2)).toHaveValue("77");
+    await click(user, "Save");
+    await waitFor(() => expect(savedItems()).toEqual(["item-nut", "item-nut"]));
+    expect((calls[0]?.body.lines as Doc[])[1]?.qty).toBe("77");
+  });
+
+  it("saves the record from another tab", async () => {
+    openOrder({ layout: TABS });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Lines" }));
+    await typeItem(user, 1, "nut");
+    await openTab(user, "Main");
+    await click(user, "Save");
+    answer();
+    await waitFor(() => expect(savedItems()).toEqual(["item-nut", "item-nut"]));
+    expect(screen.getByRole("tab", { name: "Main" })).toHaveAttribute("aria-selected", "true");
+  });
+
+  it("opens the tab with a name nothing matches, also in a row that is new", async () => {
+    openOrder({ layout: TABS });
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("tab", { name: "Lines" }));
+    await screen.findByText("Bolt M8");
+    await click(user, "Add row");
+    await typeItem(user, 3, "zzz");
+    await openTab(user, "Main");
+    await click(user, "Save");
+    answer();
+    await waitFor(() => expect(item(3)).toHaveFocus());
+    expect(screen.getByRole("tab", { name: "Lines" })).toHaveAttribute("aria-selected", "true");
+    expect(item(3)).toHaveTextContent("zzz");
+    expect(calls).toEqual([]);
+  });
+
+  it("names the problem when the field is gone from the page", async () => {
+    // Only wholesale orders show their lines.
+    const fields = orderMeta.fields.map((field) =>
+      field.name === "lines" ? { ...field, depends_on: "doc.currency_code == 'USD'" } : field,
+    );
+    openOrder({ meta: { fields } });
+    const user = userEvent.setup();
+    await typeItem(user, 1, "zzz");
+    answer();
+    await screen.findAllByText(/Nothing matches “zzz”/);
+    await user.type(screen.getByRole("textbox", { name: "Currency" }), "X");
+    await waitFor(() => expect(screen.queryByLabelText("Item row 1")).not.toBeInTheDocument());
+    await click(user, "Save");
+    expect(await screen.findByText(/not shown here.*Nothing matches “zzz”/)).toBeVisible();
+    expect(calls).toEqual([]);
+  });
+});
+
+describe("a save that waits, and a form that changes meanwhile", () => {
+  /** A search that is open, and next to it an edit that has nothing to do with it. */
+  async function typeAndEdit(user: UserEvent): Promise<void> {
+    await typeItem(user, 1, "nut");
+    await setQuantity(user, 2, "77");
+  }
+
+  it.each(["Save", "Approve"])("Discard calls %s off", async (action) => {
+    openOrder();
+    const user = userEvent.setup();
+    await typeAndEdit(user);
+    await click(user, action);
+    await click(user, "Discard");
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    await serverIsIdle();
+    expect(calls).toEqual([]);
+    expect(item(1)).toHaveTextContent("Bolt M8");
+    expect(quantity(2)).toHaveValue("10");
+  });
+
+  it("leaving calls it off", async () => {
+    const leave = openOrder();
+    const user = userEvent.setup();
+    await typeAndEdit(user);
+    await click(user, "Save");
+    leave();
+    answer();
+    await serverIsIdle();
+    expect(calls).toEqual([]);
+  });
+
+  it("a second Save does not save twice", async () => {
+    openOrder();
+    const user = userEvent.setup();
+    await typeAndEdit(user);
+    await click(user, "Save");
+    // Enter in a field does the same; the button is disabled by now.
+    const form = item(1).closest("form");
+    if (form !== null) fireEvent.submit(form);
+    answer();
+    await waitFor(() => expect(screen.queryByLabelText("Unsaved changes")).not.toBeInTheDocument());
+    await serverIsIdle();
+    expect(calls).toHaveLength(1);
+  });
+
+  it("Reload calls it off as soon as it is asked for", async () => {
+    openOrder();
+    const user = userEvent.setup();
+    await typeAndEdit(user);
+    stored = { ...stored, reference: "Theirs", version: 2 };
+    await refetch();
+    await screen.findByText("This record was changed by someone else.");
+    await click(user, "Save");
+    // The new copy takes its time, and the search answers before it.
+    let reloaded = (): void => undefined;
+    const held = new Promise<void>((resolve) => {
+      reloaded = resolve;
+    });
+    server.use(
+      http.get(
+        PATH,
+        async () => {
+          await held;
+          return HttpResponse.json(stored);
+        },
+        { once: true },
+      ),
+    );
+    await click(user, "Reload");
+    answer();
+    await waitFor(() => expect(item(1)).toHaveTextContent("Nut M8"));
+    reloaded();
+    await waitFor(() => expect(screen.getByLabelText("Reference")).toHaveValue("Theirs"));
+    await serverIsIdle();
+    expect(calls).toEqual([]);
+    expect(item(1)).toHaveTextContent("Bolt M8");
+  });
+
+  it("goes out for the version it was asked for when a colleague was faster", async () => {
+    openOrder();
+    const user = userEvent.setup();
+    await typeItem(user, 1, "nut");
+    await click(user, "Save");
+    stored = { ...stored, reference: "Theirs", version: 2 };
+    await refetch();
+    answer();
+    // So the server can refuse it, instead of losing their change.
+    await waitFor(() => expect(calls).toHaveLength(1));
+    expect(calls[0]?.body.version).toBe(1);
+  });
+
+  it("cancelling the document saves the typed name first", async () => {
+    stored = { ...stored, docstatus: 1 };
+    const fields = orderMeta.fields.map((field) =>
+      field.name === "lines" ? { ...field, allow_on_submit: true } : field,
+    );
+    openOrder({ meta: { fields, workflow: null, is_submittable: true } });
+    const user = userEvent.setup();
+    await typeItem(user, 1, "nut");
+    await click(user, "Cancel");
+    await user.click(await screen.findByRole("button", { name: "Cancel document" }));
+    answer();
+    await waitFor(() => expect(calls.map(({ action }) => action)).toEqual(["save", "cancel"]));
+    expect(savedItems()).toEqual(["item-nut", "item-nut"]);
+  });
+});
+
 describe("other values arriving meanwhile", () => {
+  beforeEach(() => {
+    openOrder();
+  });
+
   it("Discard takes the typed name away too", async () => {
     const user = userEvent.setup();
     await typeItem(user, 1, "nut");
@@ -148,10 +393,7 @@ describe("other values arriving meanwhile", () => {
     const user = userEvent.setup();
     await typeItem(user, 1, "zzz");
     stored = { ...stored, lines: LINES.slice(1), version: 2 };
-    await act(async () => {
-      await queryClient.invalidateQueries();
-      await new Promise<void>((resolve) => notifyManager.schedule(resolve));
-    });
+    await refetch();
     expect(item(1)).toHaveTextContent("zzz");
     expect(item(2)).toBeInTheDocument();
   });
