@@ -663,13 +663,13 @@ async def test_a_busy_table_is_given_up_soon_and_nothing_changes(
     monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
     writer = await asyncpg.connect(_database_url())
     try:
-        async with writer.transaction():
+        async with asyncio.timeout(60), writer.transaction():
             await _insert_values(writer, tenant, "tier", "gold")
             with pytest.raises(TableBusyError, match=rf"tst\.{TABLE} is in use .* try again"):
                 await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
             assert (await _managed(conn), await _leftovers(conn)) == ([], [])
         name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
-        async with writer.transaction():
+        async with asyncio.timeout(60), writer.transaction():
             await _insert_values(writer, tenant, "tier", "gold")
             with pytest.raises(TableBusyError, match="try again"):
                 await drop_custom_field_index(conn, "tst", TABLE, "tier", tenant)
