@@ -199,7 +199,7 @@ function namePlace(
 export function applyFieldErrors(
   meta: EntityMeta,
   fieldErrors: FieldValidationError[],
-  setError: (field: string, error: { type: "server"; message: string }) => void,
+  setError: SetServerError,
   t: I18nContextValue["t"],
   shown = "",
 ): string[] {
