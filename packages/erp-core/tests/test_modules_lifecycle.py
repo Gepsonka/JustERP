@@ -339,6 +339,41 @@ async def test_upgrade_runs_per_tenant_and_keeps_going(
     assert {tid for _, _, tid in calls} == set(tenants)
 
 
+class _LeakingModule(Module):
+    """Its hooks fail on a row that breaks a constraint."""
+
+    name = "lc403_leaks"
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        await tenant_ctx.connection.execute(
+            "insert into events.schedule_state (tenant_id, schedule)"
+            " values ($1, 'Jane Roe' || repeat('x', 300))",
+            tenant_ctx.tenant_id,
+        )
+
+    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
+        await self.on_install(tenant_ctx)
+
+
+async def test_a_failing_hook_reports_no_row_values(
+    admin: asyncpg.Connection, tenants: list[UUID]
+) -> None:
+    """The message reaches the API's answer, the platform job and the CLI (issue #403)."""
+    module = _LeakingModule()
+    plan = plan_enable({module.name}, set(), {module.name: _manifest(module.name)})
+    with pytest.raises(ModuleActivationError) as raised:
+        await apply_enable_plan(
+            admin, tenant_id=tenants[0], plan=plan, modules={module.name: module}
+        )
+    (outcome,) = await run_upgrade_for_tenants(
+        admin, module=module, from_version="1.0.0", tenant_ids=[tenants[0]]
+    )
+
+    for text in (str(raised.value), outcome.error or ""):
+        assert "ck_schedule_state_schedule_length" in text
+        assert "Jane" not in text
+
+
 async def test_hook_only_sees_its_own_tenant(
     admin: asyncpg.Connection,
     tenants: list[UUID],
