@@ -15,24 +15,21 @@ def _not_null() -> asyncpg.PostgresError:
     return error
 
 
+def _raised[E: Exception](error: E, cause: Exception | None = None) -> E:
+    """``error`` with a traceback."""
+    with pytest.raises(type(error)):
+        raise error from cause
+    return error
+
+
 def _bad_argument() -> asyncpg.PostgresError:
     """What asyncpg raises for an argument it cannot encode, cause included."""
-    try:
-        try:
-            raise ValueError("invalid literal: 'Jane Roe'")
-        except ValueError as exc:
-            raise asyncpg.DataError(
-                "invalid input for query argument $1: 'Jane Roe' (invalid literal: 'Jane Roe')"
-            ) from exc
-    except asyncpg.DataError as exc:
-        return exc
-
-
-def _raised(error: Exception, cause: Exception | None = None) -> Exception:
-    try:
-        raise error from cause
-    except Exception as exc:
-        return exc
+    return _raised(
+        asyncpg.DataError(
+            "invalid input for query argument $1: 'Jane Roe' (invalid literal: 'Jane Roe')"
+        ),
+        _raised(ValueError("invalid literal: 'Jane Roe'")),
+    )
 
 
 @pytest.mark.parametrize("error", [_not_null(), _bad_argument()], ids=["detail", "argument"])

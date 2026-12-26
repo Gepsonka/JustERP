@@ -395,7 +395,6 @@ async def run_event_handler(
     then finds the row and skips. Concurrent execution finds an unfinished
     row and skips (the in-flight attempt owns the outcome).
     """
-
     name = f"handler {handler_name} for event {event.event_id}"
 
     async def _invoke(tx: EngineTransaction) -> None:

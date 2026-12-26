@@ -155,9 +155,10 @@ class RunnerSeed:
 
     async def traces(self, tenant_id: UUID) -> int:
         """How often :func:`_leave_a_trace` was committed."""
-        return await self._admin.fetchval(
+        count = await self._admin.fetchval(
             "SELECT count(*) FROM events.schedule_state WHERE tenant_id = $1", tenant_id
         )
+        return int(count)
 
     async def send_event_body(
         self, worker_conn: asyncpg.Connection, body: Mapping[str, Any]
@@ -1272,7 +1273,7 @@ async def test_a_handler_that_ignores_its_timeout_does_not_hold_the_queue(
     handlers = EventHandlerRegistry()
     release = asyncio.Event()
     ran: list[str] = []
-    refused: list[Exception] = []
+    refused: list[asyncpg.InterfaceError] = []
 
     async def keep_running(ctx: HandlerContext | DetachedContext) -> None:
         while not release.is_set():
@@ -1281,7 +1282,7 @@ async def test_a_handler_that_ignores_its_timeout_does_not_hold_the_queue(
         if isinstance(ctx, HandlerContext):
             try:
                 await _leave_a_trace(ctx)
-            except Exception as exc:
+            except asyncpg.InterfaceError as exc:
                 refused.append(exc)
 
     if kind == "event":
