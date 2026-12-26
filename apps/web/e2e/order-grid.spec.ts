@@ -20,6 +20,17 @@ async function showItemFirst(page: Page): Promise<void> {
   );
 }
 
+/** No answer before the test says so: as slow as a server can be. */
+async function holdSearches(page: Page): Promise<() => void> {
+  let answer = (): void => undefined;
+  const answered = new Promise<void>((resolve) => (answer = resolve));
+  await page.route(`**/api/v1/resource/${ITEM}/search**`, async (route) => {
+    await answered;
+    await route.fallback();
+  });
+  return () => answer();
+}
+
 /** The form without the shell around it. */
 const FORM = { part: "main" };
 
@@ -139,13 +150,7 @@ test("rows take the whole width of a section with two columns", async ({ page })
 test("typing goes on while the item search still runs, and Save waits for it", async ({ page }) => {
   const backend = await installOrders(page, "light", { signedIn: true });
   await showItemFirst(page);
-  // No answer before the test says so: as slow as a server can be.
-  let answer = (): void => undefined;
-  const answered = new Promise<void>((resolve) => (answer = resolve));
-  await page.route(`**/api/v1/resource/${ITEM}/search**`, async (route) => {
-    await answered;
-    await route.fallback();
-  });
+  const answer = await holdSearches(page);
   await page.goto(`/app/${ORDER}/order-2`);
   await page.getByLabel("Item row 1", { exact: true }).focus();
   for (const keys of ["bolt", "Tab", "4", "Enter", "nut", "Tab", "10"]) {
@@ -168,4 +173,72 @@ test("typing goes on while the item search still runs, and Save waits for it", a
     { item: "item-bolt", qty: "4" },
     { item: "item-nut", qty: "10" },
   ]);
+});
+
+test("a late answer finds the rows as they are, and Discard calls a waiting save off", async ({
+  page,
+}) => {
+  const backend = await installOrders(page, "light", { signedIn: true });
+  const tab = (id: string, field: string): object => ({
+    tab: { id, label: id },
+    children: [{ field: { id: `f_${field}`, field } }],
+  });
+  const tabs = { tab: { id: "root" }, children: [tab("Rows", "lines"), tab("More", "reference")] };
+  await page.route(`**/api/v1/meta/${ORDER}/views/form**`, (route) =>
+    route.fulfill({ json: { ...orderFormView, layout: [tabs] } }),
+  );
+  const answer = await holdSearches(page);
+  await page.goto(`/app/${ORDER}/order-1`);
+  const item = page.getByLabel("Item row 1", { exact: true });
+  const quantity = page.getByLabel("Quantity row 2", { exact: true });
+  const before = structuredClone(backend.orders[0]?.lines);
+
+  await item.focus();
+  await page.keyboard.type("nut");
+  await page.keyboard.press("Tab");
+  await quantity.fill("55");
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByRole("button", { name: "Saving…" })).toBeDisabled();
+  await page.getByRole("button", { name: "Discard" }).click();
+  await expect(item).toHaveText("Bolt M8");
+  await expect(page.getByRole("button", { name: "Save" })).toBeEnabled();
+
+  await item.focus();
+  await page.keyboard.type("nut");
+  // A click elsewhere keeps the text as Tab does.
+  await page.getByRole("tab", { name: "More" }).click();
+  await expect(page.getByLabel("Reference")).toBeVisible();
+  await page.getByRole("tab", { name: "Rows" }).click();
+  await expect(item).toHaveText("nut");
+  await quantity.fill("77");
+  answer();
+  await expect(item).toHaveText("Nut M8");
+  await expect(quantity).toHaveValue("77");
+  expect(backend.orders[0]?.lines).toEqual(before);
+
+  await page.getByRole("button", { name: "Save" }).click();
+  await expect(page.getByLabel("Unsaved changes")).toHaveCount(0);
+  expect(backend.orders[0]?.lines).toMatchObject([
+    { item: "item-nut", qty: "4" },
+    { item: "item-nut", qty: "77" },
+  ]);
+});
+
+test("a name typed again right after Escape is not lost", async ({ page }) => {
+  await installOrders(page, "light", { signedIn: true });
+  await showItemFirst(page);
+  await page.goto(`/app/${ORDER}/order-1`);
+  const item = page.getByLabel("Item row 1", { exact: true });
+  await expect(item).toHaveText("Bolt M8");
+  // The closed list fades out for as long as the test needs.
+  await page.addStyleTag({
+    content: "[data-radix-popper-content-wrapper] * { animation-duration: 30s !important }",
+  });
+  await item.focus();
+  await page.keyboard.type("bo");
+  await page.keyboard.press("Escape");
+  await expect(item).toBeFocused();
+  await page.keyboard.type("nut");
+  await page.keyboard.press("Tab");
+  await expect(item).toHaveText("Nut M8");
 });

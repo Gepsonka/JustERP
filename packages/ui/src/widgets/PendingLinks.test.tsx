@@ -97,8 +97,8 @@ function setupGrid(initial: Row[], searchDelay = 0) {
       </PendingLinksScope>
     );
   }
-  render(<Harness />);
-  return { user: userEvent.setup(), search, links, latest };
+  const { unmount: leave } = render(<Harness />);
+  return { user: userEvent.setup(), search, links, latest, leave };
 }
 
 const cell = (column: string, row: number): HTMLElement =>
@@ -301,6 +301,15 @@ describe("a table that is not on the page when the answer comes", () => {
   });
 });
 
+it("leaving the page ends the searches and whatever waits for them", async () => {
+  const { user, links, leave } = setupGrid([RED]);
+  await typeItem(user, 1, "bolt{Tab}");
+  const waited = links.settled();
+  leave();
+  await expect(waited).resolves.toBe("taken_back");
+  expect(links.all().size).toBe(0);
+});
+
 describe("waiting for the searches", () => {
   const PLACE = { field: "customer" };
   const never = (): Promise<LinkOption[]> => new Promise(() => undefined);
@@ -348,6 +357,19 @@ describe("waiting for the searches", () => {
     expect(links.get(PLACE)?.state).toBe("failed");
     expect(asked?.aborted).toBe(true);
     await expect(waited).resolves.toBe("open");
+  });
+
+  it("asks the owner once more before it writes", async () => {
+    const links = new PendingLinks();
+    const write = vi.fn();
+    let value: string | null = null;
+    links.own("customer", { read: () => value, write });
+    links.ask(PLACE, { text: "bolt", value, search: (text) => Promise.resolve(matching(text)) });
+    // Changed a moment before the answer, and not on the page yet.
+    value = "i-red";
+    await expect(links.settled()).resolves.toBe("taken_back");
+    expect(write).not.toHaveBeenCalled();
+    expect(links.all().size).toBe(0);
   });
 
   it("asking again for the same place ends the search before it", () => {

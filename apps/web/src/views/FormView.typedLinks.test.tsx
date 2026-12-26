@@ -226,6 +226,7 @@ describe("saving from a layout that does not show the name", () => {
     await user.click(await screen.findByRole("tab", { name: "Lines" }));
     await typeItem(user, 1, "nut");
     await openTab(user, "Main");
+    expect(item(1)).not.toBeVisible();
     await click(user, "Save");
     answer();
     await waitFor(() => expect(savedItems()).toEqual(["item-nut", "item-nut"]));
