@@ -128,4 +128,46 @@ describe("SubjectRequest", () => {
       click.mockRestore();
     }
   });
+
+  it("drops an export that finishes after the ID has changed, and names the person", async () => {
+    let finish: (response: Response) => void = () => undefined;
+    let held = true;
+    mockApi((url) => (url.endsWith("/run") ? "" : { id: "job-9", status: "queued" }));
+    const answered = vi.mocked(fetch);
+    const done = (): Response =>
+      Response.json({
+        id: "job-9",
+        status: "done",
+        record: { id: "doc-1", name: "P-1", title: "Dora" },
+      });
+    const asked: string[] = [];
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) => {
+      if (!url.endsWith("/run")) return answered(url, init);
+      asked.push(url);
+      if (!held) return Promise.resolve(done());
+      return new Promise<Response>((resolve) => {
+        finish = resolve;
+      });
+    });
+    renderSubject(<SubjectRequest />);
+    fireEvent.change(await screen.findByLabelText("Entity"), {
+      target: { value: "t71.Person" },
+    });
+    fireEvent.change(screen.getByLabelText("Document ID"), { target: { value: "doc-1" } });
+    const start = screen.getByRole("button", { name: "Export subject data" });
+    fireEvent.click(start);
+    await waitFor(() => expect(asked).toHaveLength(1));
+    fireEvent.change(screen.getByLabelText("Document ID"), { target: { value: "doc-2" } });
+    await act(async () => {
+      finish(done());
+      await new Promise((resolve) => setTimeout(resolve, 0));
+    });
+    await waitFor(() => expect(start).toBeEnabled());
+    expect(screen.queryByRole("button", { name: "Download JSON" })).not.toBeInTheDocument();
+
+    held = false;
+    fireEvent.click(start);
+    expect(await screen.findByText("Record: P-1 — Dora")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Download JSON" })).toBeInTheDocument();
+  });
 });

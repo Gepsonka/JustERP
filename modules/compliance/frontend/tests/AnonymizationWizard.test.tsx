@@ -218,4 +218,98 @@ describe("AnonymizationWizard", () => {
     nothingToExecute();
     expect(await screen.findByLabelText("Document ID")).toHaveValue("");
   });
+
+  /** Answers `url` only when the returned function is called. */
+  function held(url: string): (response: Response) => Promise<void> {
+    let resolve: (response: Response) => void = () => undefined;
+    const answered = vi.mocked(fetch);
+    vi.stubGlobal("fetch", (asked: string, init?: RequestInit) =>
+      asked.endsWith(url)
+        ? new Promise<Response>((done) => {
+            resolve = done;
+          })
+        : answered(asked, init),
+    );
+    return (response) =>
+      act(async () => {
+        resolve(response);
+        await new Promise((done) => setTimeout(done, 0));
+      });
+  }
+
+  async function confirmExecute(): Promise<void> {
+    await type(/ANONYMIZE 1 ROW/, "ANONYMIZE 1 ROW");
+    fireEvent.click(screen.getByRole("button", { name: "Execute anonymization" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Anonymize now" }));
+  }
+
+  it("drops the preview when the kind of scope changes", async () => {
+    mockApi((url) => (url === PREVIEW_URL ? named("A") : []));
+    // jsdom lacks it, and the open list calls it.
+    Element.prototype.scrollIntoView = () => undefined;
+    renderWizard(<AnonymizationWizard />);
+    await previewRecord("A");
+    await screen.findByLabelText("Dry-run preview");
+    fireEvent.click(screen.getByRole("combobox", { name: "Scope" }));
+    fireEvent.click(await screen.findByRole("option", { name: /subject/i }));
+    nothingToExecute();
+  });
+
+  it("drops a refusal that answers after the scope has changed", async () => {
+    mockApi(() => []);
+    const answer = held("/preview");
+    renderWizard(<AnonymizationWizard />);
+    await previewRecord("A");
+    await type("Document ID", "B");
+    await answer(Response.json({ detail: "No such record A" }, { status: 404 }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Preview" })).toBeEnabled());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("locks the scope while an execute runs", async () => {
+    mockApi((url) => (url === PREVIEW_URL ? named("A") : []));
+    const answer = held("/execute");
+    renderWizard(<AnonymizationWizard />);
+    await previewRecord("A");
+    await confirmExecute();
+    for (const label of ["Scope", "Entity", "Document ID", "Filters", /attachments/i]) {
+      expect(screen.getByLabelText(label)).toBeDisabled();
+    }
+    expect(screen.getByRole("button", { name: "Preview" })).toBeDisabled();
+    await answer(Response.json(DONE));
+    expect(screen.getByLabelText("Document ID")).toBeEnabled();
+  });
+
+  it("shows the run's result when the answer to an execute is lost", async () => {
+    mockApi((url) => {
+      if (url === PREVIEW_URL) return named("A");
+      if (url.endsWith("/anonymizations/run-A")) return { ...DONE, id: "run-A" };
+      return [];
+    });
+    const answered = vi.mocked(fetch);
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit) =>
+      url.endsWith("/execute")
+        ? Promise.reject(new TypeError("Failed to fetch"))
+        : answered(url, init),
+    );
+    renderWizard(<AnonymizationWizard />);
+    await previewRecord("A");
+    await confirmExecute();
+    expect(await screen.findByText("Status: Done")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    nothingToExecute();
+  });
+
+  it("keeps the preview and says so when a lost execute did not run", async () => {
+    mockApi((url) => {
+      if (url === PREVIEW_URL) return named("A");
+      if (url.endsWith("/execute")) return new Response("", { status: 502 });
+      return { ...named("A"), status: "preview" };
+    });
+    renderWizard(<AnonymizationWizard />);
+    await previewRecord("A");
+    await confirmExecute();
+    expect(await screen.findByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Execute anonymization" })).toBeInTheDocument();
+  });
 });

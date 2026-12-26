@@ -91,7 +91,8 @@ from the `audit.change_log` diffs the version history reads from.
    title of the record for a document or subject scope, plus the typed
    confirmation. The preview changes nothing and binds the execute:
    data created after the preview aborts it with a 409. Changing anything
-   about the scope discards the preview.
+   about the scope discards the preview. If the
+   answer to an execute is lost, the page asks for the run's status.
 3. **Execute** — type the shown phrase exactly. The request carries the
    confirmed `scope`, and one that is not the previewed run's is refused
    with a 409. Irreversible: no soft-delete, no undo.

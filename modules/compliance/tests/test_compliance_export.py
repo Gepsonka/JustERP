@@ -388,6 +388,9 @@ async def test_subject_export_links_and_permissions(seed: dict[str, Any]) -> Non
         assert (job["done_entities"], job["total_entities"]) == (1, 1)
         assert job["result_name"]
         assert job["file_sha256"]
+        # The answer says who the file is about.
+        assert job["record"]["id"] == str(person_id)
+        assert job["record"]["title"] or job["record"]["name"]
         # Another tenant's record reads as 404, never as data.
         created_foreign = await request(
             app,

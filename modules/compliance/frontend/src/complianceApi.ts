@@ -25,6 +25,21 @@ export interface ExportJob {
   error: string | null;
   expires_at: string;
   created_at: string;
+  /** Who a subject export is about; in the answer of its run only. */
+  record?: RecordName | null;
+}
+
+/** A record as a person knows it. */
+export interface RecordName {
+  id: string;
+  name: string | null;
+  title: string | null;
+}
+
+/** The record by number and title. */
+export function recordName(record: RecordName): string {
+  const names = [record.name, record.title].filter((item) => item !== null && item !== "");
+  return names.length === 0 ? record.id : [...new Set(names)].join(" — ");
 }
 
 /** A finished export download: a short-lived link, or the file itself.
@@ -58,7 +73,7 @@ export interface AnonymizationRun {
   status: "preview" | "running" | "done" | "failed" | "cancelled";
   scope: Record<string, unknown>;
   /** The one record a preview names; `null` for a filtered set. */
-  record?: { id: string; name: string | null; title: string | null } | null;
+  record?: RecordName | null;
   preview: AnonymizationPreview & Record<string, unknown>;
   preview_hash: string | null;
   confirmation: string | null;

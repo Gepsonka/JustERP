@@ -1,4 +1,4 @@
-import { useI18n, useSessionStore } from "@justerp/engine";
+import { ApiError, useI18n, useSessionStore } from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -28,16 +28,11 @@ import { ShieldAlert } from "lucide-react";
 import { useEffect, useRef, useState, type JSX } from "react";
 import {
   createComplianceClient,
+  recordName,
   type AnonymizationRun,
   type AnonymizationScope,
 } from "./complianceApi.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
-
-/** The record by number and title, as the person knows it. */
-function recordName(record: NonNullable<AnonymizationRun["record"]>): string {
-  const names = [record.name, record.title].filter((item) => item !== null && item !== "");
-  return names.length === 0 ? record.id : [...new Set(names)].join(" — ");
-}
 
 function TenantAnonymizationWizard(): JSX.Element {
   const { t } = useI18n();
@@ -105,17 +100,20 @@ function TenantAnonymizationWizard(): JSX.Element {
     sent.current = true;
     setExecuting(true);
     setError(null);
-    try {
-      const finished = await createComplianceClient().executeAnonymization(
-        run.id,
-        confirmation,
-        currentScope(),
-      );
+    const client = createComplianceClient();
+    const show = (finished: AnonymizationRun): void => {
       setResult(finished);
       setRun(null);
       setConfirmation("");
+    };
+    try {
+      show(await client.executeAnonymization(run.id, confirmation, currentScope()));
     } catch (caught) {
-      setError(caught instanceof Error ? caught.message : String(caught));
+      // A refusal is the server's answer. Without one, it may have run.
+      const refused = caught instanceof ApiError && Math.floor(caught.status / 100) === 4;
+      const now = refused ? null : await client.getRun(run.id).catch(() => null);
+      if (now !== null && now.status !== "preview") show(now);
+      else setError(caught instanceof Error ? caught.message : String(caught));
     } finally {
       sent.current = false;
       setExecuting(false);

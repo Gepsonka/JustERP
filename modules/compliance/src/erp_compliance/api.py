@@ -280,12 +280,19 @@ async def run_export(
                     s3_settings=s3_settings,
                     include_attachments=bool(params.get("include_attachments", True)),
                 )
-            return await run_subject_export(
+            subject = {
+                "kind": "subject",
+                "entity": str(params.get("entity") or ""),
+                "document_id": str(params.get("document_id") or ""),
+            }
+            finished = await run_subject_export(
                 engine,
                 job_id,
-                entity_key=str(params.get("entity") or ""),
-                document_id=UUID(str(params.get("document_id") or "")),
+                entity_key=subject["entity"],
+                document_id=UUID(subject["document_id"]),
             )
+            # Who the file is about, for the person handing it over.
+            return {**finished, "record": await describe_record(engine, subject)}
         except ExportCancelled:
             return await compliance_tables.get_export(
                 tx.connection, tenant_id=engine.tenant_id, job_id=job_id
