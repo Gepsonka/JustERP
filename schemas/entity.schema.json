@@ -260,7 +260,23 @@
             "type": "string"
           },
           "options": {
-            "description": "Settings of the field type and its widget. Two are about the columns of a child entity in the parent's line grid: 'in_grid: true' shows the column (without any marked column the grid shows all of them; the rest stays reachable in the row's sheet), 'width' sets its width in pixels at the browser's normal text size (without it the type decides). The parent's form view can choose otherwise."
+            "type": "object",
+            "description": "Settings of the field type and its widget",
+            "properties": {
+              "in_grid": {
+                "type": "boolean",
+                "description": "Child entities: the parent's line grid shows this column. Without any marked column it shows all of them; the rest stays reachable in the row's sheet. The parent's form view can choose otherwise."
+              },
+              "width": {
+                "type": "number",
+                "exclusiveMinimum": 0,
+                "description": "Child entities: width of the column in the parent's line grid, in pixels at the browser's normal text size. Without it the type decides."
+              },
+              "unit_price": {
+                "type": "boolean",
+                "description": "Type 'currency': a price per unit. Shows every stored decimal place, at least as many as the currency has, where an amount is rounded to the currency's."
+              }
+            }
           },
           "default": {},
           "default_val": {
