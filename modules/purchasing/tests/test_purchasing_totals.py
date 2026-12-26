@@ -103,6 +103,18 @@ def test_resolve_rounder_falls_back_without_masterdata() -> None:
     assert resolve_rounder(None)(Decimal("1.005")) == Decimal("1.01")
 
 
+def test_tax_is_charged_on_the_rounded_line_like_on_an_invoice() -> None:
+    """50% of 0.09 is 0.05; of the unrounded 0.0852 it would be 0.04 (issue #440)."""
+    line = OrderLineInput(qty=Decimal(1), rate=Decimal("0.0852"), tax_rate=Decimal(50))
+    assert compute_order_totals([line], resolve_rounder(None)).tax_total == Decimal("0.05")
+
+
+def test_the_currencys_own_places_and_rule_apply() -> None:
+    whole = resolve_rounder(None, places=0, rounding="half_even")
+    assert whole(Decimal("2.5")) == Decimal(2)
+    assert resolve_rounder(None, places=3)(Decimal("1.0005")) == Decimal("1.001")
+
+
 def test_resolve_rounder_uses_currency_service_when_present() -> None:
     provider = _CurrencyProvider()
     rounder = resolve_rounder(_CurrencyServices(provider))

@@ -315,6 +315,8 @@ async def make_delivery(
                     "item": source["item"],
                     "qty": str(qty),
                     "rate": source.get("rate"),
+                    "discount_percent": source.get("discount_percent") or 0,
+                    "tax_rate": source.get("tax_rate") or 0,
                     "sales_order_line": str(line_id),
                 }
             )
@@ -336,6 +338,8 @@ async def make_delivery(
                 "item": str(entry["item"]),
                 "qty": str(entry["qty"]),
                 "rate": entry["rate"],
+                "discount_percent": entry["discount_percent"] or 0,
+                "tax_rate": entry["tax_rate"] or 0,
                 "sales_order_line": str(entry["order_line"]),
             }
             for entry in remaining

@@ -29,6 +29,7 @@ layout:
       - section: { id: sec_totals, label: Totals }
         children:
           - field: { id: f_subtotal, field: subtotal }
+          - field: { id: f_discount_total, field: discount_total }
           - field: { id: f_tax_total, field: tax_total }
           - field: { id: f_grand_total, field: grand_total }
           - field: { id: f_outstanding_amount, field: outstanding_amount }

@@ -4,7 +4,10 @@
 # freeze once the invoice submits. `item` and the source line ids are
 # plain data (the optional Sales and Inventory modules are feature
 # dependencies, not hard ones); `income_account` overrides the Invoice
-# Settings income account for this line.
+# Settings income account for this line. A line that bills an order or a
+# delivery note repeats its rate, discount and tax rate; the server prices
+# it as its share of that line, so partial invoices add up to the source
+# (issue #440).
 entity: SalesInvoiceLine
 module: invoicing
 table: invoicing.sales_invoice_line
@@ -31,11 +34,30 @@ fields:
     label: Rate
     column: { default: 0 }
 
+  - name: discount_percent
+    type: percent
+    label: Discount %
+    default: 0
+
+  - name: discount_amount
+    type: currency
+    label: Discount
+    description: What the discount takes off quantity x rate, computed by the server
+    read_only: true
+    column: { default: 0 }
+
   - name: amount
     type: currency
     label: Amount
+    description: Quantity x rate less the discount, before tax
     read_only: true
     column: { default: 0 }
+
+  - name: tax_amount
+    type: currency
+    label: Tax
+    description: Line tax as in the tax breakdown, computed by the server
+    read_only: true
 
   - name: income_account
     type: link
@@ -69,8 +91,14 @@ checks:
     expression: qty > 0 AND qty < 10000000000000000
   - name: ck_sales_invoice_line_rate
     expression: rate >= 0 AND rate < 10000000000000000
+  - name: ck_sales_invoice_line_discount_percent
+    expression: discount_percent >= 0 AND discount_percent <= 100
+  - name: ck_sales_invoice_line_discount_amount
+    expression: discount_amount >= 0 AND discount_amount < 10000000000000000
   - name: ck_sales_invoice_line_amount
     expression: amount >= 0 AND amount < 10000000000000000
+  - name: ck_sales_invoice_line_tax_amount
+    expression: tax_amount >= 0 AND tax_amount < 10000000000000000
   - name: ck_sales_invoice_line_tax_rate
     expression: tax_rate >= 0 AND tax_rate <= 100
 

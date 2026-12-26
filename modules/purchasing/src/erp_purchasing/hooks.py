@@ -34,6 +34,7 @@ from erp_core.services import get_service_registry
 from erp_purchasing.totals import (
     compute_line_amount,
     compute_order_totals,
+    currency_rule,
     resolve_rounder,
     to_decimal,
 )
@@ -202,7 +203,7 @@ async def remaining_for_order(
 
 
 async def _apply_order_totals(
-    connection: Any, *, tenant_id: UUID, order_id: UUID, services: Any
+    connection: Any, *, tenant_id: UUID, order_id: UUID, services: Any, features: Any
 ) -> dict[str, Decimal | int]:
     """Recompute line amounts plus header totals and store them.
 
@@ -210,7 +211,15 @@ async def _apply_order_totals(
     Returns the stored money for the caller to echo into its ``doc``.
     """
     lines = await _order_lines(connection, tenant_id=tenant_id, order_id=order_id)
-    round_amount = resolve_rounder(services)
+    currency = await connection.fetchval(
+        "SELECT currency_code FROM purchasing.purchase_order WHERE id = $1 AND tenant_id = $2",
+        order_id,
+        tenant_id,
+    )
+    places, rounding = await currency_rule(
+        connection, tenant_id=tenant_id, features=features, currency=currency, services=services
+    )
+    round_amount = resolve_rounder(services, places=places, rounding=rounding)
     for line in lines:
         amount = compute_line_amount(line, round_amount)
         # Blank rate / tax rate store as 0.
@@ -255,7 +264,11 @@ async def recompute_order_totals_after_insert(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{ORDER} totals hook has no document name")
     order_id = await _order_id_by_name(connection, tenant_id=tenant_id, name=name)
     stored = await _apply_order_totals(
-        connection, tenant_id=tenant_id, order_id=order_id, services=ctx.services
+        connection,
+        tenant_id=tenant_id,
+        order_id=order_id,
+        services=ctx.services,
+        features=ctx.features,
     )
     if isinstance(doc, dict):
         doc.update(stored)
@@ -283,7 +296,11 @@ async def recompute_order_totals_after_update(doc: Any, ctx: Any) -> None:
     if docstatus is not None and int(docstatus) != 0:
         return
     stored = await _apply_order_totals(
-        connection, tenant_id=tenant_id, order_id=document_id, services=ctx.services
+        connection,
+        tenant_id=tenant_id,
+        order_id=document_id,
+        services=ctx.services,
+        features=ctx.features,
     )
     if isinstance(doc, dict):
         doc.update(stored)
