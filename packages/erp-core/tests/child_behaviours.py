@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import signal
@@ -107,9 +108,8 @@ _WORK: dict[str, Work] = {
 
 def _load() -> Work:
     if sys.argv[2] == "imports":
-        import only_the_parent_knows
-
-        return lambda _request: only_the_parent_knows.ANSWER
+        found: bytes = importlib.import_module("only_the_parent_knows").ANSWER
+        return lambda _request: found
     if len(sys.argv) > 3:
         # Before the door closes: a helper of its own, and who they are.
         helper = subprocess.Popen(["sleep", "600"])
