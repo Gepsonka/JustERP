@@ -107,8 +107,8 @@ findings = 1
 
 [[allow]]
 path = "modules/invoicing/src/erp_invoicing/sources.py"
-scope = "billed_quantities"
-reason = "The over-billing check must count every invoice of the source, also those the caller cannot see."
+scope = "billed_lines"
+reason = "The over-billing check and the amounts left to bill must count every invoice of the source, also those the caller cannot see."
 findings = 1
 
 [[allow]]
@@ -194,6 +194,12 @@ path = "modules/sales/src/erp_sales/documents.py"
 scope = "delivered_per_order_line"
 reason = "The over-delivery check must count every note of an order that was read through the document API first."
 findings = 1
+
+[[allow]]
+path = "modules/sales/src/erp_sales/documents.py"
+scope = "_OrderShares.load"
+reason = "Pricing a delivery note counts what every note took of its order lines, also those the caller cannot see; it takes the line ids as written, and only the note's own amounts come of it."
+findings = 2
 
 [[allow]]
 path = "modules/sales/src/erp_sales/documents.py"

@@ -37,7 +37,7 @@ import asyncpg
 from erp_core import errors
 from erp_core.services import get_service_registry
 
-from erp_invoicing.documents import (
+from erp_invoicing.kinds import (
     INVOICE_KINDS,
     PURCHASE_INVOICE,
     SALES_INVOICE,
@@ -54,9 +54,12 @@ __all__ = [
     "SALES_ORDER",
     "SOURCES",
     "SUPPLIER",
+    "BilledLine",
     "DocumentLevel",
     "SourceSpec",
+    "billed_lines",
     "billed_quantities",
+    "document_source",
     "item_names",
     "open_lines",
     "parse_id",
@@ -133,7 +136,7 @@ class SourceSpec:
         """
         if self.document is not None:
             return self
-        return SOURCES[_DOCUMENT_SOURCE[self.invoice_kind.entity]]
+        return document_source(self.invoice_kind)
 
 
 _SALES_KIND = INVOICE_KINDS[SALES_INVOICE]
@@ -230,6 +233,11 @@ def source_service(spec: SourceSpec, services: Any = None) -> Any:
             f"{spec.feature} is not registered; is {spec.module_label} installed?"
         )
     return service
+
+
+def document_source(kind: InvoiceKind) -> SourceSpec:
+    """The delivery/receipt spec of ``kind``, which knows both source levels."""
+    return SOURCES[_DOCUMENT_SOURCE[kind.entity]]
 
 
 def source_for(name: str) -> SourceSpec:
@@ -361,7 +369,46 @@ async def billed_quantities(
     exclude_invoice: UUID | None = None,
     services: Any = None,
 ) -> tuple[dict[UUID, Decimal], dict[UUID, Decimal]]:
-    """Quantities billed by non-cancelled invoices: ``(per order line, per document line)``.
+    """Quantities billed by non-cancelled invoices: ``(per order line, per document line)``."""
+    billed_order: dict[UUID, Decimal] = {}
+    billed_document: dict[UUID, Decimal] = {}
+    for line in await billed_lines(
+        connection,
+        tenant_id=tenant_id,
+        spec=spec,
+        order_ids=order_ids,
+        document_ids=document_ids,
+        exclude_invoice=exclude_invoice,
+        services=services,
+    ):
+        qty = to_decimal(line.row["qty"])
+        if line.order is not None:
+            billed_order[line.order] = billed_order.get(line.order, Decimal(0)) + qty
+        if line.document is not None:
+            billed_document[line.document] = billed_document.get(line.document, Decimal(0)) + qty
+    return billed_order, billed_document
+
+
+@dataclass(frozen=True, slots=True)
+class BilledLine:
+    """A live invoice line and the wanted source lines it bills."""
+
+    order: UUID | None
+    document: UUID | None
+    row: Mapping[str, Any]
+
+
+async def billed_lines(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    spec: SourceSpec,
+    order_ids: Sequence[UUID],
+    document_ids: Sequence[UUID] = (),
+    exclude_invoice: UUID | None = None,
+    services: Any = None,
+) -> list[BilledLine]:
+    """The lines of non-cancelled invoices that bill the given source lines.
 
     An invoice line counts against its effective order line: its own
     order link, else the order line of the delivery/receipt line it names
@@ -385,11 +432,11 @@ async def billed_quantities(
         else {}
     )
     if not orders and not documents:
-        return {}, {}
+        return []
     kind = spec.invoice_kind
     rows = await connection.fetch(
-        f"SELECT il.{billing.order_line_field} AS order_ref,"
-        f" il.{document.line_field} AS document_ref, il.qty"
+        f"SELECT il.*, i.currency_code, il.{billing.order_line_field} AS order_ref,"
+        f" il.{document.line_field} AS document_ref"
         f" FROM {kind.line_table} il"
         f" JOIN {kind.parent_table} i ON i.id = il.parent_id AND i.tenant_id = il.tenant_id"
         " WHERE il.tenant_id = $1 AND i.docstatus <> 2"
@@ -402,31 +449,40 @@ async def billed_quantities(
         [str(value) for value in documents | set(links)],
         exclude_invoice,
     )
-    billed_order: dict[UUID, Decimal] = {}
-    billed_document: dict[UUID, Decimal] = {}
+    billed: list[BilledLine] = []
     for row in rows:
-        qty = to_decimal(row["qty"])
         order_ref = parse_id(row["order_ref"], field=billing.order_line_field)
         document_ref = parse_id(row["document_ref"], field=document.line_field)
-        effective = order_ref
-        if effective is None and document_ref is not None:
-            effective = links.get(document_ref)
-        if effective is not None and effective in orders:
-            billed_order[effective] = billed_order.get(effective, Decimal(0)) + qty
-        if document_ref is not None and document_ref in documents:
-            billed_document[document_ref] = billed_document.get(document_ref, Decimal(0)) + qty
-    return billed_order, billed_document
+        if order_ref is None and document_ref is not None:
+            order_ref = links.get(document_ref)
+        billed.append(
+            BilledLine(
+                order=order_ref if order_ref in orders else None,
+                document=document_ref if document_ref in documents else None,
+                row=row,
+            )
+        )
+    return billed
 
 
-def _open_line(
-    line: Any, *, remaining: Decimal, rate: object, tax_rate: object
-) -> dict[str, object]:
+def _open_line(line: Any, *, order: Any | None, remaining: Decimal) -> dict[str, object]:
+    """One line to bill, on its own terms; what it does not state is the order line's.
+
+    A tax rate of 0 is a line's default and states nothing.
+    """
+
+    def term(name: str) -> Decimal:
+        value = getattr(line, name)
+        stated = value is not None and (name != "tax_rate" or value != 0)
+        return to_decimal(value if stated or order is None else getattr(order, name))
+
     return {
         "id": line.id,
         "item": line.item,
         "qty": to_decimal(line.qty),
-        "rate": to_decimal(rate),
-        "tax_rate": to_decimal(tax_rate),
+        "rate": term("rate"),
+        "discount_percent": term("discount_percent"),
+        "tax_rate": term("tax_rate"),
         "remaining": remaining,
     }
 
@@ -455,10 +511,7 @@ async def _order_lines(
         remaining = to_decimal(line.qty) - billed.get(line.id, Decimal(0))
         if remaining > 0:
             open_lines.append(
-                {
-                    **_open_line(line, remaining=remaining, rate=line.rate, tax_rate=line.tax_rate),
-                    "linked_order": line.id,
-                }
+                {**_open_line(line, order=None, remaining=remaining), "linked_order": line.id}
             )
     return open_lines
 
@@ -476,8 +529,10 @@ async def _document_lines(
     A line's open quantity is the smaller of what is unbilled on the
     delivery/receipt line itself and what is unbilled on the order line
     it fulfils, so invoicing the order first also closes the matching
-    delivery/receipt quantity (and vice versa). The rate falls back to
-    the order line's; the tax rate is the order line's.
+    delivery/receipt quantity (and vice versa). A delivery note line is
+    billed at its own rate, discount and tax rate, or at the order line's
+    tax rate when it has none; a receipt line states only a rate, so the
+    rest is the order line's.
     """
     service = source_service(spec, services)
     lines = await service.lines_of(
@@ -504,12 +559,7 @@ async def _document_lines(
             continue
         open_lines.append(
             {
-                **_open_line(
-                    line,
-                    remaining=remaining,
-                    rate=line.rate if line.rate is not None else (order.rate if order else None),
-                    tax_rate=order.tax_rate if order is not None else None,
-                ),
+                **_open_line(line, order=order, remaining=remaining),
                 "linked_order": line.order_line,
             }
         )

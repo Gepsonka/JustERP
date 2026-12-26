@@ -1,9 +1,9 @@
 """The invoicing money copies agree with the platform's rules (issue #60 review).
 
-The module cannot import ``erp_accounting``/``erp_sales`` (strict
+The module cannot import ``erp_accounting`` (strict
 absence), so it carries its own rounding and base-scale helpers. These
 tests import the providers in the test process only and prove the
-copies agree: the same rounding grid as Sales, the same base scale as
+copies agree: the same rounding grid as orders, the same base scale as
 Accounting, and voucher legs the accounting posting validator accepts
 unchanged.
 
@@ -18,18 +18,18 @@ from decimal import Decimal
 from uuid import uuid4
 
 import pytest
+from erp_core.line_amounts import price_amounts
 
 try:
     from erp_accounting import rules as accounting_rules
-    from erp_sales.totals import round_money as sales_round_money
 except ImportError:  # pragma: no cover - provider modules not installed
     pytest.skip(
         "needs the workspace install (uv run --all-packages): provider absent",
         allow_module_level=True,
     )
 
-from erp_invoicing.documents import INVOICE_KINDS, SALES_INVOICE
-from erp_invoicing.money import BASE_PLACES, compute_totals, round_money
+from erp_invoicing.kinds import INVOICE_KINDS, SALES_INVOICE
+from erp_invoicing.money import BASE_PLACES, round_money
 from erp_invoicing.posting import PostingLeg, TaxPostingLine, _build_legs
 
 KIND = INVOICE_KINDS[SALES_INVOICE]
@@ -41,10 +41,11 @@ ROUNDING_RULES = ("half_up", "half_even", "up", "down")
 @pytest.mark.parametrize("amount", AMOUNTS)
 @pytest.mark.parametrize("rule", ROUNDING_RULES)
 @pytest.mark.parametrize("places", [0, 2, 3])
-def test_rounding_matches_sales(amount: str, rule: str, places: int) -> None:
+def test_rounding_matches_the_shared_line_pricing(amount: str, rule: str, places: int) -> None:
     value = Decimal(amount)
-    assert round_money(value, places=places, rounding=rule) == sales_round_money(
-        value, decimal_places=places, rounding=rule
+    assert (
+        round_money(value, places=places, rounding=rule)
+        == price_amounts(Decimal(1), value, places=places, rounding=rule).gross
     )
 
 
@@ -106,20 +107,21 @@ def test_voucher_legs_pass_the_accounting_validator(
 @pytest.mark.parametrize("places", [0, 2, 3])
 @pytest.mark.parametrize("rule", ROUNDING_RULES)
 @pytest.mark.parametrize("rate", ["7.5", "12.5", "7.545"])
-async def test_fractional_rates_match_the_legacy_totals_exactly(
+async def test_the_simple_provider_taxes_like_the_shared_line_pricing(
     places: int, rule: str, rate: str
 ) -> None:
-    """The dormant engine and the old helper agree on fractional percentages."""
+    """A manual line and an order's line get the same tax, fractional rates included."""
     from datetime import date
     from uuid import UUID
 
     from erp_core.tax import SimpleTaxProvider, TaxContext, TaxLineInput, calculate
 
     lines = [
-        {"qty": "1", "rate": "1000", "tax_rate": rate},
-        {"qty": "3", "rate": "333.33", "tax_rate": rate},
+        price_amounts(
+            Decimal(qty), Decimal(price), tax_rate=Decimal(rate), places=places, rounding=rule
+        )
+        for qty, price in (("1", "1000"), ("3", "333.33"))
     ]
-    legacy = compute_totals(lines, places=places, rounding=rule)
     context = TaxContext(
         tenant_id=UUID(int=0),
         transaction_kind="sale",
@@ -130,9 +132,8 @@ async def test_fractional_rates_match_the_legacy_totals_exactly(
     )
     engine = await calculate(
         context,
-        [TaxLineInput(net_amount=amount, tax_rate=Decimal(rate)) for amount in legacy.line_amounts],
+        [TaxLineInput(net_amount=line.net, tax_rate=Decimal(rate)) for line in lines],
         provider=SimpleTaxProvider(),
     )
-    assert str(engine.tax_total) == str(legacy.tax_total)
+    assert [str(line.tax_amount) for line in engine.lines] == [str(line.tax) for line in lines]
     assert str(engine.lines[0].rate) == rate
-    assert str(engine.tax_total) == str(legacy.tax_total)

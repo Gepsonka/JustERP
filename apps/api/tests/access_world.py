@@ -176,6 +176,7 @@ _FIELDS: dict[str, list[dict[str, Any]]] = {
     LINE: [
         {"name": "qty", "type": "int"},
         {"name": "cost", "type": "int", "permlevel": 1},
+        {"name": "rate", "type": "int", "permlevel": 1, "default": 5},
         {"name": "memo", "type": "data", "storage": "custom"},
         {"name": "hint", "type": "data", "storage": "custom", "permlevel": 1},
     ],
@@ -183,7 +184,8 @@ _FIELDS: dict[str, list[dict[str, Any]]] = {
 _COLUMNS = {
     PARTY: "ADD COLUMN title text",
     DOC: "ADD COLUMN tag text, ADD COLUMN note text, ADD COLUMN secret text, ADD COLUMN party uuid",
-    LINE: "ADD COLUMN qty integer, ADD COLUMN cost integer",
+    LINE: "ADD COLUMN qty integer, ADD COLUMN cost integer,"
+    " ADD COLUMN rate integer NOT NULL DEFAULT 5",
 }
 
 
@@ -215,13 +217,15 @@ async def _build(admin: asyncpg.Connection) -> None:
         for item in fields:
             await admin.execute(
                 "INSERT INTO meta.field"
-                " (entity_key, fieldname, module, fieldtype, label, storage, permlevel)"
-                " VALUES ($1, $2, 't415m', $3, $2, $4, $5)",
+                " (entity_key, fieldname, module, fieldtype, label, storage, permlevel,"
+                " default_val)"
+                " VALUES ($1, $2, 't415m', $3, $2, $4, $5, $6::jsonb)",
                 entity,
                 item["name"],
                 item["type"],
                 "virtual" if item["type"] == "table" else item.get("storage", "column"),
                 item.get("permlevel", 0),
+                json.dumps(item["default"]) if "default" in item else None,
             )
     for entity in _FIELDS:
         await grant(admin, entity, ADMIN, "read", "write", "submit", "delete", "share")
@@ -454,6 +458,26 @@ class World:
         finally:
             await self.admin.execute("DELETE FROM meta.customization WHERE id = $1", rule_id)
             invalidate_all_cached()
+
+    @asynccontextmanager
+    async def read_only(self, entity: str, *fields: str) -> AsyncIterator[None]:
+        """These fields closed for everybody, for the length of the block."""
+        await self._set_read_only(True, entity, fields)
+        try:
+            yield
+        finally:
+            await self._set_read_only(False, entity, fields)
+
+    async def _set_read_only(self, value: bool, entity: str, fields: tuple[str, ...]) -> None:
+        await self.admin.execute(
+            "UPDATE meta.field SET read_only = $1 WHERE entity_key = $2 AND fieldname = ANY($3)",
+            value,
+            entity,
+            list(fields),
+        )
+        # Like a module sync: write models are kept per metadata version.
+        await self.admin.execute("UPDATE meta.metadata_version SET version = version + 1")
+        invalidate_all_cached()
 
     async def _add_rule(self, payload: Mapping[str, Any]) -> Any:
         rule = {"entity": DOC, "filter": {"field": "tag", "op": "=", "value": "ok"}, **payload}

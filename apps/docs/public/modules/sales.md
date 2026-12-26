@@ -99,6 +99,10 @@ data is enabled (whole yen for `JPY`, for example), otherwise plain
 2-decimal half-up rounding. Header totals are exact sums of the rounded
 lines: subtotal, discount, tax, grand total.
 
+A delivery note has the rate, discount and tax rate of its order. The
+notes for parts of an order add up to the order exactly: the last one
+takes what rounding left over.
+
 ## Printing
 
 The module ships default print formats for quotations, sales orders and

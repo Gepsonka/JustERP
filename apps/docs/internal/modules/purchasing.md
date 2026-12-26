@@ -72,8 +72,9 @@ validate-time code ever sees the final line set — totals apply in
 database-visible lines (the response re-reads the row, so every read
 sees computed money). Each write recomputes every line `amount`
 (rounded pre-tax net, so amounts sum to the subtotal exactly) and the
-header `subtotal`/`tax_total`/`grand_total` (rounded per-line slices)
-and the approval fields, overwriting whatever the client sent. A `before_update`
+header `subtotal`/`tax_total`/`grand_total` (rounded tax on each rounded
+net, in the order currency's own places, as on the invoice) and the approval
+fields, overwriting whatever the client sent. A `before_update`
 hook refuses direct `status` edits: the field is `allow_on_submit` (the
 only way the kernel's lifecycle rule permits the receipt hooks' writes on
 submitted orders) but engine-managed, and only the hooks move it.

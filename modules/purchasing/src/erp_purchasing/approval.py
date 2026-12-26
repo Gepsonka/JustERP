@@ -25,7 +25,7 @@ after it (:func:`approved_states`).
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
@@ -37,7 +37,7 @@ from erp_core.countries import country_pack_for_tenant
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import EngineTransaction
 
-from erp_purchasing.totals import CURRENCY_SERVICE, to_decimal
+from erp_purchasing.totals import CURRENCY_SERVICE, compute_order_totals, to_decimal
 
 __all__ = [
     "APPROVED",
@@ -111,15 +111,18 @@ class Settings:
     rate_tolerance: Decimal
 
 
-def positive_total(lines: Iterable[Mapping[str, Any]], round_amount: Any) -> Decimal:
-    """The lines with a positive amount, tax included, rounded as on the order."""
-    total = Decimal(0)
-    for line in lines:
-        net = to_decimal(line["qty"]) * to_decimal(line.get("rate") or 0)
-        if net > 0:
-            total += round_amount(net)
-            total += round_amount(net * to_decimal(line.get("tax_rate") or 0) / Decimal(100))
-    return total
+def positive_total(
+    lines: Iterable[Mapping[str, Any]], round_amount: Callable[[Decimal], Decimal]
+) -> Decimal:
+    """The grand total of the lines with a positive amount.
+
+    Without a negative line it is the order's own grand total: the approval
+    goes by the amount people read on the order.
+    """
+    positive = [
+        line for line in lines if to_decimal(line["qty"]) * to_decimal(line.get("rate") or 0) > 0
+    ]
+    return compute_order_totals(positive, round_amount).grand_total
 
 
 def _cents(value: Decimal) -> int:

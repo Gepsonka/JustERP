@@ -29,6 +29,7 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.line_amounts import LineAmounts
 
 from erp_purchasing.approval import approved_states
 
@@ -62,14 +63,21 @@ class SourceHeader:
 
 @dataclass(frozen=True, slots=True)
 class SourceLine:
-    """One live source line; ``order_line`` is set on document lines that deliver one."""
+    """One live source line.
+
+    ``amounts`` is what a document line was priced at, when the document has
+    totals of its own; without them, the line is worth its share of the order
+    line. ``order_line`` is set on document lines that deliver one.
+    """
 
     id: UUID
     parent_id: UUID
     item: UUID
     qty: Decimal
     rate: Decimal | None
+    discount_percent: Decimal | None
     tax_rate: Decimal | None
+    amounts: LineAmounts | None
     order_line: UUID | None
 
 
@@ -106,7 +114,9 @@ def _line(row: Any) -> SourceLine:
         item=UUID(str(row["item"])),
         qty=Decimal(str(row["qty"])),
         rate=_decimal(row["rate"]),
+        discount_percent=None,  # purchase lines have no discount
         tax_rate=_decimal(row["tax_rate"]),
+        amounts=None,  # a receipt has no totals
         order_line=_uuid(row["order_line"], field="purchase_order_line"),
     )
 

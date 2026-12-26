@@ -24,7 +24,7 @@ the inventory posting hooks.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
@@ -45,6 +45,7 @@ from erp_purchasing import approval
 from erp_purchasing.totals import (
     compute_line_amount,
     compute_order_totals,
+    currency_rule,
     resolve_rounder,
     to_decimal,
 )
@@ -233,7 +234,13 @@ async def _apply_order_totals(
     Returns the stored values for the caller to echo into its ``doc``.
     """
     lines = await _order_lines(connection, tenant_id=tenant_id, order_id=order_id)
-    round_amount = resolve_rounder(ctx.services)
+    header = await connection.fetchrow(
+        "SELECT currency_code, exchange_rate FROM purchasing.purchase_order"
+        " WHERE id = $1 AND tenant_id = $2",
+        order_id,
+        tenant_id,
+    )
+    round_amount = await _order_rounder(ctx, connection, tenant_id=tenant_id, order=header)
     for line in lines:
         amount = compute_line_amount(line, round_amount)
         # Blank rate / tax rate store as 0.
@@ -245,14 +252,14 @@ async def _apply_order_totals(
             tenant_id=tenant_id,
         )
     totals = compute_order_totals(lines, round_amount)
-    header = await connection.fetchrow(
-        "SELECT currency_code, exchange_rate FROM purchasing.purchase_order"
-        " WHERE id = $1 AND tenant_id = $2",
-        order_id,
-        tenant_id,
-    )
     basis = await _approval_basis(
-        ctx, connection, tenant_id=tenant_id, order=header, lines=lines, amended=amended
+        ctx,
+        connection,
+        tenant_id=tenant_id,
+        order=header,
+        lines=lines,
+        round_amount=round_amount,
+        amended=amended,
     )
     stored = {
         "subtotal": totals.subtotal,
@@ -266,6 +273,20 @@ async def _apply_order_totals(
     return stored
 
 
+async def _order_rounder(
+    ctx: Any, connection: Any, *, tenant_id: UUID, order: Mapping[str, Any]
+) -> Callable[[Decimal], Decimal]:
+    """Rounds money like the order's currency does."""
+    places, rounding = await currency_rule(
+        connection,
+        tenant_id=tenant_id,
+        features=ctx.features,
+        currency=order["currency_code"],
+        services=ctx.services,
+    )
+    return resolve_rounder(ctx.services, places=places, rounding=rounding)
+
+
 async def _approval_basis(
     ctx: Any,
     connection: Any,
@@ -273,6 +294,7 @@ async def _approval_basis(
     tenant_id: UUID,
     order: Mapping[str, Any],
     lines: list[dict[str, Any]],
+    round_amount: Callable[[Decimal], Decimal],
     amended: bool = False,
 ) -> approval.Approval:
     """What the workflow would compare if ``order`` were saved now."""
@@ -287,7 +309,7 @@ async def _approval_basis(
         tolerance=settings.rate_tolerance,
         amended=amended,
     )
-    total = approval.positive_total(lines, resolve_rounder(ctx.services))
+    total = approval.positive_total(lines, round_amount)
     return approval.order_approval(total, rate=rate, limit=settings.limit_cents)
 
 
@@ -464,8 +486,16 @@ async def _check_approval_basis(
         raise _outdated("approval_limit_missing")
     if value is not None and value > limit:
         return  # the Director's transition: nothing is stricter
+    round_amount = await _order_rounder(ctx, connection, tenant_id=tenant_id, order=row)
     try:
-        now = await _approval_basis(ctx, connection, tenant_id=tenant_id, order=row, lines=lines)
+        now = await _approval_basis(
+            ctx,
+            connection,
+            tenant_id=tenant_id,
+            order=row,
+            lines=lines,
+            round_amount=round_amount,
+        )
     except errors.ValidationError as exc:
         if value is None:
             raise  # an amendment nobody entered a rate on yet

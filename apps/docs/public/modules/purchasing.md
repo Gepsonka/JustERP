@@ -30,7 +30,9 @@ order date, an optional required-by date, the currency, the exchange rate if
 the currency is not your base currency, and the order lines. Each line names an inventory item, a quantity (always positive),
 a rate, and a tax rate percent. Line amounts and the order totals
 (subtotal, tax, grand total) are computed for you on every save — what
-the form shows is what the server stored, never what anyone typed.
+the form shows is what the server stored, never what anyone typed. They
+are rounded with the order currency's own decimal places when Master data
+is enabled, and the invoice for the order has the same totals.
 
 Orders start as drafts and move through the approval workflow below.
 Approving an order sets its status to **To Receive**; each submitted

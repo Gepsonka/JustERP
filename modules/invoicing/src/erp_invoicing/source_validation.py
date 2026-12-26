@@ -23,7 +23,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 
-from erp_invoicing.documents import InvoiceKind
+from erp_invoicing.kinds import InvoiceKind
 from erp_invoicing.money import to_decimal
 from erp_invoicing.sources import (
     SOURCES,
