@@ -82,7 +82,7 @@ from erp_core.db import (
     engine_transaction_for_job,
 )
 from erp_core.error_text import error_text, error_traceback
-from erp_core.events import EventHandlerRegistry, WorkerEvent
+from erp_core.events import EventHandlerRegistry, TryLaterError, WorkerEvent
 from erp_core.jobs import (
     JobRegistry,
     RetryPolicy,
@@ -246,7 +246,7 @@ async def _close(connections: Iterable[TenantConnection]) -> None:
 class HandlerOutcome:
     """How one handler attempt resolved (drives archive vs requeue)."""
 
-    disposition: Literal["ok", "skipped_done", "skipped_inflight", "retry", "dead"]
+    disposition: Literal["ok", "skipped_done", "skipped_inflight", "retry", "later", "dead"]
     delay_seconds: float = 0.0
     last_error: str = ""
 
@@ -435,7 +435,14 @@ def _retry_or_dead(
 def _failed_attempt(
     name: str, exc: BaseException, policy: RetryPolicy, failed_attempt: int
 ) -> HandlerOutcome:
-    """Log a failed attempt and decide what follows, both without row values."""
+    """Log a failed attempt and decide what follows, both without row values.
+
+    Being asked to come back later is not a failure (:class:`TryLaterError`).
+    """
+    if isinstance(exc, TryLaterError):
+        _raise_if_cancelled()
+        logger.info("%s %s", name, exc)
+        return HandlerOutcome(disposition="later", delay_seconds=exc.seconds)
     if isinstance(exc, HandlerTimeoutError):
         text = str(exc)
         logger.warning("%s failed: %s", name, text)
@@ -942,6 +949,7 @@ async def _process_event_message(
         await _archive(worker_connection, queue, queue_msg_id)
         return
     retry_bodies: list[tuple[str, float]] = []
+    later: list[float] = []
     dead_letters: list[_DeadLetter] = []
     unstarted = False
     async with lease.held() if lease is not None else contextlib.nullcontext():
@@ -975,7 +983,7 @@ async def _process_event_message(
                     timeout_seconds=spec.timeout_seconds,
                 )
             except NoFreeConnectionError as exc:
-                if not retry_bodies and not dead_letters:
+                if not retry_bodies and not dead_letters and not later:
                     raise  # nothing to count: the message goes back as it is
                 logger.warning(
                     "handler %s for event %s was not started: %s", handler_name, event.event_id, exc
@@ -984,6 +992,8 @@ async def _process_event_message(
                 break
             if outcome.disposition == "retry":
                 retry_bodies.append((handler_name, outcome.delay_seconds))
+            elif outcome.disposition == "later":
+                later.append(outcome.delay_seconds)
             elif outcome.disposition == "dead":
                 dead_letters.append(
                     _DeadLetter(
@@ -995,7 +1005,7 @@ async def _process_event_message(
                     )
                 )
     new_body: dict[str, Any] | None = None
-    if retry_bodies or unstarted:
+    if retry_bodies or later or unstarted:
         # Handlers that finished will claim-skip on redelivery.
         failed = [name for name, _ in retry_bodies] + [letter.handler for letter in dead_letters]
         attempts_map.update({name: attempts_map.get(name, 0) + 1 for name in failed})
@@ -1008,7 +1018,7 @@ async def _process_event_message(
         lease=lease,
         dead_letters=dead_letters,
         retry_body=new_body,
-        retry_delay=max((delay for _, delay in retry_bodies), default=0.0),
+        retry_delay=max((*(delay for _, delay in retry_bodies), *later), default=0.0),
     )
 
 
@@ -1050,6 +1060,8 @@ async def _process_job_message(
     dead_letters: list[_DeadLetter] = []
     if outcome.disposition == "retry":
         new_body = {**body, "attempts": attempts_made + 1}
+    elif outcome.disposition == "later":
+        new_body = dict(body)
     elif outcome.disposition == "dead":
         dead_letters.append(
             _DeadLetter(

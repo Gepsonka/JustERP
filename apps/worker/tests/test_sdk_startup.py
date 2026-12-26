@@ -6,14 +6,37 @@ and only :func:`erp_worker.main.main` may end a process by force (issue #399).
 
 from __future__ import annotations
 
+from collections.abc import Iterator
+from copy import deepcopy
 from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from erp_core.modules.features import features_for, set_feature_manifests, set_feature_registry
+from erp_core.jobs import get_jobs, get_schedules
+from erp_core.modules.features import (
+    features_for,
+    get_feature_manifests,
+    get_feature_registry,
+    set_feature_manifests,
+    set_feature_registry,
+)
 from erp_core.modules.registration import Module, RegistrationContext
 from erp_core.services import get_service_registry, set_service_registry
 from erp_worker import main, shutdown
+
+
+@pytest.fixture(autouse=True)
+def _registries_of_other_tests(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """A start replaces or freezes the registries of the process; other suites need theirs."""
+    jobs, schedules = deepcopy(get_jobs()), deepcopy(get_schedules())
+    monkeypatch.setattr(main, "get_jobs", lambda: jobs)
+    monkeypatch.setattr(main, "get_schedules", lambda: schedules)
+    features, manifests = get_feature_registry(), get_feature_manifests()
+    services = get_service_registry()
+    yield
+    set_feature_registry(features)
+    set_feature_manifests(manifests)
+    set_service_registry(services)
 
 
 async def test_unresolvable_backend_stops_the_worker_before_discovery(
@@ -77,12 +100,7 @@ async def test_the_worker_starts_modules_like_the_api_does(
     for name in ("_run_meta_listener", "run_forever", "run_forever_scheduler"):
         monkeypatch.setattr(main, name, idle)
     monkeypatch.setattr(main, "run_forever_runner", job)
-    try:
-        await main.run()
-    finally:
-        set_feature_registry(None)
-        set_feature_manifests(None)
-        set_service_registry(None)
+    await main.run()
 
     assert seen == [True, True]
 

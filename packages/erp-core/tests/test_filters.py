@@ -103,6 +103,12 @@ def test_like_rejected_for_non_text_field() -> None:
         render({"field": "qty", "op": "like", "value": "1%"})
 
 
+@pytest.mark.parametrize("op", ["<", "<=", ">", ">="])
+def test_a_yes_no_field_has_no_order(op: str) -> None:
+    with pytest.raises(FilterError, match="'is_submitted' is boolean"):
+        render({"field": "is_submitted", "op": op, "value": True})
+
+
 @pytest.mark.parametrize("value", [None, True])
 def test_is_null(value: Any) -> None:
     sql, params = render({"field": "status", "op": "is_null", "value": value})

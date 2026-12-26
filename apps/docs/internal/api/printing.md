@@ -11,6 +11,7 @@ metadata, the slice-1 `printing.print_format_version` /
 Jinja renderer, the `printing.render_pdf` and `printing.render_batch`
 worker handlers, the `/api/v1/m/printing` routes, and the editor
 frontend. `erp_printing.prints` holds how a print waits and ends,
+`erp_printing.rendering` makes PDFs and clean previews in child processes,
 `erp_printing.access` who may fetch the file, `erp_printing.formats` what holds
 for every saved format. The kernel never imports it; both sides meet through the
 `printing.render` feature and the transactional outbox. Batch
@@ -66,7 +67,10 @@ the print log and the batches are no entities and are declared in
   `result_key`/`result_size`/`result_mime`, `error`, `requested_by`).
   A list keeps the ids of its rows, not its filters, which can hold values too.
   Documents are permission-filtered at request time; the worker renders
-  in `BATCH_CHUNK_SIZE` (50) chunks with bounded memory.
+  in `BATCH_CHUNK_SIZE` (50) chunks with bounded memory. A document in a ZIP is
+  made by the same function as a single print (`service.render_format_page`), so
+  it has the same language, header and footer. A combined PDF is one long
+  document with the header and footer of its first one.
 
 ### Saving a format
 
@@ -145,8 +149,8 @@ only). Both PDF backends resolve only `data:` image URIs.
    300 s timeout inside the job's tenant transaction.
 4. The handler claims the row (`queued → rendering`; a redelivery finds
    no `queued` row and renders nothing twice), renders HTML through
-   the sandbox with the recorded version of the format, converts it with the
-   PDF backend, PUTs the bytes to `t/{tenant}/printing/{job}/document.pdf`, and
+   the sandbox with the recorded version of the format, has a child process make
+   the PDF, PUTs the bytes to `t/{tenant}/printing/{job}/document.pdf`, and
    ends the job (`end_print`), which also deletes its input.
 
 ### Every print ends
@@ -154,10 +158,17 @@ only). Both PDF backends resolve only `data:` image URIs.
 | `error`          | When                                                                                                                                 | Tried again               |
 | ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
 | `template_error` | the template or the PDF backend cannot render this document                                                                          | no                        |
-| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout                                          | no                        |
+| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout, or a template its own limit             | no                        |
+| `out_of_memory`  | a child process passed its memory limit, or made more than it may return                                                             | no                        |
+| `crashed`        | a child process ended without an answer                                                                                              | no                        |
 | `unavailable`    | no PDF backend, or no storage configured                                                                                             | no                        |
-| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`                                                     | yes; the last one ends it |
+| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`, or no free place for a child process               | yes; the last one ends it |
 | `expired`        | it waited longer than `WAIT_MINUTES` (no worker, a lost event, or a worker killed mid-attempt), or `printing.end_waiting` stopped it | —                         |
+
+A preview and saving a format answer with the same texts
+(`rendering.stopped_problem`). Without a PDF backend or storage, asking for a
+print is a 503 with the text of `unavailable`; `details.reason` holds the cause
+for the administrator.
 
 The runner runs an attempt in one transaction and rolls it back when it raises,
 is cut off or dies: the job is `queued` again, and the failure cannot be written
@@ -187,8 +198,14 @@ print shows.
 - A run lasts as long as its slowest storage call, and whoever waits holds a
   database connection. So a print request gives up after two seconds
   (`_LOCK_WAIT`) with a 409, `details.reason` = `anonymizing`, which the print
-  button words in the person's language. A worker that claims a print the run
-  has ended gives up too, and tries again later.
+  button words in the person's language.
+- A worker gives up after two seconds too: when it claims a print, and before it
+  stores the file (`take_input`). It raises `TryLaterError`, which is no failed
+  attempt: the print is made again about 15 seconds later, until the run has
+  ended it or it has waited for `WAIT_MINUTES`.
+- A print that failed ends at once, also during a run. When `end_print` cannot
+  delete the input within two seconds, it leaves that to the run, or to the
+  clean-up if the run fails.
 
 A run skips a tenant that has Printing switched off. So the worker asks, without
 the cache, whether the module is still on before it stores a file, and ends the
@@ -225,20 +242,65 @@ PDF/ZIP URL). Single renders need `read` + `print` on the document;
 lists/batches need both on the entity. `GET .../logs` needs the format
 `write` grant (Tenant Admin).
 
-## Sandbox rules (`erp_printing.sandbox`, `_render_child.py`)
+## Child processes
 
-Templates are hostile. Every compile and render runs in a killable
-child process (`sys.executable -I _render_child.py`, JSON over stdio):
-the child imports nothing but the standard library, jinja2, and the
-sibling `sandbox.py` loaded by path — the `erp_printing` package
-(`__init__`, the API, the engine, settings) never loads in it, and
-there is no DB, network, engine, or settings access. A `sandbox.py`
-with relative or `erp_*` imports would silently re-enter the package;
-`test_sandbox.py` pins the absence with an AST check. Limits in the
-child: 512 MiB address space, CPU budget of wall timeout + 10 s, small
-file-write cap; the parent additionally kills the whole process group past
-`RENDER_TIMEOUT_SECONDS` (10 s) and maps kills, OOM, and crashes to
-`TemplateRenderError`. Save-time checks compile in the same child.
+Templates are hostile, and a layout can keep WeasyPrint busy for hours. A thread
+cannot be stopped, so nothing of a print runs in the worker or the API itself.
+Three small scripts do it, each in a process of its own that is killed when it
+passes a limit:
+
+| Script              | What it does                                  | Seconds                                             | Memory  |
+| ------------------- | --------------------------------------------- | --------------------------------------------------- | ------- |
+| `_render_child.py`  | checks or renders all templates of one format | `RENDER_TIMEOUT_SECONDS` (10)                       | 512 MiB |
+| `_pdf_child.py`     | typesets one PDF, or up to 50 for a ZIP       | what is left of `_PRINT_SECONDS` / `_BATCH_SECONDS` | 2 GiB   |
+| `_preview_child.py` | cleans the HTML of a preview                  | `RENDER_TIMEOUT_SECONDS` (10)                       | 512 MiB |
+
+They share the kernel's runner, `erp_core.child_process.run_child`. Any module
+can use it for work that may get out of hand; `erp_core.child_side.serve` is its
+other half, inside the child. What the runner promises:
+
+- **It ends.** The process group is killed at the time limit, when the caller is
+  cancelled, and also after a normal answer. When the parent is killed, the child
+  notices and kills itself. A process that leaves the group is not killed, but
+  the call does not wait for it.
+- **It knows nothing.** The environment holds the search path, the language and
+  the settings of fonts, no database address, key or token. After loading its
+  code, a child opens only its own code, and only to read. It has no network, no
+  other programs and no signals to other processes. An audit hook of Python
+  refuses all that. The hook catches a gap in the rules of Jinja or WeasyPrint.
+  It is **no wall against code that runs in the child**: Python code can get
+  around it, and so can a flaw in a C library, such as the one that reads fonts.
+- **Its memory is limited** with `RLIMIT_AS`. macOS ignores that limit, so there
+  a thread in the child watches its size.
+- **Three run at once** in one worker or API process, and one for each tenant.
+  So a tenant with heavy previews waits for itself and not everybody for it. Only
+  three tenants with heavy work at the same moment keep a fourth waiting.
+- **Nobody waits long.** Who gets no place in time gets `ChildBusyError`. A person
+  waits 3 seconds, then the answer is a 409 with `details.reason` = `busy`. The
+  worker waits 5 seconds, then the print comes back later, which is no failed
+  attempt.
+- **Errors do not quote.** A child names the type of an exception, never its
+  text, because that can repeat the document. Before a log it is cut to 100 plain
+  characters.
+
+`CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` change the number of places and
+the memory of `_pdf_child.py`. The worker makes one print at a time, so it needs
+room for one PDF; the API makes none, and needs 512 MiB for each place.
+
+A child per print costs about half a second, nearly all of it for loading
+WeasyPrint; the layout of a normal page takes less than 0.1 s. That is why one
+child makes all PDFs of a ZIP chunk and renders all templates of a format, and
+why there is no pool of waiting children: it would hold 200 MiB each, and need
+rules for when to replace them.
+
+When you write a child script, load everything it needs before `serve` closes
+the door, and use `bare_package` to import from the module without its
+`__init__`, which would load the engine. `test_sandbox.py` checks that the
+template child loads neither the engine nor settings. Tests of a worker's ending
+use `misbehave` from `printing_helpers.py`: a typesetter that loops, hoards
+memory, crashes or refuses.
+
+## Sandbox rules (`erp_printing.sandbox`)
 
 Inside the child, defence in depth (`_HardenedEnvironment`): constant
 folding disabled (`optimized=False`, so `9**(9**9)` cannot evaluate at
@@ -256,7 +318,15 @@ widening anything.
 
 ## Preview (`erp_printing.sanitize`)
 
-The preview endpoint returns HTML, never bytes. It is scrubbed with a
+The preview endpoint and the page for browser printing return a `LateResponse`
+(`erp_printing.late`): the endpoint reads what the page shows, the transaction
+ends, and only then the page is rendered. So a slow preview holds no database
+connection, and it is stopped when the browser hangs up. The editor hangs up when
+it asks for a newer preview. Saving a format still checks its templates inside
+the transaction, because the record API saves formats too.
+
+The preview endpoint returns HTML, never bytes. It is scrubbed in a child
+process, because some style sheets take minutes, with a
 stdlib allowlist sanitizer (no `bleach` dependency) and served with a
 restrictive `Content-Security-Policy` meta tag; the editor additionally
 confines it to `<iframe sandbox="">`.
@@ -280,7 +350,8 @@ pasted `data:` URIs instead.
 ## PDF backends (`erp_printing.pdf`)
 
 Rendering goes through the `PdfRenderer` protocol. WeasyPrint
-(BSD-3-Clause) is the production backend, imported lazily so a machine
+(BSD-3-Clause) is the production backend. Only the child process typesets with
+it; the API loads it once to say whether it is there. It is imported lazily so a machine
 without Pango fails with an actionable `PdfUnavailableError` instead of
 at import time. `TestDoublePdfRenderer` emits deterministic, parseable
 PDF bytes with correct xref offsets and no timestamps — the default in
