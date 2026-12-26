@@ -22,12 +22,25 @@ import pytest_asyncio
 from erp_core.data import TenantConnection
 from erp_core.metadata.sync import sync_module_metadata
 from erp_core.modules.migrations import apply_module_migrations, verify_module_migrations
+from erp_core.sdk import build_engine_registries
+from erp_core.services import get_service_registry, set_service_registry
 from erp_core.testing import create_identity_user, delete_identity_user
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 
 pytestmark = pytest.mark.db
+
+
+@pytest_asyncio.fixture
+async def module_services() -> AsyncIterator[None]:
+    """The installed modules' services (``printing.formats``), registered as at startup."""
+    previous = get_service_registry()
+    await build_engine_registries()
+    try:
+        yield
+    finally:
+        set_service_registry(previous)
 
 
 @pytest_asyncio.fixture
@@ -79,6 +92,7 @@ async def install_tenant() -> AsyncIterator[dict[str, Any]]:
         await admin.close()
 
 
+@pytest.mark.usefixtures("module_services")
 async def test_on_install_seeds_formats_idempotently_where_printing_is_enabled(
     install_tenant: dict[str, Any],
 ) -> None:

@@ -1,6 +1,7 @@
 """Activation service: on_install on enable, on_upgrade on upgrade (§9.7).
 
-Real-database tests (``db`` marker) with neutral scratch modules: hooks
+Real-database tests (``db`` marker) with scratch modules under names no real
+module has (the suite deletes their ``meta.installed_module`` rows): hooks
 run once on first enable, not on re-enable (unless ``reinstall_on_enable``);
 a failing hook rolls back the whole enable; upgrades run per tenant with
 one failure not stopping the others; hooks only ever see their own tenant;
@@ -62,11 +63,11 @@ def _manifest(
 @pytest.fixture
 def scratch_manifests() -> dict[str, ModuleManifest]:
     return {
-        "sales": _manifest("sales"),
-        "inventory": _manifest("inventory"),
-        "sales_inventory": _manifest(
-            "sales_inventory",
-            depends=("sales", "inventory"),
+        "lc236_sales": _manifest("lc236_sales"),
+        "lc236_inventory": _manifest("lc236_inventory"),
+        "lc236_bridge": _manifest(
+            "lc236_bridge",
+            depends=("lc236_sales", "lc236_inventory"),
             auto_install=True,
         ),
     }
@@ -75,7 +76,7 @@ def scratch_manifests() -> dict[str, ModuleManifest]:
 class RecordingModule(Module):
     """Scratch module whose hooks record calls and check tenant scoping."""
 
-    name = "sales"
+    name = "lc236_sales"
 
     def __init__(
         self,
@@ -134,7 +135,7 @@ class RecordingModule(Module):
 
 def _modules_for(
     calls: list[tuple[str, str, UUID]],
-    names: tuple[str, ...] = ("sales", "inventory", "sales_inventory"),
+    names: tuple[str, ...] = ("lc236_sales", "lc236_inventory", "lc236_bridge"),
     *,
     fail: str | None = None,
     fail_upgrade_for: set[UUID] | None = None,
@@ -205,18 +206,18 @@ async def test_hook_runs_once_on_first_enable(
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls)
     tenant_id = tenants[0]
-    plan = plan_enable({"sales"}, set(), scratch_manifests)
+    plan = plan_enable({"lc236_sales"}, set(), scratch_manifests)
     async with record_published(ADMIN_DSN, "meta_changed") as published:
         outcome = await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
         # Enablement reshapes the tenant's metadata: one eviction after commit.
         await published.wait_for(_tenant_scope(tenant_id))
         assert len(await published.settle()) == 1
-    assert set(outcome.enabled) == {"sales"}
-    assert {name for _, name, _ in calls} == {"sales"}
-    assert await _enabled(admin, tenant_id) == {"sales"}
+    assert set(outcome.enabled) == {"lc236_sales"}
+    assert {name for _, name, _ in calls} == {"lc236_sales"}
+    assert await _enabled(admin, tenant_id) == {"lc236_sales"}
 
     # Re-enabling an already-enabled module plans nothing and runs no hook.
-    again = plan_enable({"sales"}, {"sales"}, scratch_manifests)
+    again = plan_enable({"lc236_sales"}, {"lc236_sales"}, scratch_manifests)
     assert again.to_enable == ()
     calls.clear()
     outcome2 = await apply_enable_plan(admin, tenant_id=tenant_id, plan=again, modules=modules)
@@ -224,17 +225,17 @@ async def test_hook_runs_once_on_first_enable(
     assert calls == []
 
     # Disable keeps data; re-enable does not run on_install again.
-    disable = plan_disable("sales", {"sales"}, scratch_manifests)
+    disable = plan_disable("lc236_sales", {"lc236_sales"}, scratch_manifests)
     async with record_published(ADMIN_DSN, "meta_changed") as published:
         await apply_disable_plan(admin, tenant_id=tenant_id, plan=disable)
         await published.wait_for(_tenant_scope(tenant_id))
     assert await _enabled(admin, tenant_id) == set()
-    re_plan = plan_enable({"sales"}, set(), scratch_manifests)
-    assert re_plan.to_enable == ("sales",)
+    re_plan = plan_enable({"lc236_sales"}, set(), scratch_manifests)
+    assert re_plan.to_enable == ("lc236_sales",)
     calls.clear()
     await apply_enable_plan(admin, tenant_id=tenant_id, plan=re_plan, modules=modules)
     assert calls == [], "re-enable must not run on_install (data was kept)"
-    assert await _enabled(admin, tenant_id) == {"sales"}
+    assert await _enabled(admin, tenant_id) == {"lc236_sales"}
 
 
 async def test_reinstall_on_enable_runs_again(
@@ -244,18 +245,18 @@ async def test_reinstall_on_enable_runs_again(
 ) -> None:
     """Modules opting into ``reinstall_on_enable`` run the hook on re-enable."""
     calls: list[tuple[str, str, UUID]] = []
-    modules = _modules_for(calls, reinstall="sales")
+    modules = _modules_for(calls, reinstall="lc236_sales")
     tenant_id = tenants[0]
-    plan = plan_enable({"sales"}, set(), scratch_manifests)
+    plan = plan_enable({"lc236_sales"}, set(), scratch_manifests)
     await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
-    assert len([c for c in calls if c[1] == "sales"]) == 1
-    disable = plan_disable("sales", {"sales"}, scratch_manifests)
+    assert len([c for c in calls if c[1] == "lc236_sales"]) == 1
+    disable = plan_disable("lc236_sales", {"lc236_sales"}, scratch_manifests)
     await apply_disable_plan(admin, tenant_id=tenant_id, plan=disable)
     calls.clear()
-    re_plan = plan_enable({"sales"}, set(), scratch_manifests)
+    re_plan = plan_enable({"lc236_sales"}, set(), scratch_manifests)
     outcome = await apply_enable_plan(admin, tenant_id=tenant_id, plan=re_plan, modules=modules)
-    assert outcome.installed_first_time == ("sales",)
-    assert [c[1] for c in calls] == ["sales"]
+    assert outcome.installed_first_time == ("lc236_sales",)
+    assert [c[1] for c in calls] == ["lc236_sales"]
 
 
 async def test_hook_failure_rolls_back_everything(
@@ -265,21 +266,21 @@ async def test_hook_failure_rolls_back_everything(
 ) -> None:
     """A failing hook leaves nothing enabled and names the module."""
     calls: list[tuple[str, str, UUID]] = []
-    modules = _modules_for(calls, fail="sales", use_marker=True)
+    modules = _modules_for(calls, fail="lc236_sales", use_marker=True)
     tenant_id = tenants[0]
     await admin.execute(
         "create temp table if not exists lifecycle_marker (tenant_id uuid, module text)"
         " on commit preserve rows"
     )
     await admin.execute("delete from lifecycle_marker")
-    plan = plan_enable({"sales"}, set(), scratch_manifests)
-    with pytest.raises(ModuleActivationError, match="sales"):
+    plan = plan_enable({"lc236_sales"}, set(), scratch_manifests)
+    with pytest.raises(ModuleActivationError, match="lc236_sales"):
         await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
     assert await _enabled(admin, tenant_id) == set()
     markers = await admin.fetch("select * from lifecycle_marker")
     assert list(markers) == [], "hook writes roll back with the enable"
     # The failing hook ran (and its dependency ran first) before rollback.
-    assert [name for _, name, _ in calls] == ["sales"]
+    assert [name for _, name, _ in calls] == ["lc236_sales"]
 
 
 async def test_hooks_run_in_dependency_order(
@@ -291,13 +292,13 @@ async def test_hooks_run_in_dependency_order(
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls)
     tenant_id = tenants[0]
-    plan = plan_enable({"sales", "inventory"}, set(), scratch_manifests)
-    # sales + inventory triggers the sales_inventory bridge.
-    assert "sales_inventory" in plan.to_enable
+    plan = plan_enable({"lc236_sales", "lc236_inventory"}, set(), scratch_manifests)
+    # Both together trigger the auto-installed bridge.
+    assert "lc236_bridge" in plan.to_enable
     await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
     order = [name for _, name, _ in calls]
-    assert order.index("sales") < order.index("sales_inventory")
-    assert order.index("inventory") < order.index("sales_inventory")
+    assert order.index("lc236_sales") < order.index("lc236_bridge")
+    assert order.index("lc236_inventory") < order.index("lc236_bridge")
 
 
 async def test_upgrade_runs_per_tenant_and_keeps_going(
@@ -310,7 +311,7 @@ async def test_upgrade_runs_per_tenant_and_keeps_going(
     calls: list[tuple[str, str, UUID]] = []
     failing = tenants[0]
     modules = _modules_for(calls, fail_upgrade_for={failing}, use_marker=True)
-    module = modules["sales"]
+    module = modules["lc236_sales"]
     await admin.execute(
         "create temp table if not exists lifecycle_marker (tenant_id uuid, module text)"
         " on commit preserve rows"
@@ -320,7 +321,7 @@ async def test_upgrade_runs_per_tenant_and_keeps_going(
     for tenant_id in tenants:
         await admin.execute(
             "insert into meta.tenant_module (tenant_id, module, state)"
-            " values ($1, 'sales', 'enabled')"
+            " values ($1, 'lc236_sales', 'enabled')"
             " on conflict (tenant_id, module) do update set state = 'enabled',"
             " updated_at = now()",
             tenant_id,
@@ -330,7 +331,7 @@ async def test_upgrade_runs_per_tenant_and_keeps_going(
     )
     assert [o.tenant_id for o in outcomes] == tenants
     assert [o.ok for o in outcomes] == [False, True]
-    assert "sales" in (outcomes[0].error or "")
+    assert "lc236_sales" in (outcomes[0].error or "")
     # Successful tenant committed its marker; the failed one rolled back.
     rows = await admin.fetch("select tenant_id from lifecycle_marker")
     assert {UUID(str(r["tenant_id"])) for r in rows} == {tenants[1]}
@@ -347,14 +348,14 @@ async def test_hook_only_sees_its_own_tenant(
     calls: list[tuple[str, str, UUID]] = []
     modules = _modules_for(calls)
     for tenant_id in tenants:
-        plan = plan_enable({"sales"}, set(), scratch_manifests)
+        plan = plan_enable({"lc236_sales"}, set(), scratch_manifests)
         await apply_enable_plan(admin, tenant_id=tenant_id, plan=plan, modules=modules)
     by_tenant: dict[UUID, list[str]] = {}
     for _kind, name, tid in calls:
         by_tenant.setdefault(tid, []).append(name)
     assert set(by_tenant) == set(tenants)
     for tid, names in by_tenant.items():
-        assert set(names) == {"sales"}, f"tenant {tid} saw {names}"
+        assert set(names) == {"lc236_sales"}, f"tenant {tid} saw {names}"
 
 
 async def test_cli_enable_goes_through_service(
@@ -373,19 +374,19 @@ async def test_cli_enable_goes_through_service(
 
     async def _fake_installed(conn: asyncpg.Connection) -> set[str]:
         _ = conn
-        return {"sales", "inventory", "sales_inventory"}
+        return {"lc236_sales", "lc236_inventory", "lc236_bridge"}
 
     monkeypatch.setattr(tenant_cli, "_installed_names", _fake_installed)
     tenant_id = tenants[0]
     row = await admin.fetchrow("select slug from core.tenant where id = $1", tenant_id)
     slug = str(row["slug"])
     async with record_published(ADMIN_DSN, "meta_changed") as published:
-        plan, newly = await tenant_cli._enable_flow(ADMIN_DSN, slug, ["sales"], preview=False)
+        plan, newly = await tenant_cli._enable_flow(ADMIN_DSN, slug, ["lc236_sales"], preview=False)
         await published.wait_for(_tenant_scope(tenant_id))
-    assert set(plan) == {"sales"}
-    assert set(newly) == {"sales"}
-    assert {name for _, name, _ in calls} == {"sales"}
-    assert await _enabled(admin, tenant_id) == {"sales"}
+    assert set(plan) == {"lc236_sales"}
+    assert set(newly) == {"lc236_sales"}
+    assert {name for _, name, _ in calls} == {"lc236_sales"}
+    assert await _enabled(admin, tenant_id) == {"lc236_sales"}
 
 
 async def test_apps_api_enable_goes_through_service(
@@ -412,7 +413,7 @@ async def test_apps_api_enable_goes_through_service(
             + ("auto_install: true\n" if manifest.auto_install else "")
         )
     monkeypatch.setenv("JUSTERP_MODULES_DIR", str(modules_dir))
-    for name in ("sales", "inventory", "sales_inventory"):
+    for name in ("lc236_sales", "lc236_inventory", "lc236_bridge"):
         await admin.execute(
             "insert into meta.installed_module (name, version, state)"
             " values ($1, '1.0.0', 'installed')"
@@ -432,18 +433,18 @@ async def test_apps_api_enable_goes_through_service(
     try:
         async with record_published(ADMIN_DSN, "meta_changed") as published:
             result = await api_modules.enable_module(
-                "sales",
+                "lc236_sales",
                 api_modules.EnableRequest(preview=False),
                 ctx,
                 tx,  # type: ignore[arg-type]
             )
             await published.wait_for(_tenant_scope(tenant_id))
     finally:
-        for name in ("sales", "inventory", "sales_inventory"):
+        for name in ("lc236_sales", "lc236_inventory", "lc236_bridge"):
             await admin.execute("delete from meta.installed_module where name = $1", name)
-    assert set(result.to_enable) == {"sales"}
-    assert {name for _, name, _ in calls} == {"sales"}
-    assert await _enabled(admin, tenant_id) == {"sales"}
+    assert set(result.to_enable) == {"lc236_sales"}
+    assert {name for _, name, _ in calls} == {"lc236_sales"}
+    assert await _enabled(admin, tenant_id) == {"lc236_sales"}
 
 
 async def test_config_apply_goes_through_service(
@@ -453,24 +454,24 @@ async def test_config_apply_goes_through_service(
     from erp_core.config_kinds import ApplyContext, get_config_kind
 
     calls: list[tuple[str, str, UUID]] = []
-    modules = _modules_for(calls, names=("sales",))
+    modules = _modules_for(calls, names=("lc236_sales",))
     tenant_id = tenants[0]
     await admin.execute(
         "insert into meta.installed_module (name, version, state)"
-        " values ('sales', '1.0.0', 'installed')"
+        " values ('lc236_sales', '1.0.0', 'installed')"
         " on conflict (name) do update set state = 'installed', updated_at = now()"
     )
     kind = get_config_kind("modules")
     try:
         ctx = ApplyContext(connection=admin, tenant_id=tenant_id, modules=modules)
         async with record_published(ADMIN_DSN, "meta_changed") as published:
-            outcome = await kind.apply_item(ctx, {"module": "sales"}, "create")
+            outcome = await kind.apply_item(ctx, {"module": "lc236_sales"}, "create")
             await published.wait_for(_tenant_scope(tenant_id))
         assert outcome == "created", outcome
-        assert {name for _, name, _ in calls} == {"sales"}
-        assert await _enabled(admin, tenant_id) >= {"sales"}
+        assert {name for _, name, _ in calls} == {"lc236_sales"}
+        assert await _enabled(admin, tenant_id) >= {"lc236_sales"}
     finally:
-        await admin.execute("delete from meta.installed_module where name = 'sales'")
+        await admin.execute("delete from meta.installed_module where name = 'lc236_sales'")
 
 
 async def test_fetch_enabled_tenant_ids(admin: asyncpg.Connection, tenants: list[UUID]) -> None:
@@ -478,12 +479,12 @@ async def test_fetch_enabled_tenant_ids(admin: asyncpg.Connection, tenants: list
     for tenant_id in tenants:
         await admin.execute(
             "insert into meta.tenant_module (tenant_id, module, state)"
-            " values ($1, 'sales', 'enabled')"
+            " values ($1, 'lc236_sales', 'enabled')"
             " on conflict (tenant_id, module) do update set state = 'enabled',"
             " updated_at = now()",
             tenant_id,
         )
-    ids = await fetch_enabled_tenant_ids(admin, "sales")
+    ids = await fetch_enabled_tenant_ids(admin, "lc236_sales")
     assert set(ids) == set(tenants)
 
 
