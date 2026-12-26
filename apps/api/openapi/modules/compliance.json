@@ -3,7 +3,7 @@
     "schemas": {
       "AnonymizationExecute": {
         "additionalProperties": false,
-        "description": "Execute a previewed run: the run id plus the typed confirmation.",
+        "description": "Execute a previewed run: what was confirmed, and the typed phrase.\n\n``scope`` is what the person saw when they confirmed. Anonymization cannot\nbe undone, so an execute without it, or with one that is not the run's, is\nrefused (409). Optional in the schema only: a required field would count\nas a breaking change of the merged contract.",
         "properties": {
           "confirmation": {
             "maxLength": 100,
@@ -15,6 +15,16 @@
             "format": "uuid",
             "title": "Run Id",
             "type": "string"
+          },
+          "scope": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AnonymizationScope"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
