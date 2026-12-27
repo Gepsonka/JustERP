@@ -831,6 +831,7 @@
   "custom.old_values.confirm_text": "{count, plural, one {# rekordban} other {# rekordban}} elvész a letiltott „{name}” mező értéke, a véglegesített és a sztornózott bizonylatokban is. Ez nem vonható vissza.",
   "custom.old_values.confirm_title": "Törli a(z) „{name}” mező régi értékeit?",
   "custom.old_values.options": "Előfordulhat, hogy egyes régi értékek nem szerepelnek az új lehetőségek között. Ezek a rekordok megtartják a régi értéküket, amíg valaki másikat nem választ.",
+  "custom.old_values.personal": "A letiltott mező személyes adatot tartalmazott, ezért ennél a „Személyes adatot tartalmaz” be van kapcsolva. Csak akkor kapcsolja ki, ha az értékek nem személyről szólnak.",
   "custom.old_values.stalled": "A(z) „{name}” mező régi értékeinek törlése egy ideje nem halad: még {count, plural, one {# rekord} other {# rekord}} van hátra. Újraindíthatja.",
   "custom.old_values.unknown": "{count, plural, one {# rekordban} other {# rekordban}} még van érték „{name}” néven, egy korábbi mezőből. Előbb törölje az értékeket, vagy válasszon másik nevet.",
   "custom.layout.apply": "Alkalmazás",

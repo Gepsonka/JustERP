@@ -12,6 +12,7 @@ CREATE TABLE meta.deleted_custom_field (
     target TEXT NOT NULL,
     name TEXT NOT NULL,
     fieldtype TEXT,
+    personal_data BOOLEAN DEFAULT FALSE NOT NULL,
     clearing_records BIGINT,
     deleted_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     deleted_by UUID,

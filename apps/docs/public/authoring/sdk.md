@@ -317,6 +317,12 @@ leaves its values in the `custom` column. A module that works on stored rows ask
 the tenant added it (`None` for a module's own). A value under another name
 belongs to a deleted field, and so does one in the history from before that time.
 
+`await sdk.lock_records(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.16.0) holds records until your transaction ends. Call it before you
+read values that you write back later, or you overwrite what somebody saves in
+between. It locks documents before child rows, as a save does, so the two do not
+wait for each other. Lock everything with one call.
+
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 
 For a module that writes records into a file somebody downloads later:

@@ -1,9 +1,11 @@
 """What happens to a custom field's values when the field is deleted (issue #482).
 
 Deleting a field keeps the values in the records. ``meta.deleted_custom_field``
-remembers the field's type, and the name can be used again:
+remembers the field's type and whether it held personal data, and the name can
+be used again:
 
-- with the same type: the field comes back with its values (an undo);
+- with the same type: the field comes back with its values (an undo), and is
+  personal data again unless whoever creates it says otherwise;
 - with another type only when no record has a value. Nothing is converted, and
   nothing is thrown away unasked: an administrator clears the values first
   (:func:`start_clearing`), told how many records that changes.
@@ -26,7 +28,7 @@ administrator can clear again at any time.
 
 from __future__ import annotations
 
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -87,6 +89,8 @@ class OldValues:
     #: The type of the deleted field they come from, if there is one on record.
     fieldtype: str | None = None
     clearing: bool = False
+    #: The deleted field held personal data.
+    personal_data: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,18 +135,19 @@ class _Name:
         values of one that was created meanwhile.
         """
         return await self.connection.fetchrow(
-            "SELECT id, fieldtype, clearing_records FROM meta.deleted_custom_field"
+            "SELECT id, fieldtype, clearing_records, personal_data FROM meta.deleted_custom_field"
             " WHERE tenant_id = $1 AND target = $2 AND name = $3 FOR UPDATE",
             self.tenant_id,
             self.entity_key,
             self.name,
         )
 
-    async def remember(self, fieldtype: str, actor: UUID | None) -> None:
-        """Keep the type of the field that was just deleted."""
+    async def remember(self, definition: Mapping[str, Any], actor: UUID | None) -> None:
+        """Keep what the field that was just deleted was."""
         await self._store(
             {
-                "fieldtype": fieldtype,
+                "fieldtype": str(definition.get("type")),
+                "personal_data": definition.get("personal_data") is True,
                 "clearing_records": None,
                 "deleted_at": NOW,
                 "deleted_by": actor,
@@ -220,7 +225,9 @@ async def old_values(
 def _old_values(records: int, row: Any) -> OldValues:
     if row is None:
         return OldValues(records)
-    return OldValues(records, row["fieldtype"], row["clearing_records"] is not None)
+    return OldValues(
+        records, row["fieldtype"], row["clearing_records"] is not None, row["personal_data"]
+    )
 
 
 async def field_deleted(
@@ -228,24 +235,26 @@ async def field_deleted(
     *,
     tenant_id: UUID,
     entity_key: str,
-    name: str,
-    fieldtype: str,
+    field: Mapping[str, Any],
     actor: UUID | None,
 ) -> None:
-    """Remember the type of a field that was just deleted, and have its index dropped.
+    """Remember a field that was just deleted (its definition), and have its index dropped.
 
     The index goes in a worker job right after the commit: dropping it needs the
     whole table for a moment, which no request may wait for.
     """
-    field = _Name(connection, tenant_id, entity_key, name)
-    await field.remember(fieldtype, actor)
-    await field.enqueue(DROP_INDEX_JOB, {})
+    name = _Name(connection, tenant_id, entity_key, str(field.get("name")))
+    await name.remember(field, actor)
+    await name.enqueue(DROP_INDEX_JOB, {})
 
 
 async def check_new_field(
     connection: EngineConnection, *, tenant_id: UUID, entity_key: str, name: str, fieldtype: str
-) -> None:
+) -> bool:
     """Refuse a new field that would read old values as another type (400).
+
+    Returns whether it brings back values of a field that held personal data.
+    Then it does so too, unless its definition says ``personal_data`` itself.
 
     A ledger takes no custom field at all: only postings write its entries, they
     know no custom fields, and an entry never changes.
@@ -259,10 +268,13 @@ async def check_new_field(
             code="custom_field_ledger",
         )
     row = await field.deleted_field()
+    if await field.exists():  # somebody else was faster, while this waited for the row
+        raise _name_taken(name)
     old = _old_values(await field.records(), row)
     if old.records and (old.clearing or old.fieldtype != fieldtype):
         _refuse(name, old)
     await field.forget(row)
+    return old.records > 0 and old.personal_data
 
 
 @contextmanager
@@ -277,10 +289,12 @@ def one_field_per_name(name: str) -> Iterator[None]:
     except asyncpg.UniqueViolationError as exc:
         if exc.constraint_name != _NAME_INDEX:
             raise
-        message = f"field {name!r} already exists"
-        raise errors.ValidationError(
-            message, field_errors=[{"field": "name", "message": message}]
-        ) from exc
+        raise _name_taken(name) from exc
+
+
+def _name_taken(name: str) -> errors.ValidationError:
+    message = f"field {name!r} already exists"
+    return errors.ValidationError(message, field_errors=[{"field": "name", "message": message}])
 
 
 def _refuse(name: str, old: OldValues) -> NoReturn:
@@ -357,6 +371,10 @@ async def start_clearing(
             code="custom_field_records_changed",
             params={"name": name, "records": old.records},
         )
+    if not records:
+        # Nothing to do, and a field that somebody creates now may get values.
+        await field.forget(row)
+        return OldValues(0)
     if not old.clearing:
         await field.mark_clearing(records)
     after = await clear_portion(connection, tenant_id=tenant_id, entity_key=entity_key, name=name)

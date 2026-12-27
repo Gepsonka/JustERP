@@ -62,6 +62,8 @@ what it found:
 - **Same type:** the old values come back with the field. This is how you undo
   a deactivation. In a select field some old values may not be among the new
   options: those records keep their old value until somebody chooses another one.
+  If the deactivated field held personal data, **Contains personal data** is on
+  again for the new one, and the form says why. You can turn it off.
 - **Another type:** you cannot add the field while records still have an old
   value, cancelled documents included. Choose the old type, another name, or
   **Clear the old values**.

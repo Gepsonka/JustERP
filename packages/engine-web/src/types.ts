@@ -247,6 +247,8 @@ export interface CustomFieldValues {
   deleted_type: string | null;
   /** They are being cleared in the background; `records` are left. */
   clearing: boolean;
+  /** The deleted field held personal data. A new field that brings the values back does too. */
+  personal_data: boolean;
 }
 
 /** Payload for `POST /api/v1/meta/{entity}/custom-fields` (#13). */
@@ -259,6 +261,7 @@ export interface CustomFieldCreate {
   in_list_view?: boolean;
   in_filter?: boolean | null;
   help_text?: string | null;
+  /** Left out, it is on if the field brings back values of one that had it on. */
   personal_data?: boolean;
 }
 

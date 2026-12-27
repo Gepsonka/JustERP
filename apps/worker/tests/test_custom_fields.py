@@ -93,8 +93,7 @@ async def _delete_field(ctx: DetachedContext) -> None:
             tx.connection,
             tenant_id=ctx.tenant_id,
             entity_key=ENTITY,
-            name="grade",
-            fieldtype="data",
+            field={"name": "grade", "type": "data"},
             actor=None,
         )
 
@@ -311,8 +310,7 @@ async def test_lines_of_a_document_that_is_being_saved_come_later(
                 tx.connection,
                 tenant_id=ctx.tenant_id,
                 entity_key="tcf.Line",
-                name="grade",
-                fieldtype="data",
+                field={"name": "grade", "type": "data"},
                 actor=None,
             )
         await admin.execute(

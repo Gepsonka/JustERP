@@ -80,6 +80,8 @@ Surface:
   second argument, because a value that does not fit its field's type is
   ``None``; and :func:`live_custom_fields` tells which stored values and which
   history still belong to a field (a deleted field leaves its values behind);
+- **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
+  before you read what you will write back, in the order in which people save;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -140,6 +142,7 @@ from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
+from erp_core.kernel.record_locks import lock_records
 from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
 from erp_core.queue import QueueError
@@ -219,6 +222,7 @@ __all__ = [
     "insert_many",
     "list_documents",
     "live_custom_fields",
+    "lock_records",
     "member_emails",
     "patch_document",
     "permission_bundle",

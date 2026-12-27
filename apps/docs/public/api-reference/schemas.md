@@ -255,7 +255,7 @@ Required: `name`, `type`, `label`
 | `label` | `string` |
 | `name` | `string` |
 | `options` | `array[string] \| null` |
-| `personal_data` | `boolean` |
+| `personal_data` | `boolean \| null` |
 | `required` | `boolean` |
 | `type` | `string` |
 
@@ -302,6 +302,7 @@ Required: `records`
 | --- | --- |
 | `clearing` | `boolean` |
 | `deleted_type` | `string \| null` |
+| `personal_data` | `boolean` |
 | `records` | `integer` |
 
 ## `CustomizationItem`

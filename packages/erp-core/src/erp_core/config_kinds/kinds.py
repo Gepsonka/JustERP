@@ -531,32 +531,54 @@ async def _validate_customization(
 
 async def _custom_field_type_changed(
     ctx: ApplyContext, entity_key: str, *, old: Iterable[Any], new: Mapping[str, Any] | None = None
-) -> None:
+) -> bool:
     """Hold an apply to the rule for the values of a deleted or retyped custom field.
 
     ``old`` are the stored definitions it takes away, ``new`` the one it writes.
+    Returns whether ``new`` brings back personal data (``check_new_field``).
     """
     from erp_core.metadata.custom_fields import check_new_field, field_deleted
 
-    before = {(str(item.get("name")), str(item.get("type"))) for item in map(_coerce_json, old)}
+    before = {
+        (str(item.get("name")), str(item.get("type"))): item for item in map(_coerce_json, old)
+    }
     after = set() if new is None else {(str(new["name"]), str(new["type"]))}
-    for name, fieldtype in sorted(before - after):
+    for key in sorted(before.keys() - after):
         await field_deleted(
             ctx.connection,
             tenant_id=ctx.tenant_id,
             entity_key=entity_key,
-            name=name,
-            fieldtype=fieldtype,
+            field=before[key],
             actor=ctx.actor,
         )
-    for name, fieldtype in after - before:
-        await check_new_field(
+    personal = False
+    for name, fieldtype in after - before.keys():
+        personal = await check_new_field(
             ctx.connection,
             tenant_id=ctx.tenant_id,
             entity_key=entity_key,
             name=name,
             fieldtype=fieldtype,
         )
+    return personal
+
+
+def _still_personal(new: Mapping[str, Any], old: Mapping[str, Any]) -> dict[str, Any]:
+    """The definition ``new``, with the flag of ``old`` if it does not say ``personal_data``.
+
+    The flag protects people: it goes only when a file says ``false``.
+    """
+    kept = {"personal_data": old["personal_data"]} if "personal_data" in old else {}
+    return {**kept, **new}
+
+
+def _leave_open(desired: Mapping[str, Any], live: Mapping[str, Any]) -> Mapping[str, Any]:
+    old, new = live.get("payload"), desired.get("payload")
+    if desired.get("kind") != "custom_field" or not (
+        isinstance(old, Mapping) and isinstance(new, Mapping)
+    ):
+        return desired
+    return {**desired, "payload": _still_personal(new, old)}
 
 
 async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
@@ -572,7 +594,7 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
         # alone would miss it.
         rows = await ctx.connection.fetch(
             "select id, payload from meta.customization"
-            " where tenant_id = $1 and target = $2 and kind = $3",
+            " where tenant_id = $1 and target = $2 and kind = $3 order by id for update",
             ctx.tenant_id,
             target,
             kind,
@@ -611,7 +633,7 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
         return f"skipped: {skip_reason}"
     rows = await ctx.connection.fetch(
         "select id, payload, created_at from meta.customization"
-        " where tenant_id = $1 and target = $2 and kind = $3",
+        " where tenant_id = $1 and target = $2 and kind = $3 order by id for update",
         ctx.tenant_id,
         target,
         kind,
@@ -642,9 +664,13 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
         )
     since: dict[str, Any] = {}
     if kind == "custom_field":
-        await _custom_field_type_changed(
+        personal = await _custom_field_type_changed(
             ctx, target, old=[row["payload"] for row in matched], new=payload
         )
+        for row in matched:
+            payload = _still_personal(payload, _coerce_json(row["payload"]))
+        if personal:
+            payload = _still_personal(payload, {"personal_data": True})
         # The same field stays as old as it is; its values in the history are its own.
         for row in matched:
             if _coerce_json(row["payload"]).get("type") == payload.get("type"):
@@ -1482,6 +1508,7 @@ KERNEL_KINDS: Final[tuple[ConfigKind, ...]] = (
         identifier=_customization_identifier,
         fingerprint=_fingerprint_customization,
         apply_item=_apply_customization,
+        leave_open=_leave_open,
     ),
     ConfigKind(
         name="settings",

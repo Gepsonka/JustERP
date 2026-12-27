@@ -47,8 +47,12 @@ behind the dialog, and the limits.
 creates, deletes or retypes a field calls `field_deleted` and `check_new_field`:
 the routes below, _Discard_ for a customization, and the configuration apply.
 
-- `field_deleted` remembers the type in `meta.deleted_custom_field` and has the
-  worker drop the field's index.
+- `field_deleted` remembers the type and the `personal_data` flag in
+  `meta.deleted_custom_field` and has the worker drop the field's index.
+- A field that brings values back is personal data again if the deleted one was.
+  Only an explicit `personal_data: false` turns that off, in the API and in a
+  configuration file. A file that does not say `personal_data` never changes the
+  flag of a field that exists either, and the plan shows no change for it.
 - `check_new_field` lets a field of the same type through: its values come back.
   Another type, or values nobody knows the type of, is a 400 with the number of
   records in `details.old_values`. Only values of the tenant count, in any
@@ -62,7 +66,10 @@ the routes below, _Discard_ for a customization, and the configuration apply.
   cancelled documents, for keys in `meta.deleted_custom_field` only.
 - `live_custom_fields` (in the module SDK) says which fields own a stored value,
   and since when. The compliance module removes all other values, and older ones
-  from the history, when it anonymizes a record.
+  from the history, when it anonymizes a record. It writes `custom` back, so it
+  holds every record of the run before it reads one (`lock_records`): documents
+  first, then child rows, like a save. If a save was faster, the preview is
+  outdated and the run stops with a 409.
 - While a clearing runs, no field of that name can be created. A clearing whose job
   failed too often is sent again at night (`core.restart_custom_field_clearings`),
   and `clear-values` starts it again at any time.

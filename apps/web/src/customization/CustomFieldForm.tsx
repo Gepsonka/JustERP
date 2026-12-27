@@ -16,6 +16,7 @@ import { useEffect, useState, type JSX } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { OldValuesNotice } from "./OldValuesNotice.js";
+import { comeBack, useOldValues } from "./useOldValues.js";
 
 /** Custom field types the API accepts for this ticket (#13). */
 export const CUSTOM_FIELD_TYPES = [
@@ -41,7 +42,8 @@ interface FormValues {
   required: boolean;
   inListView: boolean;
   helpText: string;
-  personalData: boolean;
+  /** Null until the user decides: then it depends on the values that come back. */
+  personalData: boolean | null;
 }
 
 function initialValues(editing: CustomField | null): FormValues {
@@ -53,7 +55,7 @@ function initialValues(editing: CustomField | null): FormValues {
     required: editing?.required ?? false,
     inListView: editing?.in_list_view ?? true,
     helpText: editing?.help_text ?? "",
-    personalData: editing?.personal_data ?? false,
+    personalData: editing?.personal_data ?? null,
   };
 }
 
@@ -65,7 +67,8 @@ export interface CustomFieldSubmit {
   required: boolean;
   in_list_view: boolean;
   help_text: string | null;
-  personal_data: boolean;
+  /** Left out, the server decides by the values that come back. */
+  personal_data?: boolean;
 }
 
 /**
@@ -80,7 +83,9 @@ function changes(values: FormValues, before: FormValues, field: CustomFieldSubmi
   if (values.inListView !== before.inListView) patch.in_list_view = field.in_list_view;
   // Empty takes the text away; null would mean "not changed".
   if (values.helpText !== before.helpText) patch.help_text = field.help_text ?? "";
-  if (values.personalData !== before.personalData) patch.personal_data = field.personal_data;
+  if (values.personalData !== null && values.personalData !== before.personalData) {
+    patch.personal_data = values.personalData;
+  }
   return patch;
 }
 
@@ -156,7 +161,7 @@ export function CustomFieldForm({
         (value) => value.length <= 500 || kept(value, before.helpText),
         t("custom.fields.help_max"),
       ),
-    personalData: z.boolean(),
+    personalData: z.boolean().nullable(),
   });
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
@@ -175,6 +180,8 @@ export function CustomFieldForm({
   const label = watch("label");
   const name = watch("name");
   const type = watch("type");
+  const old = useOldValues(entity, editing === null && NAME_PATTERN.test(name) ? name : null);
+  const bringsPersonalData = old !== null && old.personal_data && comeBack(old, type);
 
   // Keep the name derived from the label only until the user edits it.
   useEffect(() => {
@@ -200,7 +207,7 @@ export function CustomFieldForm({
       required: values.required,
       in_list_view: values.inListView,
       help_text: values.helpText.trim() === "" ? null : values.helpText.trim(),
-      personal_data: values.personalData,
+      ...(values.personalData !== null && { personal_data: values.personalData }),
     };
     await onSubmit(field, changes(values, before, field));
   }
@@ -305,7 +312,7 @@ export function CustomFieldForm({
           {/* A refused type is a matter of old values: one message says both. */}
           <OldValuesNotice
             entity={entity}
-            name={editing === null && NAME_PATTERN.test(name) ? name : null}
+            old={old}
             type={type}
             error={errors.type?.message}
             onCleared={() => clearErrors("type")}
@@ -349,7 +356,7 @@ export function CustomFieldForm({
             <Label htmlFor="custom-personal">{t("custom.fields.personal_data")}</Label>
             <Switch
               id="custom-personal"
-              checked={watch("personalData")}
+              checked={watch("personalData") ?? bringsPersonalData}
               onCheckedChange={(checked) => setValue("personalData", checked)}
               aria-describedby="custom-personal-hint"
             />

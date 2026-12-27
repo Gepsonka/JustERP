@@ -1299,7 +1299,9 @@ async def test_subject_export_lists_values_of_deleted_custom_fields(seed: dict[s
             await admin.execute(
                 f"UPDATE t71.{table} SET custom = $2 WHERE id = $1",
                 row_id,
-                json.dumps({"grade": table, "hobby": "chess", "empty": None}),
+                json.dumps(
+                    {"grade": table, "hobby": "chess", "zero": 0, "no": False, "empty": None}
+                ),
             )
         app = app_for(tenant_a, FakeS3())
         created = await request(
@@ -1314,10 +1316,10 @@ async def test_subject_export_lists_values_of_deleted_custom_fields(seed: dict[s
         payload = json.loads((await request(app, "GET", job + "/download")).content)
         assert payload["document"]["hobby"] == "chess"
         assert payload["deleted_fields"] == {
-            "t71.Person": {str(person_id): {"grade": "person"}},
+            "t71.Person": {str(person_id): {"grade": "person", "zero": 0, "no": False}},
             # These two have no field "hobby".
-            "t71.Line": {str(line_id): {"grade": "line", "hobby": "chess"}},
-            "t71.Note": {str(note_id): {"grade": "note", "hobby": "chess"}},
+            "t71.Line": {str(line_id): {"grade": "line", "hobby": "chess", "zero": 0, "no": False}},
+            "t71.Note": {str(note_id): {"grade": "note", "hobby": "chess", "zero": 0, "no": False}},
         }
     finally:
         await admin.close()

@@ -329,9 +329,12 @@ async def plan_for_apply(
         live = {item.identifier: item for item in current.get(kind_name, ())}
         wanted = desired.kinds.get(kind_name, ())
         for item in wanted:
-            desired_fp = kind.fingerprint(item.data)
-            base_fp = item.fingerprint
             live_item = live.get(item.identifier)
+            wanted_data: Mapping[str, Any] = item.data
+            if live_item is not None and kind.leave_open is not None:
+                wanted_data = kind.leave_open(item.data, live_item.data)
+            desired_fp = kind.fingerprint(wanted_data)
+            base_fp = item.fingerprint
             if live_item is None:
                 step: ConfigAction = "create"
                 detail = "absent in target"

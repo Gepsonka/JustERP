@@ -37,7 +37,12 @@ const tierField: CustomField = {
  */
 function useFieldBackend(
   initial: CustomField[] = [],
-  values: CustomFieldValues = { records: 0, deleted_type: null, clearing: false },
+  values: CustomFieldValues = {
+    records: 0,
+    deleted_type: null,
+    clearing: false,
+    personal_data: false,
+  },
 ) {
   let fields = [...initial];
   let stored = values;
@@ -53,7 +58,7 @@ function useFieldBackend(
       "/api/v1/meta/:entity/custom-fields/:name/clear-values",
       async ({ params, request }) => {
         cleared.push({ name: params.name, body: await request.json() });
-        stored = { records: 0, deleted_type: null, clearing: false };
+        stored = { records: 0, deleted_type: null, clearing: false, personal_data: false };
         return HttpResponse.json(stored);
       },
     ),
@@ -172,7 +177,12 @@ describe("CustomizeDialog", () => {
     server.use(
       http.get("/api/v1/meta/:entity/custom-fields", () => HttpResponse.json([])),
       http.get("/api/v1/meta/:entity/custom-fields/:name/values", () =>
-        HttpResponse.json({ records: 0, deleted_type: null, clearing: false }),
+        HttpResponse.json({
+          records: 0,
+          deleted_type: null,
+          clearing: false,
+          personal_data: false,
+        }),
       ),
       http.post("/api/v1/meta/:entity/custom-fields", () =>
         HttpResponse.json(
@@ -216,7 +226,12 @@ describe("CustomizeDialog", () => {
 
   it("tells how many records keep a value before it deactivates", async () => {
     const user = userEvent.setup();
-    useFieldBackend([tierField], { records: 3, deleted_type: null, clearing: false });
+    useFieldBackend([tierField], {
+      records: 3,
+      deleted_type: null,
+      clearing: false,
+      personal_data: false,
+    });
     renderDialog();
     await user.click(screen.getByRole("tab", { name: /Fields/ }));
     await user.click(await screen.findByRole("button", { name: "Deactivate loyalty_tier" }));
@@ -292,7 +307,12 @@ describe("editing a field", () => {
 });
 
 describe("old values of a deactivated field", () => {
-  const old: CustomFieldValues = { records: 3, deleted_type: "data", clearing: false };
+  const old: CustomFieldValues = {
+    records: 3,
+    deleted_type: "data",
+    clearing: false,
+    personal_data: false,
+  };
 
   it("says that the same type brings them back and another type does not", async () => {
     const user = userEvent.setup();
@@ -393,6 +413,43 @@ describe("old values of a deactivated field", () => {
     expect(screen.queryByText(/may not be among the new options/) !== null).toBe(warns);
   });
 
+  describe("that held personal data", () => {
+    const personal = { ...old, personal_data: true };
+    const box = () => screen.getByRole("switch", { name: "Contains personal data" });
+    const why = /held personal data, so this one starts with “Contains personal data” on/;
+
+    it("turns the switch on again and says why", async () => {
+      const user = userEvent.setup();
+      const { posted } = useFieldBackend([], personal);
+      renderDialog();
+      await user.type(screen.getByLabelText("Label"), "Tier");
+      expect(await screen.findByText(why)).toBeVisible();
+      expect(box()).toBeChecked();
+      // With another type nothing comes back.
+      await user.click(screen.getByRole("combobox", { name: "Type" }));
+      await user.click(await screen.findByRole("option", { name: "int" }));
+      expect(box()).not.toBeChecked();
+      expect(screen.queryByText(why)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Add field" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      // Nobody decided, so the server does, even if the form knew nothing yet.
+      expect(posted[0]).not.toHaveProperty("personal_data");
+    });
+
+    it("lets the administrator turn it off", async () => {
+      const user = userEvent.setup();
+      const { posted } = useFieldBackend([], personal);
+      renderDialog();
+      await user.type(screen.getByLabelText("Label"), "Tier");
+      await screen.findByText(why);
+      await user.click(box());
+      expect(box()).not.toBeChecked();
+      await user.click(screen.getByRole("button", { name: "Add field" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ personal_data: false });
+    });
+  });
+
   it("gives the focus back to the button after Escape", async () => {
     const user = userEvent.setup();
     useFieldBackend([tierField], old);
@@ -414,7 +471,12 @@ describe("old values of a deactivated field", () => {
 
   it("is quiet about the name of a field that exists", async () => {
     const user = userEvent.setup();
-    useFieldBackend([tierField], { records: 3, deleted_type: null, clearing: false });
+    useFieldBackend([tierField], {
+      records: 3,
+      deleted_type: null,
+      clearing: false,
+      personal_data: false,
+    });
     renderDialog();
     await screen.findByRole("tab", { name: /Fields \(1\)/ });
     await user.type(screen.getByLabelText("Label"), "Loyalty tier");

@@ -66,6 +66,7 @@ from erp_core.sdk import (
     Table,
     audit_scrub,
     live_custom_fields,
+    lock_records,
     update,
     update_where,
 )
@@ -699,13 +700,15 @@ async def execute_run(
 ) -> dict[str, Any]:
     """Execute a previewed anonymization run, irreversibly (issue #71).
 
-    Claims the preview atomically and re-verifies the dataset (sorted id
-    set included): anything the preview did not cover fails closed with
-    409. Then replaces every personal value in scope (setting-gated, the
-    ONLY trigger exception), scrubs the audit diffs, optionally deletes
-    attachments, and appends the audit rows -- all in the request
-    transaction, so a failure rolls everything back and the log never
-    claims erasures that did not happen. Raises
+    Claims the preview atomically, locks every record in scope and re-verifies
+    the dataset (sorted id set included): anything the preview did not cover
+    fails closed with 409, a save this waited for too. Nobody can save the
+    records from then on, so what is written back is what is stored. Then
+    replaces every personal value in scope (setting-gated, the ONLY exception
+    of the write hooks), scrubs the audit diffs, optionally deletes
+    attachments, and appends the audit rows -- all in the request transaction,
+    so a failure rolls everything back and the log never claims erasures that
+    did not happen. Raises
     :class:`AnonymizationCancelled` on tenant cancel.
     """
     connection = engine.tx.connection
@@ -756,30 +759,13 @@ async def execute_run(
     }
     if not resolved:
         raise errors.ConflictError("Preview has no stored id set: review and confirm a new preview")
-    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
-    counts["skipped_entities"] = stored.get("skipped_entities", [])
-    identity = {
-        "ids": ids_by_entity,
-        "fingerprints": fingerprints,
-        "max_created": max_created,
-    }
-    if _preview_hash(scope, counts, identity) != run["preview_hash"]:
-        # The claim already committed through the side channel, so a bare
-        # raise would strand the run in 'running': mark it failed (the
-        # preview can never succeed) and fail closed. Unlike the losers'
-        # 409 below -- their claim found no row, so the row is untouched --
-        # this request owns the claim.
-        await common.write_job(
-            tenant_id,
-            "fail_run",
-            run_id=run_id,
-            error="Dataset changed since the preview: review and confirm a new preview",
-        )
-        raise errors.ConflictError(
-            "Dataset changed since the preview: review and confirm a new preview"
-        )
-
     try:
+        # Copies of the old values. First, before this run locks any record: they
+        # wait for transfers under way, which may need the same records.
+        for feature in _FORGET_FILES.values():
+            await engine.features.call(feature, connection, tenant_id=tenant_id)
+        await lock_records(connection, tenant_id=tenant_id, records=resolved)
+        await _require_unchanged(engine, run, resolved, scope)
         result = await _erase(engine, run_id, resolved, scope, s3=s3, s3_settings=s3_settings)
     except AnonymizationCancelled:
         raise
@@ -801,6 +787,22 @@ async def execute_run(
     return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
 
 
+async def _require_unchanged(
+    engine: common.EngineHandle,
+    run: dict[str, Any],
+    resolved: dict[str, list[UUID]],
+    scope: dict[str, Any],
+) -> None:
+    """Refuse unless the records, locked by now, are still those of the preview (409)."""
+    counts, ids, fingerprints, max_created = await _count_preview(engine, resolved)
+    counts["skipped_entities"] = run["preview"].get("skipped_entities", [])
+    identity = {"ids": ids, "fingerprints": fingerprints, "max_created": max_created}
+    if _preview_hash(scope, counts, identity) != run["preview_hash"]:
+        raise errors.ConflictError(
+            "Dataset changed since the preview: review and confirm a new preview"
+        )
+
+
 async def _erase(
     engine: common.EngineHandle,
     run_id: UUID,
@@ -811,10 +813,6 @@ async def _erase(
     s3_settings: Any,
 ) -> dict[str, Any]:
     """Everything a run erases (main transaction); returns the run's result."""
-    # Copies of the old values. First, before this run locks any record: they
-    # wait for transfers under way, which may need the same records.
-    for feature in _FORGET_FILES.values():
-        await engine.features.call(feature, engine.tx.connection, tenant_id=engine.tenant_id)
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
@@ -957,7 +955,7 @@ async def _fetch_personal_rows(
     personals: EntityPersonals,
     chunk: list[UUID],
 ) -> list[dict[str, Any]]:
-    """Fetch one chunk with the personal columns plus custom payload."""
+    """Fetch one chunk with the personal columns plus custom payload (rows this run locked)."""
     column_names = [col.name for col in personals.columns]
     select_list = ", ".join(
         [common.qi("id")] + [common.qi(name) for name in column_names] + ["custom"]

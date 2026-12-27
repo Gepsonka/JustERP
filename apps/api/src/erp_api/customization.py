@@ -94,7 +94,8 @@ class CustomFieldCreate(BaseModel):
     in_list_view: bool = False
     in_filter: bool | None = None
     help_text: str | None = None
-    personal_data: bool = False
+    #: Left out, it is on if the field brings back values of one that had it on.
+    personal_data: bool | None = None
 
 
 class CustomFieldPatch(BaseModel):
@@ -123,6 +124,9 @@ class CustomFieldValuesResponse(BaseModel):
     deleted_type: str | None = None
     #: The values are being cleared; ``records`` still have one.
     clearing: bool = False
+    #: The deleted field held personal data. A field that brings the values
+    #: back does too, unless it is created with ``personal_data: false``.
+    personal_data: bool = False
 
 
 class ClearCustomFieldValues(BaseModel):
@@ -439,7 +443,7 @@ async def create_custom_field(
         in_list_view=in_list_view,
         in_filter=in_filter,
         help_text=_clean_help_text(body.help_text),
-        personal_data=body.personal_data,
+        personal_data=body.personal_data is True,
     )
     stored = _response_to_payload(response)
     # Write-time validation through the shared kind registry (same function
@@ -449,13 +453,15 @@ async def create_custom_field(
     validate_customization_payload(
         _CUSTOMIZATION_KIND, stored, source=f"custom field {name!r} on {entity!r}"
     )
-    await check_new_field(
+    personal = await check_new_field(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
         entity_key=entity,
         name=name,
         fieldtype=field_type,
     )
+    if personal and body.personal_data is None:
+        response.personal_data = stored["personal_data"] = True
     with one_field_per_name(name):
         await insert(
             tx.connection,
@@ -542,8 +548,9 @@ async def delete_custom_field(
     before = await _compiled_for_customization(entity, ctx, tx)
     # The JSON payload predicate is a read; the rows it finds are deleted by id.
     matched = await tx.connection.fetch(
-        "select id, payload->>'type' as type from meta.customization where tenant_id = $4::uuid"
-        " and target = $1 and kind = $2 and payload->>'name' = $3 order by created_at, id",
+        "select id, payload from meta.customization where tenant_id = $4::uuid"
+        " and target = $1 and kind = $2 and payload->>'name' = $3 order by created_at, id"
+        " for update",
         entity,
         _CUSTOMIZATION_KIND,
         field_name,
@@ -556,8 +563,7 @@ async def delete_custom_field(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
         entity_key=entity,
-        name=field_name,
-        fieldtype=str(matched[0]["type"]),
+        field=_coerce_payload(matched[0]["payload"]) or {},
         actor=_created_by(ctx),
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
@@ -573,7 +579,10 @@ async def delete_custom_field(
 
 def _values_response(old: OldValues) -> CustomFieldValuesResponse:
     return CustomFieldValuesResponse(
-        records=old.records, deleted_type=old.fieldtype, clearing=old.clearing
+        records=old.records,
+        deleted_type=old.fieldtype,
+        clearing=old.clearing,
+        personal_data=old.personal_data,
     )
 
 
@@ -1472,7 +1481,7 @@ async def discard_customization(
     in_scope = await tx.connection.fetchrow(
         "select id, target, kind, payload from meta.customization"
         " where tenant_id = $3::uuid and id = $1"
-        " and (target = $2 or target like $2 || '.%')",
+        " and (target = $2 or target like $2 || '.%') for update",
         row_id,
         entity,
         ctx.tenant_id,
@@ -1481,13 +1490,11 @@ async def discard_customization(
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
     await delete(tx.connection, CUSTOMIZATION, in_scope["id"])
     if in_scope["kind"] == _CUSTOMIZATION_KIND:
-        payload = _coerce_payload(in_scope["payload"]) or {}
         await field_deleted(
             tx.connection,
             tenant_id=UUID(ctx.tenant_id),
             entity_key=str(in_scope["target"]),
-            name=str(payload.get("name")),
-            fieldtype=str(payload.get("type")),
+            field=_coerce_payload(in_scope["payload"]) or {},
             actor=_created_by(ctx),
         )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)

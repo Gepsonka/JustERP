@@ -54,12 +54,15 @@ _SQL_TYPES: Final[dict[FieldType, sa.types.TypeEngine[Any]]] = {
 
 #: Leaves out what Postgres reads as a value of the type and an answer cannot
 #: hold: "NaN", "infinity" and numbers beyond a JSON number; "now", "infinity"
-#: and years of other than four digits as dates; 24 o'clock, and "1234.50" as a time.
-_DATES: Final = ' ? (@ >= "0001" && @ < "9999-12-31T")'
+#: and years before 1 or after 9999 as dates, however they are written, so only
+#: the ISO forms pass, and none that another time zone moves out of these years;
+#: 24 o'clock, and "1234.50" as a time.
+_DAY: Final = "^([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})"
 _ONLY: Final[dict[FieldType, str]] = {
     "decimal": ".number() ? (@.abs() < 1e300)",
-    "date": _DATES,
-    "datetime": _DATES,
+    "date": f' ? (@ like_regex "{_DAY}$")',
+    "datetime": f' ? (@ >= "0002" && @ < "9999-12-31T"'
+    f' && @ like_regex "{_DAY}([T ][0-9:.,+-]+Z?)?$")',
     "time": ' ? (@ < "24" && @ like_regex "^..:")',
 }
 

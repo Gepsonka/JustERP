@@ -831,6 +831,7 @@
   "custom.old_values.confirm_text": "{count, plural, one {# record loses its value} other {# records lose their value}} of the deactivated field “{name}”, submitted and cancelled documents included. This cannot be undone.",
   "custom.old_values.confirm_title": "Clear the old values of “{name}”?",
   "custom.old_values.options": "Some old values may not be among the new options. Those records keep their old value until somebody chooses another one.",
+  "custom.old_values.personal": "The deactivated field held personal data, so this one starts with “Contains personal data” on. Turn it off only if the values are not about a person.",
   "custom.old_values.stalled": "The clearing of the old values of “{name}” has not moved for a while: {count, plural, one {# record is left} other {# records are left}}. You can start it again.",
   "custom.old_values.unknown": "{count, plural, one {# record still has a value} other {# records still have a value}} under the name “{name}”, left from an earlier field. Clear the values first, or choose another name.",
   "custom.layout.apply": "Apply",

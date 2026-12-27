@@ -1199,8 +1199,7 @@ async def _forget_field(conn: TenantConnection, entity: str, name: str) -> None:
         conn,
         tenant_id=conn.tenant_id,
         entity_key=entity,
-        name=name,
-        fieldtype="data",
+        field={"name": name, "type": "data"},
         actor=None,
     )
 

@@ -53,6 +53,14 @@ _VALUES: list[tuple[Any, set[FieldType]]] = [
     ("2026-02-30", set()),
     ("now", set()),
     ("99999-01-01", set()),
+    ("10000-01-01", set()),
+    ("100000101", {"int", "decimal"}),
+    ("10000-01-01T00:00:00Z", set()),
+    ("01-02-10000", set()),
+    ("0044-03-15 BC", set()),
+    ("9999-12-31", {"date", "datetime"}),
+    ("20260228", {"int", "decimal", "date", "datetime"}),
+    ("2026-02-28 10:00:00.5+0200", {"datetime"}),
     ("2026-02-28T10:00:00+02:00", {"datetime"}),
     ("10:30:00", {"time"}),
     ("24:00:00", set()),
@@ -84,8 +92,7 @@ async def test_sql_and_records_agree_about_what_fits(
             tenant,
             json.dumps({"k": stored}),
         )
-        # A date is read from the start of a moment as well; no field stores one so.
-        if value is not None and (value_type != "date" or len(str(stored)) == 10):
+        if value is not None:
             in_sql.add(value_type)
         if fitting_values({"k": stored}, {"k": field_type})["k"] is not None:
             in_records.add(value_type)

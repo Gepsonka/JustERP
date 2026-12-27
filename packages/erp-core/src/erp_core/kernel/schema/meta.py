@@ -374,6 +374,8 @@ sa.Table(
     sa.Column("name", sa.Text, nullable=False),
     # NULL when nobody recorded it: the field was deleted by other means.
     sa.Column("fieldtype", sa.Text),
+    # The field held personal data; one that brings its values back does too.
+    flag("personal_data"),
     sa.Column("clearing_records", sa.BigInteger),
     timestamp("deleted_at"),
     sa.Column("deleted_by", sa.Uuid),

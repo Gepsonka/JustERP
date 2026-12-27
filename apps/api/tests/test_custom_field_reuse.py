@@ -17,9 +17,11 @@ import pytest_asyncio
 from erp_api import customization
 from erp_core.metadata import custom_fields
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.testing.locks import hold_rows
 from fastapi import FastAPI
 from test_custom_field_misfits import _field, _stored, _widget
 from test_customization import (
+    ADMIN_DSN,
     ENTITY,
     _admin,
     _app_for,
@@ -57,12 +59,14 @@ async def _delete(app: FastAPI, name: str = "grade") -> None:
     assert gone.status_code == 204, gone.text
 
 
-async def _create(app: FastAPI, fieldtype: str, language: str = "en") -> httpx.Response:
+async def _create(
+    app: FastAPI, fieldtype: str, language: str = "en", **extra: Any
+) -> httpx.Response:
     return await _request(
         app,
         "POST",
         FIELDS,
-        json={"name": "grade", "label": "Grade", "type": fieldtype, "in_filter": True},
+        json={"name": "grade", "label": "Grade", "type": fieldtype, "in_filter": True, **extra},
         headers={"Accept-Language": language},
     )
 
@@ -195,7 +199,12 @@ async def test_clearing_frees_the_name(app: FastAPI, seed: dict[str, Any]) -> No
     await _delete(app)
     cleared = await _clear(app, 3)
     assert cleared.status_code == 200, cleared.text
-    assert cleared.json() == {"records": 0, "deleted_type": None, "clearing": False}
+    assert cleared.json() == {
+        "records": 0,
+        "deleted_type": None,
+        "clearing": False,
+        "personal_data": False,
+    }
     assert await _stored(draft) == {"shade": "red"}
     assert "grade" not in await _stored(submitted)
     assert "grade" not in await _stored(cancelled)
@@ -267,7 +276,12 @@ async def test_many_records_are_cleared_in_portions(
         await _widget(app, f"W{number}", grade="tall")
     await _delete(app)
     started = await _clear(app, 5)
-    assert started.json() == {"records": 3, "deleted_type": "data", "clearing": True}
+    assert started.json() == {
+        "records": 3,
+        "deleted_type": "data",
+        "clearing": True,
+        "personal_data": False,
+    }
     refused = await _create(app, "data")
     assert refused.status_code == 400, refused.text
     assert refused.json()["details"]["old_values"] == {
@@ -284,7 +298,7 @@ async def test_many_records_are_cleared_in_portions(
 async def test_every_deletion_remembers_the_type_and_drops_the_index(
     app: FastAPI, seed: dict[str, Any], path: str
 ) -> None:
-    await _field(app, "data")
+    await _create(app, "data", personal_data=True)
     await _widget(app, "One", grade="tall")
     if path == "field":
         await _delete(app)
@@ -299,7 +313,12 @@ async def test_every_deletion_remembers_the_type_and_drops_the_index(
         gone = await _request(app, "DELETE", f"/api/v1/meta/{ENTITY}/customizations/{row}")
         assert gone.status_code == 204, gone.text
     count = await _request(app, "GET", f"{FIELDS}/grade/values")
-    assert count.json() == {"records": 1, "deleted_type": "data", "clearing": False}
+    assert count.json() == {
+        "records": 1,
+        "deleted_type": "data",
+        "clearing": False,
+        "personal_data": True,
+    }
     jobs = await _jobs(seed, custom_fields.DROP_INDEX_JOB)
     assert jobs == [{"entity_key": ENTITY, "name": "grade"}]
 
@@ -311,9 +330,10 @@ async def test_two_people_create_the_same_field_at_once(
     both = asyncio.Barrier(2)
     check = custom_fields.check_new_field
 
-    async def checked_by_both(*args: Any, **kwargs: Any) -> None:
-        await check(*args, **kwargs)
+    async def checked_by_both(*args: Any, **kwargs: Any) -> bool:
+        personal = await check(*args, **kwargs)
         await both.wait()
+        return personal
 
     monkeypatch.setattr(customization, "check_new_field", checked_by_both)
     first, second = sorted(
@@ -325,6 +345,72 @@ async def test_two_people_create_the_same_field_at_once(
     fields = await _request(app, "GET", FIELDS)
     assert [field["type"] for field in fields.json()] == [first.json()["type"]]
     assert (await _request(app, "GET", RESOURCE)).status_code == 200
+
+
+async def test_the_second_who_brings_a_field_back_reads_that_it_exists(app: FastAPI) -> None:
+    """Both wait for the deleted field; its values are the new field's by the second turn."""
+    await _field(app, "data")
+    await _widget(app, "One", grade="tall")
+    await _delete(app)
+    async with hold_rows(
+        ADMIN_DSN,
+        "SELECT id FROM meta.deleted_custom_field WHERE target = $1 FOR UPDATE",
+        ENTITY,
+    ) as queue:
+        creating = asyncio.gather(_create(app, "data"), _create(app, "data"))
+        await queue.waiting(2)
+    first, second = sorted(await creating, key=lambda answer: answer.status_code)
+    assert (first.status_code, second.status_code) == (201, 400), second.text
+    assert second.json()["errors"] == [{"field": "name", "message": "field 'grade' already exists"}]
+
+
+async def test_a_field_that_comes_back_is_personal_data_again(app: FastAPI) -> None:
+    """Otherwise an anonymization would leave its values in the records."""
+    await _create(app, "data", personal_data=True)
+    await _widget(app, "One", grade="tall")
+    await _delete(app)
+
+    async def bring_back(**extra: Any) -> bool:
+        created = await _create(app, "data", **extra)
+        assert created.status_code == 201, created.text
+        [stored] = (await _request(app, "GET", FIELDS)).json()
+        assert stored == created.json()
+        await _delete(app)
+        found = (await _request(app, "GET", f"{FIELDS}/grade/values")).json()
+        assert found["personal_data"] is stored["personal_data"]
+        return bool(stored["personal_data"])
+
+    assert await bring_back() is True
+    # It is remembered every time, until an administrator says otherwise.
+    assert await bring_back() is True
+    assert await bring_back(personal_data=False) is False
+    assert await bring_back() is False
+
+
+async def test_without_old_values_a_new_field_starts_as_usual(app: FastAPI) -> None:
+    await _create(app, "data", personal_data=True)
+    await _widget(app, "One", grade="tall")
+    await _delete(app)
+    assert (await _clear(app, 1)).json()["records"] == 0
+    assert (await _create(app, "data")).json()["personal_data"] is False
+
+
+async def test_clearing_nothing_keeps_what_a_new_field_gets(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Nothing is locked then, so somebody may create the field and save a value."""
+
+    async def never(*_args: Any, **_kwargs: Any) -> None:
+        raise AssertionError("there is nothing to clear")
+
+    monkeypatch.setattr(custom_fields, "clear_portion", never)
+    for remembered in (False, True):
+        if remembered:
+            await _field(app, "data")
+            await _delete(app)
+        cleared = await _clear(app, 0)
+        assert cleared.status_code == 200, cleared.text
+        assert cleared.json()["records"] == 0
 
 
 async def test_a_modules_new_column_does_not_show_the_deleted_fields_value(app: FastAPI) -> None:

@@ -819,3 +819,48 @@ async def test_values_of_deleted_fields_are_no_settings(env: SimpleNamespace) ->
     )
     assert stored["site_name"] == "New"
     assert json.loads(stored["custom"]) == {"x_gone": "kept", "x_live": "b"}
+
+
+@pytest.mark.parametrize("fieldtype", ["data", "int"])
+async def test_a_file_that_does_not_say_personal_data_leaves_it_as_it_is(
+    env: SimpleNamespace, fieldtype: str
+) -> None:
+    """Silent: on stays on, also for a field that is retyped or comes back. ``false`` holds."""
+    tenant_id = await env.make_tenant("personal")
+
+    async def apply(kind: str | None, **says: bool) -> Any:
+        desired = _grade(kind)
+        for item in desired["kinds"]["customizations"]:
+            item["payload"].update(says)
+        plan = await plan_for_apply(
+            env.engine, tenant_id=tenant_id, desired=parse_desired(desired), prune=True
+        )
+        report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan, prune=True)
+        assert report.ok, report.errors
+        again = await plan_for_apply(
+            env.engine, tenant_id=tenant_id, desired=parse_desired(desired), prune=True
+        )
+        assert not again.has_changes
+        return await env.owner.fetchval(
+            "SELECT (payload ->> 'personal_data')::boolean FROM meta.customization"
+            " WHERE tenant_id = $1 AND kind = 'custom_field'",
+            tenant_id,
+        )
+
+    assert await apply("data", personal_data=True) is True
+    assert await apply("data") is True
+    assert await apply(fieldtype) is True  # no record has a value yet
+    await env.owner.execute(
+        "INSERT INTO crm.customer (tenant_id, name, customer_name, custom)"
+        " VALUES ($1, 'C-1', 'Graded', '{\"x_grade\": 5}')",
+        tenant_id,
+    )
+    await apply(None)
+    assert await apply(fieldtype) is True
+    assert await apply(fieldtype, personal_data=False) is False
+    assert await apply(fieldtype) is False
+    await apply(None)
+    assert not await apply(fieldtype)
+    assert await apply(fieldtype, personal_data=True) is True
+    await apply(None)
+    assert await apply(fieldtype, personal_data=False) is False

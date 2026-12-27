@@ -1180,9 +1180,15 @@
             "title": "Options"
           },
           "personal_data": {
-            "default": false,
-            "title": "Personal Data",
-            "type": "boolean"
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Data"
           },
           "required": {
             "default": false,
@@ -1384,6 +1390,11 @@
               }
             ],
             "title": "Deleted Type"
+          },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
           },
           "records": {
             "title": "Records",
