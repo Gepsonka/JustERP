@@ -5,7 +5,13 @@
 import type { Page } from "@playwright/test";
 import { ITEM, ORDER, orderFormView } from "../src/test/orderFixtures.js";
 import { expect, test } from "./hermetic.js";
-import { expectAccessible, expectNoSideScroll, installOrders } from "./order-backend.js";
+import {
+  boxOf,
+  expectAccessible,
+  expectNoSideScroll,
+  installOrders,
+  speak,
+} from "./order-backend.js";
 
 test.use({ viewport: { width: 1280, height: 900 } });
 
@@ -245,6 +251,43 @@ test("a name typed again right after Escape is not lost", async ({ page }) => {
 
 test.describe("on a tablet", () => {
   test.use({ viewport: { width: 768, height: 1024 }, hasTouch: true });
+
+  for (const language of ["en", "hu"]) {
+    test(`large text keeps the totals in their card and the year whole (${language})`, async ({
+      page,
+    }) => {
+      await installOrders(page, "light", { signedIn: true });
+      await speak(page, language);
+      await page.goto(`/app/${ORDER}/order-1`);
+      const totals = page.getByRole("region", {
+        name: language === "hu" ? "Összesítés" : "Totals",
+      });
+      await expect(totals).toBeVisible();
+      await page.addStyleTag({ content: "html { font-size: 200% }" });
+      // What sticks out to the left makes no side scroll.
+      const field = await boxOf(page.getByRole("textbox", { name: "Reference" }));
+      const box = await boxOf(totals);
+      expect(box.x).toBeGreaterThanOrEqual(field.x - 1);
+      expect(box.x + box.width).toBeLessThanOrEqual(field.x + field.width + 1);
+
+      const linesOfTheYear = await page
+        .getByRole("button", { name: "Order date" })
+        .first()
+        .evaluate((button) => {
+          const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+          while (text.nextNode() !== null) {
+            const at = text.currentNode.textContent?.indexOf("2026") ?? -1;
+            if (at < 0) continue;
+            const year = document.createRange();
+            year.setStart(text.currentNode, at);
+            year.setEnd(text.currentNode, at + 4);
+            return new Set([...year.getClientRects()].map((rect) => rect.top)).size;
+          }
+          return 0;
+        });
+      expect(linesOfTheYear).toBe(1);
+    });
+  }
 
   // "Unsaved changes" appears with the text and may move the button: only a
   // real browser shows whether the press still ends on it.

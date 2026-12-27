@@ -1,6 +1,6 @@
 /** Orders with child rows, totals and a workflow for the phone specs (issue #108). */
 import AxeBuilder from "@axe-core/playwright";
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import {
   ITEM,
   itemMeta,
@@ -179,6 +179,30 @@ export async function expectAccessible(
       nodes: violation.nodes.map((node) => node.target),
     })),
   ).toEqual([]);
+}
+
+export async function boxOf(target: Locator) {
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("not on the page");
+  return box;
+}
+
+/** The shell in `language`; the records' own labels stay English. */
+export async function speak(page: Page, language: string): Promise<void> {
+  const languages = [
+    { code: "en", name: "English", english_name: "English", direction: "ltr" },
+    { code: "hu", name: "Magyar", english_name: "Hungarian", direction: "ltr" },
+  ];
+  await page.route("**/api/v1/meta/languages", (route) =>
+    route.fulfill({
+      json: {
+        languages,
+        default_language: language,
+        allowed_languages: ["en", "hu"],
+        current: language,
+      },
+    }),
+  );
 }
 
 /** Empty, or by how much the page is too wide, at which width, and what sticks out furthest. */
