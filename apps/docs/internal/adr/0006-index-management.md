@@ -343,10 +343,10 @@ _Added by issue #499 (27 December 2026)._ An index on
 in the order of the list, so a page reads that page and nothing else, wherever
 the documents are. The metadata sync makes two of them:
 
-| Index                                          | For which entities                                                               |
-| ---------------------------------------------- | -------------------------------------------------------------------------------- |
-| `ix_<table>_status_list` on `status`           | Those with a choice field `status` that lists filter by (`in_filter`)            |
-| `ix_<table>_owner_id_list` on the owner        | Those whose module gives a role a right to its own documents only (`if_owner`)   |
+| Index                                   | For which entities                                                             |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| `ix_<table>_status_list` on `status`    | Those with a choice field `status` that lists filter by (`in_filter`)          |
+| `ix_<table>_owner_id_list` on the owner | Those whose module gives a role a right to its own documents only (`if_owner`) |
 
 Child types and singletons have neither. A custom field of a tenant stays with
 decision 3.
@@ -375,20 +375,20 @@ Pages of 8 kB read for the first page of 20, with 600,000 customers in one
 tenant and 2,000 in each of 50 others (`EXPLAIN (ANALYZE, BUFFERS)` of the
 engine's query; pages, because they don't depend on how busy the machine is):
 
-| List of the large tenant, default sort                 | Before | After  |
-| ------------------------------------------------------ | ------ | ------ |
-| Status of the 1% unchanged for longest                 | 23,154 | 4      |
-| Status of 70% of the customers                         | 5      | 5      |
-| Owner of the 1% unchanged for longest                  | 23,154 | 4      |
-| Owner of 50 customers spread over all times            | 14,028 | 24     |
-| Owner of 30% of the customers                          | 6      | 6      |
-| Owner of none                                          | 23,387 | 3      |
-| Status and owner that exclude each other               | 23,387 | 217    |
-| Open or closed, 1% open and recent: open               | 10     | 10     |
-| Open or closed: closed                                 | 5      | 5      |
-| No filter                                              | 5      | 5      |
-| Sorted by status, descending                           | 67,014 | 19,511 |
-| Owner of 20 old customers, in a tenant with 2,000      | 57     | 5      |
+| List of the large tenant, default sort            | Before | After  |
+| ------------------------------------------------- | ------ | ------ |
+| Status of the 1% unchanged for longest            | 23,154 | 4      |
+| Status of 70% of the customers                    | 5      | 5      |
+| Owner of the 1% unchanged for longest             | 23,154 | 4      |
+| Owner of 50 customers spread over all times       | 14,028 | 24     |
+| Owner of 30% of the customers                     | 6      | 6      |
+| Owner of none                                     | 23,387 | 3      |
+| Status and owner that exclude each other          | 23,387 | 217    |
+| Open or closed, 1% open and recent: open          | 10     | 10     |
+| Open or closed: closed                            | 5      | 5      |
+| No filter                                         | 5      | 5      |
+| Sorted by status, descending                      | 67,014 | 19,511 |
+| Owner of 20 old customers, in a tenant with 2,000 | 57     | 5      |
 
 With nothing in Postgres' cache, the list of the old status read 23,893 pages
 from outside it before and 5 after; the one of the old owner 23,762 and 4. Open
@@ -399,13 +399,13 @@ What the indexes cost, over 1,000 statements that each write one customer (WAL
 without full-page images; the times came from a busy machine and only show that
 nothing doubles):
 
-| Indexes              | Insert                  | Update of a field that no index has | Change of status        |
-| -------------------- | ----------------------- | ----------------------------------- | ----------------------- |
-| Before               | 1,690 B, 12.1 records   | 1,353 B, 12.8 records               | 1,337 B, 12.6 records   |
-| and the owner's      | 1,641 B, 13.2 records   | 1,517 B, 15.0 records               | 1,507 B, 13.9 records   |
-| and the status'      | 1,886 B, 13.2 records   | 1,635 B, 15.0 records               | 1,558 B, 14.0 records   |
-| and both             | 2,302 B, 14.2 records   | 1,925 B, 16.0 records               | 1,893 B, 15.4 records   |
-| Time, before / both  | 281 / 256 µs            | 269 / 332 µs                        | 193 / 208 µs            |
+| Indexes             | Insert                | Update of a field that no index has | Change of status      |
+| ------------------- | --------------------- | ----------------------------------- | --------------------- |
+| Before              | 1,690 B, 12.1 records | 1,353 B, 12.8 records               | 1,337 B, 12.6 records |
+| and the owner's     | 1,641 B, 13.2 records | 1,517 B, 15.0 records               | 1,507 B, 13.9 records |
+| and the status'     | 1,886 B, 13.2 records | 1,635 B, 15.0 records               | 1,558 B, 14.0 records |
+| and both            | 2,302 B, 14.2 records | 1,925 B, 16.0 records               | 1,893 B, 15.4 records |
+| Time, before / both | 281 / 256 µs          | 269 / 332 µs                        | 193 / 208 µs          |
 
 So each index costs one or two WAL records and at most a few hundred bytes per write. On
 disk the two took 96 MB for 700,000 customers, beside 143 MB of table and 130 MB

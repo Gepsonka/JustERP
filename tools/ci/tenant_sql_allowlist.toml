@@ -184,6 +184,18 @@ reason = "The worker's daily orphan sweep reads the whole index registry across 
 findings = 2
 
 [[allow]]
+path = "packages/erp-core/src/erp_core/metadata/indexes.py"
+scope = "build_waiting_indexes"
+reason = "The worker's nightly build reads the registry's rows of kind 'field': these indexes serve every tenant of their table and have no tenant of their own."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/metadata/indexes.py"
+scope = "release_unwanted_list_indexes"
+reason = "The metadata sync reads the registry's rows of kind 'field' of one table: these indexes serve every tenant and have no tenant of their own."
+findings = 1
+
+[[allow]]
 path = "packages/erp-core/src/erp_core/metadata/customizations.py"
 scope = "announce_new_steps"
 reason = "Platform-wide maintenance on the owner connection after a module upgrade: finds the tenants with their own copy of a workflow; each compile and event is keyed by the row's own tenant_id."
