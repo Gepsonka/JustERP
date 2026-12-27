@@ -19,6 +19,7 @@ from erp_core.i18n.formats import (
     format_datetime,
     format_integer,
     format_list,
+    format_month,
     format_number,
     format_percent,
     format_relative_time,
@@ -76,6 +77,7 @@ def test_format_currency_never_hides_stored_fillér() -> None:
 
 def test_hungarian_dates_and_week_start() -> None:
     assert format_date("2026-01-02", locale="hu") == "2026. jan. 2."
+    assert format_month("2026-01-02", locale="hu") == "2026. jan."
     assert first_weekday("hu") == 0
     assert format_time(time(14, 7), locale="hu") == "14:07"
     assert format_time("14:07:00", locale="hu") == "14:07"
@@ -89,6 +91,7 @@ def test_format_percent_per_locale() -> None:
 def test_stable_english_dates() -> None:
     assert format_date("2025-01-12T00:00:00Z", locale="en") == "Jan 12, 2025"
     assert format_date("2025-01-12T00:00:00Z", locale="en", style="short") == "1/12/25"
+    assert format_month("2025-01-12", locale="en") == "Jan 2025"
     assert format_time("2025-01-12T12:30:00Z", locale="en") == "12:30\u202fPM"
 
 

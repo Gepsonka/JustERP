@@ -126,7 +126,7 @@ export function ChartDataTable({
               ) : null}
             </TableCell>
             <TableCell className="text-right tabular-nums">
-              {formatChartValue(item.value, format, formatOptions)}
+              {item.text ?? formatChartValue(item.value, format, formatOptions)}
             </TableCell>
           </TableRow>
         ))}
