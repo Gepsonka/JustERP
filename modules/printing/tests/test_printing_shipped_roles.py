@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any, Final
 
 import yaml
+from erp_core.definitions.loader import load_definitions, module_folders
 
 _MODULES: Final = Path(__file__).resolve().parents[2]
 #: Rights that make somebody work with a document, not only look at it.
@@ -60,7 +61,13 @@ def _load(path: Path) -> Any:
 
 
 def _entities() -> dict[str, dict[str, Any]]:
-    found = [_load(path) for path in _MODULES.glob("*/metadata/entities/*.yaml")]
+    found = [
+        shipped.definition.to_json()
+        for manifest in _MODULES.glob("*/module.yaml")
+        for shipped in load_definitions(
+            module_folders(manifest.parent.name, manifest.parent)
+        ).entities
+    ]
     return {f"{entity['module']}.{entity['entity']}": entity for entity in found}
 
 

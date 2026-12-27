@@ -1,6 +1,6 @@
 """An amendment is its original, field by field, for every submittable entity (#436).
 
-Each entity of ``modules/*/metadata`` with ``submittable: true`` needs a
+Each entity with ``submittable = True`` needs a
 recipe here: a document with a non-default value in every field, taken
 through submit, cancel and amend. A new submittable entity, or a new field
 on one, fails these tests until the recipe covers it.
@@ -20,7 +20,6 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
-import yaml
 from erp_core.db import close_pool
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -28,19 +27,19 @@ from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.modules.lifecycle import apply_enable_plan
+from erp_core.schema import load_schema_catalog
 from erp_core.testing import clear_module_enabled_cache, delete_identity_user
 from pilot_fixture import ADMIN_DSN, api_request, app_for, create, make_pilot_tenant, transition
 
 pytestmark = pytest.mark.db
 
 ROOT = Path(__file__).resolve().parents[3]
-ENTITY_FILES = [
-    *ROOT.glob("modules/*/metadata/entities/*.yaml"),
-    *ROOT.glob("packages/erp-core/src/**/metadata/entities/*.yaml"),
-]
 ENTITIES: dict[str, dict[str, Any]] = {
-    f"{raw['module']}.{raw['entity']}": raw
-    for raw in (yaml.safe_load(path.read_text()) for path in ENTITY_FILES)
+    key: definition
+    for key, definition in load_schema_catalog(
+        ROOT, sorted(path.parent.name for path in ROOT.glob("modules/*/module.yaml"))
+    ).items()
+    if "entity" in definition
 }
 SUBMITTABLE = sorted(key for key, raw in ENTITIES.items() if raw.get("submittable"))
 
