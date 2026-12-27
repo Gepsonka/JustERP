@@ -219,7 +219,10 @@ def _capped_range(*args: int) -> range:
 def _in_zone(value: date | datetime, time_zone: str) -> date | datetime:
     """A point in time on the clock of ``time_zone``; a day stays that day."""
     if isinstance(value, datetime) and value.tzinfo is not None:
-        return value.astimezone(ZoneInfo(time_zone))
+        try:
+            return value.astimezone(ZoneInfo(time_zone))
+        except OverflowError:  # The end of the year 9999, "never" for some systems.
+            return value
     return value
 
 

@@ -509,7 +509,11 @@ async def start_export(
             order_by=order_by,
             limit=limit,
         )
-        rows = [[_export_cell(item.get(column)) for column in header] for item in items]
+        moments = await access.moment_columns(engine, entity_key)
+        rows = [
+            [_export_cell(item.get(column), is_moment=column in moments) for column in header]
+            for item in items
+        ]
         total = len(rows)
         payload = render_csv(header, rows) if file_format == "csv" else render_xlsx(header, rows)
         if len(payload) > limits.MAX_RESULT_BYTES:
@@ -593,12 +597,12 @@ def _narrowed(filters: str | None, own_only: dict[str, Any] | None) -> str | Non
         return filters  # The list refuses it with its own message.
 
 
-def _export_cell(value: Any) -> str:
+def _export_cell(value: Any, *, is_moment: bool = False) -> str:
     if value is None:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, datetime):
+    if is_moment or isinstance(value, datetime):
         return iso_text(value)
     if isinstance(value, (UUID,)):
         return str(value)

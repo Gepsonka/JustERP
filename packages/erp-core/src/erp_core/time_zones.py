@@ -39,6 +39,7 @@ __all__ = [
     "ZONE_SQL",
     "current_zone",
     "find_time_zone",
+    "in_zone",
     "iso_text",
     "local_now",
     "localize",
@@ -171,17 +172,38 @@ def localize(moment: datetime) -> datetime:
         raise ValueError("the time is out of range") from exc
 
 
-def iso_text(moment: datetime) -> str:
+def in_zone(moment: datetime, time_zone: str | None = None) -> datetime:
+    """``moment`` on the clock of ``time_zone``, else of the current zone.
+
+    One without an offset is UTC, as it is stored. The last hours of the year
+    9999, which some systems write for "never", have no local time and stay UTC.
+    """
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=UTC)
+    try:
+        return moment.astimezone(ZoneInfo(time_zone) if time_zone else current_zone())
+    except OverflowError:
+        return moment.astimezone(UTC)
+
+
+def iso_text(moment: datetime | str) -> str:
     """``2026-12-27T10:00:00+01:00``: the clock of the current zone, and its offset.
 
-    For files. Whoever reads the text back gets the same point in time.
+    For files. Whoever reads the text back gets the same point in time. A field
+    that an administrator added keeps its value as text; one that is no point in
+    time stays as it is.
     """
-    return moment.astimezone(current_zone()).isoformat()
+    if isinstance(moment, str):
+        try:
+            moment = datetime.fromisoformat(moment)
+        except ValueError:
+            return moment
+    return in_zone(moment).isoformat()
 
 
 def short_text(moment: datetime) -> str:
     """``2026-12-27 10:00`` on the clock of the current zone, for a person."""
-    local = moment.astimezone(current_zone())
+    local = in_zone(moment)
     return f"{local:%Y-%m-%d %H:%M}{offset_note(local)}"
 
 

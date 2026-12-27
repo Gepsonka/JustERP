@@ -69,7 +69,7 @@ def test_today_is_the_day_in_the_zone(
     with use_time_zone(zone):
         assert time_zones.today() == day
         assert evaluate("today()", {}) == day
-        assert evaluate_transition_condition(f"today() = date('{day}')", doc={}) is True
+        assert evaluate_transition_condition(f"today() == date('{day}')", doc={}) is True
         assert render_series("SO-.YYYY.MM.DD.-.###", 1) == f"SO-{day:%Y%m%d}-001"
 
 

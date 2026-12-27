@@ -50,6 +50,7 @@ __all__ = [
     "exportable_columns",
     "importable_fields",
     "may_still_see",
+    "moment_columns",
     "require_export",
     "require_import",
     "shown_by_export",
@@ -129,6 +130,13 @@ async def exportable_columns(engine: EngineHandle, entity_key: str) -> tuple[lis
     links = list(_CHILD_COLUMNS) if read.entity.is_child else []
     usual = list(dict.fromkeys(["name", *links, *fields]))
     return usual, list(dict.fromkeys([*usual, *EXPORTABLE_STANDARD]))
+
+
+async def moment_columns(engine: EngineHandle, entity_key: str) -> set[str]:
+    """The columns that hold a point in time."""
+    read, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    declared = {field.name for field in read.entity.fields if field.type == "datetime"}
+    return declared | {"created_at", "modified_at"}
 
 
 # ---------------------------------------------------------------------------

@@ -14,10 +14,9 @@ import contextlib
 import importlib.resources
 import json
 import re
-from datetime import UTC, date, datetime, time
+from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
 from typing import Any, Final, cast
-from zoneinfo import ZoneInfo
 
 from babel import Locale
 from babel.core import UnknownLocaleError
@@ -37,7 +36,7 @@ from babel.numbers import (
 from babel.numbers import get_currency_precision
 
 from erp_core.i18n.registry import DEFAULT_LANGUAGE, canonical_tag
-from erp_core.time_zones import current_zone, offset_note
+from erp_core.time_zones import in_zone, offset_note
 
 __all__ = [
     "RenderContext",
@@ -117,13 +116,6 @@ def _coerce_datetime(value: Any) -> datetime | date:
     raise ValueError(f"cannot format {value!r} as a date")
 
 
-def _in_zone(moment: datetime, time_zone: str | None) -> datetime:
-    """``moment`` in ``time_zone``, else in the reader's; one without an offset is UTC."""
-    if moment.tzinfo is None:
-        moment = moment.replace(tzinfo=UTC)
-    return moment.astimezone(ZoneInfo(time_zone) if time_zone else current_zone())
-
-
 def format_date(
     value: Any, *, locale: str, style: str = "medium", time_zone: str | None = None
 ) -> str:
@@ -133,7 +125,7 @@ def format_date(
     """
     moment = _coerce_datetime(value)
     if isinstance(moment, datetime) and moment.tzinfo is not None:
-        moment = _in_zone(moment, time_zone)
+        moment = in_zone(moment, time_zone)
     return _babel_date(moment, format=style, locale=supported_locale(locale))
 
 
@@ -159,7 +151,7 @@ def _time_of(value: Any, time_zone: str | None) -> time | datetime:
         with contextlib.suppress(ValueError):
             return time.fromisoformat(value.strip())
     moment = _coerce_datetime(value)
-    return _in_zone(moment, time_zone) if isinstance(moment, datetime) else time()
+    return in_zone(moment, time_zone) if isinstance(moment, datetime) else time()
 
 
 def format_datetime(
@@ -172,7 +164,7 @@ def format_datetime(
     """
     moment = _coerce_datetime(value)
     if isinstance(moment, datetime):
-        moment = _in_zone(moment, time_zone)
+        moment = in_zone(moment, time_zone)
     else:
         moment = datetime.combine(moment, time.min)
     return (
@@ -375,7 +367,7 @@ class RenderContext:
         """Format a date or datetime for the current locale."""
         moment = _coerce_datetime(value)
         if isinstance(moment, datetime):
-            moment = _in_zone(moment, self.time_zone)
+            moment = in_zone(moment, self.time_zone)
         return _babel_date(moment, format=style, locale=supported_locale(self.language))
 
     def number(self, value: Any) -> str:
