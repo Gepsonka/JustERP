@@ -176,6 +176,32 @@ async def test_a_company_does_not_wait_for_all_prints_of_another(
     assert (await _in_order([shop, other_shop])).index(other_shop.tenant_id) == 1
 
 
+async def test_my_files_shows_what_waits_on_the_queue(shop: Shop, typesetter: _Typesetter) -> None:
+    """The print in the making and the one behind it, until each is ready."""
+    made = await shop.format()
+
+    async def states() -> dict[str, str]:
+        answer = await shop.call(shop.admin, "GET", "/api/v1/my-files", status=200)
+        return {file["id"]: file["state"] for file in answer["items"]}
+
+    typesetter.holds = lambda _caller: True
+    async with _worker():
+        ids = []
+        for name in ("First", "Second"):
+            customer = await shop.customer(name)
+            ids.append((await shop.print(shop.admin, made["id"], customer["id"]))["job_id"])
+        async with asyncio.timeout(PATIENCE):
+            await typesetter.held.wait()
+        batch = await shop.render_batch(shop.admin, [customer["id"]])
+        ids.append(batch["batch_id"])
+        assert await states() == dict.fromkeys(ids, "waiting")
+        typesetter.go.set()
+        for job_id in ids[:2]:
+            assert await _ended(shop, job_id) == "done"
+        assert await _batch_ended(shop, ids[2]) == "done"
+        assert await states() == dict.fromkeys(ids, "ready")
+
+
 @asynccontextmanager
 async def _anonymization_that_fails(shop: Shop) -> AsyncIterator[None]:
     run = shop.db.transaction()
