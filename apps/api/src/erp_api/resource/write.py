@@ -373,6 +373,7 @@ async def ensure_settings_document(
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )
+    stored_custom = spec.fixed_defaults | stored_custom
     check_custom_values(entity_key, spec, stored_custom)
     row_values: dict[str, Any] = {
         "name": name,
@@ -608,6 +609,7 @@ async def create_document(
     stored_columns = coerce_column_values(
         entity_key, spec, stored_columns, column_types=column_types
     )
+    stored_custom = spec.fixed_defaults | stored_custom
     check_custom_values(entity_key, spec, stored_custom)
     # Last before the insert: a gap-free number locks its series until the
     # commit, so whatever a hook locks must be locked by now (issue #456).

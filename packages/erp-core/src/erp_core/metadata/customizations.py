@@ -31,8 +31,10 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
+from erp_core.custom_values import default_problem
 from erp_core.data.writes import NOW, Coalesce, update
 from erp_core.i18n.catalog import LocalizedText
+from erp_core.i18n.metadata_labels import select_choices
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.metadata.patches import FIELD_TYPES
 from erp_core.metadata.theme import validate_theme_override
@@ -308,6 +310,12 @@ def _validate_custom_field(payload: Any, *, source: str) -> dict[str, Any]:
     ):
         if flag in payload and type(payload[flag]) is not bool:
             raise _fail(source, f"custom_field {name!r} {flag!r} must be true or false")
+    problem = default_problem(field_type, payload.get("default"), select_choices(options))
+    if problem is not None:
+        message = f"custom_field {name!r} default: {problem}"
+        raise errors.ValidationError(
+            f"{source}: {message}", field_errors=[{"field": "default", "message": message}]
+        )
     return dict(payload)
 
 

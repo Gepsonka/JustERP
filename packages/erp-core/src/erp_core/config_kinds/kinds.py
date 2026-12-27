@@ -49,6 +49,7 @@ from erp_core.config_kinds.canonical import hash_canonical
 from erp_core.config_kinds.links import changed_values, check_links, new_link_field
 from erp_core.config_kinds.model import ApplyContext, ConfigKind
 from erp_core.config_kinds.registry import identify, register_config_kind
+from erp_core.custom_values import default_problem
 from erp_core.data.writes import (
     NOW,
     Excluded,
@@ -61,6 +62,7 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.db import EngineConnection, EngineTransaction
+from erp_core.i18n.metadata_labels import select_choices
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
 from erp_core.metadata.compiler import (
     CompiledEntity,
@@ -308,7 +310,7 @@ def _refuse_file_on_row(
         )
 
 
-async def _check_link_default(
+async def _check_default(
     ctx: ApplyContext,
     catalog: _Catalog,
     *,
@@ -317,10 +319,11 @@ async def _check_link_default(
     kind: str,
     payload: Mapping[str, Any],
 ) -> None:
-    """Hold a default that the item sets on a link field to the rule of a link.
+    """Hold a default that the item sets to its field's type, and on a link to a link's rule.
 
-    That is the ``default`` of a custom link field, and a ``default`` override
-    of a module's link field. One that is stored already is not looked at again.
+    That is a ``default`` override of a module's field, and the ``default`` of a
+    custom link field (the type of a custom field's default is part of its
+    payload). A link that is stored already is not looked at again.
     """
     name = str(payload.get("name" if kind == "custom_field" else "field"))
     if kind == "custom_field":
@@ -330,7 +333,16 @@ async def _check_link_default(
     elif kind == "property_override" and payload.get("property") == "default":
         document = await _base_document(ctx, catalog, entity_key)
         found = next((item for item in document.fields if item.name == name), None)
-        if found is None or found.type != "link":
+        if found is None:
+            return
+        problem = default_problem(found.type, payload.get("value"), select_choices(found.options))
+        if problem is not None:
+            message = f"default of {name!r}: {problem}"
+            raise errors.ValidationError(
+                f"config apply ({kind} on {target!r}): {message}",
+                field_errors=[{"field": "value", "message": message}],
+            )
+        if found.type != "link":
             return
         link, value = found, payload.get("value")
     else:
@@ -372,10 +384,16 @@ async def _check_customization(ctx: ApplyContext, data: Mapping[str, Any]) -> No
     entity_key = _resolve_entity(target, catalog.entities)
     if entity_key is None:
         return  # apply skips an item whose entity is gone
+    if kind == "custom_field":
+        from erp_core.metadata.customizations import validate_customization_payload
+
+        validate_customization_payload(
+            kind, payload, source=f"config apply (custom_field on {target!r})"
+        )
     if kind == "custom_field" and payload.get("type") in FILE_FIELD_TYPES:
         document = await _base_document(ctx, catalog, entity_key)
         _refuse_file_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
-    await _check_link_default(
+    await _check_default(
         ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=payload
     )
 
@@ -424,7 +442,7 @@ async def _validate_customization(
                 field_errors=[{"field": "name", "message": "field already exists"}],
             )
         _refuse_file_on_row(document, normalized, source=source)
-        await _check_link_default(
+        await _check_default(
             ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=normalized
         )
     elif kind == "property_override":
@@ -461,7 +479,7 @@ async def _validate_customization(
             ) from exc
         except Exception as exc:
             raise _wrap_patch_error(exc, field_name="value") from exc
-        await _check_link_default(
+        await _check_default(
             ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=normalized
         )
     elif kind == "view_patch":

@@ -412,6 +412,7 @@ async def _insert_child_rows(
     pending: list[dict[str, Any]] = []
     for offset, (_, values) in enumerate(rows):
         columns, custom = spec.split_storage(values)
+        custom = spec.fixed_defaults | custom
         # Child rows skip hooks, but range/encoding limits still need
         # field-named 400s instead of the ``DataError`` net (issue #277).
         columns = coerce_column_values(bundle.entity.key, spec, columns, column_types=column_types)
