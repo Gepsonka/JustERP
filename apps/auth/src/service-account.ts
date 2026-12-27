@@ -6,12 +6,17 @@
  * The engine decides: it gets the hash of the secret and answers with the
  * subject and the claims, or not at all. Every refusal is the same 401, so the
  * answer never tells whether the account exists, is disabled or has another
- * secret. The attempts per client address are limited like password sign-in.
+ * secret.
+ *
+ * Refused attempts count per client address, tokens per account. So programs
+ * behind one address don't use up each other's limit, and one with a wrong
+ * secret can still be stopped, as nobody knows yet whose it is.
  */
 import { createHash } from "node:crypto";
 import type { BetterAuthPlugin } from "better-auth";
-import { APIError, createAuthEndpoint } from "better-auth/api";
+import { APIError, createAuthEndpoint, getIP } from "better-auth/api";
 import { signJWT, type JwtOptions } from "better-auth/plugins/jwt";
+import { AttemptLimit, type AttemptRule } from "./attempt-limit.ts";
 
 /** Path of the public endpoint (under the BetterAuth base path). */
 export const SERVICE_ACCOUNT_TOKEN_PATH = "/service-account/token";
@@ -55,10 +60,19 @@ function invalidClient(): APIError {
   });
 }
 
+function tooMany(seconds: number): APIError {
+  return new APIError(
+    "TOO_MANY_REQUESTS",
+    { message: "Too many requests. Please try again later." },
+    { "X-Retry-After": String(seconds) },
+  );
+}
+
 /** The BetterAuth plugin serving the token endpoint. */
 export function serviceAccountPlugin(
   resolve: ServiceAccountResolver,
   jwtOptions: JwtOptions,
+  rule: AttemptRule,
 ): BetterAuthPlugin {
   return {
     id: "justerp-service-account",
@@ -72,9 +86,19 @@ export function serviceAccountPlugin(
           },
         },
         async (ctx) => {
+          const limit = new AttemptLimit(ctx.context.adapter, rule);
+          const headers = ctx.request ?? ctx.headers ?? new Headers();
+          const address = `${SERVICE_ACCOUNT_TOKEN_PATH}|address|${getIP(headers, ctx.context.options) ?? "unknown"}`;
+          const blocked = await limit.wait(address);
+          if (blocked !== null) throw tooMany(blocked);
+          const refuse = async (): Promise<APIError> => {
+            const wait = await limit.count(address);
+            return wait === null ? invalidClient() : tooMany(wait);
+          };
+
           const clientId = credential(ctx.body, "client_id");
           const clientSecret = credential(ctx.body, "client_secret");
-          if (clientId === null || clientSecret === null) throw invalidClient();
+          if (clientId === null || clientSecret === null) throw await refuse();
           let identity: ServiceIdentity | null;
           try {
             identity = await resolve(clientId, hashSecret(clientSecret));
@@ -88,7 +112,11 @@ export function serviceAccountPlugin(
               message: "Sign-in is not available right now",
             });
           }
-          if (identity === null) throw invalidClient();
+          if (identity === null) throw await refuse();
+          const wait = await limit.count(
+            `${SERVICE_ACCOUNT_TOKEN_PATH}|account|${identity.subject}`,
+          );
+          if (wait !== null) throw tooMany(wait);
           const now = Math.floor(Date.now() / 1000);
           const token = await signJWT(ctx, {
             options: jwtOptions,

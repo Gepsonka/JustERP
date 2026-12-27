@@ -1,5 +1,5 @@
 import type { ServiceAccount, ServiceAccountRecordType } from "@justerp/engine";
-import type { Page, Route } from "@playwright/test";
+import type { Locator, Page, Route } from "@playwright/test";
 import { customerMeta } from "../src/test/fixtures.js";
 import { stubAuth } from "./auth-stubs.js";
 import { expect, test } from "./hermetic.js";
@@ -11,6 +11,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
   {
     entity: "sales.SalesOrder",
     module: "sales",
+    module_label: "Sales",
     label: "Sales orders",
     actions: ["read", "create", "write", "submit"],
     field_levels: [],
@@ -19,6 +20,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
   {
     entity: "test.Customer",
     module: "test",
+    module_label: "Contacts",
     label: "Customers",
     actions: ["read", "create"],
     field_levels: [],
@@ -54,7 +56,7 @@ async function installBackend(page: Page): Promise<ServiceAccount[]> {
     json(route, 200, { items: [customer], next_cursor: null }),
   );
   await page.route("**/api/v1/resource/test.Customer/search**", (route) =>
-    json(route, 200, { items: [{ id: customer.id, name: "Blue Bakery" }] }),
+    json(route, 200, { items: [customer] }),
   );
 
   const base = "**/api/v1/access/service-accounts";
@@ -107,6 +109,24 @@ async function installBackend(page: Page): Promise<ServiceAccount[]> {
   return accounts;
 }
 
+/** What the select shows is not cut off, its arrow (about 20 px) included. */
+async function expectTextFits(select: Locator): Promise<void> {
+  const spare = await select.evaluate((box: HTMLSelectElement) => {
+    const style = getComputedStyle(box);
+    const text = document.createElement("span");
+    text.style.cssText = "position:absolute;white-space:pre";
+    text.style.font = style.font;
+    text.textContent = box.selectedOptions[0]?.label ?? "";
+    document.body.append(text);
+    const { width } = text.getBoundingClientRect();
+    text.remove();
+    return (
+      box.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight) - width - 20
+    );
+  });
+  expect(spare).toBeGreaterThanOrEqual(0);
+}
+
 /** Nothing sticks out to the side: a phone scrolls down only. */
 async function expectNoSidewaysScroll(page: Page): Promise<void> {
   const overflow = await page.evaluate(
@@ -143,6 +163,7 @@ for (const { device, viewport } of [
       await expectNoSidewaysScroll(page);
       await dialog.getByRole("button", { name: "Save account" }).click();
 
+      await expect(page.getByRole("button", { name: "New account" })).toBeFocused();
       const card = page.getByRole("region", { name: "Web shop" });
       await expect(card).toContainText("Sales orders: Read and Create");
       expect(accounts[0]).toMatchObject({
@@ -161,6 +182,7 @@ for (const { device, viewport } of [
       await expectNoSidewaysScroll(page);
       await page.getByRole("button", { name: "I have stored it" }).click();
       await expect(secret).toHaveCount(0);
+      await expect(card.getByRole("button", { name: "Issue a secret" })).toBeFocused();
       await expect(card).toContainText(`…${HINT}`);
       expect(await page.content()).not.toContain(SECRET);
       await page.reload();
@@ -172,6 +194,7 @@ for (const { device, viewport } of [
       await card.getByRole("button", { name: `Revoke the secret ending in ${HINT}` }).click();
       await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
       await expect(card).not.toContainText(`…${HINT}`);
+      await expect(card.getByRole("button", { name: "0 secrets" })).toBeFocused();
       expect(accounts[0]?.secrets).toEqual([]);
       await expectNoSidewaysScroll(page);
     });
@@ -186,10 +209,13 @@ test.describe("in Hungarian on phones", () => {
     test(`the dialog fits into ${width} px`, async ({ page }) => {
       await page.setViewportSize({ width, height: 812 });
       await installBackend(page);
-      const items = RECORD_TYPES.map((type) => ({
+      const long = RECORD_TYPES.map((type) => ({
         ...type,
         label: `${type.label} – beszerzési ajánlatkérés tételei`,
       }));
+      // One of the longest names there is.
+      const real = { ...RECORD_TYPES[1], entity: "test.Entry", label: "Bankszámlakivonat-tétel" };
+      const items = [...long, real];
       await page.route("**/api/v1/access/service-accounts/record-types", (route) =>
         json(route, 200, { items }),
       );
@@ -204,7 +230,11 @@ test.describe("in Hungarian on phones", () => {
       const overflow = () => dialog.evaluate((box) => box.scrollWidth - box.clientWidth);
       await dialog.getByLabel("Név").fill("Webáruház");
       expect(await overflow()).toBeLessThanOrEqual(0);
-      await dialog.locator("#scope-add").selectOption("sales.SalesOrder");
+      const types = dialog.locator("#scope-add");
+      await expectTextFits(types);
+      await types.selectOption("test.Entry");
+      await expectTextFits(types);
+      await types.selectOption("sales.SalesOrder");
       await save.click();
       await expect(dialog.getByRole("alert")).toContainText("még nincs hozzáadva");
       expect(await overflow()).toBeLessThanOrEqual(0);

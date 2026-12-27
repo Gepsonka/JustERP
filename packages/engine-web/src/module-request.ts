@@ -5,7 +5,13 @@
  * lint refuses it in `modules/<name>/frontend/src`.
  */
 import { useEffect, useState } from "react";
-import { ApiError, createApiClient, moduleRouteError, type ApiClient } from "./api-client.js";
+import {
+  ApiError,
+  createApiClient,
+  moduleRouteError,
+  readAnswer,
+  type ApiClient,
+} from "./api-client.js";
 import { kernelText } from "./i18n/catalog.js";
 import { isAnswerMissing, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
 import { useSessionStore } from "./store/session.js";
@@ -41,8 +47,7 @@ export async function fetchModuleRoute(path: string, init?: RequestInit): Promis
 
 /** The JSON answer of a module route (`/api/v1/...`); `{}` when it sends none. */
 export async function callModuleRoute<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetchModuleRoute(path, init);
-  const body: unknown = await response.json().catch(() => null);
+  const body = await readAnswer(await fetchModuleRoute(path, init));
   return (typeof body === "object" && body !== null ? body : {}) as T;
 }
 
@@ -62,7 +67,7 @@ async function postWithKey(path: string, body: string, key: string): Promise<Key
     headers: { "Idempotency-Key": key },
   });
   return {
-    body: await response.json().catch(() => ({})),
+    body: (await response.json()) as unknown,
     replayed: response.headers.get("Idempotent-Replay") === "true",
   };
 }

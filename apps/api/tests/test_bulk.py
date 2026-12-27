@@ -316,6 +316,38 @@ async def test_bulk_non_atomic_returns_per_item_results(seed: dict[str, Any]) ->
     assert {item["company_name"] for item in listed.json()["items"]} == {"Kept", "Also kept"}
 
 
+@pytest.mark.parametrize("wrong", [{"company_name": "a\x00b"}, {"company_name\ud800": "x"}])
+async def test_text_that_cant_be_stored_is_the_answer_of_its_own_item(
+    seed: dict[str, Any], wrong: dict[str, Any]
+) -> None:
+    app = _app_for(seed["tenant_a"])
+
+    async def bulk(items: list[Any], query: str = "", **more: Any) -> httpx.Response:
+        return await _request(
+            app,
+            "POST",
+            f"/api/v1/resource/{COMPANY}/bulk{query}",
+            content=json.dumps({"mode": "create", "items": items, **more}),
+        )
+
+    partly = await bulk([{"company_name": "Kept"}, wrong], "?atomic=false")
+    assert partly.status_code == 207, partly.text
+    assert [item and item["company_name"] for item in partly.json()["items"]] == ["Kept", None]
+    [error] = partly.json()["errors"]
+    assert (error["index"], error["status"]) == (1, 400)
+    assert error["errors"][0]["code"] == "unstorable_text"
+
+    refused = await bulk([{"company_name": "Not kept"}, wrong])
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "unstorable_text"
+    # Beside the items it is the request that is wrong.
+    whole = await bulk([{"company_name": "Not kept"}], "?atomic=false", note="a\x00b")
+    assert whole.status_code == 400, whole.text
+
+    listed = await _request(app, "GET", f"/api/v1/resource/{COMPANY}")
+    assert {item["company_name"] for item in listed.json()["items"]} == {"Kept"}
+
+
 async def test_bulk_non_atomic_reports_stale_version_per_item(seed: dict[str, Any]) -> None:
     app = _app_for(seed["tenant_a"])
     doc = (

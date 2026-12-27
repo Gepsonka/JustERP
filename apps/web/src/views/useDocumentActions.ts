@@ -315,9 +315,11 @@ type StartOver =
   | { kind: "lifecycle"; action: LifecycleAction; reason?: string }
   | { kind: "transition"; action: string; comment?: string };
 
-/** What "Try again" does after a failure, and why it is offered. */
+/** What the button next to a failure does, and why it is offered: "Try again", but for one case. */
 type Retry = { text: string } & (
   | { what: "save" }
+  /** A new record that is there already, and was changed by somebody else: goes there. */
+  | { what: "open"; path: string }
   /** Nothing was done. */
   | { what: "startOver"; wish: StartOver }
   /** Nobody knows whether it was done: asks for the answer, and changes nothing else until then. */
@@ -329,18 +331,15 @@ function updatesOf(
   entity: string,
   id: string | null,
 ): RepeatSafeUpdate<Record<string, unknown>, Document> {
-  const { userId } = useSessionStore.getState();
-  return id === null
-    ? new RepeatSafeUpdate(
-        (values, version) => getApi().patchSettings(entity, { ...values, version }),
-        () => getApi().getSettings(entity),
-        userId,
-      )
-    : new RepeatSafeUpdate(
-        (values, version) => getApi().updateDocument(entity, id, { ...values, version }),
-        () => getApi().getDocument(entity, id),
-        userId,
-      );
+  return new RepeatSafeUpdate((values, version, idempotencyKey) =>
+    id === null
+      ? getApi().patchSettings(entity, { ...values, version }, { idempotencyKey })
+      : getApi().updateDocument(entity, id, { ...values, version }, { idempotencyKey }),
+  );
+}
+
+function recordPath(entity: string, id: unknown): string {
+  return `/app/${entity}/${encodeURIComponent(String(id))}`;
 }
 
 /** A new record, of which an earlier attempt without an answer had gone through after all. */
@@ -668,21 +667,11 @@ export function useDocumentActions({
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       return;
     }
-    if (updates.isOwn(doc)) {
-      // The user's own save, whose answer got lost. What is in the form may
-      // be newer: an edit that is not in the stored record stays.
-      updates.forget();
-      dropRetry();
-      setConflict(false);
-      const before = form.formState.defaultValues ?? {};
-      const stored = documentValues(meta, doc);
-      adoptSaved(doc, currentVersion ?? 0, (field, value) => {
-        const text = wireText(field, value);
-        return (
-          text !== wireText(field, before[field.name]) &&
-          text !== wireText(field, stored[field.name])
-        );
-      });
+    if (isDirty && updates.isOpen) {
+      // Whose change this is, the API tells at the next save: the user's own,
+      // whose answer got lost, or somebody else's. The edits stay until then.
+      takeHeld.current = false;
+      lastServerDoc.current = undefined;
       return;
     }
     if (isDirty || (heldBack && !takeHeld.current)) {
@@ -698,6 +687,7 @@ export function useDocumentActions({
     syncedVersion.current = version;
     setCurrentVersion(version);
     dropRetry();
+    updates.forget();
     reset(documentValues(meta, doc));
     // Their state is on screen now, also when it arrived after a Discard.
     setConflict(false);
@@ -718,9 +708,6 @@ export function useDocumentActions({
     meta,
     reset,
     updates,
-    currentVersion,
-    form,
-    adoptSaved,
     dropRetry,
   ]);
 
@@ -834,6 +821,7 @@ export function useDocumentActions({
   async function tryAgain(): Promise<void> {
     if (retry === null) return;
     if (retry.what === "save") return save();
+    if (retry.what === "open") return void navigate(retry.path);
     if (retry.what === "startOver") {
       const { wish } = retry;
       return wish.kind === "lifecycle"
@@ -982,9 +970,14 @@ export function useDocumentActions({
         if (stray.length > 0) setServerError(stray.join(" "));
         return null;
       }
-      // A record that is not there yet was changed by nobody.
-      if (isVersionConflict(refused) && (settingsMode || documentId !== null)) setConflict(true);
-      else setServerError(refused.message);
+      const found = createdEarlier.current;
+      if (!isVersionConflict(refused)) setServerError(refused.message);
+      else if (settingsMode || documentId !== null) setConflict(true);
+      else if (found === null) setServerError(refused.message);
+      else {
+        const path = recordPath(entity, found.record.id);
+        setRetry({ what: "open", text: t("write.earlier_changed"), path });
+      }
       return null;
     }
   }
@@ -1008,11 +1001,12 @@ export function useDocumentActions({
       const changes = submitPayload(meta, values, found.sent);
       return await found.updates.run(changes, Number(found.record.version));
     } catch (caught) {
-      // Whoever gives up now should know that there is a record.
-      if (!found.told) {
+      // Whoever gives up now should know that there is a record. After a
+      // conflict the form says so itself.
+      if (!found.told && !isVersionConflict(caught)) {
         pushToast({ title: t("write.earlier_done"), variant: "info", stays: true });
+        found.told = true;
       }
-      found.told = true;
       throw caught;
     }
   }
@@ -1029,7 +1023,7 @@ export function useDocumentActions({
       if (typeof id === "string" && id !== "") {
         // Saved just now, on the way to its own page: nothing to ask about.
         forgetUnsavedChanges();
-        void navigate(`/app/${entity}/${encodeURIComponent(id)}`, { replace: true });
+        void navigate(recordPath(entity, id), { replace: true });
       }
     }
   }
@@ -1088,7 +1082,7 @@ export function useDocumentActions({
         afterSuccess: (saved) => {
           const nextId: unknown = saved.id;
           if (typeof nextId === "string" && nextId !== "") {
-            void navigate(`/app/${entity}/${encodeURIComponent(nextId)}`, { replace: false });
+            void navigate(recordPath(entity, nextId), { replace: false });
           }
           return Promise.resolve();
         },
@@ -1160,6 +1154,7 @@ export function useDocumentActions({
     lifecycleStatus,
     announcement,
     tryAgain: retry === null ? null : tryAgain,
+    tryAgainLabel: t(retry?.what === "open" ? "write.open_record" : "form.lifecycle.retry"),
     unsettled,
     refreshNonce,
     userId,

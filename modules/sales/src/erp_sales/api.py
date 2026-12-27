@@ -144,7 +144,7 @@ router = APIRouter()
         409: {"description": "Quotation already converted to a sales order"},
     },
 )
-@repeat_safe
+@repeat_safe(ORDER_KEY)
 async def make_order(
     quotation_id: UUID,
     body: MakeOrderRequest,
@@ -242,7 +242,7 @@ async def _read_order(engine: EngineHandle, order_id: UUID) -> dict[str, Any]:
         409: {"description": "Order is fully delivered"},
     },
 )
-@repeat_safe
+@repeat_safe(DELIVERY_KEY)
 async def make_delivery(
     order_id: UUID,
     body: MakeDeliveryRequest,

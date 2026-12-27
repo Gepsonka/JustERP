@@ -1542,7 +1542,7 @@ Request body: `CustomFieldCreate`
 | Status | Description |
 | --- | --- |
 | `201` | Successful Response |
-| `400` | Invalid name, type, label, or options. |
+| `400` | Invalid name, type, label, or options, or records have values of a deleted field of this name with another type. |
 | `403` | Missing the Tenant Admin role. |
 | `404` | Unknown entity. |
 | `422` | Validation Error |
@@ -1590,6 +1590,54 @@ Tags: `customization`
 | `204` | Successful Response |
 | `403` | Missing the Tenant Admin role. |
 | `404` | Unknown entity or field. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/custom-fields/{field_name}/clear-values`
+
+### `POST /api/v1/meta/{entity}/custom-fields/{field_name}/clear-values`
+
+Clear the values of a deleted custom field
+
+Operation ID: `clear_custom_field_values_api_v1_meta__entity__custom_fields__field_name__clear_values_post`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `field_name` | path | yes | `string` |
+
+Request body: `ClearCustomFieldValues`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | The field exists; delete it first. |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity. |
+| `409` | Another number of records has a value now. |
+| `422` | Validation Error |
+
+## `/api/v1/meta/{entity}/custom-fields/{field_name}/values`
+
+### `GET /api/v1/meta/{entity}/custom-fields/{field_name}/values`
+
+Count the records with a value under a custom field name
+
+Operation ID: `count_custom_field_values_api_v1_meta__entity__custom_fields__field_name__values_get`
+
+Tags: `customization`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `field_name` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | Missing the Tenant Admin role. |
+| `404` | Unknown entity. |
 | `422` | Validation Error |
 
 ## `/api/v1/meta/{entity}/customizations`
@@ -2719,6 +2767,7 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
 | `If-Match` | header | no | `string \| null` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -3091,6 +3140,7 @@ Tags: `settings`
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |

@@ -522,7 +522,8 @@ class Recipe:
     submitted: Callable[[World], Awaitable[dict[str, Any]]]
     #: Fields the amendment is meant to start over, and why.
     changed: Changed
-    #: Fields that hold their default on the original too, and why.
+    #: Fields that hold their default on the original too, and why
+    #: (``table.field`` for a row's).
     left_default: dict[str, str]
 
 
@@ -530,6 +531,10 @@ FULFILMENT = "the lifecycle moves the status; a new draft starts as Draft"
 STOCK_POSTING = "links the stock posted on submit; a draft has posted none"
 LATEST_RATE = "who approves goes by the latest quote, not by a rate from the past (#426)"
 TAX_ACCOUNT = "resolved and stamped on the tax rows by the submit"
+INVOICE_DEFAULTS = {
+    "outstanding_amount": "open amount: nothing is owed on a cancelled invoice",
+    "lines.reverse_charge": "only a country's tax module knows it, and none is enabled here",
+}
 
 RECIPES: dict[str, Recipe] = {
     "accounting.JournalEntry": Recipe(
@@ -551,12 +556,12 @@ RECIPES: dict[str, Recipe] = {
     "invoicing.SalesInvoice": Recipe(
         _sales_invoice,
         {"status": ("Draft", FULFILMENT), "tax_breakdown.tax_account": (None, TAX_ACCOUNT)},
-        {"outstanding_amount": "open amount: nothing is owed on a cancelled invoice"},
+        INVOICE_DEFAULTS,
     ),
     "invoicing.PurchaseInvoice": Recipe(
         _purchase_invoice,
         {"status": ("Draft", FULFILMENT), "tax_breakdown.tax_account": (None, TAX_ACCOUNT)},
-        {"outstanding_amount": "open amount: nothing is owed on a cancelled invoice"},
+        INVOICE_DEFAULTS,
     ),
     "payments.PaymentEntry": Recipe(
         _payment_entry,
@@ -638,7 +643,7 @@ async def test_amendment_matches_its_original(
         for name, field in fields.items()
         if field["type"] != "table" and _is_default(cancelled[name], field)
     }
-    assert untested == set(recipe.left_default)
+    assert untested == {name for name in recipe.left_default if "." not in name}
     for name, field in fields.items():
         if name in recipe.changed:
             expected, reason = recipe.changed[name]
@@ -670,7 +675,9 @@ def _compare_rows(
     ], table
     if field.get("read_only"):
         return  # server-computed rows: compared, but not the recipe's to fill
-    for child in ENTITIES[field["target"]]["fields"]:
-        assert any(not _is_default(row[child["name"]], child) for row in original), (
-            f"{table}.{child['name']} holds only its default"
-        )
+    untested = {
+        f"{table}.{child['name']}"
+        for child in ENTITIES[field["target"]]["fields"]
+        if all(_is_default(row[child["name"]], child) for row in original)
+    }
+    assert untested == {name for name in recipe.left_default if name.startswith(f"{table}.")}

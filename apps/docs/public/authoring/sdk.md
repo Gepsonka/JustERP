@@ -110,19 +110,19 @@ makes one call, not fifty.
 
 The services first-party modules provide for each other:
 
-| Service                            | Owner          | Answers                                                                                        | Callers                      |
-| ---------------------------------- | -------------- | ---------------------------------------------------------------------------------------------- | ---------------------------- |
-| `masterdata.currency`              | masterdata     | rounding rules of active currency codes, quotes by code, conversion                            | invoicing, sales, purchasing |
-| `masterdata.uom`                   | masterdata     | which unit symbols are active, conversion                                                      | inventory                    |
-| `accounting.accounts`              | accounting     | live accounts by id, the first leaf for a role, a voucher's party leg                          | invoicing, payments          |
-| `accounting.posting`               | accounting     | balanced voucher posting, balances, statements                                                 | invoicing, payments          |
-| `inventory.items`                  | inventory      | live items by id (name, UOM)                                                                   | purchasing, invoicing        |
-| `inventory.stock`                  | inventory      | stock balances, a stock entry's state                                                          | sales                        |
-| `crm.customers`                    | crm            | customer display names                                                                         | sales                        |
-| `sales.invoice_sources`            | sales          | orders and delivery notes as invoice sources: headers, lines, row locks, links, customer names | invoicing                    |
-| `purchasing.invoice_sources`       | purchasing     | orders and receipts as invoice sources, supplier names                                         | invoicing                    |
-| `printing.formats`                 | printing       | seed a module's default print formats                                                          | sales, purchasing            |
-| `config.export` (feature callable) | config_as_code | the tenant's configuration export                                                              | compliance                   |
+| Service                            | Owner          | Answers                                                                                        | Callers                                |
+| ---------------------------------- | -------------- | ---------------------------------------------------------------------------------------------- | -------------------------------------- |
+| `masterdata.currency`              | masterdata     | rounding rules of active currency codes, quotes by code, conversion                            | invoicing, sales, purchasing           |
+| `masterdata.uom`                   | masterdata     | which unit symbols are active, conversion                                                      | inventory                              |
+| `accounting.accounts`              | accounting     | live accounts by id, the first leaf for a role, a voucher's party leg                          | invoicing, payments                    |
+| `accounting.posting`               | accounting     | balanced voucher posting, balances, statements                                                 | invoicing, payments                    |
+| `inventory.items`                  | inventory      | live items by id (name, UOM)                                                                   | purchasing, invoicing                  |
+| `inventory.stock`                  | inventory      | stock balances, a stock entry's state                                                          | sales                                  |
+| `crm.customers`                    | crm            | customer display names                                                                         | sales                                  |
+| `sales.invoice_sources`            | sales          | orders and delivery notes as invoice sources: headers, lines, row locks, links, customer names | invoicing                              |
+| `purchasing.invoice_sources`       | purchasing     | orders and receipts as invoice sources, supplier names                                         | invoicing                              |
+| `printing.formats`                 | printing       | seed a module's default print formats                                                          | sales, purchasing, invoicing, payments |
+| `config.export` (feature callable) | config_as_code | the tenant's configuration export                                                              | compliance                             |
 
 All of them are internal services; none returns records to a user.
 
@@ -319,11 +319,17 @@ API](../api/conventions.md#idempotency):
 
 ```python
 @router.post("/orders/{order_id}/make-invoice", status_code=201)
-@repeat_safe
+@repeat_safe({"invoice": SALES_INVOICE, "order": SALES_ORDER})
 async def make_invoice(
     order_id: UUID, body: MakeInvoice, tx: TransactionContext
 ) -> MadeInvoice: ...
 ```
+
+The argument names the entity of every record in the answer, by its name there
+(or only the entity, if the answer is itself a record). `"{kind}"` stands for the
+entity in the path parameter `kind`. A repeated request checks them as a read
+does: the caller may have lost a right since. An answer with a record that is not
+named is an error. `erp_core.testing.check_repeated_post` tests all of this.
 
 The route must do its writes in the request's transaction. Its answer is what
 the return type says, or a `JSONResponse`. On the web side call it with
@@ -331,6 +337,20 @@ the return type says, or a `JSONResponse`. On the web side call it with
 is an answer, also when the dialog was closed in between, and says so when an
 earlier attempt had gone through. It works for creating a record
 (`/api/v1/resource/...`) as well.
+
+`row_to_document(row, spec)` needs the spec since SDK 1.16.0: a stored custom
+value that does not fit its field's type is `None`. A deleted custom field
+leaves its values in the `custom` column. A module that works on stored rows asks
+`await sdk.live_custom_fields(connection, tenant_id=..., entity_key=...)`
+(since SDK 1.16.0), which returns the custom fields there are, each with the time
+the tenant added it (`None` for a module's own). A value under another name
+belongs to a deleted field, and so does one in the history from before that time.
+
+`await sdk.lock_records(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.16.0) holds records until your transaction ends. Call it before you
+read values that you write back later, or you overwrite what somebody saves in
+between. It locks documents before child rows, as a save does, so the two do not
+wait for each other. Lock everything with one call.
 
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 

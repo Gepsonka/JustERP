@@ -12,6 +12,10 @@ Date: 2026-10-31 · Status: accepted · Issue: #173
 > **Decision 4 changed by issue #474 (2026-12-26).** Statistics never cast
 > values: only text fields have them. The old object cast the values of every
 > tenant to the type one tenant had chosen.
+>
+> **Decision 3 changed by issues #482 and #505 (2026-12-26).** The expression
+> is `JSON_VALUE` instead of a cast, a deleted field's index goes at once, and
+> a field index has the 5-second limit too.
 
 ## Context
 
@@ -107,7 +111,7 @@ latency if done inline.
 - Definition: partial btree on the exact expression of the filter, with the
   predicate `tenant_id = '<tenant>' AND <expression> IS NOT NULL`. The
   expression is `(custom ->> 'field')` for the text family and
-  `CASE WHEN tenant_id = '<tenant>' THEN CAST(custom ->> 'field' AS ...) END`
+  `CASE WHEN tenant_id = '<tenant>' THEN JSON_VALUE(custom, 'strict $."field"' RETURNING ...) END`
   for the rest. One function, `erp_core.custom_values.custom_value`, builds it
   for the index and for every query. In a query the tenant is a parameter;
   Postgres plans each statement with its values, so the two match.
@@ -120,6 +124,13 @@ latency if done inline.
   tenant. `CASE` evaluates the cast only for the tenant's own rows. The tenant
   SQL guard finds the usual casts of a custom value made any other way: it fails
   them in tests and CI, and logs them in production.
+- Why `JSON_VALUE` and not a cast (#482): it gives NULL for a value that does
+  not fit the type, where a cast fails the whole statement. The path also leaves
+  out what Postgres can read but an answer cannot hold, such as `NaN`,
+  `infinity` or the year 12026. Reading 500,000 rows took 85 ms against 83 ms
+  for a whole number, 205 ms against 111 ms for a decimal, and 250 ms against
+  202 ms for a date (26 December 2026). An index with the older cast is not used
+  by any query: drop it and create it again.
 - Types: text family, numbers, `check` and `link`. A `date`, `datetime` or
   `time` field is refused and never proposed: reading a date from text depends
   on session settings, and Postgres indexes only expressions that do not. Such
@@ -155,8 +166,14 @@ latency if done inline.
 - Lifecycle: `ensure` registers the index in `core.managed_index` (every
   engine-managed index is attributable; drop functions refuse unmanaged
   names). Column-field indexes are dropped by the metadata sync when the
-  field is deactivated; custom-field orphans (customization removed,
-  tenant gone) are dropped by the worker job.
+  field is deactivated. The index of a custom field is dropped by a worker job
+  right after the field is deleted (`core.drop_custom_field_index`); the nightly
+  job drops what is left (the table was busy, tenant gone). An index whose field
+  was created again with another type is replaced. Two clean-ups can run at once:
+  an index the other one dropped is done.
+- Field indexes in the metadata sync: one that is registered and present takes no
+  lock on the table. A new one waits 5 seconds at most, then the sync fails with
+  "try again" and the module's upgrade can be repeated (#505).
 - Access: `erp_core.data.components` declares who may touch the index
   registry: the worker and the platform components, never the engine that
   serves requests.
@@ -330,7 +347,7 @@ Link fields were not part of that measurement.
 ## Consequences
 
 - New tables automatically carry the three index families.
-- Metadata sync performs idempotent `CREATE INDEX` per flagged field
+- Metadata sync creates the missing index of each flagged field
   (fast on empty/small tables; large-module upgrades follow the runbook).
 - The worker proposes, the admin disposes: custom-field index coverage
   grows through an auditable proposal table, never implicitly.

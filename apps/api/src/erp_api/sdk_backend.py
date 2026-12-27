@@ -66,6 +66,7 @@ from erp_api.resource.filters import (
     _resolve_link_column,
     _resolve_sort,
 )
+from erp_api.resource.replays import readable_answer
 from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
@@ -266,8 +267,8 @@ class ApiEngineBackend(EngineBackend):
         return _filter_fields(_write_spec(spec), table_alias=table_alias)
 
     @override
-    def row_to_document(self, row: Any) -> dict[str, Any]:
-        return _row_to_document(row)
+    def row_to_document(self, row: Any, spec: WriteSpec) -> dict[str, Any]:
+        return _row_to_document(row, _write_spec(spec))
 
     @override
     async def record_clause(
@@ -463,14 +464,17 @@ class ApiEngineBackend(EngineBackend):
     async def run_once[T](
         self,
         request: Request,
+        engine: EngineHandle,
         ctx: RequestContext,
-        tx: EngineTransaction,
+        *,
         run: Callable[[], Awaitable[T]],
         stored: Callable[[T], tuple[int, Any]],
+        records: str | Mapping[str, str],
     ) -> T | JSONResponse:
-        key, replay = await idempotency.claim_for_request(request, ctx, tx, await request.body())
+        tx, raw = engine.tx, await request.body()
+        key, replay = await idempotency.claim_for_request(request, ctx, tx, raw)
         if replay is not None:
-            return idempotency.replay_response(replay)
+            return idempotency.replay_response(await readable_answer(engine, records, replay))
         result = await run()
         if key is not None:
             status_code, body = stored(result)

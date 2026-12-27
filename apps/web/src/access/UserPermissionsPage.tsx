@@ -25,7 +25,7 @@ import {
   TableRow,
 } from "@justerp/ui";
 import { Plus, Trash2, Users } from "lucide-react";
-import { useState, type SyntheticEvent, type JSX } from "react";
+import { useRef, useState, type SyntheticEvent, type JSX } from "react";
 import { useNavigation } from "../engine/navigation.js";
 import { RecordPicker } from "./RecordPicker.js";
 import {
@@ -35,6 +35,7 @@ import {
   useTenantMembers,
   useUserPermissions,
 } from "./useAccess.js";
+import { useReturnFocus } from "./useReturnFocus.js";
 
 /** Entities the restriction may target (readable `/app/{entity}` entries). */
 function useLinkableEntities(): string[] {
@@ -50,11 +51,13 @@ function RestrictionDialog({
   entities,
   open,
   onOpenChange,
+  onCloseAutoFocus,
 }: {
   members: TenantMember[];
   entities: string[];
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  onCloseAutoFocus: (event: Event) => void;
 }): JSX.Element {
   const { t } = useI18n();
   const createPermission = useCreateUserPermission();
@@ -122,7 +125,10 @@ function RestrictionDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent aria-label={t("access.user_permissions.dialog_label")}>
+      <DialogContent
+        aria-label={t("access.user_permissions.dialog_label")}
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>{t("access.user_permissions.dialog_title")}</DialogTitle>
           <DialogDescription>{t("access.user_permissions.dialog_hint")}</DialogDescription>
@@ -209,7 +215,14 @@ function RestrictionDialog({
               ))}
             </select>
           </div>
-          <RecordPicker id="up-value" entity={entity} value={value} onPick={(id) => setValue(id)} />
+          <RecordPicker
+            // What was found belongs to one record type.
+            key={entity}
+            id="up-value"
+            entity={entity}
+            value={value}
+            onPick={setValue}
+          />
           <label
             htmlFor="up-apply-all"
             className="flex min-h-[44px] cursor-pointer items-center gap-2 text-sm"
@@ -279,6 +292,8 @@ export function UserPermissionsPage(): JSX.Element {
   const [dialogOpen, setDialogOpen] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState<UserPermission | null>(null);
   const [filterUser, setFilterUser] = useState("");
+  const addButton = useRef<HTMLButtonElement>(null);
+  const focus = useReturnFocus(addButton);
 
   if (membersQuery.isPending || permissionsQuery.isPending) {
     return (
@@ -341,8 +356,12 @@ export function UserPermissionsPage(): JSX.Element {
             ))}
           </select>
           <Button
+            ref={addButton}
             size="sm"
-            onClick={() => setDialogOpen(true)}
+            onClick={(event) => {
+              focus.openedBy(event.currentTarget);
+              setDialogOpen(true);
+            }}
             aria-label={t("access.user_permissions.dialog_label")}
           >
             <Plus className="size-4" aria-hidden="true" />
@@ -407,7 +426,10 @@ export function UserPermissionsPage(): JSX.Element {
                         aria-label={t("access.user_permissions.remove_label", {
                           entity: row.entity_key,
                         })}
-                        onClick={() => setConfirmDelete(row)}
+                        onClick={(event) => {
+                          focus.openedBy(event.currentTarget);
+                          setConfirmDelete(row);
+                        }}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
                       </Button>
@@ -425,6 +447,7 @@ export function UserPermissionsPage(): JSX.Element {
           entities={entities}
           open={dialogOpen}
           onOpenChange={setDialogOpen}
+          onCloseAutoFocus={focus.onCloseAutoFocus}
         />
       )}
       <ConfirmDialog
@@ -436,8 +459,11 @@ export function UserPermissionsPage(): JSX.Element {
         description={t("access.user_permissions.remove_description")}
         confirmLabel={t("access.user_permissions.remove_confirm")}
         onConfirm={() => {
-          if (confirmDelete !== null) deletePermission.mutate(confirmDelete.id);
+          if (confirmDelete !== null) {
+            deletePermission.mutate(confirmDelete.id, { onSuccess: focus.afterwards });
+          }
         }}
+        onCloseAutoFocus={focus.onCloseAutoFocus}
       />
     </Card>
   );

@@ -34,7 +34,7 @@ and a store that does not know about the account grants it nothing.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from typing import Any, Final
 from uuid import UUID
@@ -644,6 +644,51 @@ def _parse_tenant_record_rule(payload: Mapping[str, Any], *, source: str) -> Ten
     )
 
 
+def _bundle_from_rows(
+    entity_key: str,
+    module_rows: Sequence[PermissionRow],
+    entity: Any,
+    customizations: Sequence[Any],
+) -> PermissionBundle:
+    """The bundle of one entity from its rows; ``entity`` is ``None`` for an unknown one."""
+    tenant_permission_rules: list[TenantPermissionRule] = []
+    tenant_record_rules: list[TenantRecordRule] = []
+    for item in customizations:
+        source = f"tenant customization {item['id']}"
+        payload = _coerce_json(item["payload"])
+        if item["kind"] == "permission_rule":
+            tenant_permission_rules.append(_parse_tenant_permission_rule(payload, source=source))
+        else:
+            tenant_record_rules.append(_parse_tenant_record_rule(payload, source=source))
+    module_rules = [
+        RecordRule(
+            entity_key=entity_key,
+            roles=tuple(str(item) for item in (rule["roles"] or [])),
+            apply_to=frozenset(str(item) for item in (rule["apply_to"] or [])),
+            filter=rule["filter"],
+        )
+        for rule in (_coerce_json(entity["rules"]) if entity is not None else [])
+    ]
+    tenant_rules = [
+        RecordRule(
+            entity_key=rule.entity_key,
+            roles=rule.roles,
+            apply_to=rule.apply_to,
+            filter=rule.filter,
+        )
+        for rule in tenant_record_rules
+    ]
+    return PermissionBundle(
+        entity_key=entity_key,
+        is_child=entity is not None and bool(entity["is_child"]),
+        parents=tuple(entity["parents"] or ()) if entity is not None else (),
+        module=str(entity["module"]) if entity is not None else None,
+        people_only=bool(entity["people_only"]) if entity is not None else False,
+        permissions=tuple(apply_tenant_permission_rules(module_rows, tenant_permission_rules)),
+        record_rules=(*module_rules, *tenant_rules),
+    )
+
+
 @dataclass
 class PermissionStore:
     """Per-request loader: module rows plus this tenant's customizations.
@@ -757,78 +802,58 @@ class PermissionStore:
         self, connection: EngineConnection, *, tenant_id: UUID, entity_key: str
     ) -> PermissionBundle:
         """The grants of every role on one entity, tenant rules folded in."""
-        cache_key = (str(tenant_id), entity_key)
-        cached = self._role_bundles.get(cache_key)
-        if cached is not None:
-            return cached
-        module_rows = [
-            PermissionRow(
-                entity_key=str(record["entity_key"]),
-                role=str(record["role"]),
-                permlevel=int(record["permlevel"]),
-                rights=frozenset(right for right, column in _RIGHT_COLUMNS if bool(record[column])),
-                if_owner=bool(record["if_owner"]),
+        await self.read_ahead(connection, tenant_id=tenant_id, entity_keys=[entity_key])
+        return self._role_bundles[str(tenant_id), entity_key]
+
+    async def read_ahead(
+        self, connection: EngineConnection, *, tenant_id: UUID, entity_keys: Collection[str]
+    ) -> None:
+        """Read the grants on many entities with the queries of one.
+
+        For a caller that asks :meth:`for_entity` about a long list next.
+        """
+        tenant = str(tenant_id)
+        wanted = [key for key in entity_keys if (tenant, key) not in self._role_bundles]
+        if not wanted:
+            return
+        module_rows: dict[str, list[PermissionRow]] = {key: [] for key in wanted}
+        for record in await connection.fetch(
+            "SELECT entity_key, role, permlevel, if_owner,"
+            " can_read, can_write, can_create, can_delete,"
+            " can_submit, can_cancel, can_amend, can_email,"
+            " can_report, can_import, can_export, can_print,"
+            " can_share, can_set_user_permissions"
+            " FROM meta.permission WHERE entity_key = ANY($1::text[]) AND is_active",
+            wanted,
+        ):
+            module_rows[record["entity_key"]].append(
+                PermissionRow(
+                    entity_key=str(record["entity_key"]),
+                    role=str(record["role"]),
+                    permlevel=int(record["permlevel"]),
+                    rights=frozenset(
+                        right for right, column in _RIGHT_COLUMNS if bool(record[column])
+                    ),
+                    if_owner=bool(record["if_owner"]),
+                )
             )
-            for record in await connection.fetch(
-                "SELECT entity_key, role, permlevel, if_owner,"
-                " can_read, can_write, can_create, can_delete,"
-                " can_submit, can_cancel, can_amend, can_email,"
-                " can_report, can_import, can_export, can_print,"
-                " can_share, can_set_user_permissions"
-                " FROM meta.permission WHERE entity_key = $1 AND is_active",
-                entity_key,
-            )
-        ]
-        entity = await connection.fetchrow(_ENTITY_ACCESS_SQL, entity_key, tenant_id)
-        module_rules = [
-            RecordRule(
-                entity_key=entity_key,
-                roles=tuple(str(item) for item in (rule["roles"] or [])),
-                apply_to=frozenset(str(item) for item in (rule["apply_to"] or [])),
-                filter=rule["filter"],
-            )
-            for rule in (_coerce_json(entity["rules"]) if entity is not None else [])
-        ]
-        customizations = await connection.fetch(
+        entities = {
+            record["key"]: record
+            for record in await connection.fetch(_ENTITY_ACCESS_SQL, wanted, tenant_id)
+        }
+        customizations: dict[str, list[Any]] = {key: [] for key in wanted}
+        for item in await connection.fetch(
             "SELECT id, target, kind, payload FROM meta.customization"
-            " WHERE tenant_id = $1 AND target = $2"
+            " WHERE tenant_id = $1 AND target = ANY($2::text[])"
             " AND kind IN ('permission_rule', 'record_rule')",
             tenant_id,
-            entity_key,
-        )
-        tenant_permission_rules: list[TenantPermissionRule] = []
-        tenant_record_rules: list[TenantRecordRule] = []
-        for item in customizations:
-            source = f"tenant customization {item['id']}"
-            payload = _coerce_json(item["payload"])
-            if item["kind"] == "permission_rule":
-                tenant_permission_rules.append(
-                    _parse_tenant_permission_rule(payload, source=source)
-                )
-            else:
-                tenant_record_rules.append(_parse_tenant_record_rule(payload, source=source))
-        bundle = PermissionBundle(
-            entity_key=entity_key,
-            is_child=entity is not None and bool(entity["is_child"]),
-            parents=tuple(entity["parents"] or ()) if entity is not None else (),
-            module=str(entity["module"]) if entity is not None else None,
-            people_only=bool(entity["people_only"]) if entity is not None else False,
-            permissions=tuple(apply_tenant_permission_rules(module_rows, tenant_permission_rules)),
-            record_rules=(
-                *module_rules,
-                *(
-                    RecordRule(
-                        entity_key=rule.entity_key,
-                        roles=rule.roles,
-                        apply_to=rule.apply_to,
-                        filter=rule.filter,
-                    )
-                    for rule in tenant_record_rules
-                ),
-            ),
-        )
-        self._role_bundles[cache_key] = bundle
-        return bundle
+            wanted,
+        ):
+            customizations[item["target"]].append(item)
+        for key in wanted:
+            self._role_bundles[tenant, key] = _bundle_from_rows(
+                key, module_rows[key], entities.get(key), customizations[key]
+            )
 
     async def for_user_permissions(
         self, connection: EngineConnection, *, tenant_id: UUID, user_id: UUID
@@ -1053,7 +1078,7 @@ PEOPLE_ONLY_SQL: Final = (
 #: patch or a tenant custom field. Those are candidates only: the compiled
 #: parent decides (it applies the layers).
 _ENTITY_ACCESS_SQL: Final = f"""
-SELECT e.is_child, e.module, {PEOPLE_ONLY_SQL} AS people_only,
+SELECT e.key, e.is_child, e.module, {PEOPLE_ONLY_SQL} AS people_only,
        coalesce((SELECT jsonb_agg(jsonb_build_object(
                     'roles', r.roles, 'apply_to', r.apply_to, 'filter', r.filter))
                    FROM meta.record_rule r
@@ -1076,7 +1101,7 @@ SELECT e.is_child, e.module, {PEOPLE_ONLY_SQL} AS people_only,
         AS definition,
     format('$.add_fields[*] ? (@.type == "table" && @.target == %s)', to_json(e.key))::jsonpath
         AS patch) wanted
- WHERE e.key = $1
+ WHERE e.key = ANY($1::text[])
 """  # noqa: S608 a constant condition
 
 _RIGHT_COLUMNS: Final = (

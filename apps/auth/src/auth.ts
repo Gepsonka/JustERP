@@ -347,10 +347,8 @@ export function authOptions(
           window: SIGN_IN_RATE_LIMIT_WINDOW,
           max: settings.signInRateLimit,
         },
-        [SERVICE_ACCOUNT_TOKEN_PATH]: {
-          window: SIGN_IN_RATE_LIMIT_WINDOW,
-          max: settings.serviceTokenRateLimit,
-        },
+        // Counts for itself: by address, and by account once that is known.
+        [SERVICE_ACCOUNT_TOKEN_PATH]: false,
       },
     },
     emailAndPassword: {
@@ -412,7 +410,10 @@ export function authOptions(
     },
     plugins: [
       invitationPlugin(),
-      serviceAccountPlugin(deps.serviceAccounts ?? (() => Promise.resolve(null)), jwtOptions),
+      serviceAccountPlugin(deps.serviceAccounts ?? (() => Promise.resolve(null)), jwtOptions, {
+        window: SIGN_IN_RATE_LIMIT_WINDOW,
+        max: settings.serviceTokenRateLimit,
+      }),
       jwt(jwtOptions),
     ],
   };

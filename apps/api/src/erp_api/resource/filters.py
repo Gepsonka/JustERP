@@ -271,6 +271,11 @@ async def _resolve_link_column(
     alias, field = _dot_alias(len(hops) - 1), _check_identifier("column", leaf)
     if leaf in spec.custom_fields:
         select = f"(\"{alias}\".custom ->> '{field}')"
+        declared = _filter_fields(spec).get(leaf)
+        if declared is not None and declared.fieldtype != "text":
+            # A stored value that does not fit the field's type is empty (issue #482).
+            typed = custom_value_sql(field, declared.fieldtype, tenant="$1", table=alias)
+            select = f"CASE WHEN {typed} IS NOT NULL THEN {select} END"
     elif leaf in READABLE_STANDARD_FIELDS or leaf in spec.column_fields:
         select = f'"{alias}"."{field}"'
     else:

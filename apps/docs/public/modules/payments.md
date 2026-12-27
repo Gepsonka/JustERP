@@ -45,6 +45,13 @@ asks for the date, payment account and reference, then creates and
 submits the payment. An amount above the outstanding balance becomes an
 advance.
 
+### Print a receipt
+
+With [Printing](./printing.md) enabled, a payment prints with the format **Payment
+Receipt**: who paid, the date and reference, the invoices it pays, the amount, and
+what of it is not used for an invoice yet. A payment you made prints as a payment
+voucher.
+
 ### Invoice statuses
 
 Submitted invoices move with their payments: `Unpaid` (nothing paid),

@@ -43,6 +43,9 @@ be adapted:
   actions keep using the `name` (issue #538).
 - `GET /api/v1/meta/strings` also has `roles.<name>`: what the roles of the
   tenant's modules are called in that language (issue #538).
+- `PATCH /api/v1/resource/{entity}/{id}` and `PATCH /api/v1/settings/{entity}`
+  take an `Idempotency-Key`, as the creates do: a repeated change gets the
+  answer to the first instead of a `409` (issue #421).
 - The row columns in `options.fields` of a table field have `default`, and show
   what the tenant (issue #514) and other modules (issue #538) changed on the
   row's fields.

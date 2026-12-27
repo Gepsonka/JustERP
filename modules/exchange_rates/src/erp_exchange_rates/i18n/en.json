@@ -118,6 +118,7 @@
   "exchange_rates.error.no_base_currency": "Choose a base currency: the company has none, or it is not active in Master data.",
   "exchange_rates.error.rate_type_not_published": "{provider} does not publish this rate type.",
   "exchange_rates.error.turned_off": "Automatic rates are turned off for this company.",
+  "exchange_rates.title": "Exchange rates",
   "exchange_rates.nav.section.master_data": "Master data",
   "exchange_rates.warning.in_use": "The last known rates, from {latest}, are used until new ones arrive.",
   "exchange_rates.warning.incomplete": "The last known rates of {currencies} are used until this is solved.",

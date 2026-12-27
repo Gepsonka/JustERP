@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import asyncpg
@@ -26,9 +27,10 @@ from account_world import (
 )
 from erp_core.data import TenantConnection
 from erp_core.db import EngineTransaction
+from erp_core.deps import RequestContext
 from erp_core.errors import ValidationError
 from erp_core.kernel.account_admin import create_account, hash_secret, issue_secret
-from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
+from erp_core.metadata.compiler import CompiledEntity, get_compiled_entities, get_compiled_entity
 from erp_core.permissions import PermissionBundle, PermissionRow, PermissionStore
 from erp_core.testing.queries import logged_queries
 from fastapi import FastAPI
@@ -36,6 +38,7 @@ from pilot_fixture import api_request, create
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 ORDERS = f"/api/v1/resource/{ORDER}"
 
 
@@ -215,21 +218,102 @@ async def test_record_types_say_which_limits_narrow_them(world: AccountWorld) ->
     assert CUSTOMER not in links[ITEM]
 
 
+async def test_record_types_name_their_module_in_the_readers_language(world: AccountWorld) -> None:
+    async def names(language: str) -> dict[str, str]:
+        answer = await api_request(
+            world.person(),
+            "GET",
+            f"{ACCOUNTS}/record-types",
+            headers={"accept-language": language},
+        )
+        return {item["module"]: item["module_label"] for item in answer.json()["items"]}
+
+    hungarian = await names("hu")
+    assert (hungarian["core"], hungarian["sales"]) == ("Alap", "Értékesítés")
+    assert (await names("en"))["sales"] == "Sales"
+
+
+@pytest.mark.parametrize("language", ["en", "hu"])
+async def test_no_two_modules_have_one_name(language: str) -> None:
+    """Their record types would stand under one heading."""
+    from erp_api.navigation import module_label
+
+    modules = [path.parent.name for path in (REPO_ROOT / "modules").glob("*/module.yaml")]
+    names = [module_label(language, module) for module in ["core", *modules]]
+    assert len(set(names)) == len(names) > 10
+
+
+async def test_a_module_without_a_menu_section_has_a_name_of_its_own() -> None:
+    from erp_api.navigation import module_label
+
+    assert module_label("hu", "tax_hu") == "Magyar áfa"
+    assert module_label("hu", "exchange_rates") == "Árfolyamok"
+
+
+async def test_the_list_of_record_types_takes_a_few_queries(world: AccountWorld) -> None:
+    """However many types there are: about 200 queries became one per table."""
+    ctx = RequestContext(
+        user_id=str(world.user_id()),
+        tenant_id=str(world.tenant_id),
+        roles=("Tenant Admin",),
+        platform_admin=False,
+        principal_type="user",
+        scopes=(),
+    )
+
+    from erp_api.service_accounts import list_record_types
+
+    async def ask() -> tuple[int, dict[str, Any]]:
+        tx = EngineTransaction(cast("Any", world.admin), tenant_id=world.tenant_id)
+        async with logged_queries(world.admin) as queries:
+            offered = await list_record_types(ctx, tx, "en")
+        return len(queries), {item.entity: item for item in offered.items}
+
+    _, before = await ask()
+    assert len(before) > 20
+    count, again = await ask()
+    assert again == before
+    assert count <= 10, count
+    # A change to one type costs that one type.
+    await world.admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'property_override', $3::jsonb),"
+        " ($1, $2 || '.form', 'view_patch', $4::jsonb)",
+        world.tenant_id,
+        ORDER,
+        json.dumps({"field": "notes", "property": "permlevel", "value": 1}),
+        json.dumps({"operations": [{"op": "hide", "ref": "sec_main"}]}),
+    )
+    try:
+        changed, levels = await ask()
+        assert count < changed <= count + 20
+        assert levels[ORDER].field_levels == before[ORDER].field_levels
+        tx = EngineTransaction(cast("Any", world.admin), tenant_id=world.tenant_id)
+        many = await get_compiled_entities(tx, tenant_id=world.tenant_id, entity_keys=list(before))
+        for key, entity in many.items():
+            alone, _ = await get_compiled_entity(tx, tenant_id=world.tenant_id, entity_key=key)
+            assert entity is alone  # from the same place in the cache
+        assert {field.name: field.permlevel for field in many[ORDER].fields}["notes"] == 1
+    finally:
+        await world.admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", world.tenant_id
+        )
+
+
 async def test_a_link_that_ignores_limits_is_no_reason_to_promise_one(
     world: AccountWorld, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    async def compiled(*args: Any, **kwargs: Any) -> tuple[CompiledEntity, str]:
+    async def compiled(*args: Any, **kwargs: Any) -> dict[str, CompiledEntity]:
         """Like the engine's, but the customer of an order ignores User Permissions."""
-        entity, etag = await get_compiled_entity(*args, **kwargs)
-        if entity.key != ORDER:
-            return entity, etag
+        entities = await get_compiled_entities(*args, **kwargs)
+        order = entities[ORDER]
         fields = [
             field.model_copy(update={"ignore_user_permissions": field.target == CUSTOMER})
-            for field in entity.fields
+            for field in order.fields
         ]
-        return entity.model_copy(update={"fields": fields}), etag
+        return {**entities, ORDER: order.model_copy(update={"fields": fields})}
 
-    monkeypatch.setattr("erp_api.service_accounts.get_compiled_entity", compiled)
+    monkeypatch.setattr("erp_api.service_accounts.get_compiled_entities", compiled)
     answer = await api_request(world.person(), "GET", f"{ACCOUNTS}/record-types")
     links = {item["entity"]: item["links"] for item in answer.json()["items"]}
     assert CUSTOMER not in links[ORDER]

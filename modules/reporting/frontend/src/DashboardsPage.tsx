@@ -7,14 +7,25 @@
  */
 import {
   callModuleRoute,
+  isAnswerMissing,
   isRetryableConflict,
   isVersionConflict,
   postOnce,
+  RepeatSafeUpdate,
   useI18n,
 } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
+import {
+  bringIntoView,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+} from "@justerp/ui";
 import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
-import { useEffect, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import {
@@ -25,11 +36,39 @@ import {
 } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
-interface Dashboard {
+interface DashboardEntry {
   id: string;
   title: string;
+}
+
+interface Dashboard extends DashboardEntry {
   version?: number;
   layout: { widgets: DashboardWidget[] };
+}
+
+/**
+ * The API answers a JSON field as text. A layout that can't be read is an
+ * error, never an empty one: the next save would delete its widgets.
+ */
+function asDashboard(body: unknown): Dashboard {
+  const { layout, ...rest } = body as Omit<Dashboard, "layout"> & { layout?: unknown };
+  const read: unknown = typeof layout === "string" ? JSON.parse(layout) : layout;
+  const widgets = (read as { widgets?: unknown } | null | undefined)?.widgets ?? [];
+  if (typeof read !== "object" || read === null || !Array.isArray(widgets)) {
+    throw new Error("Dashboard layout can't be read");
+  }
+  return { ...rest, layout: { ...read, widgets: widgets as DashboardWidget[] } };
+}
+
+/** Layout saves of one dashboard: after a lost answer the next one goes on from it. */
+function layoutSavesOf(id: string): RepeatSafeUpdate<object, { version?: unknown }> {
+  return new RepeatSafeUpdate((values, version, key) =>
+    callModuleRoute(`/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`, {
+      method: "PATCH",
+      headers: { "Idempotency-Key": key },
+      body: JSON.stringify({ ...values, version }),
+    }),
+  );
 }
 
 interface RenderedWidget {
@@ -43,7 +82,7 @@ interface RenderedWidget {
 export function DashboardsPage(): JSX.Element {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
+  const [dashboards, setDashboards] = useState<DashboardEntry[]>([]);
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -52,7 +91,7 @@ export function DashboardsPage(): JSX.Element {
     try {
       const response = await apiFetch("/api/v1/resource/reporting.Dashboard?limit=100");
       if (!response.ok) throw new Error(`dashboards: HTTP ${response.status}`);
-      const body = (await response.json()) as { items?: Dashboard[] };
+      const body = (await response.json()) as { items?: DashboardEntry[] };
       setDashboards(Array.isArray(body.items) ? body.items : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Load failed");
@@ -137,11 +176,32 @@ export function DashboardsPage(): JSX.Element {
   );
 }
 
+/** Every widget of the stored dashboard, run with the viewer's rights. */
+async function runWidgets(id: string): Promise<RenderedWidget[]> {
+  const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
+  const payload = (await run.json()) as { widgets?: RenderedWidget[] };
+  return Array.isArray(payload.widgets) ? payload.widgets : [];
+}
+
 const WIDGET_KINDS: ReportChartKind[] = ["bar", "line", "pie"];
 
 export function DashboardPage(): JSX.Element {
+  const id = useParams().id ?? "";
+  // Another dashboard is another page: nothing of this one, nor an answer that
+  // is still on its way to it, shows up there.
+  return <OpenDashboard key={id} id={id} />;
+}
+
+function loadFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Load failed";
+}
+
+function OpenDashboard({ id }: { id: string }): JSX.Element {
   const { t } = useI18n();
-  const params = useParams();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
   const [rendered, setRendered] = useState<RenderedWidget[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -150,72 +210,77 @@ export function DashboardPage(): JSX.Element {
   const [newKind, setNewKind] = useState<"number" | ReportChartKind>("number");
   const [newSource, setNewSource] = useState<"report_id" | "query_name">("report_id");
   const [newRef, setNewRef] = useState("");
+  // The widget being added keeps its id until it is stored: a repeated save may
+  // find it in the layout already.
+  const newId = useRef<string | null>(null);
+  const layoutSaves = useMemo(() => layoutSavesOf(id), [id]);
+  const latestRun = useRef(0);
 
-  async function load(id: string): Promise<void> {
+  /** Runs the stored widgets; what comes of a run that a later one overtook is dropped. */
+  const showWidgets = useCallback(async (): Promise<void> => {
+    latestRun.current += 1;
+    const run = latestRun.current;
+    const isLatest = (): boolean => run === latestRun.current;
+    try {
+      const widgets = await runWidgets(id);
+      if (isLatest()) setRendered(widgets);
+    } catch (caught) {
+      if (isLatest()) setError(loadFailure(caught));
+    }
+  }, [id]);
+
+  const load = useCallback(async (): Promise<void> => {
     const response = await apiFetch(
       `/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`,
     );
     if (!response.ok) throw new Error(`dashboard: HTTP ${response.status}`);
-    const body = (await response.json()) as Dashboard;
-    setDashboard(body);
-    const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
-    const payload = (await run.json()) as { widgets?: RenderedWidget[] };
-    setRendered(Array.isArray(payload.widgets) ? payload.widgets : []);
-  }
+    setDashboard(asDashboard(await response.json()));
+    await showWidgets();
+  }, [id, showWidgets]);
 
   useEffect(() => {
-    let cancelled = false;
     void (async () => {
       try {
-        setError(null);
-        await load(params.id ?? "");
-      } catch (err) {
-        // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
-        if (!cancelled) setError(err instanceof Error ? err.message : "Load failed");
+        await load();
+      } catch (caught) {
+        setError(loadFailure(caught));
       }
     })();
-    return () => {
-      cancelled = true;
-    };
-    // Reload when the dashboard id changes.
-  }, [params.id]);
+  }, [load]);
 
-  async function saveLayout(widgets: DashboardWidget[]): Promise<void> {
-    if (dashboard === null) return;
+  /** Whether the layout is stored now. */
+  async function saveLayout(widgets: DashboardWidget[]): Promise<boolean> {
+    if (dashboard === null) return false;
     setSaving(true);
     setError(null);
     try {
-      const saved = await callModuleRoute<Dashboard>(
-        `/api/v1/resource/reporting.Dashboard/${dashboard.id}`,
-        {
-          method: "PATCH",
-          body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
-        },
-      );
-      setDashboard(saved);
+      const layout = { ...dashboard.layout, widgets };
+      const saved = await layoutSaves.run({ layout }, dashboard.version ?? 0);
+      setDashboard(asDashboard(saved));
+      void showWidgets();
+      return true;
     } catch (err) {
       if (isVersionConflict(err)) {
         setError("Dashboard changed elsewhere — reloading.");
-        await load(dashboard.id);
+        layoutSaves.forget();
+        await load().catch(() => undefined);
+      } else if (isAnswerMissing(err)) {
+        setError(t("write.unanswered"));
       } else if (isRetryableConflict(err)) {
         setError(t("write.collided"));
       } else {
         setError(err instanceof Error ? err.message : "Save failed");
       }
+      return false;
     } finally {
       setSaving(false);
     }
   }
 
-  function move(id: string, direction: -1 | 1): void {
-    if (dashboard === null) return;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    const widgets = [...(dashboard.layout.widgets ?? [])];
-    const index = widgets.findIndex((widget) => widget.id === id);
+  function move(widgetId: string, direction: -1 | 1): void {
+    if (dashboard === null || saving) return;
+    const widgets = [...dashboard.layout.widgets];
+    const index = widgets.findIndex((widget) => widget.id === widgetId);
     const target = index + direction;
     if (index < 0 || target < 0 || target >= widgets.length) return;
     const [moved] = widgets.splice(index, 1);
@@ -223,26 +288,35 @@ export function DashboardPage(): JSX.Element {
     void saveLayout(widgets);
   }
 
-  function remove(id: string): void {
-    if (dashboard === null) return;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    void saveLayout((dashboard.layout.widgets ?? []).filter((widget) => widget.id !== id));
+  function remove(widgetId: string): void {
+    if (dashboard === null || saving) return;
+    void saveLayout(dashboard.layout.widgets.filter((widget) => widget.id !== widgetId));
   }
 
-  function addWidget(): void {
+  async function addWidget(): Promise<void> {
     if (dashboard === null || newTitle.trim() === "" || newRef.trim() === "") return;
     const widget: DashboardWidget = {
-      id: `w-${Date.now()}`,
+      id: newId.current ?? `w-${Date.now()}`,
       title: newTitle.trim(),
       kind: newKind,
       ...(newSource === "report_id" ? { report_id: newRef.trim() } : { query_name: newRef.trim() }),
       params: {},
     };
+    newId.current = widget.id;
+    const others = dashboard.layout.widgets.filter((stored) => stored.id !== widget.id);
+    if (!(await saveLayout([...others, widget]))) return;
+    newId.current = null;
     setNewTitle("");
     setNewRef("");
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    void saveLayout([...(dashboard.layout.widgets ?? []), widget]);
   }
+
+  // Not `disabled`, which would take the keyboard focus from the pressed button.
+  const widgetAction = {
+    variant: "outline",
+    size: "sm",
+    "aria-disabled": saving,
+    className: "aria-disabled:opacity-50",
+  } as const;
 
   return (
     <div aria-labelledby="dashboard-title" className="space-y-4 p-6">
@@ -250,7 +324,7 @@ export function DashboardPage(): JSX.Element {
         {dashboard?.title ?? "Dashboard"}
       </h1>
       {error !== null && (
-        <p role="alert" className="text-destructive">
+        <p ref={bringIntoView} role="alert" className="text-destructive">
           {error}
         </p>
       )}
@@ -259,7 +333,7 @@ export function DashboardPage(): JSX.Element {
         className="grid gap-2 md:grid-cols-5"
         onSubmit={(event) => {
           event.preventDefault();
-          addWidget();
+          void addWidget();
         }}
       >
         <div className="space-y-1">
@@ -332,13 +406,13 @@ export function DashboardPage(): JSX.Element {
               )}
               {widget.result !== null && <WidgetBody widget={widget} />}
               <div className="flex gap-2" role="toolbar" aria-label={widget.title}>
-                <Button variant="outline" size="sm" onClick={() => move(widget.id, -1)}>
+                <Button {...widgetAction} onClick={() => move(widget.id, -1)}>
                   {t("reporting.dashboard.move_up")}
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => move(widget.id, 1)}>
+                <Button {...widgetAction} onClick={() => move(widget.id, 1)}>
                   {t("reporting.dashboard.move_down")}
                 </Button>
-                <Button variant="outline" size="sm" onClick={() => remove(widget.id)}>
+                <Button {...widgetAction} onClick={() => remove(widget.id)}>
                   <Trash2 className="size-4" aria-hidden />
                   {t("reporting.dashboard.remove")}
                 </Button>

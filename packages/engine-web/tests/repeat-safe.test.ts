@@ -5,6 +5,7 @@ import {
   isOutcomeUnknown,
   RepeatSafeUpdate,
   RepeatSafeWrite,
+  StillUnanswered,
 } from "../src/repeat-safe.js";
 
 const LOST = new TypeError("Failed to fetch");
@@ -55,7 +56,7 @@ describe("RepeatSafeWrite", () => {
   it("creates only the changed content when the first one never arrived", async () => {
     const { records, write } = server(LOST, TROUBLE);
     await expect(write.run("a")).rejects.toBe(LOST);
-    await expect(write.run("b")).rejects.toBe(TROUBLE);
+    await expect(write.run("b")).rejects.toMatchObject({ cause: TROUBLE });
     expect(await write.run("c")).toEqual({ answer: 1, earlier: null });
     expect(records).toEqual(["c"]);
   });
@@ -93,54 +94,103 @@ describe("RepeatSafeWrite", () => {
   });
 });
 
+describe("a question that is open", () => {
+  const UNAVAILABLE = new ApiError(503, "x");
+
+  it("stays open through answers that say nothing about the first attempt", async () => {
+    const collided = new ApiError(409, "x", { details: { retryable: true } });
+    const expired = new ApiError(401, "x");
+    const hurried = new ApiError(429, "x");
+    const fates = [TROUBLE, UNAVAILABLE, collided, expired, hurried];
+    const { records, write } = server("lost", ...fates);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    for (const cause of fates) {
+      const caught = await write.run("a").catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(StillUnanswered);
+      expect(caught).toMatchObject({ cause });
+      expect(isAnswerMissing(caught)).toBe(true);
+      expect(write.isOpen).toBe(true);
+    }
+    expect(await write.run("a")).toEqual({ answer: 1, earlier: null });
+    expect(write.isOpen).toBe(false);
+    expect(records).toEqual(["a"]);
+  });
+
+  it("is closed by a refusal, and never opened by the API's own error", async () => {
+    const { write } = server(UNAVAILABLE, LOST, REFUSED, UNAVAILABLE);
+    await expect(write.run("a")).rejects.toBe(UNAVAILABLE);
+    expect(write.isOpen).toBe(false);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.run("a")).rejects.toBe(REFUSED);
+    expect(write.isOpen).toBe(false);
+    await expect(write.run("a")).rejects.toBe(UNAVAILABLE);
+  });
+
+  it("stays open when asking for the earlier attempt fails", async () => {
+    // The changed content is refused for its key, then the server is in trouble.
+    const { write } = server("lost", "fine", UNAVAILABLE);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toBeInstanceOf(StillUnanswered);
+    expect(await write.run("b")).toEqual({ answer: 1, earlier: "a" });
+  });
+});
+
 describe("RepeatSafeUpdate", () => {
   const CONFLICT = new ApiError(409, "changed");
 
-  /** One record with its version, and what happens to each change. */
+  /** One record with its version, the API's rules for keys, and what happens to each change. */
   function record(...fate: (Error | "lost" | "fine")[]) {
-    const stored = { version: 1, modified_by: "me", content: "" };
-    const update = new RepeatSafeUpdate<string, typeof stored>(
-      (content, version) => {
-        const next = fate.shift() ?? "fine";
-        if (next instanceof Error) return Promise.reject(next);
-        if (version !== stored.version) return Promise.reject(CONFLICT);
-        Object.assign(stored, { version: version + 1, modified_by: "me", content });
-        return next === "lost" ? Promise.reject(LOST) : Promise.resolve({ ...stored });
-      },
-      () => Promise.resolve({ ...stored }),
-      "me",
-    );
-    const other = (): void => {
-      Object.assign(stored, {
-        version: stored.version + 1,
-        modified_by: "somebody else",
-        content: "theirs",
-      });
+    const stored = { version: 1, content: "" };
+    const answers = new Map<string, { sent: string; answer: typeof stored }>();
+    const change = (content: string): void => {
+      // Totals over rows move the version once more.
+      Object.assign(stored, { version: stored.version + 2, content });
     };
-    return { stored, update, other };
+    const update = new RepeatSafeUpdate<string, typeof stored>((content, version, key) => {
+      const next = fate.shift() ?? "fine";
+      if (next instanceof Error) return Promise.reject(next);
+      const sent = JSON.stringify([content, version]);
+      const before = answers.get(key);
+      if (before !== undefined && before.sent !== sent) {
+        const fieldErrors = [{ field: "Idempotency-Key", message: "used" }];
+        return Promise.reject(new ApiError(422, "used", { fieldErrors }));
+      }
+      if (before === undefined) {
+        if (version !== stored.version) return Promise.reject(CONFLICT);
+        change(content);
+        answers.set(key, { sent, answer: { ...stored } });
+      }
+      return next === "lost" ? Promise.reject(LOST) : Promise.resolve(answers.get(key)!.answer);
+    });
+    return { stored, update, other: () => change("theirs") };
   }
 
   it("goes on from its own change, also when several answers in a row get lost", async () => {
     // The form knows only version 1 all the time.
-    const { stored, update } = record("lost", "fine", "lost");
+    const { stored, update } = record("lost", "fine", "fine", "lost");
     await expect(update.run("a", 1)).rejects.toBe(LOST);
-    expect(update.isOwn(stored)).toBe(true);
+    expect(stored.content).toBe("a");
+    // "a" is found, and the answer to "b" gets lost on top of it.
     await expect(update.run("b", 1)).rejects.toBe(LOST);
-    expect(await update.run("c", 1)).toMatchObject({ version: 4, content: "c" });
+    expect(stored.content).toBe("b");
+    expect(await update.run("c", 1)).toEqual({ version: 7, content: "c" });
   });
 
   it("goes on from its own change when the next one never arrived", async () => {
-    const { update } = record("lost", CONFLICT, LOST);
+    const { update } = record("lost", "fine", "fine", LOST);
     await expect(update.run("a", 1)).rejects.toBe(LOST);
     await expect(update.run("b", 1)).rejects.toBe(LOST);
-    expect(await update.run("c", 1)).toMatchObject({ version: 3, content: "c" });
+    expect(await update.run("c", 1)).toEqual({ version: 5, content: "c" });
   });
 
-  it("keeps the content that was sent last", async () => {
-    const { stored, update } = record("lost");
+  it("gets the first answer for the same change, whatever happened since", async () => {
+    const { stored, update, other } = record("lost");
     await expect(update.run("a", 1)).rejects.toBe(LOST);
-    expect(await update.run("b", 1)).toMatchObject({ version: 3, content: "b" });
-    expect(stored.content).toBe("b");
+    expect(update.isOpen).toBe(true);
+    other();
+    expect(await update.run("a", 1)).toEqual({ version: 3, content: "a" });
+    expect(update.isOpen).toBe(false);
+    expect(stored.content).toBe("theirs");
   });
 
   it("does not take somebody else's change for its own", async () => {
@@ -148,6 +198,7 @@ describe("RepeatSafeUpdate", () => {
     await expect(update.run("a", 1)).rejects.toBe(LOST);
     other();
     await expect(update.run("a", 1)).rejects.toBe(CONFLICT);
+    expect(update.isOpen).toBe(false);
     expect(stored.content).toBe("theirs");
   });
 
@@ -157,6 +208,13 @@ describe("RepeatSafeUpdate", () => {
     other();
     await expect(update.run("b", 1)).rejects.toBe(CONFLICT);
     expect(stored.content).toBe("theirs");
+  });
+
+  it("goes on from what the caller has seen since, if that is newer", async () => {
+    const { update, other } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    other();
+    expect(await update.run("b", 5)).toEqual({ version: 7, content: "b" });
   });
 
   it("nor a second change of the same user when every answer arrived", async () => {

@@ -10,12 +10,13 @@ import {
   ConfirmDialog,
 } from "@justerp/ui";
 import { Bot, Pencil, Plus, Trash2 } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX, type RefObject } from "react";
 import { ErrorAlert } from "./ErrorAlert.js";
 import { isHeldBack, NotInEffect, useActionNames } from "./NotInEffect.js";
 import { ServiceAccountDialog } from "./ServiceAccountDialog.js";
 import { LimitsSummary } from "./ServiceAccountLimits.js";
 import { ServiceAccountSecrets } from "./ServiceAccountSecrets.js";
+import { useReturnFocus } from "./useReturnFocus.js";
 import {
   useDeleteServiceAccount,
   useEnableServiceAccount,
@@ -29,14 +30,18 @@ function Answers({
   account,
   labelOf,
   onTakenOver,
+  nextFocus,
 }: {
   account: ServiceAccount;
   labelOf: (entity: string) => string;
   onTakenOver: () => void;
+  /** Gets the focus when the account is taken over, as the button is gone then. */
+  nextFocus: RefObject<HTMLElement | null>;
 }): JSX.Element | null {
   const { t } = useI18n();
   const takeOver = useTakeOverServiceAccount();
   const [asking, setAsking] = useState(false);
+  const focus = useReturnFocus(nextFocus);
   const name = account.granted_by_name ?? t("access.service_accounts.unnamed");
 
   if (!isHeldBack(account)) {
@@ -64,8 +69,13 @@ function Answers({
           variant="outline"
           size="sm"
           aria-label={t("access.service_accounts.take_over_label", { name: account.name })}
-          disabled={takeOver.isPending}
-          onClick={() => setAsking(true)}
+          // Not `disabled`: the button has the focus while the account is taken over.
+          aria-disabled={takeOver.isPending}
+          onClick={(event) => {
+            if (takeOver.isPending) return;
+            focus.openedBy(event.currentTarget);
+            setAsking(true);
+          }}
         >
           {t("access.service_accounts.take_over")}
         </Button>
@@ -83,7 +93,15 @@ function Answers({
         ].join(" ")}
         confirmLabel={t("access.service_accounts.take_over")}
         cancelLabel={t("access.common.cancel")}
-        onConfirm={() => takeOver.mutate(account, { onSuccess: onTakenOver })}
+        onConfirm={() =>
+          takeOver.mutate(account, {
+            onSuccess: () => {
+              onTakenOver();
+              focus.afterwards();
+            },
+          })
+        }
+        onCloseAutoFocus={focus.onCloseAutoFocus}
       />
     </>
   );
@@ -103,10 +121,11 @@ function AccountCard({
   open: boolean;
   onToggle: () => void;
   onTakenOver: () => void;
-  onEdit: () => void;
-  onDelete: () => void;
+  onEdit: (button: HTMLElement) => void;
+  onDelete: (button: HTMLElement) => void;
 }): JSX.Element {
   const { t } = useI18n();
+  const toggle = useRef<HTMLButtonElement>(null);
   const enable = useEnableServiceAccount();
   const named = useActionNames();
   const heldBackSecrets = account.secrets.filter(isHeldBack).length;
@@ -128,7 +147,14 @@ function AccountCard({
           )}
         </div>
         <div className="flex items-center sm:gap-2">
-          <Button type="button" variant="ghost" size="sm" aria-expanded={open} onClick={onToggle}>
+          <Button
+            ref={toggle}
+            type="button"
+            variant="ghost"
+            size="sm"
+            aria-expanded={open}
+            onClick={onToggle}
+          >
             {t("access.service_accounts.secrets", { count: account.secrets.length })}
           </Button>
           <Button
@@ -147,7 +173,7 @@ function AccountCard({
             variant="ghost"
             size="icon"
             aria-label={t("access.roles.edit_label", { name: account.name })}
-            onClick={onEdit}
+            onClick={(event) => onEdit(event.currentTarget)}
           >
             <Pencil className="size-4" aria-hidden="true" />
           </Button>
@@ -156,7 +182,7 @@ function AccountCard({
             variant="ghost"
             size="icon"
             aria-label={t("access.roles.delete_label", { name: account.name })}
-            onClick={onDelete}
+            onClick={(event) => onDelete(event.currentTarget)}
           >
             <Trash2 className="size-4" aria-hidden="true" />
           </Button>
@@ -175,7 +201,7 @@ function AccountCard({
         </ul>
       )}
       {account.limits.length > 0 && <LimitsSummary limits={account.limits} labelOf={labelOf} />}
-      <Answers account={account} labelOf={labelOf} onTakenOver={onTakenOver} />
+      <Answers account={account} labelOf={labelOf} onTakenOver={onTakenOver} nextFocus={toggle} />
       {!open && heldBackSecrets > 0 && (
         <NotInEffect
           reason={t("access.service_accounts.secrets_not_in_effect", { count: heldBackSecrets })}
@@ -183,7 +209,7 @@ function AccountCard({
         />
       )}
       <ErrorAlert error={enable.error} />
-      {open && <ServiceAccountSecrets account={account} labelOf={labelOf} />}
+      {open && <ServiceAccountSecrets account={account} labelOf={labelOf} nextFocus={toggle} />}
     </section>
   );
 }
@@ -200,6 +226,8 @@ export function ServiceAccountsPage(): JSX.Element {
   const [editing, setEditing] = useState<ServiceAccount | "new" | null>(null);
   const [deleting, setDeleting] = useState<ServiceAccount | null>(null);
   const [expanded, setExpanded] = useState<string | null>(null);
+  const newButton = useRef<HTMLButtonElement>(null);
+  const focus = useReturnFocus(newButton);
 
   if (accounts.isPending || recordTypes.isPending) {
     return (
@@ -231,7 +259,14 @@ export function ServiceAccountsPage(): JSX.Element {
           <CardTitle>{t("access.service_accounts.title")}</CardTitle>
           <CardDescription>{t("access.service_accounts.description")}</CardDescription>
         </div>
-        <Button size="sm" onClick={() => setEditing("new")}>
+        <Button
+          ref={newButton}
+          size="sm"
+          onClick={(event) => {
+            focus.openedBy(event.currentTarget);
+            setEditing("new");
+          }}
+        >
           <Plus className="size-4" aria-hidden="true" />
           {t("access.service_accounts.new")}
         </Button>
@@ -250,8 +285,14 @@ export function ServiceAccountsPage(): JSX.Element {
             onToggle={() => setExpanded(expanded === account.id ? null : account.id)}
             // Its secrets may need a change next.
             onTakenOver={() => setExpanded(account.id)}
-            onEdit={() => setEditing(account)}
-            onDelete={() => setDeleting(account)}
+            onEdit={(button) => {
+              focus.openedBy(button);
+              setEditing(account);
+            }}
+            onDelete={(button) => {
+              focus.openedBy(button);
+              setDeleting(account);
+            }}
           />
         ))}
       </CardContent>
@@ -264,6 +305,7 @@ export function ServiceAccountsPage(): JSX.Element {
             // A new account needs a secret next.
             if (editing === "new" && saved !== null) setExpanded(saved.id);
           }}
+          onCloseAutoFocus={focus.onCloseAutoFocus}
         />
       )}
       <ConfirmDialog
@@ -273,7 +315,10 @@ export function ServiceAccountsPage(): JSX.Element {
         description={t("access.service_accounts.delete_description")}
         confirmLabel={t("access.service_accounts.delete_confirm")}
         cancelLabel={t("access.common.cancel")}
-        onConfirm={() => deleting !== null && remove.mutate(deleting.id)}
+        onConfirm={() =>
+          deleting !== null && remove.mutate(deleting.id, { onSuccess: focus.afterwards })
+        }
+        onCloseAutoFocus={focus.onCloseAutoFocus}
       />
     </Card>
   );

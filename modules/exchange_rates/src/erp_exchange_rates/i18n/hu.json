@@ -118,6 +118,7 @@
   "exchange_rates.error.no_base_currency": "Válasszon alappénznemet: a vállalatnak nincs megadva, vagy a törzsadatokban nem aktív.",
   "exchange_rates.error.rate_type_not_published": "A(z) {provider} nem tesz közzé ilyen típusú árfolyamot.",
   "exchange_rates.error.turned_off": "Ennél a vállalatnál az automatikus árfolyamok ki vannak kapcsolva.",
+  "exchange_rates.title": "Árfolyamok",
   "exchange_rates.nav.section.master_data": "Törzsadatok",
   "exchange_rates.warning.in_use": "Az új árfolyamok megérkezéséig az utolsó ismert, {latest} napi árfolyamok érvényesek.",
   "exchange_rates.warning.incomplete": "A probléma megoldásáig {currencies} esetében az utolsó ismert árfolyam érvényes.",

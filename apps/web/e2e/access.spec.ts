@@ -100,6 +100,10 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     if (match?.[1] === "test.Customer" && viewType === null) {
       return json(route, 200, customerMeta);
     }
+    // The record picker shows the titles of what it finds.
+    if (match?.[1] === "crm.Customer" && viewType === null) {
+      return json(route, 200, { ...customerMeta, key: "crm.Customer" });
+    }
     if (match?.[1] === "test.Customer" && viewType !== null) {
       const view = viewType === "form" ? customerFormView : customerListView;
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
@@ -129,7 +133,9 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (url.pathname.endsWith("/search")) {
-      return json(route, 200, { items: [{ id: "org-1", name: "Acme" }] });
+      return json(route, 200, {
+        items: [{ id: "org-1", name: "CUST-1", customer_name: "Acme" }],
+      });
     }
     const doc = /\/api\/v1\/resource\/(.+?)\/(.+)$/.exec(url.pathname);
     if (method === "GET" && doc) {
@@ -372,7 +378,7 @@ test.describe("access management", () => {
     await page.getByRole("button", { name: "Add User Permission" }).click();
     await page.getByLabel("Member", { exact: true }).selectOption("user-2");
     await page.getByLabel("Record", { exact: true }).fill("Acme");
-    await page.getByRole("button", { name: /Pick record/ }).click();
+    await page.getByRole("button", { name: "Pick record Acme (CUST-1)" }).click();
     await page.getByRole("button", { name: "Add restriction", exact: true }).click();
     await expect(page.getByRole("cell", { name: "Sam Seller" })).toBeVisible();
 

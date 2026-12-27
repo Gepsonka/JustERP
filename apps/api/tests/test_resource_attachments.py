@@ -331,15 +331,22 @@ async def test_upload_finalize_list_download_delete_roundtrip(members: dict[str,
 
     # The browser PUTs straight to storage; the test plays that leg.
     fake.objects[await _storage_key(attachment_id, tenant_id)] = TEXT
-    finalized = await _request(
-        app,
-        "POST",
-        f"/api/v1/resource/{WIDGET}/attachments/{attachment_id}/finalize",
-        json={"checksum_sha256": hashlib.sha256(TEXT).hexdigest()},
-    )
+
+    async def finalize() -> httpx.Response:
+        return await _request(
+            app,
+            "POST",
+            f"/api/v1/resource/{WIDGET}/attachments/{attachment_id}/finalize",
+            json={"checksum_sha256": hashlib.sha256(TEXT).hexdigest()},
+        )
+
+    finalized = await finalize()
     assert finalized.status_code == 200, finalized.text
     assert finalized.json()["status"] == "attached"
     assert finalized.json()["size"] == len(TEXT)
+    # The browser asks again when the answer was lost: still the one file.
+    again = await finalize()
+    assert (again.status_code, again.json()["id"]) == (200, attachment_id), again.text
 
     listed = await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc_id}/attachments")
     assert listed.status_code == 200, listed.text

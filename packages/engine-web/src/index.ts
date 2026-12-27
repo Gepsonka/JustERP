@@ -4,6 +4,7 @@ export type {
   CustomField,
   CustomFieldCreate,
   CustomFieldPatch,
+  CustomFieldValues,
   CustomizationItem,
   CustomizationPreview,
   Document,
@@ -225,6 +226,7 @@ export {
   isVersionConflict,
   RepeatSafeUpdate,
   RepeatSafeWrite,
+  StillUnanswered,
 } from "./repeat-safe.js";
 export type { RepeatSafeAnswer } from "./repeat-safe.js";
 export type {

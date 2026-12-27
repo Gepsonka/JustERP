@@ -34,8 +34,10 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, Field
 
 from erp_crm.conversion import (
+    CONTACT,
     CUSTOMER,
     LEAD,
+    OPPORTUNITY,
     ConvertLeadRequest,
     ConvertLeadResponse,
     convert_lead_documents,
@@ -114,7 +116,7 @@ async def customer_summary(
         409: {"description": "Lead already converted"},
     },
 )
-@repeat_safe
+@repeat_safe({"lead": LEAD, "opportunity": OPPORTUNITY, "customer": CUSTOMER, "contact": CONTACT})
 async def convert_lead(
     lead_id: UUID,
     body: ConvertLeadRequest,

@@ -196,6 +196,11 @@ await callModuleRoute("/api/v1/m/quality/checks", {
 const file = await readModuleFile(await fetchModuleRoute("/api/v1/m/quality/report"));
 ```
 
+Any other error than an `ApiError` means that nobody knows what became of the
+request: there was no answer, or it broke off. For a write that must not happen
+twice use `postOnce` (see [the SDK](../authoring/sdk.md)), and `RepeatSafeUpdate`
+for changes of a record, which `updateDocument` sends with a key.
+
 A string `body` is sent as `application/json` unless you set another
 type; `FormData` keeps the browser's multipart header. `path` must be on
 the app's own origin (it starts with `/`), so the token cannot reach

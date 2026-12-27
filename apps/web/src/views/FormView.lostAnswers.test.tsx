@@ -1,5 +1,5 @@
 /** What a form does when an answer gets lost or two writes collide (#421). */
-import { type EntityMeta, type CompiledView, resourceKeys } from "@justerp/engine";
+import { type EntityMeta, type CompiledView, resourceKeys, useUiStore } from "@justerp/engine";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -43,8 +43,11 @@ const formView: CompiledView = {
 };
 
 type Row = Record<string, unknown> & { id: string; version: number };
-/** `unsent`: the request never arrives. `lost`: it is carried out, but nobody hears of it. */
-type Fate = "unsent" | "lost" | "collision" | "trouble";
+/**
+ * `unsent`: the request never arrives. `lost`: it is carried out, but nobody
+ * hears of it. `cut`: the answer breaks off after its headers.
+ */
+type Fate = "unsent" | "lost" | "cut" | "collision" | "trouble" | "busy";
 
 /** The API's rules for versions and idempotency keys, over a connection that fails on demand. */
 class Backend {
@@ -60,6 +63,7 @@ class Backend {
     const text = await request.text();
     if (fate === "unsent") return HttpResponse.error();
     if (fate === "trouble") return refuse(500, { title: "Something went wrong" });
+    if (fate === "busy") return refuse(503, { title: "Try later" });
     if (fate === "collision") return refuse(409, { title: "x", details: { retryable: true } });
     const key = request.headers.get("Idempotency-Key");
     const stored = key === null ? undefined : this.answers.get(key);
@@ -69,13 +73,15 @@ class Backend {
     const answer = stored?.answer ?? carryOut(JSON.parse(text) as Row);
     if (answer instanceof Response) return answer;
     if (key !== null) this.answers.set(key, { body: text, answer: { ...answer } });
+    if (fate === "cut") return cutShort(answer);
     return fate === "lost" ? HttpResponse.error() : HttpResponse.json(answer);
   }
 
   private change(id: unknown, version: number, changes: Record<string, unknown>) {
     const row = this.rows.find((item) => item.id === id);
     if (row?.version !== version) return refuse(409, { title: "modified concurrently" });
-    return Object.assign(row, changes, { version: version + 1, modified_by: "user-1" });
+    // As with totals over rows: one change can move the version further than by one.
+    return Object.assign(row, changes, { version: version + 2, modified_by: "user-1" });
   }
 
   handlers() {
@@ -119,6 +125,11 @@ function refuse(status: number, body: Record<string, unknown>): Response {
   return HttpResponse.json(body, { status });
 }
 
+function cutShort(answer: Row): Response {
+  const half = JSON.stringify(answer).slice(0, 10);
+  return new HttpResponse(half, { headers: { "content-type": "application/json" } });
+}
+
 function Place() {
   return <p data-testid="place">{useLocation().pathname}</p>;
 }
@@ -132,6 +143,7 @@ beforeEach(() => {
   server.use(...backend.handlers());
   user = userEvent.setup();
   queryClient = testQueryClient();
+  useUiStore.getState().clearToasts();
 });
 
 function open(documentId: string | null): void {
@@ -151,6 +163,15 @@ function openStored(docstatus = 0): Row {
   return backend.rows[0] as Row;
 }
 
+/** The stored record is loaded again, and the form has seen it. */
+async function loadAgain(): Promise<void> {
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: resourceKeys.all });
+    // The query tells its readers a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 const field = (label: RegExp) => screen.findByLabelText<HTMLInputElement>(label);
 const press = async (name: string) => user.click(await screen.findByRole("button", { name }));
 const UNANSWERED = /not known whether this went through/;
@@ -163,19 +184,22 @@ async function type(label: RegExp, text: string): Promise<void> {
 }
 
 describe("a new record whose answer gets lost", () => {
-  it("is created once, however often it is saved", async () => {
-    open(null);
-    await type(/Customer name/, "Acme");
-    backend.fates = ["lost", "lost"];
-    await press("Save");
-    expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
-    await press("Save");
-    expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
-    await press("Try again");
-    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
-    expect(backend.rows).toHaveLength(1);
-    expect(backend.rows[0]?.version).toBe(1);
-  });
+  it.each(["lost", "cut"] as const)(
+    "is created once, however often it is saved (%s)",
+    async (how) => {
+      open(null);
+      await type(/Customer name/, "Acme");
+      backend.fates = [how, how];
+      await press("Save");
+      expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
+      await press("Save");
+      expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
+      await press("Try again");
+      await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+      expect(backend.rows).toHaveLength(1);
+      expect(backend.rows[0]?.version).toBe(1);
+    },
+  );
 
   it("takes what was changed afterwards, also a field that was emptied", async () => {
     open(null);
@@ -189,7 +213,7 @@ describe("a new record whose answer gets lost", () => {
     await press("Save");
     await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
     expect(backend.rows).toHaveLength(1);
-    expect(backend.rows[0]).toMatchObject({ customer_name: "Acme Ltd", phone: null, version: 2 });
+    expect(backend.rows[0]).toMatchObject({ customer_name: "Acme Ltd", phone: null, version: 3 });
   });
 
   it("goes on with the same record when bringing it up to date fails too", async () => {
@@ -209,6 +233,24 @@ describe("a new record whose answer gets lost", () => {
     await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
     expect(backend.rows).toHaveLength(1);
     expect(backend.rows[0]?.customer_name).toBe("Acme Inc");
+  });
+
+  it("leads to the record when a colleague has changed it meanwhile", async () => {
+    open(null);
+    await type(/Customer name/, "Acme");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    Object.assign(backend.rows[0] as Row, { phone: "theirs", version: 2, modified_by: "user-2" });
+    await type(/Customer name/, "Acme Ltd");
+    await press("Try again");
+    expect(await screen.findByText(/had already created the record/)).toBeInTheDocument();
+    expect(useUiStore.getState().toasts).toEqual([]);
+    expect(await field(/Customer name/)).toHaveValue("Acme Ltd");
+    expect(backend.rows).toEqual([expect.objectContaining({ customer_name: "Acme" })]);
+    // The way there asks about what is not saved, like every other way out.
+    await press("Open the record");
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
   });
 
   it("is created once after an error of the server, whose text is shown", async () => {
@@ -251,19 +293,22 @@ describe("a new record whose answer gets lost", () => {
 });
 
 describe("a change whose answer gets lost", () => {
-  it("is nobody else's: the next one goes on top of it", async () => {
-    const row = openStored();
-    await type(/Phone/, "2");
-    backend.fates = ["lost"];
-    await press("Save");
-    await screen.findByText(UNANSWERED);
-    await type(/Phone/, "3");
-    await press("Save");
-    await waitFor(() => expect(row.phone).toBe("3"));
-    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
-    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
-    expect(await field(/Phone/)).toHaveValue("3");
-  });
+  it.each(["lost", "cut"] as const)(
+    "is nobody else's: the next one goes on top (%s)",
+    async (how) => {
+      const row = openStored();
+      await type(/Phone/, "2");
+      backend.fates = [how];
+      await press("Save");
+      await screen.findByText(UNANSWERED);
+      await type(/Phone/, "3");
+      await press("Save");
+      await waitFor(() => expect(row.phone).toBe("3"));
+      await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+      expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+      expect(await field(/Phone/)).toHaveValue("3");
+    },
+  );
 
   it("keeps the edits made since when the record is loaded again", async () => {
     const row = openStored();
@@ -272,13 +317,74 @@ describe("a change whose answer gets lost", () => {
     await press("Save");
     await screen.findByText(UNANSWERED);
     await type(/Customer name/, "Acme Ltd");
-    await act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
-    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    await loadAgain();
+    // Whose change was loaded is not guessed: the next save finds out.
+    expect(screen.getByText(UNANSWERED)).toBeInTheDocument();
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
     expect(await field(/Customer name/)).toHaveValue("Acme Ltd");
     expect(await field(/Phone/)).toHaveValue("2");
     await press("Save");
     await waitFor(() => expect(row).toMatchObject({ customer_name: "Acme Ltd", phone: "2" }));
+    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+  });
+
+  it("is over once the stored record is in the form: a colleague's change shows at once", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    // Taken back by hand, so nothing keeps the stored record out.
+    await type(/Phone/, "1");
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue("2"));
+    await type(/Phone/, "3");
+    Object.assign(row, { phone: "theirs", version: row.version + 1 });
+    await loadAgain();
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+  });
+
+  it("is not confused with one from the same person's other tab", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["unsent"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    Object.assign(row, { phone: "from the other tab", version: 2, modified_by: "user-1" });
+    await loadAgain();
+    await press("Try again");
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+    expect(row.phone).toBe("from the other tab");
+    await press("Reload");
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue("from the other tab"));
+  });
+
+  it("gives way to what is stored when the edits are discarded", async () => {
+    openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await type(/Phone/, "3");
+    await loadAgain();
+    await press("Discard");
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue("2"));
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+  });
+
+  it("stays open through a 503, which says nothing about the first attempt", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost", "busy"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitFor(() => expect(backend.writes).toBe(2));
+    expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
+    await press("Try again");
+    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    expect(row).toMatchObject({ phone: "2", version: 3 });
   });
 
   it("leaves alone what reaches the form while a save is on its way (an upload, say)", async () => {
@@ -357,13 +463,27 @@ describe("an action whose answer gets lost", () => {
 
     await press("Try again");
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
-    expect(row.version).toBe(2);
+    expect(row.version).toBe(3);
     expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument();
+  });
+
+  it("stays locked when the server is busy at the second attempt", async () => {
+    const row = await submitAndLoseAnswer();
+    backend.fates = ["busy", "collision", "collision"];
+    for (const writes of [2, 4]) {
+      await press("Try again");
+      await waitFor(() => expect(backend.writes).toBe(writes));
+      expect(await screen.findByText(UNANSWERED)).toBeInTheDocument();
+      expect(await field(/Phone/)).toBeDisabled();
+    }
+    await press("Try again");
+    expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
+    expect(row.version).toBe(3);
   });
 
   it("still asks for the answer after the record was loaded again", async () => {
     await submitAndLoseAnswer();
-    await act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
+    await loadAgain();
     await press("Try again");
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();

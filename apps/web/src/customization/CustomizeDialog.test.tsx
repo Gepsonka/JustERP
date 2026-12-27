@@ -1,13 +1,22 @@
-import { useSessionStore, useUiStore, type CustomField } from "@justerp/engine";
-import { screen, waitFor } from "@testing-library/react";
+import {
+  useSessionStore,
+  useUiStore,
+  type CustomField,
+  type CustomFieldValues,
+} from "@justerp/engine";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { CustomizeButton, CustomizeDialog } from "./CustomizeDialog.js";
 
 const ENTITY = "test.Customer";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const tierField: CustomField = {
   name: "loyalty_tier",
@@ -18,6 +27,7 @@ const tierField: CustomField = {
   in_list_view: true,
   in_filter: true,
   help_text: null,
+  personal_data: false,
 };
 
 /**
@@ -25,27 +35,50 @@ const tierField: CustomField = {
  * record writes; `fields` is the list GET returns (POST appends to it so
  * the list tab reflects the creation after the mutation invalidates).
  */
-function useFieldBackend(initial: CustomField[] = []) {
+function useFieldBackend(
+  initial: CustomField[] = [],
+  values: CustomFieldValues = {
+    records: 0,
+    deleted_type: null,
+    clearing: false,
+    personal_data: false,
+  },
+) {
   let fields = [...initial];
+  let stored = values;
+  const cleared: unknown[] = [];
   const posted: unknown[] = [];
+  const patched: unknown[] = [];
   const deleted: string[] = [];
   server.resetHandlers();
   server.use(
     http.get("/api/v1/meta/:entity/custom-fields", () => HttpResponse.json(fields)),
+    http.get("/api/v1/meta/:entity/custom-fields/:name/values", () => HttpResponse.json(stored)),
+    http.post(
+      "/api/v1/meta/:entity/custom-fields/:name/clear-values",
+      async ({ params, request }) => {
+        cleared.push({ name: params.name, body: await request.json() });
+        stored = { records: 0, deleted_type: null, clearing: false, personal_data: false };
+        return HttpResponse.json(stored);
+      },
+    ),
     http.post("/api/v1/meta/:entity/custom-fields", async ({ request }) => {
       const body = (await request.json()) as CustomField;
       posted.push(body);
       fields = [...fields, tierField];
       return HttpResponse.json(tierField, { status: 201 });
     }),
-    http.patch("/api/v1/meta/:entity/custom-fields/:name", () => HttpResponse.json(tierField)),
+    http.patch("/api/v1/meta/:entity/custom-fields/:name", async ({ params, request }) => {
+      patched.push({ name: params.name, body: await request.json() });
+      return HttpResponse.json(tierField);
+    }),
     http.delete("/api/v1/meta/:entity/custom-fields/:name", ({ params }) => {
       deleted.push(params.name as string);
       fields = fields.filter((field) => field.name !== params.name);
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { posted, deleted };
+  return { posted, patched, deleted, cleared };
 }
 
 /** renderWithProviders seeds a role-less session; grant admin after render. */
@@ -62,6 +95,12 @@ function asAdmin(): void {
 beforeEach(() => {
   useUiStore.getState().clearToasts();
 });
+
+function renderDialog(): void {
+  renderWithProviders(
+    <CustomizeDialog entity={ENTITY} entityLabel="Customer" open onOpenChange={() => undefined} />,
+  );
+}
 
 describe("CustomizeButton", () => {
   it("stays hidden for non-admins", () => {
@@ -113,10 +152,12 @@ describe("CustomizeDialog", () => {
     await user.click(screen.getByRole("combobox", { name: "Type" }));
     await user.click(await screen.findByRole("option", { name: "select" }));
     await user.type(screen.getByLabelText("Options (one per line)"), "Bronze\nSilver\nGold");
+    await user.click(screen.getByRole("switch", { name: "Contains personal data" }));
     await user.click(screen.getByRole("button", { name: "Add field" }));
 
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({
+      personal_data: true,
       name: "loyalty_tier",
       type: "select",
       label: "Loyalty tier",
@@ -135,6 +176,14 @@ describe("CustomizeDialog", () => {
     server.resetHandlers();
     server.use(
       http.get("/api/v1/meta/:entity/custom-fields", () => HttpResponse.json([])),
+      http.get("/api/v1/meta/:entity/custom-fields/:name/values", () =>
+        HttpResponse.json({
+          records: 0,
+          deleted_type: null,
+          clearing: false,
+          personal_data: false,
+        }),
+      ),
       http.post("/api/v1/meta/:entity/custom-fields", () =>
         HttpResponse.json(
           { errors: [{ field: "name", message: "Field already exists" }] },
@@ -173,5 +222,267 @@ describe("CustomizeDialog", () => {
     await user.click(await screen.findByRole("button", { name: "Deactivate loyalty_tier" }));
     await user.click(screen.getByRole("button", { name: "Deactivate" }));
     await waitFor(() => expect(deleted).toEqual(["loyalty_tier"]));
+  });
+
+  it("tells how many records keep a value before it deactivates", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([tierField], {
+      records: 3,
+      deleted_type: null,
+      clearing: false,
+      personal_data: false,
+    });
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: /Fields/ }));
+    await user.click(await screen.findByRole("button", { name: "Deactivate loyalty_tier" }));
+    const dialog = await screen.findByRole("alertdialog");
+    expect(await within(dialog).findByText("3 records have a value in this field.")).toBeVisible();
+    expect(within(dialog).getByText(/same name and type to get them back/)).toBeVisible();
+  });
+});
+
+describe("editing a field", () => {
+  /** What a configuration file can set and this form does not offer. */
+  const fromFile: CustomField = {
+    ...tierField,
+    name: "Tier",
+    type: "multi_select",
+    label: "Tier ".repeat(30).trim(),
+    in_list_view: false,
+    in_filter: true,
+    help_text: "Pick one. ".repeat(60).trim(),
+    personal_data: true,
+  };
+
+  async function open(field: CustomField, patched: unknown[]) {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: /Fields/ }));
+    await user.click(await screen.findByRole("button", { name: `Edit ${field.name}` }));
+    const save = async () => {
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(patched).toHaveLength(1));
+      return patched[0];
+    };
+    return { user, save };
+  }
+
+  it("shows whether it holds personal data, and what that means", async () => {
+    const { patched } = useFieldBackend([tierField]);
+    const { user, save } = await open(tierField, patched);
+    const box = screen.getByRole("switch", { name: "Contains personal data" });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(/Anonymizing a record removes the value/);
+    await user.click(box);
+    expect(await save()).toEqual({ name: "loyalty_tier", body: { personal_data: true } });
+  });
+
+  it("sends only what was changed, also for a field this form could not create", async () => {
+    const { patched } = useFieldBackend([fromFile]);
+    const { user, save } = await open(fromFile, patched);
+    expect(screen.getByRole("switch", { name: "Contains personal data" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("multi_select");
+    await user.click(screen.getByRole("switch", { name: "Required" }));
+    expect(await save()).toEqual({ name: "Tier", body: { required: true } });
+  });
+
+  it("sends every change", async () => {
+    const field = { ...tierField, help_text: "Pick one." };
+    const { patched } = useFieldBackend([field]);
+    const { user, save } = await open(field, patched);
+    await user.type(screen.getByLabelText("Label"), "s");
+    await user.type(screen.getByLabelText("Options (one per line)"), "\nTin");
+    await user.click(screen.getByRole("switch", { name: "Show in list" }));
+    await user.clear(screen.getByLabelText("Help text (optional)"));
+    expect(await save()).toEqual({
+      name: "loyalty_tier",
+      body: {
+        label: "Loyalty tiers",
+        options: ["Bronze", "Silver", "Gold", "Tin"],
+        in_list_view: false,
+        help_text: "",
+      },
+    });
+  });
+});
+
+describe("old values of a deactivated field", () => {
+  const old: CustomFieldValues = {
+    records: 3,
+    deleted_type: "data",
+    clearing: false,
+    personal_data: false,
+  };
+
+  it("says that the same type brings them back and another type does not", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([], old);
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    expect(
+      await screen.findByText(
+        "3 records still have a value of the deactivated field “tier”. The values come back with this field.",
+      ),
+    ).toBeVisible();
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "int" }));
+    expect(await screen.findByText(/had the type “data”/)).toBeVisible();
+  });
+
+  it("says once why the server refused the type", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([], old);
+    server.use(
+      http.post("/api/v1/meta/:entity/custom-fields", () =>
+        HttpResponse.json(
+          { errors: [{ field: "type", message: "Records have old values" }] },
+          { status: 400 },
+        ),
+      ),
+    );
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "int" }));
+    await screen.findByText(/had the type “data”/);
+    await user.click(screen.getByRole("button", { name: "Add field" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(/had the type “data”/);
+    expect(screen.queryByText("Records have old values")).toBeNull();
+  });
+
+  it("clears them only after a confirmation that names the field and the number", async () => {
+    const user = userEvent.setup();
+    const { cleared } = useFieldBackend([], old);
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    await user.click(await screen.findByRole("button", { name: "Clear the old values" }));
+    const dialog = await screen.findByRole("alertdialog", {
+      name: "Clear the old values of “tier”?",
+    });
+    expect(within(dialog).getByText(/3 records lose their value/)).toBeVisible();
+    expect(cleared).toHaveLength(0);
+    await user.click(within(dialog).getByRole("button", { name: "Clear the old values" }));
+    await waitFor(() => expect(cleared).toEqual([{ name: "tier", body: { records: 3 } }]));
+    await waitFor(() =>
+      expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull(),
+    );
+    expect(useUiStore.getState().toasts.map((toast) => toast.title)).toContain(
+      "The old values of “tier” are cleared.",
+    );
+  });
+
+  it("shows the progress of a clearing that runs in the background", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([], { ...old, clearing: true });
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    expect(await screen.findByText(/are being cleared: 3 records are left/)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull();
+  });
+
+  it("offers to clear again when the clearing stands still", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { cleared } = useFieldBackend([], { ...old, clearing: true });
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    await screen.findByText(/are being cleared: 3 records are left/);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(screen.getByText(/has not moved for a while: 3 records are left/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear the old values" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Clear the old values" }));
+    await waitFor(() => expect(cleared).toEqual([{ name: "tier", body: { records: 3 } }]));
+  });
+
+  it.each([
+    ["select", true],
+    ["data", false],
+  ])("warns about other options for a %s field: %s", async (type, warns) => {
+    const user = userEvent.setup();
+    useFieldBackend([], { ...old, deleted_type: type });
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    if (type !== "data") {
+      await user.click(screen.getByRole("combobox", { name: "Type" }));
+      await user.click(await screen.findByRole("option", { name: type }));
+    }
+    await screen.findByText(/The values come back with this field/);
+    expect(screen.queryByText(/may not be among the new options/) !== null).toBe(warns);
+  });
+
+  describe("that held personal data", () => {
+    const personal = { ...old, personal_data: true };
+    const box = () => screen.getByRole("switch", { name: "Contains personal data" });
+    const why = /held personal data, so this one starts with “Contains personal data” on/;
+
+    it("turns the switch on again and says why", async () => {
+      const user = userEvent.setup();
+      const { posted } = useFieldBackend([], personal);
+      renderDialog();
+      await user.type(screen.getByLabelText("Label"), "Tier");
+      expect(await screen.findByText(why)).toBeVisible();
+      expect(box()).toBeChecked();
+      // With another type nothing comes back.
+      await user.click(screen.getByRole("combobox", { name: "Type" }));
+      await user.click(await screen.findByRole("option", { name: "int" }));
+      expect(box()).not.toBeChecked();
+      expect(screen.queryByText(why)).toBeNull();
+      await user.click(screen.getByRole("button", { name: "Add field" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      // Nobody decided, so the server does, even if the form knew nothing yet.
+      expect(posted[0]).not.toHaveProperty("personal_data");
+    });
+
+    it("lets the administrator turn it off", async () => {
+      const user = userEvent.setup();
+      const { posted } = useFieldBackend([], personal);
+      renderDialog();
+      await user.type(screen.getByLabelText("Label"), "Tier");
+      await screen.findByText(why);
+      await user.click(box());
+      expect(box()).not.toBeChecked();
+      await user.click(screen.getByRole("button", { name: "Add field" }));
+      await waitFor(() => expect(posted).toHaveLength(1));
+      expect(posted[0]).toMatchObject({ personal_data: false });
+    });
+  });
+
+  it("gives the focus back to the button after Escape", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([tierField], old);
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    const clear = await screen.findByRole("button", { name: "Clear the old values" });
+    await user.click(clear);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(clear).toHaveFocus());
+
+    await user.click(screen.getByRole("tab", { name: /Fields \(1\)/ }));
+    const deactivate = await screen.findByRole("button", { name: "Deactivate loyalty_tier" });
+    await user.click(deactivate);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(deactivate).toHaveFocus());
+  });
+
+  it("is quiet about the name of a field that exists", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([tierField], {
+      records: 3,
+      deleted_type: null,
+      clearing: false,
+      personal_data: false,
+    });
+    renderDialog();
+    await screen.findByRole("tab", { name: /Fields \(1\)/ });
+    await user.type(screen.getByLabelText("Label"), "Loyalty tier");
+    // Another name is asked about, so the silence before was an answer.
+    await user.type(screen.getByLabelText("Label"), "s");
+    expect(await screen.findByText(/under the name “loyalty_tiers”/)).toBeVisible();
+    expect(screen.queryByText(/“loyalty_tier”/)).toBeNull();
   });
 });

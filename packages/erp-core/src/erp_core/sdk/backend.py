@@ -311,7 +311,7 @@ class EngineBackend(DocumentBackend, Protocol):
         """Filterable fields of an entity for :func:`erp_core.filters.compile_filter`."""
         ...
 
-    def row_to_document(self, row: Any) -> dict[str, Any]:
+    def row_to_document(self, row: Any, spec: WriteSpec) -> dict[str, Any]:
         """A fetched row as an API document (custom fields folded in)."""
         ...
 
@@ -468,15 +468,18 @@ class EngineBackend(DocumentBackend, Protocol):
     async def run_once[T](
         self,
         request: Request,
+        engine: EngineHandle,
         ctx: RequestContext,
-        tx: EngineTransaction,
+        *,
         run: Callable[[], Awaitable[T]],
         stored: Callable[[T], tuple[int, Any]],
+        records: str | Mapping[str, str],
     ) -> T | JSONResponse:
         """Run the request unless its ``Idempotency-Key`` has an answer already.
 
         ``stored`` turns the result into the status and JSON body to answer
-        repeats with.
+        repeats with. ``records`` are the entities of the records in it, by
+        their name there, or the entity of the answer itself.
         """
         ...
 

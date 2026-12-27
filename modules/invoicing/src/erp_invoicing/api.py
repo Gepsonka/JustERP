@@ -61,7 +61,7 @@ from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
 from erp_invoicing.currency import DEFAULT_CURRENCY, resolve_base_currency
-from erp_invoicing.kinds import INVOICE_SETTINGS
+from erp_invoicing.kinds import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.ledger_currency import ledger_has_entries
 from erp_invoicing.sources import (
     PURCHASE_ORDER,
@@ -94,13 +94,7 @@ def _engine(
     ctx: RequestContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
     """Engine handle for module routes (same shape as the generic routes)."""
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 async def _require_feature(engine: EngineHandle, *, spec: SourceSpec) -> None:
@@ -419,7 +413,7 @@ async def get_base_currency(
         409: {"description": "Order already fully invoiced"},
     },
 )
-@repeat_safe
+@repeat_safe({"invoice": SALES_INVOICE, "source": SALES_ORDER})
 async def make_invoice_from_sales_order(
     order_id: UUID,
     body: MakeInvoiceRequest,
@@ -450,7 +444,7 @@ async def make_invoice_from_sales_order(
         409: {"description": "Delivery note already fully invoiced"},
     },
 )
-@repeat_safe
+@repeat_safe({"invoice": SALES_INVOICE, "source": SALES_DELIVERY_NOTE})
 async def make_invoice_from_delivery_note(
     note_id: UUID,
     body: MakeInvoiceRequest,
@@ -481,7 +475,7 @@ async def make_invoice_from_delivery_note(
         409: {"description": "Order already fully invoiced"},
     },
 )
-@repeat_safe
+@repeat_safe({"invoice": PURCHASE_INVOICE, "source": PURCHASE_ORDER})
 async def make_invoice_from_purchase_order(
     order_id: UUID,
     body: MakeInvoiceRequest,
@@ -512,7 +506,7 @@ async def make_invoice_from_purchase_order(
         409: {"description": "Receipt already fully invoiced"},
     },
 )
-@repeat_safe
+@repeat_safe({"invoice": PURCHASE_INVOICE, "source": PURCHASE_RECEIPT})
 async def make_invoice_from_purchase_receipt(
     receipt_id: UUID,
     body: MakeInvoiceRequest,

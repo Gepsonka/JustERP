@@ -274,7 +274,7 @@ describe("<ActivityPanel>", () => {
     expect(seenPosts).toEqual([{ body: "First!", mentions: [] }]);
   });
 
-  it("posts a comment once when its answer gets lost, with its last text", async () => {
+  it("posts a comment once when its answer gets lost, and one written since as another", async () => {
     useActivityStubs();
     const stored = new Map<string | null, { id: string; body: string; sent: string }>();
     let lost = true;
@@ -300,11 +300,6 @@ describe("<ActivityPanel>", () => {
         }
         return answer(comment.id, comment.body);
       }),
-      http.patch(`/api/v1/resource/${ENTITY}/${DOC}/comments/:id`, async ({ params, request }) => {
-        const { body } = (await request.json()) as { body: string };
-        for (const comment of stored.values()) if (comment.id === params.id) comment.body = body;
-        return answer(String(params.id), body);
-      }),
     );
     const user = userEvent.setup();
     renderPanel();
@@ -319,12 +314,18 @@ describe("<ActivityPanel>", () => {
     await user.type(box, " back");
     await user.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect(box).toHaveValue(""));
-    expect([...stored.values()].map((comment) => comment.body)).toEqual(["Call back"]);
-    // The next comment is another one.
+    // What everybody can read already is not rewritten.
+    expect([...stored.values()].map((comment) => comment.body)).toEqual(["Call", "Call back"]);
+    expect(await screen.findByText("Call")).toBeInTheDocument();
+    expect(screen.getByText("Call back")).toBeInTheDocument();
     await user.type(box, "Done");
     await user.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect(box).toHaveValue(""));
-    expect([...stored.values()].map((comment) => comment.body)).toEqual(["Call back", "Done"]);
+    expect([...stored.values()].map((comment) => comment.body)).toEqual([
+      "Call",
+      "Call back",
+      "Done",
+    ]);
   });
 
   it("keeps what is typed while a comment is on its way", async () => {

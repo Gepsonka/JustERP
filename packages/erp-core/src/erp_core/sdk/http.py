@@ -10,15 +10,16 @@ from __future__ import annotations
 import functools
 import inspect
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from typing import Annotated, Any, cast
 
-from fastapi import Header, Request, Response
+from fastapi import Depends, Header, Request, Response
 from fastapi.responses import JSONResponse
 from pydantic import TypeAdapter
 
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
+from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.sdk.backend import engine_backend
 
 __all__ = [
@@ -74,14 +75,41 @@ async def require_rate_limit(request: Request, ctx: CurrentContext, response: Re
     await engine_backend().require_rate_limit(request, ctx, response)
 
 
-def repeat_safe[**P, T](route: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+def _in_path(records: str | Mapping[str, str], path: Mapping[str, Any]) -> str | dict[str, str]:
+    """``records`` with the entities that the request's path names."""
+    if isinstance(records, str):
+        return records.format_map(path)
+    return {name: entity.format_map(path) for name, entity in records.items()}
+
+
+def _check_names(records: str | Mapping[str, str], body: Any) -> None:
+    """Refuse an answer with a record that ``records`` does not name: nobody would check it."""
+    if isinstance(records, str):
+        return
+    unnamed = [
+        name
+        for name, value in body.items()
+        if name not in records and (name == "id" or (isinstance(value, dict) and "id" in value))
+    ]
+    if unnamed or records.keys() - body.keys():
+        raise TypeError(f"repeat_safe names {sorted(records)}, the answer holds {sorted(body)}")
+
+
+def repeat_safe[**P, T](
+    records: str | Mapping[str, str],
+) -> Callable[[Callable[P, Awaitable[T]]], Callable[P, Awaitable[T]]]:
     """Let callers repeat a ``POST`` that creates something (since SDK 1.18.0).
 
     Goes between the router's decorator and the route::
 
         @router.post("/orders/{order_id}/make-invoice", status_code=201)
-        @repeat_safe
+        @repeat_safe({"invoice": SALES_INVOICE, "order": SALES_ORDER})
         async def make_invoice(order_id: UUID, ...) -> MadeInvoice: ...
+
+    ``records`` says which records the answer holds: the entity for each name
+    in it, or one entity if the answer is itself a record. ``"{kind}"`` stands
+    for the entity in the path parameter ``kind``. A repeated request gets them
+    as a read would show them now, and a 403 or 404 where a read is refused.
 
     With an ``Idempotency-Key`` header the route takes effect once, by the
     rules of the generic resource routes: the same key and body get the
@@ -89,53 +117,64 @@ def repeat_safe[**P, T](route: Callable[P, Awaitable[T]]) -> Callable[P, Awaitab
     in the request's transaction, so a failed request does not use it up.
     The route's own dependencies, such as the permission check, run first.
     """
-    signature = inspect.signature(route, eval_str=True)
-    answer_type = signature.return_annotation
 
-    def stored(request: Request, answer: Any) -> tuple[int, Any]:
-        if isinstance(answer, JSONResponse):
-            return answer.status_code, json.loads(bytes(answer.body))
-        body = TypeAdapter(answer_type).dump_python(answer, mode="json", by_alias=True)
-        return request.scope["route"].status_code or 200, body
+    def decorate(route: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
+        signature = inspect.signature(route, eval_str=True)
+        answer_type = signature.return_annotation
 
-    @functools.wraps(route)
-    async def once(
-        *,
-        repeat_request: Request,
-        repeat_ctx: CurrentContext,
-        repeat_tx: TransactionContext,
-        idempotency_key: str | None,
-        **arguments: Any,
-    ) -> Any:
-        # Only declared for the API reference; the engine reads the header.
-        del idempotency_key
-        return await engine_backend().run_once(
-            repeat_request,
-            repeat_ctx,
-            repeat_tx,
-            lambda: route(**arguments),  # type: ignore[call-arg]
-            functools.partial(stored, repeat_request),
+        def stored(request: Request, answer: Any) -> tuple[int, Any]:
+            if isinstance(answer, JSONResponse):
+                status_code, body = answer.status_code, json.loads(bytes(answer.body))
+            else:
+                status_code = request.scope["route"].status_code or 200
+                body = TypeAdapter(answer_type).dump_python(answer, mode="json", by_alias=True)
+            _check_names(records, body)
+            return status_code, body
+
+        @functools.wraps(route)
+        async def once(
+            *,
+            repeat_request: Request,
+            repeat_ctx: CurrentContext,
+            repeat_tx: TransactionContext,
+            repeat_registries: EngineRegistries,
+            idempotency_key: str | None,
+            **arguments: Any,
+        ) -> Any:
+            # Only declared for the API reference; the engine reads the header.
+            del idempotency_key
+            return await engine_backend().run_once(
+                repeat_request,
+                EngineHandle.for_request(repeat_ctx, repeat_tx, repeat_registries),
+                repeat_ctx,
+                run=lambda: route(**arguments),  # type: ignore[call-arg]
+                stored=functools.partial(stored, repeat_request),
+                records=_in_path(records, repeat_request.path_params),
+            )
+
+        key = Annotated[
+            str | None,
+            Header(
+                alias="Idempotency-Key",
+                description="Repeating the request with the same key takes effect once.",
+            ),
+        ]
+        added = {
+            "repeat_request": Request,
+            "repeat_ctx": CurrentContext,
+            "repeat_tx": TransactionContext,
+            "repeat_registries": Annotated[EngineRegistries, Depends(get_engine_registries)],
+        }
+        keyword = inspect.Parameter.KEYWORD_ONLY
+        parameters = [item.replace(kind=keyword) for item in signature.parameters.values()]
+        parameters.extend(
+            inspect.Parameter(name, keyword, annotation=kind) for name, kind in added.items()
         )
+        parameters.append(
+            inspect.Parameter("idempotency_key", keyword, default=None, annotation=key),
+        )
+        once.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
+        once.records = records  # type: ignore[attr-defined]  # for a test over all routes
+        return cast("Callable[P, Awaitable[T]]", once)
 
-    key = Annotated[
-        str | None,
-        Header(
-            alias="Idempotency-Key",
-            description="Repeating the request with the same key takes effect once.",
-        ),
-    ]
-    added = {
-        "repeat_request": Request,
-        "repeat_ctx": CurrentContext,
-        "repeat_tx": TransactionContext,
-    }
-    keyword = inspect.Parameter.KEYWORD_ONLY
-    parameters = [item.replace(kind=keyword) for item in signature.parameters.values()]
-    parameters.extend(
-        inspect.Parameter(name, keyword, annotation=kind) for name, kind in added.items()
-    )
-    parameters.append(
-        inspect.Parameter("idempotency_key", keyword, default=None, annotation=key),
-    )
-    once.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
-    return cast("Callable[P, Awaitable[T]]", once)
+    return decorate

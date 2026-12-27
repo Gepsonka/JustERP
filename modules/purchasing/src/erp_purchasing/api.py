@@ -144,7 +144,7 @@ async def _read_order(engine: EngineHandle, order_id: UUID) -> dict[str, Any]:
         409: {"description": "Order already fully received"},
     },
 )
-@repeat_safe
+@repeat_safe({"receipt": RECEIPT, "order": ORDER})
 async def make_receipt(
     order_id: UUID,
     body: MakeReceiptRequest,
