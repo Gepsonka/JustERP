@@ -18,9 +18,15 @@ import {
   cn,
 } from "@justerp/ui";
 import { Plus, Trash2 } from "lucide-react";
-import { useState, type JSX, type SyntheticEvent } from "react";
+import { useMemo, useRef, useState, type JSX, type SyntheticEvent } from "react";
 import { ErrorAlert } from "./ErrorAlert.js";
-import { LimitsEditor, SELECT_CLASS, toggled } from "./ServiceAccountLimits.js";
+import {
+  isUnfinished,
+  LimitsEditor,
+  NO_DRAFT,
+  SELECT_CLASS,
+  toggled,
+} from "./ServiceAccountLimits.js";
 import { useSaveServiceAccount } from "./useServiceAccounts.js";
 
 /** What the server stores at most. */
@@ -55,7 +61,7 @@ function ScopeEditor({
     (a, b) => a - b,
   );
   return (
-    <fieldset className="flex flex-col gap-1 rounded-md border p-3">
+    <fieldset className="flex min-w-0 flex-col gap-1 rounded-md border p-3">
       <legend className="px-1 text-sm font-medium">{label}</legend>
       <div className="flex flex-wrap items-center gap-x-4">
         {actions.map((action) => (
@@ -110,20 +116,29 @@ function ScopeEditor({
 /** Create or edit a service account: its name, scopes and limits. */
 export function ServiceAccountDialog({
   account,
-  recordTypes,
+  recordTypes: unsortedTypes,
   onClose,
 }: {
   account: ServiceAccount | null;
   recordTypes: ServiceAccountRecordType[];
   onClose: (saved: ServiceAccount | null) => void;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const save = useSaveServiceAccount();
   const [name, setName] = useState(account?.name ?? "");
   const [description, setDescription] = useState(account?.description ?? "");
   const [scopes, setScopes] = useState(account?.scopes ?? []);
   const [limits, setLimits] = useState(account?.limits ?? []);
+  const [limitDraft, setLimitDraft] = useState(NO_DRAFT);
   const [adding, setAdding] = useState("");
+  /** Saving was refused; the next choice takes the message away. */
+  const [refused, setRefused] = useState(false);
+  const addSelect = useRef<HTMLSelectElement>(null);
+  const form = useRef<HTMLFormElement>(null);
+  const recordTypes = useMemo(
+    () => [...unsortedTypes].sort((a, b) => a.label.localeCompare(b.label, language)),
+    [unsortedTypes, language],
+  );
   const typeOf = new Map(recordTypes.map((type) => [type.entity, type]));
   const unused = recordTypes.filter(
     (type) => !scopes.some((scope) => scope.entity === type.entity),
@@ -132,10 +147,19 @@ export function ServiceAccountDialog({
   function addScope(): void {
     setScopes([...scopes, { entity: adding, actions: ["read"], field_levels: [] }]);
     setAdding("");
+    // The button is disabled now and can't keep the focus.
+    addSelect.current?.focus();
   }
 
   function onSubmit(event: SyntheticEvent): void {
     event.preventDefault();
+    // What was chosen and not added would be lost, and with it a limit.
+    if (adding !== "" || isUnfinished(limitDraft, limits)) {
+      setRefused(true);
+      const field = adding !== "" ? "#scope-add" : "#limit-value";
+      form.current?.querySelector<HTMLElement>(field)?.focus();
+      return;
+    }
     // Saving scopes makes the caller answer for them, so send only what changed:
     // correcting a name is no taking over (the page has an action for that).
     const changed = {
@@ -148,6 +172,15 @@ export function ServiceAccountDialog({
     );
   }
 
+  const notAdded =
+    refused && adding !== ""
+      ? t("access.service_accounts.scope_not_added", {
+          type: typeOf.get(adding)?.label ?? adding,
+          add: t("access.service_accounts.add"),
+          none: t("access.service_accounts.pick_record_type"),
+        })
+      : undefined;
+
   return (
     <Dialog open onOpenChange={(open) => !open && onClose(null)}>
       <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
@@ -159,7 +192,7 @@ export function ServiceAccountDialog({
           </DialogTitle>
           <DialogDescription>{t("access.service_accounts.dialog_hint")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={onSubmit} className="flex flex-col gap-4">
+        <form ref={form} onSubmit={onSubmit} className="flex min-w-0 flex-col gap-4">
           <div className="flex flex-col gap-1.5">
             <Label htmlFor="service-account-name">{t("access.service_accounts.name")}</Label>
             <Input
@@ -202,9 +235,15 @@ export function ServiceAccountDialog({
             <div className="flex gap-2">
               <select
                 id="scope-add"
+                ref={addSelect}
+                aria-invalid={notAdded !== undefined}
+                aria-describedby={notAdded === undefined ? undefined : "scope-add-problem"}
                 className={cn(SELECT_CLASS, "min-w-0 flex-1")}
                 value={adding}
-                onChange={(event) => setAdding(event.target.value)}
+                onChange={(event) => {
+                  setAdding(event.target.value);
+                  setRefused(false);
+                }}
               >
                 <option value="">{t("access.service_accounts.pick_record_type")}</option>
                 {unused.map((type) => (
@@ -224,12 +263,23 @@ export function ServiceAccountDialog({
                 {t("access.service_accounts.add")}
               </Button>
             </div>
+            {notAdded !== undefined && (
+              <p id="scope-add-problem" role="alert" className="text-xs text-destructive">
+                {notAdded}
+              </p>
+            )}
           </section>
           <LimitsEditor
             limits={limits}
             scopes={scopes}
             recordTypes={recordTypes}
             onChange={setLimits}
+            draft={limitDraft}
+            onDraft={(draft) => {
+              setLimitDraft(draft);
+              setRefused(false);
+            }}
+            refused={refused}
           />
           <ErrorAlert error={save.error} />
           <DialogFooter>

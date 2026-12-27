@@ -561,10 +561,155 @@ describe("ServiceAccountsPage", () => {
     const user = userEvent.setup();
     renderWithProviders(<ServiceAccountsPage />);
     await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
-    const open = "The limit to Customers does not narrow Items: the account works with all";
+    const open = "The limit to Customers does not narrow Items: the account sees all";
     expect(screen.getByText(new RegExp(open))).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Remove Items" }));
     expect(screen.queryByText(/does not narrow/)).not.toBeInTheDocument();
+  });
+
+  it("saves no account without the limit that was typed for it", async () => {
+    const seen = backend([account()]);
+    customers(ACME, BLUE);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    const save = screen.getByRole("button", { name: "Save account" });
+
+    // A type without a record is no limit.
+    await user.selectOptions(screen.getByLabelText("Limit to records of"), "Customers");
+    await user.click(save);
+    const search = screen.getByLabelText("Record");
+    expect(search).toHaveFocus();
+    expect(search).toHaveAccessibleDescription(/No record is picked for Customers/);
+
+    // Text in the search is none either, by keyboard or with the mouse.
+    await user.type(search, "CUST");
+    expect(search).toHaveAccessibleDescription("");
+    await screen.findByRole("button", { name: /CUST-2/ });
+    await user.keyboard("{Enter}");
+    expect(screen.getByRole("dialog")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    await user.click(save);
+    expect(search).toHaveAccessibleDescription(/not picked yet/);
+    expect(seen).toEqual([]);
+
+    // Also once a first record is picked and a second one is only typed.
+    await user.click(screen.getByRole("button", { name: /CUST-1/ }));
+    expect(search).toHaveFocus();
+    await user.type(search, "CUST-2");
+    await user.click(save);
+    expect(search).toHaveAccessibleDescription(/not picked yet/);
+    expect(seen).toEqual([]);
+    await user.clear(search);
+    await user.click(save);
+    await waitFor(() =>
+      expect(seen).toMatchObject([
+        { body: { limits: [{ entity: "crm.Customer", values: ["customer-1"] }] } },
+      ]),
+    );
+  });
+
+  it("picks the only result with Enter, and never submits the form", async () => {
+    const seen = backend([account()]);
+    customers(ACME);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    await user.selectOptions(screen.getByLabelText("Limit to records of"), "Customers");
+    const search = screen.getByLabelText("Record");
+    await user.type(search, "acme");
+    await screen.findByRole("button", { name: /CUST-1/ });
+
+    await user.keyboard("{Enter}");
+    expect(await screen.findByRole("button", { name: "Remove Acme" })).toBeInTheDocument();
+    expect(search).toHaveFocus();
+    expect(search).toHaveValue("");
+    await user.keyboard("{Enter}");
+    expect(seen).toEqual([]);
+  });
+
+  it("takes no record of an earlier search", async () => {
+    backend([account()]);
+    const held: Record<string, () => void> = {};
+    server.use(
+      http.get("/api/v1/resource/crm.Customer/search", async ({ request }) => {
+        const query = new URL(request.url).searchParams.get("q") ?? "";
+        const { id, name } = query === "ba" ? BLUE : ACME;
+        if (query !== "b") await new Promise<void>((resolve) => (held[query] = resolve));
+        return HttpResponse.json({ items: [{ id, name }] });
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    await user.selectOptions(screen.getByLabelText("Limit to records of"), "Customers");
+    const search = screen.getByLabelText("Record");
+    await user.type(search, "b");
+    await screen.findByRole("button", { name: /CUST-1/ });
+
+    // The only result on the screen belongs to "b", not to what is typed now.
+    await user.type(search, "a");
+    await waitFor(() => expect(held.ba).toBeDefined());
+    await user.keyboard("{Enter}");
+    expect(search).toHaveValue("ba");
+
+    // An answer that arrives after a later one is thrown away.
+    await user.type(search, "k");
+    await waitFor(() => expect(held.bak).toBeDefined());
+    held.bak?.();
+    await waitFor(() => expect(screen.queryByText("Searching…")).not.toBeInTheDocument());
+    held.ba?.();
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    expect(screen.getByRole("button", { name: /CUST-1/ })).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: /CUST-2/ })).not.toBeInTheDocument();
+  });
+
+  it("saves no account without the record type that was chosen for it", async () => {
+    const seen = backend([account()]);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    const types = screen.getByLabelText("Add a record type");
+    await user.selectOptions(types, "Items");
+    await user.click(screen.getByRole("button", { name: "Save account" }));
+    expect(types).toHaveFocus();
+    expect(types).toHaveAccessibleDescription(/Items is not added yet/);
+    expect(seen).toEqual([]);
+
+    await user.click(screen.getByRole("button", { name: "Add" }));
+    expect(types).toHaveFocus();
+    expect(types).toHaveAccessibleDescription("");
+    await user.click(screen.getByRole("button", { name: "Save account" }));
+    await waitFor(() => expect(seen).toHaveLength(1));
+  });
+
+  it("sorts the record types as the reader's language does", async () => {
+    backend([account({ scopes: [] })]);
+    const labels = {
+      "sales.SalesOrder": "Zár",
+      "crm.Customer": "Cukor",
+      "inventory.Item": "Csiga",
+    };
+    server.use(
+      http.get(`${ACCOUNTS}/record-types`, () =>
+        HttpResponse.json({
+          items: [
+            ...Object.entries(labels),
+            ["core.Unit", "Áru"] as const,
+            ["core.Term", "Cipő"] as const,
+          ].map(([entity, label]) => ({ ...RECORD_TYPES[1], entity, label })),
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />, { language: "hu" });
+    await user.click(await screen.findByRole("button", { name: "Web shop szerkesztése" }));
+    for (const id of ["scope-add", "limit-entity"]) {
+      const options = document.querySelectorAll(`#${id} option`);
+      const shown = [...options].slice(1).map((option) => option.textContent);
+      // `cs` is a letter of its own after `c` in Hungarian.
+      expect(shown).toEqual(["Áru", "Cipő", "Cukor", "Csiga", "Zár"]);
+    }
   });
 
   it("says when no record is found", async () => {

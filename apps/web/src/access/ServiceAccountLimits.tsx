@@ -9,7 +9,7 @@ import {
 } from "@justerp/engine";
 import { Badge, Label } from "@justerp/ui";
 import { X } from "lucide-react";
-import { useMemo, useState, type JSX } from "react";
+import { useMemo, type JSX } from "react";
 import { useTitledRecords } from "../views/useTitledRecords.js";
 import { RecordPicker } from "./RecordPicker.js";
 
@@ -73,20 +73,41 @@ export function LimitsSummary({
   );
 }
 
+/** What is chosen or typed for a limit, and is no limit yet. */
+export interface LimitDraft {
+  entity: string;
+  search: string;
+}
+
+export const NO_DRAFT: LimitDraft = { entity: "", search: "" };
+
+/** Whether the draft says more than `limits` do: saving would drop it. */
+export function isUnfinished(draft: LimitDraft, limits: ServiceAccountLimit[]): boolean {
+  if (draft.entity === "") return false;
+  return draft.search.trim() !== "" || !limits.some((limit) => limit.entity === draft.entity);
+}
+
 /** The limits of an account, and which of its record types they leave open. */
 export function LimitsEditor({
   limits,
   scopes,
   recordTypes,
   onChange,
+  draft,
+  onDraft,
+  refused,
 }: {
   limits: ServiceAccountLimit[];
   scopes: ServiceAccountScope[];
   recordTypes: ServiceAccountRecordType[];
   onChange: (limits: ServiceAccountLimit[]) => void;
+  draft: LimitDraft;
+  onDraft: (draft: LimitDraft) => void;
+  /** Whether saving was refused, so that an unfinished draft says why. */
+  refused: boolean;
 }): JSX.Element {
   const { t, language } = useI18n();
-  const [entity, setEntity] = useState("");
+  const { entity } = draft;
   const titles = useLimitTitles(limits);
   const labelOf = new Map(recordTypes.map((type) => [type.entity, type.label]));
 
@@ -109,8 +130,18 @@ export function LimitsEditor({
       .map((type) => type.label);
   }
 
+  function problem(): string | undefined {
+    if (!refused || !isUnfinished(draft, limits)) return undefined;
+    return draft.search.trim() === ""
+      ? t("access.service_accounts.limit_without_record", {
+          type: labelOf.get(entity) ?? entity,
+          none: t("access.service_accounts.limit_none"),
+        })
+      : t("access.service_accounts.limit_not_picked");
+  }
+
   return (
-    <fieldset className="flex flex-col gap-3">
+    <fieldset className="flex min-w-0 flex-col gap-3">
       <legend className="text-sm font-medium">{t("access.service_accounts.limits")}</legend>
       <p className="text-xs text-muted-foreground">{t("access.service_accounts.limits_hint")}</p>
       {limits.map((limit) => {
@@ -154,7 +185,7 @@ export function LimitsEditor({
           id="limit-entity"
           className={SELECT_CLASS}
           value={entity}
-          onChange={(event) => setEntity(event.target.value)}
+          onChange={(event) => onDraft({ entity: event.target.value, search: "" })}
         >
           <option value="">{t("access.service_accounts.limit_none")}</option>
           {recordTypes.map((type) => (
@@ -171,6 +202,8 @@ export function LimitsEditor({
           entity={entity}
           value={null}
           onPick={(id) => setValues(entity, [...new Set([...valuesOf(entity), id])])}
+          onSearchText={(search) => onDraft({ entity, search })}
+          problem={problem()}
         />
       )}
     </fieldset>

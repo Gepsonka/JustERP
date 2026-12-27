@@ -177,3 +177,52 @@ for (const { device, viewport } of [
     });
   });
 }
+
+/** Hungarian has the longest texts, and real type names are longer than those above. */
+test.describe("in Hungarian on phones", () => {
+  test.use({ locale: "hu-HU" });
+
+  for (const width of [320, 375, 430]) {
+    test(`the dialog fits into ${width} px`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 812 });
+      await installBackend(page);
+      const items = RECORD_TYPES.map((type) => ({
+        ...type,
+        label: `${type.label} – beszerzési ajánlatkérés tételei`,
+      }));
+      await page.route("**/api/v1/access/service-accounts/record-types", (route) =>
+        json(route, 200, { items }),
+      );
+      await page.goto(`/login?next=${encodeURIComponent("/app/admin/access/service-accounts")}`);
+      await page.getByLabel(/email|e-mail/i).fill("test@example.com");
+      await page.getByLabel(/jelszó/i).fill("secret");
+      await page.getByRole("button", { name: "Bejelentkezés" }).click();
+      await page.getByRole("button", { name: "Új fiók" }).click();
+
+      const dialog = page.getByRole("dialog");
+      const save = dialog.getByRole("button", { name: "Fiók mentése" });
+      const overflow = () => dialog.evaluate((box) => box.scrollWidth - box.clientWidth);
+      await dialog.getByLabel("Név").fill("Webáruház");
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await dialog.locator("#scope-add").selectOption("sales.SalesOrder");
+      await save.click();
+      await expect(dialog.getByRole("alert")).toContainText("még nincs hozzáadva");
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await dialog.getByRole("button", { name: "Hozzáadás" }).click();
+
+      // The search keeps the focus and the form when Enter is pressed.
+      await dialog.locator("#limit-entity").selectOption("test.Customer");
+      await save.click();
+      await expect(dialog.getByRole("alert")).toContainText("Nincs kiválasztott rekord");
+      const search = dialog.locator("#limit-value");
+      await expect(search).toBeFocused();
+      await search.fill("Blue");
+      await expect(dialog.getByRole("button", { name: /Blue Bakery/ })).toBeVisible();
+      await search.press("Enter");
+      await expect(dialog.getByText("Blue Bakery")).toBeVisible();
+      await expect(search).toBeFocused();
+      expect(await overflow()).toBeLessThanOrEqual(0);
+      await expectNoSidewaysScroll(page);
+    });
+  }
+});

@@ -1,19 +1,27 @@
 import { useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX, type KeyboardEvent } from "react";
 import { getApi } from "../app/api.js";
 
-/** Record-value picker over the link search endpoint (permission-filtered). */
+/**
+ * Record-value picker over the link search endpoint (permission-filtered).
+ * Text in the search is no choice: a form that must not lose it hears about it
+ * through `onSearchText`, and says so in `problem`.
+ */
 export function RecordPicker({
   id,
   entity,
   value,
   onPick,
+  onSearchText,
+  problem,
 }: {
   id: string;
   entity: string;
   value: string | null;
   onPick: (id: string, label: string) => void;
+  onSearchText?: (text: string) => void;
+  problem?: string;
 }): JSX.Element {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
@@ -22,18 +30,29 @@ export function RecordPicker({
   const [searching, setSearching] = useState(false);
   const [nothingFound, setNothingFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const input = useRef<HTMLInputElement>(null);
+  // Counts the searches: the answer to an earlier one must not offer its records.
+  const latest = useRef(0);
+
+  function changeQuery(text: string): void {
+    setQuery(text);
+    onSearchText?.(text);
+  }
 
   async function onSearch(text: string): Promise<void> {
-    setQuery(text);
+    const search = ++latest.current;
+    changeQuery(text);
     setNothingFound(false);
     if (text.trim() === "" || entity === "") {
       setOptions([]);
+      setSearching(false);
       return;
     }
     setSearching(true);
     setError(null);
     try {
       const result = await getApi().searchLinks(entity, text, { limit: 8 });
+      if (search !== latest.current) return;
       setOptions(
         result.items.map((item) => ({
           id: item.id,
@@ -42,11 +61,30 @@ export function RecordPicker({
       );
       setNothingFound(result.items.length === 0);
     } catch {
+      if (search !== latest.current) return;
       setError(t("access.user_permissions.search_failed"));
       setOptions([]);
     } finally {
-      setSearching(false);
+      if (search === latest.current) setSearching(false);
     }
+  }
+
+  function pick(option: { id: string; name: string }): void {
+    latest.current += 1;
+    onPick(option.id, option.name);
+    setLabel(option.name);
+    changeQuery("");
+    setOptions([]);
+    // The button that was pressed is gone.
+    input.current?.focus();
+  }
+
+  /** Enter takes the only result. It never submits the form around the search. */
+  function onKeyDown(event: KeyboardEvent): void {
+    if (event.key !== "Enter") return;
+    event.preventDefault();
+    const [only, ...others] = options;
+    if (only !== undefined && others.length === 0 && !searching) pick(only);
   }
 
   return (
@@ -54,7 +92,11 @@ export function RecordPicker({
       <Label htmlFor={id}>{t("access.user_permissions.record_label")}</Label>
       <Input
         id={id}
+        ref={input}
         value={query}
+        aria-invalid={problem !== undefined}
+        aria-describedby={problem === undefined ? undefined : `${id}-problem`}
+        onKeyDown={onKeyDown}
         disabled={entity === ""}
         onChange={(event) => void onSearch(event.target.value)}
         placeholder={
@@ -64,6 +106,11 @@ export function RecordPicker({
         }
         autoComplete="off"
       />
+      {problem !== undefined && (
+        <p id={`${id}-problem`} role="alert" className="text-xs text-destructive">
+          {problem}
+        </p>
+      )}
       <div aria-live="polite">
         {searching && (
           <p role="status" className="text-xs text-muted-foreground">
@@ -93,12 +140,7 @@ export function RecordPicker({
                 variant="ghost"
                 size="sm"
                 className="h-auto w-full justify-start whitespace-normal"
-                onClick={() => {
-                  onPick(option.id, option.name);
-                  setLabel(option.name);
-                  setQuery("");
-                  setOptions([]);
-                }}
+                onClick={() => pick(option)}
                 aria-label={t("access.user_permissions.pick_record", { name: option.name })}
               >
                 <span className="min-w-0 flex-1 break-words text-start">{option.name}</span>

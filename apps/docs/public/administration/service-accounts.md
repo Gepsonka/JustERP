@@ -53,6 +53,8 @@ filled with a permitted record.
 A limit narrows only the record types that have a link to the limited type. The
 others **stay open**: an account limited to one customer still works with every
 item. The window lists which of the chosen record types a limit does not narrow.
+Rows count when an account writes, not when it reads: limited to one item, it sees
+every order, but can't save one with a row for another item.
 Look at this list when you limit an account to a company: orders and invoices have
 no link to a company, so such a limit does not narrow them.
 

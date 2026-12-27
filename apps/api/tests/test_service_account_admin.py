@@ -28,6 +28,7 @@ from erp_core.data import TenantConnection
 from erp_core.db import EngineTransaction
 from erp_core.errors import ValidationError
 from erp_core.kernel.account_admin import create_account, hash_secret, issue_secret
+from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.permissions import PermissionBundle, PermissionRow, PermissionStore
 from erp_core.testing.queries import logged_queries
 from fastapi import FastAPI
@@ -212,6 +213,26 @@ async def test_record_types_say_which_limits_narrow_them(world: AccountWorld) ->
     links = {item["entity"]: item["links"] for item in answer.json()["items"]}
     assert CUSTOMER in links[ORDER]
     assert CUSTOMER not in links[ITEM]
+
+
+async def test_a_link_that_ignores_limits_is_no_reason_to_promise_one(
+    world: AccountWorld, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async def compiled(*args: Any, **kwargs: Any) -> tuple[CompiledEntity, str]:
+        """Like the engine's, but the customer of an order ignores User Permissions."""
+        entity, etag = await get_compiled_entity(*args, **kwargs)
+        if entity.key != ORDER:
+            return entity, etag
+        fields = [
+            field.model_copy(update={"ignore_user_permissions": field.target == CUSTOMER})
+            for field in entity.fields
+        ]
+        return entity.model_copy(update={"fields": fields}), etag
+
+    monkeypatch.setattr("erp_api.service_accounts.get_compiled_entity", compiled)
+    answer = await api_request(world.person(), "GET", f"{ACCOUNTS}/record-types")
+    links = {item["entity"]: item["links"] for item in answer.json()["items"]}
+    assert CUSTOMER not in links[ORDER]
 
 
 async def test_a_type_without_read_is_not_offered(

@@ -175,9 +175,11 @@ async def test_metadata_shows_what_the_account_may_do(world: AccountWorld) -> No
     second = await reader.call("GET", f"/api/v1/meta/{ORDER}")
     assert first.json()["caller_rights"]["create"] is True
     assert first.json()["caller_rights"]["submit"] is False
-    # Imports are for people, whatever the scopes are.
-    assert first.json()["caller_rights"]["import"] is False
     assert second.json()["caller_rights"]["create"] is False
+    # Imports are for people, also where the scopes would do for one.
+    writer = await world.account(scopes(ORDER, "create", "write"))
+    rights = (await writer.call("GET", f"/api/v1/meta/{ORDER}")).json()["caller_rights"]
+    assert (rights["create"], rights["write"], rights["import"]) == (True, True, False)
     # A cached answer of one account must not serve another.
     assert first.headers["etag"] != second.headers["etag"]
 
@@ -317,6 +319,20 @@ async def test_amending_ends_with_the_right_to_create(
 # ---------------------------------------------------------------------------
 # Limits to certain records
 # ---------------------------------------------------------------------------
+async def test_a_limit_on_items_leaves_orders_open_to_read(world: AccountWorld) -> None:
+    """What the window says: the account sees all orders. Their rows count when it writes."""
+    masters = world.shop["masters"]
+    other_item = [{"item": masters["item_b"]["id"], "qty": "1", "rate": "1"}]
+    foreign = await draft(world, lines=other_item)
+    account = await world.account(limits=[{"entity": ITEM, "values": [masters["item_a"]["id"]]}])
+
+    listed = (await account.call("GET", f"{RESOURCE}/{ORDER}")).json()["items"]
+    assert foreign["id"] in {order["id"] for order in listed}
+    assert (await account.call("GET", f"{RESOURCE}/{ORDER}/{foreign['id']}")).status_code == 200
+    assert (await account.order()).status_code == 201
+    assert (await account.order(lines=other_item)).status_code == 403
+
+
 async def test_a_limit_narrows_reading_and_writing(world: AccountWorld) -> None:
     other = await create(world.person(), CUSTOMER, {"customer_name": "Elsewhere Ltd"})
     foreign = await draft(world, customer=other["id"])
