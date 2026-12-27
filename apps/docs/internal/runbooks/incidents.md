@@ -25,6 +25,11 @@ is down or unreachable — restart it (`erp dev` locally; redeploy/restart the
 API deployment in production) and check its logs for startup errors
 (missing env, database unreachable). If `/health` answers but requests fail:
 
+- `/health` itself answers 503 `the internal listener has stopped`: nobody can
+  sign in or renew a token. The log line `the engine-internal listener has
+stopped` has the cause. Restart the API.
+- 403 with the code `tenant_suspended`: somebody ran
+  [`erp tenant suspend`](tenants.md#suspend-and-reopen).
 - 401/403 on every call: the caller's JWT or its tenant claim is
   wrong, not the data. Check the token hook and
   [§15](/root/ARCHITECTURE#15-authentication-and-permissions) first.

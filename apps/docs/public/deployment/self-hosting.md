@@ -322,6 +322,9 @@ server only ends when `auth` answers. The app repeats the sign-out until then
 and says so on the sign-in page. Nobody is signed in with the old session in
 the meantime, also not after a reload.
 
+Administrators can deactivate and remove members in that time. The member is out
+at once, and their sessions are ended when `auth` is back.
+
 ### Withdrawing a signing key
 
 A key that you delete is still accepted by a running API, for up to 10

@@ -1383,6 +1383,7 @@ Required: `id`, `name`, `slug`, `current`
 | `id` | `string (uuid)` |
 | `name` | `string` |
 | `slug` | `string` |
+| `status` | `'active' \| 'suspended'` |
 
 ## `TenantModuleDisableOut`
 

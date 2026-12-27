@@ -118,6 +118,7 @@ discriminator — the full table lives in
 | `400`  | `validation_error`    | Bad input; `errors` names the fields                                                                  |
 | `401`  | `unauthorized`        | Missing/invalid/expired token or revoked membership                                                   |
 | `403`  | `forbidden`           | Authenticated but not allowed                                                                         |
+| `403`  | `tenant_suspended`    | The company is suspended; every request in it is refused until it is reopened                         |
 | `404`  | `not_found`           | Unknown entity, document or route                                                                     |
 | `409`  | `conflict`            | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
 | `422`  | `validation_error`    | Request-shape error (see the reference schemas)                                                       |
