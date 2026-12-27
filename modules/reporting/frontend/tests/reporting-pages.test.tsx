@@ -488,6 +488,7 @@ describe("DashboardPage", () => {
     expect(saves).toHaveLength(1);
     saves[0]?.();
     await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "false"));
+    await waitFor(() => expect(runs).toHaveLength(1));
     runs[0]?.();
     await waitFor(() => expect(shown()).toEqual(["X"]));
   });
