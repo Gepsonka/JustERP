@@ -8,6 +8,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_values import fitting_values
 from erp_core.data import NOW, In, Increment, delete_where, insert_many, raw_write, update
 from erp_core.db import EngineConnection
 from erp_core.engine import EngineHandle
@@ -19,6 +20,7 @@ from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _bind_value,
     _check_identifier,
+    _custom_changes,
     _json_default,
     _row_to_document,
     _split_table,
@@ -44,7 +46,7 @@ from erp_api.resource.emptying import (
 from erp_api.resource.errors import (
     _column_types,
     _unique_index_columns,
-    check_text_values,
+    check_custom_values,
     coerce_column_values,
     reraise_db_error,
     validate_write_values,
@@ -333,7 +335,8 @@ async def _attach_child_tables(
         if shared:  # A share shows the base fields of the rows as well.
             child_readable |= level0_field_names(child_bundle.entity)
         document[field_name] = [
-            _strip_unreadable(_row_to_document(item), readable=child_readable) for item in stored
+            _strip_unreadable(_row_to_document(item, child_bundle.spec), readable=child_readable)
+            for item in stored
         ]
     return document
 
@@ -360,7 +363,7 @@ async def _insert_child_rows(
         # Child rows skip hooks, but range/encoding limits still need
         # field-named 400s instead of the ``DataError`` net (issue #277).
         columns = coerce_column_values(bundle.entity.key, spec, columns, column_types=column_types)
-        check_text_values(bundle.entity.key, custom)
+        check_custom_values(bundle.entity.key, spec, custom)
         row: dict[str, Any] = {
             "parent_id": parent_id,
             "parent_field": parent_field,
@@ -457,7 +460,7 @@ async def _save_child_diff(
             columns = coerce_column_values(
                 child_bundle.entity.key, spec, columns, column_types=child_column_types
             )
-            check_text_values(child_bundle.entity.key, custom)
+            check_custom_values(child_bundle.entity.key, spec, custom)
             if row_id is None:
                 await _insert_child_rows(
                     engine,
@@ -483,9 +486,8 @@ async def _save_child_diff(
                 name: _bind_value(columns[name]) for name in spec.column_fields if name in columns
             }
             changes.update(
-                custom=json.dumps(
-                    {**_stored_custom(stored_rows[row_id]), **custom},
-                    default=_json_default,
+                **_custom_changes(
+                    custom, fitting_values(_stored_custom(stored_rows[row_id]), spec.field_types)
                 ),
                 idx=index,
                 modified_by=engine.user_id,

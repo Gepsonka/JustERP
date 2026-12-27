@@ -84,6 +84,14 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
     }));
     const etag = state.customFields.length > 0 ? '"2:custom"' : '"1:abc"';
     if (viewType === null) {
+      if (/\/custom-fields\/[^/]+\/values$/.test(url.pathname)) {
+        return json(route, 200, {
+          records: 0,
+          deleted_type: null,
+          clearing: false,
+          personal_data: false,
+        });
+      }
       if (url.pathname.endsWith("/custom-fields")) {
         if (route.request().method() === "POST") {
           const body = route.request().postDataJSON() as CustomFieldState;
@@ -326,5 +334,16 @@ test.describe("custom fields end to end (#13)", () => {
     await expect(page.getByRole("combobox", { name: "Loyalty tier" })).toHaveCount(0);
 
     expect(errors).toEqual([]);
+  });
+
+  test("the Customize dialog fits a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await installBackend(page, freshState());
+    await signIn(page);
+    await page.getByRole("button", { name: "Customize" }).click();
+    const dialog = page.getByRole("dialog", { name: "Customize Customer" });
+    await expect(dialog.getByRole("tab", { name: "Add field" })).toBeVisible();
+    const cutOff = await dialog.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(cutOff).toBe(0);
   });
 });

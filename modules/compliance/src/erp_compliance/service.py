@@ -35,6 +35,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.db import EngineConnection
 from erp_core.modules.features import is_skipped
+from erp_core.sdk import live_custom_fields
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
@@ -60,6 +61,7 @@ class ExportCancelled(RuntimeError):
 #: column stream in one bounded query instead of keyset pages.
 EXTRA_TABLES: tuple[tuple[str, str], ...] = (
     ("meta", "customization"),
+    ("meta", "deleted_custom_field"),
     ("meta", "tenant_module"),
     ("core", "role"),
     ("core", "user_role"),
@@ -831,13 +833,18 @@ async def run_subject_export(
         # hidden one stay out, like the field itself.
         children = await _subject_children(engine, compiled, document_id, visible=set(document))
         linked, skipped_entities = await _subject_linked(engine, entity_key, document_id)
+        deleted_values = await _subject_deleted_values(
+            engine, entity_key, document_id, children, linked
+        )
         row_counts = {entity_key: 1}
         for key, items in children.items():
             row_counts[key] = len(items)
         for key, items in linked.items():
             row_counts[key] = len(items)
         name = common.sanitize_segment("subject-" + entity_key + "-" + str(document_id) + ".json")
-        payload = _subject_payload(entity_key, document_id, document, children, linked)
+        payload = _subject_payload(
+            entity_key, document_id, document, children, linked, deleted_values
+        )
         manifest = {
             "format": "justerp-subject-export",
             "format_version": 1,
@@ -941,6 +948,44 @@ async def _subject_linked(
     return linked, skipped
 
 
+async def _subject_deleted_values(
+    engine: common.EngineHandle,
+    entity_key: str,
+    document_id: UUID,
+    children: dict[str, Any],
+    linked: dict[str, Any],
+) -> dict[str, dict[str, dict[str, Any]]]:
+    """What the exported records still hold of deleted custom fields.
+
+    No document shows these values, but they are stored: by entity, record id
+    and field name.
+    """
+    records: dict[str, set[UUID]] = {entity_key: {document_id}}
+    for key, items in (children | linked).items():
+        entity = key.partition("#")[0]
+        records.setdefault(entity, set()).update(UUID(str(item["id"])) for item in items)
+    found: dict[str, dict[str, dict[str, Any]]] = {}
+    for entity, ids in records.items():
+        schema, _, table = (await _subject_compiled(engine, entity)).table.partition(".")
+        live = await live_custom_fields(
+            engine.tx.connection, tenant_id=engine.tenant_id, entity_key=entity
+        )
+        rows = await engine.tx.connection.fetch(
+            "SELECT id, custom FROM "
+            + common.qi(schema)
+            + "."
+            + common.qi(table)
+            + " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id",
+            engine.tenant_id,
+            list(ids),
+        )
+        for row in rows:
+            values = common.deleted_field_values(common.parse_custom(row["custom"]), live)
+            if values:
+                found.setdefault(entity, {})[str(row["id"])] = values
+    return found
+
+
 def _check_section_size(items: list[Any]) -> list[Any]:
     """Abort an oversized subject history before the inline cap is hit."""
     blob = (json.dumps(items, sort_keys=True, default=str) + "\n").encode("utf-8")
@@ -962,6 +1007,7 @@ def _subject_payload(
     document: dict[str, Any],
     children: dict[str, Any],
     linked: dict[str, Any],
+    deleted_values: dict[str, Any],
 ) -> bytes:
     """Assemble, size-check and encode the subject JSON."""
     payload = {
@@ -973,6 +1019,7 @@ def _subject_payload(
         "document": {key: common.jsonable(value, None) for key, value in document.items()},
         "children": children,
         "linked": linked,
+        "deleted_fields": deleted_values,
     }
     blob = (json.dumps(payload, sort_keys=True, indent=2, default=str) + "\n").encode("utf-8")
     if len(blob) > limits.SUBJECT_INLINE_MAX_BYTES:

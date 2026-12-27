@@ -312,6 +312,20 @@ the engine's own), `require_rate_limit` (the per-user rate limit, as
 `field_labels(request, engine, entity)` (the field labels by name as the
 caller's screens show them: their language, the tenant's own names).
 
+`row_to_document(row, spec)` needs the spec since SDK 1.16.0: a stored custom
+value that does not fit its field's type is `None`. A deleted custom field
+leaves its values in the `custom` column. A module that works on stored rows asks
+`await sdk.live_custom_fields(connection, tenant_id=..., entity_key=...)`
+(since SDK 1.16.0), which returns the custom fields there are, each with the time
+the tenant added it (`None` for a module's own). A value under another name
+belongs to a deleted field, and so does one in the history from before that time.
+
+`await sdk.lock_records(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.16.0) holds records until your transaction ends. Call it before you
+read values that you write back later, or you overwrite what somebody saves in
+between. It locks documents before child rows, as a save does, so the two do not
+wait for each other. Lock everything with one call.
+
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 
 For a module that writes records into a file somebody downloads later:

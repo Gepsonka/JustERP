@@ -29,6 +29,7 @@ import { useEffect, useRef, useState, type JSX } from "react";
 import {
   createComplianceClient,
   recordName,
+  type AnonymizationPreview,
   type AnonymizationRun,
   type AnonymizationScope,
 } from "./complianceApi.js";
@@ -49,6 +50,23 @@ function FilesLeft({ modules }: { modules: string[] | undefined }): JSX.Element 
         </span>
       ))}
     </>
+  );
+}
+
+/** What the run removes of deleted custom fields, personal or not. */
+function DeletedValues({ preview }: { preview: AnonymizationPreview }): JSX.Element | null {
+  const { t } = useI18n();
+  const found = Object.values(preview.entities).flatMap((counts) =>
+    Object.entries(counts.deleted_fields ?? {}),
+  );
+  if (found.length === 0) return null;
+  return (
+    <span className="mt-2 block">
+      {t("compliance.anonymization.deleted_values", {
+        count: found.reduce((total, [, count]) => total + count, 0),
+        fields: [...new Set(found.map(([name]) => name))].join(", "),
+      })}
+    </span>
   );
 }
 
@@ -284,6 +302,7 @@ function TenantAnonymizationWizard(): JSX.Element {
             <p className="mt-2 text-sm">
               {t("compliance.anonymization.files_deleted")}
               <FilesLeft modules={run.files_left} />
+              <DeletedValues preview={run.preview} />
             </p>
             <div className="mt-3">
               <Label htmlFor="compliance-confirmation">
@@ -315,6 +334,7 @@ function TenantAnonymizationWizard(): JSX.Element {
                       <span className="mt-2 block">
                         {t("compliance.anonymization.files_deleted")}
                       </span>
+                      <DeletedValues preview={run.preview} />
                       {run.record ? (
                         <span className="mt-2 block font-medium text-foreground">
                           {t("compliance.anonymization.record", {

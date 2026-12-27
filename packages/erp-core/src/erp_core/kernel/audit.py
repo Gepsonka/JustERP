@@ -115,6 +115,7 @@ KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
     # The hash never reaches the trail, and using a secret is no change to it.
     "core.service_account_secret": frozenset({"secret_hash", "last_used_at"}),
     "meta.customization": frozenset(),
+    "meta.deleted_custom_field": frozenset(),
     "meta.permission": frozenset(),
     "meta.record_rule": frozenset(),
 }
