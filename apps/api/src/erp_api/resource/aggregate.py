@@ -51,7 +51,11 @@ from erp_core.engine import EngineHandle
 from erp_core.filters import FieldType
 from erp_core.sdk.query import OTHER_KEY
 
-from erp_api.resource.common import _check_identifier, _offset_placeholders
+from erp_api.resource.common import (
+    _FILTERABLE_TYPES,
+    _check_identifier,
+    _offset_placeholders,
+)
 from erp_api.resource.compiled import (
     _bundle_for,
     _ensure_any_grant,
@@ -144,7 +148,9 @@ def _resolve_group_field(
         )
     is_date = field_type in ("date", "datetime")
     raw = _field_expression(
-        name=group_by, storage=storage, fieldtype="datetime" if is_date else "text"
+        name=group_by,
+        storage=storage,
+        fieldtype="datetime" if is_date else _FILTERABLE_TYPES[field_type],
     )
     if is_date:
         chosen = bucket or "month"
@@ -162,9 +168,7 @@ def _resolve_group_field(
             f"Invalid bucket {bucket!r}: must be one of day, week, month, year",
             field_errors=[{"field": "bucket", "message": "must be one of day, week, month, year"}],
         )
-    if field_type == "check" and storage == "column":
-        return f"({raw})::text", field_type, False
-    if field_type == "link" and storage == "column":
+    if field_type in ("check", "link"):
         return f"({raw})::text", field_type, False
     return raw, field_type, False
 
@@ -207,7 +211,8 @@ def _resolve_measure_field(
             f"Invalid field {field!r}: must be a readable numeric field",
             field_errors=[{"field": "field", "message": "must be a readable numeric field"}],
         )
-    return _field_expression(name=field, storage=storage, fieldtype="decimal"), field_type
+    value_type = _FILTERABLE_TYPES[field_type]
+    return _field_expression(name=field, storage=storage, fieldtype=value_type), field_type
 
 
 def _aggregate_sql(measure: str, value_expr: str | None) -> tuple[str, str, str | None]:

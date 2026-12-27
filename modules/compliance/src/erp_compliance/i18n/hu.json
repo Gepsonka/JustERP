@@ -71,6 +71,7 @@
   "compliance.anonymization.status.failed": "Sikertelen",
   "compliance.anonymization.status.cancelled": "Megszakítva",
   "compliance.anonymization.files_deleted": "A futtatás a bérlő összes kész exportját, feltöltött importfájlját és jelentésfájlját is törli, bárki készítette őket, mert bármelyikben szerepelhet az érintett.",
+  "compliance.anonymization.deleted_values": "A futtatás a törölt egyéni mezők {count} értékét is eltávolítja a rekordokból és azok előzményeiből ({fields}), mert már nem állapítható meg, hogy személyesek voltak-e.",
   "compliance.anonymization.files_left": "A következő modul ki van kapcsolva, ezért a fájljai egyelőre megmaradnak: {module}. Ezekben még szerepelhetnek a régi értékek; a modul ismételt bekapcsolásakor törlődnek.",
   "compliance.anonymization.module.import_export": "Importálás és exportálás",
   "compliance.anonymization.module.reporting": "Jelentések"

@@ -65,6 +65,18 @@ fields:
     description: Line tax as in the tax breakdown, computed by the server
     read_only: true
 
+  - name: applied_tax_rate
+    type: percent
+    label: Applied tax rate %
+    description: The rate behind the line's tax, computed by the server
+    read_only: true
+
+  - name: reverse_charge
+    type: check
+    label: Reverse charge
+    description: The buyer accounts for the line's tax, computed by the server
+    read_only: true
+
   - name: income_account
     type: link
     target: accounting.Account
@@ -109,6 +121,8 @@ checks:
     expression: amount >= 0 AND amount < 10000000000000000
   - name: ck_sales_invoice_line_tax_amount
     expression: tax_amount >= 0 AND tax_amount < 10000000000000000
+  - name: ck_sales_invoice_line_applied_tax_rate
+    expression: applied_tax_rate >= 0 AND applied_tax_rate <= 100
   - name: ck_sales_invoice_line_tax_rate
     expression: tax_rate >= 0 AND tax_rate <= 100
   - name: ck_sales_invoice_line_uom_length

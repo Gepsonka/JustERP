@@ -15,7 +15,7 @@ both through registry services (``accounting.posting`` and
 
 from __future__ import annotations
 
-from erp_core.modules.registration import Module, RegistrationContext
+from erp_core.modules.registration import Module, RegistrationContext, TenantContext
 
 from erp_payments import api as payments_api
 from erp_payments import guards as payments_guards
@@ -27,6 +27,7 @@ from erp_payments.documents import (
     PAYMENT_ENTRY,
     PAYMENT_SETTINGS,
 )
+from erp_payments.fixtures import DEFAULT_FORMATS, ensure_default_formats
 from erp_payments.service import INVOICE_ACCOUNTS_SERVICE, InvoiceAccountsService
 
 __all__ = ["PaymentsModule", "module"]
@@ -43,6 +44,8 @@ class PaymentsModule(Module):
         ctx.features.provide("payments.reconciliation")
         ctx.features.provide(INVOICE_ACCOUNTS_SERVICE)
         ctx.services.provide(INVOICE_ACCOUNTS_SERVICE, InvoiceAccountsService())
+        # Printing asks for them when a tenant enables it after this module.
+        ctx.services.provide("print_formats.payments", DEFAULT_FORMATS)
         # Table guards (issue #359): payments-owned after-write hooks.
         payments_guards.register_write_hooks()
         for event, hook in payments_hooks.payment_entry_hooks().items():
@@ -55,6 +58,15 @@ class PaymentsModule(Module):
         for event, hook in payments_hooks.bank_statement_line_hooks().items():
             ctx.hooks.register(BANK_STATEMENT_LINE, event, hook)
         ctx.routers.add(payments_api.router)
+
+    async def on_install(self, tenant_ctx: TenantContext) -> None:
+        """Ship the print formats (idempotent); without printing there are none."""
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
+
+    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
+        """Insert print formats a newer version ships (existing rows untouched)."""
+        del from_version
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = PaymentsModule()

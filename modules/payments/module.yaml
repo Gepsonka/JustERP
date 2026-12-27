@@ -30,6 +30,9 @@ uses:
   - feature: masterdata.currency
     fallback: skip
     reason: Round payment money with the currency's own decimal places and resolve the exchange rate from Currency Rate when master data is enabled (2-decimal half-up rounding and a required document rate otherwise)
+  - feature: printing.formats
+    fallback: skip
+    reason: Default print formats for payment receipts ship as module data, seeded through the printing format service
 # Stable top-level prefix for payment actions, statement import and
 # reconciliation (ARCHITECTURE.md §9.11): the module router mounts here in
 # addition to /api/v1/m/payments.

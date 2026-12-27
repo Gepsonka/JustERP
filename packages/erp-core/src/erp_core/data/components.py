@@ -143,7 +143,9 @@ ENGINE_QUEUES: Final = frozenset({"queue.q_default", "queue.q_webhooks"})
 
 #: Queue operations by who may run them; ``send`` is open to every component
 #: that may reach the queue's table.
-_QUEUE_CONSUMERS: Final = frozenset({"read", "extend", "release", "archive", "delete", "pop"})
+_QUEUE_CONSUMERS: Final = frozenset(
+    {"read", "holds", "extend", "release", "archive", "delete", "pop"}
+)
 
 #: What each component may reach.
 COMPONENT_ACCESS: Final[dict[Component, ComponentAccess]] = {
@@ -169,6 +171,8 @@ COMPONENT_ACCESS: Final[dict[Component, ComponentAccess]] = {
                 "meta.entity",
                 "meta.field",
                 "meta.customization",
+                # Clearings that lost their job.
+                "meta.deleted_custom_field",
             }
         ),
     ),

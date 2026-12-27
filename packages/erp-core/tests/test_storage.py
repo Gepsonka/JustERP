@@ -79,6 +79,21 @@ def test_presigned_urls_use_bucket_and_key() -> None:
     }
 
 
+def test_a_download_has_the_name_asked_for_or_the_stored_one() -> None:
+    client = StubClient()
+    storage.presigned_get_url(client, "b", "k", download_filename="Számla 1.pdf")
+    storage.presigned_get_url(client, "b", "k")
+    storage.presigned_get_url(client, "b", "k", stored_disposition=True)
+    assert [call[1].get("ResponseContentDisposition") for call in client.calls] == [
+        "attachment; filename*=UTF-8''Sz%C3%A1mla%201.pdf",
+        "attachment",
+        None,
+    ]
+    assert storage.attachment_disposition('a"\r\nb.pdf') == (
+        "attachment; filename*=UTF-8''a%22%0D%0Ab.pdf"
+    )
+
+
 def test_ensure_bucket_creates_only_on_404() -> None:
     client = StubClient()
     storage.ensure_bucket(client, "justerp")

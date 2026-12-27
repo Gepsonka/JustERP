@@ -37,6 +37,9 @@ Fill in the form:
 - **Required** — when on, every record must have a value.
 - **Show in list** — when on (the default), the field becomes a list
   column.
+- **Contains personal data** — turn it on for names, phone numbers and the
+  like. [Anonymizing](compliance.md#anonymization) a record then removes the
+  value, or replaces it if the field is required.
 - **Help text** — up to 500 characters, shown under the field on the form.
 
 Choose save to create it. The list, form, and filters pick it up
@@ -45,16 +48,47 @@ immediately — no reload needed.
 ## Editing and deactivating
 
 From the **Fields** tab you can edit a field's label, options, required
-flag, list visibility, and help text. Deactivating removes the row: the
-field disappears from forms, lists, and filters, but stored values are
-kept — recreating a field with the same name brings the old values back.
+flag, list visibility, personal data flag, and help text. Only what you change is
+saved: settings that came from a [configuration file](../modules/config-as-code.md)
+and are not on the form stay as they are. Deactivating makes the field
+disappear from forms, lists, and filters. The values on your records are
+kept, and the dialog tells you how many records have one.
+
+## Using a name again
+
+When you add a field with the name of a deactivated one, the form tells you
+what it found:
+
+- **Same type:** the old values come back with the field. This is how you undo
+  a deactivation. In a select field some old values may not be among the new
+  options: those records keep their old value until somebody chooses another one.
+  If the deactivated field held personal data, **Contains personal data** is on
+  again for the new one, and the form says why. You can turn it off.
+- **Another type:** you cannot add the field while records still have an old
+  value, cancelled documents included. Choose the old type, another name, or
+  **Clear the old values**.
+
+**Clear the old values** removes them from all records for good, submitted and
+cancelled documents included. You confirm the field and the number of records
+first, and the change is in each record's history. (To take the old values out of
+the history too, [anonymize](compliance.md#anonymization) the records.) With many records it goes on
+in the background; you can add the field when it is done. If it stands still, the
+form offers the button again, and it also goes on by itself during the night.
+
+Clearing gives each record a new version. If somebody has such a record open at
+that moment, saving it says that the record has changed: they reload it and
+save again.
 
 ## Limits
 
+- Ledgers, such as G/L entries and stock ledger entries, cannot have custom
+  fields: their entries come from postings and never change.
 - A field name must start with a letter, use only lowercase letters,
   digits, and underscores, and must not clash with a standard field or a
   reserved name.
 - Values are validated on save (type, required, select membership);
   unknown values are rejected with a field error.
+- A stored value that does not fit the field's type, for example from an import
+  outside the app, is shown as empty.
 - Reads need the record type's read grant; creating, editing, and
   deactivating need the Tenant Admin role — anything else gets a 403.

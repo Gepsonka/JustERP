@@ -212,6 +212,16 @@ async def test_columns_show_the_linked_documents_values(world: dict[str, Any]) -
     assert (places["Mill"]["region.title"], places["Mill"]["custom_region.title"]) == ("North",) * 2
 
 
+async def test_a_linked_value_that_does_not_fit_is_empty(world: dict[str, Any]) -> None:
+    """The stored text of a number field is not shown as its value (issue #482)."""
+    await world["admin"].execute(
+        'UPDATE t97.place SET custom = custom || \'{"rating": "gold"}\' WHERE id = $1',
+        world["ids"]["mill"],
+    )
+    visits = await _columns(world["app"], VISIT, "place.title", "place.rating")
+    assert (visits["v1"]["place.title"], visits["v1"]["place.rating"]) == ("Mill", None)
+
+
 async def test_groups_and_totals_count_the_rows_a_linked_condition_leaves(
     world: dict[str, Any],
 ) -> None:

@@ -129,7 +129,10 @@ async def check_format_document(doc: dict[str, Any], ctx: Any) -> None:
 
 _VERSION_SQL: Final = (
     "SELECT v.format_id AS id, v.entity_key, v.version_number AS template_version,"  # noqa: S608
-    f" {', '.join(f'v.{name}' for name in VERSIONED)}"
+    f" {', '.join(f'v.{name}' for name in VERSIONED)},"
+    " (SELECT e.is_submittable FROM meta.entity AS e WHERE e.key = v.entity_key)"
+    " IS NOT FALSE AS is_submittable,"
+    " (SELECT e.label FROM meta.entity AS e WHERE e.key = v.entity_key) AS entity_label"
     " FROM printing.print_format_version AS v"
     " WHERE v.tenant_id = $1 AND v.format_id = $2 AND v.version_number = $3"
     " AND v.deleted_at IS NULL"

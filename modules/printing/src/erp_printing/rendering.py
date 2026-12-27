@@ -77,14 +77,23 @@ class PdfLayoutError(Exception):
 
 
 async def render_pdfs(
-    pages: Sequence[str], options: PageOptions, *, seconds: float, caller: ChildCaller
+    pages: Sequence[str],
+    options: PageOptions,
+    *,
+    seconds: float,
+    caller: ChildCaller,
+    joined: bool = False,
 ) -> list[bytes]:
-    """One PDF for each HTML page; ``seconds`` is for all of them.
+    """One PDF for each HTML page, or one of all when ``joined``.
+
+    ``seconds`` is for all of them.
 
     Raises :class:`PdfLayoutError`, :class:`PdfUnavailableError` or, when the
     child was stopped or crashed, a :class:`ChildError`.
     """
-    request = json.dumps({"pages": list(pages), "options": asdict(options)}).encode()
+    request = json.dumps(
+        {"pages": list(pages), "options": asdict(options), "joined": joined}
+    ).encode()
     memory = limit_from_env("PRINTING_PDF_MEMORY_MB", _PDF_MEMORY_MB) * 1024**2
     limits = ChildLimits(seconds, memory, _PDF_BYTES)
     answer = await run_child(_PDF_CHILD, request, limits, pdf_backend_name(), caller=caller)

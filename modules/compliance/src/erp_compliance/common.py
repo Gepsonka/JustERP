@@ -16,7 +16,7 @@ import json
 import re
 import threading
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Container, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime, time
@@ -47,6 +47,7 @@ __all__ = [
     "close_side_pool",
     "column_types",
     "delete_key",
+    "deleted_field_values",
     "export_storage_key",
     "fetch_child_rows",
     "link_targets",
@@ -168,6 +169,19 @@ def parse_custom(value: Any) -> dict[str, Any]:
     except (json.JSONDecodeError, ValueError, TypeError, AttributeError):
         return {}
     return parsed if isinstance(parsed, dict) else {}
+
+
+def deleted_field_values(custom: Mapping[str, Any], live: Container[str]) -> dict[str, Any]:
+    """The values of a ``custom`` document that no field of ``live`` holds.
+
+    A deleted custom field leaves its values in the records, where they come
+    back with a new field of the same name.
+    """
+    return {
+        name: value
+        for name, value in custom.items()
+        if name not in live and value is not None and value != ""
+    }
 
 
 def jsonable(value: Any, pgtype: str | None) -> JsonValue:

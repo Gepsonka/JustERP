@@ -18,6 +18,7 @@ from __future__ import annotations
 import logging
 import os
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 from erp_core.data import Component, acting_as
@@ -25,6 +26,7 @@ from erp_core.db import CheckedConnection
 from erp_core.jobs import scheduled
 from erp_core.metadata.indexes import (
     PROPOSAL_ROW_THRESHOLD,
+    drop_custom_field_index_if_unused,
     drop_orphan_custom_field_indexes,
     propose_custom_field_indexes,
 )
@@ -52,6 +54,16 @@ async def _worker_connection() -> asyncpg.Connection:
     return await asyncpg.connect(
         settings.database_url.get_secret_value(), connection_class=CheckedConnection
     )
+
+
+async def drop_index_of_deleted_field(table: str, field: str, tenant_id: UUID) -> str | None:
+    """Drop a tenant's index on a custom field that is gone; the caller acts as the worker."""
+    schema, _, name = table.partition(".")
+    connection = await _worker_connection()
+    try:
+        return await drop_custom_field_index_if_unused(connection, schema, name, field, tenant_id)
+    finally:
+        await connection.close()
 
 
 @scheduled(

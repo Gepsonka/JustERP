@@ -7,6 +7,7 @@ their batches behave as on Postgres (``test_writes.py``), without a database.
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
@@ -18,7 +19,7 @@ import asyncpg
 import pytest
 from erp_core import queue as job_queue
 from erp_core import sdk
-from erp_core.data import Expr, Predicate, publish
+from erp_core.data import Expr, JsonbWithout, Predicate, publish
 from erp_core.hooks import HOOK_EVENTS
 from erp_core.kernel import directory
 from erp_core.sdk import query as sdk_query
@@ -66,9 +67,13 @@ def test_sdk_version_announces_the_write_api() -> None:
     # 1.11.0 ``new_rows`` on the hook context, 1.12.0 ``read_spec(alias=...)``
     # and ``query.resolve_link_column``, 1.13.0 ``emptied_fields`` on the hook
     # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``, 1.15.0
-    # the ``lock_sources`` hook and ``lock_new_documents``, 1.19.0
-    # ``sent_fields`` on the hook context.
+    # the ``lock_sources`` hook and ``lock_new_documents``,
+    # 1.16.0 the spec for ``query.row_to_document``, ``live_custom_fields`` and
+    # ``lock_records``, 1.19.0 ``sent_fields`` on the hook context.
     assert sdk.SDK_VERSION == "1.19.0"
+    assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
+    assert callable(sdk.live_custom_fields)
+    assert callable(sdk.lock_records)
     assert isinstance(sdk.SortPlan.order_sql, property)
     for member in (
         "provided_fields",
@@ -449,6 +454,7 @@ _SAMPLES: dict[str, object] = {
     "Cast": sdk.Cast("x", "text"),
     "Increment": sdk.Increment(1),
     "JsonbMerge": sdk.JsonbMerge({"a": 1}),
+    "JsonbWithout": JsonbWithout("a"),  # the kernel's own
     "Excluded": sdk.Excluded(),
     "AddExcluded": sdk.AddExcluded(),
     "Column": sdk.Column("qty"),
@@ -472,7 +478,9 @@ def test_every_expression_and_predicate_evaluates_in_memory() -> None:
         sample = _SAMPLES[cls.__name__]
         assert type(sample) is cls
         if isinstance(sample, Expr):
-            column = "tags" if isinstance(sample, sdk.JsonbMerge | sdk.Append) else "qty"
+            column = (
+                "tags" if isinstance(sample, sdk.JsonbMerge | JsonbWithout | sdk.Append) else "qty"
+            )
             sample.evaluate(column, row, {column: 2}, now)
         else:
             assert isinstance(sample, Predicate)
