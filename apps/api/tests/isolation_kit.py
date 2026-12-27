@@ -19,6 +19,7 @@ request that is refused whoever owns the documents would prove nothing.
 from __future__ import annotations
 
 import copy
+import json
 import os
 import re
 import uuid
@@ -63,6 +64,7 @@ ROLES: tuple[str, ...] = (
 SUCCESS = frozenset({200, 201, 202, 204})
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+_TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?")
 
 Ids = Mapping[str, str]
 
@@ -171,8 +173,6 @@ class Company:
             )
         )
         self._memo: dict[object, Any] = {}
-        #: Every id an attack was prepared with.
-        self.ids: set[str] = {str(tenant_id), str(user_id)}
 
     def unique(self, prefix: str = "") -> str:
         """A name or code no other document has, carrying the company's marker."""
@@ -182,7 +182,7 @@ class Company:
         """The same company, sending as another principal."""
         other = copy.copy(self)
         other.app = app
-        # What this principal prepares is its own; the ids stay the company's.
+        # What this principal prepares is its own.
         other._memo = dict(self._memo)
         return other
 
@@ -307,6 +307,23 @@ class Rows:
         return Counter((str(row["t"]), str(row["row"])) for row in rows)
 
 
+def _record_ids(rows: Counter[tuple[str, str]]) -> set[str]:
+    """The ids of the records in ``rows``."""
+    found = set()
+    for _table, row in rows:
+        value = json.loads(row).get("id")
+        if isinstance(value, str) and _UUID.fullmatch(value):
+            found.add(value)
+    return found
+
+
+async def ids_of_b_only(world: World) -> set[str]:
+    """Company B, its administrator and every record only B has."""
+    theirs = _record_ids(await world.rows.read(world.b))
+    theirs |= {str(world.b.tenant_id), str(world.b.user_id)}
+    return theirs - _record_ids(await world.rows.read(world.a))
+
+
 def _difference(
     before: Counter[tuple[str, str]], after: Counter[tuple[str, str]]
 ) -> str | None:
@@ -363,12 +380,21 @@ def _made_up(own: str) -> str:
     return f"{own[: max(0, len(own) - 8)]}{uuid.uuid4().hex[:8]}"
 
 
-def _plain(response: httpx.Response, sent: Mapping[str, str]) -> tuple[int, str]:
-    """Status and body with the ids of the request replaced by their names."""
+def _plain(
+    response: httpx.Response, sent: Mapping[str, str], theirs: set[str]
+) -> tuple[int, str]:
+    """Status and body without what two equal answers may differ in.
+
+    The ids of the request become their names, times and the ids of records the
+    request made (never one of B's) become placeholders.
+    """
     text = response.text
     for name, value in sent.items():
         text = text.replace(value, f"<{name}>")
-    return response.status_code, text
+    text = _TIME.sub("<time>", text)
+    return response.status_code, _UUID.sub(
+        lambda found: found[0] if found[0] in theirs else "<new>", text
+    )
 
 
 def _url(route: str, call: Call) -> tuple[str, str]:
@@ -393,14 +419,14 @@ def _request_kwargs(call: Call) -> dict[str, Any]:
     return kwargs
 
 
-def _leaks(world: World, text: str, sent: Sequence[str]) -> str | None:
+def _leaks(world: World, theirs: set[str], text: str, sent: Sequence[str]) -> str | None:
     """Anything of company B in an answer to A that A did not put there."""
     for value in sent:
         text = text.replace(value, "")
     if world.b.marker in text:
         start = text.index(world.b.marker)
         return f"the name {text[max(0, start - 100) : start + 60]!r}"
-    found = world.b.ids.intersection(_UUID.findall(text))
+    found = theirs.intersection(_UUID.findall(text))
     return f"the ids {sorted(found)}" if found else None
 
 
@@ -425,13 +451,15 @@ async def run_attack(
     for name, own in mine.ids.items():
         assert own != theirs.ids[name], f"{route}: {name!r} is the same in both companies"
         assert own in mine.call(mine.ids).sent(), f"{route}: the request never sends {name!r}"
-    world.a.ids.update(mine.ids.values())
-    world.b.ids.update(theirs.ids.values())
 
     swaps: list[tuple[str, ...]] = [(name,) for name in mine.ids]
     if len(mine.ids) > 1:
         swaps.append(tuple(mine.ids))
     before = await world.rows.read(world.b)
+    b_only = await ids_of_b_only(world)
+    for name, value in theirs.ids.items():
+        # Otherwise the attack would not be on anything of B.
+        assert not _UUID.fullmatch(value) or value in b_only, f"{route}: {name!r} is no record of B"
     for swap in swaps:
         foreign = {**mine.ids, **{name: theirs.ids[name] for name in swap}}
         missing = {**mine.ids, **{name: _made_up(mine.ids[name]) for name in swap}}
@@ -444,10 +472,10 @@ async def run_attack(
                 response = await world.a.send(method, url, **_request_kwargs(call))
                 if response.status_code >= 500:
                     problems.append(f"{label}: {response.status_code} {response.text[:300]}")
-                leak = _leaks(world, response.text, [ids[name] for name in swap])
+                leak = _leaks(world, b_only, response.text, [ids[name] for name in swap])
                 if leak:
                     problems.append(f"{label}: the answer shows {leak}")
-                answers.append(_plain(response, {name: ids[name] for name in swap}))
+                answers.append(_plain(response, {name: ids[name] for name in swap}, b_only))
             if answers[0] != answers[1]:
                 problems.append(
                     f"{label}: not answered like an id that does not exist:\n"
@@ -469,7 +497,7 @@ async def run_attack(
             f"{route}: A's own request answers {response.status_code}, so the attacks"
             f" prove nothing: {response.text[:400]}"
         )
-    leak = _leaks(world, response.text, [])
+    leak = _leaks(world, b_only, response.text, [])
     if leak:
         problems.append(f"{route}: the answer to A's own request shows {leak}")
     changed = _difference(before, await world.rows.read(world.b))
@@ -480,9 +508,10 @@ async def run_attack(
 
 async def held_by_a(world: World) -> list[str]:
     """B's ids stored in A's rows: a link across companies that was accepted."""
+    theirs = await ids_of_b_only(world)
     problems = []
     for table, row in await world.rows.read(world.a):
-        found = world.b.ids.intersection(_UUID.findall(row))
+        found = theirs.intersection(_UUID.findall(row))
         if found:
             problems.append(f"A's row in {table} names B's {sorted(found)}: {row[:400]}")
     return problems
