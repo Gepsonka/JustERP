@@ -8,9 +8,19 @@ from typing import Any
 from crm_attacks import customer
 from erp_core.db import engine_transaction_for_job, get_pool
 from erp_core.events import WorkerEvent
-from erp_reporting.jobs import render_export
+from erp_reporting.jobs import delete_expired_files, render_export
 from erp_worker.runner import HandlerContext
-from isolation_kit import Attack, Call, Company, Ids, Job, NoIds, Prepared, SharedNames
+from isolation_kit import (
+    Attack,
+    Call,
+    Cleanup,
+    Company,
+    Ids,
+    Job,
+    NoIds,
+    Prepared,
+    SharedNames,
+)
 
 API = "/api/v1/reporting"
 ENTITY = "crm.Customer"
@@ -74,6 +84,21 @@ async def _finished_run(c: Company) -> str:
     run_id = await _queued_run(c)
     await _work(c, run_id)
     return run_id
+
+
+async def _overdue_run(c: Company) -> None:
+    """A finished export whose time is over."""
+    run_id = await _finished_run(c)
+    async with engine_transaction_for_job(tenant_id=c.tenant_id, pool=await get_pool()) as tx:
+        await tx.connection.execute(
+            "UPDATE reporting.report_run SET expires_at = now() - interval '1 hour'"
+            " WHERE tenant_id = $1 AND id = $2",
+            c.tenant_id,
+            uuid.UUID(run_id),
+        )
+
+
+CLEANUPS = [Cleanup(delete_expired_files, _overdue_run)]
 
 
 async def _get_dashboard(c: Company) -> Prepared:

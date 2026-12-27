@@ -51,6 +51,7 @@ from isolation_kit import (
     SUCCESS,
     Attack,
     Call,
+    Cleanup,
     Company,
     Different,
     IdlessJob,
@@ -71,6 +72,7 @@ from isolation_kit import (
     held_by_a,
     make_company,
     run_attack,
+    run_cleanup,
     run_job_attack,
     unaffected_by,
     without_known,
@@ -306,6 +308,10 @@ KERNEL_JOBS = (
 
 def _jobs(module: str) -> list[Job | IdlessJob]:
     return list(getattr(_attacks(module), "JOBS", []))
+
+
+def _cleanups(module: str) -> list[Cleanup]:
+    return list(getattr(_attacks(module), "CLEANUPS", []))
 
 
 def _different(module: str) -> list[Different]:
@@ -571,6 +577,18 @@ async def test_the_jobs_of_a_module_hold_against_another_company(world: World, m
             except Exception:  # noqa: BLE001 - one broken preparation hides no other job
                 problems.append(_failure(f"job {job.handler.__name__}"))
     problems += await _links_to_b(world)
+    assert not problems, "\n\n".join(problems)
+
+
+@pytest.mark.db
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("module", [name for name in ATTACKED if _cleanups(name)])
+async def test_the_cleanups_of_a_module_delete_nothing_of_another_company(
+    world: World, module: str
+) -> None:
+    problems: list[str] = []
+    for cleanup in _cleanups(module):
+        problems += await run_cleanup(world, cleanup)
     assert not problems, "\n\n".join(problems)
 
 

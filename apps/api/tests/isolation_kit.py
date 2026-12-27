@@ -12,6 +12,8 @@ Each module keeps its own requests in ``modules/<name>/tests/<name>_attacks.py``
 ``DIFFERENT``
     Optional: one :class:`Different` per setting that the two companies hold
     other values of, so that reading the wrong company's row shows.
+``CLEANUPS``
+    Optional: one :class:`Cleanup` per scheduled job that deletes files.
 ``JOBS``
     One :class:`Job` or :class:`IdlessJob` per worker job and event handler
     (``@scheduled`` ones aside: their messages name nothing).
@@ -51,16 +53,16 @@ from uuid import UUID
 import asyncpg
 import httpx
 from erp_api.ratelimit import require_rate_limit
-from erp_core.db import get_pool
+from erp_core.db import engine_transaction_for_job, get_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
 from erp_core.jobs import RetryPolicy
 from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.lifecycle import apply_enable_plan
-from erp_core.storage import s3_settings_from_env
+from erp_core.storage import get_s3_client, s3_settings_from_env
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
-from erp_worker.runner import run_event_handler, run_job_handler
+from erp_worker.runner import HandlerContext, run_event_handler, run_job_handler
 from fastapi import FastAPI
 from pypdf import PdfReader
 
@@ -236,6 +238,18 @@ class IdlessJob:
 
     handler: Callable[..., Awaitable[object]]
     why: str
+
+
+@dataclass(frozen=True)
+class Cleanup:
+    """A ``@scheduled`` job that deletes files.
+
+    ``leave_due`` leaves a record with a file that the job has to delete now.
+    Run for A it leaves B's rows and files where they are.
+    """
+
+    handler: Callable[[HandlerContext], Awaitable[object]]
+    leave_due: Callable[[Company], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -981,6 +995,41 @@ async def _run_job(job: Job, company: Company, value: str) -> tuple[str, str]:
 
 def _work(rows: Counter[tuple[str, str]]) -> Counter[tuple[str, str]]:
     return Counter({key: count for key, count in rows.items() if key[0] != _DELIVERIES})
+
+
+def _files_of(company: Company) -> set[str]:
+    """The stored objects whose key names the company."""
+    settings = s3_settings_from_env()
+    pages = get_s3_client(settings).get_paginator("list_objects_v2")
+    return {
+        entry["Key"]
+        for page in pages.paginate(Bucket=settings.bucket)
+        for entry in page.get("Contents", [])
+        if str(company.tenant_id) in entry["Key"]
+    }
+
+
+async def run_cleanup(world: World, cleanup: Cleanup) -> list[str]:
+    """A cleanup run for A removes nothing of B's, though B's record is as due."""
+    name = f"cleanup {cleanup.handler.__module__}.{cleanup.handler.__name__}"
+    await cleanup.leave_due(world.a)
+    await cleanup.leave_due(world.b)
+    before_b = await world.rows.read(world.b)
+    files_a, files_b = _files_of(world.a), _files_of(world.b)
+    assert files_b, f"{name}: B has no file to lose"
+    async with engine_transaction_for_job(tenant_id=world.a.tenant_id, pool=await get_pool()) as tx:
+        await cleanup.handler(
+            HandlerContext(tenant_id=world.a.tenant_id, event_id=None, connection=tx.connection)
+        )
+    problems: list[str] = []
+    changed = _difference(before_b, await world.rows.read(world.b))
+    if changed:
+        problems.append(f"{name}: B's rows changed:\n{changed}")
+    if gone := files_b - _files_of(world.b):
+        problems.append(f"{name}: B's files are gone: {sorted(gone)}")
+    if not files_a - _files_of(world.a):
+        problems.append(f"{name}: it removed no file of A's: proves nothing")
+    return problems
 
 
 async def run_job_attack(world: World, job: Job) -> list[str]:
