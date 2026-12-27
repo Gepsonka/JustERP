@@ -1730,7 +1730,10 @@ async def test_a_save_waits_for_a_run_and_brings_nothing_back(seed: dict[str, An
 
 
 async def test_a_run_over_child_rows_holds_their_documents_first(seed: dict[str, Any]) -> None:
-    """The documents are not part of the run. Rows first would be a deadlock with a save."""
+    """The documents are not part of the run. Rows first would be a deadlock with a save.
+
+    The save that waited may hold the erased values, so it is refused; the next one is not.
+    """
     admin = await _admin()
     try:
         app = app_for(seed["tenant_a"], FakeS3())
@@ -1741,12 +1744,15 @@ async def test_a_run_over_child_rows_holds_their_documents_first(seed: dict[str,
         ) as queue:
             executing = asyncio.create_task(_execute(app, run["id"], run["confirmation"]))
             await queue.waiting(1)
-            saving = asyncio.create_task(
-                _save(app, person_id, hobby="go", lines=[{"id": str(line_id), "label": "new"}])
-            )
+            changes = {"hobby": "go", "lines": [{"id": str(line_id), "label": "new"}]}
+            saving = asyncio.create_task(_save(app, person_id, **changes))
             await queue.waiting(2)
         executed, saved = await executing, await saving
-        assert (executed.status_code, saved.status_code) == (200, 200), saved.text
+        assert (executed.status_code, saved.status_code) == (200, 409), saved.text
+        line = await admin.fetchrow("SELECT label, ssn FROM t71.line WHERE id = $1", line_id)
+        assert line["label"] != "new" and line["ssn"] is None
+        saved = await _save(app, person_id, **changes)
+        assert saved.status_code == 200, saved.text
         line = await admin.fetchrow("SELECT label, ssn FROM t71.line WHERE id = $1", line_id)
         assert tuple(line) == ("new", None)
         assert await _custom(admin, "person", person_id) == {"grade": "tall", "hobby": "go"}
