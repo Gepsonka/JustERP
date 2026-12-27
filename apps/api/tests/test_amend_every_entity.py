@@ -1,6 +1,6 @@
 """An amendment is its original, field by field, for every submittable entity (#436).
 
-Each entity of ``modules/*/metadata`` with ``submittable: true`` needs a
+Each entity with ``submittable = True`` needs a
 recipe here: a document with a non-default value in every field, taken
 through submit, cancel and amend. A new submittable entity, or a new field
 on one, fails these tests until the recipe covers it.
@@ -20,7 +20,6 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
-import yaml
 from erp_core.db import close_pool
 from erp_core.hooks import HookRegistry
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -28,19 +27,19 @@ from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.modules.lifecycle import apply_enable_plan
+from erp_core.schema import load_schema_catalog
 from erp_core.testing import clear_module_enabled_cache, delete_identity_user
 from pilot_fixture import ADMIN_DSN, api_request, app_for, create, make_pilot_tenant, transition
 
 pytestmark = pytest.mark.db
 
 ROOT = Path(__file__).resolve().parents[3]
-ENTITY_FILES = [
-    *ROOT.glob("modules/*/metadata/entities/*.yaml"),
-    *ROOT.glob("packages/erp-core/src/**/metadata/entities/*.yaml"),
-]
 ENTITIES: dict[str, dict[str, Any]] = {
-    f"{raw['module']}.{raw['entity']}": raw
-    for raw in (yaml.safe_load(path.read_text()) for path in ENTITY_FILES)
+    key: definition
+    for key, definition in load_schema_catalog(
+        ROOT, sorted(path.parent.name for path in ROOT.glob("modules/*/module.yaml"))
+    ).items()
+    if "entity" in definition
 }
 SUBMITTABLE = sorted(key for key, raw in ENTITIES.items() if raw.get("submittable"))
 
@@ -157,6 +156,23 @@ async def world() -> AsyncIterator[World]:
             await admin.close()
 
 
+#: Our own details, which an invoice stores when it is submitted.
+OUR_COMPANY = {
+    "company_name": "Amend Kft.",
+    "country": "HU",
+    "address_line1": "Fő utca 1.",
+    "address_line2": "A épület",
+    "postal_code": "1011",
+    "city": "Budapest",
+    "tax_id": "12345678-2-41",
+    "vat_id": "HU12345678",
+    "registration_number": "01-09-123456",
+    "email": "office@amend.example",
+    "phone": "+36 1 234 5678",
+    "website": "https://amend.example",
+}
+
+
 async def _seed_masters(world: World) -> None:
     run = uuid.uuid4().hex[:6]
     # A base other than the column default, so losing it would show.
@@ -170,6 +186,19 @@ async def _seed_masters(world: World) -> None:
     )
     assert patched.status_code == 200, patched.text
     await _seed_quote(world)
+    await world.new("core.Company", OUR_COMPANY)
+    await world.new(
+        "payments.BankAccount",
+        {
+            "bank_name": "Our Bank",
+            "account": world.accounts["1110"],
+            "currency_code": "EUR",
+            "account_number": "11773016-11111018",
+            "iban": "HU42117730161111101800000000",
+            "bic": "OTPVHUHB",
+            "invoice_default": True,
+        },
+    )
     world.customer = (
         await world.new("crm.Customer", {"customer_name": f"Amend {run}", "status": "Active"})
     )["id"]
@@ -298,11 +327,17 @@ def _invoice_values(world: World) -> dict[str, Any]:
     return {
         "posting_date": "2026-02-10",
         "due_date": "2026-03-10",
+        "delivery_date": "2026-02-09",
         "currency_code": "EUR",
         "exchange_rate": "390.5",
         "party_country": "DE",
         "tax_country": "AT",
         "tax_number": "DE123456789",
+        "party_address_line1": "Hauptstrasse 1",
+        "party_address_line2": "2nd floor",
+        "party_postal_code": "10115",
+        "party_city": "Berlin",
+        "party_address_country": "DE",
         "tax_status": "Consumer",
         "source_reference": "PO-BY-PHONE",
         "tax_account": world.accounts["2200"],
@@ -315,6 +350,7 @@ def _invoice_line(world: World) -> dict[str, Any]:
         "item": "Part",
         "item_id": world.item,
         "qty": "3",
+        "uom": "box",
         "rate": "40",
         "tax_category": "standard",
         "tax_rate": "27",
@@ -531,6 +567,22 @@ FULFILMENT = "the lifecycle moves the status; a new draft starts as Draft"
 STOCK_POSTING = "links the stock posted on submit; a draft has posted none"
 LATEST_RATE = "who approves goes by the latest quote, not by a rate from the past (#426)"
 TAX_ACCOUNT = "resolved and stamped on the tax rows by the submit"
+STORED_ON_SUBMIT = "the submit stores it, so a new draft has none yet (#527)"
+#: What the submit stores on every invoice, and what only a sales invoice says.
+STORED: Changed = dict.fromkeys(
+    (
+        "base_tax_total",
+        "tax_breakdown.base_tax_amount",
+        "company_id",
+        "company_name",
+        *(f"company_{field}" for field in OUR_COMPANY if field != "company_name"),
+    ),
+    (None, STORED_ON_SUBMIT),
+)
+STORED_BANK: Changed = {
+    f"company_bank_{name}": (None, STORED_ON_SUBMIT)
+    for name in ("name", "account_number", "iban", "bic")
+}
 INVOICE_DEFAULTS = {
     "outstanding_amount": "open amount: nothing is owed on a cancelled invoice",
     "lines.reverse_charge": "only a country's tax module knows it, and none is enabled here",
@@ -555,12 +607,21 @@ RECIPES: dict[str, Recipe] = {
     ),
     "invoicing.SalesInvoice": Recipe(
         _sales_invoice,
-        {"status": ("Draft", FULFILMENT), "tax_breakdown.tax_account": (None, TAX_ACCOUNT)},
+        {
+            "status": ("Draft", FULFILMENT),
+            "tax_breakdown.tax_account": (None, TAX_ACCOUNT),
+            **STORED,
+            **STORED_BANK,
+        },
         INVOICE_DEFAULTS,
     ),
     "invoicing.PurchaseInvoice": Recipe(
         _purchase_invoice,
-        {"status": ("Draft", FULFILMENT), "tax_breakdown.tax_account": (None, TAX_ACCOUNT)},
+        {
+            "status": ("Draft", FULFILMENT),
+            "tax_breakdown.tax_account": (None, TAX_ACCOUNT),
+            **STORED,
+        },
         INVOICE_DEFAULTS,
     ),
     "payments.PaymentEntry": Recipe(

@@ -39,6 +39,9 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- A repeated request with an `Idempotency-Key` answers `410` (`answer_gone`,
+  `details.records`) when its stored answer is no longer kept, for example
+  after an anonymization (issue #550).
 - `PATCH /api/v1/resource/{entity}/{id}` and `PATCH /api/v1/settings/{entity}`
   take an `Idempotency-Key`, as the creates do: a repeated change gets the
   answer to the first instead of a `409` (issue #421).

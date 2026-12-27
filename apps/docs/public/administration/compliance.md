@@ -76,7 +76,9 @@ found — even for a Tenant Admin. This is checked when the export is ordered
 document and to the linked rows, but not to children; rows of a table
 the document hides from you are left out. `deleted_fields` lists the values
 these records still hold of deleted custom fields, by record type, record and
-field name. Larger histories
+field name. The answers that the API keeps for repeated requests are left out:
+they are copies of records, made in the last 7 days, and the records themselves are in the
+export. Larger histories
 belong to a full export (subject files are capped at 10 MB on purpose
 — see [Tuning](#tuning) for the cap and its hard backstop).
 
@@ -128,6 +130,18 @@ the same reason. Whoever still needs one exports again. The files of a module
 that is switched off stay until it is switched on again, and are deleted then.
 The wizard says so before the start and names such a module there and in the result.
 
+The API keeps the **answers to requests that may be repeated** for 7 days (see
+[Idempotency](../api/conventions.md#idempotency)); the web app and other programs use
+them when a connection breaks. The run empties every such answer that holds a
+record in scope, whoever sent the request, also if it holds other records. A
+request that is repeated later is not carried out a second time. It is told that it went
+through and which record it made. The comments on a record in scope stay (see
+below), but their copies in such answers go too.
+
+If the run covers only rows of a document, the document counts as changed too. A
+form that somebody opened before the run can then no longer be saved, because it
+would put the old rows back; the person has to reload it.
+
 Attachments are deleted only when the scope explicitly asks. Scopes
 must not filter on personal data (the preview refuses personal filter
 fields): select the subject or the entity, never `email = ...`. They are the
@@ -142,12 +156,17 @@ personal data, review them by hand when a data subject asks:
 - `webhooks.delivery_log` payloads already delivered,
 - audit rows outside the executed scope (only in-scope documents are
   scrubbed),
+- the customer's name, address and tax number on invoices: an invoice stores its
+  own copy, which the retention rules for accounting documents cover. Drafts
+  are included in this, so delete or edit them,
 - comment and free-text bodies (no field flag can mark prose),
 - notification deliveries,
 - rendered PDFs in the file storage: a finished print shows the person as
   they were. What a print shows is kept nowhere else, and prints that wait are
   ended by the run,
-- outbox event payloads and pending uploads,
+- label print jobs that still wait, and rendered label files,
+- outbox event payloads, the worker's queue messages (also archived ones and
+  dead letters), and pending uploads,
 - soft-deleted rows: the scope only sees live documents, so personal
   data in soft-deleted rows is out of scope — hard-delete (or restore
   and re-run) when a request covers them.

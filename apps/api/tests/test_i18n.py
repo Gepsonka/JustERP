@@ -506,7 +506,7 @@ def test_finance_module_hungarian_metadata_labels_are_complete() -> None:
     import json
     from pathlib import Path
 
-    import yaml
+    from erp_core.definitions.loader import load_definitions, module_folders
 
     root = Path(__file__).resolve().parents[3]
     for module in FINANCE_MODULES:
@@ -514,11 +514,10 @@ def test_finance_module_hungarian_metadata_labels_are_complete() -> None:
         catalog = json.loads(
             (directory / "src" / f"erp_{module}" / "i18n" / "hu.json").read_text(encoding="utf-8")
         )
-        for path in sorted((directory / "metadata" / "entities").glob("*.yaml")):
-            document = yaml.safe_load(path.read_text(encoding="utf-8"))
-            entity = f"{module}.{document['entity']}"
+        for shipped in load_definitions(module_folders(module, directory)).entities:
+            entity = shipped.definition.key
             assert catalog[f"{entity}.label"]
-            for field in document.get("fields", []):
+            for field in shipped.definition.to_json()["fields"]:
                 assert catalog[f"{entity}.fields.{field['name']}.label"]
 
 

@@ -215,6 +215,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "PUT /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
     "DELETE /api/v1/meta/theme": ("test_theme_routes_are_tenant_scoped",),
+    "GET /api/v1/companies/{company_id}/hints": ("test_company_hints_are_tenant_scoped",),
     "GET /api/v1/meta/theme/companies/{company_id}": (
         "test_company_theme_routes_are_tenant_scoped",
     ),
@@ -1545,6 +1546,24 @@ async def test_theme_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
             )
         invalidate_all_cached()
         await admin.close()
+
+
+async def test_company_hints_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """What a company lacks is told to its own tenant only (issue #527)."""
+    app_a, app_b = _app_for(seed["tenant_a"]), _app_for(seed["tenant_b"])
+    created = await _request(
+        app_a, "POST", f"/api/v1/resource/{COMPANY}", json={"company_name": "Iso527 Co"}
+    )
+    assert created.status_code == 201, created.text
+    path = f"/api/v1/companies/{created.json()['id']}/hints"
+    own = await _request(app_a, "GET", path)
+    assert own.status_code == 200, own.text
+    assert own.json()["hints"]
+    # The same answer as for a company that doesn't exist.
+    unknown = await _request(app_b, "GET", f"/api/v1/companies/{uuid.uuid4()}/hints")
+    foreign = await _request(app_b, "GET", path)
+    assert foreign.status_code == unknown.status_code == 404
+    assert "Iso527" not in foreign.text
 
 
 async def test_company_theme_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
@@ -3660,10 +3679,10 @@ async def test_service_accounts_are_tenant_scoped(seed: dict[str, Any]) -> None:
     set_admin_client(client)
     base = "/api/v1/access/service-accounts"
     app_a, app_b = _app_for(seed["tenant_a"]), _app_for(seed["tenant_b"])
-    scopes = [{"entity": COMPANY, "actions": ["read"]}]
+    scopes = [{"entity": WIDGET, "actions": ["read"]}]
     try:
         types = await _request(app_a, "GET", f"{base}/record-types")
-        assert COMPANY in {item["entity"] for item in types.json()["items"]}, types.text
+        assert WIDGET in {item["entity"] for item in types.json()["items"]}, types.text
         created = await _request(app_a, "POST", base, json={"name": "Shop", "scopes": scopes})
         assert created.status_code == 201, created.text
         account = f"{base}/{created.json()['id']}"

@@ -18,21 +18,17 @@ An entity with a `tree` block is a hierarchy. The block names the
 **parent** link field and caps the root-to-leaf chain with
 **`max_depth`** (the root counts as 1, default 32):
 
-```yaml
-# modules/inventory/metadata/entities/warehouse.yaml
-entity: Warehouse
-module: inventory
-table: inventory.warehouse
-label: Warehouse
-tree:
-  parent: parent_warehouse
-  max_depth: 10
-fields:
-  - name: warehouse_name
-    type: data
-  - name: parent_warehouse
-    type: link
-    target: inventory.Warehouse
+```python
+# modules/inventory/src/erp_inventory/definitions/warehouse.py
+from erp_core.definitions import Data, Entity, Link, Tree
+
+
+class Warehouse(Entity):
+    table = "inventory.warehouse"
+    tree = Tree(parent="parent_warehouse", max_depth=10)
+
+    warehouse_name = Data()
+    parent_warehouse = Link("inventory.Warehouse")
 ```
 
 Rules the sync validates (and the compiler re-checks against the final

@@ -87,6 +87,7 @@ Every error response is `application/problem+json` with the same shape:
 | `404`  | `not_found`           | Unknown entity, document or route                                                                                                                               |
 | `405`  | `method_not_allowed`  | Wrong HTTP method for the path                                                                                                                                  |
 | `409`  | `conflict`            | Stale version, name clash, or state violation; a stale version carries `current_version` in `details`                                                           |
+| `410`  | `answer_gone`         | A repeated request went through the first time, and its answer is no longer kept; `details.records` names what it held                                          |
 | `422`  | `validation_error`    | Request-shape or idempotency-key mismatch (same shape as `400`, distinct status)                                                                                |
 | `429`  | `rate_limited`        | Slow down; `retry_after` seconds plus `Retry-After` and `RateLimit-*` headers                                                                                   |
 | `500`  | `internal_error`      | Server failure; report it, then retry without changing the request                                                                                              |
@@ -116,8 +117,16 @@ lead; the OpenAPI document lists the header at each route that takes it.
   read the record type, the answer is `403`; if you can no longer see one of
   the records, or it was deleted, `404`. Fields you may no longer read are left
   out. The key stays used, so the retry never makes a second record.
+- An answer that is **no longer kept**: `410` with the type `answer_gone`. The
+  first request went through, and nothing was carried out this time. The
+  answer's content is deleted when one of its records is anonymized, or when the
+  comment it holds is edited or deleted. In rare cases it was never stored,
+  because an anonymization ran at the same moment. `details.records` lists the
+  records it held (`[{"entity": "crm.Customer", "id": "…"}]`): read them to go on,
+  and don't send the request again with a new key.
 - Same key + different body: `422` (the key already ran a different
-  operation; generate a new key).
+  operation; generate a new key). Once the answer is no longer kept, this is a
+  `410` too, because nothing is left to compare the body with.
 - A change (`PATCH`) names the `version` it starts from, which its own first
   attempt has moved on. With the key a repeated change gets the first answer
   instead of the `409` for a stale `version`. `If-Match` counts as part of the
@@ -126,8 +135,9 @@ lead; the OpenAPI document lists the header at each route that takes it.
   and replays it, or answers `409` while the first is visibly in flight —
   retry instead of double-applying.
 
-Keys are scoped to the calling tenant and user, retained for 7 days, and
-only success is stored: a `4xx`/`5xx` never consumes the key, so fix the
+Keys are scoped to the calling tenant and user. They are kept for 7 days, after
+which the worker deletes them within minutes; until then a key stays used. Don't put
+personal data into a key. Only success is stored: a `4xx`/`5xx` never consumes the key, so fix the
 body and retry with the same key.
 
 An answer that breaks off halfway says no more than one that never came: the

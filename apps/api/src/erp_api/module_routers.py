@@ -39,6 +39,7 @@ from erp_core.modules.registration import ModuleEntry, RouterRegistration, regis
 from fastapi import Depends, FastAPI, HTTPException
 from fastapi.routing import APIRoute, APIRouter
 
+from erp_api.idempotency import ANSWER_GONE_RESPONSE
 from erp_api.navigation import _modules_dir, enabled_modules_for
 from erp_api.ratelimit import require_rate_limit
 
@@ -214,6 +215,9 @@ def mount_module_routers(
             Depends(require_rate_limit),
             Depends(require_module_enabled(registration.module)),
         ]
+        for route in registration.router.routes:
+            if isinstance(route, APIRoute) and hasattr(route.endpoint, "records"):  # @repeat_safe
+                route.responses.setdefault(410, ANSWER_GONE_RESPONSE)
         module_prefix = f"/api/v1/m/{registration.module}{registration.prefix}"
         app.include_router(
             registration.router,

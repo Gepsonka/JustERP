@@ -123,7 +123,7 @@ async def check_before_migrating(
     taken = {
         column: other
         for other in sorted(str(row["name"]) for row in rows)
-        for column in patched_columns(modules_dir / other, catalog)
+        for column in patched_columns(other, modules_dir / other, catalog)
     }
     check_modules(
         {name: (manifests[name], modules_dir / name) for name in names}, catalog, taken=taken

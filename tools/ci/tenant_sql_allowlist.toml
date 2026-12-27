@@ -494,3 +494,9 @@ path = "modules/exchange_rates/src/erp_exchange_rates/transport.py"
 scope = "_deadline"
 reason = "Not a database connection: connect() opens the HTTPS connection to the bank."
 findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
+scope = "delete_expired_answers"
+reason = "The worker deletes expired answers of repeatable requests across every tenant by design, suspended ones too: it matches on the expiry time only and reads no content."
+findings = 2

@@ -2,7 +2,7 @@
 -- Follows 025_document_sharing_test.sql: seeds and runs the
 -- isolation assertions as the table owner.
 begin;
-select plan(10);
+select plan(13);
 
 select has_table('core', 'idempotency_key', 'core.idempotency_key exists');
 select has_column('core', 'idempotency_key', 'tenant_id', 'keys are tenant-scoped');
@@ -33,6 +33,20 @@ select throws_ok(
     values ('11111111-1111-1111-1111-111111111111', 'aaaaaaaa-0000-0000-0000-000000000001',
             'op-1', 'fp-2')$$,
   '23505'::char(5), null::text, 'duplicate keys are rejected');
+
+-- An answer without its content is one that was forgotten, with its fingerprint.
+select lives_ok(
+  $$update core.idempotency_key set status_code = 201, records = '{crm.Customer:1}',
+      fingerprint = null where tenant_id = '11111111-1111-1111-1111-111111111111'$$,
+  'a forgotten answer has neither content nor fingerprint');
+select throws_ok(
+  $$update core.idempotency_key set fingerprint = 'fp-1'
+    where tenant_id = '11111111-1111-1111-1111-111111111111'$$,
+  '23514'::char(5), null::text, 'a forgotten answer keeps no fingerprint');
+select throws_ok(
+  $$update core.idempotency_key set status_code = 201, response_body = '{}'
+    where tenant_id = '22222222-2222-2222-2222-222222222222'$$,
+  '23514'::char(5), null::text, 'an answer says which records it holds');
 
 -- Grants.
 select is_empty(

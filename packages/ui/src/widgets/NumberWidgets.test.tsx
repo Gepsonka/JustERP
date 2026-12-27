@@ -139,6 +139,19 @@ describe("CurrencyWidget", () => {
     expect(screen.getByLabelText("Amount")).toHaveValue("$1,234.00");
   });
 
+  it("uses the currency of the document field that currency_field names", () => {
+    render(
+      <CurrencyWidget
+        def={def({ type: "currency", options: { currency_field: "base_currency" } })}
+        value="1234"
+        onChange={vi.fn()}
+        formValues={{ currency_code: "EUR", base_currency: "USD" }}
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByLabelText("Amount")).toHaveValue("$1,234.00");
+  });
+
   it("disables when the field is read_only", () => {
     const onChange = vi.fn();
     render(

@@ -189,6 +189,8 @@ export {
   DecimalWidget,
   PercentWidget,
   QuantityWidget,
+  amountCurrency,
+  inCurrency,
 } from "./widgets/NumberWidget.js";
 export { RichTextWidget } from "./widgets/RichTextWidget.js";
 export { SelectWidget } from "./widgets/SelectWidget.js";
@@ -197,6 +199,7 @@ export type { TableWidgetExtra } from "./widgets/TableWidget.js";
 export type { RowErrors } from "./widgets/TableCards.js";
 export { FieldText } from "./widgets/FieldText.js";
 export type { FieldTextProps } from "./widgets/FieldText.js";
+export { Hints } from "./components/hints.js";
 export { formatFieldValue } from "./widgets/field-display.js";
 export type { FieldDisplayOptions } from "./widgets/field-display.js";
 export { ChartCardShell, ChartDataTable } from "./components/charts/ChartCardShell.js";
