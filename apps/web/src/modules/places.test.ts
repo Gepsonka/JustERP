@@ -31,20 +31,28 @@ function outlets(): Set<string> {
 /** Fields of every record type the modules ship, by entity key. */
 function shippedEntities(): Map<string, Set<string>> {
   const entities = new Map<string, Set<string>>();
-  for (const module of readdirSync(join(repoRoot, "modules"))) {
-    const folder = join(repoRoot, "modules", module, "metadata", "entities");
-    let files: string[];
+  const read = (folder: string, extension: string): string[] => {
     try {
-      files = readdirSync(folder);
+      return readdirSync(folder)
+        .filter((name) => name.endsWith(extension))
+        .map((name) => readFileSync(join(folder, name), "utf8"));
     } catch {
-      continue; // This module has no record types.
+      return []; // This module has no such files.
     }
-    for (const file of files.filter((name) => name.endsWith(".yaml"))) {
-      const source = readFileSync(join(folder, file), "utf8");
+  };
+  const add = (key: string, source: string, field: RegExp) => {
+    entities.set(key, new Set([...source.matchAll(field)].map((match) => match[1] ?? "")));
+  };
+  for (const module of readdirSync(join(repoRoot, "modules"))) {
+    for (const source of read(join(repoRoot, "modules", module, "metadata", "entities"), ".yaml")) {
       const entity = /^entity: (\w+)/m.exec(source)?.[1];
-      const owner = /^module: (\w+)/m.exec(source)?.[1];
-      const fields = [...source.matchAll(/^\s*- (?:\{ ?)?name: (\w+)/gm)].map(([, name]) => name);
-      entities.set(`${owner}.${entity}`, new Set(fields.filter((name) => name !== undefined)));
+      add(`${module}.${entity}`, source, /^\s*- (?:\{ ?)?name: (\w+)/gm);
+    }
+    // Entities in Python (ADR 0015): one class for each file.
+    const definitions = join(repoRoot, "modules", module, "src", `erp_${module}`, "definitions");
+    for (const source of read(definitions, ".py")) {
+      const entity = /^class (\w+)\(Entity\):/m.exec(source)?.[1];
+      if (entity) add(`${module}.${entity}`, source, /^ {4}(\w+?)_? = [A-Z]\w*\(/gm);
     }
   }
   return entities;

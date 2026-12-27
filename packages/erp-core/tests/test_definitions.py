@@ -309,7 +309,10 @@ def _field(**extra: Any) -> dict[str, Any]:
         ({"fields": None}, "fields: must be a valid list"),
         (_field(type="txet"), r"fields/0 \(f\): unknown type 'txet'"),
         (_field(ondelete="cascade"), r"fields/0 \(f\)/ondelete: unknown option"),
-        (_field(on_delete="cascade"), r"fields/0 \(f\)/on_delete: is not possible here"),
+        (
+            _field(on_delete="cascade"),
+            r"fields/0 \(f\)/on_delete: is not possible for the type 'data'",
+        ),
         (_field(column={"nulable": True}), "column/nulable: unknown option, did you mean"),
         (_field(options=["a"]), "options: must be a valid dict"),
         (_field(options={"in_grid": "true"}), "options/in_grid: must be a valid boolean"),

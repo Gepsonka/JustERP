@@ -466,7 +466,11 @@ def test_the_first_drops_free_the_foreign_keys(repo: Repo) -> None:
     """Dropping a link and its target table: the key goes before the index and the table."""
     repo.write(
         "shop",
-        {"metadata/entities/kind.yaml": "entity: Kind\nmodule: shop\ntable: shop.kind\nlabel: K\n"},
+        {
+            "metadata/entities/kind.yaml": (
+                "entity: Kind\nmodule: shop\ntable: shop.kind\nlabel: K\nfields: []\n"
+            )
+        },
     )
     link = "  - { name: kind, type: link, target: shop.Kind }\n"
     repo.edit_order("fields:\n", f"fields:\n{link}")

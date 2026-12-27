@@ -137,12 +137,7 @@ def _message(error: ErrorDetails, known: Collection[str]) -> str:
     if kind == "missing":
         return "is missing"
     if kind == "extra_forbidden":
-        option = str(error["loc"][-1])
-        return (
-            "is not possible here"
-            if option in known
-            else f"unknown option{suggestion(option, known)}"
-        )
+        return _refused_option(error, known)
     if kind == "union_tag_not_found":
         return "'type' is missing"
     if kind == "union_tag_invalid":
@@ -151,6 +146,17 @@ def _message(error: ErrorDetails, known: Collection[str]) -> str:
         return f"needs at least {context['min_length']}"
     text = error["msg"].replace("Input should be", "must be").replace("String should", "must")
     return f"{text}, got {_shortened(value)}"
+
+
+def _refused_option(error: ErrorDetails, known: Collection[str]) -> str:
+    option = str(error["loc"][-1])
+    if option not in known:
+        return f"unknown option{suggestion(option, known)}"
+    # ("fields", 3, "int", "options", "currency_field"): fields have the type in the path.
+    match error["loc"]:
+        case (_, int(), str() as field_type, _, *_):
+            return f"is not possible for the type {field_type!r}"
+    return "is not possible here"
 
 
 def suggestion(option: str, known: Iterable[str]) -> str:
