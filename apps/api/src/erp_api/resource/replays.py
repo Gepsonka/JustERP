@@ -5,7 +5,9 @@ A repeated request gets the answer that its ``Idempotency-Key`` stored
 read the record type, a limit may hide the record, or a field may have moved
 above the caller's level. So a stored answer passes the checks of a read before
 it leaves: 403 without the right to read, 404 for a record that a read would not
-find now, and no field that a read would leave out.
+find now, and no field that a read would leave out. Such a refusal says that the
+request went through (``details.went_through``) and nothing else: whoever made it
+may know that, and must not take it for undone (issue #538).
 
 The stored answer itself stays. Without it the same request would run again and
 make a second record.
@@ -14,6 +16,7 @@ make a second record.
 from __future__ import annotations
 
 from collections.abc import Collection, Iterator, Mapping
+from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
@@ -35,6 +38,21 @@ from erp_api.resource.compiled import (
     level0_field_names,
     shared_document_ids,
 )
+
+
+@contextmanager
+def saying_it_went_through() -> Iterator[None]:
+    """A refusal to show a stored answer tells that there is one, and nothing about its records."""
+    try:
+        yield
+    except (errors.NotFound, errors.PermissionDenied) as refusal:
+        told = type(refusal)(
+            "This went through the first time and was not done again,"
+            " but you can no longer open the record.",
+            code="went_through_out_of_sight",
+        )
+        told.details["went_through"] = True
+        raise told from None
 
 
 async def require_readable_documents(
@@ -68,9 +86,10 @@ async def readable_replay(
 ) -> StoredReplay:
     """The stored answer of a write to one entity, as far as a read would show it."""
     documents = list(_documents(replay.body))
-    bundle = await require_readable_documents(
-        engine, entity_key, [UUID(str(document["id"])) for document in documents]
-    )
+    with saying_it_went_through():
+        bundle = await require_readable_documents(
+            engine, entity_key, [UUID(str(document["id"])) for document in documents]
+        )
     shown = {str(document["id"]): await _shown(engine, bundle, document) for document in documents}
     if not _is_bulk(replay.body):
         return replace(replay, body=shown[str(replay.body["id"])])

@@ -137,6 +137,7 @@
   "error.code.not_found": "Nem található.",
   "error.code.forbidden": "Nincs {right, select, read {olvasási} write {módosítási} create {létrehozási} delete {törlési} submit {benyújtási} cancel {érvénytelenítési} amend {javítási} print {nyomtatási} export {exportálási} import {importálási} report {jelentéskészítési} share {megosztási} email {e-mail-küldési} set_user_permissions {jogosultságkezelési} other {{right}}} joga ehhez: {entity}.",
   "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right, select, read {olvasási} write {módosítási} create {létrehozási} delete {törlési} submit {benyújtási} cancel {érvénytelenítési} amend {javítási} print {nyomtatási} export {exportálási} import {importálási} report {jelentéskészítési} share {megosztási} email {e-mail-küldési} set_user_permissions {jogosultságkezelési} other {{right}}} joga ({entity}).",
+  "error.code.went_through_out_of_sight": "Ez már az első alkalommal sikerült, és nem történt meg újra, de a rekordot már nem nyithatja meg.",
   "error.code.conflict": "A módosítás ütközik a jelenlegi adatokkal.",
   "error.code.sign_in_unavailable": "A bejelentkezési szolgáltatás most nem érhető el, ezért semmi sem történt. Próbálja újra kis idő múlva.",
   "error.code.duplicate": "Ez a(z) {field} már használatban van.",
@@ -1310,5 +1311,7 @@
   "form.workflow.comment_confirm": "Megerősítés",
   "write.forbidden": "Nincs mentve: {reason} Amit beírt, még itt van, így kimásolhatja.",
   "write.saved_without_later": "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja.",
+  "write.saved_out_of_sight": "Mentve, de ezt a rekordot már nem nyithatja meg.",
+  "write.saved_out_of_sight_later": "Az első próbálkozás már sikerült, de ezt a rekordot már nem nyithatja meg. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja.",
   "write.saved_without_closed": "Mentve, ennek kivételével: {fields}. Ezt már nem módosíthatja. Amit oda írt, még itt van, így kimásolhatja."
 }

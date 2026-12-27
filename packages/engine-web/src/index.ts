@@ -248,6 +248,7 @@ export {
   RepeatSafeUpdate,
   RepeatSafeWrite,
   StillUnanswered,
+  WentThroughOutOfSight,
 } from "./repeat-safe.js";
 export type { RepeatSafeAnswer } from "./repeat-safe.js";
 export type {

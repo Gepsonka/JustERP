@@ -230,6 +230,8 @@ export interface ConflictDetails {
   constraint?: string;
   /** The offending field for a unique violation (absent for lock conflicts). */
   field?: string;
+  /** With the 403 or 404 for a repeated write: it took effect, and its record is out of reach now. */
+  went_through?: boolean;
   [key: string]: unknown;
 }
 

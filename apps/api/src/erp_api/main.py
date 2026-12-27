@@ -333,6 +333,7 @@ def create_app(
             "not_found",
             problem_title("not_found", language),
             detail=localize_detail(exc, language=language),
+            details=exc.details or None,
             language=language,
         )
 
@@ -348,7 +349,7 @@ def create_app(
             details=(
                 {name: exc.params[name] for name in ("entity", "right")}
                 if {"entity", "right"} <= exc.params.keys()
-                else None
+                else exc.details or None
             ),
             language=language,
         )

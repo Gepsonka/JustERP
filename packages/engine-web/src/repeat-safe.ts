@@ -61,6 +61,21 @@ export class StillUnanswered extends Error {
   }
 }
 
+/**
+ * A repeated write had gone through, but the user may no longer see its record:
+ * a refusal, which says nothing but that (issue #538).
+ */
+export class WentThroughOutOfSight<Content> extends ApiError {
+  constructor(
+    refusal: ApiError,
+    /** What went through. */
+    readonly sent: Content,
+  ) {
+    super(refusal.status, refusal.message, refusal);
+    this.name = "WentThroughOutOfSight";
+  }
+}
+
 export interface RepeatSafeAnswer<Content, Answer> {
   answer: Answer;
   /** What the answer belongs to, if an earlier attempt with other content had gone through. */
@@ -118,8 +133,12 @@ export class RepeatSafeWrite<Content, Answer> {
       const saysNothing =
         isOutcomeUnknown(caught) || isRetryableConflict(caught) || isTurnedAway(caught);
       if (this.open && saysNothing) throw new StillUnanswered(caught);
-      // The key was free, so nothing had been done with it.
       this.open = false;
+      if (caught instanceof ApiError && caught.details?.went_through === true) {
+        // The key stays: whatever is sent next, this is not done a second time.
+        throw new WentThroughOutOfSight(caught, content);
+      }
+      // The key was free, so nothing had been done with it.
       throw caught;
     }
   }
@@ -154,6 +173,12 @@ interface Change<Content> {
   version: number;
 }
 
+/** The caller of an update knows its content only. */
+function withoutVersion(caught: unknown): never {
+  if (!(caught instanceof WentThroughOutOfSight)) throw caught;
+  throw new WentThroughOutOfSight(caught, (caught.sent as Change<unknown>).content);
+}
+
 /**
  * Changes to one record, each made to a version of it. After a lost answer the
  * API tells whether that change went through. If so, the next one goes on top
@@ -182,7 +207,7 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
 
   /** {@link RepeatSafeWrite.settle}: the stored record, and the change that made it. */
   async settle(): Promise<{ stored: Stored; sent: Content }> {
-    const { answer, sent } = await this.write.settle();
+    const { answer, sent } = await this.write.settle().catch(withoutVersion);
     this.ownVersion = Number(answer.version);
     return { stored: answer, sent: sent.content };
   }
@@ -200,7 +225,9 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     onFound: (stored: Stored, sent: Content) => Content | null = () => content,
   ): Promise<Stored> {
     const base = Math.max(version, this.ownVersion);
-    const { answer, earlier } = await this.write.run({ content, version: base });
+    const { answer, earlier } = await this.write
+      .run({ content, version: base })
+      .catch(withoutVersion);
     if (earlier === null) return answer;
     this.ownVersion = Number(answer.version);
     const rest = onFound(answer, earlier.content);

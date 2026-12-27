@@ -114,8 +114,11 @@ lead; the OpenAPI document lists the header at each route that takes it.
   after a timeout.
 - The stored answer passes the checks of a read first. If you may no longer
   read the record type, the answer is `403`; if you can no longer see one of
-  the records, or it was deleted, `404`. Fields you may no longer read are left
-  out. The key stays used, so the retry never makes a second record.
+  the records, or it was deleted, `404`. Both carry `details.went_through: true`:
+  the first attempt was carried out, and nothing else is said about the record. (A
+  bulk with `atomic=false` may still have had items that failed.) Fields you may
+  no longer read are left out. The key stays used, so the retry never makes a
+  second record.
 - Same key + different body: `422` (the key already ran a different
   operation; generate a new key).
 - A change (`PATCH`) names the `version` it starts from, which its own first

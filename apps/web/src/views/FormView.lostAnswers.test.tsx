@@ -49,6 +49,9 @@ const formView: CompiledView = {
   ],
 };
 
+/** The server's words for a repeated request whose record is out of reach. */
+const DONE = "This went through the first time, but you can no longer open the record.";
+
 type Row = Record<string, unknown> & { id: string; version: number };
 /**
  * `unsent`: the request never arrives. `lost`: it is carried out, but nobody
@@ -67,6 +70,8 @@ class Backend {
   noWrite: NoWrite | null = null;
   readOnlyFields: string[] = [];
   mayCreate = true;
+  /** The right to read the stored records is gone, too. */
+  outOfSight = false;
   private answers = new Map<string, { body: string; answer: Row }>();
 
   private async write(request: Request, carryOut: (body: Row) => Row | Response) {
@@ -82,6 +87,9 @@ class Backend {
     if (stored !== undefined && stored.body !== text) {
       return refuse(422, { title: "x", errors: [{ field: "Idempotency-Key", message: "used" }] });
     }
+    if (stored !== undefined && this.outOfSight) {
+      return refuse(404, { title: "Not found", detail: DONE, details: { went_through: true } });
+    }
     const answer = stored?.answer ?? carryOut(JSON.parse(text) as Row);
     if (answer instanceof Response) return answer;
     if (key !== null) this.answers.set(key, { body: text, answer: { ...answer } });
@@ -91,6 +99,7 @@ class Backend {
   }
 
   private change(id: unknown, version: number, changes: Record<string, unknown>) {
+    if (this.outOfSight) return refuse(404, { title: "Not found", detail: "Not found." });
     if (this.noWrite !== null) {
       return refuse(403, { title: "Forbidden", detail: "You do not have write access." });
     }
@@ -115,9 +124,12 @@ class Backend {
       ),
       http.get(`/api/v1/meta/${ENTITY}/views/form`, () => HttpResponse.json(formView)),
       http.get(`${BASE}/:id`, ({ params }) =>
-        HttpResponse.json(this.rows.find((row) => row.id === params.id)),
+        this.outOfSight
+          ? refuse(404, { title: "Not found", detail: "Not found." })
+          : HttpResponse.json(this.rows.find((row) => row.id === params.id)),
       ),
       http.get(`${BASE}/:id/rights`, () => {
+        if (this.outOfSight) return refuse(404, { title: "Not found", detail: "Not found." });
         const rights = recordRights(meta, this.noWrite);
         const closed = [...rights.read_only_fields, ...this.readOnlyFields];
         return HttpResponse.json({ ...rights, read_only_fields: closed });
@@ -473,6 +485,7 @@ describe("a change whose answer gets lost", () => {
  */
 describe("a save without an answer, and then the right is gone", () => {
   const LATER = /What you changed afterwards is not saved, but it is still here/;
+  const OUT_OF_SIGHT = /you can no longer open this record. What you changed afterwards is not/;
   const REFUSED = /^Not saved: .* What you typed is still here, so you can copy it/;
   type Typed = "nothing" | "the same field" | "another field";
   type End = "saved" | "later" | "refused";
@@ -557,6 +570,96 @@ describe("a save without an answer, and then the right is gone", () => {
       await expectForm(arrived ? FIRST : before);
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
       expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    });
+  });
+
+  /** The right to read goes as well: the server tells that it was saved, and no more. */
+  describe("of a record that can no longer be opened", () => {
+    const cases = both.flatMap((arrived) =>
+      typings.flatMap((typed) =>
+        both.map((heard) => {
+          const end = !arrived ? "refused" : typed === "nothing" ? "saved" : "later";
+          const name = `${word(arrived, "arrived")}, ${typed} typed, ${word(heard, "heard")}: ${end}`;
+          return { name, arrived, typed, heard, end };
+        }),
+      ),
+    );
+
+    it.each(cases)("a stored one, $name", async ({ arrived, typed, heard, end }) => {
+      const row = { id: "rec-1", name: "rec-1", customer_name: "Acme", phone: "0", docstatus: 0 };
+      backend.rows.push({ ...row, version: 1 });
+      open("rec-1");
+      await type(/Phone/, "1");
+      backend.fates = [arrived ? "lost" : "unsent"];
+      await press("Save");
+      await screen.findByText(UNANSWERED);
+      await typeMore(typed);
+      backend.outOfSight = true;
+      if (heard) {
+        await loadAgain();
+        expect(await screen.findByText(/^Could not load this record\./)).toBeInTheDocument();
+      }
+      await press("Try again");
+      if (end === "saved") {
+        await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+        expect(useUiStore.getState().toasts[0]).toMatchObject({
+          title: "Saved, but you can no longer open this record.",
+          stays: true,
+        });
+        expect(await screen.findByText(/^Could not load this record\./)).toBeInTheDocument();
+        expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+        // It goes, unless the form had kept what was typed before anybody knew.
+        if (!heard) expect(screen.queryByLabelText(/Phone/)).not.toBeInTheDocument();
+      } else {
+        const text = end === "later" ? OUT_OF_SIGHT : REFUSED;
+        expect(await screen.findByText(text)).toBeInTheDocument();
+        expect(useUiStore.getState().toasts).toEqual([]);
+        await expectForm(AFTER[typed]);
+        expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+        // Again, and it is still the same answer: nothing is done twice.
+        await press("Save");
+        expect(await screen.findByText(text)).toBeInTheDocument();
+      }
+      expect(backend.rows).toEqual([expect.objectContaining({ phone: arrived ? "1" : "0" })]);
+      expect(backend.rows[0]?.version).toBe(arrived ? 3 : 1);
+    });
+
+    it.each(typings)("a new one, arrived, %s typed", async (typed) => {
+      open(null);
+      await type(/Customer name/, "Acme");
+      await type(/Phone/, "1");
+      backend.fates = ["lost"];
+      await press("Save");
+      await screen.findByText(UNANSWERED);
+      await typeMore(typed);
+      backend.outOfSight = true;
+      await press("Try again");
+      if (typed === "nothing") {
+        await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+        expect(useUiStore.getState().toasts[0]?.title).toMatch(/^Saved, but you can no longer/);
+        await expectForm({ customer_name: null, phone: null });
+      } else {
+        expect(await screen.findByText(OUT_OF_SIGHT)).toBeInTheDocument();
+        await expectForm(AFTER[typed]);
+        expect(screen.queryByRole("button", { name: "Open the record" })).not.toBeInTheDocument();
+        await press("Save");
+        await screen.findByText(OUT_OF_SIGHT);
+      }
+      expect(backend.rows).toEqual([expect.objectContaining(FIRST)]);
+    });
+
+    it("an action, too", async () => {
+      openStored();
+      backend.fates = ["lost"];
+      await press("Submit");
+      await press("Submit");
+      await screen.findByText(UNANSWERED);
+      backend.outOfSight = true;
+      await press("Try again");
+      await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+      expect(useUiStore.getState().toasts[0]?.title).toBe(DONE);
+      expect(await screen.findByText("Could not load this record.")).toBeInTheDocument();
+      expect(backend.rows[0]?.docstatus).toBe(1);
     });
   });
 

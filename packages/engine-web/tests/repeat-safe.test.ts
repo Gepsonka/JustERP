@@ -6,6 +6,7 @@ import {
   RepeatSafeUpdate,
   RepeatSafeWrite,
   StillUnanswered,
+  WentThroughOutOfSight,
 } from "../src/repeat-safe.js";
 
 const LOST = new TypeError("Failed to fetch");
@@ -167,6 +168,38 @@ describe("a question that is open", () => {
     await expect(write.run("a")).rejects.toBe(LOST);
     await expect(write.run("b")).rejects.toBeInstanceOf(StillUnanswered);
     expect(await write.run("b")).toEqual({ answer: 1, earlier: "a" });
+  });
+});
+
+describe("a write that went through, with its record out of sight", () => {
+  const refusal = () => new ApiError(404, "gone", { details: { went_through: true } });
+  const used = () =>
+    new ApiError(422, "used", { fieldErrors: [{ field: "Idempotency-Key", message: "used" }] });
+
+  it("says what went through, and stays the same write", async () => {
+    const keys = new Set<string>();
+    const write = new RepeatSafeWrite((content: string, key: string): Promise<number> => {
+      const isFirst = keys.size === 0;
+      keys.add(key);
+      return Promise.reject(isFirst ? LOST : content === "a" ? refusal() : used());
+    });
+    await expect(write.run("a")).rejects.toBe(LOST);
+    for (const content of ["a", "b", "b"]) {
+      const caught: unknown = await write.run(content).catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(WentThroughOutOfSight);
+      expect(caught).toMatchObject({ status: 404, sent: "a" });
+    }
+    expect(keys.size).toBe(1);
+  });
+
+  it("names the content of a change, without its version", async () => {
+    let calls = 0;
+    const update = new RepeatSafeUpdate<string, { version: number }>(() =>
+      Promise.reject((calls += 1) === 1 ? LOST : refusal()),
+    );
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    await expect(update.settle()).rejects.toMatchObject({ sent: "a" });
+    await expect(update.run("a", 1)).rejects.toMatchObject({ sent: "a" });
   });
 });
 

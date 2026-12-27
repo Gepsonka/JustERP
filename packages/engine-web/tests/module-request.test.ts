@@ -311,6 +311,22 @@ describe("postOnce", () => {
     ]);
   });
 
+  it("says once that it went through when the record is out of reach since", async () => {
+    const detail = "This went through the first time.";
+    const sent = serve(
+      breaksOff(201),
+      json(404, { title: "Not found", detail, details: { went_through: true } }),
+      json(201, { id: 2 }),
+    );
+    await refusal(postOnce(PATH, {}));
+    expect((await refusal(postOnce(PATH, {}))).message).toBe(detail);
+    // Whoever knows that and presses again wants another one.
+    expect(await postOnce(PATH, {})).toEqual({ id: 2 });
+    const keys = sent.map((request) => request.headers.get("Idempotency-Key"));
+    expect(keys[1]).toBe(keys[0]);
+    expect(keys[2]).not.toBe(keys[0]);
+  });
+
   it("keeps the attempts of two users apart", async () => {
     const created = creates(1);
     await refusal(postOnce(PATH, {}));

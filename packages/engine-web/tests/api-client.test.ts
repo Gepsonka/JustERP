@@ -266,6 +266,20 @@ describe("createApiClient", () => {
     expect((error as ApiError).message).toBe("crm.Customer: 'delete' not allowed for role viewer");
   });
 
+  it.each([403, 404])("keeps what a %i says besides its text", async (status) => {
+    const details = { went_through: true };
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => jsonResponse({ title: "Refused", detail: "Done.", details }, { status })),
+    );
+    const client = createApiClient({ baseUrl: "http://test", getToken: () => "t" });
+    await expect(client.listDocuments("t.order")).rejects.toMatchObject({
+      status,
+      detail: "Done.",
+      details,
+    });
+  });
+
   it("surfaces the server title on 403 metadata fetch", async () => {
     vi.stubGlobal(
       "fetch",

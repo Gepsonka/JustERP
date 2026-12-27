@@ -137,6 +137,7 @@
   "error.code.not_found": "Not found.",
   "error.code.forbidden": "You do not have {right} access to {entity}.",
   "error.code.forbidden_document": "You do not have {right} access to this document ({entity}).",
+  "error.code.went_through_out_of_sight": "This went through the first time and was not done again, but you can no longer open the record.",
   "error.code.conflict": "This change conflicts with the current data.",
   "error.code.sign_in_unavailable": "The sign-in service cannot be reached right now, so nothing was carried out. Please try again in a moment.",
   "error.code.duplicate": "This {field} is already in use.",
@@ -1310,5 +1311,7 @@
   "form.workflow.comment_confirm": "Confirm",
   "write.forbidden": "Not saved: {reason} What you typed is still here, so you can copy it.",
   "write.saved_without_later": "The first attempt had already gone through. What you changed afterwards is not saved, but it is still here, so you can copy it.",
+  "write.saved_out_of_sight": "Saved, but you can no longer open this record.",
+  "write.saved_out_of_sight_later": "The first attempt had already gone through, but you can no longer open this record. What you changed afterwards is not saved, but it is still here, so you can copy it.",
   "write.saved_without_closed": "Saved, except for {fields}: that can no longer be changed. What you typed there is still here, so you can copy it."
 }

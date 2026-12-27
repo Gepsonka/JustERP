@@ -749,10 +749,17 @@ export function createApiClient(opts: ApiClientOptions) {
       opts.onUnauthorized?.();
       throw new ApiError(401, "Session expired — please sign in again");
     }
-    if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
+    if (res.status === 404) {
+      const body = await readAnswer(res);
+      throw new ApiError(404, "Not found (may be another tenant's record)", {
+        details: detailsFrom(body),
+        detail: detailFrom(body),
+      });
+    }
     if (res.status === 403) {
       const body = await readAnswer(res);
       throw new ApiError(403, errorMessage(body, "Request failed: 403"), {
+        details: detailsFrom(body),
         detail: detailFrom(body),
       });
     }

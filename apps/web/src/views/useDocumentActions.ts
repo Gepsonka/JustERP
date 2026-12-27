@@ -20,6 +20,7 @@ import {
   useI18n,
   useSessionStore,
   useUiStore,
+  WentThroughOutOfSight,
   workflowStateDef,
   forgetUnsavedChanges,
   type Document,
@@ -888,6 +889,11 @@ export function useDocumentActions({
         setConflict(true);
         return null;
       }
+      if (caught instanceof WentThroughOutOfSight) {
+        pushToast({ title: caught.detail ?? caught.message, variant: "success", stays: true });
+        lookAgain();
+        return null;
+      }
       const again = failureToRepeat(caught, t);
       if (again !== null) {
         setRetry(
@@ -1068,6 +1074,10 @@ export function useDocumentActions({
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {
+      if (caught instanceof WentThroughOutOfSight) {
+        tellOutOfSight(caught.sent as Record<string, unknown>);
+        return null;
+      }
       if (caught instanceof ApiError && isInvalidInput(caught)) {
         const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
         if (stray.length > 0) setServerError(stray.join(" "));
@@ -1080,7 +1090,7 @@ export function useDocumentActions({
         return null;
       }
       const refused = caught as ApiError;
-      if (refused.status === 403) {
+      if (refused.status === 403 || refused.status === 404) {
         askForRights();
         const created = createdEarlier.current;
         if (created !== null) offerRecord(created, t("write.saved_without_later"));
@@ -1102,6 +1112,34 @@ export function useDocumentActions({
     } finally {
       setSendingRest(false);
     }
+  }
+
+  /** `sent` is stored, and its record cannot be opened any more. Nothing else is known. */
+  function tellOutOfSight(sent: Record<string, unknown>): void {
+    const { isEdit, isLate } = editsSince(sent);
+    if (isLate) setServerError(t("write.saved_out_of_sight_later"));
+    else {
+      pushToast({ title: t("write.saved_out_of_sight"), variant: "success", stays: true });
+    }
+    if (settingsMode || documentId !== null) {
+      // What was sent is no edit any more; the version it made is not known.
+      const known = { ...startedFrom, ...sent, version: currentVersion };
+      adoptSaved(known, currentVersion ?? 0, isEdit);
+      lookAgain();
+    } else if (!isLate) {
+      takeHeldUpdate();
+      reset(initial);
+    }
+  }
+
+  /** The record is loaded again, and with it whether it can still be opened. */
+  function lookAgain(): void {
+    void queryClient.invalidateQueries({
+      queryKey:
+        settingsMode || documentId === null
+          ? settingsKeys.document(entity)
+          : resourceKeys.detail(entity, documentId),
+    });
   }
 
   /** What a save sends of `values`: nothing of a locked field. */
@@ -1263,7 +1301,8 @@ export function useDocumentActions({
       // Whoever gives up now should know that there is a record. After a
       // conflict or a refusal the form says so itself.
       const saysSo =
-        isVersionConflict(caught) || (caught instanceof ApiError && caught.status === 403);
+        isVersionConflict(caught) ||
+        (caught instanceof ApiError && [403, 404].includes(caught.status));
       if (!found.told && !saysSo) {
         pushToast({ title: t("write.earlier_done"), variant: "info", stays: true });
         found.told = true;
