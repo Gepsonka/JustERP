@@ -55,6 +55,13 @@ describe("parseDecimalInput", () => {
     expect(parseDecimalInput("abc", "en-US")).toBeNull();
     expect(parseDecimalInput("12.34.56", "en-US")).toBeNull();
   });
+
+  it("does not take raised, circled or broken digits for plain ones", () => {
+    for (const text of ["5²", "5₂", "①", "½", "2½"]) {
+      expect(parseDecimalInput(text, "en-US"), text).toBeNull();
+    }
+    expect(parseDecimalInput("５２", "ja")).toBe("52");
+  });
 });
 
 describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (language) => {
