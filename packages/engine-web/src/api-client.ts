@@ -131,6 +131,12 @@ export interface ApiClientOptions {
    * with the token it was asked with: the session may have moved on since.
    */
   onTenantSuspended?: (refused: string) => void;
+  /**
+   * Waits, with the token a read was refused with, until the suspended tenant is
+   * reopened; false when there is nothing to wait for (any more). The read is
+   * then asked again, so a page that stays open never falls into its error view.
+   */
+  whenReopened?: (refused: string) => Promise<boolean>;
   /** Called when the API still answers 401, so the shell can sign out. */
   onUnauthorized?: () => void;
 }
@@ -715,6 +721,7 @@ export function createApiClient(opts: ApiClientOptions) {
     path: string,
     init: Omit<RequestInit, "headers"> & { headers: Record<string, string> },
   ): Promise<Response> {
+    const isWrite = init.method !== undefined && init.method !== "GET";
     const attempt = (token: string): Promise<Response> =>
       fetch(`${opts.baseUrl}${path}`, {
         ...init,
@@ -723,7 +730,7 @@ export function createApiClient(opts: ApiClientOptions) {
           ...init.headers,
         },
       });
-    /** Reports a suspended tenant; the caller gets the answer as it is. */
+    /** Reports a suspended tenant; a write gets the answer as it is. */
     const noted = async (res: Response, token: string): Promise<Response> => {
       // A refused switch is about the other tenant, not the caller's own.
       if (res.status === 403 && !path.endsWith("/switch-tenant")) {
@@ -731,7 +738,10 @@ export function createApiClient(opts: ApiClientOptions) {
           .clone()
           .json()
           .catch(() => null);
-        if (typeFrom(body) === TENANT_SUSPENDED) opts.onTenantSuspended?.(token);
+        if (typeFrom(body) === TENANT_SUSPENDED) {
+          opts.onTenantSuspended?.(token);
+          if (!isWrite && (await opts.whenReopened?.(token)) === true) return send(path, init);
+        }
       }
       return res;
     };
@@ -740,7 +750,6 @@ export function createApiClient(opts: ApiClientOptions) {
     if (res.status !== 401 || token === "" || opts.renewToken === undefined) {
       return noted(res, token);
     }
-    const isWrite = init.method !== undefined && init.method !== "GET";
     const renewed = await opts.renewToken(token, isWrite);
     return renewed === null || renewed === token
       ? res

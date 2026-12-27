@@ -52,14 +52,6 @@ export function isUnanswered(caught: unknown): boolean {
   return caught instanceof TypeError || (caught instanceof Error && caught.name === "AbortError");
 }
 
-/** Thrown when the account signs in but belongs to no tenant yet. */
-export class NoTenantError extends Error {
-  constructor() {
-    super("no tenant");
-    this.name = "NoTenantError";
-  }
-}
-
 /** A refused request that must not be sent again: it belongs to the session before. */
 export class SessionMovedError extends ApiError {
   constructor(message: string) {
@@ -85,19 +77,28 @@ function setProblem(next: SessionProblem | null): void {
   for (const listener of problemListeners) listener();
 }
 
-export function useSessionProblem(): SessionProblem | null {
-  return useSyncExternalStore(
-    (listener) => {
-      problemListeners.add(listener);
-      return () => problemListeners.delete(listener);
-    },
-    () => problem,
-  );
+function subscribeToProblem(listener: () => void): () => void {
+  problemListeners.add(listener);
+  return () => problemListeners.delete(listener);
 }
 
-/** Whether somebody is signed in and has no tenant to work in. */
-export function isWithoutTenant(): boolean {
-  return problem === "no_tenant";
+export function useSessionProblem(): SessionProblem | null {
+  return useSyncExternalStore(subscribeToProblem, () => problem);
+}
+
+/** Settles when what stands between this tab and its work has changed. */
+function nextProblem(): Promise<void> {
+  return new Promise((resolve) => {
+    const stop = subscribeToProblem(() => {
+      stop();
+      resolve();
+    });
+  });
+}
+
+/** Whether the page was kept although the session is no longer in its tenant. */
+function isPageOfAnotherTenant(): boolean {
+  return problem === "tenant" || problem === "no_tenant";
 }
 
 /** Any clear answer ends the outage, also a refusal: "you stay signed in" must not outlive it. */
@@ -192,6 +193,7 @@ async function settleIn(tenantId: string, left: string): Promise<void> {
   useUiStore.getState().pushToast({
     title: text.replace("{left}", () => left).replace("{current}", () => current),
     variant: "info",
+    stays: true,
   });
 }
 
@@ -235,8 +237,7 @@ async function syncSession(
   const tenant = tokenTenant(token);
   const signedIn = current.userId === user.id && (current.tenantId ?? "") !== "";
   const sameTenant = signedIn && current.tenantId === tenant;
-  const holdsInput =
-    hasUnsavedChanges() || refusedWrites > 0 || problem === "tenant" || problem === "no_tenant";
+  const holdsInput = hasUnsavedChanges() || refusedWrites > 0 || isPageOfAnotherTenant();
   if (signedIn && !sameTenant && !leavingTenant && holdsInput) {
     // Another tab switched the tenant, or this one was withdrawn; the input
     // here belongs to the old one.
@@ -437,6 +438,12 @@ function isSameSession(token: string, other: string): boolean {
   return tokenUser(token) === tokenUser(other) && tokenTenant(token) === tokenTenant(other);
 }
 
+/** Whether the session has not moved on since `token` was used. */
+function isStillThisSession(token: string): boolean {
+  const { accessToken } = useSessionStore.getState();
+  return accessToken !== null && isSameSession(accessToken, token);
+}
+
 /** The ended session whose lost input has been mentioned: once is enough. */
 let toldInputRemovedFor = 0;
 
@@ -458,7 +465,7 @@ async function sessionMoved(isWrite: boolean, refused: string): Promise<SessionM
   }
   const text = await kernelText("auth.session.not_sent");
   // The page that would show the error is gone, unless it was kept for its input.
-  if (isWrite && problem !== "tenant" && problem !== "no_tenant") {
+  if (isWrite && !isPageOfAnotherTenant()) {
     useUiStore.getState().pushToast({ title: text, variant: "error" });
   }
   return new SessionMovedError(text);
@@ -481,8 +488,7 @@ connectSession({
     }
     const { accessToken } = useSessionStore.getState();
     if (
-      problem === "tenant" ||
-      problem === "no_tenant" ||
+      isPageOfAnotherTenant() ||
       (accessToken !== null && !isSameSession(accessToken, refused))
     ) {
       throw await sessionMoved(isWrite, refused);
@@ -494,8 +500,13 @@ connectSession({
   },
   tenantSuspended: (refused) => {
     // A late answer says nothing about the tenant somebody has switched to since.
-    const { accessToken } = useSessionStore.getState();
-    if (accessToken !== null && isSameSession(accessToken, refused)) tenantSuspended();
+    // Once it is known, a page that keeps asking must not put off the next look.
+    if (problem !== "suspended" && isStillThisSession(refused)) tenantSuspended();
+  },
+  whenReopened: async (refused) => {
+    if (refused === tokenOnTrial || !isStillThisSession(refused)) return false;
+    while (problem === "suspended") await nextProblem();
+    return problem === null && isStillThisSession(refused);
   },
   keepsPage: () => {
     // The sidecar could not be asked: that is no reason to sign out.

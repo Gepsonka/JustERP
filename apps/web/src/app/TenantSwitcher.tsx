@@ -11,12 +11,12 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@justerp/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown } from "lucide-react";
 import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./session.js";
-import { useTenantMemberships } from "./useTenantMemberships.js";
+import { sessionTenantsKey, useTenantMemberships } from "./useTenantMemberships.js";
 
 export interface TenantSwitcherDialogProps {
   open: boolean;
@@ -39,13 +39,14 @@ export function TenantSwitcherDialog({
   onOpenChange,
 }: TenantSwitcherDialogProps): JSX.Element {
   const pushToast = useUiStore((state) => state.pushToast);
+  const queryClient = useQueryClient();
   const { t } = useI18n();
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const tenantsQuery = useQuery({
-    queryKey: ["session", "tenants"],
+    queryKey: sessionTenantsKey,
     queryFn: () => getApi().listTenants(),
     enabled: open,
     staleTime: 30_000,
@@ -89,6 +90,8 @@ export function TenantSwitcherDialog({
       onOpenChange(false);
       pushToast({ title: t("shell.nav.tenant_switched"), variant: "success" });
     } catch (caught) {
+      // Suspended, or no longer a member: the list still shows it as open.
+      void queryClient.invalidateQueries({ queryKey: sessionTenantsKey });
       setError(
         caught instanceof ApiError
           ? caught.message

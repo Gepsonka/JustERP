@@ -54,9 +54,9 @@ describe("TenantSwitcher", () => {
     const before = useUiStore.getState().toasts.length;
     renderWithProviders(<Switcher />);
 
-    expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
-    await user.click(screen.getByRole("button", { name: "Switch tenant" }));
-    expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
+    expect(screen.getByLabelText("Active company")).toHaveTextContent("tenant-1");
+    await user.click(screen.getByRole("button", { name: "Switch company" }));
+    expect(await screen.findByRole("dialog", { name: "Switch company" })).toBeVisible();
     // Memberships render by name and slug, not raw UUIDs.
     expect(await screen.findByRole("radio", { name: /Acme.*acme/ })).toBeInTheDocument();
     expect(screen.getByRole("radio", { name: /Globex.*globex/ })).toBeInTheDocument();
@@ -68,10 +68,10 @@ describe("TenantSwitcher", () => {
     await waitFor(() => expect(sidecar.callsTo("token")).toHaveLength(1));
     // The refreshed session carries the new tenant claim into the store.
     await waitFor(() =>
-      expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-2"),
+      expect(screen.getByLabelText("Active company")).toHaveTextContent("tenant-2"),
     );
     expect(useUiStore.getState().toasts.length).toBe(before + 1);
-    expect(useUiStore.getState().toasts.at(-1)?.title).toBe("Tenant switched");
+    expect(useUiStore.getState().toasts.at(-1)?.title).toBe("Company switched");
   });
 
   it("says so when there is only one membership", async () => {
@@ -86,19 +86,19 @@ describe("TenantSwitcher", () => {
     );
     renderWithProviders(<Switcher />);
 
-    await user.click(screen.getByRole("button", { name: "Switch tenant" }));
-    expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
-    expect(await screen.findByText("This is your only tenant.")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Switch company" }));
+    expect(await screen.findByRole("dialog", { name: "Switch company" })).toBeVisible();
+    expect(await screen.findByText("This is your only company.")).toBeInTheDocument();
   });
 
   it("closes the dialog on Escape", async () => {
     const user = userEvent.setup();
     renderWithProviders(<Switcher />);
 
-    await user.click(screen.getByRole("button", { name: "Switch tenant" }));
-    expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Switch company" }));
+    expect(await screen.findByRole("dialog", { name: "Switch company" })).toBeVisible();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch tenant" })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch company" })).toBeNull());
   });
 
   it("keeps the session on a 403 and explains the failure", async () => {
@@ -117,8 +117,8 @@ describe("TenantSwitcher", () => {
     );
     renderWithProviders(<Switcher />);
 
-    await user.click(screen.getByRole("button", { name: "Switch tenant" }));
-    expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Switch company" }));
+    expect(await screen.findByRole("dialog", { name: "Switch company" })).toBeVisible();
     await user.click(await screen.findByRole("radio", { name: /Globex.*globex/ }));
     await user.click(screen.getByRole("button", { name: /^Switch$/ }));
 
@@ -126,6 +126,6 @@ describe("TenantSwitcher", () => {
       "Not a member of the requested tenant",
     );
     expect(sidecar.callsTo("token")).toHaveLength(0);
-    expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
+    expect(screen.getByLabelText("Active company")).toHaveTextContent("tenant-1");
   });
 });

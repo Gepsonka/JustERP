@@ -15,6 +15,8 @@ interface SessionLink {
   renewToken: (refused: string, isWrite: boolean) => Promise<string | null>;
   /** The tenant is suspended: every request in it is refused. */
   tenantSuspended: (refused: string) => void;
+  /** Settles when the suspension ends: whether what was refused may be asked again. */
+  whenReopened: (refused: string) => Promise<boolean>;
   /** True when the page must stay although the API refuses its token. */
   keepsPage: () => boolean;
 }
@@ -60,6 +62,7 @@ export function getApi(): ApiClient {
     renewToken: (refused, isWrite) =>
       session?.renewToken(refused, isWrite) ?? Promise.resolve(null),
     onTenantSuspended: (refused) => session?.tenantSuspended(refused),
+    whenReopened: (refused) => session?.whenReopened(refused) ?? Promise.resolve(false),
     onUnauthorized: () => {
       if (session?.keepsPage() === true) return;
       void getAuthClient()

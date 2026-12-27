@@ -249,7 +249,7 @@ describe("a refused save after the session changed hands", () => {
 
     await user.click(screen.getByRole("button", { name: "Save" }));
 
-    expect(await screen.findByText("This page belongs to another tenant")).toBeInTheDocument();
+    expect(await screen.findByText("This page belongs to another company")).toBeInTheDocument();
     expect(await screen.findByText(/^Not saved: another user/)).toBeInTheDocument();
     expect(carriedOut).toEqual([]);
     expect(name()).toBe(field);
@@ -264,7 +264,7 @@ describe("a refused save after the session changed hands", () => {
     expect(name()).toBe(field);
     const reload = vi.fn();
     vi.stubGlobal("location", { reload });
-    await user.click(screen.getByRole("button", { name: "Go on in the new tenant" }));
+    await user.click(screen.getByRole("button", { name: "Go on in the new company" }));
     vi.unstubAllGlobals();
     expect(reload).toHaveBeenCalledOnce();
   });
@@ -652,7 +652,7 @@ describe("switching the tenant with unsaved input", () => {
     );
     const user = await openEditedForm();
     const trySwitch = async (): Promise<void> => {
-      await user.click(await screen.findByRole("button", { name: /^Switch tenant/ }));
+      await user.click(await screen.findByRole("button", { name: /^Switch company/ }));
       await user.click(await screen.findByRole("radio", { name: /Globex/ }));
       await user.click(screen.getByRole("button", { name: "Switch" }));
     };
@@ -733,7 +733,7 @@ describe("another tab", () => {
 
     await act(() => refreshAccessToken());
 
-    expect(await screen.findByText("This page belongs to another tenant")).toBeInTheDocument();
+    expect(await screen.findByText("This page belongs to another company")).toBeInTheDocument();
     expect(useSessionStore.getState()).toMatchObject({ tenantId: "tenant-1", accessToken: token });
     expect(name()).toHaveValue("Acme edited");
     // Without input to protect, this tab follows.

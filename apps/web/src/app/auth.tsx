@@ -1,5 +1,4 @@
 import { hasUnsavedChanges, useSessionStore, useI18n } from "@justerp/engine";
-import { clearLinkLabelCache } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
 import {
   createContext,
@@ -13,12 +12,10 @@ import {
 } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { getAuthClient } from "./authClient.js";
-import { NoTenant, TenantSuspended } from "./NoWorkplace.js";
+import { NoTenant, SuspensionCover, TenantSuspended } from "./NoWorkplace.js";
 import { setSignOutPending } from "./pendingSignOut.js";
 import {
   endSession,
-  isWithoutTenant,
-  NoTenantError,
   refreshAccessToken,
   startSession,
   useSessionProblem,
@@ -72,20 +69,6 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     [queryClient],
   );
 
-  // A session that goes on in another tenant without the switcher (another tab
-  // switched, or this person was put out of the first) leaves its records behind.
-  useEffect(() => {
-    let last = useSessionStore.getState().tenantId ?? "";
-    return useSessionStore.subscribe(({ tenantId: next }) => {
-      if (next === null || next === "" || next === last) return;
-      if (last !== "") {
-        queryClient.clear();
-        clearLinkLabelCache();
-      }
-      last = next;
-    });
-  }, [queryClient]);
-
   useEffect(watchSession, []);
   useEffect(watchSignOut, []);
 
@@ -116,7 +99,6 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   const signIn = useCallback(async (mail: string, password: string): Promise<void> => {
     await startSession(() => getAuthClient().signIn(mail, password));
     setLoaded(true);
-    if (isWithoutTenant()) throw new NoTenantError();
   }, []);
 
   const signOut = useCallback((): Promise<void> => {
@@ -159,14 +141,19 @@ export function RequireAuth({ children }: RequireAuthProps): JSX.Element {
   if (status === "loading") {
     return <p role="status">{t("auth.require.loading")}</p>;
   }
-  // Unsaved input stays on the page, under a notice, until it is discarded.
-  if (problem === "suspended" && !(status === "signed-in" && hasUnsavedChanges())) {
-    return <TenantSuspended />;
-  }
   if (status === "signed-out") {
+    if (problem === "suspended") return <TenantSuspended />;
     if (problem === "no_tenant") return <NoTenant />;
     if (problem === "unavailable") return <SessionUnavailable />;
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
-  return children;
+  // The page stays as it is, with whatever was typed into its dialogs and boxes.
+  // A form with unsaved changes stays in sight too, under a notice.
+  const covered = problem === "suspended" && !hasUnsavedChanges();
+  return (
+    <>
+      {children}
+      {covered && <SuspensionCover />}
+    </>
+  );
 }
