@@ -77,6 +77,9 @@ result = await ctx.features.call(
 )
 ```
 
+A notice leads to the record of `link_entity` and `link_id`, or to the page of
+`link_page`, a path inside the app such as `/app/files`.
+
 In-app rows are created atomically with the caller's transaction and
 email is queued for the worker — never sent inline. Recipients must
 all belong to the caller's tenant (another tenant's user id is

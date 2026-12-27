@@ -17,9 +17,10 @@ from erp_core.permissions import (
     PermissionStore,
     RecordRule,
     UserPermissionRow,
+    can,
     user_permission_defaults,
 )
-from erp_core.service_accounts import AccountAccess, Guarantor, Scope, _guarantors
+from erp_core.service_accounts import SCOPE_ACTIONS, AccountAccess, Guarantor, Scope, _guarantors
 
 TENANT = uuid4()
 ORDER, QUOTE, LINE = "t.Order", "t.Quote", "t.Line"
@@ -147,3 +148,12 @@ def test_a_default_must_fit_every_layer(first: int) -> None:
         UserPermissionRow("t.Customer", b, layer=1 - first),
     ]
     assert user_permission_defaults(rows) == {"t.Customer": b}
+
+
+@pytest.mark.parametrize("action", SCOPE_ACTIONS)
+def test_every_action_of_a_scope_can_be_asked_for(action: str) -> None:
+    """``report`` too, although no role has it as a right (issue #524)."""
+    bundle = _bundle(ORDER, ("scope", 0, {action}))
+    for role, allowed in (("scope", True), ("other", False)):
+        answer = can(bundle, roles=[role], user_id=str(uuid4()), entity_key=ORDER, right=action)
+        assert answer is allowed

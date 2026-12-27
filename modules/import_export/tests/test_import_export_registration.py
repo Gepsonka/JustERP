@@ -63,12 +63,20 @@ def test_module_provides_transfer_features_and_routes() -> None:
         def load(self, source: object) -> None:
             loaded.append(source)
 
+    offered: list[object] = []
+
     class Ctx:
         routers = Routers()
         jobs = Jobs()
         features = provided
 
+        class files:  # noqa: N801 the name of the attribute
+            @staticmethod
+            def provide(source: object) -> None:
+                offered.append(source)
+
     module.register(Ctx())  # type: ignore[arg-type]
+    assert len(offered) == 1  # For the page "My files".
     assert len(registrations) == 1
     assert loaded == [jobs]  # The clean-up of expired files.
     assert provided.provided == [

@@ -84,6 +84,12 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **the page "My files"** (since 1.17.0) — ``ctx.files.provide`` in
+  ``Module.register`` with a :class:`erp_core.sdk.files.FileSource`: the
+  module's finished files, offered to the people who asked for them;
+- **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
+  language they read, what their screens call the choices of a field, and a
+  refusal in their words;
 - **what a write names** (since 1.19.0) — ``sent_fields`` on
   :class:`HookContext`, for a hook that must know whether the caller saw a value;
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
