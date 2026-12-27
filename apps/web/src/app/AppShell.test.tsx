@@ -168,7 +168,7 @@ describe("AppShell", () => {
 
     await user.click(screen.getByRole("button", { name: "Open header menu" }));
     const menu = await screen.findByRole("dialog", { name: "Header menu" });
-    for (const name of ["Profile", "Users", "Access control", "Theme", "Workflows"]) {
+    for (const name of ["Profile", "My files", "Users", "Access control", "Theme", "Workflows"]) {
       expect(within(menu).getByRole("link", { name })).toBeInTheDocument();
     }
     // The browser's own bars follow the switch.
@@ -188,6 +188,7 @@ describe("AppShell", () => {
   });
 
   it.each([
+    ["/app/files", "My files"],
     ["/app/admin/access", "Access control"],
     ["/app/admin/theme", "Theme"],
     ["/app/admin/workflows", "Workflows"],
