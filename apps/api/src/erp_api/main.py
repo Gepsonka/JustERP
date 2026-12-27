@@ -164,8 +164,6 @@ async def _ensure_storage_bucket() -> None:
 
 async def get_left_tenant(ctx: CurrentContext) -> str | None:
     """The tenant the caller last chose and has been put out of since."""
-    if ctx.principal_type != "user":
-        return None
     return await db.left_tenant_name(UUID(ctx.user_id))
 
 

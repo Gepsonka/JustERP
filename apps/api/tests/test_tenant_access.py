@@ -158,6 +158,8 @@ async def test_service_accounts_are_out_too_and_get_no_token(world: AccountWorld
     await _set(world, world.tenant_id, TENANT_SUSPENDED)
     try:
         _assert_suspended(await account.order())
+        # Also where no transaction checks once more.
+        _assert_suspended(await account.call("GET", "/api/v1/me"))
         assert await world.token(account.id, account.secret) is None
     finally:
         await _set(world, world.tenant_id, TENANT_ACTIVE)
