@@ -72,9 +72,11 @@ port answers 404 for `/internal/*`. The API compares the secret in constant
 time and answers 503 while it is unset and 401 on a wrong one. The sidecar
 accepts only the claims shape the engine builds (`tenant_id` a UUID or
 absent, `principal_type` `user`, `roles` a string
-array, `platform_admin` a boolean, no other keys). A failed call or any
-other answer fails the token request: a token is never issued with an
-empty or forged claim set. The web client fetches a fresh token before
+array, `platform_admin` a boolean, no other keys). An engine that gives no
+answer (it is restarting, or a name lookup got lost) is asked again for up
+to 12 seconds; any other answer fails the token request at once: a token is
+never issued with an empty or forged claim set. The lookup of a service account
+secret works the same way. The web client fetches a fresh token before
 expiry and after `POST /api/v1/session/switch-tenant`. Public BetterAuth
 endpoints include `/auth/sign-in/email`, `/auth/get-session`,
 `/auth/token`, `/auth/sign-out` and `/auth/jwks`.
@@ -114,7 +116,9 @@ with the subject and the claims (`tenant_id`, `principal_type: "service"`,
   `PUBLIC`) and DML on its identity tables only. It is the one login role and
   grant set the project keeps, an explicit exception to epic #364. The
   local-dev password is `postgres`; deployments create the role first with
-  their own. Platform migration `0005_privileges.sql` revokes
+  their own. The sidecar keeps one connection open (`src/database.ts`), so
+  the first request after a quiet spell doesn't wait for a new one. Platform
+  migration `0005_privileges.sql` revokes
   `PUBLIC`'s `CONNECT` on the main database, so `erp_auth` cannot open it.
 - No backend component (engine, worker, platform, cli) connects to the
   identity database at run time; only `erp db migrate` / `reset` and the
@@ -224,6 +228,13 @@ the secret is unset, and the web proxies never route it to browsers.
 | `POST /users/{id}/recovery`          | Send a password-recovery email                                                               |
 | `POST /users/{id}/revoke-sessions`   | Revoke every session of the user                                                             |
 | `DELETE /users/{id}/invitation`      | End the user's unused set-password (invitation) link                                         |
+
+`POST /users` takes an optional `id` (a UUID the caller chooses). A caller
+that got no answer sends the same request again: if the first one arrived,
+the answer is 200 with that user instead of 201, and 503 `user_pending`
+while it is still being made. `erp tenant create` does this for up to a
+minute, and deletes that id when it gives up. A 409 means that somebody else
+has the address (`user_exists`) or the id (`id_taken`).
 
 Invitation mail links to `/accept-invitation?token=…`, recovery mail to
 `/reset-password?token=…`, both on `AUTH_WEB_URL`. The invitation token

@@ -8,26 +8,14 @@
  * itself and reads no kernel table: token claims come from the engine's
  * internal API (`ENGINE_INTERNAL_URL`).
  */
-import pg from "pg";
 import { createAuth, engineClaims, engineServiceAccounts } from "./auth.ts";
 import { loadSettings } from "./config.ts";
+import { createIdentityPool } from "./database.ts";
 import { createMailer } from "./mailer.ts";
-import { IDENTITY_SCHEMA } from "./schema.ts";
 import { createInternalServer, createPublicServer } from "./server.ts";
 
 const settings = loadSettings();
-const pool = new pg.Pool({
-  connectionString: settings.databaseUrl,
-  options: `-c search_path=${IDENTITY_SCHEMA}`,
-  max: 10,
-});
-// An idle client whose connection Postgres drops (a database restart or
-// recreate, pg_terminate_backend) emits "error" on the pool. Unhandled, that
-// kills the sidecar; the pool already discards the broken client and the next
-// query opens a fresh connection, so log it and keep serving.
-pool.on("error", (error) => {
-  console.error(`auth sidecar: idle database connection lost: ${error.message}`);
-});
+const pool = createIdentityPool(settings.databaseUrl);
 const mailer = createMailer(settings.smtp);
 const claims = engineClaims(settings.engineInternalUrl, settings.internalSecret);
 const serviceAccounts = engineServiceAccounts(settings.engineInternalUrl, settings.internalSecret);

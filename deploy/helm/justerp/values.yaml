@@ -257,6 +257,16 @@ serviceAccount:
 podSecurityContext: {}
 securityContext: {}
 
+# -- Resolver settings of the api, auth, worker and migrate pods. A name
+# lookup whose packet gets lost is repeated after 1 second instead of 5, which
+# is as long as the services wait for each other.
+dnsConfig:
+  options:
+    - name: timeout
+      value: "1"
+    - name: attempts
+      value: "5"
+
 service:
   # -- The api's two listeners: `port` (Service `<name>-api` of `type`,
   # behind the ingress at `/api`) and `internalPort` (Service

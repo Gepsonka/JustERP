@@ -24,6 +24,7 @@ import {
 } from "./invitation.ts";
 import { MailUnavailableError, templates, type Mailer } from "./mailer.ts";
 import { MAX_PASSWORD_LENGTH, MIN_PASSWORD_LENGTH } from "./passwords.ts";
+import { fetchWithRetry, type RetryLimits } from "./retry.ts";
 import {
   accountFields,
   jwksFields,
@@ -54,8 +55,8 @@ export const SIGN_IN_RATE_LIMIT_WINDOW = 60;
 /** Resolves the kernel claims for one identity user. */
 export type ClaimsResolver = (userId: string) => Promise<Record<string, unknown>>;
 
-/** How long a token request waits for the engine's claims before failing. */
-export const CLAIMS_TIMEOUT_MS = 5000;
+/** How long one question to the engine may take, and a token request in all. */
+export const CLAIMS_LIMITS: RetryLimits = { attemptMs: 5000, totalMs: 12_000, pauseMs: 250 };
 
 /** The engine refused or failed to resolve the claims: no token is minted. */
 export class ClaimsUnavailableError extends Error {
@@ -130,24 +131,31 @@ export function parseClaims(
   return claims;
 }
 
-/** One authenticated call to the engine's internal API; throws when it is unreachable. */
+/**
+ * One authenticated question to the engine's internal API, asked again within
+ * `limits` while no answer comes. Throws when it stays unreachable.
+ */
 async function askEngine(
   url: string,
   secret: string,
   init: RequestInit,
   fetchImpl: typeof fetch,
-  timeoutMs: number,
+  limits: RetryLimits,
 ): Promise<Response> {
   try {
-    return await fetchImpl(url, {
-      ...init,
-      headers: {
-        ...(init.headers as Record<string, string> | undefined),
-        Authorization: `Bearer ${secret}`,
-        Accept: "application/json",
+    return await fetchWithRetry(
+      fetchImpl,
+      url,
+      {
+        ...init,
+        headers: {
+          ...(init.headers as Record<string, string> | undefined),
+          Authorization: `Bearer ${secret}`,
+          Accept: "application/json",
+        },
       },
-      signal: AbortSignal.timeout(timeoutMs),
-    });
+      limits,
+    );
   } catch (error) {
     throw new ClaimsUnavailableError(
       `engine unreachable (${error instanceof Error ? error.message : String(error)})`,
@@ -169,13 +177,13 @@ async function jsonBody(response: Response): Promise<unknown> {
  * shape (a refusal, an engine error, an unreachable engine, a malformed or
  * unexpected body; see `parseClaims`) throws, so the token request fails
  * instead of minting a token without claims or with claims the engine did
- * not build.
+ * not build. An engine that does not answer is asked again within `limits`.
  */
 export function engineClaims(
   url: string,
   secret: string,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs: number = CLAIMS_TIMEOUT_MS,
+  limits: RetryLimits = CLAIMS_LIMITS,
 ): ClaimsResolver {
   const base = url.replace(/\/+$/, "");
   return async (userId) => {
@@ -184,7 +192,7 @@ export function engineClaims(
       secret,
       { method: "GET" },
       fetchImpl,
-      timeoutMs,
+      limits,
     );
     if (response.status !== 200) {
       throw new ClaimsUnavailableError(`engine answered ${response.status}`);
@@ -202,7 +210,7 @@ export function engineServiceAccounts(
   url: string,
   secret: string,
   fetchImpl: typeof fetch = fetch,
-  timeoutMs: number = CLAIMS_TIMEOUT_MS,
+  limits: RetryLimits = CLAIMS_LIMITS,
 ): ServiceAccountResolver {
   const base = url.replace(/\/+$/, "");
   return async (accountId, secretHash) => {
@@ -215,7 +223,7 @@ export function engineServiceAccounts(
         body: JSON.stringify({ account_id: accountId, secret_hash: secretHash }),
       },
       fetchImpl,
-      timeoutMs,
+      limits,
     );
     if (response.status === 404 || response.status === 422) return null;
     if (response.status !== 200) {

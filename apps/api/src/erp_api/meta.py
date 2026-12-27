@@ -26,6 +26,7 @@ from erp_core.permissions import (
     forbidden,
     readable_fields,
     require_module_allowed,
+    writable_fields,
 )
 from fastapi import Depends, Request, Response
 from fastapi.responses import JSONResponse
@@ -94,6 +95,24 @@ async def _compiled_for_request(
         right: any(right in row.rights for row in grants)
         for right in ("create", "write", "delete", "submit", "cancel", "export")
     }
+    # Importing takes a field to fill, not only the right to create. It is for people:
+    # the routes are closed to service accounts, whatever their scopes (ADR 0014).
+    rights["import"] = (
+        ctx.account is None
+        and rights["create"]
+        and bool(
+            writable_fields(
+                bundle,
+                roles=ctx.roles,
+                entity_key=entity,
+                fields=[
+                    (item.name, item.permlevel)
+                    for item in document.fields
+                    if not item.read_only and item.type not in ("computed", "table")
+                ],
+            )
+        )
+    )
     localized["caller_rights"] = rights
     # A service account has no roles: what it may see and do tells the versions apart.
     caller = sorted(ctx.roles) if ctx.account is None else [*sorted(allowed), str(rights)]

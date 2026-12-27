@@ -34,6 +34,24 @@ import {
 } from "./complianceApi.js";
 import { TenantAdminOnly } from "./TenantAdminOnly.js";
 
+/** The files of switched-off modules, which a run does not reach. */
+function FilesLeft({ modules }: { modules: string[] | undefined }): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <>
+      {(modules ?? []).map((module) => (
+        <span key={module} className="mt-2 block">
+          {t("compliance.anonymization.files_left", {
+            module: t(
+              `compliance.anonymization.module.${module}` as "compliance.anonymization.module.reporting",
+            ),
+          })}
+        </span>
+      ))}
+    </>
+  );
+}
+
 function TenantAnonymizationWizard(): JSX.Element {
   const { t } = useI18n();
   const [kind, setKind] = useState<AnonymizationScope["kind"]>("document");
@@ -263,6 +281,10 @@ function TenantAnonymizationWizard(): JSX.Element {
                 </li>
               ))}
             </ul>
+            <p className="mt-2 text-sm">
+              {t("compliance.anonymization.files_deleted")}
+              <FilesLeft modules={run.files_left} />
+            </p>
             <div className="mt-3">
               <Label htmlFor="compliance-confirmation">
                 {t("compliance.anonymization.confirmation", { phrase: run.confirmation ?? "" })}
@@ -290,6 +312,9 @@ function TenantAnonymizationWizard(): JSX.Element {
                       {t("compliance.anonymization.execute_description", {
                         rows: run.preview.total_rows,
                       })}
+                      <span className="mt-2 block">
+                        {t("compliance.anonymization.files_deleted")}
+                      </span>
                       {run.record ? (
                         <span className="mt-2 block font-medium text-foreground">
                           {t("compliance.anonymization.record", {
@@ -335,6 +360,9 @@ function TenantAnonymizationWizard(): JSX.Element {
                 </li>
               ))}
             </ul>
+            <p>
+              <FilesLeft modules={(result.result as { files_left?: string[] }).files_left} />
+            </p>
           </div>
         ) : null}
       </CardContent>

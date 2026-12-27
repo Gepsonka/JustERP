@@ -9,14 +9,6 @@ describe("crm frontend module", () => {
       "crm.Lead.form.footer": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([]);
-    const actions = definition.actions ?? [];
-    expect(actions).toHaveLength(1);
-    expect(actions[0]).toMatchObject({
-      entity: "crm.Lead",
-      label: "Convert to opportunity",
-      placement: "form.menu",
-      feature: "crm.lead_conversion",
-    });
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

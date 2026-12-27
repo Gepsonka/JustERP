@@ -1,9 +1,12 @@
-import { I18nProvider } from "@justerp/engine";
-import { act, render, screen } from "@testing-library/react";
+import { I18nProvider, useFeatureStore } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { vi } from "vitest";
 // Registers the module's catalogs: the tests read the real texts.
 import "../src/index.js";
+
+export const API = "/api/v1/m/printing";
 
 export function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -12,27 +15,46 @@ export function json(body: unknown, status = 200): Response {
   });
 }
 
-/** Answer every request with `answer(url)`; the asked URLs are returned. */
-export function mockApi(answer: (url: string) => Response): string[] {
-  const asked: string[] = [];
+/** One request as the server gets it. */
+export interface Asked {
+  method: string;
+  url: string;
+  body: unknown;
+}
+
+/** Answer every request with `answer(url)`; the requests are returned. */
+export function mockApi(answer: (url: string, body: unknown) => Response): Asked[] {
+  const asked: Asked[] = [];
   vi.stubGlobal(
     "fetch",
-    vi.fn(async (url: string) => {
-      asked.push(url);
-      return answer(url);
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const body: unknown = typeof init?.body === "string" ? JSON.parse(init.body) : null;
+      asked.push({ method: init?.method ?? "GET", url, body });
+      return answer(url, body);
     }),
   );
   return asked;
 }
 
-/** Render with translations and wait until the button is there. */
-export async function renderButton(
-  element: ReactElement,
-  name: string,
-  language = "en",
-): Promise<HTMLElement> {
-  render(<I18nProvider initialLanguage={language}>{element}</I18nProvider>);
-  return screen.findByRole("button", { name });
+/** The features of the tenant; `printing.render` is there where PDFs can be made. */
+export function features(...ids: string[]): void {
+  useFeatureStore.setState({ availableIds: ids });
+}
+
+export function show(element: ReactElement, language = "en"): void {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLanguage={language}>{element}</I18nProvider>
+    </QueryClientProvider>,
+  );
+}
+
+/** Press a button while the clock is held. */
+export async function press(name: string): Promise<void> {
+  await act(async () => {
+    fireEvent.click(screen.getByRole("button", { name }));
+  });
 }
 
 /** Let `seconds` of fake time pass, one poll after the other. */

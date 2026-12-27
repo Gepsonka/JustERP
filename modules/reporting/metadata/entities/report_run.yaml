@@ -2,7 +2,8 @@
 # Report run (issue #53): the job record for long reports and exports.
 # Rows are written by the reporting API (never directly by tenants) and
 # read through the status/download endpoints; the finished file lives in
-# S3-compatible storage under the tenant prefix, never on the row.
+# S3-compatible storage under the tenant prefix, never on the row. The record
+# API only reads them (permissions.yaml): a file is judged by its row.
 entity: ReportRun
 module: reporting
 table: reporting.report_run
@@ -69,23 +70,26 @@ fields:
     label: Error
     read_only: true
 
-# Who ran it, and by which rule its rows were chosen, is for the reporting API only.
+# Who ran it, and what its file shows, is for the reporting API only.
 internal_columns:
   # Deleting a saved report keeps its runs, which then have no target.
   - { name: report_id, type: link, target: reporting.Report, on_delete: set_null }
   - { name: query_name, type: data }
   - { name: requested_by, type: uuid }
-  - { name: row_access, type: json, default: {} }
+  # The report as it was written, and the rule its rows were chosen by.
+  - { name: shown, type: json, default: {} }
   - { name: expires_at, type: datetime, required: true }
   - { name: finished_at, type: datetime }
+  # Set once the storage holds nothing of an expired run any more.
+  - { name: file_gone_at, type: datetime }
 
 checks:
   - name: ck_report_run_query_name_length
     expression: query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300
   - name: ck_report_run_entity_key_length
     expression: char_length(entity_key) BETWEEN 1 AND 300
-  - name: ck_report_run_row_access_object
-    expression: jsonb_typeof(row_access) = 'object'
+  - name: ck_report_run_shown_object
+    expression: jsonb_typeof(shown) = 'object'
   - name: ck_report_run_params_object
     expression: jsonb_typeof(params) = 'object'
   - name: ck_report_run_definition_object

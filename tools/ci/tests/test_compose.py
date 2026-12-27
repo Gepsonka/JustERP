@@ -42,3 +42,10 @@ def test_compose_db_port_differs_from_the_harness_instance() -> None:
     ports = _compose()["services"]["db"]["ports"]
     assert ports == ["127.0.0.1:${POSTGRES_PORT:-55433}:5432"]
     assert "127.0.0.1:55433/justerp" in (ROOT / ".env.example").read_text()
+
+
+def test_a_lost_name_lookup_does_not_outlast_the_services_patience() -> None:
+    """Issue #510: with the resolver's usual 5 seconds, one lost packet failed a sign-in."""
+    services = _compose()["services"]
+    for name in ("api", "auth", "worker", "migrate", "web"):
+        assert services[name]["dns_opt"] == ["timeout:1", "attempts:5"], name

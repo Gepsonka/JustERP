@@ -269,6 +269,8 @@ repository, not for yours.
 `HookContext` declares `provided_fields`, `amended_from`, `features` and
 `services` since SDK 1.7.0, and `new_rows` since 1.11.0; see
 [Lifecycle hooks](../extensions/lifecycle-hooks.md#defaults-for-new-documents).
+Since SDK 1.13.0 it also declares `emptied_fields`; see
+[Emptied or not sent](../extensions/lifecycle-hooks.md#emptied-or-not-sent).
 
 ### SQL building blocks (`erp_core.sdk.query`)
 
@@ -302,8 +304,30 @@ spec: give it `table_alias=bundle.alias`.
 
 `json_body(request)` (the body as a JSON object, a 400 otherwise),
 `problem_response(status, type, title, ...)` (an RFC 9457 problem body like
-the engine's own) and `require_rate_limit` (the per-user rate limit, as
-`APIRouter(dependencies=[Depends(require_rate_limit)])`).
+the engine's own), `require_rate_limit` (the per-user rate limit, as
+`APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.14.0,
+`field_labels(request, engine, entity)` (the field labels by name as the
+caller's screens show them: their language, the tenant's own names).
+
+### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
+
+For a module that writes records into a file somebody downloads later:
+
+| Function                                                            | What it does                                                                                                                                  |
+| ------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `export_scope(engine, entity)`                                      | `all` or `own`: which of the records they read the caller may export; 403 for none. Child types take it from their documents                  |
+| `read_at_once(engine, entity, *, filters, fields, order_by, limit)` | The records of a list as they are at one moment, and whether there are more. Pages of `list_documents` can miss one that is edited in between |
+| `row_rule(engine, entity)`                                          | The rules and shares by which the caller sees records, to store with the file                                                                 |
+| `still_sees(engine, entity, before)`                                | Whether the caller sees at least what they saw by an earlier `row_rule`; no when it cannot tell                                               |
+| `searched_fields(filters, order_by)`                                | The fields a list filter and a sort name                                                                                                      |
+| `linked_types(engine, entity, paths)`                               | The record types that paths such as `link.field` go through; store and compare their rules too                                                |
+| `safe_cell(text)`                                                   | A quote in front of what a spreadsheet would run as a formula; negative numbers stay numbers                                                  |
+| `hold_off_erasure(connection, *, tenant_id, module)`                | Call before reading what the file shows: an anonymization waits for the transaction, or the call answers 409 while one runs                   |
+| `wait_for_files(connection, *, tenant_id, module)`                  | For the feature that deletes the files: waits for the ones being written and stops new ones until the transaction ends                        |
+
+Store what the file shows when you write it (types, fields, rule), check it
+again at the download, and offer a feature that deletes the files, for the
+compliance module to call. Delete them after their time with a scheduled job.
 
 ## Writing data
 

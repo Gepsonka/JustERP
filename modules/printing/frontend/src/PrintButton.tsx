@@ -1,96 +1,75 @@
-import { useI18n } from "@justerp/engine";
-import { type JSX, useEffect, useState } from "react";
-import { PrintControls } from "./PrintControls.js";
-import {
-  createPrintingClient,
-  PrintingApiError,
-  type PrintFormat,
-  type PrintJob,
-} from "./printingApi.js";
+/**
+ * "Print" on every document (issue #490). It shows only where the record type
+ * has a format in use and the person may print the document; no module has to
+ * know about printing.
+ */
+import { useFeature, useI18n, type RecordActionSlotProps } from "@justerp/engine";
+import { type JSX, useRef, useState } from "react";
+import { printPage } from "./browserPrint.js";
+import { PrintDialog } from "./PrintDialog.js";
+import { createPrintingClient, type PrintJob } from "./printingApi.js";
+import { PrintOpener } from "./PrintOpener.js";
+import { useFormatChoices } from "./useFormatChoices.js";
 import { usePrint } from "./usePrint.js";
 
-export interface PrintButtonProps {
-  /** Entity key of the document, e.g. `crm.Customer`. */
-  entity: string;
-  /** Document id to print. */
-  documentId: string;
-  /** Optional format id; defaults to the entity's default format. */
-  formatId?: string;
+export function PrintButton({ entity, documentId }: RecordActionSlotProps): JSX.Element | null {
+  if (typeof entity !== "string" || typeof documentId !== "string") return null;
+  // Another document starts over: its print is not the one before.
+  return <PrintDocument key={`${entity}/${documentId}`} entity={entity} documentId={documentId} />;
 }
 
-/**
- * Print button for entity forms (issue #51).
- *
- * Entity owners wire it through their own frontend module's `actions`
- * (printing cannot reference another module's entity; see the module
- * authoring guide):
- *
- * ```tsx
- * import { PrintButton } from "@justerp/module-printing";
- *
- * defineFrontendModule({
- *   name: "crm",
- *   actions: [{
- *     entity: "crm.Customer",
- *     label: "Print",
- *     placement: "form.menu",
- *     feature: "printing.render",
- *     run: (doc, api) => api.openDialog("printing.Print", { customer: ... }),
- *   }],
- * });
- * ```
- *
- * Renders the document through the worker (`printing.render_pdf`) and
- * downloads the finished PDF. While the job runs the button shows its
- * status. A failure names the cause; a print that is still not ready after
- * a while is no longer asked about, and the button says so.
- */
-export function PrintButton({ entity, documentId, formatId }: PrintButtonProps): JSX.Element {
+function PrintDocument({
+  entity,
+  documentId,
+}: {
+  entity: string;
+  documentId: string;
+}): JSX.Element | null {
   const { t } = useI18n();
-  const [formats, setFormats] = useState<PrintFormat[] | null>(null);
+  // Without a PDF backend or file storage the browser prints the same page.
+  const pdf = useFeature("printing.render").available;
+  const choices = useFormatChoices(entity, documentId);
   const print = usePrint<PrintJob>((job) => createPrintingClient().getJob(job.job_id));
+  const [open, setOpen] = useState(false);
+  const opener = useRef<HTMLButtonElement>(null);
+  const { chosen } = choices;
+  if (chosen === undefined) return null;
 
-  useEffect(() => {
-    let cancelled = false;
-    createPrintingClient()
-      .listFormats(entity)
-      .then((rows) => {
-        if (!cancelled) setFormats(rows.filter((row) => !row.disabled));
-      })
-      // Not a reason to block the button: printing asks once more and says what is wrong.
-      .catch(() => {
-        if (!cancelled) setFormats(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [entity]);
-
-  async function queue(): Promise<PrintJob> {
+  function start(formatId: string): void {
     const client = createPrintingClient();
-    let target = formatId;
-    if (target === undefined) {
-      const usable = formats ?? (await client.listFormats(entity)).filter((row) => !row.disabled);
-      target = (usable.find((row) => row.is_default) ?? usable[0])?.id;
+    if (pdf) {
+      void print.start(() => client.renderDocument(formatId, entity, documentId));
+      return;
     }
-    if (target === undefined) throw new PrintingApiError(404, t("printing.jobs.no_format"));
-    return client.renderDocument(target, entity, documentId);
+    void print.hand(async () => {
+      const page = await client.formatHtml(formatId, { entity, document_id: documentId });
+      await printPage(page.html);
+    });
   }
 
-  const label =
-    print.phase === "failed"
-      ? t("printing.jobs.retry")
-      : print.phase === "working"
-        ? t("printing.jobs.working")
-        : t("printing.jobs.print");
-
   return (
-    <PrintControls
-      name={t("printing.jobs.print_entity", { entity })}
-      label={label}
-      disabled={formatId === undefined && formats?.length === 0}
-      state={print}
-      onPrint={() => void print.start(queue)}
-    />
+    <>
+      <PrintOpener
+        ref={opener}
+        variant="outline"
+        print={print}
+        open={open}
+        onClick={() => setOpen(true)}
+      />
+      {open ? (
+        <PrintDialog
+          title={t("printing.jobs.print")}
+          description={t(pdf ? "printing.jobs.describe_pdf" : "printing.jobs.describe_browser")}
+          entity={entity}
+          documentId={documentId}
+          choices={choices}
+          print={print}
+          submitLabel={t(pdf ? "printing.jobs.download" : "printing.jobs.browser")}
+          onPrint={() => start(chosen.id)}
+          onClose={() => setOpen(false)}
+          opener={opener}
+        />
+      ) : null}
+    </>
   );
 }

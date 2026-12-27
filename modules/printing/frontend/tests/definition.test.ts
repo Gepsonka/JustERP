@@ -1,11 +1,7 @@
 import { describe, expect, it } from "vitest";
-import definition, {
-  PrintBatchButton,
-  PrintButton,
-  PrintFormatEditor,
-  PrintFormatList,
-  PrintLogList,
-} from "../src/index.js";
+import definition, { PrintFormatEditor, PrintFormatList, PrintLogList } from "../src/index.js";
+import { PrintBatchButton } from "../src/PrintBatchButton.js";
+import { PrintButton } from "../src/PrintButton.js";
 
 describe("printing frontend module", () => {
   it("registers the editor routes and navigation under the printing name", () => {
@@ -29,12 +25,16 @@ describe("printing frontend module", () => {
         icon: "History",
       },
     ]);
-    expect(definition.actions ?? []).toEqual([]);
   });
 
-  it("exports the documented form components", () => {
-    expect(PrintButton).toEqual(expect.any(Function));
-    expect(PrintBatchButton).toEqual(expect.any(Function));
+  it("adds Print to every document and to the selected rows of every list", () => {
+    expect(definition.slots).toEqual({
+      "{entity}.form.actions": PrintButton,
+      "{entity}.list.row_actions": PrintBatchButton,
+    });
+  });
+
+  it("exports its pages", () => {
     expect(PrintFormatEditor).toEqual(expect.any(Function));
     expect(PrintFormatList).toEqual(expect.any(Function));
     expect(PrintLogList).toEqual(expect.any(Function));

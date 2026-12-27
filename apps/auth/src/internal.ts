@@ -147,27 +147,41 @@ export function internalHandler(deps: InternalDependencies) {
     return await ctx.internalAdapter.findUserById(id);
   }
 
+  /** Whether a user has the address already, or the id the caller chose. */
+  async function taken(email: string, id: string | undefined): Promise<boolean> {
+    const ctx = await auth.$context;
+    if (await ctx.internalAdapter.findUserByEmail(email)) return true;
+    return id !== undefined && (await findUser(id)) !== null;
+  }
+
   /**
-   * Create an identity user (and its password credential); null when the
-   * address is taken, including when a concurrent request won the race.
+   * Create an identity user (and its password credential); null when the address
+   * or the id is taken, including when a concurrent request won the race.
+   * `id` is the caller's choice of user id; without one BetterAuth makes it.
    */
   async function createUser(
     email: string,
     password: string | undefined,
     emailVerified: boolean,
+    id?: string,
   ): Promise<IdentityUser | null> {
     const ctx = await auth.$context;
-    if (await ctx.internalAdapter.findUserByEmail(email)) return null;
+    if (await taken(email, id)) return null;
     const hash = password === undefined ? undefined : await ctx.password.hash(password);
     let user: IdentityUser;
     try {
       user = await ctx.internalAdapter.createUser(
-        { email, name: email.split("@")[0] ?? email, emailVerified },
+        {
+          ...(id === undefined ? {} : { id }),
+          email,
+          name: email.split("@")[0] ?? email,
+          emailVerified,
+        },
         { method: "admin" },
       );
     } catch (error) {
-      // The unique email constraint lost a race: report it as taken.
-      if (await ctx.internalAdapter.findUserByEmail(email)) return null;
+      // A unique constraint lost a race: report it as taken.
+      if (await taken(email, id)) return null;
       throw error;
     }
     if (hash !== undefined) {
@@ -206,13 +220,31 @@ export function internalHandler(deps: InternalDependencies) {
     });
   }
 
+  /**
+   * Create a user without mail. A caller that sends the `id` itself may repeat
+   * the request when the answer got lost: a user with that id and address is
+   * the one it created (200 instead of 201), not an address somebody else has.
+   */
   async function provision(body: unknown): Promise<InternalResponse> {
     const email = emailField(body);
     const password = passwordField(body);
     if (email === null) return problem(422, "invalid_email", "email is missing or malformed");
     if (password === null) return passwordProblem();
-    const user = await createUser(email, password, field(body, "email_verified") === true);
-    return user === null ? userExists() : json(201, userOut(user));
+    const id = field(body, "id");
+    if (id !== undefined && !(typeof id === "string" && UUID_PATTERN.test(id))) {
+      return problem(422, "invalid_id", "id must be a UUID");
+    }
+    const user = await createUser(email, password, field(body, "email_verified") === true, id);
+    if (user !== null) return json(201, userOut(user));
+    const earlier = id === undefined ? null : await findUser(id);
+    if (earlier === null) return userExists();
+    if (earlier.email !== email) return problem(409, "id_taken", "another user has this id");
+    // The first request may still be between the user and its password.
+    const ctx = await auth.$context;
+    if (password !== undefined && !(await ctx.internalAdapter.findCredentialAccount(earlier.id))) {
+      return problem(503, "user_pending", "the user is still being created, try again");
+    }
+    return json(200, userOut(earlier));
   }
 
   /**

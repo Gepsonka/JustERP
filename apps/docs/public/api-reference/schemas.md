@@ -154,6 +154,7 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `label` | `string` |
 | `module` | `string` |
 | `name` | `string` |
+| `needs_value` | `boolean` |
 | `options` | `object \| null` |
 | `permlevel` | `integer` |
 | `personal_data` | `boolean` |

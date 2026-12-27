@@ -95,8 +95,9 @@ RIGHTS: Final = (
 
 _VALID_RIGHTS: Final = frozenset(RIGHTS)
 
-#: Row rights (single-document reads/writes) that record rules filter.
-_ROW_RIGHTS: Final = frozenset({"read", "write"})
+#: Row rights (single-document reads/writes) that record rules filter. The
+#: other rights follow: whoever exports or deletes a record reads it first.
+ROW_RIGHTS: Final = frozenset({"read", "write"})
 
 _USER_VARIABLES: Final = frozenset({"$user.id", "$user.tenant_id", "$user.roles"})
 
@@ -402,7 +403,7 @@ def record_filter(
     ``if_owner``, an ``owner_id`` clause is added so lists and reads only
     see owned rows (hidden rows read as 404, never 403).
     """
-    if right not in _ROW_RIGHTS:
+    if right not in ROW_RIGHTS:
         return None
     wanted = set(roles)
     clauses: list[Any] = []
@@ -466,7 +467,7 @@ def user_permission_filter(
     ``read`` and ``write`` compile to row filters; creates validate link
     values directly at the write path.
     """
-    if right not in _ROW_RIGHTS:
+    if right not in ROW_RIGHTS:
         return None
     clauses: list[Any] = []
     for fieldname, target, ignore in link_fields:
@@ -622,11 +623,12 @@ def _parse_tenant_record_rule(payload: Mapping[str, Any], *, source: str) -> Ten
     if (
         not isinstance(apply_to, list)
         or not apply_to
-        or not all(isinstance(item, str) and item in _VALID_RIGHTS for item in apply_to)
+        or not all(isinstance(item, str) and item in ROW_RIGHTS for item in apply_to)
     ):
+        # Anything else would be stored and never applied.
         raise errors.ValidationError(
-            f"{source}: record_rule apply_to must list rights from {sorted(_VALID_RIGHTS)}",
-            field_errors=[{"field": "apply_to", "message": "must list known rights"}],
+            f"{source}: record_rule apply_to must list rights from {sorted(ROW_RIGHTS)}",
+            field_errors=[{"field": "apply_to", "message": "must be 'read' and/or 'write'"}],
         )
     rule_filter = payload.get("filter")
     if not isinstance(rule_filter, Mapping) or not rule_filter:

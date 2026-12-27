@@ -1,33 +1,38 @@
 /**
- * Reporting home widget (issue #53): contributed to the existing
- * `app.dashboard.widgets` shell slot, so the reporting home page
- * surfaces next to the kernel cards. Renders nothing without the
- * reporting routes; the shell hides unavailable slots on its own.
+ * Reporting's card on the start page (`app.dashboard.widgets`, issue #53):
+ * the way to the reports and dashboards, for people who may read them.
  */
-import { useI18n, type SlotProps } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle } from "@justerp/ui";
+import { useI18n, useMayRead } from "@justerp/engine";
+import { Card, CardContent, CardHeader, CardTitle, buttonVariants } from "@justerp/ui";
 import { BarChart3 } from "lucide-react";
 import type { JSX } from "react";
-import { useNavigate } from "react-router-dom";
+import { Link } from "react-router-dom";
 
-export function ReportingHomeWidget(_props: SlotProps): JSX.Element {
+export function ReportingHomeWidget(): JSX.Element | null {
   const { t } = useI18n();
-  const navigate = useNavigate();
+  const reports = useMayRead("reporting.Report");
+  const dashboards = useMayRead("reporting.Dashboard");
+  if (!reports && !dashboards) return null;
+  const link = buttonVariants({ variant: "outline", size: "sm" });
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
           <BarChart3 className="size-4" aria-hidden />
-          {t("reporting.reports.title")}
+          {t("reporting.nav.section.reporting")}
         </CardTitle>
       </CardHeader>
-      <CardContent className="flex gap-2">
-        <Button variant="outline" size="sm" onClick={() => void navigate("/reporting")}>
-          {t("reporting.reports.title")}
-        </Button>
-        <Button variant="outline" size="sm" onClick={() => void navigate("/reporting/dashboards")}>
-          {t("reporting.dashboards.title")}
-        </Button>
+      <CardContent className="flex flex-wrap gap-2">
+        {reports ? (
+          <Link to="/reporting" className={link}>
+            {t("reporting.reports.title")}
+          </Link>
+        ) : null}
+        {dashboards ? (
+          <Link to="/reporting/dashboards" className={link}>
+            {t("reporting.dashboards.title")}
+          </Link>
+        ) : null}
       </CardContent>
     </Card>
   );

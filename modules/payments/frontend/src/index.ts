@@ -30,6 +30,5 @@ export default defineFrontendModule({
       permission: "payments.BankStatementLine:read",
     },
   ],
-  actions: [],
   navigation: [],
 });

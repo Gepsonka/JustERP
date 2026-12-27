@@ -663,7 +663,7 @@ CREATE TABLE meta.record_rule (
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     updated_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     CONSTRAINT pk_record_rule PRIMARY KEY (id),
-    CONSTRAINT ck_record_rule_apply_to CHECK (apply_to <@ ARRAY['read', 'write', 'create', 'delete', 'submit', 'cancel', 'export', 'print']::TEXT[])
+    CONSTRAINT ck_record_rule_apply_to CHECK (apply_to <@ ARRAY['read', 'write']::TEXT[])
 );
 
 CREATE TABLE meta.tenant_module (

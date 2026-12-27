@@ -184,12 +184,14 @@ async def _validate_link_values(
     spec: WriteSpec,
     values: Mapping[str, Any],
     existing: Mapping[str, Any] | None = None,
+    emptied: frozenset[str] = frozenset(),
 ) -> None:
     """Validate the link fields present in ``values`` (§11 step 9).
 
     Only fields carried by the write are checked, so PATCH bodies validate
     just what changes; ``existing`` (the current document) resolves a
-    ``dynamic_link`` sibling column the PATCH body does not resend.
+    ``dynamic_link`` sibling column the PATCH body does not resend, and
+    ``emptied`` are the fields it empties.
     """
     link_fields = _link_field_map(compiled)
     if not link_fields:
@@ -200,7 +202,7 @@ async def _validate_link_values(
     if user_rows:
         # User Permissions first: a restricted value is a 403 naming the
         # field, before target-visibility checks (§11 step 9, issue #92).
-        check_user_permission_links(entity_key, compiled, values, rows=user_rows)
+        check_user_permission_links(entity_key, compiled, values, rows=user_rows, emptied=emptied)
     stored = existing or {}
     for name, link_field in link_fields.items():
         if link_field.type == "dynamic_link":
@@ -211,7 +213,9 @@ async def _validate_link_values(
                     " an 'entity_field' option naming the entity key column"
                 )
             target_key = values.get(sibling, stored.get(sibling))
-            if name not in values and sibling not in values:
+            # Neither a document nor the kind of one: the link is empty.
+            nothing = not target_key and values.get(name, stored.get(name)) is None
+            if nothing or (name not in values and sibling not in values):
                 continue
             if not isinstance(target_key, str) or not _ENTITY_KEY.match(target_key):
                 raise _invalid_link(

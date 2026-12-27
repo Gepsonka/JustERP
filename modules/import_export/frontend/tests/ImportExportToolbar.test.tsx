@@ -62,7 +62,7 @@ function Ready(): JSX.Element | null {
 }
 
 function show(
-  props: { canCreate?: boolean; canExport?: boolean } = { canCreate: true, canExport: true },
+  props: { canImport?: boolean; canExport?: boolean } = { canImport: true, canExport: true },
   language = "en",
 ): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -98,9 +98,9 @@ describe("the toolbar", () => {
     [false, true, ["Export"]],
     [false, false, []],
   ])(
-    "offers what the server allows (create %s, export %s)",
-    async (canCreate, canExport, names) => {
-      show({ canCreate, canExport });
+    "offers what the server allows (import %s, export %s)",
+    async (canImport, canExport, names) => {
+      show({ canImport, canExport });
       await screen.findByText("Import and export");
       expect(screen.queryAllByRole("button").map((button) => button.textContent)).toEqual(names);
     },
@@ -150,6 +150,34 @@ describe("exporting", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Download file" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent(
       "This file is no longer available to you. Export again.",
+    );
+    // The same choices once more, instead of a file that never opens again.
+    await userEvent.click(dialog.getByRole("button", { name: "Export again" }));
+    expect(await dialog.findByRole("button", { name: "Download file" })).toBeEnabled();
+    expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("offers a new export when the status says that the file is not available", async () => {
+    serve({
+      "POST /export/crm.Customer": [201, EXPORTED],
+      "GET /export/crm.Customer/job-9": [200, { status: "expired", available: false }],
+    });
+    show();
+    const dialog = await openDialog("Export");
+    await userEvent.click(dialog.getByRole("button", { name: "Export" }));
+    expect(await dialog.findByRole("button", { name: "Export again" })).toBeEnabled();
+    expect(dialog.getByRole("alert")).toHaveTextContent("no longer available");
+    expect(dialog.queryByRole("button", { name: "Download file" })).not.toBeInTheDocument();
+  });
+
+  it("asks for patience while personal data is being anonymized", async () => {
+    const details = { reason: "anonymizing", retryable: true };
+    serve({ "POST /export/crm.Customer": [409, { detail: "busy", details }] });
+    show();
+    const dialog = await openDialog("Export");
+    await userEvent.click(dialog.getByRole("button", { name: "Export" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "Personal data is being anonymized. Try again in a moment.",
     );
   });
 });

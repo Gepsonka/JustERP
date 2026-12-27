@@ -47,6 +47,7 @@ from erp_api.resource.compiled import (
     _qualified,
     _read_spec,
     _record_clause,
+    _role_rules,
     _user_permission_clause,
     action_allowed,
 )
@@ -399,7 +400,23 @@ async def _own_rules(
     roles: Sequence[str],
     user_id: UUID,
 ) -> tuple[str | None, list[Any]]:
-    """Record rules and User Permissions set on the child type itself."""
+    """Record rules and User Permissions set on the child type itself, compiled."""
+    node = await _own_rule_node(engine, bundle, right, roles=roles, user_id=user_id)
+    if node is None:
+        return None, []
+    return _compile_rule_node(
+        node, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
+    )
+
+
+async def _own_rule_node(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    right: str,
+    *,
+    roles: Sequence[str],
+    user_id: UUID,
+) -> dict[str, Any] | None:
     nodes = [
         # Without the grants no owner rule is added: a row's owner is no rule.
         record_filter(
@@ -415,11 +432,55 @@ async def _own_rules(
         ),
     ]
     rules = [node for node in nodes if node is not None]
-    if not rules:
-        return None, []
-    return _compile_rule_node(
-        {"and": rules}, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
+    return {"and": rules} if rules else None
+
+
+async def access_rule(
+    engine: EngineHandle, entity_key: str, _path: tuple[str, ...] = ()
+) -> dict[str, Any]:
+    """What decides which documents of ``entity_key`` the caller reads, as data.
+
+    The same facts :func:`compiled._record_clause` and :func:`row_clause` turn
+    into SQL, for comparing two moments (:func:`erp_core.sdk.files.still_sees`):
+    ``granted`` by a role within ``rule``, plus the ``shared`` ids. Rows of a
+    child type have their ``own`` rule and, by parent type, the table fields
+    open to them and the rule of the ``documents``.
+    """
+    bundle = await _bundle_for(engine, entity_key)
+    if not bundle.is_child:
+        granted = any("read" in row.rights for row in bundle.for_roles(engine.roles))
+        shares = await engine.permissions.for_document_shares(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            user_id=engine.user_id,
+            entity_key=entity_key,
+        )
+        return {
+            "granted": granted,
+            "rule": await _role_rules(engine, bundle, entity_key, "read", roles=engine.roles)
+            if granted
+            else None,
+            "shared": sorted({row.document_id for row in shares if share_grants(row, "read")}),
+        }
+    path = (*_path, entity_key)
+    parents = await _parent_access(
+        engine, bundle, "read", roles=engine.roles, user_id=engine.user_id
     )
+    return {
+        "own": await _own_rule_node(
+            engine, bundle, "read", roles=engine.roles, user_id=engine.user_id
+        ),
+        "parents": {
+            access.grants.entity_key: {
+                "fields": sorted(access.role_fields),
+                "shared_fields": sorted(access.share_fields),
+                "shared": sorted(str(item) for item in access.shared_ids),
+                "documents": await access_rule(engine, access.grants.entity_key, path),
+            }
+            for access in parents
+            if access.grants.entity_key not in path and (access.role_fields or access.share_fields)
+        },
+    }
 
 
 async def sees_every_row(engine: EngineHandle, entity_key: str) -> bool:

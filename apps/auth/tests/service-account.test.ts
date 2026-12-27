@@ -142,6 +142,33 @@ describe("engineServiceAccounts", () => {
     return { calls, ask: engineServiceAccounts("http://engine:8003/", INTERNAL_SECRET, impl) };
   }
 
+  it("asks again when no answer came", async () => {
+    const answers = [new TypeError("fetch failed"), { sub: IDENTITY, claims: CLAIMS }];
+    const impl = (() => {
+      const next = answers.shift();
+      return next instanceof Error
+        ? Promise.reject(next)
+        : Promise.resolve(new Response(JSON.stringify(next), { status: 200 }));
+    }) as typeof fetch;
+    const limits = { attemptMs: 1000, totalMs: 1000, pauseMs: 1 };
+    const ask = engineServiceAccounts("http://engine:8003", INTERNAL_SECRET, impl, limits);
+    expect(await ask(ACCOUNT, sha256(SECRET))).toEqual({ subject: IDENTITY, claims: CLAIMS });
+    expect(answers).toEqual([]);
+  });
+
+  it("gives up after a while, and never calls that a wrong secret", async () => {
+    const impl = (() => Promise.reject(new TypeError("fetch failed"))) as typeof fetch;
+    const limits = { attemptMs: 10, totalMs: 20, pauseMs: 1 };
+    const ask = engineServiceAccounts("http://engine:8003", INTERNAL_SECRET, impl, limits);
+    await expect(ask(ACCOUNT, sha256(SECRET))).rejects.toThrow(ClaimsUnavailableError);
+  });
+
+  it.each([404, 422, 500])("takes an answer of %i as final", async (status) => {
+    const { calls, ask } = answering(status, {});
+    await ask(ACCOUNT, sha256(SECRET)).catch(() => undefined);
+    expect(calls).toHaveLength(1);
+  });
+
   it("sends the hash with the internal secret", async () => {
     const { calls, ask } = answering(200, { sub: IDENTITY, claims: CLAIMS });
     expect(await ask(ACCOUNT, sha256(SECRET))).toEqual({ subject: IDENTITY, claims: CLAIMS });

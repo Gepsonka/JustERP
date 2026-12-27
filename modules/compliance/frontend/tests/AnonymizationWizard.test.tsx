@@ -58,6 +58,43 @@ describe("AnonymizationWizard", () => {
     expect(calls).toContain("POST /api/v1/m/compliance/anonymizations/execute");
   });
 
+  it.each([
+    [
+      "en",
+      /also deletes every finished export/,
+      /files of Import and export stay/,
+      "Anonymize now",
+    ],
+    ["hu", /összes kész exportját/, /megmaradnak: Importálás és exportálás/, "Anonimizálás most"],
+  ])("says in %s which files go and which stay", async (language, go, stay, confirm) => {
+    const files_left = ["import_export"];
+    mockApi((url) =>
+      url.endsWith("/preview")
+        ? { ...PREVIEW, files_left }
+        : { id: "run-1", status: "done", result: { total_rows: 1, entities: {}, files_left } },
+    );
+    render(
+      <I18nProvider initialLanguage={language}>
+        <AnonymizationWizard />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^(Preview|Előnézet)$/ }));
+    expect(await screen.findByText(go)).toBeInTheDocument();
+    expect(screen.getByText(stay)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/ANONYMIZE 1 ROW/), {
+      target: { value: "ANONYMIZE 1 ROW" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(Execute anonymization|Anonimizálás végrehajtása)$/ }),
+    );
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(go);
+    fireEvent.click(screen.getByRole("button", { name: confirm }));
+    const result = await screen.findByRole("region", {
+      name: /^(Anonymization result|Anonimizálás eredménye)$/,
+    });
+    expect(result).toHaveTextContent(stay);
+  });
+
   it("surfaces preview errors without executing", async () => {
     mockApi(() => 400);
     renderWizard(<AnonymizationWizard />);

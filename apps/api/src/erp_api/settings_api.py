@@ -30,6 +30,7 @@ from fastapi.routing import APIRouter
 
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _json_body
+from erp_api.resource.emptying import NEEDS_VALUE_RESPONSE
 from erp_api.resource.read import read_document
 from erp_api.resource.write import ensure_settings_document, patch_document
 
@@ -101,6 +102,7 @@ async def read_settings(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity"},
         409: {"description": "Stale version"},
+        422: NEEDS_VALUE_RESPONSE,
     },
 )
 async def patch_settings(
@@ -110,7 +112,10 @@ async def patch_settings(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Patch the tenant's singleton document; the body must carry the current ``version``."""
+    """Patch the tenant's singleton document; the body must carry the current ``version``.
+
+    A field that is not sent stays; ``null`` empties an optional one.
+    """
     body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
     document_id = await ensure_settings_document(engine, entity, right="write")

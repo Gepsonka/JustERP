@@ -183,10 +183,10 @@ record_rules:
       owner: { me: true }
 ```
 
-`apply_to` is a subset of `create`, `read`, `write`, `delete`,
-`submit`, `cancel`, `amend`, `email`, `report`, `import`, `export`,
-`print`, `share`, `set_user_permissions`; `filter` is a filters-DSL
-expression (see the [API guide](../api/index.md)).
+`apply_to` lists `read`, `write` or both (the default); any other right is
+refused. Exporting, printing and deleting go by `read`: a hidden record is in
+no file either. `filter` is a filters-DSL expression (see the
+[API guide](../api/index.md)).
 
 ## Workflows (`metadata/workflows/*.yaml`, optional)
 

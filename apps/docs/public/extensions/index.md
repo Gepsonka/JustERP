@@ -209,9 +209,9 @@ base layer, tenants customize on top.
 UI extension points, registered in `defineFrontendModule` (see the
 [frontend API](../frontend/index.md)): `widgets` replace the editor for
 an `Entity.field`, `slots` inject components into named regions of
-another module's views (`Entity.form.header|sidebar|footer|actions|tab:{tabId}`,
-`Entity.list.toolbar|row_actions`, `app.dashboard.widgets`,
-`app.navbar.right`), `routes` add pages, `actions` add row and toolbar
-buttons. Duplicate or unknown registrations fail at startup with a
+another module's views (`{entity}.form.actions|footer`,
+`{entity}.list.toolbar|row_actions`), on the start page
+(`app.dashboard.widgets`) or in the shell (`app.header.actions`,
+`app.mobile.tabs`), and `routes` add pages. Duplicate or unknown registrations fail at startup with a
 naming error, so conflicts surface in CI — covered by
 `packages/engine-web/tests/registry.test.tsx`.

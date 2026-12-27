@@ -175,6 +175,8 @@ async def test_metadata_shows_what_the_account_may_do(world: AccountWorld) -> No
     second = await reader.call("GET", f"/api/v1/meta/{ORDER}")
     assert first.json()["caller_rights"]["create"] is True
     assert first.json()["caller_rights"]["submit"] is False
+    # Imports are for people, whatever the scopes are.
+    assert first.json()["caller_rights"]["import"] is False
     assert second.json()["caller_rights"]["create"] is False
     # A cached answer of one account must not serve another.
     assert first.headers["etag"] != second.headers["etag"]

@@ -295,7 +295,7 @@ async def test_null_clears_a_cell_or_names_the_one_that_needs_a_value(
         ("PATCH", url, {"version": saved.json()["version"], "lines": [{**first, **empty}]}),
     ):
         refused = await _request(app, method, path, json=body)
-        assert refused.status_code == 400, refused.text
+        assert refused.status_code == 422, refused.text
         assert [(entry["field"], entry["code"]) for entry in refused.json()["errors"]] == [
             ("lines[0].item_code", "required"),
             ("lines[0].qty", "required"),

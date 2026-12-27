@@ -289,7 +289,7 @@ layout:
 
 The web app renders these views from metadata — no frontend code is needed
 for standard CRUD. Write a frontend package only when you need custom
-widgets, slots or actions (see [step 8](#8-the-frontend-optional-but-recommended)).
+widgets or slots (see [step 8](#8-the-frontend-optional-but-recommended)).
 
 ## 5. Permissions
 
@@ -786,7 +786,7 @@ Rules for the store:
 ## 8. The frontend (optional but recommended)
 
 The metadata renderer already covers CRUD. Add a frontend package when you
-need a custom widget, a slot component, or a row action. The web app
+need a custom widget or a slot component, such as a button on a document. The web app
 discovers frontends by scanning `modules/*/frontend/package.json`
 (`apps/web/scripts/generate-modules.ts`), so the package must sit at
 `frontend/` in the module directory:
@@ -825,7 +825,7 @@ function ResultWidget({ value, onChange, readOnly }: WidgetProps): null {
   return null;
 }
 
-function QualityHeaderTip(_props: SlotProps): null {
+function QualityFooterTip(_props: SlotProps): null {
   return null;
 }
 
@@ -836,8 +836,8 @@ export default defineFrontendModule({
     "quality.QualityCheck.result": ResultWidget,
   },
   slots: {
-    // Extra panel under the quality check form header.
-    "quality.QualityCheck.form.header": QualityHeaderTip,
+    // Extra panel below the quality check form.
+    "quality.QualityCheck.form.footer": QualityFooterTip,
   },
   navigation: [
     {
@@ -851,13 +851,12 @@ export default defineFrontendModule({
 ```
 
 Widget keys are `module.Entity.field`; slot names carry the full entity
-key (`quality.QualityCheck.form.header`), following
-`{entity}.form.header|sidebar|footer|tab:{tabId}`,
-`{entity}.list.toolbar|row_actions`, `app.dashboard.widgets` and
-`app.navbar.right`. Row actions receive the document, a visibility
-predicate and a `run(doc, api)` callback whose `api` only offers
-`openDialog` and `notify` — there is no generic POST helper (see
-[Not yet supported](#not-yet-supported)).
+key (`quality.QualityCheck.form.footer`), following
+`{entity}.form.actions|footer`, `{entity}.list.toolbar|row_actions`,
+`app.dashboard.widgets`, `app.header.actions` and `app.mobile.tabs`. The
+[frontend API](../frontend/index.md#slot-names) says where each one shows and
+what it receives. A name or key the app does not show is refused when the
+module registers.
 
 After adding or changing a frontend package, install it into the web
 app so the import resolves, then regenerate the web index and check it
@@ -1091,8 +1090,6 @@ discovering them late:
 - **No tenant-authored server scripts.** Sandboxed server scripts are a
   later phase (`ARCHITECTURE.md` §10.8); all logic ships in your backend
   package.
-- **The frontend action API is minimal.** Row actions get `openDialog`
-  and `notify` only — no generic REST helper and no toasts.
 - **`@computed` fields are reserved.** The decorator exists but nothing
   reads it yet; compute derived values in a `before_validate` hook or in
   the router instead.

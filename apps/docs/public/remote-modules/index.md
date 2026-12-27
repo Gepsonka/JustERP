@@ -55,6 +55,10 @@ def on_webhook(secret: str, body: bytes, signature: str, timestamp: str) -> None
 Keep the shared `secret` out of code, logs and error messages — it is a
 credential like any other.
 
+In the payload of an `updated` event, `values` holds the fields the save
+touched. A field that was emptied is there as `null` (a table or attachments as
+`[]`); one that was not sent is missing.
+
 ## Trust
 
 Module manifests carry a `trust` field: `first_party` for code that

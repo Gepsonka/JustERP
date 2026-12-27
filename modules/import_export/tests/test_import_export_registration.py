@@ -39,7 +39,7 @@ def test_router_paths_are_relative() -> None:
 
 
 def test_module_provides_transfer_features_and_routes() -> None:
-    from erp_import_export import module
+    from erp_import_export import jobs, module
 
     assert module.name == "import_export"
     registrations: list[tuple[str, object]] = []
@@ -57,13 +57,27 @@ def test_module_provides_transfer_features_and_routes() -> None:
 
     provided = Features()
 
+    loaded: list[object] = []
+
+    class Jobs:
+        def load(self, source: object) -> None:
+            loaded.append(source)
+
     class Ctx:
         routers = Routers()
+        jobs = Jobs()
         features = provided
 
     module.register(Ctx())  # type: ignore[arg-type]
     assert len(registrations) == 1
-    assert provided.provided == ["import.csv", "import.xlsx", "export.csv", "export.xlsx"]
+    assert loaded == [jobs]  # The clean-up of expired files.
+    assert provided.provided == [
+        "import.csv",
+        "import.xlsx",
+        "export.csv",
+        "export.xlsx",
+        "import_export.forget_files",
+    ]
 
 
 def test_manifest_declares_features_and_prefix() -> None:
@@ -79,4 +93,5 @@ def test_manifest_declares_features_and_prefix() -> None:
         "import.xlsx",
         "export.csv",
         "export.xlsx",
+        "import_export.forget_files",
     }

@@ -84,7 +84,8 @@ export function ElementForm({
   const choice = (name: string, choices: readonly string[]): JSX.Element => (
     <SelectWidget
       key={name}
-      def={def(name, "select", name, [...choices])}
+      // Every choice of an element has a value; there is nothing to empty.
+      def={{ ...def(name, "select", name, [...choices]), required: true }}
       value={element[name]}
       onChange={(value) => {
         if (typeof value === "string") set(name, value);
