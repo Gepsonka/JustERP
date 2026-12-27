@@ -26,6 +26,7 @@ import {
   type FieldValidationError,
   type I18nContextValue,
   type WorkflowTransition,
+  isEditable,
 } from "@justerp/engine";
 import { clearLinkLabelCache, type PendingLinks } from "@justerp/ui";
 import { useQueryClient } from "@tanstack/react-query";
@@ -41,6 +42,7 @@ import {
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { useMayWrite } from "../engine/metadata.js";
 import { failureToRepeat } from "../engine/writeFailure.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
@@ -69,10 +71,6 @@ export function documentValues(meta: EntityMeta, doc: Document): Record<string, 
     values[field.name] = value === undefined ? (field.default ?? null) : value;
   }
   return values;
-}
-
-function isEditableField(field: FieldDef): boolean {
-  return field.read_only !== true && field.type !== "computed";
 }
 
 /** Whether a person sees nothing in the field; `[]` and `""` are JSON of their own. */
@@ -104,7 +102,7 @@ export function submitPayload(
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const field of meta.fields) {
-    if (!isEditableField(field)) continue;
+    if (!isEditable(field)) continue;
     const value = wireValue(field, values[field.name]);
     if (!isEmpty(field, value)) payload[field.name] = value;
     else if (!isEmpty(field, before[field.name])) payload[field.name] = null;
@@ -129,7 +127,7 @@ function wireText(field: FieldDef, value: unknown): string {
 function editableRows(field: FieldDef, value: unknown): unknown {
   const locked = new Set(
     (field.options?.fields ?? [])
-      .filter((column) => !isEditableField(column))
+      .filter((column) => !isEditable(column))
       .map((column) => column.name),
   );
   if (!Array.isArray(value) || locked.size === 0) return value;
@@ -458,6 +456,8 @@ export function useDocumentActions({
       ),
     [meta],
   );
+  const mayWriteRecord = useMayWrite(meta, documentId);
+  const mayWrite = settingsMode ? (meta.caller_rights?.write ?? true) : mayWriteRecord;
   /** Whether an action was sent and nobody knows what came of it. */
   const unsettled = retry?.what === "ask";
   const lock = useMemo<FormLock>(() => {
@@ -467,8 +467,12 @@ export function useDocumentActions({
       stateFields: new Set(),
       closed: false,
     };
-    if (documentId === null) return open;
     const all = new Set(meta.fields.map((field) => field.name));
+    if (settingsMode || documentId === null) {
+      if (mayWrite) return open;
+      const reason = t(settingsMode ? "form.lock.no_write" : "form.lock.no_create");
+      return { ...open, fields: all, reason, closed: true };
+    }
     if (unsettled) {
       // The action may have closed the document: an edit might never be saved.
       return { ...open, fields: all, reason: t("form.lock.unsettled"), closed: true };
@@ -480,6 +484,9 @@ export function useDocumentActions({
         reason: t("form.lifecycle.readonly_cancelled_hint"),
         closed: true,
       };
+    }
+    if (!mayWrite) {
+      return { ...open, fields: all, reason: t("form.lock.no_write"), closed: true };
     }
     const state = workflowState ?? "";
     if (workflow !== null && !canEditInState(workflow, workflowState, roles)) {
@@ -505,7 +512,9 @@ export function useDocumentActions({
     };
   }, [
     workflow,
+    settingsMode,
     documentId,
+    mayWrite,
     workflowState,
     roles,
     isSubmittable,
@@ -576,7 +585,7 @@ export function useDocumentActions({
       const nextStatus = docStatusOf(saved);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       const edits = meta.fields
-        .filter(isEditableField)
+        .filter(isEditable)
         .map((field) => ({ field, value: form.getValues<string>(field.name) }))
         .filter(({ field, value }) => isEdit(field, value));
       reset(values);

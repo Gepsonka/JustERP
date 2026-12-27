@@ -2980,6 +2980,27 @@ Tags: `resource`
 | `404` | Unknown entity or document |
 | `422` | Validation Error |
 
+## `/api/v1/resource/{entity}/{document_id}/rights`
+
+### `GET /api/v1/resource/{entity}/{document_id}/rights`
+
+Get Resource Rights
+
+Operation ID: `get_resource_rights_api_v1_resource__entity___document_id__rights_get`
+
+Tags: `resource`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `entity` | path | yes | `string` |
+| `document_id` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `404` | Unknown entity or document |
+| `422` | Validation Error |
+
 ## `/api/v1/resource/{entity}/{document_id}/timeline`
 
 ### `GET /api/v1/resource/{entity}/{document_id}/timeline`

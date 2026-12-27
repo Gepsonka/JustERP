@@ -146,6 +146,23 @@ export function useDocument(entity: string, id: string | null) {
 }
 
 /**
+ * Whether the caller may save this record; a new one with `id` null. Until
+ * the server has answered for the record, the rights of the roles count: a
+ * share or a record rule rarely changes them.
+ */
+export function useMayWrite(meta: EntityMeta, id: string | null): boolean {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  const query = useQuery({
+    queryKey: resourceKeys.rights(meta.key, id ?? ""),
+    enabled: tenantId !== null && id !== null,
+    refetchOnMount: REFETCH_ON_REVISIT,
+    queryFn: ({ signal }) => getApi().getDocumentRights(meta.key, id ?? "", { signal }),
+  });
+  if (id === null) return meta.caller_rights?.create ?? true;
+  return query.data?.write ?? meta.caller_rights?.write ?? true;
+}
+
+/**
  * The tenant's singleton settings document (issue #180): created lazily
  * from field defaults on first read, so the first load already resolves
  * with a document carrying `id` and `version`. Gated on sign-in like the

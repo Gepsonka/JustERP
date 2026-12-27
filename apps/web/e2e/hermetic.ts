@@ -42,6 +42,20 @@ async function noPrintFormats(page: Page): Promise<void> {
 }
 
 /**
+ * Every form asks what the user may do with its record. By default there is
+ * no answer, and the rights in the metadata decide.
+ */
+async function noRecordRights(page: Page): Promise<void> {
+  await page.route(/\/api\/v1\/resource\/[^/]+\/[^/]+\/rights$/, (route) =>
+    route.fulfill({
+      status: 404,
+      contentType: "application/problem+json",
+      body: JSON.stringify({ type: "not_found", title: "Not found", status: 404 }),
+    }),
+  );
+}
+
+/**
  * Reporting's card on the start page asks whether the user may read reports
  * and dashboards. By default they may not, so no card. A spec that ends on the
  * start page would otherwise fail whenever it stays long enough for the
@@ -97,6 +111,7 @@ export const test = base.extend<{ unmockedApi: string[] }>({
       const unmocked: string[] = [];
       await guardUnmockedApi(page, unmocked);
       await noPrintFormats(page);
+      await noRecordRights(page);
       await noReportingCard(page);
       await guardRealtime(page);
       await guardAuth(page);

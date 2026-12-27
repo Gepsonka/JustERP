@@ -54,7 +54,7 @@ from erp_api.resource.lifecycle import (
     delete_document,
     submit_document,
 )
-from erp_api.resource.read import list_documents
+from erp_api.resource.read import document_rights, list_documents
 from erp_api.resource.write import patch_document
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_all_cached
@@ -164,6 +164,8 @@ _DOCSTATUS = {"cancel": 1, "create": 2}
 async def test_changing_a_document(world: World, right: str) -> None:
     """Edit, submit, cancel, amend and delete, and what the inspector says about them beforehand.
 
+    The form asks before an edit whether it may, and has to hear the same (#538).
+
     The two differ on owner-only grants: the inspector counts them for own
     documents, while these operations take them owner-blind (#433).
     """
@@ -186,6 +188,14 @@ async def test_changing_a_document(world: World, right: str) -> None:
                 wrong.append(f"{doc} {who}: answered {status}")
             if said != holds(doc, who, right):
                 wrong.append(f"{doc} {who}: the inspector said {said}")
+            if right == "write":
+                asked, rights = await session.answer(
+                    document_rights(session.engine, DOC, document_id)
+                )
+                if (asked == 200) != reads(doc, who):
+                    wrong.append(f"{doc} {who}: asked for the rights, answered {asked}")
+                elif asked == 200 and rights != {"write": acts(doc, who, right)}:
+                    wrong.append(f"{doc} {who}: the form is told {rights}")
             if (status == 404) and reads(doc, who):
                 wrong.append(f"{doc} {who}: 404 for a visible document")
 
@@ -256,6 +266,11 @@ async def test_the_routes_give_the_same_answers(world: World) -> None:
         listed = await world.add(doc, user)
         for index, entity in enumerate((DOC, LINE)):
             assert bool(await world.listed(app, entity, listed[index])) == reads(doc, who)
+        asked = await api_request(app, "GET", f"/api/v1/resource/{DOC}/{listed[0]}/rights")
+        if reads(doc, who):
+            assert asked.json() == {"write": acts(doc, who, "write")}, doc
+        else:
+            assert asked.status_code == 404, asked.text
         refused = 403 if reads(doc, who) else 404
         for right, method, suffix, body, done in (
             ("write", "PATCH", "", {"note": "new"}, 200),

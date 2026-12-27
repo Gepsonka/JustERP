@@ -35,8 +35,12 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- `GET /api/v1/resource/{entity}/{document_id}/rights` answers `{"write": …}`:
+  whether the caller may change this record, by roles, shares and record rules
+  (issue #538).
 - The row columns in `options.fields` of a table field have `default`, and show
-  what the tenant changed on the row's fields (issue #514).
+  what the tenant (issue #514) and other modules (issue #538) changed on the
+  row's fields.
 - Entity metadata has `needs_value` on a field: it is not `required`, and the
   API still refuses to empty it (issue #449). A column in the `options.fields`
   of a table carries it only when it is true.

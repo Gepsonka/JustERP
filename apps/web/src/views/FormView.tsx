@@ -18,6 +18,8 @@ import {
   type LayoutNode,
   type WidgetProps,
   type WorkflowTransition,
+  initialValue,
+  isEditable,
 } from "@justerp/engine";
 import {
   type AttachmentRef,
@@ -205,10 +207,6 @@ function synthesizedLayout(meta: EntityMeta): LayoutNode[] {
 /** Untranslated names of the document states, as status fields spell them. */
 const DOC_STATUS_NAMES = ["Draft", "Submitted", "Cancelled"] as const;
 
-function isEditable(field: FieldDef): boolean {
-  return field.read_only !== true && field.type !== "computed";
-}
-
 /**
  * Query-param prefill for new documents (issue #56): the calendar's
  * empty-day click links to `/new?{date_field}=YYYY-MM-DD`. Only editable
@@ -232,23 +230,11 @@ function applyPrefill(
 }
 
 /**
- * Blank values for a new document. Fields with `server_default` stay
- * unfilled and are omitted from the POST body until the user types an
- * explicit value; every other field keeps its metadata default so
- * required selects/checks still render correctly.
+ * What a new document starts with. Every field has a value: without one the
+ * form would count as changed as soon as the field appears.
  */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  for (const field of meta.fields) {
-    if (!isEditable(field)) {
-      // Shown but never sent. Without a value here the form would count as
-      // changed as soon as the field appears, and ask before it is left.
-      values[field.name] = null;
-      continue;
-    }
-    values[field.name] = field.server_default === true ? null : (field.default ?? null);
-  }
-  return values;
+  return Object.fromEntries(meta.fields.map((field) => [field.name, initialValue(field)]));
 }
 
 /** What to say when the server refuses the record or its metadata. */

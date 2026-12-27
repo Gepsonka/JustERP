@@ -146,6 +146,11 @@ export interface RequestOptions {
   silentUnauthorized?: boolean;
 }
 
+/** Answer of `GET /api/v1/resource/{entity}/{id}/rights`. */
+export interface DocumentRights {
+  write: boolean;
+}
+
 export interface WriteOptions {
   /** Repeating the write with the same key takes effect once; see `RepeatSafeWrite`. */
   idempotencyKey?: string;
@@ -1339,6 +1344,16 @@ export function createApiClient(opts: ApiClientOptions) {
 
     getDocument: <T = Document>(entity: string, id: string, options?: RequestOptions): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, { signal: options?.signal }),
+
+    /** What the caller may do with this record: roles, shares and record rules together. */
+    getDocumentRights: (
+      entity: string,
+      id: string,
+      options?: RequestOptions,
+    ): Promise<DocumentRights> =>
+      request<DocumentRights>(`/api/v1/resource/${entity}/${id}/rights`, {
+        signal: options?.signal,
+      }),
 
     /**
      * Read the tenant's singleton settings document, creating it from

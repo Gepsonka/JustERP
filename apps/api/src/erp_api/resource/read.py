@@ -44,6 +44,7 @@ from erp_api.resource.compiled import (
     _record_clause,
     _shared_by,
     _strip_unreadable,
+    action_allowed,
     level0_field_names,
     shared_document_ids,
 )
@@ -533,6 +534,23 @@ async def _require_visible_document(
             code="not_found",
             params={"entity": entity_key},
         )
+
+
+async def document_rights(
+    engine: EngineHandle, entity_key: str, document_id: UUID
+) -> dict[str, bool]:
+    """What the caller may do with a document they can read (issue #538).
+
+    The rights in the entity metadata are those of the caller's roles. A share
+    can add to them on one document, and a record rule can take from them.
+    """
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    grants = await _bundle_for(engine, entity_key)
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right="read", document_id=document_id
+    )
+    await _require_visible_document(engine, bundle, grants, entity_key, document_id)
+    return {"write": await action_allowed(engine, grants, bundle, document_id, "write")}
 
 
 async def list_child_documents(

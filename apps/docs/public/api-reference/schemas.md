@@ -332,6 +332,16 @@ Required: `target`
 | `to_disable` | `array[string]` |
 | `unaffected` | `array[string]` |
 
+## `DocumentRights`
+
+Type: `object`
+
+Required: `write`
+
+| Property | Type |
+| --- | --- |
+| `write` | `boolean` |
+
 ## `EmailPreference`
 
 Type: `object`

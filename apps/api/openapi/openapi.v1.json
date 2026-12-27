@@ -1535,6 +1535,20 @@
         "title": "DisableResultOut",
         "type": "object"
       },
+      "DocumentRights": {
+        "description": "What the caller may do with one document.",
+        "properties": {
+          "write": {
+            "title": "Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "write"
+        ],
+        "title": "DocumentRights",
+        "type": "object"
+      },
       "DrillDownEntry": {
         "description": "One general-ledger row behind a statement line.",
         "properties": {
@@ -19786,6 +19800,66 @@
           }
         ],
         "summary": "List Resource Mentionable",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/{document_id}/rights": {
+      "get": {
+        "description": "Whether the caller may change this document (issue #538).\n\nThe API answers as the document's PATCH would: by roles, shares and record\nrules. The state of a document can forbid a change all the same.",
+        "operationId": "get_resource_rights_api_v1_resource__entity___document_id__rights_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentRights"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Resource Rights",
         "tags": [
           "resource"
         ]

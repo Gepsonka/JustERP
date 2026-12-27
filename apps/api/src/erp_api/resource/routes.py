@@ -12,6 +12,7 @@ from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
+from pydantic import BaseModel
 
 from erp_api.http_cache import (
     apply_if_match,
@@ -54,6 +55,7 @@ from erp_api.resource.lifecycle import (
     submit_document,
 )
 from erp_api.resource.read import (
+    document_rights,
     list_ancestor_documents,
     list_child_documents,
     list_documents,
@@ -299,6 +301,36 @@ async def get_resource(
     if is_not_modified(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(content=document, headers={"ETag": etag})
+
+
+class DocumentRights(BaseModel):
+    """What the caller may do with one document."""
+
+    write: bool
+
+
+@router.get(
+    "/{entity}/{document_id}/rights",
+    responses={404: {"description": "Unknown entity or document"}},
+)
+async def get_resource_rights(
+    entity: str,
+    document_id: str,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> DocumentRights:
+    """Whether the caller may change this document (issue #538).
+
+    The API answers as the document's PATCH would: by roles, shares and record
+    rules. The state of a document can forbid a change all the same.
+    """
+    try:
+        wanted = UUID(document_id)
+    except ValueError as exc:
+        raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    rights = await document_rights(_engine(ctx, tx, registries), entity, wanted)
+    return DocumentRights(**rights)
 
 
 @router.get(
