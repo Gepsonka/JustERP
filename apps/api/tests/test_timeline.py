@@ -705,6 +705,21 @@ def test_history_keeps_linked_records() -> None:
     assert changes == [{"field": "item", "label": "Item", "old": None, "new": item}]
 
 
+def test_history_names_only_the_custom_fields_that_changed() -> None:
+    fields = {
+        name: CompiledField(name=name, type=kind, label=name, storage="custom", module="tenant")
+        for name, kind in (("vip", "check"), ("note", "data"), ("size", "data"))
+    }
+    old = {"vip": True, "note": "a", "size": "L"}
+    changes = _change_entries(
+        "update",
+        {"custom": {"old": old, "new": {**old, "note": "b"}}},
+        readable=set(fields),
+        fields=fields,
+    )
+    assert changes == [{"field": "note", "label": "note", "old": "a", "new": "b"}]
+
+
 async def test_rows_route_to_month_partition_and_default(
     timeline_seed: dict[str, Any],
 ) -> None:

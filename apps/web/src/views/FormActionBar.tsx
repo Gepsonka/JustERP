@@ -1,6 +1,6 @@
 import { fieldLabel, useI18n, type FieldDef } from "@justerp/engine";
 import { formatFieldValue } from "@justerp/ui";
-import type { JSX, ReactNode } from "react";
+import { type JSX, type ReactNode, useLayoutEffect, useRef } from "react";
 import { useWatch } from "react-hook-form";
 
 export interface FormActionBarProps {
@@ -8,6 +8,9 @@ export interface FormActionBarProps {
   total: FieldDef | undefined;
   children: ReactNode;
 }
+
+/** What the pinned bar takes from the page, for what floats above it (AppShell). */
+const BAR_HEIGHT = "--form-action-bar";
 
 /**
  * Phone form actions, pinned above the tab bar. The bar is sticky and last
@@ -17,8 +20,24 @@ export interface FormActionBarProps {
  */
 export function FormActionBar({ total, children }: FormActionBarProps): JSX.Element {
   const { t } = useI18n();
+  const bar = useRef<HTMLDivElement>(null);
+  // Messages appear above the bar, so that Save stays within reach.
+  useLayoutEffect(() => {
+    const element = bar.current;
+    if (element === null) return;
+    const page = document.documentElement.style;
+    const measure = (): void => page.setProperty(BAR_HEIGHT, `${element.offsetHeight}px`);
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(element);
+    return () => {
+      observer.disconnect();
+      page.removeProperty(BAR_HEIGHT);
+    };
+  }, []);
   return (
     <div
+      ref={bar}
       role="group"
       aria-label={t("form.actions.bar")}
       className="sticky bottom-[var(--shell-bottom,0px)] z-20 -mx-4 mt-4 flex [@media(max-height:30rem)]:static flex-col gap-2 border-t border-border bg-card px-4 py-2"

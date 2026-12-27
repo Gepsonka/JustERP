@@ -22,11 +22,21 @@ be adapted:
   the label of the field, on documents, settings and rows (issue #449). **In a
   row this was a `400`**, or, for a column with a default, the default was
   stored without a word.
+- A text of nothing but spaces in a required text field answers `422`, code
+  `required`, on documents, settings and rows (issue #514). It was stored before,
+  or refused with a `400`. So does one in a text field that needs a value and has
+  a default.
+- A row that a `PATCH` adds gets the defaults of its fields, and a required field
+  that is missing in it is refused, as in a new document (issue #514).
+- Leaving out a field that needs a value and has no default answers `422`, code
+  `required`, instead of a `400` "This value is not valid." (issue #514).
 - `null` empties an optional field on every write of a document or of
   settings; most types answered `400` before.
 
 ## Unreleased (additive, no version bump)
 
+- The row columns in `options.fields` of a table field have `default`, and show
+  what the tenant changed on the row's fields (issue #514).
 - Entity metadata has `needs_value` on a field: it is not `required`, and the
   API still refuses to empty it (issue #449). A column in the `options.fields`
   of a table carries it only when it is true.

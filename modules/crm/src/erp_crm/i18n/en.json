@@ -89,5 +89,6 @@
   "crm.Lead.views.form.tab_conversion.label": "Conversion",
   "crm.Opportunity.views.form.tab_details.label": "Details",
   "crm.Opportunity.views.form.sec_notes.label": "Notes",
+  "crm.error.address_owner": "Choose a customer or a contact.",
   "crm.nav.section.crm": "CRM"
 }

@@ -61,3 +61,7 @@ class ConfigKind:
     identifier: Callable[[Mapping[str, Any]], str]
     fingerprint: Callable[[Mapping[str, Any]], str]
     apply_item: Callable[[ApplyContext, Mapping[str, Any], str], Awaitable[str]]
+    #: Refuses, already in the dry run, an item no apply could accept (raises
+    #: :class:`erp_core.errors.ValidationError`). Reads only, and judges nothing
+    #: that an earlier layer of the same apply may still change.
+    check_item: Callable[[ApplyContext, Mapping[str, Any]], Awaitable[None]] | None = None

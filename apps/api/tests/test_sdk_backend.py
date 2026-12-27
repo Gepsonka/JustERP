@@ -191,7 +191,16 @@ async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.Mon
 async def test_validate_document_runs_the_pre_insert_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    compiled, spec = object(), SimpleNamespace(writable={"a"}, not_null=frozenset())
+    compiled, spec = (
+        object(),
+        SimpleNamespace(
+            writable={"a"},
+            not_null=frozenset(),
+            no_blank=frozenset(),
+            writable_child_targets={},
+            child_targets={},
+        ),
+    )
     steps: list[str] = []
 
     async def compile_entity(tx: Any, *, tenant_id: UUID, entity_key: str) -> tuple[Any, str]:

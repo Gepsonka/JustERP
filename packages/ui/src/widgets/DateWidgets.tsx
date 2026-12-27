@@ -1,6 +1,13 @@
-import { type WidgetProps, fieldLabel, needsValue } from "@justerp/engine";
+import {
+  type WidgetProps,
+  fieldLabel,
+  fromLocalInput,
+  needsValue,
+  parseMoment,
+  toLocalInput,
+} from "@justerp/engine";
 import { CalendarIcon } from "lucide-react";
-import { type FocusEvent, type JSX, useRef, useState } from "react";
+import { type FocusEvent, Fragment, type JSX, useRef, useState } from "react";
 import { cn } from "../cn.js";
 import { Button } from "../components/ui/button.js";
 import { Calendar } from "../components/ui/calendar.js";
@@ -24,10 +31,10 @@ export function formatDate(value: string, locale?: string): string {
   }).format(parsed);
 }
 
-/** Format an ISO datetime for read-only display in the caller's locale. */
+/** A stored moment as text: local time, in the caller's locale. */
 export function formatDateTime(value: string, locale?: string): string {
-  const parsed = new Date(value);
-  if (Number.isNaN(parsed.getTime())) return value;
+  const parsed = parseMoment(value);
+  if (parsed === null) return value;
   return new Intl.DateTimeFormat(locale, {
     year: "numeric",
     month: "2-digit",
@@ -48,6 +55,27 @@ export function dropHalfDate(event: FocusEvent<HTMLInputElement>): void {
 interface DateTimeParts {
   type: "datetime-local" | "time";
   format: (value: string, locale?: string) => string;
+  /** Smallest step in seconds; the browser hides the seconds without one. */
+  step?: number;
+}
+
+/**
+ * A formatted date that may go on in the next line after a separator, and not
+ * within a number: `12/20/20` over `26` would read as another year.
+ */
+function BreakableDate({ text }: { text: string }): JSX.Element {
+  const parts = text.split(/(?<=[/.-])/);
+  return (
+    <span className="min-w-0">
+      {parts.map((part, index) => (
+        // eslint-disable-next-line react/no-array-index-key -- the parts of one text have no other name
+        <Fragment key={index}>
+          {index > 0 && <wbr />}
+          {part}
+        </Fragment>
+      ))}
+    </span>
+  );
 }
 
 /** Parse an ISO date (`YYYY-MM-DD`) into a local Date, or null when invalid. */
@@ -91,7 +119,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
             {text.length > 0 ? formatDate(text, props.locale) : "—"}
           </output>
         ) : (
-          <div className="flex w-full items-center gap-1">
+          <div className="flex w-full flex-wrap items-center gap-1">
             <Popover open={open && !locked} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
                 <Button
@@ -109,7 +137,9 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                     onChange(null);
                   }}
                   className={cn(
-                    "h-auto min-h-9 min-w-0 flex-1 justify-start px-3 py-1 font-normal",
+                    "h-auto min-h-9 min-w-[min(100%,7rem)] flex-1 justify-start px-3 py-1 font-normal",
+                    // As tall as the inputs beside it, also with large text.
+                    "max-md:min-h-[max(2.25rem,44px)]",
                     // Large text in a narrow column: another line, not a wider page.
                     "whitespace-normal break-words text-start",
                     text.length === 0 && "text-muted-foreground",
@@ -117,7 +147,11 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                   )}
                 >
                   <CalendarIcon className="size-4 shrink-0 opacity-50" aria-hidden="true" />
-                  {text.length > 0 ? formatDate(text, props.locale) : fieldLabel(def)}
+                  {text.length > 0 ? (
+                    <BreakableDate text={formatDate(text, props.locale)} />
+                  ) : (
+                    <span className="min-w-0">{fieldLabel(def)}</span>
+                  )}
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
@@ -158,7 +192,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
  * (full keyboard support built in), locale-formatted text when locked.
  */
 export function DateTimeBase(
-  props: WidgetProps & { locale?: string; parts: DateTimeParts },
+  props: WidgetProps & { locale?: string; parts: DateTimeParts; onBlur?: () => void },
 ): JSX.Element {
   const { def, value, onChange, error } = props;
   // Read-only fields show locale-formatted text; a merely disabled picker
@@ -184,6 +218,7 @@ export function DateTimeBase(
               ref={input}
               id={controlId}
               type={props.parts.type}
+              step={props.parts.step}
               value={text}
               required={needsValue(def)}
               aria-required={needsValue(def)}
@@ -194,7 +229,10 @@ export function DateTimeBase(
               onChange={(event) =>
                 onChange(event.target.value.length > 0 ? event.target.value : null)
               }
-              onBlur={dropHalfDate}
+              onBlur={(event) => {
+                dropHalfDate(event);
+                props.onBlur?.();
+              }}
             />
             {text !== "" && !locked && !needsValue(def) ? (
               <ClearButton
@@ -212,9 +250,42 @@ export function DateTimeBase(
   );
 }
 
-/** `datetime` field default (ISO timestamp). */
+/**
+ * `datetime` field default. The value is the moment as the API stores it; the
+ * input shows and takes local time. Only an edit writes a value back.
+ *
+ * What is typed stays until the field is left. On the day summer time starts
+ * the "2" of 20:15 is a time that does not exist, and the value is an hour
+ * later: in the box, that would change the time under the person's hands.
+ */
 export function DateTimeWidget(props: WidgetProps & { locale?: string }): JSX.Element {
-  return <DateTimeBase {...props} parts={{ type: "datetime-local", format: formatDateTime }} />;
+  const { value, onChange } = props;
+  const moment = parseMoment(value);
+  // They stay on screen once there were any, or they would vanish while typing.
+  const [seconds, setSeconds] = useState(false);
+  if (!seconds && moment !== null && moment.getSeconds() !== 0) setSeconds(true);
+  const [typed, setTyped] = useState<{ text: string; value: unknown } | null>(null);
+  const asText = props.readOnly === true || props.def.read_only === true;
+  return (
+    <DateTimeBase
+      {...props}
+      value={
+        moment === null || asText
+          ? value
+          : // Unless the value was changed from outside meanwhile (discard, reload).
+            typed !== null && typed.value === value
+            ? typed.text
+            : toLocalInput(moment)
+      }
+      onChange={(text: unknown) => {
+        const next = typeof text === "string" ? fromLocalInput(text, value) : null;
+        setTyped(typeof text === "string" ? { text, value: next } : null);
+        onChange(next);
+      }}
+      onBlur={() => setTyped(null)}
+      parts={{ type: "datetime-local", format: formatDateTime, ...(seconds ? { step: 1 } : {}) }}
+    />
+  );
 }
 
 /** `time` field default (ISO `HH:MM`). */
