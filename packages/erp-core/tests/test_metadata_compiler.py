@@ -236,6 +236,56 @@ def test_appends_custom_fields_with_custom_storage() -> None:
     assert "nickname" in _layout_field_names(document.views["form"])
 
 
+def _custom(payload: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": "cust-1",
+        "target": "test.Widget",
+        "kind": "custom_field",
+        "payload": payload,
+        "updated_at": "2026-01-01T00:00:00+00:00",
+    }
+
+
+@pytest.mark.parametrize(
+    ("stored", "options"),
+    [
+        ({"description": "Pick one."}, {"help": "Pick one."}),
+        # What the dialog saves wins over a module-style help text from a file.
+        ({"description": "New", "options": {"help": "Old"}}, {"help": "New"}),
+        ({"options": {"help": "From a file"}}, {"help": "From a file"}),
+        ({"description": "   "}, None),
+        ({"description": None}, None),
+    ],
+)
+def test_a_custom_field_has_its_help_text_where_a_module_field_has_it(
+    stored: dict[str, Any], options: dict[str, str] | None
+) -> None:
+    payload = {"name": "nickname", "type": "data", **stored}
+    document = _compile(customizations=[_custom(payload)])
+
+    nickname = next(field for field in document.fields if field.name == "nickname")
+    assert nickname.options == options
+
+
+@pytest.mark.parametrize(
+    ("stored", "ignored"), [({"ignore_user_permissions": True}, True), ({}, False)]
+)
+def test_a_custom_link_field_can_opt_out_of_user_permissions(
+    stored: dict[str, Any], ignored: bool
+) -> None:
+    payload = {"name": "manager", "type": "link", "target": "core.User", **stored}
+    document = _compile(customizations=[_custom(payload)])
+
+    manager = next(field for field in document.fields if field.name == "manager")
+    assert manager.ignore_user_permissions is ignored
+
+
+def test_a_custom_field_opt_out_must_be_true_or_false() -> None:
+    payload = {"name": "manager", "type": "link", "ignore_user_permissions": "no"}
+    with pytest.raises(errors.ValidationError, match="ignore_user_permissions"):
+        _compile(customizations=[_custom(payload)])
+
+
 def test_injects_custom_fields_into_stored_layouts() -> None:
     form_layout = [
         {

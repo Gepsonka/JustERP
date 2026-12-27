@@ -11,6 +11,7 @@ import {
   customerRecords,
 } from "../test/fixtures.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
@@ -604,7 +605,7 @@ describe("<FormView> attachments", () => {
       ),
       http.delete(`/api/v1/resource/${TICKET}/attachments/:attachmentId`, ({ params }) => {
         captured.deleted.push(String(params.attachmentId));
-        return new HttpResponse(null, { status: 204 });
+        return noContent();
       }),
     );
     server.events.on("request:start", ({ request }) => {

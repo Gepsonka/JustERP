@@ -149,7 +149,10 @@ describe("module requests on their own", () => {
   });
 
   it("answers an empty object for a success without JSON", async () => {
-    serve(new Response(null, { status: 204 }));
+    // FastAPI names JSON as the type of a 204 as well.
+    const headers = { "content-type": "application/json" };
+    serve(new Response(null, { status: 204 }), new Response(null, { status: 204, headers }));
+    await expect(callModuleRoute("/api/v1/a")).resolves.toEqual({});
     await expect(callModuleRoute("/api/v1/a")).resolves.toEqual({});
   });
 

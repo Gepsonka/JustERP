@@ -212,6 +212,7 @@ async def up_seed() -> AsyncIterator[dict[str, Any]]:
                     await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tid)
+                    await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tid)
                 for uid in (member["user_id"], clerk["user_id"], outsider["user_id"]):
                     await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
                 for tid in (tenant_id, outsider["tenant_id"]):
@@ -486,6 +487,67 @@ async def test_ignore_opt_out_lifts_restriction(up_seed: dict[str, Any]) -> None
             DOC,
         )
         invalidate_all_cached()
+
+
+@pytest.mark.parametrize("opted_out", [False, True])
+async def test_a_custom_link_field_is_restricted_unless_it_opts_out(
+    up_seed: dict[str, Any], opted_out: bool
+) -> None:
+    """The tenant's own link field behaves like a module's (issue #544)."""
+    admin: asyncpg.Connection = up_seed["admin"]
+    tenant_id = up_seed["member"]["tenant_id"]
+    admin_app = _app_for(up_seed["member"], ("Tenant Admin",))
+    clerk_app = _app_for(up_seed["clerk"], (CLERK_ROLE,))
+    seeded = await _seed_orgs_and_docs(admin_app)
+    org_a, org_b = seeded["org_a"]["id"], seeded["org_b"]["id"]
+    # As a configuration file stores it. The clerk may read every org, so only
+    # the field itself decides what the restriction does.
+    field: dict[str, Any] = {"name": "billed_org", "type": "link", "target": ORG}
+    if opted_out:
+        field["ignore_user_permissions"] = True
+    await admin.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+        tenant_id,
+        DOC,
+        json.dumps(field),
+    )
+    invalidate_all_cached()
+    both = await _request(
+        admin_app,
+        "POST",
+        f"/api/v1/resource/{DOC}",
+        json={"title": "Billed to Globex", "org": org_a, "billed_org": org_b},
+    )
+    assert both.status_code == 201, both.text
+    await _restrict(
+        admin,
+        tenant_id,
+        up_seed["clerk"]["user_id"],
+        UUID(org_a),
+        apply_to_all=False,
+        entities=(DOC,),
+    )
+
+    listed = await _request(clerk_app, "GET", f"/api/v1/resource/{DOC}")
+    assert listed.status_code == 200, listed.text
+    titles = sorted(row["title"] for row in listed.json()["items"])
+    assert ("Billed to Globex" in titles) is opted_out
+
+    created = await _request(
+        clerk_app,
+        "POST",
+        f"/api/v1/resource/{DOC}",
+        json={"title": "Clerk's", "org": org_a, "billed_org": org_b},
+    )
+    assert created.status_code == (201 if opted_out else 403), created.text
+
+    # A restricted link is filled with the permitted record; an opted-out one is not.
+    empty = await _request(
+        clerk_app, "POST", f"/api/v1/resource/{DOC}", json={"title": "Empty", "org": org_a}
+    )
+    assert empty.status_code == 201, empty.text
+    assert empty.json().get("billed_org") == (None if opted_out else org_a)
 
 
 async def test_other_tenant_unaffected(up_seed: dict[str, Any]) -> None:

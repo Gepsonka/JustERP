@@ -40,7 +40,8 @@ Fill in the form:
 - **Contains personal data** — turn it on for names, phone numbers and the
   like. [Anonymizing](compliance.md#anonymization) a record then removes the
   value, or replaces it if the field is required.
-- **Help text** — up to 500 characters, shown under the field on the form.
+- **Help text** — up to 500 characters of plain text, shown under the field on
+  the form.
 
 Choose save to create it. The list, form, and filters pick it up
 immediately — no reload needed.
@@ -53,6 +54,14 @@ saved: settings that came from a [configuration file](../modules/config-as-code.
 and are not on the form stay as they are. Deactivating makes the field
 disappear from forms, lists, and filters. The values on your records are
 kept, and the dialog tells you how many records have one.
+
+## Fields from a configuration file
+
+A [configuration file](../modules/config-as-code.md) writes the help text as
+`description`. It can also add a link to another record type (`type: link` with
+a `target`), which the dialog does not offer. Such a field follows
+[User Permissions](permissions.md#user-permissions-record-scoping) unless the
+file sets `ignore_user_permissions: true`.
 
 ## Using a name again
 

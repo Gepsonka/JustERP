@@ -329,7 +329,11 @@ async def test_patch_updates_and_type_is_immutable(seed: dict[str, Any]) -> None
     meta = await _request(app, "GET", f"/api/v1/meta/{ENTITY}")
     custom = next(f for f in meta.json()["fields"] if f["name"] == "loyalty_tier")
     assert custom["required"] is True
-    assert custom["options"] == {"choices": ["Bronze", "Silver", "Gold", "Platinum"]}
+    # The help text reaches the form where a module field's does (#544).
+    assert custom["options"] == {
+        "choices": ["Bronze", "Silver", "Gold", "Platinum"],
+        "help": "Pick the member tier.",
+    }
 
     frozen = await _request(
         app,

@@ -20,6 +20,7 @@ import {
 import { Play, Plus, Save, Trash2 } from "lucide-react";
 import { useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
+import { MeasureFieldInput } from "./MeasureFieldInput.js";
 import { measureLabelsOf, runBuilder, type ReportPayload } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
@@ -231,11 +232,10 @@ export function ReportBuilderPage(): JSX.Element {
                 ))}
               </SelectContent>
             </Select>
-            <Input
+            <MeasureFieldInput
+              entity={entity.trim()}
               value={measureField}
-              onChange={(event) => setMeasureField(event.target.value)}
-              placeholder={t("reporting.builder.measure_field")}
-              aria-label={t("reporting.builder.measure_field")}
+              onChange={setMeasureField}
             />
           </div>
         </div>

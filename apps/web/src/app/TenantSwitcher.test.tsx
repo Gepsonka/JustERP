@@ -6,6 +6,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { customerMeta } from "../test/fixtures.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { TenantSwitcher } from "./TenantSwitcher.js";
@@ -31,7 +32,7 @@ describe("TenantSwitcher", () => {
       ...sidecar.handlers(),
       http.post("/api/v1/session/switch-tenant", async ({ request }) => {
         switches.push(((await request.json()) as { tenant_id: string }).tenant_id);
-        return new HttpResponse(null, { status: 204 });
+        return noContent();
       }),
       http.get("/api/v1/me", () => {
         return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-2" });
