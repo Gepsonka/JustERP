@@ -108,6 +108,24 @@ describe("CustomerField", () => {
     await waitFor(() => expect(form().tax_number).toBe("TAX-B"));
   });
 
+  it("ignores the answer for a customer who is not the chosen one any more", async () => {
+    let answer: (value: unknown) => void = () => undefined;
+    const slow = new Promise((resolve) => {
+      answer = resolve;
+    });
+    stubApi({ ...API, "/customers/b1/billing-details": slow });
+    render(<Form initial={{}} />);
+
+    await pick("Beta");
+    await waitFor(() => expect(form().customer_id).toBe("b1"));
+    await pick("Alfa");
+    await waitFor(() => expect(form().tax_number).toBe("TAX-A"));
+    answer({ ...ADDRESS, ...DETAILS.b1 });
+    await new Promise((resolve) => setTimeout(resolve, 50));
+
+    expect(form()).toMatchObject({ customer_id: "a1", ...DETAILS.a1 });
+  });
+
   it("leaves the tax number out where it decides the tax", async () => {
     stubApi(API);
     render(<Form initial={{ party_country: "DE" }} />);
