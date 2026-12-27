@@ -7,6 +7,7 @@ import os
 import signal
 import sys
 import time
+from collections.abc import Sequence
 
 from erp_core.child_side import Work, bare_package, serve
 
@@ -26,6 +27,9 @@ class _Typesetter:
         if self._behaviour == "crashes":
             os.kill(os.getpid(), signal.SIGABRT)
         raise ValueError(f"cannot place {html}")
+
+    def render_joined(self, pages: Sequence[str], options: object) -> bytes:
+        return self.render_pdf("".join(pages), options)
 
 
 def _load() -> Work:

@@ -681,7 +681,7 @@ async def test_draft_edit_replaces_the_breakdown_rows(hu_tenant: dict[str, Any])
     )
     assert invoice["tax_total"] == "270.00"
     line = {key: value for key, value in invoice["lines"][0].items() if value is not None}
-    for computed in ("discount_amount", "amount", "tax_amount"):
+    for computed in ("discount_amount", "amount", "tax_amount", "applied_tax_rate"):
         line.pop(computed, None)
     line["tax_category"] = "reduced5"
     patched = await api_request(
@@ -694,6 +694,7 @@ async def test_draft_edit_replaces_the_breakdown_rows(hu_tenant: dict[str, Any])
     document = patched.json()
     assert document["tax_total"] == "50.00"
     assert [row["tax_code"] for row in document["tax_breakdown"]] == ["HU-5"]
+    assert document["lines"][0]["applied_tax_rate"] == "5"
 
     # A real zero override still wins when the policy allows it.
     line["tax_category"] = "standard"
