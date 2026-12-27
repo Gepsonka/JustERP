@@ -232,8 +232,32 @@ sidecar's internal API (`erp_core.identity`).
   `db/tests/009_tenant_isolation_test.sql` asserts that no table has row
   security and no policy exists; `db/tests/055_tenant_integrity_test.sql`
   covers the composite keys.
-- Python isolation suites prove isolation through the API:
-  `apps/api/tests/test_isolation.py` and `modules/*/tests/*isolation*`
-  call every route with tenant A's token against tenant B's ids.
+- Python isolation suites prove isolation through the API, as tenant A
+  against tenant B's ids: `apps/api/tests/test_isolation.py` (every kernel
+  route), `test_isolation_entities.py` (every entity through the generic
+  routes), `test_isolation_modules.py` (every module route, and submit,
+  cancel and amend) and the scenarios in `modules/*/tests/*isolation*`.
 - Query reports (reporting module) are refused at registration unless
   `analyze()` proves every table anchored to `:tenant_id`.
+
+### A new module route or submittable record type
+
+`test_isolation_modules.py` takes the routes from the app, so a route a module
+adds fails it until `modules/<name>/tests/<name>_attacks.py` says how to
+attack it. `apps/api/tests/isolation_kit.py` has the classes.
+
+| Entry in `ROUTES` | For a route that | The walk                                                                                        |
+| ----------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
+| `Attack`          | takes ids        | sends B's ids one at a time and all at once, expects the answer of a made-up id and B unchanged |
+| `NoIds`           | takes no id      | checks that no path parameter and no `uuid` is declared, and that the answer shows nothing of B |
+| `SharedNames`     | names in path    | the same, and each path value is a record type or a report a module ships                       |
+
+Every record type with `submittable: true` needs a `Submittable` in
+`DOCUMENTS`. An `Attack` also runs the request with A's own ids, which has to
+do the work: a request refused whoever owns the documents proves nothing. A
+route open to service accounts names the scopes in `account`, and is attacked
+as one too.
+
+```bash
+uv run --all-packages --all-groups pytest apps/api/tests/test_isolation_modules.py -k labels
+```
