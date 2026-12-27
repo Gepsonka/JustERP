@@ -124,6 +124,7 @@
   "labels.element.y.middle": "Shift down (mm)",
   "labels.element.y.stretch": "Top margin (mm)",
   "labels.element.y.top": "Distance (mm)",
+  "labels.error.anonymizing": "Personal data is being anonymized. Try again shortly.",
   "labels.error.at_least": "At least {limit}.",
   "labels.error.at_most": "At most {limit}.",
   "labels.error.not_printable": "{count, plural, one {# label cannot} other {# labels cannot}} be printed, first: {title}",

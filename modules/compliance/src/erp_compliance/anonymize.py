@@ -70,7 +70,7 @@ from erp_core.sdk import (
     Table,
     audit_scrub,
     documents_of,
-    forget_erased_answers,
+    forget_copies,
     live_custom_fields,
     lock_records,
     update,
@@ -827,9 +827,12 @@ async def _erase(
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
     )
-    # Answers kept for repeated requests. After the last change to a record, so
-    # that a request that still reads old values cannot store them any more.
-    await forget_erased_answers(engine.tx.connection, tenant_id=engine.tenant_id, records=resolved)
+    await engine.features.call(
+        "labels.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
+    )
+    # Stored answers, events, deliveries, notifications. After the last change to a
+    # record, so that whoever still reads old values cannot store them any more.
+    await forget_copies(engine.tx.connection, tenant_id=engine.tenant_id, records=resolved)
     deleted: list[str] = []
     failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):

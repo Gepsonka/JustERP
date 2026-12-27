@@ -44,6 +44,8 @@ class LabelsModule(Module):
         ctx.routers.add(router)
         ctx.jobs.load(jobs)
         ctx.features.provide("labels.print", check=_storage_ready)
+        # Compliance calls it when it anonymizes a person.
+        ctx.features.provide("labels.end_waiting", jobs.end_waiting)
         ctx.hooks.register(LABEL_STOCK, "validate", check_stock_document)
         ctx.hooks.register(LABEL_TEMPLATE, "validate", check_template_document)
 

@@ -219,6 +219,16 @@ describe("print labels", () => {
     await waitFor(() => expect(screen.getByRole("button", { name: "Print labels" })).toHaveFocus());
   });
 
+  it("says that it is too early while personal data is being anonymized", async () => {
+    const refused = new Refusal(409, "the server's words", { reason: "anonymizing" });
+    serve(api({ [`POST ${API}/jobs`]: refused }));
+    const user = await openList();
+    await user.click(screen.getByRole("button", { name: "Print" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /^Personal data is being anonymized/,
+    );
+  });
+
   it("does not print while a label has an error", async () => {
     const issue = { level: "error", element: "ean", row: 1 };
     serve(

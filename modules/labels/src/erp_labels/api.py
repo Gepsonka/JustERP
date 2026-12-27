@@ -28,6 +28,7 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.permissions import can, require_permission
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries, permission_bundle
+from erp_core.sdk.files import hold_off_erasure
 from erp_core.storage import get_s3_client, presigned_get_url, s3_settings_from_env
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
@@ -40,7 +41,7 @@ from erp_labels.data import (
     may_print,
     still_readable,
 )
-from erp_labels.jobs import CONTENT_TYPES, insert_job
+from erp_labels.jobs import CONTENT_TYPES, MODULE, insert_job
 from erp_labels.layout import DOTS_PER_MM, layout_label
 from erp_labels.model import Definition, LocalText, parse_definition
 from erp_labels.offer import offered_entities, offered_fields
@@ -536,6 +537,7 @@ async def print_labels(
     if not status.available:
         raise _unavailable(str(status.reason))
     await _check_waiting(engine)
+    await hold_off_erasure(tx.connection, tenant_id=engine.tenant_id, module=MODULE)
     template = await _template_for(engine, body.template, body.entity)
     stock_title, stock = await load_stock(engine, body.stock_id, to_print=True)
     check_output(stock, body.format, body.dpi, body.start)

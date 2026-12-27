@@ -27,6 +27,7 @@ import {
   defaultStock,
   downloadJob,
   getJob,
+  isAnonymizing,
   labelKeys,
   listRows,
   listStocks,
@@ -534,7 +535,7 @@ function PrintJobButton({
       </KeepFocusButton>
       {print.error !== null ? (
         <p role="alert" className="text-sm text-destructive">
-          {print.error.message}
+          {isAnonymizing(print.error) ? t("labels.error.anonymizing") : print.error.message}
         </p>
       ) : null}
     </div>

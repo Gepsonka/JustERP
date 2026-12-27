@@ -1,5 +1,5 @@
 /** The label routes (`/api/v1/m/labels`) and their shapes. */
-import { callModuleRoute } from "@justerp/engine";
+import { ApiError, callModuleRoute } from "@justerp/engine";
 import type { Definition, LocalText } from "./definition.js";
 
 const API = "/api/v1/m/labels";
@@ -224,6 +224,11 @@ export function previewPrint(request: PrintRequest, show: number): Promise<Previ
 
 export function startPrint(request: PrintRequest): Promise<PrintJob> {
   return send(`${API}/jobs`, "POST", request);
+}
+
+/** Refused while an anonymization runs: nothing is wrong, only a moment too early. */
+export function isAnonymizing(error: unknown): boolean {
+  return error instanceof ApiError && error.details?.reason === "anonymizing";
 }
 
 export function getJob(id: string): Promise<PrintJob> {
