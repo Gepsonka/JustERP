@@ -14,6 +14,6 @@ icon: ArrowUpDown
 # and `/api/v1/import_export/export/...`.
 api_prefix: /api/v1/import_export
 provides:
-  features: [import.csv, import.xlsx, export.csv, export.xlsx]
+  features: [import.csv, import.xlsx, export.csv, export.xlsx, import_export.forget_files]
 i18n:
   languages: [hu]

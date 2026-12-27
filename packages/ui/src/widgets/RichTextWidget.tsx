@@ -117,7 +117,7 @@ export function RichTextWidget(props: WidgetProps): JSX.Element {
             aria-invalid={error !== undefined}
             aria-describedby={describedBy}
             disabled={props.disabled}
-            onChange={(event) => onChange(event.target.value)}
+            onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}
           />
         )
       }

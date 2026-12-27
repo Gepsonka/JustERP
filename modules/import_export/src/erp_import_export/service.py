@@ -7,8 +7,8 @@ for an API call. The preview dry-run replays the pre-insert half of
 that lifecycle (field validation, link checks, ``before_validate`` and
 ``validate`` hooks) without writing — naming allocation lives outside
 the request transaction, so a real insert here would burn document
-names. Exports page through :func:`list_documents`, so record rules,
-field permission levels and hidden fields apply exactly like the list.
+names. Exports read the list itself, so record rules, field permission
+levels and hidden fields apply exactly like on the screen.
 Who may do any of it, and who sees a job, is decided in
 :mod:`erp_import_export.access`.
 """
@@ -16,8 +16,9 @@ Who may do any of it, and who sees a job, is decided in
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
@@ -29,23 +30,29 @@ from erp_core.sdk import (
     patch_document,
     validate_document,
 )
+from erp_core.sdk.files import hold_off_erasure, read_at_once, wait_for_files
 
 from erp_import_export import access, limits, parse, tables
 from erp_import_export.mapping import build_values, suggest_mapping
 from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
 
-#: Export page size: the list endpoint caps at its own max.
-_EXPORT_PAGE_SIZE = 200
+MODULE: Final = "import_export"
 
 
 # ---------------------------------------------------------------------------
 # Preview (upload → parse → suggest → dry-run validate)
 # ---------------------------------------------------------------------------
 async def preview_import(
-    engine: EngineHandle, entity_key: str, file_name: str, data: bytes
+    engine: EngineHandle,
+    entity_key: str,
+    file_name: str,
+    data: bytes,
+    *,
+    labels: Mapping[str, str] | None = None,
 ) -> dict[str, Any]:
     """Store the upload and return the preview: columns, suggested mapping,
     type-converted sample rows, and dry-run validation of the first rows.
+    ``labels`` name the fields in the caller's language.
     """
     await access.require_import(engine, entity_key)
     if len(data) > limits.MAX_UPLOAD_BYTES:
@@ -54,7 +61,15 @@ async def preview_import(
             field_errors=[{"field": "file", "message": "file is too large"}],
         )
     parsed = parse.parse_file(file_name, data)
-    fields = await access.importable_fields(engine, entity_key)
+    fields = [
+        {
+            **field,
+            "source_label": field["label"],
+            "label": (labels or {}).get(field["name"], field["label"]),
+        }
+        for field in await access.importable_fields(engine, entity_key)
+    ]
+    await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
     suggested = suggest_mapping(parsed.columns, fields)
     fields_by_name = {field["name"]: field for field in fields}
     sample: list[dict[str, Any]] = []
@@ -173,6 +188,14 @@ async def run_import(
     # The upload may be days old: whoever runs it needs the right now.
     right = "create" if mode == "create" else "write"
     await access.require_import(engine, entity_key, right=right)
+    await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
+    # Read again: the wait may have been for an erasure that took the upload.
+    job = await access.visible_job(engine, job_id, kind="import")
+    if job["status"] == "expired" or _expired(job):
+        raise errors.ValidationError(
+            f"The file of import {job_id} was deleted: upload it again",
+            field_errors=[{"field": "job", "message": "the uploaded file expired"}],
+        )
     # "running" is retryable: runs are synchronous, so it can only be left
     # behind by a previous attempt that raised (which rolled its own writes
     # back, including its status update).
@@ -426,7 +449,7 @@ async def _find_by_key(
 
 
 # ---------------------------------------------------------------------------
-# Export (list-path paging → sanitized file on the job row)
+# Export (list path → sanitized file on the job row)
 # ---------------------------------------------------------------------------
 async def start_export(
     engine: EngineHandle,
@@ -438,7 +461,7 @@ async def start_export(
     file_format: str = "csv",
     limit: int = limits.EXPORT_DEFAULT_ROWS,
 ) -> dict[str, Any]:
-    """Page through the list endpoint and store the sanitized result file."""
+    """Read the list as it is at one moment and store the sanitized result file."""
     if file_format not in ("csv", "xlsx"):
         raise errors.ValidationError(
             f"Invalid format {file_format!r}: expected 'csv' or 'xlsx'",
@@ -450,6 +473,7 @@ async def start_export(
             field_errors=[{"field": "limit", "message": "limit out of range"}],
         )
     own_only = await access.require_export(engine, entity_key)
+    await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
     header = _chosen_columns(columns, *await access.exportable_columns(engine, entity_key))
     job = await tables.create_job(
         engine.tx.connection,
@@ -471,31 +495,21 @@ async def start_export(
         job_id=UUID(str(job["id"])),
         status="running",
     )
-    rows: list[list[str]] = []
-    ids: list[str] = []
-    cursor: str | None = None
-    truncated = False
     total = 0
     try:
-        while True:
-            page = await list_documents(
-                engine,
-                entity_key,
-                filters=_narrowed(filters, own_only),
-                fields=",".join(header),
-                order_by=order_by,
-                limit=_EXPORT_PAGE_SIZE,
-                cursor=cursor,
-            )
-            items = page["items"]
-            for item in items[: limit - total]:
-                rows.append([_export_cell(item.get(column)) for column in header])
-                ids.append(str(item["id"]))
-            cursor = page["next_cursor"]
-            truncated = total + len(items) > limit or cursor is not None
-            total = len(rows)
-            if cursor is None or total >= limit:
-                break
+        # In one statement, not in pages: a record that is edited in between
+        # would move to a page already read. It is also the shortest way, and
+        # this transaction keeps old row versions alive as long as it runs.
+        items, truncated = await read_at_once(
+            engine,
+            entity_key,
+            filters=_narrowed(filters, own_only),
+            fields=header,
+            order_by=order_by,
+            limit=limit,
+        )
+        rows = [[_export_cell(item.get(column)) for column in header] for item in items]
+        total = len(rows)
         payload = render_csv(header, rows) if file_format == "csv" else render_xlsx(header, rows)
         if len(payload) > limits.MAX_RESULT_BYTES:
             raise errors.ValidationError(
@@ -523,7 +537,14 @@ async def start_export(
         if file_format == "csv"
         else "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
         result_data=payload,
-        shown={"fields": header, "ids": ids},
+        shown=await access.shown_by_export(
+            engine,
+            entity_key,
+            fields=header,
+            ids=[str(item["id"]) for item in items],
+            filters=filters,
+            order_by=order_by,
+        ),
         total_rows=total,
         done_rows=total,
         summary={"rows": total, "format": file_format, "truncated": truncated},
@@ -599,22 +620,50 @@ async def download_result(
     any more: all of it reads as 404, never 403, so job ids tell nothing.
     """
     job = await access.visible_job(engine, job_id, kind=kind)
-    result = await tables.get_job_result(
-        engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id
+    data = (
+        await tables.get_job_result(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
+        if await _available(engine, job)
+        else None
     )
-    if (
-        result is None
-        or result["status"] != "done"
-        or result["result_data"] is None
-        or result["expires_at"] < datetime.now(UTC)
-        or not await access.may_still_see(engine, job, result["shown"])
-    ):
+    if data is None:
         raise errors.NotFound(f"Unknown {kind} {job_id}")
     return (
-        str(result["result_name"] or "download"),
-        str(result["result_type"] or "application/octet-stream"),
-        bytes(result["result_data"]),
+        str(job["result_name"] or "download"),
+        str(job["result_type"] or "application/octet-stream"),
+        data,
     )
+
+
+async def job_status(engine: EngineHandle, job_id: UUID, *, kind: str) -> dict[str, Any]:
+    """A job the caller may see; ``available`` says whether they may have its file now."""
+    job = await access.visible_job(engine, job_id, kind=kind)
+    return {**job, "available": await _available(engine, job)}
+
+
+async def _available(engine: EngineHandle, job: dict[str, Any]) -> bool:
+    """Whether the job has a finished file that the caller may still have."""
+    if job["status"] != "done" or job["result_bytes"] is None or _expired(job):
+        return False
+    shown = await tables.get_shown(
+        engine.tx.connection, tenant_id=engine.tenant_id, job_id=UUID(job["id"])
+    )
+    return await access.may_still_see(engine, job, shown)
+
+
+def _expired(job: dict[str, Any]) -> bool:
+    return datetime.fromisoformat(job["expires_at"]) <= datetime.now(UTC)
+
+
+async def forget_files(connection: Any, *, tenant_id: UUID) -> None:
+    """Delete every file of the tenant, uploads included, whoever's it is.
+
+    For anonymization (the ``import_export.forget_files`` feature): a file
+    about another record can show the person too, so all of them go. Transfers
+    under way end first, and new ones wait for the caller's transaction, so
+    call this before changing any record.
+    """
+    await wait_for_files(connection, tenant_id=tenant_id, module=MODULE)
+    await tables.forget_jobs(connection, tenant_id=tenant_id, overdue_only=False)
 
 
 def _jsonable_key(value: Any) -> Any:

@@ -4,7 +4,7 @@
  * Results download through `saveDownloadedFile`, which anchors a blob
  * URL click so the browser keeps its own download UX (filename, folder).
  */
-import { resourceKeys, useSessionStore } from "@justerp/engine";
+import { ApiError, resourceKeys, useSessionStore } from "@justerp/engine";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   downloadExport,
@@ -22,6 +22,11 @@ import {
   type StartExportResult,
   type TransferJob,
 } from "./transferApi.js";
+
+/** Refused while an anonymization runs: nothing is wrong, only a moment too early. */
+export function isAnonymizing(error: unknown): boolean {
+  return error instanceof ApiError && error.details?.reason === "anonymizing";
+}
 
 /** Import preview upload (multipart CSV/XLSX, no writes on the server). */
 export function usePreviewImport(entity: string) {

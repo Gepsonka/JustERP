@@ -539,9 +539,7 @@ async def test_line_override_policy_and_blank_optional_fields(
     assert refused.status_code == 400, refused.text
     assert any(error["field"] == "lines[0].tax_rate" for error in refused.json()["errors"])
 
-    # Blank optional fields (omitted or empty text) never 400. The platform
-    # write model intentionally rejects an explicit null for plain columns,
-    # so the form omits cleared optionals instead of sending null.
+    # Blank optional fields (omitted or empty text) never 400.
     await _set_settings(app, TAX_SETTINGS, {"provider": "simple"})
     blank = await create_doc(
         app,

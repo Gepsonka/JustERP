@@ -22,6 +22,12 @@ uses:
   - feature: printing.end_waiting
     fallback: skip
     reason: Prints that still wait would show the old values of an anonymized person when printing is enabled
+  - feature: import_export.forget_files
+    fallback: skip
+    reason: Finished exports and uploads can show an anonymized person when import_export is enabled
+  - feature: reporting.forget_files
+    fallback: skip
+    reason: Finished report files can show an anonymized person when reporting is enabled
 # Export jobs and anonymization runs are plain module tables, so the menu
 # links the module's own pages. The server also reads this list to decide
 # whether the web app mounts them: without an entry they are "not found".

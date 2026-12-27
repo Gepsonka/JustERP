@@ -184,8 +184,7 @@ sa.Table(
     sa.PrimaryKeyConstraint("id"),
     _entity_key(),
     sa.CheckConstraint(
-        "apply_to <@ ARRAY['read', 'write', 'create', 'delete', 'submit', 'cancel',"
-        " 'export', 'print']::TEXT[]",
+        "apply_to <@ ARRAY['read', 'write']::TEXT[]",
         name="apply_to",
     ),
     sa.Index("ix_record_rule_entity_key", "entity_key"),

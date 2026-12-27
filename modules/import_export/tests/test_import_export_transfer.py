@@ -332,6 +332,48 @@ def test_suggest_mapping_matches_label_then_name() -> None:
     }
 
 
+async def test_the_preview_speaks_the_callers_language(seed: dict[str, Any]) -> None:
+    """Columns are found by the label on screen, the English one and the name (#512)."""
+    app = _app_for(seed["tenant_a"])
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        named = await _request(
+            app,
+            "POST",
+            "/api/v1/meta/string-overrides",
+            json={
+                "target": f"{WIDGET}.fields.widget_name.label",
+                "language": "hu",
+                "value": "Megnevezés",
+            },
+        )
+        assert named.status_code == 201, named.text
+        for header, language in (
+            ("Megnevezés", "hu"),
+            ("Widget name", "hu"),
+            ("widget_name", "hu"),
+            ("Widget name", "en"),
+        ):
+            preview = await _request(
+                app,
+                "POST",
+                IMPORT,
+                files={"file": ("w.csv", f"{header}\nAcme\n".encode(), "text/csv")},
+                headers={"accept-language": language},
+            )
+            assert preview.status_code == 201, preview.text
+            body = preview.json()
+            assert body["suggested_mapping"] == {header: "widget_name"}
+            [label] = [f["label"] for f in body["fields"] if f["name"] == "widget_name"]
+            assert label == ("Megnevezés" if language == "hu" else "Widget name")
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1 AND kind = 'string_override'",
+            seed["tenant_a"]["tenant_id"],
+        )
+        await admin.close()
+
+
 def test_coerce_value_types() -> None:
     from datetime import date
     from decimal import Decimal
@@ -350,10 +392,9 @@ def test_coerce_value_types() -> None:
         raise AssertionError("unknown select choice accepted")
 
 
-def test_sanitize_cell_prefixes_formula_starters() -> None:
-    for dangerous in ("=1+1", "+1", "-1", "@x", "\tcmd", "\rcmd"):
-        assert parse.sanitize_cell(dangerous) == "'" + dangerous
-    assert parse.sanitize_cell("Acme Corp") == "Acme Corp"
+def test_an_export_quotes_formulas_and_leaves_negative_amounts_alone() -> None:
+    data = parse.render_csv(["=Name", "Balance"], [["-A1", "-1250.50"], ["@x", "-3"]])
+    assert data.decode("utf-8-sig") == "'=Name,Balance\r\n'-A1,-1250.50\r\n'@x,-3\r\n"
 
 
 def test_render_csv_bom_and_quoting() -> None:
@@ -595,6 +636,25 @@ async def test_update_mode_matches_by_key(seed: dict[str, Any]) -> None:
         item["email"]: item["phone"] for item in listed.json()["items"] if item["email"] is not None
     }
     assert phones["acme@example.com"] == "+100"
+
+    # An empty cell keeps the value: it is no request to empty the field (#449).
+    blank_csv = b"Email,Phone,Name\nacme@example.com,,Renamed\n"
+    blank_id = (await _upload(app, blank_csv, "b.csv")).json()["job"]["id"]
+    run = await _request(
+        app,
+        "POST",
+        f"{IMPORT}/{blank_id}/run",
+        json={
+            "column_mapping": {"Email": "email", "Phone": "phone", "Name": "widget_name"},
+            "mode": "update",
+            "key_field": "email",
+        },
+    )
+    assert run.json()["summary"]["updated"] == 1, run.text
+    listed = await _request(app, "GET", "/api/v1/resource/t99.Widget")
+    assert {(item["widget_name"], item["phone"]) for item in listed.json()["items"]} >= {
+        ("Renamed", "+100")
+    }
 
 
 @pytest.mark.parametrize("field", ["docstatus", "workflow_state"])

@@ -31,6 +31,17 @@ async function guardUnmockedApi(page: Page, unmocked: string[]): Promise<void> {
 }
 
 /**
+ * Every form asks printing whether there is a format to print with. By
+ * default there is none, so no Print button; a spec about printing registers
+ * its own answer afterwards and wins.
+ */
+async function noPrintFormats(page: Page): Promise<void> {
+  await page.route("**/api/v1/m/printing/formats/choices?**", (route) =>
+    route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
+  );
+}
+
+/**
  * Realtime is not part of the `/api` guard: specs that never exercise
  * subscriptions would otherwise open a live-hint stream against whatever
  * the shell was built with. Answer 200 with an idle SSE body (like
@@ -69,6 +80,7 @@ export const test = base.extend<{ unmockedApi: string[] }>({
     async ({ page }, use) => {
       const unmocked: string[] = [];
       await guardUnmockedApi(page, unmocked);
+      await noPrintFormats(page);
       await guardRealtime(page);
       await guardAuth(page);
       await use(unmocked);

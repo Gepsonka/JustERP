@@ -145,11 +145,35 @@ SDK's `ensure_document_right` all call it:
   needs `read`, and only its author changes it.
 - **Bulk files** check `export` where they are made and again where they are
   fetched (#492): `erp_import_export/access.py` for lists,
-  `erp_reporting/access.py` for reports (on every type shown), the statement
+  `erp_reporting/access.py` for reports (on every type shown). Both store with
+  the file what it shows (`shown`: types, fields, the caller's rule) and compare
+  with that, not with a report that may have been edited since. Linked types and
+  fields that a filter or sort uses are stored and checked as well, without
+  asking for `export` on them: which rows are in the file tells about them. An
+  owner-only export right on a child type follows its documents
+  (`erp_core.sdk.files.export_scope`): whoever reads documents of others gets no
+  file of rows, and report files refuse it always. Deleted
+  records do not close a file, hidden ones do. More access does not close one
+  either: `still_sees` compares the rules then and now (a share more, a rule less, a
+  longer list of allowed values), and closes the file when it cannot tell. Only
+  the records of a list export are looked at one by one. A record behind a report file, or
+  a linked one a list was filtered or sorted by, that changes and so leaves an
+  unchanged rule is not noticed. The statement
   downloads of accounting on `accounting.GLEntry`. A list request, a report on
   screen and the MCP tools need `read` only. The entity meta says in
-  `caller_rights.export` whether to offer a button. A new route that hands out
+  `caller_rights.export` whether to offer a button (`import`: may create, and has
+  a field to fill). A new route that hands out
   many records as a file asks for `export` too.
+- **Erasure takes the files.** Compliance calls `import_export.forget_files` and
+  `reporting.forget_files` before it changes a record. They wait for files being
+  written, through the module's row in `meta.tenant_module`, and new ones wait
+  for them; a person gets a 409 with `details.reason` = `anonymizing`. Printing
+  has its own version of this ([Printing](printing.md)). Expired files are
+  deleted by `import_export.delete_expired_files` and
+  `reporting.delete_expired_files`. A module that is off is not called: the
+  preview and the result of the run name it (`files_left`), and both modules
+  delete all files when they are switched on again. A file the storage refuses
+  to delete is tried again after the others.
 - **Owner-only grants** are judged by uploads and removals of files, shares,
   the flow actions (`make-order`, `make-delivery`, `make-invoice`, ...) and
   hooks of some modules. The generic `PATCH`, submit, delete and the other
@@ -163,8 +187,8 @@ For a role, the grant on the child type decides that: without `write` on it at
 level 0, the rows cannot be edited, added, removed or reordered. Leave the
 `table` field out when saving, or send only the ids of the rows in their order:
 rows sent with their values are refused, even unchanged ones (#452). `null`
-counts as a value: emptying a cell, or putting it back to its default, needs
-the same right as changing it.
+counts as a value: emptying a field or a cell needs the same right as changing
+it.
 
 Rules set for the child type itself never show a row. They hide more of them
 wherever rows are read under their own type: in lists, searches, totals,

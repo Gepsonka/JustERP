@@ -70,10 +70,16 @@ Surface:
   alias=...)``, whose filters and sorts then use that name, and
   :func:`erp_core.sdk.query.resolve_link_column` for the field of a linked
   document as a column;
-- **several documents in one request** (since 1.13.0) — the hook
+- **what a write empties** (since 1.13.0) — ``emptied_fields`` on
+  :class:`HookContext`: the fields the client sent as ``null``;
+- **files of records** (since 1.14.0) — :mod:`erp_core.sdk.files`: what the
+  caller may take away as a file, cells that are safe in a spreadsheet, and
+  how an anonymization finds the files;
+- **several documents in one request** (since 1.15.0) — the hook
   ``lock_sources`` (:mod:`erp_core.hooks`) and :func:`lock_new_documents`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
-- **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`.
+- **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
+  (``field_labels`` since 1.14.0).
 
 The API app implements the engine half (:mod:`erp_core.sdk.backend`);
 unit tests swap the documents half for the in-memory double in
@@ -229,7 +235,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.13.0"
+SDK_VERSION = "1.15.0"
 
 
 # ---------------------------------------------------------------------------

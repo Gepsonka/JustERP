@@ -1,10 +1,11 @@
 """Column mapping and cell coercion for imports (issues #52, #223).
 
-The preview suggests a mapping (header matched by field **label**, then
-by field **name**, case-insensitively); the user confirms it before the
-run. Every mapped cell is coerced from text to the Python type the write
-path expects (:func:`python_type_for`), so the engine sees exactly what
-an API call would carry — hooks and validation then run unchanged.
+The preview suggests a mapping (header matched by the field's **label** in
+the caller's language, its English label or its **name**, case-insensitively);
+the user confirms it before the run. Every mapped cell is coerced from text to
+the Python type the write path expects (:func:`python_type_for`), so the engine
+sees exactly what an API call would carry — hooks and validation then run
+unchanged.
 """
 
 from __future__ import annotations
@@ -29,20 +30,19 @@ def _normalize(header: str) -> str:
 
 
 def suggest_mapping(columns: list[str], fields: list[dict[str, Any]]) -> dict[str, str | None]:
-    """Suggest ``{column: field_name}`` by label first, then by field name.
+    """Suggest ``{column: field_name}`` by label, then ``source_label``, then name.
 
     Matching is case-insensitive and ignores spaces, underscores and
     hyphens, so ``"Phone Number"`` finds a field labelled ``Phone number``
     and ``"widget_name"`` finds the ``widget_name`` field. A column that
     matches nothing maps to ``None`` (the wizard shows it as unmapped).
-    Labels win over names: a label match is the author's human wording.
+    Labels win over names: a label match is the author's human wording. The
+    English ``source_label`` counts too, for files made in another language.
     """
-    by_label = {_normalize(str(field.get("label", ""))): field["name"] for field in fields}
-    by_name = {_normalize(str(field.get("name", ""))): field["name"] for field in fields}
-    return {
-        column: by_label.get(_normalize(column), by_name.get(_normalize(column)))
-        for column in columns
-    }
+    known: dict[str, str] = {}
+    for key in ("name", "source_label", "label"):
+        known.update({_normalize(str(field.get(key, ""))): field["name"] for field in fields})
+    return {column: known.get(_normalize(column)) for column in columns}
 
 
 def _select_choices(options: Any) -> list[str] | None:
@@ -134,6 +134,9 @@ def build_values(
     Unmapped columns are ignored (the wizard shows them, the run skips
     them). Coercion failures are collected per field, never raised, so
     one bad cell does not hide the next.
+
+    An empty cell is left out, so an update keeps the stored value: files are
+    full of blank cells that nobody meant as "empty this field".
     """
     values: dict[str, Any] = {}
     errors: list[dict[str, str]] = []

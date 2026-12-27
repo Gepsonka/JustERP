@@ -1,9 +1,14 @@
-import { FrontendRegistry, type CompiledView, type EntityMeta } from "@justerp/engine";
+import {
+  FrontendRegistry,
+  type CompiledView,
+  type EntityMeta,
+  type RowActionSlotProps,
+} from "@justerp/engine";
 import importExportModule from "@justerp/module-import-export";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { customerListView, customerMeta, customerRecords } from "../test/fixtures.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
@@ -280,7 +285,10 @@ describe("<ListView> list toolbar slot (issue #223)", () => {
     useBackend();
     server.use(
       http.get(`/api/v1/meta/${ENTITY}`, () =>
-        HttpResponse.json({ ...customerMeta, caller_rights: { create: false, export: false } }),
+        HttpResponse.json({
+          ...customerMeta,
+          caller_rights: { create: true, import: false, export: false },
+        }),
       ),
     );
     const registry = new FrontendRegistry();
@@ -290,5 +298,58 @@ describe("<ListView> list toolbar slot (issue #223)", () => {
     expect(await screen.findByText("Acme")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Import" })).toBeNull();
     expect(screen.queryByRole("button", { name: "Export" })).toBeNull();
+  });
+});
+
+describe("<ListView> actions for the selected rows (issue #490)", () => {
+  function withRowAction(component: (props: RowActionSlotProps) => React.JSX.Element) {
+    const registry = new FrontendRegistry();
+    registry.registerModule({
+      name: "stamps",
+      slots: { "{entity}.list.row_actions": component },
+    });
+    return registry;
+  }
+
+  it("shows them with the selection, and says which rows are selected", async () => {
+    useBackend();
+    const user = userEvent.setup();
+    const registry = withRowAction(({ entity, documentIds = [] }) => (
+      <button type="button">{`Stamp ${entity} ${documentIds.join(" ")}`}</button>
+    ));
+    renderWithProviders(<ListView entity={ENTITY} registry={registry} />);
+    await screen.findByText("Acme");
+    expect(screen.queryByRole("button", { name: /Stamp/ })).toBeNull();
+
+    await user.click(screen.getByRole("checkbox", { name: "Select all rows" }));
+    expect(
+      await screen.findByRole("button", { name: `Stamp ${ENTITY} rec-1 rec-2` }),
+    ).toBeInTheDocument();
+    // Only the selected rows, not all of the page.
+    const [, first] = screen.getAllByRole("checkbox");
+    if (first === undefined) throw new Error("no row to clear");
+    await user.click(first);
+    expect(screen.getByRole("button", { name: `Stamp ${ENTITY} rec-2` })).toBeInTheDocument();
+    await user.click(first);
+    // Only the number is read out, not the buttons beside it.
+    expect(screen.getByText("2 selected")).toHaveAttribute("role", "status");
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("button", { name: /Stamp/ })).toBeNull();
+  });
+
+  it("keeps the list when one of them breaks", async () => {
+    useBackend();
+    const silenced = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const user = userEvent.setup();
+    const registry = withRowAction(() => {
+      throw new Error("broken stamp");
+    });
+    renderWithProviders(<ListView entity={ENTITY} registry={registry} />);
+    await screen.findByText("Acme");
+    await user.click(screen.getByRole("checkbox", { name: "Select all rows" }));
+    expect(await screen.findByText("2 selected")).toBeInTheDocument();
+    expect(screen.getByText("Acme")).toBeInTheDocument();
+    silenced.mockRestore();
   });
 });

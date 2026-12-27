@@ -1,4 +1,4 @@
-import { type WidgetProps, fieldLabel } from "@justerp/engine";
+import { type WidgetProps, fieldLabel, needsValue } from "@justerp/engine";
 import { CircleAlert } from "lucide-react";
 import { type JSX, type ReactNode, createContext, useContext, useId } from "react";
 import { cn } from "../cn.js";
@@ -66,7 +66,7 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
         )}
       >
         {label}
-        {def.required === true ? (
+        {needsValue(def) ? (
           <span className="text-destructive" aria-hidden="true">
             {" *"}
           </span>

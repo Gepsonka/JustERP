@@ -34,7 +34,7 @@ apps/web/src/
     fields/       default widget per field type
     schema/       metadata -> Zod at runtime
     actions/      submit, cancel, workflow transitions
-    registry/     widget, slot, route, action registries
+    registry/     widget, slot, route, navigation registries
 packages/ui/      shadcn/ui components (owned source) + cn() + theme tokens
 packages/engine-web/  @erp/engine: defineFrontendModule, registries, api client
 modules/<name>/frontend/src/index.ts   defineFrontendModule({...})
@@ -284,7 +284,8 @@ function useRealtimeInvalidation(entity: string, documentId: DocumentId | undefi
   ```
   Widgets receive typed `WidgetProps<TFieldType>`, read and write through the form context, and must handle `read_only`, `required`, `disabled` (docstatus 1/2), and error display.
 - **Slots** receive `{ doc, meta }` and must render nothing (return `null`) when not applicable. Never assume a slot is rendered only once.
-- **Actions** declare `visible(doc, user)` as a pure function and `run(doc, api)` for effects. Destructive actions confirm first.
+- **Buttons on documents and lists** are slot components (`{entity}.form.actions`, `{entity}.list.toolbar`, `{entity}.list.row_actions`) that return `null` when they do not apply. Destructive actions confirm first.
+- **Every slot name has an outlet in the app**, and `apps/web/src/modules/places.test.ts` checks it. Add the outlet and the name together.
 - **Never import another module's internal files.** Use only what it exports from its package entry and the `@erp/engine` APIs.
 - **Labels and messages** go through the i18n helper (`t("...")`), including metadata labels.
 - **Respect docstatus:** submitted documents render read-only except `allow_on_submit` fields; cancelled documents are fully read-only.

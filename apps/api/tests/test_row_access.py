@@ -60,6 +60,10 @@ pytestmark = pytest.mark.db
 OWNER_ROLE = "Row Owner 415"
 #: Exports the rows its holder reads by another role (the shipped users may not, #492).
 EXPORT_ROLE = "Row Exporter 492"
+#: Exports its own documents, but by its grant on them every row.
+ROWS_ROLE = "Row Lines 512"
+#: Exports only its own rows, of documents it exports all of.
+OWN_ROWS_ROLE = "Row Own Lines 512"
 RULES = ("user_permission", "record_rule", "owner_rule", "share")
 
 
@@ -225,11 +229,20 @@ async def pilot() -> AsyncIterator[dict[str, Any]]:
                     EXPORT_ROLE,
                     module,
                 )
+                await admin.execute(
+                    "INSERT INTO meta.permission (entity_key, role, permlevel, if_owner, module,"
+                    " can_read, can_export) VALUES ($1, $2, 0, $4, $3, TRUE, TRUE)",
+                    entity,
+                    ROWS_ROLE,
+                    module,
+                    entity in (SALES.parent, PURCHASING.parent),
+                )
             _forget_catalog()
             yield {**data, "admin": admin}
         finally:
             await admin.execute(
-                "DELETE FROM meta.permission WHERE role = ANY($1)", [OWNER_ROLE, EXPORT_ROLE]
+                "DELETE FROM meta.permission WHERE role = ANY($1)",
+                [OWNER_ROLE, EXPORT_ROLE, ROWS_ROLE, OWN_ROWS_ROLE],
             )
             for table in (
                 "core.user_permission",
@@ -640,9 +653,68 @@ async def test_an_export_right_on_own_documents_does_not_open_the_rows_of_others
 ) -> None:
     """Reads every row by one role, exports its own documents' by another: no file."""
     case = await _seed(pilot, kind)
-    both = case.as_user(case.user, (kind.role, OWNER_ROLE))
-    assert await _list(both) == {"A", "B"}
-    assert await _export(both) == set()
+    await _own(case, "A")
+    for role in (OWNER_ROLE, ROWS_ROLE):
+        both = case.as_user(case.user, (kind.role, role))
+        assert await _list(both) == {"A", "B"}
+        assert await _export(both) == set()
+        assert not await _orders_a_report_file(both)
+
+    # Who reads no other documents may take the rows, but not in a report,
+    # which has no way to stop at them.
+    own = case.as_user(case.user, (ROWS_ROLE,))
+    assert await _list(own) == await _export(own) == {"A"}
+    assert not await _orders_a_report_file(own)
+    # A share opens rows of a document that is not their own.
+    await _share(case, "B")
+    assert await _list(own) == {"A", "B"}
+    assert await _export(own) == set()
+
+
+@CHILD_TYPES
+@pytest.mark.parametrize("reads_own", [True, False], ids=["read own", "read all"])
+async def test_an_export_right_on_own_rows_ends_at_own_documents(
+    pilot: dict[str, Any], kind: ChildType, reads_own: bool
+) -> None:
+    """The documents are open to them, so they read rows of others: no file of any kind."""
+    case = await _seed(pilot, kind)
+    await _own(case, "A")
+    module = kind.child.split(".")[0]
+    for entity, rights, own in (
+        (kind.parent, ("can_read", "can_export"), False),
+        (kind.child, ("can_read",), reads_own),
+        (kind.child, ("can_export",), True),
+    ):
+        await case.admin.execute(
+            f"INSERT INTO meta.permission (entity_key, role, permlevel, if_owner, module,"
+            f" {', '.join(rights)}) VALUES ($1, $2, 0, $4, $3, {', '.join('TRUE' for _ in rights)})"
+            f" ON CONFLICT (module, entity_key, role, permlevel, if_owner)"
+            f" DO UPDATE SET {', '.join(f'{right} = TRUE' for right in rights)}",
+            entity,
+            OWN_ROWS_ROLE,
+            module,
+            own,
+        )
+    _forget_catalog()
+    person = case.as_user(case.user, (OWN_ROWS_ROLE,))
+    assert await _list(person) == {"A", "B"}
+    assert await _export(person) == set()
+    assert not await _orders_a_report_file(person)
+
+
+async def _orders_a_report_file(case: Case) -> bool:
+    ordered = await case.call(
+        "POST",
+        "/api/v1/reporting/runs",
+        json={
+            "kind": "export",
+            "format": "csv",
+            "entity_key": case.kind.child,
+            "definition": {"fields": ["qty"]},
+        },
+    )
+    assert ordered.status_code in (202, 403), ordered.text
+    return ordered.status_code == 202
 
 
 @CHILD_TYPES
@@ -651,6 +723,7 @@ async def test_unrestricted_users_see_every_row_and_other_tenants_none(
 ) -> None:
     case = await _seed(pilot, kind)
     _expect(await _seen(case), {"A", "B"})
+    assert await _orders_a_report_file(case)
     boss = case.as_user(pilot["users"]["Tenant Admin"], ("Tenant Admin",))
     _expect(await _seen(boss, {**PATHS, "print list": _print_list}), {"A", "B"})
     stranger = case.as_user(pilot["other"]["users"]["Tenant Admin"], ("Tenant Admin",))

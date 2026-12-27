@@ -83,7 +83,6 @@ export default defineFrontendModule({
       permission: "reporting.Dashboard:read",
     },
   ],
-  actions: [],
   navigation: [
     {
       section: "Reporting",

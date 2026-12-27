@@ -223,12 +223,6 @@ export default tseslint.config(
     },
   },
   {
-    // Printing still builds its own requests (it sends the token since #461);
-    // it moves to the engine's helpers after #461 has merged.
-    files: ["modules/printing/frontend/src/**/*.{ts,tsx}"],
-    rules: { "no-restricted-globals": "off" },
-  },
-  {
     files: testFiles,
     languageOptions: {
       globals: { ...globals.node },

@@ -1,6 +1,7 @@
-import { useSessionStore } from "@justerp/engine";
-import { beforeEach, describe, expect, it, vi } from "vitest";
-import { createPrintingClient, PrintingApiError, type PrintFormat } from "../src/printingApi.js";
+import { ApiError, useSessionStore } from "@justerp/engine";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPrintingClient, type PrintFormat } from "../src/printingApi.js";
+import { API, json, mockApi } from "./helpers.js";
 
 const FORMAT: PrintFormat = {
   id: "fmt-1",
@@ -28,129 +29,99 @@ const FORMAT: PrintFormat = {
   template_version: 2,
 };
 
-function ok(body: unknown, status = 200): Response {
-  return new Response(JSON.stringify(body), {
-    status,
-    headers: { "content-type": "application/json" },
-  });
-}
-
 describe("printingApi", () => {
-  beforeEach(() => {
+  const client = createPrintingClient();
+
+  afterEach(() => {
     vi.unstubAllGlobals();
+    useSessionStore.setState({ accessToken: null });
   });
 
-  it("lists formats for an entity", async () => {
-    const fetchImpl = vi.fn(async () => ok([FORMAT]));
-    const client = createPrintingClient(fetchImpl, "token-1");
-    const rows = await client.listFormats("crm.Customer");
-    expect(rows).toEqual([FORMAT]);
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toContain("/api/v1/m/printing/formats?entity=crm.Customer");
-    expect((init.headers as Record<string, string>).authorization).toBe("Bearer token-1");
-  });
-
-  it("lists all formats without an entity filter", async () => {
-    const fetchImpl = vi.fn(async () => ok([]));
-    await createPrintingClient(fetchImpl).listFormats();
-    const [url] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/api/v1/m/printing/formats?include_disabled=true");
+  it.each([
+    ["of an entity", "crm.Customer", `${API}/formats?entity=crm.Customer&include_disabled=true`],
+    ["of all entities", undefined, `${API}/formats?include_disabled=true`],
+  ])("lists the formats %s", async (_which, entity, url) => {
+    const asked = mockApi(() => json([FORMAT]));
+    expect(await client.listFormats(entity)).toEqual([FORMAT]);
+    expect(asked[0]?.url).toBe(url);
   });
 
   it("updates a format with PATCH", async () => {
-    const fetchImpl = vi.fn(async () => ok({ ...FORMAT, title: "New" }));
-    const saved = await createPrintingClient(fetchImpl).updateFormat("fmt-1", {
-      title: "New",
-      disabled: true,
-    });
+    const asked = mockApi(() => json({ ...FORMAT, title: "New" }));
+    const saved = await client.updateFormat("fmt-1", { title: "New", disabled: true });
     expect(saved.title).toBe("New");
-    const [url, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-    expect(url).toBe("/api/v1/m/printing/formats/fmt-1");
-    expect(init.method).toBe("PATCH");
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-    expect(JSON.parse(String(init.body))).toEqual({ title: "New", disabled: true });
+    expect(asked).toEqual([
+      { method: "PATCH", url: `${API}/formats/fmt-1`, body: { title: "New", disabled: true } },
+    ]);
   });
 
   it("previews and renders through the format endpoints", async () => {
-    const fetchImpl = vi.fn(async () => ok({ html: "<p>x</p>" }));
-    await createPrintingClient(fetchImpl).previewFormat("fmt-1", {
-      entity: "crm.Customer",
-      sample: true,
-    });
-    expect((fetchImpl.mock.calls[0] as unknown as [string])[0]).toBe(
-      "/api/v1/m/printing/formats/fmt-1/preview",
-    );
-    const renderFetch = vi.fn(async () =>
-      ok({ job_id: "job-1", status: "queued", download_url: null }),
-    );
-    await createPrintingClient(renderFetch).renderDocument("fmt-1", "crm.Customer", "doc-1");
-    expect((renderFetch.mock.calls[0] as unknown as [string])[0]).toBe(
-      "/api/v1/m/printing/formats/fmt-1/render",
-    );
+    const asked = mockApi(() => json({}));
+    await client.previewFormat("fmt-1", { entity: "crm.Customer", sample: true });
+    await client.renderDocument("fmt-1", "crm.Customer", "doc-1");
+    expect(asked).toEqual([
+      {
+        method: "POST",
+        url: `${API}/formats/fmt-1/preview`,
+        body: { entity: "crm.Customer", sample: true },
+      },
+      {
+        method: "POST",
+        url: `${API}/formats/fmt-1/render`,
+        body: { entity: "crm.Customer", document_id: "doc-1" },
+      },
+    ]);
   });
 
   it("lists versions and restores one as new", async () => {
-    const versionsFetch = vi.fn(async () =>
-      ok([{ version: 1, title: "Standard", template: "<h1>x</h1>" }]),
+    const asked = mockApi((url) =>
+      url.endsWith("/versions")
+        ? json([{ version: 1, title: "Standard", template: "<h1>x</h1>" }])
+        : json({ ...FORMAT, template_version: 3 }),
     );
-    const versions = await createPrintingClient(versionsFetch).listVersions("fmt-1");
-    expect(versions).toHaveLength(1);
-    expect((versionsFetch.mock.calls[0] as unknown as [string])[0]).toBe(
-      "/api/v1/m/printing/formats/fmt-1/versions",
-    );
-    const restoreFetch = vi.fn(async () => ok({ ...FORMAT, template_version: 3 }));
-    const restored = await createPrintingClient(restoreFetch).restoreVersion("fmt-1", 1);
-    expect(restored.template_version).toBe(3);
+    expect(await client.listVersions("fmt-1")).toHaveLength(1);
+    expect((await client.restoreVersion("fmt-1", 1)).template_version).toBe(3);
+    expect(asked.map(({ url }) => url)).toEqual([
+      `${API}/formats/fmt-1/versions`,
+      `${API}/formats/fmt-1/restore`,
+    ]);
   });
 
   it("queues lists and batches with progress", async () => {
-    const listFetch = vi.fn(async () =>
-      ok({ batch_id: "batch-1", status: "queued", total: 3, done: 0 }),
+    const asked = mockApi((url) =>
+      json({ batch_id: url.includes("/lists/") ? "batch-1" : "batch-2", status: "queued" }),
     );
-    const listed = await createPrintingClient(listFetch).renderList({
-      entity: "crm.Customer",
-      limit: 100,
-    });
-    expect(listed.batch_id).toBe("batch-1");
-    const batchFetch = vi.fn(async () =>
-      ok({ batch_id: "batch-2", status: "queued", total: 2, done: 0 }),
-    );
-    const batched = await createPrintingClient(batchFetch).renderBatch({
+    const listed = await client.renderList({ entity: "crm.Customer", limit: 100 });
+    const batched = await client.renderBatch({
       entity: "crm.Customer",
       document_ids: ["doc-1", "doc-2"],
       mode: "zip",
     });
-    expect(batched.batch_id).toBe("batch-2");
-    const [_, init] = batchFetch.mock.calls[0] as unknown as [string, RequestInit];
-    // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-    expect((JSON.parse(String(init.body)) as { mode: string }).mode).toBe("zip");
+    expect([listed.batch_id, batched.batch_id]).toEqual(["batch-1", "batch-2"]);
+    expect(asked[1]?.body).toMatchObject({ mode: "zip" });
   });
 
   it("signs in as the person whose session it is", async () => {
     useSessionStore.setState({ accessToken: "token-1" });
-    try {
-      const fetchImpl = vi.fn(async () => ok([]));
-      await createPrintingClient(fetchImpl).listFormats();
-      const [, init] = fetchImpl.mock.calls[0] as unknown as [string, RequestInit];
-      expect(init.headers).toMatchObject({ authorization: "Bearer token-1" });
-    } finally {
-      useSessionStore.setState({ accessToken: null });
-    }
+    mockApi(() => json([]));
+    await client.listFormats();
+    const [, init] = vi.mocked(fetch).mock.calls[0] ?? [];
+    expect(new Headers(init?.headers).get("authorization")).toBe("Bearer token-1");
   });
 
   it("tells what is wrong, not only the kind of error", async () => {
     const problem = { title: "Conflict", detail: "another print format is titled 'Letter'" };
-    const fetchImpl = vi.fn(async () => ok(problem, 409));
-    await expect(createPrintingClient(fetchImpl).restoreVersion("fmt-1", 1)).rejects.toMatchObject({
+    mockApi(() => json(problem, 409));
+    await expect(client.restoreVersion("fmt-1", 1)).rejects.toMatchObject({
       status: 409,
       message: problem.detail,
     });
   });
 
-  it("maps HTTP errors to PrintingApiError with the status", async () => {
-    const fetchImpl = vi.fn(async () => ok({ title: "forbidden" }, 403));
-    const failed = createPrintingClient(fetchImpl).getFormat("fmt-1");
+  it("maps HTTP errors to ApiError with the status", async () => {
+    mockApi(() => json({ title: "forbidden" }, 403));
+    const failed = client.getFormat("fmt-1");
     await expect(failed).rejects.toMatchObject({ status: 403 });
-    await expect(failed).rejects.toBeInstanceOf(PrintingApiError);
+    await expect(failed).rejects.toBeInstanceOf(ApiError);
   });
 });

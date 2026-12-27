@@ -46,8 +46,6 @@ export default defineFrontendModule({
     },
   ],
 
-  actions: [],
-
   navigation: [
     {
       section: "Administration",

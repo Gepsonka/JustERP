@@ -23,6 +23,5 @@ export default defineFrontendModule({
     "purchasing.PurchaseOrder.form.actions": OrderActions,
   },
   routes: [],
-  actions: [],
   navigation: [],
 });
