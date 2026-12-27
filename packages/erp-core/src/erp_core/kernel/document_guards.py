@@ -48,9 +48,10 @@ Anonymization (section 19, issue #71) stays the only exception to the
 immutability of what a document shows: when the transaction-local ``app.anonymize_entity`` setting
 names the written entity, a submitted or cancelled row (or the child row of
 one) may change exactly its ``personal_data`` columns and custom keys plus
-bookkeeping, with ``docstatus`` pinned. The values of custom fields the tenant
-deleted are no part of the document: they may be removed from any document or
-child row (:mod:`erp_core.metadata.custom_fields`, issue #482).
+bookkeeping, with ``docstatus`` pinned, and lose the custom keys no field has
+any more. The values of custom fields the tenant deleted are no part of the
+document: they may be removed from any document or child row
+(:mod:`erp_core.metadata.custom_fields`, issue #482).
 
 Which tables are entity tables comes from the catalog (``meta.entity``).
 This module registers a catalog loader with
@@ -661,7 +662,7 @@ async def _beyond_deleted_fields[T](
     for write in writes:
         old, new = rows(write)
         if old is not None and new is not None:
-            removed = _custom(old).keys() - _custom(new).keys()
+            removed = _removed(old, new)
             if removed and deleted is None:
                 deleted = await _deleted_fields(event, entity)
             if (
@@ -672,6 +673,28 @@ async def _beyond_deleted_fields[T](
                 continue
         beyond.append(write)
     return beyond
+
+
+def _removed(old: Mapping[str, Any], new: Mapping[str, Any]) -> frozenset[str]:
+    """The ``custom`` keys a write takes away."""
+    return frozenset(_custom(old).keys() - _custom(new).keys())
+
+
+async def _ownerless(
+    event: WriteEvent, entity: str, pairs: Iterable[tuple[Mapping[str, Any], Mapping[str, Any]]]
+) -> frozenset[str]:
+    """Of the ``custom`` keys an anonymization takes away, those no field has.
+
+    They are values of deleted fields. Nobody can tell whether they were
+    personal, so the anonymization removes them all.
+    """
+    from erp_core.metadata.custom_fields import live_custom_fields
+
+    removed = frozenset().union(*(_removed(old, new) for old, new in pairs))
+    if not removed or event.tenant_id is None:
+        return frozenset()
+    live = await live_custom_fields(event.connection, tenant_id=event.tenant_id, entity_key=entity)
+    return removed - live.keys()
 
 
 async def _deleted_fields(event: WriteEvent, entity: str) -> frozenset[str]:
@@ -759,6 +782,7 @@ async def _check_lifecycle(
         event, spec.entity
     ):
         personal = await _personal_fields(event, spec.entity, tenant_custom=True)
+        ownerless = await _ownerless(event, spec.entity, frozen)
         frozen = [
             (old, new)
             for old, new in frozen
@@ -768,7 +792,7 @@ async def _check_lifecycle(
                 new,
                 json_columns,
                 columns=BOOKKEEPING | personal.columns,
-                custom=personal.custom,
+                custom=personal.custom | (_removed(old, new) & ownerless),
             )
         ]
         if not frozen:
@@ -984,6 +1008,8 @@ async def _beyond_personal_data(
     """The blocked child updates that change more than personal data (anonymization)."""
     json_columns = await _json_columns_of(event)
     personal = await _personal_fields(event, spec.entity, tenant_custom=False)
+    updates = [(w.old, w.new) for w in blocked if w.old is not None and w.new is not None]
+    ownerless = await _ownerless(event, spec.entity, updates)
     return [
         write
         for write in blocked
@@ -994,7 +1020,7 @@ async def _beyond_personal_data(
             write.new,
             json_columns,
             columns=BOOKKEEPING | personal.columns,
-            custom=personal.custom,
+            custom=personal.custom | (_removed(write.old, write.new) & ownerless),
         )
     ]
 

@@ -7,6 +7,7 @@ their batches behave as on Postgres (``test_writes.py``), without a database.
 
 from __future__ import annotations
 
+import inspect
 import json
 from collections.abc import Awaitable, Callable, Iterator, Sequence
 from datetime import UTC, datetime, timedelta
@@ -65,8 +66,11 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``before_transition`` hook, 1.10.0 ``order_sql`` on the sort plan,
     # 1.11.0 ``new_rows`` on the hook context, 1.12.0 ``read_spec(alias=...)``
     # and ``query.resolve_link_column``, 1.13.0 ``emptied_fields`` on the hook
-    # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``.
-    assert sdk.SDK_VERSION == "1.14.0"
+    # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``,
+    # 1.16.0 the spec for ``query.row_to_document`` and ``live_custom_fields``.
+    assert sdk.SDK_VERSION == "1.16.0"
+    assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
+    assert callable(sdk.live_custom_fields)
     assert isinstance(sdk.SortPlan.order_sql, property)
     for member in (
         "provided_fields",

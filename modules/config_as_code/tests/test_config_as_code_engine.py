@@ -711,6 +711,30 @@ async def test_an_apply_changes_a_type_only_when_no_record_has_a_value(
     assert (report.ok, stored) == (True, "int"), report.errors
 
 
+async def test_an_apply_keeps_the_age_of_a_field_unless_its_type_changes(
+    env: SimpleNamespace,
+) -> None:
+    """An anonymization judges by it which values in the history are the field's own."""
+    tenant_id = await env.make_tenant("age")
+    await _apply_grade(env, tenant_id, "data")
+    await env.owner.execute(
+        "UPDATE meta.customization SET created_at = '2020-01-01' WHERE tenant_id = $1", tenant_id
+    )
+    year = (
+        "SELECT extract(year FROM created_at)::int FROM meta.customization"
+        " WHERE tenant_id = $1 AND payload ->> 'label' = $2"
+    )
+    desired = _grade("data")
+    desired["kinds"]["customizations"][0]["payload"]["label"] = "Renamed"
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=parse_desired(desired))
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert report.ok, report.errors
+    assert await env.owner.fetchval(year, tenant_id, "Renamed") == 2020
+    report, stored = await _apply_grade(env, tenant_id, "int")
+    assert (report.ok, stored) == (True, "int"), report.errors
+    assert await env.owner.fetchval(year, tenant_id, "Grade") > 2020
+
+
 async def test_values_of_deleted_fields_are_no_settings(env: SimpleNamespace) -> None:
     """An export leaves them out, and an apply does not throw them away."""
     tenant_id = await env.make_tenant("gone")

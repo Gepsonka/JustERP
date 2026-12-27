@@ -334,7 +334,9 @@ async def test_personals_builder_covers_columns_and_custom(seed: dict[str, Any])
             "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label,"
             " storage, options, required, personal_data, in_list_view, in_filter)"
             " VALUES ('t71.Person', 'nickname', 't71', 'data', 'Nickname',"
-            " 'custom', NULL, FALSE, TRUE, FALSE, FALSE)"
+            " 'custom', NULL, FALSE, TRUE, FALSE, FALSE),"
+            " ('t71.Person', 'other', 't71', 'data', 'Other',"
+            " 'custom', NULL, FALSE, FALSE, FALSE, FALSE)"
         )
         person_id = await _insert_person(
             admin, tenant_a["tenant_id"], "PRS-C1", "custom@example.com", "+31-6-111"
@@ -1490,5 +1492,152 @@ async def test_cancel_before_execute_aborts(seed: dict[str, Any]) -> None:
         executed = await _execute(app, run["id"], run["confirmation"])
         assert executed.status_code == 409, executed.text
         assert (await _person(admin, person_id))["email"] == "cx@example.com"
+    finally:
+        await admin.close()
+
+
+FIELDS = "/api/v1/meta/t71.Person/custom-fields"
+
+
+async def _add_field(app: Any, name: str, fieldtype: str = "data") -> None:
+    created = await request(
+        app, "POST", FIELDS, json={"name": name, "label": name, "type": fieldtype}
+    )
+    assert created.status_code == 201, created.text
+
+
+async def _new_person(app: Any, **values: Any) -> dict[str, Any]:
+    created = await request(
+        app,
+        "POST",
+        "/api/v1/resource/t71.Person",
+        json={"full_name": "Ann", "status": "Active", **values},
+    )
+    assert created.status_code == 201, created.text
+    document: dict[str, Any] = created.json()
+    return document
+
+
+async def _custom(admin: asyncpg.Connection, table: str, row_id: Any) -> dict[str, Any]:
+    stored = await admin.fetchval(
+        f"SELECT custom::text FROM t71.{table} WHERE id = $1",  # noqa: S608 a test table
+        UUID(str(row_id)),
+    )
+    values: dict[str, Any] = json.loads(stored)
+    return values
+
+
+async def test_values_of_deleted_custom_fields_go_from_records_and_history(
+    seed: dict[str, Any],
+) -> None:
+    """A new field of the same name would show them again (issue #482)."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        app = app_for(tenant_a, FakeS3())
+        await _add_field(app, "grade")
+        await _add_field(app, "hobby")
+        person = await _new_person(app, email="ann@example.com", grade="tall", hobby="chess")
+        bystander = await _new_person(app, grade="short")
+        line_id = await _insert_line(admin, tenant_a["tenant_id"], UUID(person["id"]), "1-2-3")
+        note_id = await _insert_note(admin, tenant_a["tenant_id"], UUID(person["id"]))
+        for table, row_id in (("line", line_id), ("note", note_id)):
+            await admin.execute(
+                f"UPDATE t71.{table} SET custom = $2 WHERE id = $1",  # noqa: S608 a test table
+                row_id,
+                json.dumps({"nobodys": "secret", "empty": ""}),
+            )
+        await admin.execute("UPDATE t71.person SET docstatus = 1 WHERE id = $1", UUID(person["id"]))
+        assert (await request(app, "DELETE", FIELDS + "/grade")).status_code == 204
+        # Another tenant's field of that name does not own the value.
+        await _add_field(app_for(seed["tenant_b"], FakeS3()), "grade")
+
+        _, run = await _preview(
+            app, {"kind": "subject", "entity": "t71.Person", "document_id": person["id"]}
+        )
+        previewed = {
+            entity: counts["deleted_fields"]
+            for entity, counts in run["preview"]["entities"].items()
+        }
+        assert previewed == {
+            "t71.Person": {"grade": 1},
+            "t71.Line": {"nobodys": 1},
+            "t71.Note": {"nobodys": 1},
+        }
+        assert "tall" not in json.dumps(run)
+
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        result = executed.json()["result"]
+        assert result["entities"]["t71.Note"]["rows"] == 1  # it has no personal field
+        assert result["entities"]["t71.Person"]["deleted_fields"] == {"grade": 1}
+        assert await _custom(admin, "person", person["id"]) == {"hobby": "chess"}
+        assert await _custom(admin, "line", line_id) == {"empty": ""}
+        assert await _custom(admin, "note", note_id) == {"empty": ""}
+        assert await _custom(admin, "person", bystander["id"]) == {"grade": "short", "hobby": None}
+        history = " ".join(await _audit_texts(admin, UUID(person["id"])))
+        assert "tall" not in history
+        assert "chess" in history
+        for row_id in (line_id, note_id):
+            assert "secret" not in " ".join(await _audit_texts(admin, row_id))
+        logged = await admin.fetchval(
+            "SELECT fields FROM compliance.anonymization_log"
+            " WHERE run_id = $1 AND entity_key = 't71.Person'",
+            UUID(run["id"]),
+        )
+        assert set(logged) == {"email", "phone", "grade"}
+
+        await _add_field(app, "grade")
+        shown = await request(app, "GET", "/api/v1/resource/t71.Person/" + person["id"])
+        assert shown.json().get("grade") is None
+    finally:
+        await admin.close()
+
+
+async def test_history_older_than_the_field_of_its_name_is_scrubbed(seed: dict[str, Any]) -> None:
+    """The name is in use again, with another type; the old values are not its own."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"], FakeS3())
+        await _add_field(app, "grade")
+        person = await _new_person(app, grade="tall")
+        assert (await request(app, "DELETE", FIELDS + "/grade")).status_code == 204
+        cleared = await request(app, "POST", FIELDS + "/grade/clear-values", json={"records": 1})
+        assert cleared.status_code == 200, cleared.text
+        await _add_field(app, "grade", "int")
+        path = "/api/v1/resource/t71.Person/" + person["id"]
+        version = (await request(app, "GET", path)).json()["version"]
+        saved = await request(app, "PATCH", path, json={"version": version, "grade": 4711})
+        assert saved.status_code == 200, saved.text
+        assert "tall" in " ".join(await _audit_texts(admin, UUID(person["id"])))
+
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": person["id"]}
+        )
+        assert run["preview"]["entities"]["t71.Person"]["deleted_fields"] == {}
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        history = " ".join(await _audit_texts(admin, UUID(person["id"])))
+        assert "tall" not in history
+        assert "4711" in history
+        assert await _custom(admin, "person", person["id"]) == {"grade": 4711}
+    finally:
+        await admin.close()
+
+
+async def test_a_field_deleted_after_the_preview_stops_the_run(seed: dict[str, Any]) -> None:
+    """The person confirmed a number without its values."""
+    admin = await _admin()
+    try:
+        app = app_for(seed["tenant_a"], FakeS3())
+        await _add_field(app, "grade")
+        person = await _new_person(app, grade="tall")
+        _, run = await _preview(
+            app, {"kind": "document", "entity": "t71.Person", "document_id": person["id"]}
+        )
+        assert (await request(app, "DELETE", FIELDS + "/grade")).status_code == 204
+        refused = await _execute(app, run["id"], run["confirmation"])
+        assert refused.status_code == 409, refused.text
+        assert await _custom(admin, "person", person["id"]) == {"grade": "tall"}
     finally:
         await admin.close()

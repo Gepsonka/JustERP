@@ -62,7 +62,8 @@ what it found:
 
 **Clear the old values** removes them from all records for good, submitted and
 cancelled documents included. You confirm the field and the number of records
-first, and the change is in each record's history. With many records it goes on
+first, and the change is in each record's history. (To take the old values out of
+the history too, [anonymize](compliance.md#anonymization) the records.) With many records it goes on
 in the background; you can add the field when it is done.
 
 ## Limits

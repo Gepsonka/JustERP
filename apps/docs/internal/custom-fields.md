@@ -56,6 +56,9 @@ the routes below, _Discard_ for a customization, and the configuration apply.
   stamp and get a new version. The audit trail has an entry per record and one
   for the field with the number. The document rules allow it on submitted and
   cancelled documents, for keys in `meta.deleted_custom_field` only.
+- `live_custom_fields` (in the module SDK) says which fields own a stored value,
+  and since when. The compliance module removes all other values, and older ones
+  from the history, when it anonymizes a record.
 - While a clearing runs, no field of that name can be created.
 
 ## API

@@ -24,6 +24,7 @@ of that name can be created again when all are done.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any, Final, NoReturn
 from uuid import UUID
 
@@ -51,6 +52,7 @@ __all__ = [
     "clear_portion",
     "continue_clearing",
     "field_deleted",
+    "live_custom_fields",
     "old_values",
     "refuse_existing",
     "start_clearing",
@@ -162,6 +164,26 @@ class _Name:
             "attempts": 0,
         }
         await queue.send(self.connection, "default", body, delay_seconds=delay)
+
+
+async def live_custom_fields(
+    connection: EngineConnection, *, tenant_id: UUID, entity_key: str
+) -> dict[str, datetime | None]:
+    """The fields the entity keeps in ``custom`` for the tenant, and since when.
+
+    A stored value under any other name belongs to a deleted field, and so does
+    one in the history that is older than the field of its name. ``None`` is a
+    field of a module, which was there from the start.
+    """
+    rows = await connection.fetch(
+        "SELECT fieldname AS name, NULL::timestamptz AS since FROM meta.field"
+        " WHERE entity_key = $2 AND storage = 'custom' AND is_active"
+        " UNION ALL SELECT payload ->> 'name', created_at FROM meta.customization"
+        " WHERE target = $2 AND kind = 'custom_field' AND tenant_id = $1",
+        tenant_id,
+        entity_key,
+    )
+    return {str(row["name"]): row["since"] for row in rows}
 
 
 async def old_values(

@@ -1247,3 +1247,30 @@ async def test_only_values_of_deleted_fields_may_go_from_a_submitted_document(
     assert await _refusal(_set(conn, row, custom=changed)) == immutable
     row = await _set(conn, row, custom=without)
     assert json.loads(row["custom"]) == {"other": "x"}
+
+
+async def test_anonymization_may_remove_custom_values_no_field_has(conn: TenantConnection) -> None:
+    """Together with personal data, though nobody remembers a deleted field of that name."""
+    immutable = "Cannot change t358.doc document: it is submitted and immutable"
+    values = {"nickname": "n", "gone": "g", "live": "x"}
+    await conn.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        ' VALUES ($1, \'t358.Doc\', \'custom_field\', \'{"name": "live", "type": "data"}\')',
+        conn.tenant_id,
+    )
+    row = await _doc(conn, docstatus=1, secret="s", custom=json.dumps(values))
+    scrubbed = {"secret": "***", "custom": json.dumps({"nickname": "***", "live": "x"})}
+    assert await _refusal(_set(conn, row, **scrubbed)) == immutable
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Doc', true)")
+    for wrong in ({"nickname": "***", "gone": "other", "live": "x"}, {"nickname": "***"}):
+        assert await _refusal(_set(conn, row, custom=json.dumps(wrong))) == immutable
+    row = await _set(conn, row, **scrubbed)
+    assert json.loads(row["custom"]) == {"nickname": "***", "live": "x"}
+
+    parent = await _doc(conn)
+    line = await insert(conn, LINE, _line(parent, contact="c", custom=json.dumps({"gone": "g"})))
+    await _set(conn, parent, docstatus=1)
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.DocLine', true)")
+    after = await update(conn, LINE, line["id"], {"contact": "***", "custom": "{}"})
+    assert after is not None
+    assert json.loads(after["custom"]) == {}

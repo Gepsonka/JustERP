@@ -943,6 +943,7 @@ async def test_completeness_pins(seed: dict[str, Any]) -> None:
         row_counts = manifest["row_counts"]
         for key in (
             "meta.customization",
+            "meta.deleted_custom_field",
             "meta.tenant_module",
             "core.role",
             "core.user_role",
@@ -1271,3 +1272,52 @@ async def test_cancel_queued_export_never_runs(seed: dict[str, Any]) -> None:
     ran = await request(app, "POST", "/api/v1/compliance/exports/" + job_id + "/run")
     assert ran.status_code == 200, ran.text
     assert ran.json()["status"] == "cancelled"
+
+
+async def test_subject_export_lists_values_of_deleted_custom_fields(seed: dict[str, Any]) -> None:
+    """No document shows them, but they are still held (issue #482)."""
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        tenant_id = tenant_a["tenant_id"]
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 't71.Person', 'custom_field',"
+            ' \'{"name": "hobby", "type": "data", "label": "Hobby"}\')',
+            tenant_id,
+        )
+        person_id = await _insert_person(admin, tenant_id, "PRS-GONE", "g@example.com", "+31-6-1")
+        stranger_id = await _insert_person(admin, tenant_id, "PRS-ELSE", "e@example.com", "+31-6-2")
+        line_id = await _insert_line(admin, tenant_id, person_id, "line G", "111")
+        note_id = await _insert_note(admin, tenant_id, person_id, "linked")
+        for table, row_id in (
+            ("person", person_id),
+            ("person", stranger_id),
+            ("line", line_id),
+            ("note", note_id),
+        ):
+            await admin.execute(
+                f"UPDATE t71.{table} SET custom = $2 WHERE id = $1",
+                row_id,
+                json.dumps({"grade": table, "hobby": "chess", "empty": None}),
+            )
+        app = app_for(tenant_a, FakeS3())
+        created = await request(
+            app,
+            "POST",
+            "/api/v1/compliance/exports",
+            json={"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)},
+        )
+        job = "/api/v1/compliance/exports/" + created.json()["id"]
+        ran = await request(app, "POST", job + "/run")
+        assert ran.status_code == 200, ran.text
+        payload = json.loads((await request(app, "GET", job + "/download")).content)
+        assert payload["document"]["hobby"] == "chess"
+        assert payload["deleted_fields"] == {
+            "t71.Person": {str(person_id): {"grade": "person"}},
+            # These two have no field "hobby".
+            "t71.Line": {str(line_id): {"grade": "line", "hobby": "chess"}},
+            "t71.Note": {str(note_id): {"grade": "note", "hobby": "chess"}},
+        }
+    finally:
+        await admin.close()

@@ -75,6 +75,11 @@ Surface:
 - **files of records** (since 1.14.0) — :mod:`erp_core.sdk.files`: what the
   caller may take away as a file, cells that are safe in a spreadsheet, and
   how an anonymization finds the files;
+- **stored custom values** (since 1.16.0) —
+  :func:`erp_core.sdk.query.row_to_document` takes the entity's spec as its
+  second argument, because a value that does not fit its field's type is
+  ``None``; and :func:`live_custom_fields` tells which stored values and which
+  history still belong to a field (a deleted field leaves its values behind);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -135,6 +140,7 @@ from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
+from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
 from erp_core.queue import QueueError
 from erp_core.queue import send as queue_send
@@ -212,6 +218,7 @@ __all__ = [
     "insert",
     "insert_many",
     "list_documents",
+    "live_custom_fields",
     "member_emails",
     "patch_document",
     "permission_bundle",
@@ -232,7 +239,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.14.0"
+SDK_VERSION = "1.16.0"
 
 
 # ---------------------------------------------------------------------------

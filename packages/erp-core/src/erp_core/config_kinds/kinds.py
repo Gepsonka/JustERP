@@ -608,7 +608,7 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
     if skip_reason is not None:
         return f"skipped: {skip_reason}"
     rows = await ctx.connection.fetch(
-        "select id, payload from meta.customization"
+        "select id, payload, created_at from meta.customization"
         " where tenant_id = $1 and target = $2 and kind = $3",
         ctx.tenant_id,
         target,
@@ -638,10 +638,15 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
             {"id": In([row["id"] for row in matched])},
             tenant_id=ctx.tenant_id,
         )
+    since: dict[str, Any] = {}
     if kind == "custom_field":
         await _custom_field_type_changed(
             ctx, target, old=[row["payload"] for row in matched], new=payload
         )
+        # The same field stays as old as it is; its values in the history are its own.
+        for row in matched:
+            if _coerce_json(row["payload"]).get("type") == payload.get("type"):
+                since["created_at"] = row["created_at"]
     await insert(
         ctx.connection,
         CUSTOMIZATION,
@@ -650,6 +655,7 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
             "kind": kind,
             "payload": json.dumps(payload, sort_keys=True, default=str),
             "created_by": ctx.actor,
+            **since,
         },
         tenant_id=ctx.tenant_id,
     )
