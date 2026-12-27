@@ -18,25 +18,19 @@ An entity with a `ledger` block is an **entry table**: one row per
 posting, never updated or deleted. The block names the **dimensions** the
 balance cache is keyed by and the numeric **amounts** summed into it:
 
-```yaml
-# modules/inventory/metadata/entities/stock_entry.yaml
-entity: StockEntry
-module: inventory
-table: inventory.stock_entry
-label: Stock Entry
-ledger:
-  dimensions: [warehouse, item]
-  amounts: [qty]
-  allow_negative: false # default; a posting that would drive a balance below zero is refused
-fields:
-  - name: warehouse
-    type: link
-    target: inventory.Warehouse
-  - name: item
-    type: link
-    target: inventory.Item
-  - name: qty
-    type: quantity
+```python
+# modules/inventory/src/erp_inventory/definitions/stock_entry.py
+from erp_core.definitions import Entity, Ledger, Link, Quantity
+
+
+class StockEntry(Entity):
+    table = "inventory.stock_entry"
+    # Without `allow_negative=True` a posting that would drive a balance below zero is refused.
+    ledger = Ledger(dimensions=["warehouse", "item"], amounts=["qty"])
+
+    warehouse = Link("inventory.Warehouse")
+    item = Link("inventory.Item")
+    qty = Quantity()
 ```
 
 Rules the sync validates (and the compiler re-checks against the final

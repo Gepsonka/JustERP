@@ -18,7 +18,7 @@ changes must keep.
 - `src/erp_crm/service.py` — `crm.customers` for other modules: `names` is
   internal and applies no rights, `billing_details` reads the customer and the
   billing address as the caller.
-- `metadata/entities/` — `Customer`, `Contact`, `Address`, `Lead`,
+- Entities — `Customer`, `Contact`, `Address`, `Lead`,
   `Opportunity`. All tenant-scoped with the engine's standard fields;
   ownership is the standard `owner_id` column (no link field: there is
   no User entity to target).

@@ -34,7 +34,7 @@ already applied anywhere shared; add a new numbered file instead.
   (`pg_prove` from `PATH`, or in the `db/Dockerfile` image).
 - New platform migration: change the definition, then generate the file. A table
   is in `erp_core.kernel.schema` (one file per Postgres schema), an entity in
-  `erp_core/kernel/metadata/entities`:
+  `erp_core/kernel/definitions`:
 
   ```bash
   uv run erp db revision core -m add_role_color   # writes db/migrations/0006_add_role_color.sql
@@ -54,11 +54,11 @@ already applied anywhere shared; add a new numbered file instead.
 
 - Applied by `uv run erp modules install <name>` (or `--all`, dependency
   order) and `uv run erp modules upgrade [--all]`. Install also syncs the
-  module's YAML into `meta.*`; both steps are idempotent.
+  module's metadata into `meta.*`; both steps are idempotent.
 - Every applied file is recorded in `meta.module_migrations`
   `(module, filename, checksum, applied_at)` with the SHA-256 of the raw file
   bytes. Install verifies every targeted module **before** applying anything.
-- New module migration: change the entity YAML, then generate the file
+- New module migration: change the entity, then generate the file
   ([ADR 0013](../adr/0013-generated-module-schemas.md)):
 
   ```bash

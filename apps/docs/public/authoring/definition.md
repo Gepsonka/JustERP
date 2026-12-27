@@ -1,6 +1,6 @@
 ---
 title: "Module definition reference"
-sidebar_position: 2
+sidebar_position: 3
 ---
 
 # Module definition reference
@@ -10,8 +10,8 @@ vocabularies the platform enforces. The [authoring guide](index.md) shows
 these files assembled; this page is the lookup table.
 
 Schemas live in `schemas/` at the repository root: `module.schema.json`,
-`entity.schema.json`, `permissions.schema.json`, `record_rules.schema.json`.
-The metadata compiler (`packages/erp-core/src/erp_core/metadata/sync.py`)
+`permissions.schema.json`, `record_rules.schema.json`. The rules of entities and
+tables are in `erp_core.definitions`. The metadata compiler (`packages/erp-core/src/erp_core/metadata/sync.py`)
 is authoritative when this page and the code disagree — file a ticket in
 that case.
 
@@ -45,11 +45,15 @@ required; everything else unlocks a capability:
 | `navigation`               | object[]                   | `{section, label, path, icon?}` entries merged into the app nav                                                                                                                                                                                               |
 | `platform`                 | string                     | Platform version range this module supports                                                                                                                                                                                                                   |
 
-## Entities (`metadata/entities/*.yaml`)
+## Entities
 
-Validated by `schemas/entity.schema.json`, which refuses unknown keys, then
-normalized by the sync (`_normalize_field`). The entity key is always `Module.Entity`
-(`quality.QualityCheck`).
+Written as Python classes in `src/<package>/definitions/`; [Entities and tables in
+Python](entities.md) shows how. The tables below use the names in the data (`GET
+/api/v1/meta/{entity}` and the modules that still have `metadata/entities/*.yaml`).
+In Python an option has the same name; `name`, `type`, `target` and `choices`
+become the attribute, its class and its first arguments, and what is under `options` in the data
+is a keyword like any other. Unknown keys are refused. The entity key is always
+`Module.Entity` (`quality.QualityCheck`).
 
 | Field              | Type     | What it does                                                                                                                                                                                                                                                                                                                              |
 | ------------------ | -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -71,26 +75,26 @@ normalized by the sync (`_normalize_field`). The entity key is always `Module.En
 | `internal_columns` | object[] | Columns no user sees (see [Columns and tables without a field](#columns-and-tables-without-a-field))                                                                                                                                                                                                                                      |
 | `indexes`          | object[] | `{name, columns, unique?, where?}`: extra indexes (see [Database schema](#database-schema))                                                                                                                                                                                                                                               |
 
-Field flags (`_normalize_field`):
+Field flags:
 
-| Flag                            | Type    | Default    | Meaning                                                                                                     |
-| ------------------------------- | ------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
-| `name` / `type` / `label`       | string  | —          | Identity, platform type, display label                                                                      |
-| `target`                        | string  | —          | For `link`/`table`: the referenced entity                                                                   |
-| `options`                       | mapping | —          | `{ choices: [...] }` for `select` / `multi_select`; the [currency of an amount](#the-currency-of-an-amount) |
-| `storage`                       | string  | `column`   | `column` storage; anything else is virtual                                                                  |
-| `required` / `read_only`        | boolean | `false`    | Validation / editability (`read_only` still reads: below)                                                   |
-| `unique` (alias `unique_field`) | boolean | `false`    | Unique constraint                                                                                           |
-| `default` (alias `default_val`) | any     | —          | Default value for new documents                                                                             |
-| `depends_on`                    | string  | —          | Expression gating field visibility; a form section without a visible field is hidden                        |
-| `permlevel`                     | integer | `0`        | Permission level                                                                                            |
-| `allow_on_submit`               | boolean | `false`    | Editable after submission                                                                                   |
-| `personal_data`                 | boolean | `false`    | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71)                           |
-| `in_list_view` / `in_filter`    | boolean | `false`    | Shown in lists / offered as a filter                                                                        |
-| `ignore_user_permissions`       | boolean | `false`    | _(link)_ exempt from User Permission scoping                                                                |
-| `on_delete`                     | string  | `restrict` | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted                              |
-| `column`                        | mapping | —          | `{default, nullable, type}` where the database column differs from the field                                |
-| `line_of`                       | mapping | —          | _(data)_ the id of a line of another document: [below](#line-of-another-document)                           |
+| Flag                         | Type    | Default    | Meaning                                                                                                     |
+| ---------------------------- | ------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| `name` / `type` / `label`    | string  | —          | Identity, platform type, display label                                                                      |
+| `target`                     | string  | —          | For `link`/`table`: the referenced entity                                                                   |
+| `options`                    | mapping | —          | `{ choices: [...] }` for `select` / `multi_select`; the [currency of an amount](#the-currency-of-an-amount) |
+| `storage`                    | string  | `column`   | `column` storage; anything else is virtual                                                                  |
+| `required` / `read_only`     | boolean | `false`    | Validation / editability (`read_only` still reads: below)                                                   |
+| `unique`                     | boolean | `false`    | Unique constraint                                                                                           |
+| `default`                    | any     | —          | Default value for new documents                                                                             |
+| `depends_on`                 | string  | —          | Expression gating field visibility; a form section without a visible field is hidden                        |
+| `permlevel`                  | integer | `0`        | Permission level                                                                                            |
+| `allow_on_submit`            | boolean | `false`    | Editable after submission                                                                                   |
+| `personal_data`              | boolean | `false`    | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71)                           |
+| `in_list_view` / `in_filter` | boolean | `false`    | Shown in lists / offered as a filter                                                                        |
+| `ignore_user_permissions`    | boolean | `false`    | _(link)_ exempt from User Permission scoping                                                                |
+| `on_delete`                  | string  | `restrict` | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted                              |
+| `column`                     | mapping | —          | `{default, nullable, type}` where the database column differs from the field                                |
+| `line_of`                    | mapping | —          | _(data)_ the id of a line of another document: [below](#line-of-another-document)                           |
 
 `options.help` is a field's help text: plain text shown under the field on the
 form and, for a column of a child table's grid, behind the column's heading.
@@ -117,18 +121,12 @@ for the types `currency` and `decimal`. Forms, lists and the history also show a
 `currency` amount with the currency it names; for the company's currency they need a
 field `base_currency` on the document:
 
-```yaml
-- name: grand_total
-  type: currency
-  options: { currency_field: currency_code } # a field of the same document
+```python
+grand_total = Currency(currency_field="currency_code")  # a field of the same document
+base_amount = Currency(company_currency=True)  # always in the company's currency
 
-- name: amount # in a child entity
-  type: currency
-  options: { currency_field: parent.currency_code } # a field of the document that holds the row
-
-- name: base_amount
-  type: currency
-  options: { company_currency: true } # always in the company's currency
+# In a child entity: a field of the document that holds the row.
+amount = Currency(currency_field="parent.currency_code")
 ```
 
 The field with the currency has the type `data` or `select` and holds an ISO 4217
@@ -277,7 +275,7 @@ state, or its documents can never be submitted.
 
 ## Database schema
 
-The entity YAML is the only place a module describes its tables. `erp db
+The definitions are the only place a module describes its tables. `erp db
 revision` turns it into migrations ([below](#migrations-migrationssql)).
 
 Every table gets the platform columns (`id`, `tenant_id`, `name`, `docstatus`,
@@ -285,7 +283,7 @@ Every table gets the platform columns (`id`, `tenant_id`, `name`, `docstatus`,
 default indexes; a child table (`is_child: true`) adds its parent linkage and
 is deleted with its parent. A field becomes:
 
-| In the YAML                                            | In the database                                                               |
+| In the definition                                      | In the database                                                               |
 | ------------------------------------------------------ | ----------------------------------------------------------------------------- |
 | `data`, `text`, `long_text`, `rich_text`, `select`     | `text`                                                                        |
 | `multi_select`                                         | `text[]`                                                                      |
@@ -305,7 +303,7 @@ is deleted with its parent. A field becomes:
 | `link` to a module behind a `uses` feature             | no foreign key: the module may be absent, so only the engine checks the link  |
 
 A link to any other module fails the build, and so does a link to a child table:
-store the row's id in a `data` field with `column: { type: uuid }` instead, and
+store the row's id in a `data` field with `column=Stored(type="uuid")` instead, and
 say with `line_of` which document it comes from. `on_delete` says what deleting
 the linked record does: `restrict` (default: refused with a 409), `cascade` or
 `set_null`.
@@ -321,14 +319,13 @@ field like a link: the quick filter starts once the whole id is typed. Compare s
 An invoice line bills a line of an order; a receipt line receives one. Give the
 field that holds the line's id a `line_of`:
 
-```yaml
-# delivery_note_line.yaml: a child entity, the rows of a delivery note
-- name: sales_order_line
-  type: data
-  column: { type: uuid }
-  line_of:
-    document: sales_order # field of the delivery note that names the order
-    entity: sales.SalesOrderLine # child entity of the line
+```python
+# A child entity, the rows of a delivery note. Its document has the field
+# `sales_order`, which names the order; the line is one of that order.
+sales_order_line = Data(
+    column=Stored(type="uuid"),
+    line_of=LineOf(document="sales_order", entity="sales.SalesOrderLine"),
+)
 ```
 
 Every save checks it, drafts included and on every route (API, import, MCP,
@@ -399,7 +396,7 @@ here: the platform creates them for `in_list_view`, `in_filter` and
 index of the foreign key serves the filter too.
 
 A column that must be set but is not `required` in the form says
-`column: { nullable: false }`. A time the server sets, such as `imported_at`,
+`column=Stored(nullable=False)`. A time the server sets, such as `imported_at`,
 takes no database default: set it in Python (`NOW`, or a before-write hook for a `read_only` field).
 
 ### Columns and tables without a field
@@ -408,14 +405,14 @@ Make a column a field whenever a user may see it; one that only the server
 fills is a `read_only` field. What no user may see is declared for the
 database alone, in one of two places.
 
-**A column of an entity's table** goes under `internal_columns`. The engine
-never shows, filters, exports or writes it; the module's own code does:
+**A column of an entity's table** is a `column` in its class (`internal_columns`
+in the data). The engine never shows, filters, exports or writes it; the module's
+own code does:
 
-```yaml
-internal_columns:
-  - { name: format_id, type: link, target: printing.PrintFormat, required: true }
-  - { name: shown_fields, type: json, default: [] }
-  - { name: requested_by, type: uuid }
+```python
+format_id = column.Link("printing.PrintFormat", required=True)
+shown_fields = column.Json(default=[])
+requested_by = column.Uuid()
 ```
 
 The change history records internal columns like any other column of the row,
@@ -423,23 +420,9 @@ and keeps them for ever. A copy of a document's values does not belong there:
 put it in a table of its own that is not audited, and delete it when the work is
 done (`printing.print_input` is an example).
 
-**A table that is no entity** (a job record, a log, a secret) gets a file of its
-own, `metadata/tables/<name>.yaml`, validated by `schemas/table.schema.json`:
-
-```yaml
-# metadata/tables/webhook_secret.yaml
-table: webhooks.webhook_secret
-description: Encrypted signing secrets, apart from the subscription so that no read API returns them
-primary_key: [subscription_id]
-columns:
-  - name: subscription_id
-    type: link
-    target: webhooks.WebhookSubscription
-    required: true
-    on_delete: cascade
-  - { name: secret_cipher, type: text, required: true }
-  - { name: created_at, type: datetime, required: true }
-```
+**A table that is no entity** (a job record, a log, a secret) gets a class of
+its own, a [`Table`](entities.md#columns-no-user-sees), in the same folder. Its
+options:
 
 | Key                 | What it does                                                                                                 |
 | ------------------- | ------------------------------------------------------------------------------------------------------------ |
@@ -450,8 +433,8 @@ columns:
 | `document`          | `true` gives the standard columns, keys and indexes of an entity table (`name`, `docstatus`, `version`, ...) |
 | `checks`, `indexes` | As on an entity                                                                                              |
 
-A column takes `name`, `type`, `required`, `default`, `options.choices`,
-`target`, `on_delete` and `description`. `default` is the database's default, and
+A column takes `required`, `default` and `description`; a select also its choices,
+and a link its target and `on_delete`. `default` is the database's default, and
 makes the column `NOT NULL`. Besides the field types with a column there are
 `uuid` (an id without a foreign key), `uuid_list` and `binary`. Say in a comment
 why such an id is no `link`; the id of a user needs none, because no link can
@@ -495,15 +478,15 @@ later migration.
 ### Columns on another module's table
 
 A module's migrations may change its own schema only. The one exception is a
-column that a patch (`metadata/patches/*.yaml`) adds to another module's table:
+column that a [patch](entities.md#fields-for-another-modules-entity) adds to another
+module's table:
 
-```yaml
-# modules/loyalty/metadata/patches/customer.yaml
-target: crm.Customer
-add_fields:
-  - name: loyalty_points
-    type: decimal
-    label: Loyalty points
+```python
+# modules/loyalty/src/erp_loyalty/definitions/customer.py
+class LoyalCustomer(EntityPatch):
+    target = "crm.Customer"
+
+    loyalty_points = Decimal()
 ```
 
 You write that step, but you need not work it out: while the column is missing,
@@ -523,7 +506,7 @@ A patch column follows the rules of a field, and four more. `erp modules check`,
   exist.
 - The column must be nullable or have a default, because the other module inserts
   rows without it. For a field the form requires, say
-  `column: { nullable: true }`.
+  `column=Stored(nullable=True)`.
 - Only one module can add a column of that name to the table.
 - `erp db check` compares the column with the patch: type, `NOT NULL`, default,
   options, foreign key and unique index. The only thing you may add yourself is an
