@@ -178,6 +178,16 @@ describe("CommandPalette", () => {
     expect(screen.queryByRole("dialog", { name: "Command palette" })).toBeNull();
   });
 
+  it("offers everyone their own pages", async () => {
+    const user = userEvent.setup();
+    renderPalette();
+    expect(await screen.findByRole("dialog", { name: "Command palette" })).toBeVisible();
+    expect(screen.getByRole("option", { name: /^Profile/ })).toBeVisible();
+    await user.type(screen.getByRole("combobox"), "my files");
+    await user.keyboard("{Enter}");
+    await waitFor(() => expect(screen.getByTestId("location")).toHaveTextContent("/app/files"));
+  });
+
   it("offers new-record items and closes on Escape", async () => {
     const user = userEvent.setup();
     renderPalette();

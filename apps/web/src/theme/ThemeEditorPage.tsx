@@ -1,4 +1,4 @@
-import { ApiError, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
+import { ApiError, saveFile, useI18n, useIsTenantAdmin, useSessionStore } from "@justerp/engine";
 import {
   Badge,
   Button,
@@ -95,14 +95,7 @@ function failureLabel(
 
 function exportJson(draft: ThemeOverride): void {
   const blob = new Blob([JSON.stringify(draft, null, 2)], { type: "application/json" });
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = `${draft.id === "" ? "theme" : draft.id}.theme.json`;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  URL.revokeObjectURL(url);
+  saveFile(blob, `${draft.id === "" ? "theme" : draft.id}.theme.json`);
 }
 
 /** {t("theme.live_preview")} of real components under the draft theme, in both modes. */

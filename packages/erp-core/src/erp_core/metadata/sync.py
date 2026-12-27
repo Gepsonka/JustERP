@@ -159,8 +159,6 @@ class PermissionRow:
     can_cancel: bool
     can_amend: bool
     can_email: bool
-    can_report: bool
-    can_import: bool
     can_export: bool
     can_print: bool
     can_share: bool
@@ -601,8 +599,6 @@ def _normalize_permission(
         can_cancel=flags["cancel"],
         can_amend=flags["amend"],
         can_email=flags["email"],
-        can_report=flags["report"],
-        can_import=flags["import"],
         can_export=flags["export"],
         can_print=flags["print"],
         can_share=flags["share"],
@@ -830,7 +826,7 @@ async def _sync_permissions(
         for record in await conn.fetch(
             "select id, entity_key, role, permlevel, if_owner, can_read, can_write,"
             " can_create, can_delete, can_submit, can_cancel, can_amend, can_email,"
-            " can_report, can_import, can_export, can_print, can_share,"
+            " can_export, can_print, can_share,"
             " can_set_user_permissions,"
             " is_active from meta.permission where module = $1",
             metadata.module,
@@ -852,8 +848,6 @@ async def _sync_permissions(
             row.can_cancel,
             row.can_amend,
             row.can_email,
-            row.can_report,
-            row.can_import,
             row.can_export,
             row.can_print,
             row.can_share,
@@ -882,8 +876,6 @@ async def _sync_permissions(
                 and bool(record["can_cancel"]) == row.can_cancel
                 and bool(record["can_amend"]) == row.can_amend
                 and bool(record["can_email"]) == row.can_email
-                and bool(record["can_report"]) == row.can_report
-                and bool(record["can_import"]) == row.can_import
                 and bool(record["can_export"]) == row.can_export
                 and bool(record["can_print"]) == row.can_print
                 and bool(record["can_share"]) == row.can_share
