@@ -543,13 +543,13 @@ async def amend_document(
     # The source stays as read until the copy commits; amends of it queue here.
     await _lock_version_for_action(engine, bundle, entity_key, document_id, expected=expected)
     spec = bundle.spec
-    # Stored NULLs never validate: the write model has no nullable fields
-    # in v0, so explicit nulls are rejected on create too. Amend mirrors
-    # create by copying only the values the document actually holds.
+    # Hooks count only the values the document holds as copied.
     source = {
         key: current[key] for key in spec.writable if key in current and current[key] is not None
     }
     validated = validate_write_values(entity_key, spec, source)
+    # What is empty on the original stays empty: its default does not come back.
+    validated |= {key: None for key in validated if key in current and current[key] is None}
     columns, custom = spec.split_storage(validated)
     base_name = str(current["name"])
     amended_name: str | None = None

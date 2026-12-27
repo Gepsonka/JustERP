@@ -63,6 +63,5 @@ export default defineFrontendModule({
       feature: "notifications.inbox",
     },
   ],
-  actions: [],
   navigation: [],
 });

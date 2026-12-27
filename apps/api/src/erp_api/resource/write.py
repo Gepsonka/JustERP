@@ -27,7 +27,7 @@ from erp_core.settings import (
     snapshot_from_stored,
 )
 
-from erp_api.models import get_write_spec
+from erp_api.models import WriteSpec, get_write_spec
 from erp_api.resource.attachments import (
     claim_attachment_fields,
     parse_attachment_claims,
@@ -60,6 +60,12 @@ from erp_api.resource.compiled import (
     reject_ledger_write,
     share_field_union,
     user_permission_link_defaults,
+)
+from erp_api.resource.emptying import (
+    emptied_fields,
+    empty_values,
+    refuse_empty,
+    still_empty,
 )
 from erp_api.resource.errors import (
     _column_types,
@@ -170,6 +176,8 @@ class RequestHookContext:
     #: sent on a create (issue #64), or what an amendment copied, tables with
     #: rows included (issue #436). A default may only fill the others.
     provided_fields: frozenset[str] = frozenset()
+    #: The fields this create or update empties: the client sent them as ``null``.
+    emptied_fields: frozenset[str] = frozenset()
     #: On an amendment, the header of the cancelled original as stored.
     amended_from: Mapping[str, Any] | None = None
     #: On a create, the rows the new document gets, by table field.
@@ -318,11 +326,8 @@ async def ensure_settings_document(
     )
     if row is not None:
         return UUID(str(row["id"]))
-    # An explicit null is not a valid plain-column value
-    # (`test_patch_null_for_plain_column_is_400` pins that), so only fields
-    # with a real compiled default join the seed body; the others stay
-    # NULL. Without this, a singleton with an optional field (an account
-    # link, a note) could never be created on first read.
+    # ``null`` would say that somebody emptied the field, so only fields with a
+    # real compiled default join the seed body; the others stay NULL.
     defaults = {
         name: value for name, value in settings_defaults(compiled).items() if value is not None
     }
@@ -428,6 +433,42 @@ async def load_settings_snapshot(engine: EngineHandle, entity_key: str) -> Any:
 # ---------------------------------------------------------------------------
 # Create (§11)
 # ---------------------------------------------------------------------------
+def provided_fields(values: Mapping[str, Any]) -> frozenset[str]:
+    """The fields a new document was given a value for."""
+    return frozenset(name for name, value in values.items() if value is not None and value != "")
+
+
+async def prepare_new_values(
+    engine: EngineHandle,
+    *,
+    entity_key: str,
+    compiled: CompiledEntity,
+    spec: WriteSpec,
+    values: Mapping[str, Any],
+) -> tuple[dict[str, Any], frozenset[str]]:
+    """What a new document holds before its hooks run, and which fields ``values`` empties.
+
+    Creating a document and checking one without a write share this, so the
+    check never refuses what a create accepts, or the other way round.
+    """
+    validated = validate_write_values(entity_key, spec, dict(values))
+    emptied = emptied_fields(spec, values)
+    validated |= empty_values(spec, emptied)
+    await validate_kernel_document(
+        entity_key, validated, services=engine.services, features=engine.features
+    )
+    user_rows = await engine.permissions.for_user_permissions(
+        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
+    )
+    if user_rows:
+        # Empty link fields take the caller's default permitted value (#92).
+        user_permission_link_defaults(compiled, validated, rows=user_rows)
+    await _validate_link_values(
+        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=validated
+    )
+    return validated, emptied
+
+
 async def create_document(
     engine: EngineHandle,
     entity_key: str,
@@ -469,25 +510,12 @@ async def create_document(
         key: value for key, value in values.items() if key not in spec.writable_child_targets
     }
     child_raw = {key: value for key, value in values.items() if key in spec.writable_child_targets}
-    validated = validate_write_values(entity_key, spec, parent_values)
-    await validate_kernel_document(
-        entity_key, validated, services=engine.services, features=engine.features
+    validated, emptied = await prepare_new_values(
+        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=parent_values
     )
+    emptied |= emptied_fields(spec, child_raw)
     prepared_children = await _prepare_child_rows(
         engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
-    )
-    user_rows = await engine.permissions.for_user_permissions(
-        engine.tx.connection, tenant_id=engine.tenant_id, user_id=engine.user_id
-    )
-    if user_rows:
-        # Empty link fields take the caller's default permitted value (#92).
-        user_permission_link_defaults(compiled, validated, rows=user_rows)
-    await _validate_link_values(
-        engine,
-        entity_key=entity_key,
-        compiled=compiled,
-        spec=spec,
-        values=validated,
     )
     for field_name, (child_bundle, rows) in prepared_children.items():
         for index, (_, row_values) in enumerate(rows):
@@ -520,9 +548,8 @@ async def create_document(
     )
     # Blank/null is the UI's "untouched" form value: country-pack defaults
     # may fill it exactly as if the client had omitted the field.
-    ctx.provided_fields = frozenset(
-        name for name, value in values.items() if value is not None and value != ""
-    )
+    ctx.provided_fields = provided_fields(values)
+    ctx.emptied_fields = emptied
     # Copies: the rows themselves are validated and stored as they are.
     ctx.new_rows = {
         name: tuple(MappingProxyType(copy.deepcopy(row_values)) for _, row_values in rows)
@@ -535,6 +562,8 @@ async def create_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
+    # Not before the hooks: one of them may fill what was left empty.
+    refuse_empty(spec, still_empty(spec, doc, emptied))
     if "name" in doc:
         raise errors.ValidationError(
             f"A hook or controller of {entity_key} set the name of a new document;"
@@ -696,6 +725,26 @@ async def patch_document(
         conflict.details["current_version"] = int(current["version"])
         raise conflict
 
+    # Before the values are checked: who may not write a field may not empty it
+    # either, and hears nothing else about it.
+    levels = _field_levels(compiled)
+    writable = set(
+        writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
+    )
+    # A write share on this document opens its level-0 fields (slice 1).
+    writable |= await share_field_union(
+        engine,
+        entity_key=entity_key,
+        compiled=compiled,
+        right="write",
+        document_id=document_id,
+    )
+    _reject_unwritable_fields(
+        entity_key,
+        {key: value for key, value in body.items() if key != "version"},
+        writable=writable,
+        known={name for name, _ in levels},
+    )
     parent_body = {
         key: value for key, value in body.items() if key not in spec.writable_child_targets
     }
@@ -720,30 +769,9 @@ async def patch_document(
         partial=True,
         shared=shared,
     )
-    levels = _field_levels(compiled)
-    writable = set(
-        writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
-    )
-    # A write share on this document opens its level-0 fields (slice 1).
-    writable |= await share_field_union(
-        engine,
-        entity_key=entity_key,
-        compiled=compiled,
-        right="write",
-        document_id=document_id,
-    )
-    _reject_unwritable_fields(
-        entity_key,
-        {key: value for key, value in body.items() if key != "version"},
-        writable=writable,
-        known={name for name, _ in levels},
-    )
-    cleared_attachments = {
-        field_name
-        for field_name in spec.attachment_fields
-        if field_name in body and body[field_name] is None
-    }
-    if not validated and not prepared_children and not cleared_attachments:
+    emptied = emptied_fields(spec, body)
+    validated |= empty_values(spec, emptied)
+    if not validated and not prepared_children:
         raise errors.ValidationError(
             f"PATCH {entity_key} carries no changes",
             field_errors=[
@@ -761,7 +789,7 @@ async def patch_document(
         attachment_claims = parse_attachment_claims(
             validated, set(spec.attachment_fields), spec.field_types
         )
-        for field_name in cleared_attachments:
+        for field_name in emptied & set(spec.attachment_fields):
             attachment_claims[field_name] = []
     await _validate_link_values(
         engine,
@@ -770,6 +798,7 @@ async def patch_document(
         spec=spec,
         values=validated,
         existing=current,
+        emptied=emptied,
     )
     for field_name, (child_bundle, rows) in prepared_children.items():
         child_existing = await _child_link_existing(
@@ -798,6 +827,7 @@ async def patch_document(
         user_id=engine.user_id,
         engine=engine,
         document_id=document_id,
+        emptied_fields=emptied,
     )
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
@@ -806,6 +836,8 @@ async def patch_document(
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_update", doc, ctx, controller=controller)
+    # Not before the hooks: one of them may fill what was emptied.
+    refuse_empty(spec, still_empty(spec, doc, emptied))
 
     stored_columns, stored_custom = spec.split_storage(
         {k: v for k, v in doc.items() if k in spec.writable}
@@ -884,6 +916,9 @@ async def patch_document(
     changed = {**columns, **custom}
     for field_name, (_, rows) in prepared_children.items():
         changed[field_name] = [values for _, values in rows]
+    document = await read_document(engine, entity_key, document_id)
+    # A hook may have filled an emptied field: the event says what is stored.
+    changed |= {name: document[name] for name in emptied if name in document}
     await _flush_hook_side_effects(
         engine,
         ctx,
@@ -893,4 +928,4 @@ async def patch_document(
         changed=changed,
         version=int(updated["version"]),
     )
-    return await read_document(engine, entity_key, document_id)
+    return document

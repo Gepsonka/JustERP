@@ -134,6 +134,9 @@ def build_values(
     Unmapped columns are ignored (the wizard shows them, the run skips
     them). Coercion failures are collected per field, never raised, so
     one bad cell does not hide the next.
+
+    An empty cell is left out, so an update keeps the stored value: files are
+    full of blank cells that nobody meant as "empty this field".
     """
     values: dict[str, Any] = {}
     errors: list[dict[str, str]] = []

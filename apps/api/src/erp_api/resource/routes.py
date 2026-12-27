@@ -45,6 +45,7 @@ from erp_api.resource.comments import (
     patch_comment,
 )
 from erp_api.resource.common import _LIST_LIMIT_DEFAULT, _SEARCH_LIMIT_DEFAULT, _json_body
+from erp_api.resource.emptying import NEEDS_VALUE_RESPONSE
 from erp_api.resource.lifecycle import (
     amend_document,
     cancel_document,
@@ -622,6 +623,7 @@ async def delete_resource(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity or document"},
         409: {"description": "Stale version or non-editable document"},
+        422: NEEDS_VALUE_RESPONSE,
     },
 )
 async def patch_resource(
@@ -634,6 +636,9 @@ async def patch_resource(
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> JSONResponse:
     """Patch a document; the body must carry the current ``version`` (§11).
+
+    A field that is not sent stays as it is; ``null`` empties an optional
+    field, also in a table row, and its default does not come back.
 
     ``If-Match"`` is accepted as an alias for the body ``version`` (issue
     #104): a lone ``If-Match: "3"`` guards the write, and when both are

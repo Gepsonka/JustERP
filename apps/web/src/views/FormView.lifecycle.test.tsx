@@ -629,6 +629,28 @@ describe("<FormView> document lifecycle", () => {
     expect(screen.getByText("Draft")).toBeInTheDocument();
   });
 
+  it("shows at the field what an action found empty", async () => {
+    const state = freshState(0);
+    state.failNextAction = {
+      status: 422,
+      body: {
+        title: "Unprocessable",
+        detail: "Must not be empty: Phone.",
+        errors: [{ field: "phone", code: "required", message: "This field is required." }],
+      },
+    };
+    useOrderBackend(state);
+    const user = userEvent.setup();
+    renderForm("rec-1");
+
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
+    await user.click(await screen.findByRole("button", { name: "Submit" }));
+
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Phone/)).toHaveAccessibleDescription(/This field is required/),
+    );
+  });
+
   const STOCK = "inventory.StockLedgerEntry posting refused: qty balance would go negative";
   const PERIOD = "GL posting refused: posting date 2026-02-03 falls in a closed period";
   const REQUIRED = "Invalid document: bank is required";

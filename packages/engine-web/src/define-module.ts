@@ -70,37 +70,6 @@ export interface FrontendRoute {
   feature?: string;
 }
 
-/** The user an action's `visible` predicate receives. */
-export interface FrontendActionUser {
-  id: string;
-  roles: string[];
-  hasRole: (role: string) => boolean;
-}
-
-/** Minimal shell API an action's `run` receives. Extended by the renderer. */
-export interface FrontendActionApi {
-  openDialog: (dialog: string, params?: Record<string, unknown>) => void;
-  notify: (message: string) => void;
-}
-
-/** An extra button on a document (form menu, list row, ...). */
-export interface FrontendAction {
-  /** Entity the action applies to, e.g. `test.Customer`. */
-  entity: string;
-  /** Button label shown to the user. */
-  label: string;
-  /** Where the button appears, e.g. `form.menu`. */
-  placement: string;
-  /**
-   * Feature id gating this action. Hidden while unavailable (§9.12).
-   */
-  feature?: string;
-  /** Pure predicate deciding visibility. Defaults to always visible. */
-  visible?: (doc: unknown, user: FrontendActionUser) => boolean;
-  /** Effect run on click. Destructive actions must confirm first. */
-  run: (doc: unknown, api: FrontendActionApi) => void | Promise<void>;
-}
-
 /** A navigation entry contributed to the app shell menu. */
 export interface FrontendNavigationEntry {
   /** Menu section, e.g. `Sales`. */
@@ -132,12 +101,10 @@ export interface FrontendModule {
   name: string;
   /** Widget overrides keyed by `entity.field`, e.g. `test.Customer.loyalty_tier`. */
   widgets?: Record<string, WidgetComponent>;
-  /** Slot contributions keyed by standard slot name (see {@link STANDARD_SLOT_NAMES}). */
+  /** Contributions keyed by slot name; {@link STANDARD_SLOT_NAMES} lists every place there is. */
   slots?: Record<string, SlotComponent | SlotComponent[]>;
   /** Pages contributed by the module. Paths must be unique. */
   routes?: FrontendRoute[];
-  /** Document actions. `entity` + `placement` + `label` must be unique. */
-  actions?: FrontendAction[];
   /** Navigation entries. Paths must be unique. */
   navigation?: FrontendNavigationEntry[];
 }

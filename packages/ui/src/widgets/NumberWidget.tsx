@@ -8,6 +8,7 @@ import {
   parseDecimalInput,
   unitPriceFractionDigits,
   type WidgetProps,
+  needsValue,
 } from "@justerp/engine";
 import type { JSX } from "react";
 import { Input } from "../components/ui/input.js";
@@ -142,8 +143,8 @@ export function NumberWidget(
             inputMode="decimal"
             value={input.text}
             placeholder={def.options?.placeholder ?? undefined}
-            required={def.required}
-            aria-required={def.required}
+            required={needsValue(def)}
+            aria-required={needsValue(def)}
             aria-invalid={error !== undefined}
             aria-describedby={describedBy}
             disabled={locked}

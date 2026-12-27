@@ -1,22 +1,17 @@
 import {
   type FieldDef,
-  choiceList,
   decimalEditText,
   decimalStringFromValue,
   fieldLabel,
+  needsValue,
 } from "@justerp/engine";
 import { type ComponentType, type JSX, createElement } from "react";
 import { cn } from "../cn.js";
 import { Checkbox } from "../components/ui/checkbox.js";
 import { Input } from "../components/ui/input.js";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "../components/ui/select.js";
 import { useUiText } from "../text.js";
+import { ChoiceSelect } from "./ChoiceSelect.js";
+import { dropHalfDate } from "./DateWidgets.js";
 import { decimalKind, formatFieldValue } from "./field-display.js";
 import { FieldText } from "./FieldText.js";
 import { formatInt, parseTypedInt, toInteger } from "./IntWidget.js";
@@ -199,7 +194,7 @@ function NumberInput({
         size={1}
         className={cn(CONTROL, "col-start-1 row-start-1 text-end", invalid && INVALID)}
         aria-label={label}
-        aria-required={column.required}
+        aria-required={needsValue(column)}
         aria-invalid={invalid}
         aria-describedby={describedBy}
         value={draft.text}
@@ -239,11 +234,12 @@ function PlainInput({
       type={type}
       className={cn(CONTROL, invalid && INVALID)}
       aria-label={label}
-      aria-required={column.required}
+      aria-required={needsValue(column)}
       aria-invalid={invalid}
       aria-describedby={describedBy}
       value={typeof value === "string" || typeof value === "number" ? value : ""}
       onChange={(event) => onChange(event.target.value === "" ? null : event.target.value)}
+      onBlur={dropHalfDate}
     />
   );
 }
@@ -257,26 +253,15 @@ function SelectCell({
   onChange,
 }: GridCellProps): JSX.Element {
   return (
-    <Select
-      value={typeof value === "string" ? value : ""}
-      onValueChange={(next) => onChange(next === "" ? null : next)}
-    >
-      <SelectTrigger
-        aria-label={label}
-        aria-invalid={invalid}
-        aria-describedby={describedBy}
-        className={cn(CONTROL, invalid && INVALID)}
-      >
-        <SelectValue placeholder="—" />
-      </SelectTrigger>
-      <SelectContent>
-        {choiceList(column).map((choice) => (
-          <SelectItem key={choice.value} value={choice.value}>
-            {choice.label}
-          </SelectItem>
-        ))}
-      </SelectContent>
-    </Select>
+    <ChoiceSelect
+      def={column}
+      value={value}
+      onChange={onChange}
+      aria-label={label}
+      aria-invalid={invalid}
+      aria-describedby={describedBy}
+      className={cn(CONTROL, invalid && INVALID)}
+    />
   );
 }
 
@@ -298,7 +283,7 @@ function LinkCell({
       ariaLabel={label}
       appearance="cell"
       advanceOnPick
-      required={column.required}
+      required={needsValue(column)}
       locked={false}
       error={invalid ? "" : undefined}
       placeholder={column.options?.placeholder ?? t("ui.link.search")}

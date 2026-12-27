@@ -87,6 +87,10 @@ async function installBackend(page: Page, { language }: SliceBackend): Promise<v
   // Home-page chart candidates resolve metadata per navigation entry
   // (issue #306): the aggregate endpoint feeds the chart cards, so answer
   // it empty like the record specs' backends do.
+  // Reporting's card on the start page asks what the person may read.
+  await page.route("**/api/v1/meta/reporting.*", async (route) =>
+    json(route, 200, { caller_rights: { create: false } }),
+  );
   await page.route("**/api/v1/meta/crm.Customer", async (route) =>
     json(route, 200, {
       key: "crm.Customer",

@@ -308,7 +308,7 @@ Every `INSERT`, `UPDATE` and `DELETE` on kernel and module tables goes through o
 - **No hooks, no cost.** A table without hooks pays nothing: no pre-read, one statement per batch. With hooks, the old rows come from one locked `SELECT` per batch (`FOR NO KEY UPDATE`, the lock of the `UPDATE` itself; `FOR UPDATE` for a delete). Hot paths stay set-based: ledger posting is one entry insert and one balance upsert per posting, and tests pin those statement counts.
 - **One escape hatch.** Statements the API cannot express (`INSERT ... SELECT`, a sub-select purge, a deliberate write across all tenants with `all_tenants=True`) go through `raw_write(conn, table, sql, ..., op=..., pre_read=...)`. It returns whatever the statement returns; when the table has hooks it requires `RETURNING *` and a pre-read predicate and still fires them (raw inserts and upserts run in a savepoint, so a raising hook undoes them). Every use is listed with a reason in `tools/ci/raw_write_allowlist.toml`.
 - **CI guard.** `tools/ci/check_raw_writes.py` reuses the tenant guard's SQL folding and fails on `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` and `COPY ... FROM` literals (and the asyncpg COPY helpers) outside `erp_core.data`; migrations are `.sql` files and out of scope.
-- **Modules and tests.** Modules reach the layer through `erp_core.sdk` (SDK 1.1.0; 1.2.0 adds `register_document_rules`; 1.3.0 adds `audit_table`, `unaudit_table`, `audit_scrub`; 1.4.0 adds `queue_send`, `QueueError`, `publishing_transaction`; 1.5.0 adds `member_emails`, the only sign-in data modules read: modules never import `erp_core.identity`, which also ends sessions; 1.6.0 adds `skip_workflow` to `submit_document` and `cancel_document`, section 16; 1.7.0 adds `provided_fields`, `amended_from`, `features` and `services` to `HookContext`, section 10.3; 1.8.0 adds `sees_every_row` to `erp_core.sdk.query`, section 15.3; 1.9.0 adds the `before_transition` document hook, section 16; 1.10.0 adds `order_sql` to `SortPlan`; 1.11.0 adds `new_rows` to `HookContext`, section 10.3). `erp_core.testing.InMemoryTables` is the in-memory double: the same write functions, validation, tenant scoping, hook batches and rollback on failure without Postgres, checked against Postgres by a parity test. It models the key, declared `unique` sets and `defaults`, not types, CHECK or foreign keys.
+- **Modules and tests.** Modules reach the layer through `erp_core.sdk` (SDK 1.1.0; 1.2.0 adds `register_document_rules`; 1.3.0 adds `audit_table`, `unaudit_table`, `audit_scrub`; 1.4.0 adds `queue_send`, `QueueError`, `publishing_transaction`; 1.5.0 adds `member_emails`, the only sign-in data modules read: modules never import `erp_core.identity`, which also ends sessions; 1.6.0 adds `skip_workflow` to `submit_document` and `cancel_document`, section 16; 1.7.0 adds `provided_fields`, `amended_from`, `features` and `services` to `HookContext`, section 10.3; 1.8.0 adds `sees_every_row` to `erp_core.sdk.query`, section 15.3; 1.9.0 adds the `before_transition` document hook, section 16; 1.10.0 adds `order_sql` to `SortPlan`; 1.11.0 adds `new_rows` to `HookContext`, section 10.3; 1.13.0 adds `emptied_fields` to it, section 11). `erp_core.testing.InMemoryTables` is the in-memory double: the same write functions, validation, tenant scoping, hook batches and rollback on failure without Postgres, checked against Postgres by a parity test. It models the key, declared `unique` sets and `defaults`, not types, CHECK or foreign keys.
 - **Audit (#357).** The audit trail is a kernel after-write hook on every audited table (`erp_core.kernel.audit`), its catalogue part a catalog loader; foreign-key cascades are audited from the parent's delete hook.
 - **Module guards (#359).** The accounting, payments and webhooks triggers are module-owned after-write hooks, registered in each module's `register()`: balanced vouchers, posting guards and the account, fiscal-year and period guards (`erp_accounting.guards`), the allocation guard and the matched statement line lock (`erp_payments.guards`), and the subscription cleanup (`erp_webhooks.cleanup`). Each checks its batch with a few set-based queries, takes row locks where the trigger relied on statement atomicity (payments `FOR UPDATE` before summing allocations, fiscal-year rows before period checks, periods `FOR SHARE` before posting; the fiscal-year overlap check locks the tenant's `core.tenant` row `FOR NO KEY UPDATE`, because the year rows it races with may not exist yet; no advisory locks), reads other modules only through their services, and refuses with the same API error the trigger produced. The base currency (#443) is guarded on the tenant's `invoicing.invoice_settings` row: accounting's before-insert hook on `gl_entry` asks Invoicing, through its service, to store the currency in force, and Invoicing's own hook on the settings (`erp_invoicing.ledger_currency`, for every tenant, because a configuration apply writes the settings of a disabled module too) refuses a change once the ledger has entries. A posting holds the row `FOR SHARE` (the one that stores the currency `FOR NO KEY UPDATE`), before any ledger lock, and a change holds it `FOR NO KEY UPDATE`, so each sees what the other did. The USD default counts as nobody's choice: only invoices and payments, which show their base currency, store it.
 - **Kernel access and tenancy guards (#360).** Kernel write hooks (`module=None`) in `erp_core.kernel.access_guards`, registered by `register_kernel_guards()` at API, worker and CLI startup and when `erp_core.tables` is imported (every guarded table is declared there), replace the former triggers: a tenant gets `Administrator` and `System Manager` on creation; the first grant creates the `core.tenant_member` row; a changed role-profile bundle or assignment resyncs the profile-derived grants (set-based, through the write layer); grants, bundles, assignments and document shares reference their own tenant's roles, profiles and users; the `Administrator` role cannot be removed or renamed; one rule holds for every administrator role (`Administrator`, legacy `Tenant Admin`): a change that removes or moves a grant, deactivates a holder, or deletes a role profile or user (whose foreign keys cascade their grants) must leave the role, if it had an active holder, a grant held by an active member, checked under a lock on the tenant's administrator role rows that membership routes take first, so concurrent changes serialize (a deadlock or serialization failure that still reaches the API answers a retryable 409); and no `meta.tenant_module` row may name `core`. Cascaded rows never reach the hooks, so the deleted parent is guarded instead; deleting a tenant stays unguarded.
@@ -1259,6 +1259,10 @@ See Section 14.
 
 The client sends the `version` it loaded. The update statement includes `WHERE id = :id AND version = :version` and increments `version`. Zero rows updated means someone else saved first: return **409 Conflict** with the latest version so the UI can show a merge prompt.
 
+### Emptying a field
+
+A field that is not sent stays; `null` empties it, on documents, settings and rows, for every field type (`erp_api/resource/emptying.py`, issue #449). The default does not come back. A required field answers `422` with its label. A column that is `NOT NULL` because its field has a default stores the empty value of its type if that is the default (0, off, no text); otherwise it is refused too, on a document only after the hooks, since one may fill it. The compiled metadata marks such a field `needs_value`, so the form shows it like a required one. Hooks tell "emptied" from "not sent" by `ctx.emptied_fields`.
+
 ### Submit / cancel
 
 - An entity with an approval workflow has no plain submit, and no plain cancel if the workflow cancels: its transitions do both (section 16).
@@ -1676,7 +1680,7 @@ export function FormView({ entity, id }: { entity: string; id?: string }) {
 
   return (
     <FormProvider {...form}>
-      <Slot name={`${entity}.form.header`} doc={doc.data} />
+      <Slot name={`${entity}.form.actions`} doc={doc.data} />
       <LayoutNode node={meta.views.form.layout} meta={meta} />
       <Slot name={`${entity}.form.footer`} doc={doc.data} />
     </FormProvider>
@@ -1719,6 +1723,7 @@ function FieldNode({ field, meta }: FieldNodeProps) {
 ```ts
 // modules/loyalty/frontend/src/index.ts
 import { defineFrontendModule } from "@justerp/engine";
+import { AdjustPointsButton } from "./widgets/AdjustPointsButton";
 import { LoyaltyBadge } from "./widgets/LoyaltyBadge";
 import { PointsHistory } from "./widgets/PointsHistory";
 import { LoyaltyDashboard } from "./pages/LoyaltyDashboard";
@@ -1733,24 +1738,14 @@ export default defineFrontendModule({
 
   // Inject components into named slots
   slots: {
-    "crm.Customer.form.sidebar": [PointsHistory],
-    "sales.SalesOrder.list.toolbar": [],
+    "crm.Customer.form.footer": PointsHistory,
+    // Buttons on documents
+    "crm.Customer.form.actions": AdjustPointsButton,
   },
 
   // New pages
   routes: [
     { path: "/loyalty", component: LoyaltyDashboard, permission: "loyalty.PointEntry:read" },
-  ],
-
-  // Extra buttons on documents
-  actions: [
-    {
-      entity: "crm.Customer",
-      label: "Adjust points",
-      placement: "form.menu",
-      visible: (doc, user) => user.hasRole("Loyalty Manager"),
-      run: (doc, api) => api.openDialog("loyalty.AdjustPoints", { customer: doc.id }),
-    },
   ],
 
   // Navigation entries
@@ -1760,7 +1755,7 @@ export default defineFrontendModule({
 
 **Icons:** `icon` values are [Lucide](https://lucide.dev) icon names (PascalCase, as exported by `lucide-react`). `@justerp/ui` resolves a name to a component and falls back to a neutral icon for an unknown name, so a typo never breaks a page. `lucide-react` is the only icon set in the codebase (ISC license, allowed by `license-policy.toml`).
 
-**Standard slot names:** `{entity}.form.header`, `.form.sidebar`, `.form.footer`, `.form.actions`, `.form.tab:{tab_id}`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.navbar.right`.
+**Standard slot names:** `{entity}.form.footer`, `.form.actions`, `.list.toolbar`, `.list.row_actions`, `app.dashboard.widgets`, `app.header.actions`, `app.mobile.tabs`. The app renders every one of them, and the registry refuses any other name or an unknown key of the definition, so nothing a module registers stays invisible. `{entity}` may stand for one record type or, written literally, for all of them.
 
 ### 17.5 Loading frontend modules
 
@@ -2181,24 +2176,14 @@ async def create_inspections(
 ```ts
 // modules/quality/frontend/src/index.ts
 import { defineFrontendModule } from "@justerp/engine";
+import { CreateInspectionsButton } from "./widgets/CreateInspectionsButton";
 import { QualityStatusBadge } from "./widgets/QualityStatusBadge";
 
 export default defineFrontendModule({
   name: "quality",
   widgets: { "inventory.StockEntry.quality_status": QualityStatusBadge },
-  actions: [
-    {
-      entity: "inventory.StockEntry",
-      label: "Create inspections",
-      placement: "form.primary",
-      visible: (doc) => doc.docstatus === 0 && doc.purpose === "Material Receipt",
-      run: async (doc, api) => {
-        const res = await api.post(`/m/quality/stock-entry/${doc.id}/create-inspections`);
-        api.toast(`Created ${res.created.length} inspection(s)`);
-        api.refresh();
-      },
-    },
-  ],
+  // Shows on a draft of a material receipt; calls the route of step 7.
+  slots: { "inventory.StockEntry.form.actions": CreateInspectionsButton },
   navigation: [
     { section: "Stock", label: "Quality Inspections", path: "/app/quality.QualityInspection" },
   ],

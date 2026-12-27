@@ -62,9 +62,6 @@ export {
   workflowStateDef,
 } from "./workflows.js";
 export type {
-  FrontendAction,
-  FrontendActionApi,
-  FrontendActionUser,
   FrontendModule,
   FrontendNavigationEntry,
   FrontendRoute,
@@ -189,7 +186,7 @@ export {
   recordDocLines,
   useModuleRoute,
 } from "./record-actions.js";
-export type { RecordActionSlotProps } from "./record-actions.js";
+export type { RecordActionSlotProps, RowActionSlotProps } from "./record-actions.js";
 export {
   accessKeys,
   activityKeys,
@@ -215,7 +212,7 @@ export type { NavigationResponse, NavigationSection } from "./navigation.js";
 export { parseRealtimeHint } from "./realtime.js";
 export type { RealtimeHint } from "./realtime.js";
 export { choiceLabel, choiceList } from "./choices.js";
-export { buildZodSchema } from "./schema.js";
+export { buildZodSchema, needsValue } from "./schema.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, createApiClient, newIdempotencyKey } from "./api-client.js";
 export type {
@@ -264,6 +261,7 @@ export {
   readModuleFile,
   sendModuleRequest,
   useMayCreate,
+  useMayRead,
 } from "./module-request.js";
 export type { ModuleFile } from "./module-request.js";
 export { useIsTenantAdmin, useIsPlatformAdmin, useSessionStore } from "./store/session.js";

@@ -5,6 +5,5 @@ export default defineFrontendModule({
   widgets: {},
   slots: {},
   routes: [],
-  actions: [],
   navigation: [],
 });

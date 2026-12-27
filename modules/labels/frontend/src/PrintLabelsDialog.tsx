@@ -135,6 +135,7 @@ function PrintForm({
             name: "template",
             type: "select",
             label: t("labels.print.template"),
+            required: true,
             options: {
               choices: templates.map((item) => ({
                 value: item.key,
@@ -237,6 +238,7 @@ function PrintRows({
                 name: "stock",
                 type: "select",
                 label: t("labels.print.stock"),
+                required: true,
                 options: {
                   choices: stocks.map((item) => ({ value: item.id, label: item.title })),
                 },
@@ -253,6 +255,7 @@ function PrintRows({
                 name: "output",
                 type: "select",
                 label: t("labels.print.output"),
+                required: true,
                 options: {
                   choices: Object.keys(OUTPUTS).map((key) => ({
                     value: key,

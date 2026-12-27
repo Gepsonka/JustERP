@@ -7,7 +7,7 @@ enablement guard, so the routes below only declare their own grants
 
 Format management is Tenant Admin work (``write`` on
 ``printing.PrintFormat``); members read. Rendering a document needs the
-document's own ``read`` and ``print`` grants — record rules and field
+document's own ``read`` and ``print`` grants and nothing else — record rules and field
 permissions apply through the single read path (:func:`read_document`),
 so a hidden or foreign-tenant document reads as 404, and what is printed
 contains exactly what the caller was allowed to see. Module
@@ -35,16 +35,18 @@ from erp_core import errors
 from erp_core.child_process import ChildBusyError, ChildError
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import require_permission
+from erp_core.permissions import PermissionStore, require_module_allowed, require_permission
 from erp_core.sdk import (
     NOW,
     EngineHandle,
     EngineRegistries,
     Increment,
+    ensure_any_grant,
     get_engine_registries,
     insert,
     insert_many,
     list_documents,
+    permission_bundle,
     read_document,
     update,
 )
@@ -98,14 +100,30 @@ __all__ = ["router"]
 
 
 FORMAT = PRINT_FORMAT_KEY
-JOB = "printing.PrintJob"
 
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 ReadFormat = Annotated[RequestContext, Depends(require_permission(FORMAT, "read"))]
 WriteFormat = Annotated[RequestContext, Depends(require_permission(FORMAT, "write"))]
 DeleteFormat = Annotated[RequestContext, Depends(require_permission(FORMAT, "delete"))]
-ReadJob = Annotated[RequestContext, Depends(require_permission(JOB, "read"))]
+
+
+async def _may_use_printing(ctx: CurrentContext, tx: TransactionContext) -> RequestContext:
+    """Refuse people whose module profile blocks printing; no right on formats is needed.
+
+    What they may print is decided by the document's own rights in the route.
+    """
+    await require_module_allowed(
+        tx,
+        PermissionStore(),
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        entity_key=FORMAT,
+    )
+    return ctx
+
+
+Printer = Annotated[RequestContext, Depends(_may_use_printing)]
 
 
 async def _require_render_available(tx: TransactionContext) -> None:
@@ -258,6 +276,14 @@ class FieldInfo(BaseModel):
     type: str
 
 
+class FormatChoice(BaseModel):
+    """One format a person can print a document with."""
+
+    id: UUID
+    title: str
+    is_default: bool
+
+
 class FormatVersionOut(BaseModel):
     """One immutable format version: everything that decides what a print looks like."""
 
@@ -313,6 +339,8 @@ class BatchRenderRequest(BaseModel):
     entity: str = Field(min_length=1, max_length=300)
     document_ids: list[UUID] = Field(min_length=1, max_length=2000)
     mode: str = Field(default="combined")
+    #: Left out: the default format of the entity.
+    format_id: UUID | None = None
 
 
 class ListRenderRequest(BaseModel):
@@ -403,6 +431,20 @@ async def _load_format_or_404(tx: TransactionContext, ctx: CurrentContext, forma
         raise errors.NotFound(f"unknown print format {format_id}") from exc
 
 
+async def _formats_in_use(
+    tx: TransactionContext, tenant_id: UUID, entity_key: str
+) -> list[asyncpg.Record]:
+    """The enabled formats of an entity; the first is what a print uses by itself."""
+    rows: list[asyncpg.Record] = await tx.connection.fetch(
+        "SELECT id, title, is_default, template_version FROM printing.print_format"
+        " WHERE tenant_id = $1 AND entity_key = $2 AND NOT disabled AND deleted_at IS NULL"
+        " ORDER BY is_default DESC, modified_at DESC, id",
+        tenant_id,
+        entity_key,
+    )
+    return rows
+
+
 async def _change_format(
     tx: TransactionContext, ctx: CurrentContext, format_id: UUID, values: Mapping[str, Any]
 ) -> Any:
@@ -430,10 +472,10 @@ async def _change_format(
 async def _read_document_snapshot(
     engine: EngineHandle, entity_key: str, document_id: UUID
 ) -> dict[str, Any]:
-    """Load the permission-filtered snapshot (404 when hidden or foreign)."""
+    """Load the permission-filtered snapshot (404 when hidden or foreign, 403 without the right)."""
     try:
         return await read_document(engine, entity_key, document_id)
-    except errors.NotFound:
+    except (errors.NotFound, errors.PermissionDenied):
         raise
     except errors.DomainError as exc:
         raise errors.ValidationError(f"cannot print {entity_key}: {exc}") from exc
@@ -703,6 +745,23 @@ async def _template_context(
     )
 
 
+async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> bool:
+    """Require ``read`` on print formats, or ``print`` on the document to preview.
+
+    Returns whether the caller reads formats, so may see a disabled one.
+    """
+    try:
+        await ensure_any_grant(
+            await permission_bundle(engine, FORMAT), engine=engine, entity_key=FORMAT, right="read"
+        )
+    except errors.PermissionDenied:
+        if body.document_id is None:
+            raise
+        await require_print(engine, body.entity, document_id=body.document_id)
+        return False
+    return True
+
+
 async def _page_on_screen(
     format_row: Mapping[str, Any], context: Mapping[str, Any], tenant_id: UUID
 ) -> str:
@@ -714,7 +773,10 @@ async def _page_on_screen(
     except (TemplateStoppedError, ChildError, ChildBusyError) as exc:
         raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
-        raise errors.ValidationError(f"template error: {exc}") from exc
+        unfit = errors.ValidationError(f"template error: {exc}")
+        # The editor shows the technical text, a Print window its own.
+        unfit.details = {"reason": "template_error"}
+        raise unfit from exc
 
 
 def _job_out(row: Any) -> JobOut:
@@ -856,6 +918,36 @@ async def format_fields(
 
 
 @router.get(
+    "/formats/choices",
+    response_model=list[FormatChoice],
+    summary="Formats the caller can print with",
+    operation_id="printing_format_choices",
+)
+async def format_choices(
+    ctx: Printer,
+    tx: TransactionContext,
+    registries: RegistriesContext,
+    entity: Annotated[str, Query(max_length=300)],
+    document_id: Annotated[UUID | None, Query()] = None,
+) -> list[FormatChoice]:
+    """The formats in use for ``entity``, the default first, for a Print button.
+
+    Empty without the ``print`` right on the entity, or on the document when
+    ``document_id`` is given: the button then has nothing to offer. Reading
+    print formats is not needed; the templates stay out of the answer.
+    """
+    engine = _engine(ctx, tx, registries)
+    try:
+        await require_print(engine, entity, document_id=document_id)
+    except errors.PermissionDenied:
+        return []
+    return [
+        FormatChoice(id=row["id"], title=row["title"], is_default=row["is_default"])
+        for row in await _formats_in_use(tx, engine.tenant_id, entity)
+    ]
+
+
+@router.get(
     "/formats/{format_id}",
     response_model=PrintFormatOut,
     summary="Get a print format",
@@ -928,7 +1020,7 @@ async def delete_format(ctx: DeleteFormat, tx: TransactionContext, format_id: UU
     operation_id="printing_preview_format",
 )
 async def preview_format(
-    ctx: ReadFormat,
+    ctx: Printer,
     tx: TransactionContext,
     registries: RegistriesContext,
     format_id: UUID,
@@ -938,11 +1030,16 @@ async def preview_format(
 
     Pass ``document_id`` for real data (the document's ``read`` grant
     applies; hidden rows read as 404) or ``sample: true`` for generated
-    placeholder data. Disabled formats still preview: the editor edits
-    them before re-enabling. Rendering stops when the caller hangs up.
+    placeholder data. Who may read formats may preview, disabled ones too: the
+    editor edits them before re-enabling. So may who may print the document,
+    for they see the same page on paper, but not with a disabled format.
+    Rendering stops when the caller hangs up.
     """
     engine = _engine(ctx, tx, registries)
+    reads_formats = await _require_preview(engine, body)
     format_row = await _load_format_or_404(tx, ctx, format_id)
+    if format_row["disabled"] and not reads_formats:
+        raise errors.ConflictError("this print format is disabled")
     if body.entity != str(format_row["entity_key"]):
         raise errors.ValidationError(f"format is for {format_row['entity_key']}, not {body.entity}")
     if body.document_id is not None:
@@ -967,7 +1064,7 @@ async def preview_format(
     operation_id="printing_render_document",
 )
 async def render_document(
-    ctx: ReadFormat,
+    ctx: Printer,
     tx: TransactionContext,
     registries: RegistriesContext,
     format_id: UUID,
@@ -1073,7 +1170,7 @@ async def _live_job(tx: TransactionContext, tenant_id: UUID, same: Mapping[str, 
     operation_id="printing_get_job",
 )
 async def get_job(
-    ctx: ReadJob, tx: TransactionContext, registries: RegistriesContext, job_id: UUID
+    ctx: Printer, tx: TransactionContext, registries: RegistriesContext, job_id: UUID
 ) -> JobOut:
     """Job status with a presigned download when done (own jobs, admins all).
 
@@ -1158,7 +1255,7 @@ async def restore_version(
     operation_id="printing_format_html",
 )
 async def format_html(
-    ctx: ReadFormat,
+    ctx: Printer,
     tx: TransactionContext,
     registries: RegistriesContext,
     format_id: UUID,
@@ -1234,7 +1331,7 @@ async def list_logs(
     operation_id="printing_render_list",
 )
 async def render_list(
-    ctx: ReadFormat,
+    ctx: Printer,
     tx: TransactionContext,
     registries: RegistriesContext,
     body: ListRenderRequest,
@@ -1311,7 +1408,7 @@ async def render_list(
     operation_id="printing_render_batch",
 )
 async def render_batch(
-    ctx: ReadFormat,
+    ctx: Printer,
     tx: TransactionContext,
     registries: RegistriesContext,
     body: BatchRenderRequest,
@@ -1324,7 +1421,9 @@ async def render_batch(
     ``notifications.send`` follows with ``fallback="skip"``). Requires
     ``read`` and ``print`` on the entity; every snapshot is pinned at
     request time, so fields above the caller's level never render —
-    including in batches. Bounded by ``MAX_BATCH_DOCUMENTS`` (500).
+    including in batches. ``format_id`` picks an enabled format of the
+    entity; without it the default prints. Bounded by
+    ``MAX_BATCH_DOCUMENTS`` (500).
     """
     if body.mode not in ("combined", "zip"):
         raise errors.ValidationError(f"invalid mode {body.mode!r}: expected 'combined' or 'zip'")
@@ -1333,27 +1432,18 @@ async def render_batch(
             f"batch has {len(body.document_ids)} documents"
             f" (at most {MAX_BATCH_DOCUMENTS}): split the selection"
         )
-    # The format is resolved from the entity default: callers pick
-    # documents, not templates. Disabled formats never render.
-    default_format = await tx.connection.fetchrow(
-        "SELECT id, template_version FROM printing.print_format"
-        " WHERE tenant_id = $1 AND entity_key = $2 AND is_default"
-        " AND NOT disabled AND deleted_at IS NULL ORDER BY modified_at DESC LIMIT 1",
-        UUID(ctx.tenant_id),
-        body.entity,
-    )
-    if default_format is None:
-        default_format = await tx.connection.fetchrow(
-            "SELECT id, template_version FROM printing.print_format"
-            " WHERE tenant_id = $1 AND entity_key = $2 AND NOT disabled"
-            " AND deleted_at IS NULL ORDER BY modified_at DESC LIMIT 1",
-            UUID(ctx.tenant_id),
-            body.entity,
-        )
-    if default_format is None:
-        raise errors.ConflictError(f"no enabled print format for {body.entity}")
     engine = _engine(ctx, tx, registries)
     await require_print(engine, body.entity)
+    formats = await _formats_in_use(tx, engine.tenant_id, body.entity)
+    if not formats:
+        raise errors.ConflictError(f"no enabled print format for {body.entity}")
+    chosen = (
+        formats[0]
+        if body.format_id is None
+        else next((row for row in formats if row["id"] == body.format_id), None)
+    )
+    if chosen is None:
+        raise errors.NotFound(f"unknown print format {body.format_id}")
     await _require_render_available(tx)
     tenant_id = UUID(ctx.tenant_id)
     await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
@@ -1365,8 +1455,8 @@ async def render_batch(
                 f"document {document_id} exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot print"
             )
         snapshots.append(snapshot)
-    format_id: UUID = default_format["id"]
-    format_version = int(default_format["template_version"] or 1)
+    format_id: UUID = chosen["id"]
+    format_version = int(chosen["template_version"] or 1)
     batch = await insert(
         tx.connection,
         PRINT_BATCH,
@@ -1418,7 +1508,7 @@ async def render_batch(
     operation_id="printing_get_batch",
 )
 async def get_batch(
-    ctx: ReadJob, tx: TransactionContext, registries: RegistriesContext, batch_id: UUID
+    ctx: Printer, tx: TransactionContext, registries: RegistriesContext, batch_id: UUID
 ) -> BatchOut:
     """Batch progress with a presigned download when done (own jobs, admins all).
 

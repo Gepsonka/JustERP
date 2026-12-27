@@ -85,6 +85,16 @@ request omits them until you type one explicitly. Change the fields and choose *
 write; if something is wrong the form shows the server message next to the
 offending field.
 
+**To empty a field**, delete its text, or choose the **×** beside a date, a time
+or a link. A list of choices has **No value** at the top. With the keyboard,
+press `Backspace` or `Delete` on a closed date, choice or link; for a date with a
+time, `Tab` to the **×**. The field stays empty after you save: its default does
+not come back. A field marked with an asterisk (*) needs a value: it has no **×** and no
+**No value**. You may leave it blank on a new record if it has a default. If you
+delete its text on a saved one, the server says beside the field that it needs a
+value. Some fields
+are filled again on purpose, such as the exchange rate of a purchase order.
+
 Fields marked read-only are shown but cannot be changed. Link fields — references to another record, such as a comment's
 target document — offer search-as-you-type so you pick an existing record
 instead of typing an id.
