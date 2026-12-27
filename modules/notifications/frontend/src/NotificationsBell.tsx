@@ -1,4 +1,4 @@
-import { useFeature } from "@justerp/engine";
+import { useFeature, useI18n } from "@justerp/engine";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -13,6 +13,7 @@ import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import {
   notificationTarget,
+  notificationTexts,
   useMarkAllNotificationsRead,
   useNotifications,
   useUnreadCount,
@@ -39,6 +40,7 @@ export function NotificationsBell(): JSX.Element | null {
 }
 
 function NotificationsBellMenu(): JSX.Element {
+  const { t } = useI18n();
   const navigate = useNavigate();
   const unread = useUnreadCount();
   const preview = useNotifications(false);
@@ -93,9 +95,11 @@ function NotificationsBellMenu(): JSX.Element {
                   className="mr-1.5 inline-block size-2 rounded-full bg-primary"
                 />
               )}
-              {item.subject}
+              {notificationTexts(item, t).subject}
             </span>
-            <span className="w-full truncate text-xs text-muted-foreground">{item.body_text}</span>
+            <span className="w-full truncate text-xs text-muted-foreground">
+              {notificationTexts(item, t).body}
+            </span>
           </DropdownMenuItem>
         ))}
         <DropdownMenuSeparator />

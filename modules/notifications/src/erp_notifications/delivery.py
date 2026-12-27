@@ -147,7 +147,7 @@ async def _lock_email(connection: Any, *, tenant_id: UUID, email_id: UUID) -> An
     """Lock one outbox row for this attempt (serializes concurrent runs)."""
     return await connection.fetchrow(
         "SELECT id, tenant_id, notification_id, to_user_id, to_email, subject,"
-        " body_text, body_html, status, attempts"
+        " body_text, body_html, status, attempts, emptied_at"
         " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
         email_id,
         tenant_id,
@@ -259,6 +259,15 @@ async def send_email(ctx: Any, email_id: str) -> None:
         logger.warning("send_email: unknown email %s; dropping", email_id)
         return
     if row["status"] in ("sent", "dead"):
+        return
+    if row["emptied_at"] is not None:
+        await _mark_terminal(
+            connection,
+            tenant_id=tenant_id,
+            email_id=eid,
+            status="dead",
+            error="its content was removed before it was sent",
+        )
         return
     if await notify_service.email_opted_out(
         connection, tenant_id=tenant_id, user_id=row["to_user_id"]

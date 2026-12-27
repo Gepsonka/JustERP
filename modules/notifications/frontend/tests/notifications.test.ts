@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { notificationTarget } from "../src/notifications.js";
+import { notificationTarget, notificationTexts } from "../src/notifications.js";
 import { notificationKeys, type NotificationItem } from "../src/notificationsApi.js";
 
 describe("notification inbox helpers", () => {
@@ -34,7 +34,12 @@ describe("notification inbox helpers", () => {
       link_id: null,
       read_at: null,
       created_at: "2026-10-20T10:00:00Z",
+      emptied_at: null,
     } satisfies NotificationItem;
     expect(row.read_at).toBeNull();
+    const t = (key: string): string => key;
+    expect(notificationTexts(row, t)).toEqual({ subject: "Hi", body: "hello" });
+    const emptied = { ...row, subject: "", body_text: "", emptied_at: "2026-12-27T10:00:00Z" };
+    expect(notificationTexts(emptied, t)).toEqual({ subject: "copies.removed", body: "" });
   });
 });
