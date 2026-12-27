@@ -19,11 +19,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): strin
       const payload = handler(url, init);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return calls;
@@ -84,6 +80,8 @@ describe("MakeOrderButton", () => {
     renderButton(<MakeOrderButton entity="sales.Quotation" documentId="q1" doc={ACCEPTED} />);
     fireEvent.click(await screen.findByText("Create Sales Order"));
     await waitFor(() => expect(calls).toContain("POST /api/v1/sales/quotations/q1/make-order"));
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    expect(new Headers(post?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
     await waitFor(() =>
       expect(screen.getByTestId("location")).toHaveTextContent("/app/sales.SalesOrder/order-1"),
     );

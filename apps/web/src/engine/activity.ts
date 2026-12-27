@@ -1,12 +1,14 @@
 import {
   ApiError,
   activityKeys,
+  RepeatSafeWrite,
   useSessionStore,
   type CommentItem,
   type MentionableItem,
   type TimelineItem,
 } from "@justerp/engine";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { getApi } from "../app/api.js";
 
 /** Timeline page size for the Activity panel feed (issue 168). */
@@ -140,25 +142,48 @@ export interface CreateCommentInput {
 }
 
 /**
+ * Posts comments, each once. `onPosted` gets every one the API confirms: after
+ * a lost answer that may be the earlier text too. It is there for everybody to
+ * read, so a text written since is a comment of its own.
+ */
+function commentPoster(
+  entity: string,
+  documentId: string,
+  onPosted: (saved: CommentItem) => void,
+): (input: CreateCommentInput) => Promise<void> {
+  const write = new RepeatSafeWrite((input: CreateCommentInput, idempotencyKey) =>
+    getApi().createComment(
+      entity,
+      documentId,
+      { body: input.body, mentions: input.mentions.map((entry) => entry.id) },
+      { idempotencyKey },
+    ),
+  );
+  return async function post(input) {
+    const { answer, earlier } = await write.run(input);
+    onPosted(answer);
+    if (earlier !== null) await post(input);
+  };
+}
+
+/**
  * Post a comment with an optimistic insert: the item appears immediately
  * with a pending marker and rolls back with a toast on error (issue 168).
- * Resolves with the saved comment so the composer can clear.
+ * Resolves once it is saved, so the composer can clear.
  */
 export function useCreateComment(entity: string, documentId: string) {
   const queryClient = useQueryClient();
-  return useMutation({
-    mutationFn: (input: CreateCommentInput): Promise<CommentItem> =>
-      getApi().createComment(entity, documentId, {
-        body: input.body,
-        mentions: input.mentions.map((entry) => entry.id),
-      }),
-    onSuccess: (saved) => {
-      queryClient.setQueryData<TimelineCache | undefined>(
-        activityKeys.timeline(entity, documentId),
-        (previous) => appendTimelineComment(previous, saved),
-      );
-    },
-  });
+  const post = useMemo(
+    () =>
+      commentPoster(entity, documentId, (saved) =>
+        queryClient.setQueryData<TimelineCache | undefined>(
+          activityKeys.timeline(entity, documentId),
+          (previous) => appendTimelineComment(previous, saved),
+        ),
+      ),
+    [entity, documentId, queryClient],
+  );
+  return useMutation({ mutationFn: post });
 }
 
 export interface TimelinePage {
@@ -193,7 +218,8 @@ export function appendTimelineComment(
   if (previous === undefined || !Array.isArray(previous.pages)) {
     return { pages: [{ items: [item], next_cursor: null }], pageParams: [undefined] };
   }
-  const cache = previous;
+  // After a lost answer the timeline may have been loaded with it already.
+  const cache = removeTimelineComment(previous, saved.id) ?? previous;
   const [head, ...rest] = cache.pages;
   if (head === undefined) {
     return { pages: [{ items: [item], next_cursor: null }], pageParams: cache.pageParams };

@@ -310,6 +310,29 @@ async def test_patch_updates_with_version_and_hook_sees_new_value(
     assert current["id"] == reread["id"]
 
 
+async def test_a_repeated_change_gets_the_first_answer(seed: dict[str, Any]) -> None:
+    app = _app_for(seed["tenant_a"], ("Tenant Admin",))
+    await _settings(app)
+    path = f"/api/v1/settings/{SETTINGS}"
+    key = {"Idempotency-Key": "save-1"}
+    change = {"version": 1, "mode": "manual"}
+
+    first = await _request(app, "PATCH", path, json=change, headers=key)
+    again = await _request(app, "PATCH", path, json=change, headers=key)
+    other = await _request(app, "PATCH", path, json={"version": 1, "mode": "auto"}, headers=key)
+
+    assert first.status_code == 200, first.text
+    assert again.status_code == 200, again.text
+    assert again.headers["Idempotent-Replay"] == "true"
+    assert again.json() == first.json()
+    assert other.status_code == 422, other.text
+    assert (await _settings(app)).json()["version"] == 2
+
+    without = _app_for(seed["tenant_a"], ("Nobody",))
+    refused = await _request(without, "PATCH", path, json=change, headers=key)
+    assert refused.status_code == 403, refused.text
+
+
 async def test_patch_settings_int_limits_are_400(seed: dict[str, Any]) -> None:
     """Settings PATCH shares the typed write path (issue #277, item 2)."""
     app = _app_for(seed["tenant_a"], ("Tenant Admin",))

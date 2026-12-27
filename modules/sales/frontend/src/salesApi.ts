@@ -1,4 +1,4 @@
-import { callModuleRoute } from "@justerp/engine";
+import { callModuleRoute, postOnce } from "@justerp/engine";
 
 /** A document pointer from a flow-action response (id + naming-series name). */
 export interface MadeDocument {
@@ -37,9 +37,9 @@ function rowLabel(row: WarehouseRow, fallback: string): string {
  * the existing order.
  */
 export async function makeOrder(quotationId: string): Promise<MadeDocument> {
-  return callModuleRoute<MadeDocument>(
+  return postOnce<MadeDocument>(
     `/api/v1/sales/quotations/${encodeURIComponent(quotationId)}/make-order`,
-    { method: "POST", body: JSON.stringify({}) },
+    {},
   );
 }
 
@@ -59,9 +59,9 @@ export async function makeDelivery(
   orderId: string,
   body: { warehouse: string; lines?: DeliveryLineRequest[] },
 ): Promise<MadeDocument> {
-  return callModuleRoute<MadeDocument>(
+  return postOnce<MadeDocument>(
     `/api/v1/sales/orders/${encodeURIComponent(orderId)}/make-delivery`,
-    { method: "POST", body: JSON.stringify(body) },
+    body,
   );
 }
 
