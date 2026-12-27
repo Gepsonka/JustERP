@@ -292,6 +292,37 @@ async def test_pages_are_cut_by_the_number_of_rows(
             await _together(session.engine, DOC, ids, max_rows=8)
 
 
+@pytest.mark.parametrize("change", ["edited", "deleted"])
+async def test_a_later_page_shows_a_document_as_it_is_by_then(
+    world: World, monkeypatch: pytest.MonkeyPatch, change: str
+) -> None:
+    """Its fields and its rows belong together, though an earlier page took long."""
+    kind = Traits(mine=True, rule_ok=True, permitted=True, share="no")
+    first, second = [(await world.add(kind))[0] for _ in range(2)]
+    monkeypatch.setattr(read, "ROWS_PER_PAGE", 1)
+    async with world.session(EVERYTHING.role, world.user) as session:
+        pages = read_documents(session.engine, DOC, [first, second])
+        [before] = await anext(pages)
+        assert before["id"] == str(first)
+        if change == "deleted":
+            for table, column in (("line", "parent_id"), ("doc", "id")):
+                await world.admin.execute(
+                    f"UPDATE t415m.{table} SET deleted_at = now()"  # noqa: S608 a table above
+                    f" WHERE {column} = $1",
+                    second,
+                )
+            with pytest.raises(errors.NotFound):
+                await anext(pages)
+            return
+        await world.admin.execute(
+            "UPDATE t415m.doc SET version = version + 1 WHERE id = $1", second
+        )
+        await world.admin.execute("UPDATE t415m.line SET qty = 77 WHERE parent_id = $1", second)
+        [after] = await anext(pages)
+        assert after["version"] == before["version"] + 1
+        assert [float(line["qty"]) for line in after["lines"]] == [77]
+
+
 async def test_too_many_rows_are_refused_before_they_are_read(world: World) -> None:
     kind = Traits(mine=True, rule_ok=True, permitted=True, share="no")
     ids = [(await world.add(kind))[0] for _ in range(4)]

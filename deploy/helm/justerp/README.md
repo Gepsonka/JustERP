@@ -165,6 +165,13 @@ when that is more.
 `logLevel` (default `INFO`) sets `LOG_LEVEL`, the level of the api and worker
 pods' log on stderr.
 
+## Heavy work and memory
+
+The pods of the `long` pool make the PDFs, each one up to `childProcesses`
+(default 3) at a time with at most `printingPdfMemoryMb` (default 2048) each.
+Set the pool's `resources` for that, or lower the two on small nodes. More
+replicas print for more tenants at once.
+
 ## Upgrade
 
 ```bash

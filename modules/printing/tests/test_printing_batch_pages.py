@@ -154,7 +154,7 @@ async def test_a_batch_stops_reading_at_the_first_page_too_many(
     batch = {"entity": CUSTOMER, "document_ids": ids}
     for limit, value, reads, message in (
         ("MAX_SNAPSHOT_BYTES", size // 2, 1, "has too many lines"),
-        ("MAX_REQUEST_BYTES", size + size // 2, 2, "Select fewer"),
+        ("MAX_REQUEST_BYTES", size + size // 2, 2, "Print them in parts"),
     ):
         with monkeypatch.context() as patched:
             patched.setattr(service, limit, value)

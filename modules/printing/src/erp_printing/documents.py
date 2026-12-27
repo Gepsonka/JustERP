@@ -25,14 +25,19 @@ MAX_ROWS: Final = MAX_REQUEST_BYTES // _ROW_BYTES
 
 
 async def read_in_pages(
-    engine: EngineHandle, entity_key: str, document_ids: Sequence[UUID]
+    engine: EngineHandle,
+    entity_key: str,
+    document_ids: Sequence[UUID],
+    *,
+    max_rows: int = MAX_ROWS,
 ) -> AsyncIterator[list[dict[str, Any]]]:
     """The documents as the caller may read them, in this order.
 
+    More than ``max_rows`` table rows together are refused before they are read.
     Raises what reading the first one they may not read alone would.
     """
     try:
-        async for page in read_documents(engine, entity_key, document_ids, max_rows=MAX_ROWS):
+        async for page in read_documents(engine, entity_key, document_ids, max_rows=max_rows):
             yield page
     except errors.ValidationError as exc:
         if exc.code == "too_many_rows":
