@@ -217,3 +217,10 @@ export async function stubShellBoot(page: Page): Promise<void> {
   await stubLanguagesEnglish(page);
   await stubStringsEmpty(page);
 }
+
+/** The server's answer to what the user may do with a record; register it after the records. */
+export async function stubRecordRights(page: Page, rights = { write: true }): Promise<void> {
+  await page.route(/\/api\/v1\/resource\/[^/]+\/[^/]+\/rights$/, (route) =>
+    route.fulfill({ json: rights }),
+  );
+}
