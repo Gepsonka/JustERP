@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -27,6 +27,7 @@ from erp_core.metadata.indexes import (
     ensure_list_index,
     release_unwanted_list_indexes,
 )
+from erp_core.testing.locks import RowQueue
 from erp_core.testing.schema import create_entity_table
 
 TABLE = "bigidx"
@@ -46,16 +47,44 @@ def test_the_night_is_the_next_one_and_not_the_one_that_has_begun() -> None:
     assert build_night(evening, 4) == start + timedelta(days=3)
 
 
+#: So that a test that goes wrong fails: a statement that waits for ever, or a
+#: transaction left open, would keep the table from every later test.
+LIMITS = {
+    "application_name": "test_index_builds",
+    "lock_timeout": "15s",
+    "statement_timeout": "30s",
+    "idle_in_transaction_session_timeout": "60s",
+}
+
+
 @asynccontextmanager
 async def _connection() -> AsyncIterator[asyncpg.Connection]:
-    connection = await asyncpg.connect(DSN)
+    connection = await asyncpg.connect(DSN, server_settings=LIMITS)
     try:
         yield connection
     finally:
-        await connection.close()
+        connection.terminate()
+
+
+@asynccontextmanager
+async def _started(run: Coroutine[Any, Any, list[str]]) -> AsyncIterator[asyncio.Task[list[str]]]:
+    """A run beside the test, which never outlives the block."""
+    task = asyncio.create_task(run)
+    try:
+        yield task
+    finally:
+        task.cancel()
+        await asyncio.wait([task], timeout=15)
 
 
 async def _forget(connection: asyncpg.Connection) -> None:
+    """Remove the scratch table, also from under what a failed test left running."""
+    await connection.execute(
+        "select pg_terminate_backend(pid, 10000) from pg_stat_activity"
+        " where datname = current_database() and application_name = $1"
+        " and pid <> pg_backend_pid()",
+        LIMITS["application_name"],
+    )
     await connection.execute(f"drop table if exists tst.{TABLE}")
     await connection.execute(
         "delete from core.managed_index where schema_name = 'tst' and table_name = $1", TABLE
@@ -125,18 +154,14 @@ async def _save(connection: asyncpg.Connection) -> None:
 async def _open_save() -> AsyncIterator[asyncpg.Connection]:
     """Somebody's transaction that has written to the table and is not finished."""
     async with _connection() as somebody:
-        transaction = somebody.transaction()
-        await transaction.start()
+        await somebody.execute("begin")
         await _save(somebody)
-        try:
-            yield somebody
-        finally:
-            await transaction.commit()
+        yield somebody  # closing the connection ends the transaction
 
 
 async def _until_a_build_waits(conn: asyncpg.Connection) -> int:
     """Until a build waits for somebody's transaction; the process id of its backend."""
-    async with asyncio.timeout(30):
+    async with asyncio.timeout(20):
         while True:
             pid = await conn.fetchval(
                 "select pid from pg_stat_progress_create_index"
@@ -197,28 +222,43 @@ async def test_an_index_in_the_order_of_id_is_built_too(
 @pytest.mark.db
 async def test_two_runs_with_two_indexes_on_one_table(conn: asyncpg.Connection) -> None:
     """Two builds at once would wait for each other, and Postgres would end one (deadlock)."""
-    async with _connection() as first, _connection() as second:
-        async with _open_save():
-            build = asyncio.create_task(build_waiting_indexes(first, at_once=True))
-            await _until_a_build_waits(conn)
-            assert await build_waiting_indexes(second, at_once=True) == []
-
-            await conn.execute("set statement_timeout = '10s'")
-            await _save(conn)  # nobody's save waits
-            # An upgrade that comes meanwhile leaves the unfinished index alone.
-            assert await ensure_list_index(conn, "tst", TABLE, "owner_id")
-            assert not build.done()
+    async with (
+        _connection() as first,
+        _connection() as second,
+        _open_save() as save,
+        _started(build_waiting_indexes(first, at_once=True)) as build,
+    ):
+        await _until_a_build_waits(conn)
+        assert await build_waiting_indexes(second, at_once=True) == []
+        await _save(conn)  # nobody's save waits
+        # An upgrade that comes meanwhile leaves the unfinished index alone.
+        assert await ensure_list_index(conn, "tst", TABLE, "owner_id")
+        # Not even without a claim, which could have run out.
+        await _set(conn, "build_claimed_until = null")
+        assert await build_waiting_indexes(second, at_once=True) == []
+        assert not build.done()
+        await save.execute("commit")
         assert set(await build) == BOTH
     assert await _state(conn) == dict.fromkeys(BOTH, True)
 
 
 @pytest.mark.db
 async def test_runs_that_start_together_build_each_index_once(conn: asyncpg.Connection) -> None:
-    async with _connection() as first, _connection() as second, _connection() as third:
-        results = await asyncio.gather(
-            *(build_waiting_indexes(run, at_once=True) for run in (first, second, third))
-        )
-    assert sorted(name for result in results for name in result) == sorted(BOTH)
+    async with (
+        _connection() as holder,
+        _connection() as first,
+        _connection() as second,
+    ):
+        await holder.execute("begin; lock table core.managed_index in share update exclusive mode")
+        async with (
+            _started(build_waiting_indexes(first, at_once=True)) as one,
+            _started(build_waiting_indexes(second, at_once=True)) as other,
+        ):
+            # Both are about to claim an index: only one of them can at a time.
+            await RowQueue(holder.get_server_pid(), conn).waiting(2)
+            await holder.execute("rollback")
+            assert sorted(await one + await other) == sorted(BOTH)
+    assert await _state(conn) == dict.fromkeys(BOTH, True)
 
 
 @pytest.mark.db
@@ -239,7 +279,7 @@ async def test_a_build_that_does_not_get_ready_is_reported_and_waits_longer_each
             [record] = [entry for entry in caplog.records if entry.levelno == logging.ERROR]
             assert OWNER in record.getMessage()
         assert await _state(conn) == {OWNER: False}
-        assert await worker.fetchval("show statement_timeout") == "0"
+        assert await worker.fetchval("show statement_timeout") == LIMITS["statement_timeout"]
         # Nothing is due, so the night costs nothing.
         assert await build_waiting_indexes(worker) == []
 
@@ -257,31 +297,32 @@ async def test_a_build_that_does_not_get_ready_is_reported_and_waits_longer_each
 async def test_nobodys_save_waits_while_a_broken_index_is_dropped(
     conn: asyncpg.Connection,
 ) -> None:
-    async with _connection() as worker:
-        async with _open_save():
-            await build_waiting_indexes(worker, at_once=True, seconds=0.3)
-            assert await _state(conn) == dict.fromkeys(BOTH, False)
-            drop = asyncio.create_task(build_waiting_indexes(worker, at_once=True))
-            async with asyncio.timeout(30):
-                while not await conn.fetchval(  # noqa: ASYNC110 only the database knows
-                    "select exists (select 1 from pg_stat_activity where wait_event_type = 'Lock'"
-                    " and query like 'DROP INDEX CONCURRENTLY%' and datname = current_database())"
-                ):
-                    await asyncio.sleep(0.02)
-            await conn.execute("set statement_timeout = '3s'")
+    async with _connection() as worker, _open_save() as save:
+        await build_waiting_indexes(worker, at_once=True, seconds=0.3)
+        assert await _state(conn) == dict.fromkeys(BOTH, False)
+        async with _started(build_waiting_indexes(worker, at_once=True)) as build:
+            await RowQueue(save.get_server_pid(), conn).waiting(1)
+            assert await conn.fetchval(
+                "select query from pg_stat_activity where pid = $1", worker.get_server_pid()
+            ) == (f'DROP INDEX CONCURRENTLY IF EXISTS "tst"."ix_{TABLE}_owner_id_list"')
+            await conn.execute("set lock_timeout = '3s'")
             await _save(conn)
-            assert not drop.done()
-        assert set(await drop) == BOTH
+            assert not build.done()
+            await save.execute("commit")
+            assert set(await build) == BOTH
 
 
 @pytest.mark.db
 async def test_after_a_killed_run_the_next_one_waits_for_its_claim_and_then_repairs(
     conn: asyncpg.Connection,
 ) -> None:
-    async with _connection() as killed, _open_save():
-        build = asyncio.create_task(build_waiting_indexes(killed, at_once=True))
+    async with (
+        _connection() as killed,
+        _open_save(),
+        _started(build_waiting_indexes(killed, at_once=True)) as build,
+    ):
         pid = await _until_a_build_waits(conn)
-        await conn.execute("select pg_terminate_backend($1)", pid)
+        await conn.execute("select pg_terminate_backend($1, 10000)", pid)
         with suppress(asyncpg.PostgresError, asyncpg.InterfaceError):
             await build
     claimed = await _registry(conn, OWNER)
@@ -321,8 +362,11 @@ async def test_somebodys_index_under_the_name_is_reported_and_kept(
 @pytest.mark.db
 async def test_a_run_that_is_stopped_gives_the_index_back(conn: asyncpg.Connection) -> None:
     """The worker restarts: that is not a failed build."""
-    async with _connection() as worker, _open_save():
-        build = asyncio.create_task(build_waiting_indexes(worker, at_once=True))
+    async with (
+        _connection() as worker,
+        _open_save(),
+        _started(build_waiting_indexes(worker, at_once=True)) as build,
+    ):
         await _until_a_build_waits(conn)
         build.cancel()
         with pytest.raises(asyncio.CancelledError):

@@ -9,7 +9,8 @@ One index is built at a time in the whole installation: two builds on one table
 wait for each other, and Postgres ends one of them. A run therefore claims an
 index in its registry row, and no other run starts while a claim holds. A claim
 is never renewed, because Postgres itself ends the build before the claim does
-(``statement_timeout``), even if the worker is gone.
+(``statement_timeout``), even if the worker is gone. Nor does a run start while
+Postgres builds any other index, such as one an operator makes by hand.
 
 A build that fails costs its time again only after two nights, then after four,
 eight and so on. The log and ``build_error`` say why.
@@ -104,12 +105,14 @@ async def _claim(conn: Any, tried: list[str], *, at_once: bool, seconds: float) 
             if await conn.fetchval(
                 "SELECT EXISTS (SELECT 1 FROM core.managed_index m"
                 " WHERE m.kind = 'field' AND m.build_claimed_until > clock_timestamp())"
+                " OR EXISTS (SELECT 1 FROM pg_stat_progress_create_index p"
+                " WHERE p.datname = current_database())"
             ):
                 logger.info("another run builds an index")
                 return None
             row = await conn.fetchrow(
                 "SELECT m.index_name, m.short_name, m.schema_name, m.table_name, m.column_name,"
-                " m.build_attempts FROM core.managed_index m"
+                " m.build_attempts, clock_timestamp() AS now FROM core.managed_index m"
                 " WHERE m.kind = 'field' AND (m.build_after <= clock_timestamp()"
                 " OR ($1 AND m.build_after IS NOT NULL)) AND m.index_name <> ALL($2::text[])"
                 " AND to_regclass(m.schema_name || '.' || m.table_name) IS NOT NULL"
@@ -119,7 +122,8 @@ async def _claim(conn: Any, tried: list[str], *, at_once: bool, seconds: float) 
             )
             if row is None:
                 return None
-            now = datetime.now(UTC)
+            # The clock that the claim is compared with, not the worker's.
+            now = row["now"]
             attempts = row["build_attempts"] + 1
             claim = _Claim(
                 index=ColumnIndex(
