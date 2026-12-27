@@ -107,6 +107,7 @@
   "reporting.nav.section.reporting": "Jelentések",
   "reporting.chart.older": "{count, plural, one {# régebbi rekord nem szerepel a diagramon. A táblázatban az „Egyéb” sorban van.} other {# régebbi rekord nem szerepel a diagramon. A táblázatban az „Egyéb” sorban vannak.}}",
   "reporting.chart.others": "{count, plural, one {A többi csoport # rekordja nem szerepel a diagramon. A táblázatban az „Egyéb” sorban van.} other {A többi csoport # rekordja nem szerepel a diagramon. A táblázatban az „Egyéb” sorban vannak.}}",
+  "reporting.chart.undated": "A dátum nélküli rekordok nincsenek a diagramon. A táblázatban „{label}” néven szerepelnek.",
   "reporting.groups.not_set": "Nincs megadva",
   "reporting.currency.company": "a vállalat pénzneme",
   "reporting.currency.unknown": "ismeretlen pénznem",

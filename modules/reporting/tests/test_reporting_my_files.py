@@ -9,10 +9,11 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core import errors
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.sdk import TenantConnection
 from erp_core.storage import S3Settings, get_s3_client
-from erp_reporting import exports, runs, service
+from erp_reporting import exports, jobs, runs, service
 from fastapi import FastAPI
 from reporting_helpers import WIDGET, app_for, make_widget
 from test_reporting_files import (
@@ -94,6 +95,31 @@ async def test_a_person_finds_their_reports_and_makes_one_again(
     language = "SELECT language FROM reporting.report_run WHERE id = $1"
     assert await db.fetchval(language, UUID(again["id"])) == "hu"
     assert (await _run_handler(db, tenant_id, UUID(again["id"])))[0]["status"] == "done"
+
+
+async def test_a_failed_report_says_why_in_the_language_of_whoever_reads_it(
+    seed: dict[str, Any], db: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    await _enable(db, tenant_id)
+
+    def _refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise errors.ValidationError("x", code="reporting.error.no_fields")
+
+    monkeypatch.setattr(jobs, "upload_result_bytes", _refuse)
+    app = _app(seed["tenant_a"])
+    await _run_handler(
+        db, tenant_id, await _order(app, entity_key=WIDGET, definition=_definition())
+    )
+    problems = {}
+    for language in ("en", "hu"):
+        change = "UPDATE core.tenant SET default_language = $2 WHERE id = $1"
+        await db.execute(change, tenant_id, language)
+        [file] = await _files(app)
+        assert file["state"] == "failed"
+        problems[language] = file["problem"]
+    assert problems["en"].startswith("This report has no fields.")
+    assert problems["hu"].startswith("Ebben a jelentésben nincsenek mezők.")
 
 
 async def test_a_report_file_goes_with_the_right_to_export(

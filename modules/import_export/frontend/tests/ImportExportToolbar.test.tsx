@@ -54,6 +54,18 @@ const EXPORTED = {
 
 type Answers = Record<string, [status: number, body: unknown]>;
 
+/** Instead of a body: half of the file arrives, then the connection breaks. */
+const CUT_OFF = Symbol("cut off");
+
+function halfAFile(): ReadableStream {
+  return new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode("Name,Em"));
+      controller.error(new TypeError("Failed to fetch"));
+    },
+  });
+}
+
 /** Answer `"METHOD /path"` below the module's mount; returns what was asked. */
 function serve(answers: Answers): string[] {
   const asked: string[] = [];
@@ -63,7 +75,8 @@ function serve(answers: Answers): string[] {
       const call = `${init?.method ?? "GET"} ${url.replace("/api/v1/import_export", "")}`;
       asked.push(call);
       const [status, body] = answers[call] ?? [404, { detail: "Unknown" }];
-      return Promise.resolve(new Response(JSON.stringify(body), { status }));
+      const sent = body === CUT_OFF ? halfAFile() : JSON.stringify(body);
+      return Promise.resolve(new Response(sent, { status }));
     }),
   );
   return asked;
@@ -173,6 +186,22 @@ describe("exporting", () => {
     expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("says that the file broke off, in our words and not the browser's", async () => {
+    serve({
+      "POST /export/crm.Customer": [201, EXPORTED],
+      "GET /export/crm.Customer/job-9": [200, { status: "done" }],
+      "GET /export/crm.Customer/job-9/download": [200, CUT_OFF],
+    });
+    show();
+    const dialog = await openDialog("Export");
+    await userEvent.click(dialog.getByRole("button", { name: "Export" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "Download file" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(
+      "The server's answer did not arrive. Try again.",
+    );
+    expect(dialog.getByRole("button", { name: "Download file" })).toBeEnabled();
+  });
+
   it("offers a new export when the status says that the file is not available", async () => {
     serve({
       "POST /export/crm.Customer": [201, EXPORTED],
@@ -209,6 +238,25 @@ describe("importing", () => {
     expect(asked).toEqual([]);
     await userEvent.upload(dialog.getByLabelText("Spreadsheet file"), new File(["a"], "a.csv"));
     expect(dialog.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it.each([
+    ["broke off", [200, CUT_OFF], "The server's answer did not arrive. Try again."],
+    ["was refused", [403, {}], "You don't have permission to import into this list."],
+  ] as const)("says why the error report %s", async (_, answer, sentence) => {
+    serve({
+      "POST /import/crm.Customer": [201, PREVIEW],
+      "POST /import/crm.Customer/job-1/run": [200, { ...RUN, has_error_report: true }],
+      "GET /import/crm.Customer/job-1/errors": [...answer],
+    });
+    show();
+    const dialog = await openDialog("Import");
+    await userEvent.upload(dialog.getByLabelText("Spreadsheet file"), new File(["a"], "a.csv"));
+    await userEvent.click(dialog.getByRole("button", { name: "Upload and preview" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "Continue" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Run import" }));
+    await userEvent.click(await dialog.findByRole("button", { name: "Download error report" }));
+    expect(await dialog.findByRole("alert")).toHaveTextContent(sentence);
   });
 
   it("refreshes the list behind it", async () => {

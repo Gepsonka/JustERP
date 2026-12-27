@@ -2,7 +2,14 @@
  * Import/export react-query wrappers (issues #52, #223): mutations for the
  * preview, run, and export-start endpoints plus a job-status query.
  */
-import { ApiError, MY_FILES_KEY, resourceKeys, useSessionStore } from "@justerp/engine";
+import {
+  ApiError,
+  isAnswerMissing,
+  MY_FILES_KEY,
+  resourceKeys,
+  useSessionStore,
+  type I18nContextValue,
+} from "@justerp/engine";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   downloadExport,
@@ -27,6 +34,16 @@ import {
 /** Refused while an anonymization runs: nothing is wrong, only a moment too early. */
 export function isAnonymizing(error: unknown): boolean {
   return error instanceof ApiError && error.details?.reason === "anonymizing";
+}
+
+/** What to say about a file that did not arrive, `refused` being the server's answer if it gave one. */
+export function downloadProblem(
+  error: unknown,
+  t: I18nContextValue["t"],
+  refused: (error: ApiError) => string,
+): string {
+  if (error instanceof ApiError && !isAnswerMissing(error)) return refused(error);
+  return t("files.request_failed");
 }
 
 /** Import preview upload (multipart CSV/XLSX, no writes on the server). */

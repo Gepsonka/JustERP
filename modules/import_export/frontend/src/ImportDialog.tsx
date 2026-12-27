@@ -37,6 +37,7 @@ import {
 import { ReadingSettings } from "./ReadingSettings.js";
 import {
   downloadImportErrors,
+  downloadProblem,
   isAnonymizing,
   useMappedPreview,
   usePreviewImport,
@@ -170,7 +171,7 @@ export function ImportDialog({
       const file = await downloadImportErrors(entity, preview.job.id);
       saveFile(file.blob, file.filename);
     } catch (error) {
-      setDownloadError(errorMessage(error, t));
+      setDownloadError(downloadProblem(error, t, (caught) => errorMessage(caught, t)));
     } finally {
       setDownloading(false);
     }

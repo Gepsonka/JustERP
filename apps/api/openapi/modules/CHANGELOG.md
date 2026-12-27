@@ -61,6 +61,11 @@ Stable prefix `/api/v1/payments` (plus the `/api/v1/m/payments` mount).
   dates are read. `delimiter` is found in the file when it is left out, and a
   row with more cells than the header is a `400`.
 
+- Routes that can be repeated (issue #421): `register-payment` and `create-payment` of a statement line take an additive
+  `Idempotency-Key` header. The same key and body get the first answer again,
+  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
+  another body is a `422`.
+
 ## purchasing (`0.2.0`)
 
 Stable prefix `/api/v1/purchasing` (plus the `/api/v1/m/purchasing`
@@ -150,19 +155,15 @@ Stable prefix `/api/v1/inventory` (plus the `/api/v1/m/inventory` mount).
 Stable prefix `/api/v1/notifications` (plus the `/api/v1/m/notifications`
 mount).
 
+- `GET /unread-count` has the additive `newest_id`, the newest row whether it is
+  read or not, so that a client sees that one arrived while the count stayed the
+  same (issue #546).
 - Baseline (#221 split): 6 paths — inbox, notification reads and
   state changes.
 
 ## sales (`0.1.0`)
 
 - Routes that can be repeated (issue #421): `make-order` and `make-delivery` take an additive
-  `Idempotency-Key` header. The same key and body get the first answer again,
-  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
-  another body is a `422`.
-
-## payments (`0.1.0`)
-
-- Routes that can be repeated (issue #421): `register-payment` and `create-payment` of a statement line take an additive
   `Idempotency-Key` header. The same key and body get the first answer again,
   with `Idempotent-Replay: true`, and nothing is done twice; the same key with
   another body is a `422`.

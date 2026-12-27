@@ -6,6 +6,7 @@ import {
   fetchModuleRoute,
   postOnce,
   readModuleFile,
+  saveFile,
   sendModuleRequest,
 } from "../src/module-request.js";
 import { isAnswerMissing } from "../src/repeat-safe.js";
@@ -322,5 +323,29 @@ describe("postOnce", () => {
     serve(json(409, { title: "x", details: { retryable: true } }));
     const refused = await refusal(postOnce(PATH, {}));
     expect(refused.message).toMatch(/^Somebody else was saving at the same moment/);
+  });
+});
+
+describe("saveFile", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the address until the browser has read the file, then gives it back", () => {
+    vi.useFakeTimers();
+    const clicked: string[] = [];
+    const anchor = { href: "", download: "", remove: vi.fn(), click: () => undefined };
+    anchor.click = () => void clicked.push(`${anchor.download} ${anchor.href}`);
+    vi.stubGlobal("document", { createElement: () => anchor, body: { appendChild: vi.fn() } });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:1");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+
+    saveFile(new Blob(["a"]), "a.csv");
+    expect(clicked).toEqual(["a.csv blob:1"]);
+    vi.advanceTimersByTime(10_000);
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:1");
   });
 });

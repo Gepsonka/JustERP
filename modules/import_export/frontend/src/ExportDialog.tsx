@@ -20,7 +20,13 @@ import {
 } from "@justerp/ui";
 import { Download, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type JSX } from "react";
-import { downloadExport, isAnonymizing, useStartExport, useTransferJob } from "./transfer.js";
+import {
+  downloadExport,
+  downloadProblem,
+  isAnonymizing,
+  useStartExport,
+  useTransferJob,
+} from "./transfer.js";
 
 export interface ExportColumn {
   name: string;
@@ -119,7 +125,7 @@ export function ExportDialog({
     } catch (error) {
       const gone = error instanceof ApiError && error.status === 404;
       setRefused(gone);
-      if (!gone) setDownloadError(errorMessage(error, t));
+      if (!gone) setDownloadError(downloadProblem(error, t, (caught) => errorMessage(caught, t)));
     } finally {
       setDownloading(false);
     }
