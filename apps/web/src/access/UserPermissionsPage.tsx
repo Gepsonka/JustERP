@@ -133,9 +133,9 @@ function RestrictionDialog({
           <DialogTitle>{t("access.user_permissions.dialog_title")}</DialogTitle>
           <DialogDescription>{t("access.user_permissions.dialog_hint")}</DialogDescription>
         </DialogHeader>
-        <form onSubmit={(event) => void onSubmit(event)} className="flex flex-col gap-4">
+        <form onSubmit={(event) => void onSubmit(event)} className="flex min-w-0 flex-col gap-4">
           <div
-            className="flex gap-2"
+            className="flex flex-wrap gap-2"
             role="group"
             aria-label={t("access.user_permissions.assignment_label")}
           >
