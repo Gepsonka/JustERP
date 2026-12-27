@@ -278,11 +278,14 @@ async def test_the_list_of_record_types_takes_a_few_queries(world: AccountWorld)
     await world.admin.execute(
         "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
         " VALUES ($1, $2, 'property_override', $3::jsonb),"
-        " ($1, $2 || '.form', 'view_patch', $4::jsonb)",
+        " ($1, $2 || '.form', 'view_patch', $4::jsonb),"
+        # On a row type: it belongs to every type with such a table as well.
+        " ($1, $2 || 'Line', 'property_override', $5::jsonb)",
         world.tenant_id,
         ORDER,
         json.dumps({"field": "notes", "property": "permlevel", "value": 1}),
         json.dumps({"operations": [{"op": "hide", "ref": "sec_main"}]}),
+        json.dumps({"field": "qty", "property": "label", "value": "Pieces"}),
     )
     try:
         changed, levels = await ask()
