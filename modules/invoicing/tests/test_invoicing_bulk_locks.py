@@ -16,12 +16,14 @@ import pytest
 from erp_core.testing import hold_rows
 from invoicing_helpers import admin_dsn, api_request, app_for, connect_admin
 from test_invoicing_overbilling import (
+    CUSTOMER,
     PURCHASE_INVOICE,
     SALES_INVOICE,
     _purchase_masters,
     _purchase_order,
     _sales_masters,
     _sales_order,
+    create_doc,
 )
 from test_invoicing_simultaneous import (
     HOLD_PURCHASE_LINES,
@@ -34,6 +36,7 @@ from test_invoicing_simultaneous import (
 
 pytestmark = pytest.mark.db
 
+ADDRESS = "crm.Address"
 HOLD_COUNTER = "SELECT * FROM core.naming_counter WHERE series_key = ANY($1) FOR UPDATE"
 
 
@@ -165,6 +168,44 @@ async def test_series_with_a_field_lock_their_counters_in_one_order(
     assert names == [f"GF-{who}-0000{n}" for who in ("ACME", "BETA") for n in (1, 2, 3)]
 
 
+async def test_the_users_default_customer_counts_for_the_locks(
+    sales_tenant: dict[str, Any],
+) -> None:
+    """An address without a customer gets the user's default one, and its counter."""
+    admin_app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(admin_app)
+    other = await create_doc(admin_app, CUSTOMER, {"customer_name": "BETA"})
+    usual, second = sorted((masters["customer"]["id"], other["id"]))
+    clerk = sales_tenant["users"]["clerk"]
+    admin = await connect_admin()
+    try:
+        await admin.executemany(
+            "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value, is_default)"
+            " VALUES ($1, $2, 'crm.Customer', $3, $4)",
+            [
+                (clerk["tenant_id"], clerk["user_id"], usual, True),
+                (clerk["tenant_id"], clerk["user_id"], second, False),
+            ],
+        )
+    finally:
+        await admin.close()
+    app = app_for(clerk, ("Tenant Admin",))
+
+    def address(customer: str | None = None) -> dict[str, Any]:
+        given = {} if customer is None else {"customer": customer}
+        return {**given, "address_line1": "Main street 1", "city": "Budapest"}
+
+    async with _gap_free(sales_tenant["tenant_id"], ADDRESS, "GF-{customer}-.#####"):
+        first = await _bulk(app, address(usual), address(second), entity=ADDRESS)
+        assert first.status_code == 201, first.text
+        await _in_turn(
+            HOLD_COUNTER,
+            f"GF-{second}-",
+            _bulk(app, address(second), address(), entity=ADDRESS),
+            _bulk(app, address(usual), address(second), entity=ADDRESS),
+        )
+
+
 async def test_a_failed_request_leaves_no_document_and_no_gap(
     sales_tenant: dict[str, Any],
 ) -> None:
@@ -188,6 +229,36 @@ async def test_a_failed_request_leaves_no_document_and_no_gap(
         assert (await _single(app, _invoice(line))).status_code == 201
         names = await _numbers(tenant_id)
     assert [name[-6:] for name in names] == ["-00001", "-00002", "-00003"]
+
+
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        pytest.param({"customer": "A\x00"}, id="a NUL in the series"),
+        pytest.param({"posting_date": "no date"}, id="a wrong header"),
+        pytest.param(
+            {"lines": [{"item": "x", "qty": "1", "rate": "1", "sales_order_line": "no id"}]},
+            id="a wrong row",
+        ),
+    ],
+)
+async def test_a_wrong_document_does_not_keep_the_good_ones_out(
+    sales_tenant: dict[str, Any], wrong: dict[str, Any]
+) -> None:
+    """Locking ahead refuses nothing: each document gets its own answer."""
+    app = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    tenant_id = sales_tenant["tenant_id"]
+    line, _ = await _two_sales_lines(app)
+    good = _invoice(line)
+
+    async with _gap_free(tenant_id, SALES_INVOICE, "GF-{customer}-.#####"):
+        partly = await _bulk(app, good, {**good, **wrong}, good, atomic=False)
+        assert partly.status_code == 207, partly.text
+        assert await _numbers(tenant_id) == ["GF-ACME-00001", "GF-ACME-00002"]
+
+        refused = await _bulk(app, good, {**good, **wrong}, good)
+        assert refused.status_code == 400, refused.text
+        assert await _numbers(tenant_id) == ["GF-ACME-00001", "GF-ACME-00002"]
 
 
 async def test_a_conversion_sees_all_drafts_of_a_bulk_request(

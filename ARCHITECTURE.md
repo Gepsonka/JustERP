@@ -1231,7 +1231,7 @@ See Section 14.
  7. Defaults       Apply field defaults and customization defaults
  8. Controller     before_validate -> validate (owner + mixins), plus registered hooks
  9. Links          Verify link targets exist and are visible to the user
-10. Controller     lock_sources (locks what the rows refer to), before_insert
+10. Controller     lock_sources (hooks only: locks what the rows refer to), before_insert
 11. Naming         Allocate name from naming series (row-locked counter), after every lock a hook takes
 12. Write          INSERT parent + child rows (tenant_id from the request; composite keys apply)
 13. Controller     after_insert

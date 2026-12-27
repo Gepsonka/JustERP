@@ -22,7 +22,7 @@ from erp_core.permissions import can
 from erp_api.models import WriteSpec, get_write_spec
 from erp_api.resource.children import _prepare_child_rows
 from erp_api.resource.compiled import _bundle_for, user_permission_link_defaults
-from erp_api.resource.errors import validate_write_values
+from erp_api.resource.errors import check_text_values, validate_write_values
 from erp_api.resource.write import RequestHookContext
 
 __all__ = ["lock_new_documents"]
@@ -107,5 +107,6 @@ async def _lock_counters(
                 values = validate_write_values(compiled.key, spec, header)
                 if defaults:
                     user_permission_link_defaults(compiled, values, rows=defaults)
+                check_text_values(compiled.key, values)
                 keys.add(naming.counter_key(series, fields=values))
     await naming.lock_counters(engine.tx.connection, tenant_id=engine.tenant_id, series_keys=keys)
