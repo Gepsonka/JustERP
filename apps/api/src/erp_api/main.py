@@ -7,6 +7,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from typing import Annotated
 from uuid import UUID
 
 import asyncpg
@@ -159,6 +160,13 @@ async def _ensure_storage_bucket() -> None:
         await asyncio.to_thread(ensure_bucket, get_s3_client(settings), settings.bucket)
     except Exception:
         logging.getLogger(__name__).warning("storage bucket check skipped", exc_info=True)
+
+
+async def get_left_tenant(ctx: CurrentContext) -> str | None:
+    """The tenant the caller last chose and has been put out of since."""
+    if ctx.principal_type != "user":
+        return None
+    return await db.left_tenant_name(UUID(ctx.user_id))
 
 
 def create_app(
@@ -317,9 +325,9 @@ def create_app(
 
     @app.get("/api/v1/me", dependencies=[Depends(require_rate_limit)])
     @allow_service_accounts
-    async def me(ctx: CurrentContext) -> dict[str, object]:
-        is_person = ctx.principal_type == "user"
-        left_tenant = await db.left_tenant_name(UUID(ctx.user_id)) if is_person else None
+    async def me(
+        ctx: CurrentContext, left_tenant: Annotated[str | None, Depends(get_left_tenant)]
+    ) -> dict[str, object]:
         return {
             "user_id": ctx.user_id,
             "tenant_id": ctx.tenant_id,
