@@ -199,6 +199,17 @@ async def ensure_node(admin: asyncpg.Connection) -> None:
     await admin.execute(_NODE_PERMISSION_ROWS)
 
 
+async def make_node(admin: asyncpg.Connection, tenant_id: object, title: str) -> str:
+    """Insert one node (the type has no naming series) and return its id."""
+    return str(
+        await admin.fetchval(
+            "INSERT INTO t99.node (tenant_id, name, title) VALUES ($1, $2, $2) RETURNING id",
+            tenant_id,
+            title,
+        )
+    )
+
+
 async def drop_node(admin: asyncpg.Connection) -> None:
     """Remove every ``t99.Node`` catalog row and table."""
     await admin.execute("DELETE FROM meta.permission WHERE entity_key = $1", NODE)
@@ -363,3 +374,23 @@ async def delete_gauge_rows(admin: asyncpg.Connection, tenant_id: object) -> Non
     """Delete one tenant's gauge rows (per-test teardown)."""
     await admin.execute("DELETE FROM t99.gauge_line WHERE tenant_id = $1", tenant_id)
     await admin.execute("DELETE FROM t99.gauge WHERE tenant_id = $1", tenant_id)
+
+
+async def link_widgets(admin: asyncpg.Connection, tenant_id: object) -> None:
+    """``t99.Widget`` -> ``node`` -> ``gauge``, by two custom fields of the tenant.
+
+    The types come from :func:`ensure_widget`, :func:`ensure_node` and
+    :func:`ensure_gauge`. Undo with :func:`unlink_widgets`.
+    """
+    for entity_key, name, target in ((ENTITY, "node", NODE), (NODE, "gauge", GAUGE)):
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+            tenant_id,
+            entity_key,
+            json.dumps({"name": name, "label": name, "type": "link", "target": target}),
+        )
+
+
+async def unlink_widgets(admin: asyncpg.Connection, tenant_id: object) -> None:
+    await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_id)

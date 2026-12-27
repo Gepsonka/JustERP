@@ -32,6 +32,7 @@ Tags: `import_export`
 | `400` | Bad columns, filters, format or limit |
 | `403` | The caller may not export these records |
 | `404` | Unknown entity |
+| `409` | Personal data is being anonymized; try again |
 | `422` | Validation Error |
 
 ## `/api/v1/import_export/export/{entity}/{job_id}`
@@ -161,5 +162,5 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `403` | The caller may no longer create or change these records |
 | `404` | Unknown import |
-| `409` | A row conflicts (atomic import) |
+| `409` | A row conflicts (atomic import), or data is being anonymized |
 | `422` | Validation Error |

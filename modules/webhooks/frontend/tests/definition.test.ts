@@ -11,7 +11,6 @@ describe("webhooks frontend module", () => {
       "webhooks.WebhookSubscription.form.footer": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

@@ -31,7 +31,7 @@ function TierNote(): JSX.Element {
   return <aside>Tier note</aside>;
 }
 
-function sidebarRegistry(): FrontendRegistry {
+function footerRegistry(): FrontendRegistry {
   const registry = new FrontendRegistry();
   registry.registerTypeDefault("select", DefaultSelect);
   registry.registerModule(defineFrontendModule({ name: "core" }));
@@ -39,7 +39,7 @@ function sidebarRegistry(): FrontendRegistry {
     defineFrontendModule({
       name: "loyalty",
       widgets: { "test.Customer.loyalty_tier": LoyaltyBadge },
-      slots: { "test.Customer.form.sidebar": [PointsHistory, TierNote] },
+      slots: { "test.Customer.form.footer": [PointsHistory, TierNote] },
     }),
   );
   return registry;
@@ -50,27 +50,27 @@ describe("<Slot>", () => {
     const registry = new FrontendRegistry();
     registry.registerModule(defineFrontendModule({ name: "core" }));
 
-    const { container } = render(<Slot name="test.Customer.form.sidebar" registry={registry} />);
+    const { container } = render(<Slot name="test.Customer.form.footer" registry={registry} />);
     expect(container).toBeEmptyDOMElement();
   });
 
   it("renders contributions in module order and passes props through", () => {
-    render(<Slot name="test.Customer.form.sidebar" registry={sidebarRegistry()} doc="CUST-1" />);
+    render(<Slot name="test.Customer.form.footer" registry={footerRegistry()} doc="CUST-1" />);
 
     expect(screen.getByText("Points for CUST-1")).toBeInTheDocument();
     expect(screen.getByText("Tier note")).toBeInTheDocument();
   });
 
   it("renders nothing when a contribution does not apply", () => {
-    render(<Slot name="test.Customer.form.sidebar" registry={sidebarRegistry()} doc={undefined} />);
+    render(<Slot name="test.Customer.form.footer" registry={footerRegistry()} doc={undefined} />);
 
     expect(screen.queryByText(/Points for/)).not.toBeInTheDocument();
     expect(screen.getByText("Tier note")).toBeInTheDocument();
   });
 
   it("hides contributions of disabled modules and shows them again", () => {
-    const registry = sidebarRegistry();
-    render(<Slot name="test.Customer.form.sidebar" registry={registry} doc="CUST-1" />);
+    const registry = footerRegistry();
+    render(<Slot name="test.Customer.form.footer" registry={registry} doc="CUST-1" />);
     expect(screen.getByText("Points for CUST-1")).toBeInTheDocument();
 
     act(() => {
@@ -88,27 +88,27 @@ describe("<Slot>", () => {
 describe("useWidget", () => {
   it("returns the entity.field override", () => {
     const { result } = renderHook(() =>
-      useWidget("test.Customer", "loyalty_tier", "select", sidebarRegistry()),
+      useWidget("test.Customer", "loyalty_tier", "select", footerRegistry()),
     );
     expect(result.current).toBe(LoyaltyBadge);
   });
 
   it("falls back to the field type default", () => {
     const { result } = renderHook(() =>
-      useWidget("test.Customer", "customer_name", "select", sidebarRegistry()),
+      useWidget("test.Customer", "customer_name", "select", footerRegistry()),
     );
     expect(result.current).toBe(DefaultSelect);
   });
 
   it("returns undefined when nothing is registered", () => {
     const { result } = renderHook(() =>
-      useWidget("test.Customer", "customer_name", "data", sidebarRegistry()),
+      useWidget("test.Customer", "customer_name", "data", footerRegistry()),
     );
     expect(result.current).toBeUndefined();
   });
 
   it("hides the override when the owning module is disabled", () => {
-    const registry = sidebarRegistry();
+    const registry = footerRegistry();
     const { result } = renderHook(() =>
       useWidget("test.Customer", "loyalty_tier", "select", registry),
     );

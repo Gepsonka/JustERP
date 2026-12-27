@@ -9,7 +9,6 @@ describe("notifications frontend module", () => {
       "app.mobile.tabs": expect.any(Function),
     });
     expect(definition.routes?.map((route) => route.path)).toEqual(["/app/notifications"]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

@@ -55,9 +55,10 @@ from erp_core.metadata.indexes import (
     field_needs_index,
     release_field_index,
 )
+from erp_core.metadata.line_fields import line_field_problems
 from erp_core.metadata.patches import FILE_FIELD_TYPES
 from erp_core.naming import is_fixed_series, validate_naming_rule
-from erp_core.permissions import RIGHTS
+from erp_core.permissions import RIGHTS, ROW_RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
 _VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
@@ -730,10 +731,10 @@ def _normalize_record_rule(
     if (
         not isinstance(apply_to, list)
         or not apply_to
-        or not all(isinstance(entry, str) and entry in RIGHTS for entry in apply_to)
+        or not all(isinstance(entry, str) and entry in ROW_RIGHTS for entry in apply_to)
     ):
         raise MetadataValidationError(
-            f"{source}: record rule apply_to must list rights from {sorted(RIGHTS)}"
+            f"{source}: record rule apply_to must list rights from {sorted(ROW_RIGHTS)}"
         )
     rule_filter = item.get("filter")
     if not isinstance(rule_filter, dict) or not rule_filter:
@@ -821,6 +822,10 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
 
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
+    for problem in line_field_problems(
+        {entity.key: json.loads(entity.definition) for entity in entities}
+    ):
+        raise MetadataValidationError(problem)
     workflows: list[WorkflowRow] = []
     workflows_dir = module_dir / "metadata" / "workflows"
     if workflows_dir.is_dir():

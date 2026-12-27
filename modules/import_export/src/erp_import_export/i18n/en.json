@@ -7,7 +7,9 @@
     "namespace": "import_export",
     "cldr": "47"
   },
+  "import_export.anonymizing": "Personal data is being anonymized. Try again in a moment.",
   "import_export.export.action": "Export",
+  "import_export.export.again": "Export again",
   "import_export.export.columns": "Columns",
   "import_export.export.done": "Exported {count, plural, one {# row} other {# rows}} as {format}.",
   "import_export.export.download": "Download file",

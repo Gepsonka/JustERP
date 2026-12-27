@@ -5,8 +5,9 @@
  * but the layout must already be RTL-safe).
  *
  * The provider keeps rendering the previous language until the new
- * catalog arrives, so switching never flashes raw keys. Missing keys
- * render the key itself and warn once per key in development.
+ * catalog arrives, so switching never flashes raw keys. Before the first
+ * catalog has loaded, kernel texts are English. Missing keys render the
+ * key itself and warn once per key in development.
  */
 
 import {
@@ -20,7 +21,7 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
-import { loadMessages, type Catalog } from "./catalog.js";
+import { englishCatalog, loadMessages, type Catalog } from "./catalog.js";
 import { formatMessage } from "./format.js";
 import { DEFAULT_LANGUAGE, findLanguage, SUPPORTED_LANGUAGES, type Language } from "./registry.js";
 
@@ -52,7 +53,8 @@ function translateSync(
   language: string,
 ): string {
   // Tenant string overrides (issue 254 §4) win over every static catalog.
-  const pattern = extra[key] ?? messages[key] ?? fallbackMessages[key];
+  // The bundled English kernel texts stand in until the catalogs have loaded.
+  const pattern = extra[key] ?? messages[key] ?? fallbackMessages[key] ?? englishCatalog[key];
   if (pattern === undefined) {
     if (isDevBuild() && !warnedKeys.has(key)) {
       warnedKeys.add(key);

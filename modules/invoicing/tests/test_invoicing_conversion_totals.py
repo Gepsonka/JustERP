@@ -512,20 +512,25 @@ async def test_an_invoice_bills_one_order(sales_tenant: dict[str, Any]) -> None:
             },
         ),
     )
-    draft = await create_doc(
+    values = {
+        "customer": "ACME",
+        "posting_date": "2026-02-10",
+        "lines": [
+            {"item": "W", "qty": "1", "rate": "40", "sales_order_line": source}
+            for source in (order["lines"][0]["id"], other["lines"][0]["id"])
+        ],
+    }
+    unsaved = await api_request(
         app,
-        SALES_INVOICE,
-        {
-            "customer": "ACME",
-            "posting_date": "2026-02-10",
-            "sales_order": order["id"],
-            "lines": [
-                {"item": "W", "qty": "1", "rate": "40", "sales_order_line": source}
-                for source in (order["lines"][0]["id"], other["lines"][0]["id"])
-            ],
-        },
+        "POST",
+        f"/api/v1/resource/{SALES_INVOICE}",
+        json={**values, "sales_order": order["id"]},
     )
-    refused = await submit_doc(app, SALES_INVOICE, draft)
+    assert unsaved.status_code == 400, unsaved.text
+    assert unsaved.json()["errors"][0]["field"] == "lines[1].sales_order_line"
+
+    # Without the order in the header, submitting refuses it.
+    refused = await submit_doc(app, SALES_INVOICE, await create_doc(app, SALES_INVOICE, values))
     assert refused.status_code == 400, refused.text
     assert "belongs to another sales order" in refused.text
 

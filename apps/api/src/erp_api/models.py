@@ -16,12 +16,12 @@ from collections.abc import Mapping
 from datetime import date, datetime, time
 from decimal import Decimal
 from threading import Lock
-from typing import Any, Literal
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from erp_core.filters import TreeScope, tree_scope_for_table
 from erp_core.metadata.compiler import CompiledEntity, CompiledField
-from pydantic import ConfigDict, Field, create_model
+from pydantic import BeforeValidator, ConfigDict, Field, create_model
 
 __all__ = [
     "READABLE_STANDARD_FIELDS",
@@ -79,6 +79,17 @@ _model_cache: OrderedDict[tuple[str, str, str], WriteSpec] = OrderedDict()
 _model_cache_lock = Lock()
 
 
+def _bare_id(value: Any) -> Any:
+    """An id without the spaces around it. A blank one is refused; ``null`` empties the field."""
+    return value.strip() if isinstance(value, str) else value
+
+
+#: The id of a record in a ``data`` field. However it is written, it is stored
+#: and compared in one form (issue #501).
+RecordId: Final = Annotated[UUID, BeforeValidator(_bare_id)]
+OptionalRecordId: Final = Annotated[UUID | None, BeforeValidator(_bare_id)]
+
+
 def _select_choices(field: CompiledField) -> list[str] | None:
     options = field.options
     if not isinstance(options, dict):
@@ -99,6 +110,8 @@ def python_type_for(field: CompiledField) -> Any:
     if field.type == "image":
         # Virtual field (§20): one attachment id or null, like ``attachment``.
         return str | None
+    if field.holds_id:
+        return RecordId if field.required else OptionalRecordId
     if field.type in _TEXT_TYPES:
         return str
     if field.type == "int":
@@ -274,6 +287,10 @@ class WriteSpec:
             if item.name in self.writable
             or (item.name in self.read_only and item.type != "computed")
         }
+        #: ``data`` fields that hold the id of a record: they filter as one.
+        self.id_fields: frozenset[str] = frozenset(
+            item.name for item in entity.fields if item.holds_id
+        )
         #: Tree walk scope for ``descendant_of``/``ancestor_of`` (issue
         #: #263): set when the compiled entity declares ``tree``, so the
         #: parent link field filters through the recursive CTE.

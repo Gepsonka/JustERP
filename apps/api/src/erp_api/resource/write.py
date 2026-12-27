@@ -74,6 +74,7 @@ from erp_api.resource.errors import (
     reraise_db_error,
     validate_write_values,
 )
+from erp_api.resource.line_links import check_line_links
 from erp_api.resource.links import _child_link_existing, _naming_row, _validate_link_values
 from erp_api.resource.read import read_document
 
@@ -502,6 +503,7 @@ async def prepare_new_values(
                     spec=child.spec,
                     values=row,
                 )
+    await check_line_links(engine, spec=spec, values=validated, children=children)
     return NewValues(validated, emptied, children)
 
 
@@ -832,6 +834,9 @@ async def patch_document(
                     values=_changed_values(row_values, stored or {}) if shared else row_values,
                     existing=stored,
                 )
+    await check_line_links(
+        engine, spec=spec, values=validated, children=prepared_children, current=current
+    )
     columns, custom = spec.split_storage(validated)
     doc = {**current, **columns, **custom}
     await validate_kernel_document(

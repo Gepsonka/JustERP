@@ -70,7 +70,7 @@ describe("validationSummary", () => {
         failed_rows: 0,
         expires_at: new Date().toISOString(),
         summary: null,
-        has_result: false,
+        available: false,
       },
       columns: [],
       suggested_mapping: {},

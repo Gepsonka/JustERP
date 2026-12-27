@@ -36,7 +36,6 @@ export default defineFrontendModule({
     },
     { path: "/labels/jobs", component: JobsPage, permission: "labels.LabelTemplate:read" },
   ],
-  actions: [],
   // The menu comes from module.yaml.
   navigation: [],
 });

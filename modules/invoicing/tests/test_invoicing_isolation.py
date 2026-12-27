@@ -81,10 +81,8 @@ async def test_foreign_account_links_are_refused(
     assert line_field in response.text
 
 
-async def test_foreign_source_document_is_refused_at_submit(
-    sales_tenant: dict[str, Any],
-) -> None:
-    """A draft may hold a source id; submit checks it in this tenant only."""
+async def test_a_foreign_source_document_is_refused(sales_tenant: dict[str, Any]) -> None:
+    """Its line when the invoice is saved, the document itself at submit."""
     tenants = sales_tenant
     ours, theirs = _apps(tenants)
     admin = await connect_admin()
@@ -114,23 +112,18 @@ async def test_foreign_source_document_is_refused_at_submit(
     submitted = await submit_doc(theirs, "sales.SalesOrder", foreign_order)
     assert submitted.status_code == 200, submitted.text
 
-    draft = await create_doc(
-        ours,
-        SALES_INVOICE,
-        {
-            "customer": "ACME",
-            "posting_date": "2026-02-10",
-            "sales_order": foreign_order["id"],
-            "lines": [
-                {
-                    "item": "Widget",
-                    "qty": "1",
-                    "rate": "10",
-                    "sales_order_line": foreign_order["lines"][0]["id"],
-                }
-            ],
-        },
-    )
+    line = {"item": "Widget", "qty": "1", "rate": "10"}
+    values = {
+        "customer": "ACME",
+        "posting_date": "2026-02-10",
+        "sales_order": foreign_order["id"],
+        "lines": [{**line, "sales_order_line": foreign_order["lines"][0]["id"]}],
+    }
+    unsaved = await api_request(ours, "POST", f"/api/v1/resource/{SALES_INVOICE}", json=values)
+    assert unsaved.status_code == 400, unsaved.text
+    assert unsaved.json()["errors"][0]["code"] == "not_a_linked_line"
+
+    draft = await create_doc(ours, SALES_INVOICE, {**values, "lines": [line]})
     response = await submit_doc(ours, SALES_INVOICE, draft)
     assert response.status_code == 400, response.text
     assert "unknown" in response.text.lower()

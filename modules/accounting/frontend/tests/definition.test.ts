@@ -21,7 +21,6 @@ describe("accounting frontend module", () => {
       "/app/accounting/profit-loss",
       "/app/accounting/balance-sheet",
     ]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
     expect(definition.widgets ?? {}).toEqual({});
     expect(Object.keys(definition.slots ?? {})).toEqual(["accounting.FiscalYear.form.footer"]);

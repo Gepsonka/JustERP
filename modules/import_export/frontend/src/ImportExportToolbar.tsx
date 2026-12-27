@@ -28,8 +28,8 @@ export interface ImportExportToolbarProps extends SlotProps {
   filters?: unknown;
   /** The list's current ordering (`-field` for descending). */
   orderBy?: unknown;
-  /** Whether the caller may create these records; importing needs it. */
-  canCreate?: unknown;
+  /** Whether the caller may create these records and fill at least one field. */
+  canImport?: unknown;
   /** Whether the caller may export these records; reading them is not enough. */
   canExport?: unknown;
 }
@@ -62,11 +62,11 @@ function ImportExportToolbarInner({
   columns,
   filters,
   orderBy,
-  canCreate,
+  canImport,
   canExport,
 }: {
   entity: string;
-  canCreate?: unknown;
+  canImport?: unknown;
   canExport?: unknown;
   entityLabel?: unknown;
   columns?: unknown;
@@ -81,7 +81,7 @@ function ImportExportToolbarInner({
   if (!ready) return null; // No buttons before they have a name.
   return (
     <>
-      {canCreate !== false && (
+      {canImport !== false && (
         <Button type="button" variant="outline" onClick={() => setImportOpen(true)}>
           <Upload className="size-4" aria-hidden="true" />
           {t("import_export.import.action")}

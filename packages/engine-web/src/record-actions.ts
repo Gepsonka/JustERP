@@ -34,6 +34,17 @@ export interface RecordActionSlotProps extends SlotProps {
   reload?: () => void;
 }
 
+/**
+ * Props the generic list passes to the `{entity}.list.row_actions` slot: what
+ * a module offers for the rows a person selected. It is rendered next to the
+ * number of selected rows, and only while there are any.
+ */
+export interface RowActionSlotProps extends SlotProps {
+  entity?: string;
+  /** The selected documents, in the order of the list. */
+  documentIds?: string[];
+}
+
 /** Narrow `RecordActionSlotProps.doc` to a string field, else `null`. */
 export function recordDocField(doc: unknown, field: string): string | null {
   if (typeof doc !== "object" || doc === null) return null;

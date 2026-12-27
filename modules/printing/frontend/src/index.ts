@@ -1,4 +1,6 @@
 import { defineFrontendModule, registerModuleCatalogs, type CatalogLoader } from "@justerp/engine";
+import { PrintBatchButton } from "./PrintBatchButton.js";
+import { PrintButton } from "./PrintButton.js";
 import { PrintFormatEditor } from "./PrintFormatEditor.js";
 import { PrintFormatList } from "./PrintFormatList.js";
 import { PrintLogList } from "./PrintLogList.js";
@@ -8,13 +10,12 @@ registerModuleCatalogs(
   import.meta.glob("../../src/erp_printing/i18n/*.json") as Record<string, CatalogLoader>,
 );
 
-export { PrintBatchButton } from "./PrintBatchButton.js";
-export { PrintButton } from "./PrintButton.js";
 export { PrintFormatEditor } from "./PrintFormatEditor.js";
 export { PrintFormatList } from "./PrintFormatList.js";
 export { PrintLogList } from "./PrintLogList.js";
-export { createPrintingClient, PrintingApiError } from "./printingApi.js";
+export { createPrintingClient } from "./printingApi.js";
 export type {
+  FormatChoice,
   FormatField,
   FormatVersion,
   PrintBatch,
@@ -27,6 +28,11 @@ export type {
 
 export default defineFrontendModule({
   name: "printing",
+
+  slots: {
+    "{entity}.form.actions": PrintButton,
+    "{entity}.list.row_actions": PrintBatchButton,
+  },
 
   routes: [
     {
@@ -45,8 +51,6 @@ export default defineFrontendModule({
       permission: "printing.PrintFormat:write",
     },
   ],
-
-  actions: [],
 
   navigation: [
     {
