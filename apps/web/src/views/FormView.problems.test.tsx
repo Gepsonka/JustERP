@@ -47,7 +47,7 @@ const workflow: WorkflowDefinition = {
   entity: ORDER,
   state_field: "workflow_state",
   initial_state: "Draft",
-  states: [{ name: "Draft", docstatus: 0, edit_roles: [] }],
+  states: [{ name: "Draft", docstatus: 0, edit_roles: ["Sales User"] }],
   transitions: [{ name: "Approve", from: "Draft", to: "Draft", roles: ["Sales User"] }],
 };
 

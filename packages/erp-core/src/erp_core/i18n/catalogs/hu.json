@@ -921,6 +921,8 @@
   "form.lifecycle.submit_disabled_invalid": "A benyújtás előtt javítsa a kiemelt mezőket.",
   "form.lifecycle.readonly_submitted_hint": "Benyújtva — csak a metaadat által engedett mezők szerkeszthetők.",
   "form.lifecycle.readonly_cancelled_hint": "Törölve — ez a dokumentum csak olvasható. Módosítással javítható.",
+  "form.lock.state": "„{state}” állapotban csak olvasható.",
+  "form.lock.state_roles": "„{state}” állapotban csak olvasható. Csak ezek a szerepkörök módosíthatják: {roles}.",
   "form.lifecycle.no_version": "A rekordnak nincs verziója — töltse újra, majd próbálja újra.",
   "form.lifecycle.doc_state": "Dokumentum állapota: {state}",
   "form.lifecycle.reason_failed": "Törölve, de az indok nem került mentésre.",

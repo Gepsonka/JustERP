@@ -54,6 +54,7 @@ export {
   availableTransitions,
   cancelsByTransition,
   canEditInState,
+  editRolesOfState,
   lockedFieldsForState,
   placeInWorkflow,
   satisfiesCondition,

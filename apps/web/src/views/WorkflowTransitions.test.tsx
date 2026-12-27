@@ -234,6 +234,40 @@ describe("<FormView> workflow transitions", () => {
     expect(await screen.findByText("Pending Approval")).toBeInTheDocument();
   });
 
+  it("closes every field where the person may not edit, and says why once", async () => {
+    useBackend("Draft");
+    renderForm("rec-1");
+    signInAs("Reader");
+
+    expect(
+      await screen.findByText(
+        "Read-only in Draft. Only these roles can change it: Sales User, Sales Manager.",
+      ),
+    ).toBeInTheDocument();
+    const inputs = screen
+      .getAllByRole("textbox")
+      .filter((box) => screen.queryByRole("textbox", { name: /comment/ }) !== box);
+    expect(inputs.length).toBeGreaterThan(1);
+    for (const input of inputs) expect(input).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
+  });
+
+  it("locks only the fields the state names where the person may edit", async () => {
+    const states = WORKFLOW.states.map((state) =>
+      state.name === "Pending Approval" ? { ...state, edit_roles: null } : state,
+    );
+    useBackend("Pending Approval", { ...META, workflow: { ...WORKFLOW, states } });
+    renderForm("rec-1");
+    signInAs("Sales User");
+
+    // Beside the field, because the rest of the form is open.
+    expect(await screen.findByText("Read-only in Pending Approval.")).toBeInTheDocument();
+    expect(screen.queryByTestId("form-lock-reason")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox", { name: "Notes" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Customer name" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
+  });
+
   it("offers no step while the workflow is invalid, and says why", async () => {
     const problem = "state 'Draft' locks unknown field 'x_gone'";
     useBackend("Draft", { ...META, is_submittable: true, workflow_problem: problem });

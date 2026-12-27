@@ -199,7 +199,7 @@ delivery and receipt style documents use the lifecycle.
   read-only.
 - **Read-only presentation.** Submitted and cancelled documents render
   read-only except the fields the document type allows to change after
-  submit. The server re-checks every action, so anything the metadata
+  submit, and a line above the form says so. The server re-checks every action, so anything the metadata
   cannot promise (record rules, shares) is refused with a message when
   clicked instead of showing.
 - **Conflicts.** If someone else changed the record first, the action
@@ -236,11 +236,11 @@ but the mechanics are the same everywhere:
   record.
 - **Amend.** An amended draft starts at the first stage and needs its
   approvals again.
-- **Locked fields.** A stage can lock the whole record (nothing is
-  editable while it is pending) or single fields (for example the total
-  cannot change while under approval). Locked controls say why
-  (_Read-only in Pending Approval._) — the server enforces the same
-  rule, so the form never promises an edit it cannot save.
+- **Locked fields.** A stage can lock the whole record, for everyone or for all
+  but some roles. Every field is then read-only, and a line above the form says
+  why (_Read-only in Pending Approval._). A stage can also lock single fields,
+  for example the total while it is under approval: those say it themselves, and
+  the rest stays open. The server enforces the same rule.
 - **Conflicts.** If someone else changed the record meanwhile, the
   banner asks you to reload first — the same as for Save.
 

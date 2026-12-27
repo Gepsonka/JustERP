@@ -6,6 +6,7 @@ import {
   buildZodSchema,
   cancelsByTransition,
   canEditInState,
+  editRolesOfState,
   fieldLabel,
   lockedFieldsForState,
   newIdempotencyKey,
@@ -294,6 +295,18 @@ interface ActionAttempt {
   afterSuccess?: (saved: Document) => Promise<void>;
 }
 
+/** What the form holds read-only right now. The server enforces the same. */
+export interface FormLock {
+  /** Every field that cannot be changed for now. */
+  fields: ReadonlySet<string>;
+  /** Why most or all of the form is read-only: one line above the fields. */
+  reason: string | null;
+  /** Fields the workflow state alone locks, in a form that is open otherwise. */
+  stateFields: ReadonlySet<string>;
+  /** Nothing at all can be changed, so there is nothing to save. */
+  closed: boolean;
+}
+
 export type DocumentActions = ReturnType<typeof useDocumentActions>;
 
 /**
@@ -501,42 +514,56 @@ export function useDocumentActions({
       ),
     [meta],
   );
-  const lock = useMemo(() => {
-    const locked = new Set<string>();
-    let lockReason: string | null = null;
-    if (workflow !== null && documentId !== null) {
-      for (const name of lockedFieldsForState(workflow, workflowState)) {
-        locked.add(name);
-      }
-      if (locked.size > 0 && workflowState !== null) {
-        lockReason = `Read-only in ${workflowState}.`;
-      }
+  const lock = useMemo<FormLock>(() => {
+    const open: FormLock = {
+      fields: new Set(),
+      reason: null,
+      stateFields: new Set(),
+      closed: false,
+    };
+    if (documentId === null) return open;
+    const all = new Set(meta.fields.map((field) => field.name));
+    if (isSubmittable && lifecycleStatus === 2) {
+      return {
+        ...open,
+        fields: all,
+        reason: t("form.lifecycle.readonly_cancelled_hint"),
+        closed: true,
+      };
     }
-    if (isSubmittable && documentId !== null && lifecycleStatus !== null) {
-      if (lifecycleStatus === 1) {
-        for (const field of meta.fields) {
-          if (field.read_only !== true && !allowOnSubmit.has(field.name)) {
-            locked.add(field.name);
-          }
-        }
-        const hint = t("form.lifecycle.readonly_submitted_hint");
-        lockReason = lockReason === null ? hint : `${lockReason} ${hint}`;
-      } else if (lifecycleStatus === 2) {
-        for (const field of meta.fields) locked.add(field.name);
-        const hint = t("form.lifecycle.readonly_cancelled_hint");
-        lockReason = lockReason === null ? hint : `${lockReason} ${hint}`;
-      }
+    const state = workflowState ?? "";
+    if (workflow !== null && !canEditInState(workflow, workflowState, roles)) {
+      const editors = editRolesOfState(workflow, workflowState);
+      const reason =
+        editors.length === 0
+          ? t("form.lock.state", { state })
+          : t("form.lock.state_roles", { state, roles: editors.join(", ") });
+      return { ...open, fields: all, reason, closed: true };
     }
-    return { lockedFields: locked, lockReason };
-  }, [workflow, documentId, workflowState, isSubmittable, lifecycleStatus, meta, allowOnSubmit, t]);
-  const stateEditable = useMemo(
-    () =>
-      (workflow === null ||
-        documentId === null ||
-        canEditInState(workflow, workflowState, roles)) &&
-      (!isSubmittable || documentId === null || lifecycleStatus !== 2),
-    [workflow, documentId, workflowState, roles, isSubmittable, lifecycleStatus],
-  );
+    const submitted = isSubmittable && lifecycleStatus === 1;
+    const fields = new Set(submitted ? [...all].filter((name) => !allowOnSubmit.has(name)) : []);
+    const stateFields = new Set(
+      workflow === null
+        ? []
+        : lockedFieldsForState(workflow, workflowState).filter((name) => !fields.has(name)),
+    );
+    return {
+      fields: new Set([...fields, ...stateFields]),
+      reason: submitted ? t("form.lifecycle.readonly_submitted_hint") : null,
+      stateFields,
+      closed: false,
+    };
+  }, [
+    workflow,
+    documentId,
+    workflowState,
+    roles,
+    isSubmittable,
+    lifecycleStatus,
+    meta,
+    allowOnSubmit,
+    t,
+  ]);
   // Caller rights from entity metadata (issue #272): absent on older
   // backends and unstubbed fixtures, which keep today's behavior.
   const callerRights = meta.caller_rights ?? null;
@@ -956,7 +983,6 @@ export function useDocumentActions({
     workflowProblem,
     transitions,
     lock,
-    stateEditable,
     allowOnSubmit,
     callerRights,
     canSubmit,
