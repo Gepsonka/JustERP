@@ -68,7 +68,7 @@ for the CSV column that holds each canonical field:
 
 | Field         | Required | Notes                                         |
 | ------------- | -------- | --------------------------------------------- |
-| `date`        | yes      | `YYYY-MM-DD` by default, or a chosen format   |
+| `date`        | yes      | in the order that you choose                  |
 | `description` | yes      | free text                                     |
 | `amount`      | yes      | signed: deposit positive, withdrawal negative |
 | `reference`   | no       | cheque/transfer reference                     |
@@ -82,9 +82,18 @@ error. The parser is a module-local seam, so MT940/CAMT.053/OFX can be
 added later without changing the matching tables. Manual statement lines
 can also be created through the generic API.
 
-The import dialog takes explicit decimal and thousands separators
-(`.`/`,` by default, `,`/`.` or `,`/space for European files), an optional
-opening balance and the bank's closing balance.
+In the import dialog you choose how the file **writes numbers** (`1234,56` or
+`1234.56`) and **dates** (year, day or month first). What is usual in your
+language is chosen already; compare it with the file. A value that does not fit
+refuses the whole file and names the row, so no amount is ever read as another
+one. The rules are those of
+[every import](./import-export.md#how-numbers-and-dates-are-read), but an amount
+with a currency is refused. Commas, semicolons and tabs between the cells are
+recognized. The dialog also takes an optional opening balance and the bank's
+closing balance, written as in your language.
+
+Over the API these are `decimal_sign` and `date_order`; without them only numbers
+like `1234.56` and ISO dates are read.
 
 ## Reconciliation
 

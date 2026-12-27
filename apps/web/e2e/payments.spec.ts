@@ -344,6 +344,10 @@ test.describe("payments", () => {
     await page.getByLabel("Statement date").fill("2026-02-28");
     await page.getByRole("button", { name: "Import" }).click();
     await expect.poll(() => importBody).not.toBeNull();
-    expect(importBody).toMatchObject({ opening_balance: "0" });
+    expect(importBody).toMatchObject({
+      opening_balance: "0",
+      decimal_sign: ".",
+      date_order: "mdy",
+    });
   });
 });

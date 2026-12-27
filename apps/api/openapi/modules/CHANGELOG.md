@@ -45,6 +45,17 @@ Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
   a submitted Purchase Order or Purchase Receipt, with optional partial
   line selections and an exchange-rate override.
 
+## payments (`0.2.0`)
+
+Stable prefix `/api/v1/payments` (plus the `/api/v1/m/payments` mount).
+
+- Statement files as written (issue #546). Breaking:
+  `POST /statements/import` takes `decimal_sign` (`,` or `.`) and `date_order`
+  (`ymd`, `dmy` or `mdy`) in place of `decimal_separator`,
+  `thousands_separator` and `date_format`. Without them only `1234.56` and ISO
+  dates are read. `delimiter` is found in the file when it is left out, and a
+  row with more cells than the header is a `400`.
+
 ## purchasing (`0.2.0`)
 
 Stable prefix `/api/v1/purchasing` (plus the `/api/v1/m/purchasing`
@@ -85,6 +96,16 @@ Stable prefix `/api/v1/webhooks` (plus the `/api/v1/m/webhooks` mount).
 
 Stable prefix `/api/v1/import_export` (plus the `/api/v1/m/import_export`
 mount).
+
+- Numbers and dates as written (issue #546). **What a file with `1,234.56` does
+  has changed:** a run takes `decimal_sign` and `date_order`, and without them
+  only `1234.56` and ISO dates are read. Everything else is an error of its row,
+  also `1.234`, `1e5`, `20260403` and dates with slashes, which were read by a
+  guess (`1234,56` as 123456). A file that writes in two ways is a `400`, and so
+  is a NUL in a column heading. The additive path
+  `POST /import/{entity}/{job_id}/preview` reads an upload again with another
+  mapping or setting, and both previews answer `reading`. An export writes
+  `1.234` as `1.2340`, so that it cannot be read as a thousand.
 
 - Files that end (issue #512): the job status has `available`, and an expired
   job (`expired`) has no content left. Uploading, running an import and

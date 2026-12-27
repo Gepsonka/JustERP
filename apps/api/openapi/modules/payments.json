@@ -195,25 +195,52 @@
             "description": "Must match the bank account",
             "title": "Currency Code"
           },
-          "date_format": {
-            "default": "%Y-%m-%d",
-            "description": "strptime format for the date column",
-            "title": "Date Format",
-            "type": "string"
+          "date_order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ymd",
+                  "dmy",
+                  "mdy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the file writes dates; without it only ISO dates are read",
+            "title": "Date Order"
           },
-          "decimal_separator": {
-            "default": ".",
-            "maxLength": 1,
-            "minLength": 1,
-            "title": "Decimal Separator",
-            "type": "string"
+          "decimal_sign": {
+            "anyOf": [
+              {
+                "enum": [
+                  ",",
+                  "."
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the file puts before the decimals; without it only 1234.56 is read",
+            "title": "Decimal Sign"
           },
           "delimiter": {
-            "default": ",",
-            "maxLength": 1,
-            "minLength": 1,
-            "title": "Delimiter",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read from the file if left out",
+            "title": "Delimiter"
           },
           "mapping": {
             "additionalProperties": {
@@ -281,13 +308,6 @@
             "format": "date",
             "title": "Statement Date",
             "type": "string"
-          },
-          "thousands_separator": {
-            "default": ",",
-            "maxLength": 1,
-            "minLength": 1,
-            "title": "Thousands Separator",
-            "type": "string"
           }
         },
         "required": [
@@ -349,9 +369,9 @@
   },
   "info": {
     "title": "JustERP payments API",
-    "version": "0.1.0",
+    "version": "0.2.0",
     "x-module": "payments",
-    "x-module-version": "0.1.0"
+    "x-module-version": "0.2.0"
   },
   "openapi": "3.1.0",
   "paths": {
