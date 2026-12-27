@@ -571,6 +571,20 @@ describe("<FormView> document lifecycle", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("saves an open field although a locked one holds an old blank text", async () => {
+    const state = freshState(1, { customer_name: "  " });
+    useOrderBackend(state);
+    const user = userEvent.setup();
+    renderForm("rec-1");
+
+    const phone = await screen.findByLabelText<HTMLInputElement>(/Phone/);
+    await user.clear(phone);
+    await user.type(phone, "555-0200");
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    await waitFor(() => expect(state.patches).toEqual([{ phone: "555-0200", version: 2 }]));
+  });
+
   it("renders cancelled documents fully read-only", async () => {
     useOrderBackend(freshState(2));
     renderForm("rec-1");

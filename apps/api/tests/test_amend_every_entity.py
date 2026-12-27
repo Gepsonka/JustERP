@@ -157,6 +157,23 @@ async def world() -> AsyncIterator[World]:
             await admin.close()
 
 
+#: Our own details, which an invoice stores when it is submitted.
+OUR_COMPANY = {
+    "company_name": "Amend Kft.",
+    "country": "HU",
+    "address_line1": "Fő utca 1.",
+    "address_line2": "A épület",
+    "postal_code": "1011",
+    "city": "Budapest",
+    "tax_id": "12345678-2-41",
+    "vat_id": "HU12345678",
+    "registration_number": "01-09-123456",
+    "email": "office@amend.example",
+    "phone": "+36 1 234 5678",
+    "website": "https://amend.example",
+}
+
+
 async def _seed_masters(world: World) -> None:
     run = uuid.uuid4().hex[:6]
     # A base other than the column default, so losing it would show.
@@ -170,6 +187,19 @@ async def _seed_masters(world: World) -> None:
     )
     assert patched.status_code == 200, patched.text
     await _seed_quote(world)
+    await world.new("core.Company", OUR_COMPANY)
+    await world.new(
+        "payments.BankAccount",
+        {
+            "bank_name": "Our Bank",
+            "account": world.accounts["1110"],
+            "currency_code": "EUR",
+            "account_number": "11773016-11111018",
+            "iban": "HU42117730161111101800000000",
+            "bic": "OTPVHUHB",
+            "invoice_default": True,
+        },
+    )
     world.customer = (
         await world.new("crm.Customer", {"customer_name": f"Amend {run}", "status": "Active"})
     )["id"]
@@ -298,11 +328,17 @@ def _invoice_values(world: World) -> dict[str, Any]:
     return {
         "posting_date": "2026-02-10",
         "due_date": "2026-03-10",
+        "delivery_date": "2026-02-09",
         "currency_code": "EUR",
         "exchange_rate": "390.5",
         "party_country": "DE",
         "tax_country": "AT",
         "tax_number": "DE123456789",
+        "party_address_line1": "Hauptstrasse 1",
+        "party_address_line2": "2nd floor",
+        "party_postal_code": "10115",
+        "party_city": "Berlin",
+        "party_address_country": "DE",
         "tax_status": "Consumer",
         "source_reference": "PO-BY-PHONE",
         "tax_account": world.accounts["2200"],
@@ -315,6 +351,7 @@ def _invoice_line(world: World) -> dict[str, Any]:
         "item": "Part",
         "item_id": world.item,
         "qty": "3",
+        "uom": "box",
         "rate": "40",
         "tax_category": "standard",
         "tax_rate": "27",
@@ -530,6 +567,22 @@ FULFILMENT = "the lifecycle moves the status; a new draft starts as Draft"
 STOCK_POSTING = "links the stock posted on submit; a draft has posted none"
 LATEST_RATE = "who approves goes by the latest quote, not by a rate from the past (#426)"
 TAX_ACCOUNT = "resolved and stamped on the tax rows by the submit"
+STORED_ON_SUBMIT = "the submit stores it, so a new draft has none yet (#527)"
+#: What the submit stores on every invoice, and what only a sales invoice says.
+STORED: Changed = dict.fromkeys(
+    (
+        "base_tax_total",
+        "tax_breakdown.base_tax_amount",
+        "company_id",
+        "company_name",
+        *(f"company_{field}" for field in OUR_COMPANY if field != "company_name"),
+    ),
+    (None, STORED_ON_SUBMIT),
+)
+STORED_BANK: Changed = {
+    f"company_bank_{name}": (None, STORED_ON_SUBMIT)
+    for name in ("name", "account_number", "iban", "bic")
+}
 
 RECIPES: dict[str, Recipe] = {
     "accounting.JournalEntry": Recipe(
@@ -550,12 +603,21 @@ RECIPES: dict[str, Recipe] = {
     ),
     "invoicing.SalesInvoice": Recipe(
         _sales_invoice,
-        {"status": ("Draft", FULFILMENT), "tax_breakdown.tax_account": (None, TAX_ACCOUNT)},
+        {
+            "status": ("Draft", FULFILMENT),
+            "tax_breakdown.tax_account": (None, TAX_ACCOUNT),
+            **STORED,
+            **STORED_BANK,
+        },
         {"outstanding_amount": "open amount: nothing is owed on a cancelled invoice"},
     ),
     "invoicing.PurchaseInvoice": Recipe(
         _purchase_invoice,
-        {"status": ("Draft", FULFILMENT), "tax_breakdown.tax_account": (None, TAX_ACCOUNT)},
+        {
+            "status": ("Draft", FULFILMENT),
+            "tax_breakdown.tax_account": (None, TAX_ACCOUNT),
+            **STORED,
+        },
         {"outstanding_amount": "open amount: nothing is owed on a cancelled invoice"},
     ),
     "payments.PaymentEntry": Recipe(

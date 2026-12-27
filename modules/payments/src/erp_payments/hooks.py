@@ -443,7 +443,9 @@ def bank_account_hooks() -> dict[HookEvent, Hook]:
     async def validate_bank_account(doc: Any, ctx: Any) -> None:
         if not isinstance(doc, dict):
             return
-        code = valid_currency_code(doc.get("currency_code"))
+        if doc.get("currency_code") is None:
+            return  # Emptied: the engine names the field after the hooks.
+        code = valid_currency_code(doc["currency_code"])
         if code is None:
             raise errors.ValidationError(
                 f"Invalid {BANK_ACCOUNT} document: currency is not ISO 4217",
@@ -478,7 +480,9 @@ def bank_statement_hooks() -> dict[HookEvent, Hook]:
         del ctx
         if not isinstance(doc, dict):
             return
-        code = valid_currency_code(doc.get("currency_code"))
+        if doc.get("currency_code") is None:
+            return  # Emptied: the engine names the field after the hooks.
+        code = valid_currency_code(doc["currency_code"])
         if code is None:
             raise errors.ValidationError(
                 f"Invalid {BANK_STATEMENT} document: currency is not ISO 4217",

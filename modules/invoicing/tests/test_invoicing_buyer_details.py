@@ -9,6 +9,7 @@ conversion.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator, Sequence
 from typing import Any
@@ -390,6 +391,59 @@ async def _switch_off(tenant_id: UUID, modules: Sequence[str]) -> None:
         await admin.close()
     invalidate_feature_cache(str(tenant_id))
     clear_module_enabled_cache()
+
+
+async def test_a_bulk_create_reads_each_customer_and_waits_for_none(
+    world: dict[str, Any],
+) -> None:
+    """The first invoice's number is a lock already when the second reads CRM.
+
+    So the reading may not lock: with somebody else holding the customers and
+    their addresses, a request that waited here could end in a deadlock (#502).
+    """
+    invoices = [
+        {
+            "customer": world[name]["customer_name"],
+            "customer_id": world[name]["id"],
+            "posting_date": "2026-02-10",
+            "lines": LINES,
+        }
+        for name in ("alfa", "beta")
+    ]
+    admin = await connect_admin()
+    try:
+        async with admin.transaction():
+            for table in ("crm.customer", "crm.address"):
+                await admin.execute(
+                    f"SELECT id FROM {table} WHERE tenant_id = $1 FOR UPDATE",  # noqa: S608
+                    world["tenant"]["tenant_id"],
+                )
+            created = await asyncio.wait_for(
+                api_request(
+                    world["app"],
+                    "POST",
+                    f"/api/v1/resource/{SALES}/bulk",
+                    json={"mode": "create", "items": invoices},
+                ),
+                timeout=20,
+            )
+    finally:
+        await admin.close()
+    assert created.status_code in (200, 201), created.text
+    documents = await _stored(world["app"])
+    assert [_party(invoice) for invoice in documents] == [
+        _on_invoice(world["alfa"]),
+        _on_invoice(world["beta"]),
+    ]
+
+
+async def _stored(app: Any) -> list[dict[str, Any]]:
+    """Every sales invoice of the tenant, by name."""
+    listed = await api_request(app, "GET", f"/api/v1/resource/{SALES}")
+    ids = [item["id"] for item in sorted(listed.json()["items"], key=lambda item: item["name"])]
+    return [
+        (await api_request(app, "GET", f"/api/v1/resource/{SALES}/{id_}")).json() for id_ in ids
+    ]
 
 
 async def test_an_amendment_keeps_the_details_of_the_original(world: dict[str, Any]) -> None:

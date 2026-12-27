@@ -13,12 +13,13 @@ interface CompanyHintList {
 export function CompanyHints({ documentId, doc }: SlotProps): JSX.Element | null {
   const { t } = useI18n();
   const id = typeof documentId === "string" ? documentId : "";
+  const companyId = encodeURIComponent(id);
   const version = (doc as { version?: number } | null | undefined)?.version;
   const query = useQuery({
     // A save gives the document a new version, and maybe other hints.
     queryKey: [...resourceKeys.detail(COMPANY, id), "hints", version],
     queryFn: async () =>
-      await callModuleRoute<CompanyHintList>(`/api/v1/companies/${encodeURIComponent(id)}/hints`),
+      await callModuleRoute<CompanyHintList>(`/api/v1/companies/${companyId}/hints`),
     enabled: id !== "",
     placeholderData: keepPreviousData,
     retry: false,

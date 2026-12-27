@@ -298,7 +298,7 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
       disabled={props.locked || props.disabled}
       onKeyDown={onTriggerKeyDown}
       className={cn(
-        "h-9 flex-1 justify-between px-3 font-normal max-md:min-w-0",
+        "h-9 min-w-0 flex-1 justify-between px-3 font-normal",
         // Typed, but no record yet: not the look of a value that is there.
         (selectedLabel === null || typed?.state === "searching") && "text-muted-foreground",
         errorClass(props.error),

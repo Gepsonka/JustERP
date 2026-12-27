@@ -4,6 +4,7 @@ import {
   fieldLabel,
   recordTitle,
   shouldShowField,
+  startOfLocalDay,
   Slot,
   placeInWorkflow,
   stateStyleTone,
@@ -224,7 +225,9 @@ function applyPrefill(
   for (const field of meta.fields) {
     if (!isEditable(field)) continue;
     const raw = params.get(field.name);
-    if (raw !== null && raw !== "") next[field.name] = raw;
+    if (raw === null || raw === "") continue;
+    // The calendar names the day, and means it where the person is.
+    next[field.name] = field.type === "datetime" ? (startOfLocalDay(raw) ?? raw) : raw;
   }
   return next;
 }
@@ -479,19 +482,18 @@ interface FormBodyProps {
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
-/**
- * Workflow field locks for the subtree: fields the current state holds
- * read-only (the server enforces the same set, so this is a hint, not a
- * gate). A context avoids threading props through every layout level.
- */
-interface WorkflowLock {
+/** Field locks for the subtree, without threading props through every layout level. */
+interface FieldLocks {
   lockedFields: ReadonlySet<string>;
-  lockReason: string | null;
+  /** Fields that say themselves why they are locked. */
+  explained: ReadonlySet<string>;
+  explanation: string | null;
 }
 
-const WorkflowLockContext = createContext<WorkflowLock>({
+const FieldLockContext = createContext<FieldLocks>({
   lockedFields: new Set(),
-  lockReason: null,
+  explained: new Set(),
+  explanation: null,
 });
 
 /** What the parts of one form share, without threading it through the layout. */
@@ -687,7 +689,6 @@ function FormBody({
     workflowProblem,
     transitions,
     lock,
-    stateEditable,
     canSubmit,
     canCancel,
     canAmend,
@@ -714,6 +715,14 @@ function FormBody({
   const frame = useMemo<FormFrame>(
     () => ({ totals, totalsTable, failures, onRowOpenChange: setRowOpen }),
     [totals, totalsTable, failures],
+  );
+  const fieldLocks = useMemo<FieldLocks>(
+    () => ({
+      lockedFields: lock.fields,
+      explained: lock.stateFields,
+      explanation: t("form.lock.state", { state: workflowState ?? "" }),
+    }),
+    [lock, workflowState, t],
   );
   useUnsavedChanges(isDirty);
   // Edits that a refusal found stay until Discard, also while retyping them
@@ -839,8 +848,8 @@ function FormBody({
       </Button>
       <Button
         type="button"
-        disabled={isSubmitting || !stateEditable || transitioning}
-        title={stateEditable ? undefined : `Read-only in ${workflowState ?? "this state"}.`}
+        disabled={isSubmitting || lock.closed || transitioning}
+        title={lock.closed ? (lock.reason ?? undefined) : undefined}
         onClick={() => void save()}
       >
         {t(isSubmitting ? "form.actions.saving" : "form.actions.save")}
@@ -1009,6 +1018,11 @@ function FormBody({
           {t("error.code.workflow_invalid", { entity: meta.label, problem: workflowProblem })}
         </p>
       )}
+      {lock.reason !== null && (
+        <p data-testid="form-lock-reason" className="mb-3 text-sm text-muted-foreground">
+          {lock.reason}
+        </p>
+      )}
       {conflict && (
         <div
           role="alertdialog"
@@ -1091,7 +1105,7 @@ function FormBody({
           )}
           <FormProvider {...form}>
             <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4" noValidate>
-              <WorkflowLockContext.Provider value={lock}>
+              <FieldLockContext.Provider value={fieldLocks}>
                 <FormFrameContext.Provider value={frame}>
                   <PendingLinksScope links={links}>
                     <FormNodes
@@ -1104,7 +1118,7 @@ function FormBody({
                     />
                   </PendingLinksScope>
                 </FormFrameContext.Provider>
-              </WorkflowLockContext.Provider>
+              </FieldLockContext.Provider>
               {/* Plain (non-field) attachments (§20): the entity opts in
                   with `attachments: true`, and the section lists every
                   file on the document — field-bound or not. */}
@@ -1119,7 +1133,7 @@ function FormBody({
           <aside
             aria-label={t("activity.title")}
             data-testid="activity-panel"
-            className="w-full lg:w-auto lg:min-w-0 lg:grow lg:basis-80"
+            className="w-full break-words lg:w-auto lg:min-w-0 lg:grow lg:basis-80"
           >
             <Card>
               <CardHeader>
@@ -1441,7 +1455,7 @@ function SectionView({
         </CardHeader>
       )}
       <CardContent className="pt-4">
-        <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))]">
           {hideLabel ? <HideFieldLabels>{fields}</HideFieldLabels> : fields}
         </div>
       </CardContent>
@@ -1493,7 +1507,7 @@ function FieldControlInner({
   documentId,
 }: FieldControlProps): JSX.Element | null {
   const { control, watch, setValue } = useFormContext<Record<string, unknown>>();
-  const { lockedFields, lockReason } = useContext(WorkflowLockContext);
+  const { lockedFields, explained, explanation } = useContext(FieldLockContext);
   const { totals, totalsTable, onRowOpenChange } = useContext(FormFrameContext);
   const compact = useIsCompact();
   const { language } = useI18n();
@@ -1515,12 +1529,9 @@ function FieldControlInner({
   }
   const Resolved: ComponentType<ExtraWidgetProps> = Widget;
   const siblingField = def.type === "dynamic_link" ? dynamicSiblingField(def) : null;
-  // Workflow state lock (§16): the server enforces the same set, so the
-  // caption only explains why the control is read-only.
-  const lockNote =
-    locked && lockReason !== null ? (
-      <p className="text-xs text-muted-foreground">{lockReason}</p>
-    ) : null;
+  const lockNote = explained.has(def.name) ? (
+    <p className="text-xs text-muted-foreground">{explanation}</p>
+  ) : null;
   // Test-only failure injection (issue 183): honoured in dev builds only,
   // so Playwright can prove one broken widget leaves the form usable.
   // Production builds ignore the parameter (`import.meta.env.DEV` gates it).

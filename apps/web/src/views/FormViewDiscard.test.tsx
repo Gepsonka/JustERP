@@ -58,7 +58,7 @@ const WORKFLOW_META: EntityMeta = {
     state_field: "workflow_state",
     initial_state: "Draft",
     states: [
-      { name: "Draft", docstatus: 0, edit_roles: [] },
+      { name: "Draft", docstatus: 0, edit_roles: ["Clerk"] },
       { name: "Review", docstatus: 0, edit_roles: ["Clerk"] },
     ],
     transitions: [{ name: "Send", from: "Draft", to: "Review", roles: ["Clerk"] }],
@@ -266,7 +266,7 @@ describe("<FormView> Discard", () => {
   it("keeps what a workflow step saved", async () => {
     const backend = useBackend(WORKFLOW_META, { workflow_state: "Draft" });
     const { user } = await open();
-    useSessionStore.setState({ roles: ["Clerk"] });
+    act(() => useSessionStore.setState({ roles: ["Clerk"] }));
     await type(user, "Title", "Sent");
     await user.click(await screen.findByRole("button", { name: "Send" }));
     await waitFor(() =>
@@ -415,7 +415,7 @@ describe("<FormView> Discard", () => {
     const backend = useBackend(WORKFLOW_META, { workflow_state: "Draft" });
     const answer = holdAnswer(backend);
     const { user } = await open();
-    useSessionStore.setState({ roles: ["Clerk"] });
+    act(() => useSessionStore.setState({ roles: ["Clerk"] }));
     await type(user, "Title", "Sent");
     await user.click(await screen.findByRole("button", { name: "Send" }));
     await waitFor(() => expect(backend.writes).toHaveLength(1));

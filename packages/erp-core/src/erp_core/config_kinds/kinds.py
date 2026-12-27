@@ -66,6 +66,7 @@ from erp_core.metadata.compiler import (
     enabled_patch_modules,
     get_compiled_entity,
 )
+from erp_core.metadata.patches import FILE_FIELD_TYPES
 from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE
 
 __all__ = [
@@ -292,6 +293,35 @@ def _fingerprint_customization(data: Mapping[str, Any]) -> str:
     )
 
 
+def _refuse_file_on_row(
+    document: CompiledEntity, custom_field: Mapping[str, Any], *, source: str
+) -> None:
+    if document.is_child and custom_field.get("type") in FILE_FIELD_TYPES:
+        raise errors.ValidationError(
+            f"{source}: custom_field {custom_field.get('name')!r} of type"
+            f" {custom_field['type']!r} is not possible: files belong to a document,"
+            " not to one of its rows. Put the field on the document",
+            field_errors=[
+                {"field": "type", "message": "files belong to a document, not to one of its rows"}
+            ],
+        )
+
+
+async def _check_customization(ctx: ApplyContext, data: Mapping[str, Any]) -> None:
+    """Refuse in the dry run what depends on the module's entity alone."""
+    target, payload = str(data.get("target")), data.get("payload")
+    if data.get("kind") != "custom_field" or not isinstance(payload, Mapping):
+        return
+    if payload.get("type") not in FILE_FIELD_TYPES:
+        return
+    catalog = await _load_catalog(ctx.connection, ctx.tenant_id)
+    entity_key = _resolve_entity(target, catalog.entities)
+    if entity_key is None:
+        return  # apply skips an item whose entity is gone
+    document = await _base_document(ctx, catalog, entity_key)
+    _refuse_file_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
+
+
 async def _validate_customization(
     ctx: ApplyContext, catalog: _Catalog, *, target: str, kind: str, payload: Any
 ) -> str | None:
@@ -335,6 +365,7 @@ async def _validate_customization(
                 f"{source}: custom_field {normalized['name']!r} already exists on {entity_key!r}",
                 field_errors=[{"field": "name", "message": "field already exists"}],
             )
+        _refuse_file_on_row(document, normalized, source=source)
     elif kind == "property_override":
         assert isinstance(normalized, Mapping)
         assert entity_key is not None  # entity-bound kinds always resolve above
@@ -1412,6 +1443,7 @@ KERNEL_KINDS: Final[tuple[ConfigKind, ...]] = (
         identifier=_customization_identifier,
         fingerprint=_fingerprint_customization,
         apply_item=_apply_customization,
+        check_item=_check_customization,
     ),
     ConfigKind(
         name="settings",

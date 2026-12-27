@@ -1,7 +1,8 @@
 import { useFeatureStore } from "@justerp/engine";
-import { screen, within } from "@testing-library/react";
+import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { beforeEach, describe, expect, it } from "vitest";
+import { http, HttpResponse } from "msw";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   approvalKanbanView,
   approvalMeta,
@@ -49,6 +50,8 @@ function useTaskBackend() {
 }
 
 describe("<CalendarView>", () => {
+  afterEach(() => vi.unstubAllEnvs());
+
   it("renders month cells with the events of the current month", async () => {
     useTaskBackend();
     renderWithProviders(<CalendarView entity={TASK} />, {
@@ -81,6 +84,27 @@ describe("<CalendarView>", () => {
     const grid = await screen.findByRole("grid", { name: "Month view" });
     const link = within(grid).getByRole("link", { name: "Write report" });
     expect(link.getAttribute("href")).toBe(`/app/${TASK}/task-1`);
+  });
+
+  it("asks for the days of the person, not of UTC, when the events have a time", async () => {
+    vi.stubEnv("TZ", "Europe/Budapest");
+    const asked: string[] = [];
+    const fields = taskMeta.fields.map((field) =>
+      field.type === "date" ? { ...field, type: "datetime" } : field,
+    );
+    server.use(
+      http.get(`/api/v1/resource/${TASK}`, ({ request }) => {
+        asked.push(new URL(request.url).searchParams.get("filters") ?? "");
+        return HttpResponse.json({ items: [], next_cursor: null });
+      }),
+      ...fakeBackend(TASK, {
+        meta: { ...taskMeta, fields },
+        calendarView: taskCalendarView,
+        records: [],
+      }),
+    );
+    renderWithProviders(<CalendarView entity={TASK} />);
+    await waitFor(() => expect(asked.at(-1)).toMatch(/T2[23]:00:00\+00:00.*T2[23]:00:00\+00:00/));
   });
 });
 

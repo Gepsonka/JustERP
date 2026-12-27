@@ -62,6 +62,16 @@ def test_load_kernel_company() -> None:
         "country",
         "language",
         "currency",
+        "address_line1",
+        "address_line2",
+        "postal_code",
+        "city",
+        "tax_id",
+        "vat_id",
+        "registration_number",
+        "email",
+        "phone",
+        "website",
         "reference_entity",
         "reference_id",
         "body",
@@ -73,7 +83,7 @@ def test_load_kernel_company() -> None:
         "provider",
         "settings",
     }
-    assert [view.key for view in metadata.views] == ["core.TaxSettings.form"]
+    assert [view.key for view in metadata.views] == ["core.Company.form", "core.TaxSettings.form"]
 
 
 def _make_module(tmp_path: Path, name: str) -> Path:
@@ -151,7 +161,7 @@ async def test_sync_kernel_populates_company() -> None:
     try:
         result = await sync_kernel_metadata(conn=conn, repo_root=REPO_ROOT)
         assert result.entities == 4
-        assert result.fields == 14
+        assert result.fields == 24
         row = await conn.fetchrow(
             "select key, table_name, label, is_active from meta.entity where key = $1",
             "core.Company",
@@ -168,7 +178,11 @@ async def test_sync_kernel_populates_company() -> None:
                 "select fieldname from meta.field where entity_key = $1", "core.Company"
             )
         }
-        assert names == {"company_name", "country", "language", "currency"}
+        assert names == {
+            *("company_name", "country", "language", "currency"),
+            *("address_line1", "address_line2", "postal_code", "city"),
+            *("tax_id", "vat_id", "registration_number", "email", "phone", "website"),
+        }
         installed = await conn.fetchrow(
             "select version, state from meta.installed_module where name = $1", "core"
         )
@@ -495,6 +509,17 @@ def test_load_rejects_singleton_child(tmp_path: Path) -> None:
         "singleton: true\nis_child: true\n"
     )
     with pytest.raises(MetadataValidationError, match="cannot be child"):
+        load_module_metadata("testmod", tmp_path)
+
+
+@pytest.mark.parametrize("field_type", ["attachment", "image"])
+def test_load_rejects_files_in_rows(tmp_path: Path, field_type: str) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "line.yaml").write_text(
+        "entity: Line\nmodule: testmod\ntable: testmod.line\nlabel: Line\nis_child: true\n"
+        f"fields:\n  - {{ name: scan, type: {field_type}, label: Scan }}\n"
+    )
+    with pytest.raises(MetadataValidationError, match=r"\(scan\).*belong to a document"):
         load_module_metadata("testmod", tmp_path)
 
 
