@@ -85,6 +85,8 @@ async def _take_away(world: World, cause: str, document_id: UUID, app: FastAPI) 
         await _take_from_roles(world, "write")
         if cause == "closed":
             await _take_from_roles(world, "read")
+            # A share of any other document would still open the type.
+            await world.admin.execute("DELETE FROM core.doc_share WHERE entity_key = $1", DOC)
     invalidate_all_cached()
 
 
