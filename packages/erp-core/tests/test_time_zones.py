@@ -6,12 +6,19 @@ from datetime import UTC, date, datetime
 
 import pytest
 from erp_core import time_zones
+from erp_core.expressions import evaluate
+from erp_core.metadata.workflows import evaluate_transition_condition
+from erp_core.naming import render_series
 from erp_core.time_zones import (
     current_zone,
     find_time_zone,
+    in_zone,
+    iso_text,
     localize,
+    offset_note,
     read_moment,
     set_time_zone,
+    short_text,
     start_of_day,
     use_browser_time_zone,
     use_time_zone,
@@ -61,6 +68,9 @@ def test_today_is_the_day_in_the_zone(
     monkeypatch.setattr(time_zones, "datetime", Clock)
     with use_time_zone(zone):
         assert time_zones.today() == day
+        assert evaluate("today()", {}) == day
+        assert evaluate_transition_condition(f"today() = date('{day}')", doc={}) is True
+        assert render_series("SO-.YYYY.MM.DD.-.###", 1) == f"SO-{day:%Y%m%d}-001"
 
 
 @pytest.mark.parametrize(
@@ -107,3 +117,59 @@ def test_another_text_is_refused(text: str) -> None:
 def test_the_first_and_the_last_day_are_refused_not_moved() -> None:
     with use_time_zone("Europe/Budapest"), pytest.raises(ValueError, match="out of range"):
         localize(datetime(1, 1, 1))  # noqa: DTZ001 without an offset on purpose
+
+
+@pytest.mark.parametrize(
+    ("zone", "utc", "iso", "short"),
+    [
+        ("Europe/Budapest", "2026-07-01T08:00", "2026-07-01T10:00:00+02:00", "2026-07-01 10:00"),
+        ("Asia/Kolkata", "2026-07-01T08:00", "2026-07-01T13:30:00+05:30", "2026-07-01 13:30"),
+        # The hour that comes twice, both of them.
+        (
+            "Europe/Budapest",
+            "2026-10-25T00:30",
+            "2026-10-25T02:30:00+02:00",
+            "2026-10-25 02:30 (UTC+2)",
+        ),
+        (
+            "Europe/Budapest",
+            "2026-10-25T01:30",
+            "2026-10-25T02:30:00+01:00",
+            "2026-10-25 02:30 (UTC+1)",
+        ),
+        (
+            "Australia/Adelaide",
+            "2026-04-04T16:00",
+            "2026-04-05T02:30:00+10:30",
+            "2026-04-05 02:30 (UTC+10:30)",
+        ),
+        (
+            "Australia/Adelaide",
+            "2026-04-04T17:00",
+            "2026-04-05T02:30:00+09:30",
+            "2026-04-05 02:30 (UTC+9:30)",
+        ),
+    ],
+)
+def test_a_point_in_time_as_text(zone: str, utc: str, iso: str, short: str) -> None:
+    moment = datetime.fromisoformat(utc).replace(tzinfo=UTC)
+    with use_time_zone(zone):
+        assert iso_text(moment) == iso_text(f"{utc}:00+00:00") == iso_text(utc) == iso
+        assert short_text(moment) == short
+        assert read_moment(iso) == moment
+
+
+def test_a_text_that_is_no_point_in_time_stays() -> None:
+    assert iso_text("soon") == "soon"
+
+
+def test_the_minutes_before_utc_are_counted_the_right_way() -> None:
+    with use_time_zone("America/St_Johns"):
+        assert offset_note(in_zone(datetime(2026, 11, 1, 3, 45, tzinfo=UTC))) == " (UTC-2:30)"
+
+
+def test_the_end_of_time_is_shown_as_it_is() -> None:
+    never = datetime(9999, 12, 31, 23, 59, tzinfo=UTC)
+    with use_time_zone("Europe/Budapest"):
+        assert iso_text(never) == "9999-12-31T23:59:00+00:00"
+        assert short_text(never) == "9999-12-31 23:59"

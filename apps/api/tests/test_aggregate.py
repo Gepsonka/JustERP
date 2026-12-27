@@ -322,8 +322,11 @@ async def _seed_tickets(app: FastAPI, customers: list[dict[str, Any]]) -> list[d
     return docs
 
 
-async def _aggregate(app: FastAPI, params: dict[str, Any]) -> httpx.Response:
-    return await _request(app, "GET", f"/api/v1/resource/{PARENT}/aggregate", params=params)
+async def _aggregate(
+    app: FastAPI, params: dict[str, Any], time_zone: str = "UTC"
+) -> httpx.Response:
+    path = f"/api/v1/resource/{PARENT}/aggregate"
+    return await _request(app, "GET", path, params=params, headers={"Time-Zone": time_zone})
 
 
 async def test_count_by_select(aggregate_seed: dict[str, Any]) -> None:
@@ -424,6 +427,68 @@ async def test_date_buckets(aggregate_seed: dict[str, Any]) -> None:
 
     bad = await _aggregate(app, {"group_by": "opened_on", "bucket": "fortnight"})
     assert bad.status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("zone", "days", "month"),
+    [
+        ("UTC", {"2026-02-27": 1, "2026-02-28": 2}, "2026-02-01"),
+        ("Europe/Budapest", {"2026-02-27": 1, "2026-03-01": 2}, "2026-03-01"),
+        ("Asia/Kolkata", {"2026-02-28": 1, "2026-03-01": 2}, "2026-03-01"),
+    ],
+)
+async def test_times_are_counted_on_the_day_of_the_person(
+    aggregate_seed: dict[str, Any], zone: str, days: dict[str, int], month: str
+) -> None:
+    """Issue #538: a dashboard counted by the days of UTC. A date stays its day."""
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    for closed_at in ("2026-02-27T19:00:00Z", "2026-02-28T23:10:00Z", "2026-02-28T23:50:00Z"):
+        ticket = {"status": "Closed", "closed_at": closed_at, "opened_on": "2026-02-28"}
+        created = await _request(app, "POST", f"/api/v1/resource/{PARENT}", json=ticket)
+        assert created.status_code == 201, created.text
+
+    async def buckets(field: str, bucket: str) -> dict[str, int]:
+        answer = await _aggregate(app, {"group_by": field, "bucket": bucket}, zone)
+        assert answer.status_code == 200, answer.text
+        return {item["key"]: item["value"] for item in answer.json()["groups"]}
+
+    assert await buckets("closed_at", "day") == days
+    assert (await buckets("closed_at", "month"))[month] >= 2
+    assert await buckets("opened_on", "day") == {"2026-02-28": 3}
+
+
+@pytest.mark.parametrize(
+    ("zone", "found"),
+    [
+        ("UTC", ["2026-07-02T21:30", "2026-07-02T23:00"]),
+        ("Europe/Budapest", ["2026-07-01T22:30", "2026-07-02T21:30"]),
+        ("Asia/Kolkata", ["2026-07-01T22:30"]),
+    ],
+)
+async def test_a_filter_with_a_day_means_the_day_of_the_person(
+    aggregate_seed: dict[str, Any], zone: str, found: list[str]
+) -> None:
+    """From one midnight to the next, on the clock of who asks."""
+    app = _app_for(aggregate_seed["member"], ("Tenant Admin",))
+    for closed_at in ("2026-07-01T22:30:00Z", "2026-07-02T21:30:00Z", "2026-07-02T23:00:00Z"):
+        ticket = {"status": "Closed", "closed_at": closed_at}
+        created = await _request(app, "POST", f"/api/v1/resource/{PARENT}", json=ticket)
+        assert created.status_code == 201, created.text
+    day = {
+        "and": [
+            {"field": "closed_at", "op": ">=", "value": "2026-07-02"},
+            {"field": "closed_at", "op": "<", "value": "2026-07-03"},
+        ]
+    }
+    listed = await _request(
+        app,
+        "GET",
+        f"/api/v1/resource/{PARENT}",
+        params={"filters": json.dumps(day)},
+        headers={"Time-Zone": zone},
+    )
+    assert listed.status_code == 200, listed.text
+    assert sorted(item["closed_at"][:16] for item in listed.json()["items"]) == found
 
 
 async def test_limit_folds_the_rest_into_other(aggregate_seed: dict[str, Any]) -> None:

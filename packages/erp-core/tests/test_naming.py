@@ -48,7 +48,7 @@ def test_two_digit_year_month_and_day_tokens() -> None:
     assert render_series("SO-.YY.MM.DD.-.#####", 7, year=2026, month=3, day=5) == "SO-260305-00007"
 
 
-def test_month_and_day_default_to_current_utc_date() -> None:
+def test_month_and_day_default_to_the_current_date() -> None:
     rendered = render_series("SO-.YYYY.MM.DD.-.#####", 1, year=2026)
     assert rendered.startswith("SO-2026")
     assert rendered.endswith("-00001")
