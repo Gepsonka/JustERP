@@ -285,7 +285,8 @@ async def test_submit_cancel_and_amend_hold_against_another_company(
 ) -> None:
     document = _documents()[entity]
     problems: list[str] = []
-    for action, before in (("submit", ()), ("cancel", ("submit",)), ("amend", ("submit", "cancel"))):
+    for number, action in enumerate(document.steps):
+        before = document.steps[:number]
         route = f"POST /api/v1/resource/{entity}/{{id}}/actions/{action}"
 
         async def prepare(company: Any, before: tuple[str, ...] = before) -> Prepared:

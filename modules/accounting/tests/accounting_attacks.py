@@ -19,6 +19,7 @@ CHART = {
     "payable": ("Payable", "Liability", "payable"),
     "expense": ("Expenses", "Expense", "none"),
     "equity": ("Retained Earnings", "Equity", "none"),
+    "clearing": ("Payment Clearing", "Asset", "none"),
 }
 
 

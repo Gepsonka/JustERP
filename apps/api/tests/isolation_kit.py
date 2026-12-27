@@ -54,6 +54,7 @@ ROLES: tuple[str, ...] = (
     "Invoicing Manager",
     "Payments Manager",
     "Purchase Manager",
+    "Purchase User",
     "Sales Manager",
     "Stock Manager",
     "Director",
@@ -138,11 +139,14 @@ class NoIds:
 class Submittable:
     """A record type that is submitted, cancelled and amended.
 
-    ``draft`` makes a new document that can be submitted and then cancelled.
+    ``draft`` makes a new document that every step can follow. ``steps`` are
+    its lifecycle actions in order; each is attacked on a document that the
+    steps before it were taken on (a workflow has its own names for them).
     """
 
     entity: str
     draft: Callable[[Company], Awaitable[dict[str, Any]]]
+    steps: tuple[str, ...] = ("submit", "cancel", "amend")
 
 
 # -- The companies ----------------------------------------------------------------
