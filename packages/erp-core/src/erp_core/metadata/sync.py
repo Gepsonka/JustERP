@@ -1,15 +1,14 @@
-"""Sync module YAML metadata into the meta.* catalog (ARCHITECTURE.md §9.5).
+"""Sync the metadata of modules into the meta.* catalog (ARCHITECTURE.md §9.5).
 
-Module YAML under ``modules/<name>/metadata/{entities,views}/*.yaml`` is the
-authoring format, alongside ``metadata/permissions.yaml`` and the optional
-``metadata/record_rules.yaml``; the ``meta`` tables are the database copy
+Entities are definitions in Python (ADR 0015, :mod:`erp_core.definitions`);
+views, ``permissions.yaml`` and the optional ``record_rules.yaml`` are YAML
+under ``modules/<name>/metadata/``. The ``meta`` tables are the database copy
 the engine reads.
-:func:`sync_module_metadata` loads the YAML, validates entities against
-``schemas/entity.schema.json`` (permissions and record rules against
-``schemas/permissions.schema.json`` / ``schemas/record_rules.schema.json``;
-views get structural checks — no view schema
-exists yet), and upserts everything in one transaction. Rows the YAML no
-longer declares are flagged inactive, never deleted, so tenant
+:func:`sync_module_metadata` loads and checks both (permissions and record
+rules against ``schemas/permissions.schema.json`` /
+``schemas/record_rules.schema.json``; views get structural checks — no view
+schema exists yet), and upserts everything in one transaction. Rows the module
+no longer declares are flagged inactive, never deleted, so tenant
 customizations that target them can be reported as orphaned instead of
 silently lost (§8). The metadata version is bumped — and ``meta_changed``
 notified — only when a row actually changes, so a repeat install is a
@@ -44,6 +43,8 @@ from erp_core.data.writes import (
     update_where,
     upsert,
 )
+from erp_core.definitions.errors import DefinitionError
+from erp_core.definitions.loader import DefinitionFolders, load_definitions, module_folders
 from erp_core.errors import ValidationError
 from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
@@ -260,10 +261,6 @@ def _load_schema(repo_root: Path, name: str) -> dict[str, Any]:
     return schema
 
 
-def _entity_schema(repo_root: Path) -> dict[str, Any]:
-    return _load_schema(repo_root, "entity.schema.json")
-
-
 def _validate_with_schema(data: dict[str, Any], schema: dict[str, Any], source: str) -> None:
     validator = validator_for(schema)(schema)
     errors = sorted(validator.iter_errors(data), key=lambda error: list(error.path))
@@ -273,10 +270,8 @@ def _validate_with_schema(data: dict[str, Any], schema: dict[str, Any], source: 
         raise MetadataValidationError(f"{source}: {location}: {first.message}")
 
 
-def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) -> None:
-    _validate_with_schema(data, schema, source)
-    for required in ("entity", "module", "table", "label"):
-        _require_text(data, required, source)
+def _validate_entity(data: dict[str, Any], source: str) -> None:
+    """The rules between the parts of an entity; the model has checked each part."""
     singleton = bool(data.get("singleton", False))
     if singleton and bool(data.get("is_child", False)):
         raise MetadataValidationError(f"{source}: 'singleton' entities cannot be child entities")
@@ -289,30 +284,14 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
             except ValidationError as exc:
                 raise MetadataValidationError(str(exc)) from exc
     fields = data.get("fields", [])
-    if not isinstance(fields, list):
-        raise MetadataValidationError(f"{source}: 'fields' must be a list")
     for index, item in enumerate(fields):
-        if not isinstance(item, dict):
-            raise MetadataValidationError(f"{source}: fields[{index}] must be a mapping")
-        for required in ("name", "type"):
-            value = item.get(required)
-            if not isinstance(value, str) or not value.strip():
-                raise MetadataValidationError(
-                    f"{source}: fields[{index}].{required!r} must be a non-empty string"
-                )
         if item["type"] in FILE_FIELD_TYPES and bool(data.get("is_child", False)):
             raise MetadataValidationError(
                 f"{source}: fields[{index}] ({item['name']}) type {item['type']!r} is not"
                 " possible in a child entity: files belong to a document, not to one of its"
                 " rows. Put the field on the parent entity"
             )
-        if item.get("type") == "table":
-            target = item.get("target")
-            if not isinstance(target, str) or not target.strip():
-                raise MetadataValidationError(
-                    f"{source}: fields[{index}] type 'table' needs a 'target'"
-                    " child entity (e.g. 'sales.SalesOrderItem')"
-                )
+        if item["type"] == "table":
             storage = item.get("storage", "virtual")
             if storage != "virtual":
                 raise MetadataValidationError(
@@ -323,13 +302,6 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
         _validate_ledger(data["ledger"], fields, data, source)
     if data.get("tree") is not None:
         _validate_tree(data["tree"], fields, data, source)
-
-
-#: Depth cap applied when a tree block omits ``max_depth`` (issue #263).
-_TREE_DEFAULT_MAX_DEPTH: Final = 32
-
-#: Hard cap on a tree entity's depth.
-_TREE_MAX_DEPTH_LIMIT: Final = 1000
 
 
 def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source: str) -> None:
@@ -344,25 +316,14 @@ def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source
     """
     entity_name = data.get("entity", "?")
     entity_key = f"{data.get('module', '?')}.{entity_name}"
-    if not isinstance(tree, dict):
-        raise MetadataValidationError(f"{source}: 'tree' must be a mapping")
-    unknown = sorted(set(tree) - {"parent", "max_depth"})
-    if unknown:
-        raise MetadataValidationError(f"{source}: unknown tree option(s): {', '.join(unknown)}")
     for lifecycle in ("is_child", "singleton"):
         if bool(data.get(lifecycle, False)):
             raise MetadataValidationError(
                 f"{source}: entity {entity_name!r} declares 'tree' and"
                 f" {lifecycle!r}: hierarchical data needs one row per node"
             )
-    by_name: dict[str, Any] = {
-        item["name"]: item
-        for item in fields
-        if isinstance(item, dict) and isinstance(item.get("name"), str)
-    }
-    parent = tree.get("parent")
-    if not isinstance(parent, str) or not parent.strip():
-        raise MetadataValidationError(f"{source}: 'tree.parent' must be a non-empty field name")
+    by_name = {item["name"]: item for item in fields}
+    parent = tree["parent"]
     field = by_name.get(parent)
     if field is None:
         raise MetadataValidationError(
@@ -377,15 +338,6 @@ def _validate_tree(tree: Any, fields: list[Any], data: Mapping[str, Any], source
         raise MetadataValidationError(
             f"{source}: tree parent {parent!r} must link to the entity"
             f" itself ({entity_key!r}), got {field.get('target')!r}"
-        )
-    max_depth = tree.get("max_depth", _TREE_DEFAULT_MAX_DEPTH)
-    if (
-        isinstance(max_depth, bool)
-        or not isinstance(max_depth, int)
-        or not 1 <= max_depth <= _TREE_MAX_DEPTH_LIMIT
-    ):
-        raise MetadataValidationError(
-            f"{source}: 'tree.max_depth' must be an integer 1..{_TREE_MAX_DEPTH_LIMIT}"
         )
 
 
@@ -412,11 +364,6 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
     carry no docstatus lifecycle of their own).
     """
     entity_name = data.get("entity", "?")
-    if not isinstance(ledger, dict):
-        raise MetadataValidationError(f"{source}: 'ledger' must be a mapping")
-    unknown = sorted(set(ledger) - {"dimensions", "amounts", "allow_negative"})
-    if unknown:
-        raise MetadataValidationError(f"{source}: unknown ledger option(s): {', '.join(unknown)}")
     for lifecycle in ("submittable", "singleton", "is_child"):
         if bool(data.get(lifecycle, False)):
             raise MetadataValidationError(
@@ -424,11 +371,7 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
                 f" {lifecycle!r}: ledger rows are append-only entries written"
                 " by the posting service, never lifecycle documents"
             )
-    by_name: dict[str, Any] = {
-        item["name"]: item
-        for item in fields
-        if isinstance(item, dict) and isinstance(item.get("name"), str)
-    }
+    by_name = {item["name"]: item for item in fields}
     reserved = sorted(set(by_name) & _LEDGER_RESERVED_FIELDS)
     if reserved:
         raise MetadataValidationError(
@@ -436,13 +379,7 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
             " ledger posting links (source_entity, source_id, reversal_of,"
             " is_reversal) and cannot be declared on a ledger entity"
         )
-    personal = sorted(
-        str(item["name"])
-        for item in fields
-        if isinstance(item, dict)
-        and isinstance(item.get("name"), str)
-        and bool(item.get("personal_data", False))
-    )
+    personal = sorted(item["name"] for item in fields if item.get("personal_data", False))
     if personal:
         raise MetadataValidationError(
             f"{source}: field(s) {', '.join(personal)} of ledger entity"
@@ -451,25 +388,13 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
             " ledger field could never be anonymized -- unflag it or move"
             " the personal value to a non-ledger entity"
         )
-    dimensions = ledger.get("dimensions")
-    amounts = ledger.get("amounts")
-    for key, value in (("dimensions", dimensions), ("amounts", amounts)):
-        if not isinstance(value, list) or not value:
-            raise MetadataValidationError(
-                f"{source}: 'ledger.{key}' must be a non-empty list of field names"
-            )
-        for name in value:
-            if not isinstance(name, str) or not name.strip():
-                raise MetadataValidationError(
-                    f"{source}: 'ledger.{key}' must be a non-empty list of field names"
-                )
-        duplicates = sorted({name for name in value if value.count(name) > 1})
+    dimensions, amounts = ledger["dimensions"], ledger["amounts"]
+    for key, names in (("dimensions", dimensions), ("amounts", amounts)):
+        duplicates = sorted({name for name in names if names.count(name) > 1})
         if duplicates:
             raise MetadataValidationError(
                 f"{source}: 'ledger.{key}' lists {', '.join(duplicates)} more than once"
             )
-    assert isinstance(dimensions, list)
-    assert isinstance(amounts, list)
     overlap = sorted(set(dimensions) & set(amounts))
     if overlap:
         raise MetadataValidationError(
@@ -504,9 +429,6 @@ def _validate_ledger(ledger: Any, fields: list[Any], data: Mapping[str, Any], so
                 f"{source}: ledger amount {name!r} must be a numeric column"
                 f" field (one of {sorted(_LEDGER_AMOUNT_TYPES)})"
             )
-    allow_negative = ledger.get("allow_negative", False)
-    if type(allow_negative) is not bool:
-        raise MetadataValidationError(f"{source}: 'ledger.allow_negative' must be true or false")
 
 
 def _validate_fixed_naming(naming: Any, source: str) -> None:
@@ -517,17 +439,7 @@ def _validate_fixed_naming(naming: Any, source: str) -> None:
     reference). Counter series are rejected here instead of in
     :func:`validate_naming_rule`, which mandates exactly one counter run.
     """
-    if not isinstance(naming, dict):
-        raise MetadataValidationError(f"{source}: 'naming' must be a mapping")
-    series = naming.get("series")
-    if not isinstance(series, str) or not series.strip():
-        raise MetadataValidationError(f"{source}: 'naming.series' must be a non-empty string")
-    gap_free = naming.get("gap_free", False)
-    if not isinstance(gap_free, bool):
-        raise MetadataValidationError(f"{source}: 'naming.gap_free' must be true or false")
-    unknown = sorted(set(naming) - {"series", "gap_free"})
-    if unknown:
-        raise MetadataValidationError(f"{source}: unknown naming option(s): {', '.join(unknown)}")
+    series = naming["series"]
     if not is_fixed_series(series):
         raise MetadataValidationError(
             f"{source}: 'singleton' entities must use a fixed naming series"
@@ -536,56 +448,38 @@ def _validate_fixed_naming(naming: Any, source: str) -> None:
 
 
 def _normalize_entity(module: str, data: dict[str, Any]) -> EntityRow:
-    name = _require_text(data, "entity", module)
-    declared_module = _require_text(data, "module", name)
-    if declared_module != module:
-        raise MetadataValidationError(
-            f"entity {name!r}: module {declared_module!r} does not match "
-            f"directory module {module!r}"
-        )
-    search_fields = data.get("search_fields")
-    if search_fields is not None and (
-        not isinstance(search_fields, list)
-        or not all(isinstance(item, str) for item in search_fields)
-    ):
-        raise MetadataValidationError(f"entity {name!r}: 'search_fields' must be a list of strings")
     definition = _normalize_json(data)
     assert definition is not None  # data is never None; keeps mypy strict
     return EntityRow(
-        key=f"{module}.{name}",
+        key=f"{module}.{data['entity']}",
         module=module,
-        table_name=_require_text(data, "table", name),
-        label=_require_text(data, "label", name),
+        table_name=data["table"],
+        label=data["label"],
         is_child=bool(data.get("is_child", False)),
         is_submittable=bool(data.get("submittable", False)),
         is_singleton=bool(data.get("singleton", False)),
         naming_rule=_normalize_json(data.get("naming")),
-        title_field=data.get("title_field") if isinstance(data.get("title_field"), str) else None,
-        search_fields=search_fields,
+        title_field=data.get("title_field"),
+        search_fields=data.get("search_fields"),
         track_changes=bool(data.get("track_changes", True)),
         definition=definition,
     )
 
 
 def _normalize_field(entity_key: str, module: str, item: dict[str, Any]) -> FieldRow:
-    raw_name = item.get("name")
-    assert isinstance(raw_name, str)  # validated by _validate_entity
-    raw_type = item.get("type")
-    assert isinstance(raw_type, str)  # validated by _validate_entity
-    label = item.get("label")
     return FieldRow(
         entity_key=entity_key,
-        fieldname=raw_name,
-        module=str(item.get("module", module)),
-        fieldtype=raw_type,
-        label=label if isinstance(label, str) and label.strip() else raw_name,
+        fieldname=item["name"],
+        module=module,
+        fieldtype=item["type"],
+        label=item.get("label", item["name"]),
         storage=str(item.get("storage", "column")),
         options=_normalize_json(item.get("options")),
         required=bool(item.get("required", False)),
         read_only=bool(item.get("read_only", False)),
-        unique_field=bool(item.get("unique", item.get("unique_field", False))),
-        default_val=_normalize_json(item.get("default", item.get("default_val"))),
-        depends_on=item.get("depends_on") if isinstance(item.get("depends_on"), str) else None,
+        unique_field=bool(item.get("unique", False)),
+        default_val=_normalize_json(item.get("default")),
+        depends_on=item.get("depends_on"),
         permlevel=int(item.get("permlevel", 0)),
         allow_on_submit=bool(item.get("allow_on_submit", False)),
         personal_data=bool(item.get("personal_data", False)),
@@ -809,6 +703,25 @@ def check_open_to_accounts(
             )
 
 
+def load_entity_rows(folders: DefinitionFolders) -> tuple[list[EntityRow], list[FieldRow]]:
+    """The entities of a module or of the kernel, with their fields."""
+    try:
+        shipped = load_definitions(folders).entities
+    except DefinitionError as exc:
+        raise MetadataValidationError(str(exc)) from exc
+    entities: list[EntityRow] = []
+    fields: list[FieldRow] = []
+    for item in shipped:
+        data = item.definition.to_json()
+        _validate_entity(data, item.source)
+        entity = _normalize_entity(folders.module, data)
+        entities.append(entity)
+        fields += [
+            _normalize_field(entity.key, folders.module, field) for field in data.get("fields", [])
+        ]
+    return entities, fields
+
+
 def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMetadata:
     """Load and validate a module's entities and views without touching the DB."""
     if not _VALID_MODULE.match(module):
@@ -822,22 +735,7 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
     if not isinstance(version, str) or not version.strip():
         raise MetadataValidationError(f"{module_dir}/module.yaml: 'version' must be a string")
 
-    schema = _entity_schema(root)
-    entities: list[EntityRow] = []
-    fields: list[FieldRow] = []
-    entities_dir = module_dir / "metadata" / "entities"
-    if entities_dir.is_dir():
-        for path in sorted(entities_dir.glob("*.yaml")):
-            data = _read_yaml(path)
-            _validate_entity(data, schema, str(path))
-            entity = _normalize_entity(module, data)
-            entities.append(entity)
-            raw_fields = data.get("fields", [])
-            assert isinstance(raw_fields, list)
-            for item in raw_fields:
-                assert isinstance(item, dict)
-                fields.append(_normalize_field(entity.key, module, item))
-
+    entities, fields = load_entity_rows(module_folders(module, module_dir))
     views: list[ViewRow] = []
     views_dir = module_dir / "metadata" / "views"
     if views_dir.is_dir():

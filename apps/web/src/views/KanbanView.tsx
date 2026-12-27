@@ -115,8 +115,10 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
   function movesOf(id: string): CardMoves {
     const moves =
       movesByCard.current.get(id) ??
-      new RepeatSafeUpdate((values, version, idempotencyKey) =>
-        getApi().updateDocument(entity, id, { ...values, version }, { idempotencyKey }),
+      new RepeatSafeUpdate(
+        (values, version, idempotencyKey) =>
+          getApi().updateDocument(entity, id, { ...values, version }, { idempotencyKey }),
+        () => getApi().getDocument(entity, id),
       );
     movesByCard.current.set(id, moves);
     return moves;

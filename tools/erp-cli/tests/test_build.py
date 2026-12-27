@@ -40,6 +40,12 @@ def current_platform() -> str:
     return build_module.platform_version()
 
 
+def _entity(module: str, name: str) -> str:
+    """An entity without fields."""
+    table = f"{module}.{name.lower()}"
+    return f"entity: {name}\nmodule: {module}\ntable: {table}\nlabel: {name}\nfields: []\n"
+
+
 def write_module(
     base: Path,
     name: str,
@@ -206,7 +212,7 @@ def test_fetch_builtin_and_path(tmp_path: Path) -> None:
         tmp_path / "custom",
         "gamma",
         depends=("beta >=0.1",),
-        entities={"thing.yaml": "entity: Thing\nmodule: gamma\n"},
+        entities={"thing.yaml": _entity("gamma", "Thing")},
     )
     manifest = write_manifest(
         tmp_path / "justerp.deploy.yaml",
@@ -368,8 +374,8 @@ def test_check_metadata_bad_patch_targets(tmp_path: Path) -> None:
     write_module(
         base,
         "notes",
-        entities={"note.yaml": "entity: Note\nmodule: notes\n"},
-        patches={"extra.yaml": "target: notes.Missing\nadd_fields: []\n"},
+        entities={"note.yaml": _entity("notes", "Note")},
+        patches={"extra.yaml": "target: notes.Missing\nmodify_fields: [{name: a}]\n"},
     )
     fetched = {
         "notes": build_module.FetchedModule(
@@ -430,7 +436,7 @@ def run_demo_build(tmp_path: Path, *, extra_args: list[str] | None = None) -> di
         "gamma",
         depends=("beta >=0.1",),
         frontend_package="@example/module-gamma",
-        entities={"thing.yaml": "entity: Thing\nmodule: gamma\n"},
+        entities={"thing.yaml": _entity("gamma", "Thing")},
         views={"thing.list.yaml": "view: Thing.list\nmodule: gamma\n"},
         patches={
             "tweak.yaml": "target: gamma.Thing\nmodify_fields:\n  - name: mood\n    label: M\n"
@@ -1463,7 +1469,11 @@ def test_links_to_undeclared_modules_fail_the_build(
 ) -> None:
     """A link's target module must be in ``depends`` or behind ``uses`` (issue #365)."""
     base = tmp_path / "modules"
-    write_module(base, "clients", entities={"client.yaml": "entity: Client\nmodule: clients\n"})
+    write_module(
+        base,
+        "clients",
+        entities={"client.yaml": _entity("clients", "Client")},
+    )
     write_module(base, "notes", depends=depends, entities={"note.yaml": _LINKED_NOTE})
     fetched = _fetched(base, "clients", "notes")
     if allowed:
@@ -1480,7 +1490,7 @@ def test_a_patch_link_follows_the_rule_of_the_patching_module(
     repo = tmp_path / "repo"
     shutil.copytree(repo_root() / "schemas", repo / "schemas")
     base = repo / "modules"
-    client = "entity: Client\nmodule: clients\ntable: clients.client\nlabel: Client\n"
+    client = _entity("clients", "Client")
     patch = "target: clients.Client\nadd_fields:\n  - { name: ref, type: link, target: %s }\n"
     write_module(base, "clients", entities={"client.yaml": client})
     for target, allowed in (("clients.Client", True), ("elsewhere.Thing", False)):
@@ -1506,7 +1516,7 @@ def test_two_modules_that_patch_in_the_same_column_fail_the_build(
     repo = tmp_path / "repo"
     shutil.copytree(repo_root() / "schemas", repo / "schemas")
     base = repo / "modules"
-    client = "entity: Client\nmodule: clients\ntable: clients.client\nlabel: Client\n"
+    client = _entity("clients", "Client")
     patch = "target: clients.Client\nadd_fields:\n  - { name: points, type: int }\n"
     write_module(base, "clients", entities={"client.yaml": client})
     for name in ("la", "lb"):
@@ -1527,7 +1537,11 @@ def test_links_of_a_table_without_an_entity_fail_the_build(tmp_path: Path) -> No
     """``metadata/tables`` follow the same rule as entities (issue #365)."""
     shutil.copytree(repo_root() / "schemas", tmp_path / "schemas")
     base = tmp_path / "modules"
-    write_module(base, "clients", entities={"client.yaml": "entity: Client\nmodule: clients\n"})
+    write_module(
+        base,
+        "clients",
+        entities={"client.yaml": _entity("clients", "Client")},
+    )
     write_module(base, "notes")
     table = base / "notes" / "metadata" / "tables" / "log.yaml"
     table.parent.mkdir(parents=True)
@@ -1537,7 +1551,9 @@ def test_links_of_a_table_without_an_entity_fail_the_build(tmp_path: Path) -> No
     with pytest.raises(BuildError, match=r"notes\.log\.ref: links to 'clients\.Client'"):
         check_metadata(fetched)
     table.write_text("table: notes.log\n")
-    with pytest.raises(BuildError, match=r"notes/metadata/tables/log\.yaml.*'description'"):
+    with pytest.raises(
+        BuildError, match=r"notes/metadata/tables/log\.yaml: description: is missing"
+    ):
         check_metadata(fetched)
 
 

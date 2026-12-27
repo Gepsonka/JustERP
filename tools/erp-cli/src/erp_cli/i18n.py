@@ -29,6 +29,13 @@ from pathlib import Path
 from typing import Any
 
 import typer
+from erp_core.definitions.errors import DefinitionError
+from erp_core.definitions.loader import (
+    DefinitionFolders,
+    kernel_folders,
+    load_definitions,
+    module_folders,
+)
 
 from erp_cli.common import repo_root
 
@@ -183,13 +190,13 @@ def _humanize_field(name: str) -> str:
     return text[:1].upper() + text[1:]
 
 
-def metadata_label_keys(metadata_dir: Path, module: str) -> set[str]:
-    """Catalog label paths a metadata directory exposes (issue #64).
+def metadata_label_keys(folders: DefinitionFolders) -> set[str]:
+    """Catalog label paths of a module's, or the kernel's, metadata (issue #64).
 
     Entity titles, every field label (the compiled default is the source
-    text when YAML omits one), help texts, select choices and explicit view-node labels.
-    Used by ``erp i18n check`` so a new field cannot ship without its
-    English source key and, for a complete language, its translation.
+    text when the definition has none), help texts, select choices and explicit
+    view-node labels. Used by ``erp i18n check`` so a new field cannot ship
+    without its English source key and, for a complete language, its translation.
     """
     import yaml
 
@@ -205,26 +212,18 @@ def metadata_label_keys(metadata_dir: Path, module: str) -> set[str]:
             for child in node:
                 walk(child, entity, view_type)
 
-    entities_dir = metadata_dir / "entities"
-    for path in sorted(entities_dir.glob("*.yaml")) if entities_dir.is_dir() else ():
-        document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
-        entity = f"{module}.{document.get('entity', path.stem)}"
-        if document.get("label"):
-            keys.add(f"{entity}.label")
-        for field_def in document.get("fields", []) or []:
-            if not isinstance(field_def, dict) or not isinstance(field_def.get("name"), str):
-                continue
+    for shipped in load_definitions(folders).entities:
+        entity, document = shipped.definition.key, shipped.definition.to_json()
+        keys.add(f"{entity}.label")
+        for field_def in document["fields"]:
             name = field_def["name"]
             keys.add(f"{entity}.fields.{name}.label")
-            options = field_def.get("options") or {}
-            if isinstance(options.get("help"), str):
+            options = field_def.get("options", {})
+            if "help" in options:
                 keys.add(f"{entity}.fields.{name}.help")
-            choices = options.get("choices", options.get("options", []))
-            if isinstance(choices, list):
-                for choice in choices:
-                    if isinstance(choice, str):
-                        keys.add(f"{entity}.fields.{name}.options.{choice}")
-    views_dir = metadata_dir / "views"
+            for choice in options.get("choices", []):
+                keys.add(f"{entity}.fields.{name}.options.{choice}")
+    views_dir = folders.metadata / "views"
     for path in sorted(views_dir.glob("*.yaml")) if views_dir.is_dir() else ():
         document = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
         view_entity = document.get("entity")
@@ -416,8 +415,6 @@ def _emitted_navigation_sections(
     Manifest entries use their declared section (or the module title), and
     non-child entities without a manifest entry fall back to that title.
     """
-    import yaml
-
     sections: set[str] = set()
     listed: set[str] = set()
     entries = navigation if isinstance(navigation, (list, tuple)) else ()
@@ -427,16 +424,9 @@ def _emitted_navigation_sections(
         entity = getattr(entry, "entity", None)
         if entity:
             listed.add(str(entity))
-    entities_dir = root / "modules" / module / "metadata" / "entities"
-    for path in sorted(entities_dir.glob("*.yaml")):
-        try:
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-        except (OSError, ValueError):
-            continue
-        if not isinstance(data, dict) or data.get("is_child"):
-            continue
-        entity = data.get("entity")
-        if isinstance(entity, str) and f"{module}.{entity}" not in listed:
+    for shipped in load_definitions(module_folders(module, root / "modules" / module)).entities:
+        is_child = shipped.definition.to_json().get("is_child", False)
+        if not is_child and shipped.definition.key not in listed:
             sections.add(title)
     return sections
 
@@ -654,12 +644,10 @@ def check_catalogs(root: Path) -> list[str]:
         # Metadata labels are catalog keys too: a new field, option or view
         # label missing from en.json would silently stay untranslated.
         if namespace == "kernel":
-            metadata_dir = root / "packages/erp-core/src/erp_core/kernel/metadata"
-            label_module = "core"
+            folders = kernel_folders(root / "packages/erp-core/src/erp_core/kernel/metadata")
         else:
-            metadata_dir = root / "modules" / namespace / "metadata"
-            label_module = namespace
-        for key in sorted(metadata_label_keys(metadata_dir, label_module) - set(english)):
+            folders = module_folders(namespace, root / "modules" / namespace)
+        for key in sorted(metadata_label_keys(folders) - set(english)):
             problems.append(f"{namespace}: metadata label {key!r} is missing from en.json")
         # Used keys must exist in the English authority catalog.
         for key, use in sorted(used.items()):
@@ -809,7 +797,10 @@ def check_command() -> None:
     translation pass pending), never FAIL.
     """
     root = repo_root()
-    problems = check_catalogs(root) + check_hardcoded(root)
+    try:
+        problems = check_catalogs(root) + check_hardcoded(root)
+    except DefinitionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     for problem in problems:
         typer.echo(f"FAIL {problem}")
     for warning in catalog_fallback_warnings(root):

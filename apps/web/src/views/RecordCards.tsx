@@ -6,7 +6,7 @@ import {
   type EntityMeta,
   type WorkflowDefinition,
 } from "@justerp/engine";
-import { Checkbox, StatusBadge, formatFieldValue } from "@justerp/ui";
+import { Checkbox, StatusBadge, amountCurrency, formatFieldValue, inCurrency } from "@justerp/ui";
 import { useMemo, type JSX } from "react";
 import { Link } from "react-router-dom";
 import {
@@ -54,11 +54,10 @@ export function RecordCards({
   function detailText(spec: ColumnSpec, record: Document): string {
     const value: unknown = record[spec.field];
     if (spec.def === undefined) return formatCellValue(value);
-    return formatFieldValue(spec.def, value, {
+    return formatFieldValue(inCurrency(spec.def, amountCurrency(spec.def, record)), value, {
       locale: language,
       yes: t("ui.value.yes"),
       no: t("ui.value.no"),
-      ...(typeof record.currency_code === "string" ? { currency: record.currency_code } : {}),
     });
   }
 

@@ -22,6 +22,7 @@ decision, alternatives, consequences, open questions.
 | [0012](0012-identity-database.md)               | Identity data in its own database; only the sign-in service (`erp_auth`) connects to it          |
 | [0013](0013-generated-module-schemas.md)        | Module schemas generated from entity metadata; Alembic writes SQL files, our runner applies them |
 | [0014](0014-service-account-scopes.md)          | Service accounts are authorised by scopes, bounded by the people who answer for them             |
+| [0015](0015-definitions-in-python.md)           | Entities and tables are Python classes that only describe, with a lossless JSON form             |
 
 ## Still open (see `ARCHITECTURE.md` §27)
 

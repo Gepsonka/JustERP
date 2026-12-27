@@ -70,7 +70,8 @@ echo "$ORDER" | jq '{name, status, version}'
 The `Idempotency-Key` makes a repeated call safe: it returns the first order and
 doesn't make a second one. Use a key of your own system, such as the number of
 the shop's order. If the account may no longer read that order, the repeated call
-answers `403` or `404` and still makes no second one.
+answers `403` or `404` and still makes no second one. After an anonymization it
+answers `410` and names the order.
 
 Submitting is refused, because no scope allows it:
 

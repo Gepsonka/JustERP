@@ -146,6 +146,34 @@ describe("<KanbanView>", () => {
     },
   );
 
+  it("counts a move as done when its answer is no longer kept", async () => {
+    // The lists don't show the move yet, so the card is moved the same way again.
+    useBackend();
+    let requests = 0;
+    const [globex] = customerRecords.filter((record) => record.customer_name === "Globex");
+    server.use(
+      http.patch(`/api/v1/resource/${ENTITY}/:id`, ({ params }) => {
+        requests += 1;
+        if (requests === 1) return HttpResponse.error();
+        const details = { records: [{ entity: ENTITY, id: params.id }] };
+        return HttpResponse.json({ title: "Already done", details }, { status: 410 });
+      }),
+      http.get(`/api/v1/resource/${ENTITY}/${String(globex?.id)}`, () =>
+        HttpResponse.json({ ...globex, status: "Active", version: 9 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+    await screen.findByText("Globex");
+    for (const heard of [/not known whether the card was moved/, /^Moved Globex to Active/]) {
+      await user.click(screen.getByRole("button", { name: "Move Globex to another column" }));
+      await user.click(screen.getByRole("menuitem", { name: "Move to Active" }));
+      expect(await screen.findByText(heard)).toBeInTheDocument();
+    }
+    expect(requests).toBe(2);
+    expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+  });
+
   it("knows its own move when the board was loaded again before the move arrived", async () => {
     const records = customerRecords.map((record) => ({ ...record }));
     // The lists don't show the moves yet.

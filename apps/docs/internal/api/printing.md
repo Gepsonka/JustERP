@@ -21,9 +21,9 @@ that module.
 
 ## Data model
 
-The two entities are generated from `metadata/entities`; the version history,
-the print log and the batches are no entities and are declared in
-`metadata/tables`. Who printed what (`format_id`, the field names, the file) are
+The two entities are generated from their definitions; the version history,
+the print log and the batches are no entities and are declared as
+tables. Who printed what (`format_id`, the field names, the file) are
 `internal_columns` of `PrintJob`: only the printing API reads them.
 
 - `printing.print_format`: `entity_key`, `title`, `template`,
@@ -98,7 +98,7 @@ there. A document hook (`check_format_document`) compiles the templates and
 checks the paper for the generic API; the printing API calls the same
 `check_format`. Compiling finds syntax errors only: what the sandbox refuses
 while a template runs, such as an `include`, fails when it renders. When you add a column that changes the print, add it to
-`VERSIONED` and to `metadata/tables/print_format_version.yaml`.
+`VERSIONED` and to the table `printing.print_format_version`.
 
 ### Shipped formats
 

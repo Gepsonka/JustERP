@@ -32,6 +32,18 @@ the chart account the ledger posts to. Its currency must match the
 payments and statements that use it. Imported statements and the
 reconciliation GL balance use that link.
 
+### The account on invoices
+
+Switch on **Shown on invoices** for the account that customers should pay to.
+Sales invoices in its currency then show the bank, the account number, the
+IBAN and the BIC. There can be one such account per currency, and it must be
+active. An invoice stores the account when it is submitted, so a later change
+only affects new invoices. Customers in other countries need the BIC (also
+called SWIFT code) to pay.
+
+Without such an account, or without the Payments module, invoices show no bank
+account.
+
 ## Statement import
 
 The importer accepts CSV with a header row and an explicit mapping from

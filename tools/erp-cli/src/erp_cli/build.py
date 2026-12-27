@@ -24,6 +24,9 @@ from typing import Annotated, Any, Literal
 
 import typer
 import yaml
+from erp_core.definitions.errors import DefinitionError
+from erp_core.definitions.loader import Shipped, load_definitions, module_folders
+from erp_core.definitions.patch import EntityPatchDefinition
 from erp_core.modules.api_prefixes import ApiPrefixCollisionError, validate_api_prefixes
 from erp_core.modules.errors import DuplicateFeatureError, ModuleResolutionError
 from erp_core.modules.features import (
@@ -37,7 +40,6 @@ from erp_core.modules.resolver import resolve, resolve_auto_install
 from erp_core.schema import (
     SchemaError,
     check_module_links,
-    load_module_tables,
     load_patches,
 )
 from packaging.requirements import Requirement
@@ -60,7 +62,6 @@ from erp_cli.common import repo_root as default_repo_root
 
 DEPLOY_SCHEMA_FILENAME = "justerp.deploy.schema.json"
 PATCH_SCHEMA_FILENAME = "patch.schema.json"
-TABLE_SCHEMA_FILENAME = "table.schema.json"
 LOCK_FILENAME = "justerp.lock"
 SOURCE_KINDS = ("builtin", "path", "git", "package")
 
@@ -1212,37 +1213,22 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
     declare (issue #365) and unparsable files without a database. The full
     compile still runs in the ``migrate`` job and CI.
     """
-    entities: dict[str, Path] = {}
+    entities: set[str] = set()
     definitions: dict[str, dict[str, Any]] = {}
+    entity_patches: list[Shipped[EntityPatchDefinition]] = []
     views: dict[str, Path] = {}
     for name in sorted(fetched):
         source_dir = fetched[name].source_dir
-        for entity_file in sorted((source_dir / "metadata" / "entities").glob("*.yaml")):
-            data = _read_yaml_mapping(entity_file, what="Entity metadata")
-            entity = data.get("entity")
-            module = data.get("module")
-            if not isinstance(entity, str) or not entity:
-                raise BuildError(
-                    f"Entity metadata {entity_file} must set 'entity' to a non-empty string."
-                )
-            if not isinstance(module, str) or not module:
-                raise BuildError(
-                    f"Entity metadata {entity_file} must set 'module' to a non-empty string."
-                )
-            key = f"{module}.{entity}"
-            if key in entities:
-                raise BuildError(
-                    f"Entity {key} is defined twice ({entities[key]} and {entity_file})."
-                )
-            entities[key] = entity_file
-            definitions[key] = data
-        # Outside a checkout there is no schema to read the declarations with.
-        table_schema = find_schema(source_dir, TABLE_SCHEMA_FILENAME)
-        if table_schema is not None:
-            try:
-                definitions |= load_module_tables(name, source_dir, schemas_dir=table_schema.parent)
-            except SchemaError as exc:
-                raise BuildError(f"distribution build failed: {exc}") from exc
+        try:
+            shipped = load_definitions(module_folders(name, source_dir))
+        except DefinitionError as exc:
+            raise BuildError(f"distribution build failed: {exc}") from exc
+        for item in shipped.entities:
+            entities.add(item.definition.key)
+            definitions[item.definition.key] = item.definition.to_json()
+        for table in shipped.tables:
+            definitions[table.definition.key] = table.definition.to_json()
+        entity_patches += shipped.patches
         for view_file in sorted((source_dir / "metadata" / "views").glob("*.yaml")):
             data = _read_yaml_mapping(view_file, what="View metadata")
             view = data.get("view")
@@ -1265,11 +1251,20 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
             check_module_links(manifest, definitions)
         except SchemaError as exc:
             raise BuildError(f"distribution build failed: {exc}") from exc
+    for patch in entity_patches:
+        if patch.definition.key not in entities:
+            known = ", ".join(sorted(entities)) or "<none>"
+            raise BuildError(
+                f"Entity patch {patch.source} targets unknown entity '{patch.definition.key}'. "
+                f"Known entities in this distribution: {known}."
+            )
     for name in sorted(fetched):
         source_dir = fetched[name].source_dir
         schema_file = find_schema(source_dir, PATCH_SCHEMA_FILENAME)
         for patch_file in sorted((source_dir / "metadata" / "patches").glob("*.yaml")):
             data = _read_yaml_mapping(patch_file, what="Metadata patch")
+            if "operations" not in data:
+                continue  # an entity patch, checked above
             target = data.get("target")
             if not isinstance(target, str) or not target:
                 raise BuildError(
@@ -1285,18 +1280,11 @@ def check_metadata(fetched: dict[str, FetchedModule]) -> None:
                     validate_against_schema(data, schema)
                 except Exception as exc:
                     raise BuildError(f"Metadata patch {patch_file} is invalid: {exc}") from exc
-            if "operations" in data:
-                if target not in views:
-                    known = ", ".join(sorted(views)) or "<none>"
-                    raise BuildError(
-                        f"Metadata patch {patch_file} targets unknown view '{target}'. "
-                        f"Known views in this distribution: {known}."
-                    )
-            elif target not in entities:
-                known = ", ".join(sorted(entities)) or "<none>"
+            if target not in views:
+                known = ", ".join(sorted(views)) or "<none>"
                 raise BuildError(
-                    f"Metadata patch {patch_file} targets unknown entity '{target}'. "
-                    f"Known entities in this distribution: {known}."
+                    f"Metadata patch {patch_file} targets unknown view '{target}'. "
+                    f"Known views in this distribution: {known}."
                 )
     manifests = _load_fetched_manifests(fetched)
     try:

@@ -1,6 +1,6 @@
 ---
 title: "The module SDK (backend API)"
-sidebar_position: 2
+sidebar_position: 3
 ---
 
 # The module SDK (backend API)
@@ -21,6 +21,8 @@ boundary: module frontends import only `@justerp/engine` and `@justerp/ui`.
   with every engine refactor.
 - **Never import a private kernel name.** `from erp_core.x import _name`
   and `erp_core.x._module` are internal, even when Python lets you.
+- **Definitions import only `erp_core.definitions`** (since SDK 1.25.0):
+  [Entities and tables in Python](entities.md).
 - **Test helpers stay in tests.** `erp_core.testing` (the in-memory double,
   `create_app`) is for `modules/<name>/tests` only, never module sources.
 - **Never reach into another module.** A module's sources never import
@@ -339,7 +341,10 @@ The argument names the entity of every record in the answer, by its name there
 (or only the entity, if the answer is itself a record). `"{kind}"` stands for the
 entity in the path parameter `kind`. A repeated request checks them as a read
 does: the caller may have lost a right since. An answer with a record that is not
-named is an error. `erp_core.testing.check_repeated_post` tests all of this.
+named is an error. The names also let an anonymization find the answer and empty
+it; a repeated request is then a `410` that names the records. Name the record
+that the route makes first: the web app opens it.
+`erp_core.testing.check_repeated_post` tests all of this.
 
 The route must do its writes in the request's transaction. Its answer is what
 the return type says, or a `JSONResponse`. On the web side call it with
@@ -361,6 +366,18 @@ belongs to a deleted field, and so does one in the history from before that time
 read values that you write back later, or you overwrite what somebody saves in
 between. It locks documents before child rows, as a save does, so the two do not
 wait for each other. Lock everything with one call.
+
+`await sdk.forget_erased_answers(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.22.0) is for a module that erases personal data from records. The API
+keeps the answers to requests with an `Idempotency-Key`, which are copies of
+records; this empties those that hold one of `records`. Call it in the same
+transaction, after your last change to a record.
+
+`await sdk.documents_of(connection, tenant_id=..., records={"sales.SalesOrderItem": ids})`
+(since SDK 1.22.0) returns the documents of child rows, by entity; documents among
+`records` stay in. If you change child rows directly, raise the `version` of their
+documents too. A form that was opened before saves all its rows, and only the
+version stops it from putting the old values back.
 
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 
@@ -585,8 +602,8 @@ kernel audits through an after-write hook, so `insert_many`, `update_where`,
 entity tables. Since SDK 1.3.0:
 
 - `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
-  table that is not an entity (a history or log table declared in
-  `metadata/tables`). Call it at import time, next
+  table that is not an entity (a history or log table, a
+  [`Table`](entities.md#columns-no-user-sees)). Call it at import time, next
   to the table's declaration. `redact` leaves columns out of the diffs; it
   is fixed by the first registration, and a later call asking for another
   redaction is refused.

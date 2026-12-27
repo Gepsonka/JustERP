@@ -47,6 +47,13 @@ Create a sales invoice in either of two ways:
   a partially delivered order can be invoiced in pieces, and invoicing
   the order first also closes the matching delivery quantities.
 
+With CRM enabled, choose the **Customer record** on a manual invoice: it
+fills in the name, the address and the tax number ([the customer's
+details](#the-customers-details)). An invoice from a Delivery Note or a
+Purchase Receipt also takes the date of that document as its **Delivery
+date** (**Receipt date** on a purchase invoice); on other invoices, enter it
+yourself. A line keeps the unit of its item.
+
 The invoice bills what its source says: the same rate, discount and tax
 rate, and the same totals. Invoices for parts of an order add up to the
 order exactly. Three units at 33.335 are 100.01 on the order, so the three
@@ -92,6 +99,55 @@ Purchase invoices debit the configured expense account; stock
 valuation is not part of this release, so a stock item and a service
 post the same way (use a stock-in-hand or expense account in Invoice
 Settings to match your accounting policy).
+
+## The customer's details
+
+A sales invoice carries the customer's address and tax number itself. When you
+choose a customer record, they are copied from CRM: the address of the kind
+Billing, or the oldest one if there is none. You can change them on the draft.
+Without CRM, type them in.
+
+- **You typed an address yourself.** Then nothing is copied, not even the rest
+  of the address.
+- **You choose another customer.** Everything of the old one goes: name,
+  address and tax number. This also holds for the API and for imports: a request that
+  changes only the customer record gets the new details, and one that
+  changes only the name leaves the address and the tax number empty.
+- **The invoice gets the record of the customer it already names.** An address
+  or tax number that you typed stays.
+- **The name on the invoice is not the one of the record.** Then nothing is
+  copied, and a hint tells you.
+- **You may not see the customer or their addresses.** The fields stay empty,
+  and a hint says so.
+- **A part of the address is too long for an invoice**, such as a postal code of
+  more than 20 characters. It is left out, and a hint names it. The same goes for
+  the unit of an item with more than 50.
+
+The address does not decide the tax; **Party country** does. When the two name
+different countries, a hint tells you, but the tax stays as it is. While a party country
+is set, the tax number can change the tax too, so it is not copied: a hint shows
+the number and you decide.
+
+On a purchase invoice, type in what the supplier's invoice says.
+
+## What an invoice keeps
+
+Submitting an invoice stores our own side on it as well:
+
+- the [company's details](../administration/company.md): name, address, tax
+  numbers, registration number and contact data,
+- on a sales invoice, the bank account that invoices in this currency show
+  ([Payments](../administration/payments.md#the-account-on-invoices)),
+- on an invoice in a foreign currency, the tax in your base currency, by the
+  invoice's rate and to the cent what the ledger has.
+
+From then on nothing changes them: not a move of the company, not another bank
+account, not a change of the customer record. An
+[amended](#posting-statuses-and-cancelling) invoice keeps the customer's
+details and gets our own as they are when you submit it.
+
+Above a draft you see what is still missing, for example the company's address
+or tax number. These are hints: you can submit without them.
 
 ## Posting, statuses and cancelling
 

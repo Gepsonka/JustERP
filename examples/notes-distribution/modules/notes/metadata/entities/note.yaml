@@ -1,4 +1,3 @@
-# yaml-language-server: $schema=../../../../../../schemas/entity.schema.json
 entity: Note
 module: notes
 table: notes.note

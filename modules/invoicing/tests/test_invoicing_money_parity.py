@@ -30,7 +30,7 @@ except ImportError:  # pragma: no cover - provider modules not installed
 
 from erp_invoicing.kinds import INVOICE_KINDS, SALES_INVOICE
 from erp_invoicing.money import BASE_PLACES, round_money
-from erp_invoicing.posting import PostingLeg, TaxPostingLine, _build_legs
+from erp_invoicing.posting import PostingLeg, TaxPostingLine, _base_tax, _build_legs
 
 KIND = INVOICE_KINDS[SALES_INVOICE]
 
@@ -55,6 +55,11 @@ def test_base_scale_matches_accounting() -> None:
 
 def _legs(total: str, tax: str, rate: str, groups: list[str], currency: str) -> list[PostingLeg]:
     accounts = [uuid4() for _ in groups]
+    tax_lines = (
+        (TaxPostingLine(row=uuid4(), account=uuid4(), amount=Decimal(tax)),)
+        if Decimal(tax) > 0
+        else ()
+    )
     legs = _build_legs(
         kind=KIND,
         invoice_name="SINV-PARITY",
@@ -63,11 +68,9 @@ def _legs(total: str, tax: str, rate: str, groups: list[str], currency: str) -> 
         base_currency="USD",
         rate=Decimal(rate),
         total=Decimal(total),
-        tax_total=Decimal(tax),
+        base_tax=_base_tax(tax_lines, tax_total=Decimal(tax), rate=Decimal(rate)),
         groups={account: Decimal(amount) for account, amount in zip(accounts, groups, strict=True)},
-        tax_lines=(TaxPostingLine(account=uuid4(), amount=Decimal(tax)),)
-        if Decimal(tax) > 0
-        else (),
+        tax_lines=tax_lines,
         party_account=uuid4(),
         receivable=True,
     )
@@ -137,3 +140,19 @@ async def test_the_simple_provider_taxes_like_the_shared_line_pricing(
     )
     assert [str(line.tax_amount) for line in engine.lines] == [str(line.tax) for line in lines]
     assert str(engine.lines[0].rate) == rate
+
+
+def test_reverse_charge_is_no_part_of_the_charged_base_tax() -> None:
+    charged = [
+        TaxPostingLine(row=uuid4(), account=uuid4(), amount=Decimal("0.10")) for _ in range(3)
+    ]
+    reverse = TaxPostingLine(row=uuid4(), account=uuid4(), amount=Decimal(27), self_assessed=True)
+    exempt = TaxPostingLine(row=uuid4(), account=uuid4(), amount=Decimal(0))
+
+    tax = _base_tax([*charged, reverse, exempt], tax_total=Decimal("0.30"), rate=Decimal("1.05"))
+
+    # 0.30 at 1.05 is 0.315: 32 cents once, not three times 10 or 11.
+    assert tax.charged == 32
+    assert sum(tax.rows[line.row] for line in charged) == 32
+    assert tax.rows[reverse.row] == 2835
+    assert exempt.row not in tax.rows

@@ -75,6 +75,20 @@ select handler, attempts, first_seen_at, finished_at
   `events.schedule_state`; a new leader takes over via `pg_advisory_lock`,
   so a stuck scheduler resolves by restart.
 
+### Expired answers of repeatable requests
+
+A loop of the worker (`erp_worker.stored_answers`) deletes expired rows of
+`core.idempotency_key` every 10 minutes, 500 at a time, for all tenants, also
+suspended ones. This must stay near zero:
+
+```sql
+select count(*) from core.idempotency_key where expires_at < now() - interval '1 hour';
+```
+
+If it grows, look for `deleting expired answers failed` in the worker's log. The
+rows are copies of records and may hold personal data. How an anonymization finds
+them is described in `erp_core.kernel.stored_answers`.
+
 ### Stopping and restarting the worker
 
 `SIGTERM` or `SIGINT` (a deploy, `docker stop`, Ctrl+C) stops the worker

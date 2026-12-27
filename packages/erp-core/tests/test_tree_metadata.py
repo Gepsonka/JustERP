@@ -70,7 +70,7 @@ def test_sync_accepts_valid_tree_block(tmp_path: Path) -> None:
         (
             "unknown-option",
             _VALID_YAML.replace("  max_depth: 5", "  max_depth: 5\n  depth: 5"),
-            "Additional properties are not allowed",
+            "tree/depth: unknown option",
         ),
         (
             "missing-parent",
@@ -103,17 +103,17 @@ def test_sync_accepts_valid_tree_block(tmp_path: Path) -> None:
         (
             "zero-depth",
             _VALID_YAML.replace("max_depth: 5", "max_depth: 0"),
-            "less than the minimum",
+            "must be greater than or equal to 1",
         ),
         (
             "over-deep",
             _VALID_YAML.replace("max_depth: 5", "max_depth: 1001"),
-            "greater than the maximum",
+            "must be less than or equal to 1000",
         ),
         (
             "text-depth",
             _VALID_YAML.replace("max_depth: 5", "max_depth: '32'"),
-            "is not of type 'integer'",
+            "must be a valid integer",
         ),
         (
             "child-table",

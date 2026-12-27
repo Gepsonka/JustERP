@@ -90,9 +90,16 @@ Surface:
 - **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
   language they read, what their screens call the choices of a field, and a
   refusal in their words;
+- **what a write names** (since 1.19.0) — ``sent_fields`` on
+  :class:`HookContext`, for a hook that must know whether the caller saw a value;
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **many documents at once** (since 1.21.0) — :func:`read_documents`;
+- **stored answers** (since 1.22.0) — :func:`forget_erased_answers`: an
+  anonymization also empties the answers kept for repeated requests; and
+  :func:`documents_of`: the documents of child rows;
+- **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
+  files that describe a module's entities and tables may import (ADR 0015);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
@@ -154,7 +161,8 @@ from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
-from erp_core.kernel.record_locks import lock_records
+from erp_core.kernel.record_locks import documents_of, lock_records
+from erp_core.kernel.stored_answers import forget_erased_answers
 from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
 from erp_core.queue import QueueError
@@ -224,11 +232,13 @@ __all__ = [
     "create_document",
     "delete",
     "delete_where",
+    "documents_of",
     "ensure_any_grant",
     "ensure_catalog_hooks",
     "ensure_document_right",
     "errors",
     "field_levels",
+    "forget_erased_answers",
     "get_engine_registries",
     "insert",
     "insert_many",
@@ -257,7 +267,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.21.0"
+SDK_VERSION = "1.25.0"
 
 
 # ---------------------------------------------------------------------------

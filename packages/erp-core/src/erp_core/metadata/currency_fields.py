@@ -20,7 +20,6 @@ __all__ = ["PARENT", "currency_field_problems"]
 #: How a row names a field of the document that holds it.
 PARENT: Final = "parent."
 
-_AMOUNTS: Final = ("currency", "decimal")
 #: What holds a currency code as text.
 _CODES: Final = ("data", "select")
 
@@ -33,23 +32,12 @@ def currency_field_problems(definitions: Mapping[str, Mapping[str, Any]]) -> Ite
     """
     for key, definition in definitions.items():
         for item in definition.get("fields", []):
-            options = item.get("options")
-            if not isinstance(options, Mapping):
-                continue
-            named, company = options.get("currency_field"), options.get("company_currency")
-            if named is None and company is None:
+            options = item.get("options", {})
+            if (named := options.get("currency_field")) is None:
                 continue
             where = f"{key}: field {item['name']!r}"
-            if item["type"] not in _AMOUNTS:
-                yield f"{where}: only a 'currency' or 'decimal' field has a currency"
-            elif company is not None and not isinstance(company, bool):
-                yield f"{where}: 'company_currency' must be true or false"
-            elif named is None:
-                continue
-            elif company:
+            if options.get("company_currency"):
                 yield f"{where}: 'currency_field' and 'company_currency' exclude each other"
-            elif not isinstance(named, str):
-                yield f"{where}: 'currency_field' must be a field name"
             else:
                 yield from _named_field_problems(definitions, key, where, named)
 

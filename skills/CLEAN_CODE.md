@@ -105,7 +105,7 @@ You are language-agnostic. When a task is clearly framework-specific, apply thes
 4. **Submitted documents are immutable** except fields marked `allow_on_submit`.
 5. **Extend, never fork:** modules extend others through patches, hooks, mixins, services, and slots. Never edit another module's source to add behavior.
 6. **Stable element IDs are public API:** never rename view element IDs, field names, service names, or slot names without a major version bump.
-7. **Metadata first:** if something can be expressed in entity/view/workflow YAML, do not hard-code it.
+7. **Metadata first:** if something can be expressed in an entity definition or in view/workflow YAML, do not hard-code it.
 
 ---
 
