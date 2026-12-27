@@ -142,14 +142,15 @@ export interface CreateCommentInput {
 }
 
 /**
- * Posts comments, each once. `onPosted` gets every one the API confirms: after
- * a lost answer that may be the earlier text too. It is there for everybody to
- * read, so a text written since is a comment of its own.
+ * Posts comments, each once. After a lost answer the earlier text may have been
+ * posted too. It is there for everybody to read, so a text written since is a
+ * comment of its own. The earlier one may have been edited or deleted by now:
+ * then the answer to it is out of date, and `timeline.reload` gets the truth.
  */
 function commentPoster(
   entity: string,
   documentId: string,
-  onPosted: (saved: CommentItem) => void,
+  timeline: { add: (saved: CommentItem) => void; reload: () => void },
 ): (input: CreateCommentInput) => Promise<void> {
   const write = new RepeatSafeWrite((input: CreateCommentInput, idempotencyKey) =>
     getApi().createComment(
@@ -159,10 +160,17 @@ function commentPoster(
       { idempotencyKey },
     ),
   );
-  return async function post(input) {
+  const send = async (input: CreateCommentInput): Promise<CommentItem> => {
     const { answer, earlier } = await write.run(input);
-    onPosted(answer);
-    if (earlier !== null) await post(input);
+    return earlier === null ? answer : await send(input);
+  };
+  return async function post(input) {
+    const wasOpen = write.isOpen;
+    try {
+      timeline.add(await send(input));
+    } finally {
+      if (wasOpen) timeline.reload();
+    }
   };
 }
 
@@ -173,16 +181,16 @@ function commentPoster(
  */
 export function useCreateComment(entity: string, documentId: string) {
   const queryClient = useQueryClient();
-  const post = useMemo(
-    () =>
-      commentPoster(entity, documentId, (saved) =>
-        queryClient.setQueryData<TimelineCache | undefined>(
-          activityKeys.timeline(entity, documentId),
-          (previous) => appendTimelineComment(previous, saved),
+  const post = useMemo(() => {
+    const queryKey = activityKeys.timeline(entity, documentId);
+    return commentPoster(entity, documentId, {
+      add: (saved) =>
+        queryClient.setQueryData<TimelineCache | undefined>(queryKey, (previous) =>
+          appendTimelineComment(previous, saved),
         ),
-      ),
-    [entity, documentId, queryClient],
-  );
+      reload: () => void queryClient.invalidateQueries({ queryKey }),
+    });
+  }, [entity, documentId, queryClient]);
   return useMutation({ mutationFn: post });
 }
 
