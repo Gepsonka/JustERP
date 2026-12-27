@@ -185,6 +185,8 @@ def module_references(root: Path, names: set[str]) -> dict[str, set[str]]:
     A module only acts for a tenant that enabled it, and tests enable modules (and import
     their packages or query their tables) by name, so a test suite that never names a module
     cannot run its code. Suites that loop over whatever is installed are the `walkers`.
+    A module's ``*_attacks.py`` does not count: the platform's isolation walk runs it, not the
+    module's suite, and every module change selects that walk.
     """
     alternatives = "|".join(sorted(names))
     pattern = re.compile(
@@ -196,6 +198,8 @@ def module_references(root: Path, names: set[str]) -> dict[str, set[str]]:
     for name in names:
         found[name] = set()
         for path in (root / "modules" / name / "tests").rglob("*.py"):
+            if path.name.endswith("_attacks.py"):
+                continue
             for match in pattern.finditer(path.read_text()):
                 found[name].update(group for group in match.groups() if group)
         found[name].discard(name)
