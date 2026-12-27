@@ -42,6 +42,22 @@ async function noPrintFormats(page: Page): Promise<void> {
 }
 
 /**
+ * Reporting's card on the start page asks whether the user may read reports
+ * and dashboards. By default they may not, so no card. A spec that ends on the
+ * start page would otherwise fail whenever it stays long enough for the
+ * question to be sent (issue #524).
+ */
+async function noReportingCard(page: Page): Promise<void> {
+  await page.route(/\/api\/v1\/meta\/reporting\.(Report|Dashboard)$/, (route) =>
+    route.fulfill({
+      status: 403,
+      contentType: "application/problem+json",
+      body: JSON.stringify({ type: "forbidden", title: "Forbidden", status: 403 }),
+    }),
+  );
+}
+
+/**
  * Realtime is not part of the `/api` guard: specs that never exercise
  * subscriptions would otherwise open a live-hint stream against whatever
  * the shell was built with. Answer 200 with an idle SSE body (like
@@ -81,6 +97,7 @@ export const test = base.extend<{ unmockedApi: string[] }>({
       const unmocked: string[] = [];
       await guardUnmockedApi(page, unmocked);
       await noPrintFormats(page);
+      await noReportingCard(page);
       await guardRealtime(page);
       await guardAuth(page);
       await use(unmocked);

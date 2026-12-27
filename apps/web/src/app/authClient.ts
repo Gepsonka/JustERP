@@ -1,4 +1,5 @@
 import { createAuthClient } from "better-auth/react";
+import { isSignOutPending, onPendingSignOut, setSignOutPending } from "./pendingSignOut.js";
 
 /**
  * Path of the auth sidecar's public endpoints. The web origin forwards it
@@ -6,6 +7,11 @@ import { createAuthClient } from "better-auth/react";
  * production), so the session cookie stays first-party and httpOnly.
  */
 export const AUTH_BASE_PATH = "/auth";
+
+/** A sign-out without an answer is repeated, and a sign-in waits for it: no hanging for minutes. */
+const SIGN_OUT_TIMEOUT_MS = 10_000;
+/** Why a sign-out is broken off: another tab got the confirmation. */
+const CONFIRMED_ELSEWHERE = "confirmed elsewhere";
 
 /** The signed-in identity as the sidecar reports it. */
 export interface AuthUser {
@@ -24,9 +30,10 @@ export interface AccessToken {
  * thrown as `Error` with the sidecar's message, so callers stay small.
  */
 export interface AuthClient {
-  /** The current session's user, or null when signed out. */
+  /** The current session's user; null when signed out, also while the service has yet to confirm it. */
   getUser(): Promise<AuthUser | null>;
   signIn(email: string, password: string): Promise<AuthUser>;
+  /** Rejects unless the service has confirmed it; until then the sign-out stays pending. */
   signOut(): Promise<void>;
   /** A fresh access token for the API (claims re-read from the kernel). */
   accessToken(): Promise<AccessToken>;
@@ -42,13 +49,25 @@ export interface AuthClient {
   acceptInvitation(token: string, newPassword: string): Promise<AuthUser>;
 }
 
+/** A refusal or failure of the sidecar, or of the proxy in front of it. */
+export class AuthServiceError extends Error {
+  readonly status: number;
+
+  constructor(status: number, message: string) {
+    super(message);
+    this.name = "AuthServiceError";
+    this.status = status;
+  }
+}
+
 interface Failure {
+  status: number;
   message?: string | undefined;
   statusText?: string | undefined;
 }
 
 function raise(error: Failure, fallback: string): never {
-  throw new Error(error.message ?? error.statusText ?? fallback);
+  throw new AuthServiceError(error.status, error.message ?? error.statusText ?? fallback);
 }
 
 /** The payload of a JWT (no verification: the API verifies; the app only reads). */
@@ -87,19 +106,57 @@ function createClient(): AuthClient {
     fetchOptions: { credentials: "include" },
   });
 
+  async function endSession(): Promise<void> {
+    setSignOutPending(true);
+    const request = new AbortController();
+    const timer = setTimeout(() => request.abort(), SIGN_OUT_TIMEOUT_MS);
+    // Confirmed in another tab: a late answer here would delete the cookie of
+    // whoever has signed in since.
+    const stopListening = onPendingSignOut(() => {
+      if (!isSignOutPending()) request.abort(CONFIRMED_ELSEWHERE);
+    });
+    try {
+      const { error } = await client.signOut({ fetchOptions: { signal: request.signal } });
+      if (error !== null) raise(error, "Sign-out failed");
+    } catch (caught) {
+      if (request.signal.reason === CONFIRMED_ELSEWHERE) return;
+      throw caught;
+    } finally {
+      clearTimeout(timer);
+      stopListening();
+    }
+    setSignOutPending(false);
+  }
+
+  let ending: Promise<void> | null = null;
+  /** Everybody who asks at the same time waits for the same answer. */
+  function signOut(): Promise<void> {
+    ending ??= Promise.resolve()
+      .then(endSession)
+      .finally(() => (ending = null));
+    return ending;
+  }
+
+  /** Before somebody signs in: a late sign-out would end their session instead of the old one. */
+  async function finishSignOut(): Promise<void> {
+    if (isSignOutPending()) await signOut();
+  }
+
   return {
+    signOut,
     async getUser() {
+      if (isSignOutPending()) return null;
       const { data, error } = await client.getSession();
       if (error !== null) raise(error, "Could not read the session");
-      return data === null ? null : { id: data.user.id, email: data.user.email };
+      // Asked again: another tab may have signed out meanwhile.
+      if (data === null || isSignOutPending()) return null;
+      return { id: data.user.id, email: data.user.email };
     },
     async signIn(email, password) {
+      await finishSignOut();
       const { data, error } = await client.signIn.email({ email, password });
       if (error !== null) raise(error, "Sign-in failed");
       return { id: data.user.id, email: data.user.email };
-    },
-    async signOut() {
-      await client.signOut();
     },
     async accessToken() {
       const { data, error } = await client.$fetch<{ token: string }>("/token", { method: "GET" });
@@ -122,6 +179,7 @@ function createClient(): AuthClient {
       if (error !== null) raise(error, "The email address could not be changed");
     },
     async acceptInvitation(token, newPassword) {
+      await finishSignOut();
       const { data, error } = await client.$fetch<{ user: AuthUser }>("/invitation/set-password", {
         method: "POST",
         body: { token, newPassword },

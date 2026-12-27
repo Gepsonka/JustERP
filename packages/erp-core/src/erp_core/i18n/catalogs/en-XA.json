@@ -125,6 +125,7 @@
   "problem.rate_limited": "⟦T́ôõ m̄a̅n̆ẏ r̈ẻq̊űěs̏t̽ś~~~~~⟧",
   "problem.internal_error": "⟦Ín̂t̃ēr̅n̆ȧl̈ ẻr̊r̋ǒȑ~~~~⟧",
   "problem.feature_unavailable": "⟦F́êãt̄u̅r̆ė ün̉åv̋ǎȉl̽áb̂l̃ē~~~~~~⟧",
+  "problem.service_unavailable": "⟦Śêr̃v̄i̅c̆ė b̈r̉i̊e̋f̌l̏y̽ ún̂ãv̄a̅ĭl̇äb̉l̊e̋~~~~~~~~~⟧",
   "problem.invitations_unsafe": "⟦Ín̂ṽīt̅ăṫïỏn̊ n̋ǒt̏ a̽ĺl̂õw̄e̅d̆~~~~~~~⟧",
   "problem.http_error": "⟦Ŕêq̃ūe̅s̆ṫ f̈ải̊l̋ěd̏~~~~⟧",
   "error.code.required": "⟦T́ĥĩs̄ f̅ĭėl̈d̉ i̊s̋ řȅq̽úîr̃ēd̅.~~~~~~~⟧",
@@ -134,6 +135,7 @@
   "error.code.forbidden": "⟦Ýôũ d̄o̅ n̆ȯẗ h̉åv̋ě ~~~~~{right} áĉc̃ēs̅s̆ ṫö ~~~{entity}.~~⟧",
   "error.code.forbidden_document": "⟦Ýôũ d̄o̅ n̆ȯẗ h̉åv̋ě ~~~~~{right} áĉc̃ēs̅s̆ ṫö t̉h̊i̋š d̏o̽ćûm̃ēn̅t̆ (~~~~~~~~{entity}).~~⟧",
   "error.code.conflict": "⟦T́ĥĩs̄ c̅h̆ȧn̈g̉e̊ c̋ǒn̏f̽ĺîc̃t̄s̅ w̆i̇ẗh̉ t̊h̋ě c̏u̽ŕr̂ẽn̄t̅ d̆ȧẗả.~~~~~~~~~~~~~~⟧",
+  "error.code.sign_in_unavailable": "⟦T́ĥẽ s̄i̅ğṅ-ïn̉ s̊e̋řv̏i̽ćê c̃ān̅n̆ȯẗ b̉e̊ r̋ěȁc̽h́êd̃ r̄i̅ğḣẗ n̉o̊w̋, šȍ n̽ót̂h̃īn̅ğ ẇäs̉ c̊a̋řȑi̽éd̂ õūt̅. P̆l̇ëảs̊e̋ ťȑy̽ áĝãīn̅ ĭṅ ä m̉o̊m̋ěn̏t̽.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "error.code.duplicate": "⟦T́ĥĩs̄ ~~{field} íŝ ãl̄r̅ĕȧd̈ỷ i̊n̋ ǔs̏e̽.~~~~~~⟧",
   "error.code.stale_version": "⟦T́ĥĩs̄ r̅ĕċör̉d̊ c̋ȟȁn̽ǵêd̃ s̄i̅n̆ċë ỷo̊ű ǒp̏e̽ńêd̃ īt̅. R̆ėl̈ỏåd̋ ǎn̏d̽ t́r̂ỹ āg̅ăi̇n̈.~~~~~~~~~~~~~~~~~~~~⟧",
   "error.code.missing_field": "⟦Ḿîs̃s̄i̅n̆ġ r̈ẻq̊űǐȑe̽d́ f̂ĩēl̅d̆: ~~~~~~~~{field}.~~⟧",
@@ -1143,6 +1145,11 @@
   "auth.session.ended_title": "⟦Ýôũr̄ s̅ĕṡs̈ỉo̊n̋ ȟȁs̽ én̂d̃ēd̅~~~~~~~⟧",
   "auth.session.ended_body": "⟦Ýôũr̄ c̅h̆ȧn̈g̉e̊s̋ št̏a̽ý ĥẽr̄e̅. S̆i̇g̈n̉ i̊n̋ ǎg̏a̽ín̂ ĩn̄ a̅ n̆ėẅ t̉åb̋, ťh̏e̽ń ĉõm̄e̅ b̆ȧc̈k̉ ån̋ď s̏a̽v́ê.~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "auth.session.sign_in": "⟦Śîg̃n̄ i̅n̆ i̇n̈ ả n̊e̋w̌ t̏a̽b́~~~~~~⟧",
+  "auth.session.unavailable_title": "⟦Śêr̃v̄i̅c̆ė b̈r̉i̊e̋f̌l̏y̽ ún̂ãv̄a̅ĭl̇äb̉l̊e̋~~~~~~~~~⟧",
+  "auth.session.unavailable_body": "⟦Ýôũ s̄t̅ăẏ s̈ỉg̊n̋ěd̏ i̽ń, âñd̄ w̅h̆ȧẗ ỷo̊ű ěn̏t̽ér̂ẽd̄ s̅t̆ȧÿs̉ o̊n̋ ťh̏i̽ś p̂ãḡe̅. T̆ḣë ảp̊p̋ ťȑi̽éŝ ãḡa̅ĭṅ b̈ỷ i̊t̋šȅl̽f́.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.session.unavailable_start": "⟦T́ĥẽ āp̅p̆ ċän̉n̊őť t̏e̽ĺl̂ ỹēt̅ w̆ḣët̉h̊e̋ř y̏o̽ú âr̃ē s̅ĭġn̈ẻd̊ i̋ň. Ȉt̽ t́r̂ĩēs̅ ăġäỉn̊ b̋y̌ ȉt̽śêl̃f̄.~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.session.unavailable_retry": "⟦T́r̂ỹ āg̅ăi̇n̈~~~⟧",
+  "auth.session.unavailable_request": "⟦T́ĥẽ s̄e̅r̆v̇ïc̉e̊ i̋š b̏r̽íêf̃l̄y̅ ŭṅäv̉åi̋ľȁb̽ĺê. P̃l̄e̅ăṡë t̉r̊y̋ ǎg̏a̽ín̂ ĩn̄ a̅ m̆ȯm̈ẻn̊t̋.~~~~~~~~~~~~~~~~~~~~~⟧",
   "auth.session.tenant_title": "⟦T́ĥĩs̄ p̅ăġë b̉e̊l̋ǒn̏g̽ś t̂õ ān̅ŏṫḧẻr̊ t̋ěn̏a̽ńt̂~~~~~~~~~~~⟧",
   "auth.session.tenant_body": "⟦Ýôũ n̄o̅w̆ ẇör̉k̊ i̋ň ȁ d̽íf̂f̃ēr̅ĕṅẗ t̉e̊n̋ǎn̏t̽, śô ñōt̅h̆i̇n̈g̉ o̊n̋ ťh̏i̽ś p̂ãḡe̅ w̆ȧs̈ s̉åv̋ěd̏. S̽ẃît̃c̄h̅ b̆ȧc̈k̉ i̊n̋ ǎn̏o̽t́ĥẽr̄ t̅ăḃ ẗỏ s̊a̋v̌ȅ i̽t́, ôr̃ ḡo̅ ŏṅ ïn̉ t̊h̋ě n̏e̽ẃ t̂ẽn̄a̅n̆ṫ.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "form.lifecycle.cancel_confirm_dirty": "⟦Ún̂s̃āv̅ĕḋ c̈h̉ån̋ǧȅs̽ ẃîl̃l̄ b̅ĕ ṡäv̉e̊d̋ f̌ȉr̽śt̂, t̃h̄e̅n̆ ṫḧẻ d̊őčȕm̽én̂t̃ īs̅ c̆ȧn̈c̉e̊l̋ľȅd̽.~~~~~~~~~~~~~~~~~~~~~~⟧",
@@ -1150,5 +1157,9 @@
   "ui.number.read_as_whole": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ t̊h̋ě w̏h̽ól̂ẽ n̄u̅m̆ḃër̉ ~~~~~~~~~~{value}. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~⟧",
   "ui.number.read_as_decimal": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ å n̋ǔm̏b̽ér̂ w̃īt̅h̆ ḋëc̉i̊m̋ǎl̏s̽, ńôt̃ īn̅ t̆ḣöủs̊a̋ňd̏s̽. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "auth.session.tenant_continue": "⟦Ǵô õn̄ i̅n̆ ṫḧẻ n̊e̋w̌ t̏e̽ńâñt̄~~~~~~~⟧",
-  "auth.session.not_sent": "⟦Ńôt̃ s̄a̅v̆ėd̈: ản̊őťh̏e̽ŕ ûs̃ēr̅ s̆i̇g̈n̉e̊d̋ ǐn̏ o̽ŕ t̂h̃ē t̅ĕṅän̉t̊ c̋ȟȁn̽ǵêd̃. C̄h̅ĕċk̈ w̉h̊e̋řȅ y̽óû ãr̄e̅ w̆ȯr̈k̉i̊n̋ǧ n̏o̽ẃ, t̂h̃ēn̅ t̆ṙÿ ảg̊a̋ǐn̏.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
+  "auth.session.not_sent": "⟦Ńôt̃ s̄a̅v̆ėd̈: ản̊őťh̏e̽ŕ ûs̃ēr̅ s̆i̇g̈n̉e̊d̋ ǐn̏ o̽ŕ t̂h̃ē t̅ĕṅän̉t̊ c̋ȟȁn̽ǵêd̃. C̄h̅ĕċk̈ w̉h̊e̋řȅ y̽óû ãr̄e̅ w̆ȯr̈k̉i̊n̋ǧ n̏o̽ẃ, t̂h̃ēn̅ t̆ṙÿ ảg̊a̋ǐn̏.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.session.unavailable_retrying": "⟦T́r̂ỹīn̅ğ…~~⟧",
+  "auth.sign_out.pending_title": "⟦Ýôũr̄ s̅ĕṡs̈ỉo̊n̋ ǒn̏ t̽h́ê s̃ēr̅v̆ėr̈ h̉ås̋ ňȍt̽ én̂d̃ēd̅ y̆ėẗ~~~~~~~~~~~~~~⟧",
+  "auth.sign_out.pending_body": "⟦Ýôũ ār̅ĕ ṡïg̉n̊e̋ď ȍu̽t́ ĥẽr̄e̅, b̆u̇ẗ t̉h̊e̋ šȅr̽v́îc̃ē c̅ăṅn̈ỏt̊ b̋ě ȑe̽áĉh̃ēd̅. T̆ḣë ảp̊p̋ ǩȅe̽ṕŝ t̃r̄y̅ĭṅg̈. Ỏn̊ a̋ šh̏a̽ŕêd̃ c̄o̅m̆ṗüt̉e̊r̋, ľȅa̽v́ê t̃h̄i̅s̆ ṗäg̉e̊ őp̌ȅn̽ ún̂t̃īl̅ ĭṫ s̈ảẙs̋ ťh̏a̽t́ t̂h̃ē s̅ĕṡs̈ỉo̊n̋ ȟȁs̽ én̂d̃ēd̅.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.sign_out.confirmed": "⟦Ýôũr̄ s̅ĕṡs̈ỉo̊n̋ ǒn̏ t̽h́ê s̃ēr̅v̆ėr̈ h̉ås̋ ěn̏d̽éd̂ t̃ōo̅.~~~~~~~~~~~~~⟧"
 }
