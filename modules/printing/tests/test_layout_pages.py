@@ -18,7 +18,7 @@ from erp_printing.service import (
 )
 from printing_helpers import CALLER, needs_weasyprint
 from pypdf import PdfReader
-from test_layout import SHIPPED
+from test_layout import SALES_INVOICE, SHIPPED
 
 pytestmark = needs_weasyprint
 
@@ -62,9 +62,13 @@ def _document(rows: int, **more: Any) -> dict[str, Any]:
 
 
 async def _printed(
-    monkeypatch: pytest.MonkeyPatch, key: str, language: str | None, *documents: dict[str, Any]
+    monkeypatch: pytest.MonkeyPatch,
+    key: str,
+    language: str | None,
+    *documents: dict[str, Any],
+    joined: bool = False,
 ) -> list[list[str]]:
-    """For each document the text of every page of its PDF."""
+    """For each PDF, one for a document or one of all, the text of every page."""
     monkeypatch.setenv("PRINTING_PDF_BACKEND", "weasyprint")
     shipped = SHIPPED[key]
     format_row = {
@@ -85,10 +89,11 @@ async def _printed(
             tenant_name="Seller Ltd",
             language=language,
             titles={text: text for text in texts if isinstance(text, str)},
+            submittable=True,
         )
         html.append(await render_format_page(format_row, context, caller=CALLER))
     options = page_options_from_format(format_row)
-    pdfs = await render_pdfs(html, options, seconds=120, caller=CALLER)
+    pdfs = await render_pdfs(html, options, seconds=120, caller=CALLER, joined=joined)
     return [
         [re.sub(r"\s+", " ", page.extract_text()) for page in PdfReader(io.BytesIO(pdf)).pages]
         for pdf in pdfs
@@ -140,3 +145,40 @@ async def test_short_long_and_cancelled(
 
     assert notice in cancelled
     assert watermark in cancelled.replace(" ", "")
+
+
+async def test_the_totals_stay_with_their_taxes_wherever_the_page_ends(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """One more line each time, so that the page ends at every place of the totals."""
+    invoices = [_document(rows) for rows in range(8, 34)]
+    for pages in await _printed(monkeypatch, SALES_INVOICE, None, *invoices):
+        [last] = [page for page in pages if "1,567.89" in page]
+        assert re.search(r"Taxable amount.*1,234\.56.*333\.33.*1,567\.89", last), len(pages)
+
+
+async def test_a_joined_pdf_has_the_pages_of_the_single_ones(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Every page of a draft and of a cancelled invoice is marked, no page of a valid one.
+
+    And each invoice counts its own pages: they go to different customers.
+    """
+    documents = [_document(60, docstatus=0), _document(60), _document(60, docstatus=2)]
+    alone = await _printed(monkeypatch, SALES_INVOICE, None, *documents)
+    [joined] = await _printed(monkeypatch, SALES_INVOICE, None, *documents, joined=True)
+    draft, valid, cancelled = alone
+    assert joined == [*draft, *valid, *cancelled]
+    assert len(draft) == len(valid) == len(cancelled) > 1
+    for pages, mark in ((draft, "DRAFT"), (cancelled, "CANCELLED")):
+        for number, page in enumerate(pages, start=1):
+            assert mark in page.replace(" ", "")
+            assert f"Page {number} of {len(pages)}" in page
+    assert not any("DRAFT" in text or "CANCELLED" in text for text in valid)
+
+
+async def test_an_invoice_of_a_thousand_lines_prints(monkeypatch: pytest.MonkeyPatch) -> None:
+    invoice = _document(1000)
+    [pages] = await _printed(monkeypatch, SALES_INVOICE, None, invoice)
+    assert "1,567.89" in pages[-1]
+    assert sum(page.count(". sor, with a name") for page in pages) == 1000

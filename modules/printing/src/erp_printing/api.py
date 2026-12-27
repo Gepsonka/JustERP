@@ -84,17 +84,16 @@ from erp_printing.rendering import clean_preview, stopped_problem, waiting_reque
 from erp_printing.sandbox import MAX_TEMPLATE_SIZE, PrintTemplateError, TemplateStoppedError
 from erp_printing.sanitize import PREVIEW_CSP
 from erp_printing.service import (
-    MAX_SNAPSHOT_BYTES,
     PRINT_FORMAT,
     PRINT_LOG,
     build_template_context,
+    check_size,
     emit_render_requested,
     load_format_for_render,
     load_theme_for_print,
     render_format_page,
     resolve_print_language,
     snapshot_company_id,
-    snapshot_size_ok,
 )
 
 __all__ = ["router"]
@@ -751,6 +750,7 @@ async def _template_context(
         ),
         language=language,
         titles=titles,
+        submittable=bool(format_row.get("is_submittable", True)),
     )
 
 
@@ -1100,10 +1100,7 @@ async def render_document(
     await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
-    if not snapshot_size_ok(document):
-        raise errors.ValidationError(
-            f"document snapshot exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot be pinned"
-        )
+    check_size([document])
     await _require_render_available(tx)
     titles = await link_titles(engine, body.entity, [document])
     document_version = int(document.get("version") or 1)
@@ -1471,12 +1468,8 @@ async def render_batch(
     await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     snapshots: list[dict[str, Any]] = []
     for document_id in body.document_ids:
-        snapshot = await _read_document_snapshot(engine, body.entity, document_id)
-        if not snapshot_size_ok(snapshot):
-            raise errors.ValidationError(
-                f"document {document_id} exceeds {MAX_SNAPSHOT_BYTES} bytes and cannot print"
-            )
-        snapshots.append(snapshot)
+        snapshots.append(await _read_document_snapshot(engine, body.entity, document_id))
+    check_size(snapshots)
     titles = await link_titles(engine, body.entity, snapshots)
     format_id: UUID = chosen["id"]
     format_version = int(chosen["template_version"] or 1)

@@ -53,22 +53,15 @@ async def test_a_zip_holds_what_single_prints_make(shop: Shop) -> None:
         assert text in single[1]
 
 
-async def test_a_combined_pdf_has_the_header_of_its_first_document(shop: Shop) -> None:
+async def test_a_combined_pdf_has_the_pages_of_the_single_prints(shop: Shop) -> None:
+    """Each document with its own header and footer: it goes to its own customer."""
     await _dressed_format(shop)
     ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack")]
-    batch = await shop.render_batch(shop.admin, ids)
-    await work(shop.tenant_id, batch["batch_id"], batch=True)
-    pdf = await shop.printed(batch_pdf_key(shop.tenant_id, UUID(batch["batch_id"])))
-    pdf = pdf.replace(b") Tj T* (", b"")  # the test double breaks lines inside a word
-    for text in (
-        b"Header Alma",
-        b"First header Alma",
-        b"Footer 0,50",
-        b"Alma owes",
-        b"Barack owes",
-    ):
-        assert text in pdf
-    assert b"Header Barack" not in pdf
+    pdf = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
+    for name in (b"Alma", b"Barack"):
+        for text in (b"Header %s", b"First header %s", b"%s owes"):
+            assert pdf.count(text % name) == 1
+    assert pdf.count(b"Footer 0,50") == 2
 
 
 @asynccontextmanager
@@ -114,8 +107,7 @@ async def test_a_combined_pdf_marks_only_the_documents_it_is_true_for(shop: Shop
     ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
     async with _submittable_customers(shop):
         alike = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
-        # One for all: the watermark of the page itself.
-        assert alike.count(b"DRAFT") == 1
+        assert alike.count(b"DRAFT") == 3
         async with shop.db.transaction():
             await shop.db.execute("SET LOCAL session_replication_role = 'replica'")
             for document_id, status in zip(ids, (1, 2, 0), strict=True):

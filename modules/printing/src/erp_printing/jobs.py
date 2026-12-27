@@ -86,7 +86,7 @@ from erp_printing.prints import (
     take_input,
 )
 from erp_printing.rendering import PdfLayoutError, render_pdfs, stop_reason
-from erp_printing.sandbox import PrintTemplateError, TemplateStoppedError, render_html_async
+from erp_printing.sandbox import PrintTemplateError, TemplateStoppedError
 from erp_printing.service import (
     RENDER_EVENT_TYPE,
     build_template_context,
@@ -95,7 +95,6 @@ from erp_printing.service import (
     render_job_html,
     resolve_print_language,
     theme_for_snapshot,
-    watermark_on_first_page,
     wrap_list_html,
 )
 
@@ -385,6 +384,7 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
                 ctx.connection, tenant_id=tenant_id, document=snapshot
             ),
             titles=claimed.content["titles"],
+            submittable=bool(format_row["is_submittable"]),
         )
 
     produce = _combined if claimed.row["mode"] == "combined" else _zipped
@@ -401,33 +401,23 @@ async def _combined(
     snapshots: Sequence[Mapping[str, Any]],
     context_of: _ContextOf,
 ) -> _Finished:
-    """One PDF; its header and footer are those of the first document.
-
-    So is a watermark they all share. Otherwise each has its own, on its first
-    page: a cancelled invoice must not mark a valid one, or hide behind it.
-    """
-    bodies: list[str] = []
-    one_watermark = len({snapshot.get("docstatus") for snapshot in snapshots}) <= 1
+    """One PDF of all documents, each with the pages of a single print."""
+    pages: list[str] = []
+    language: str | None = None
     async for chunk in _chunks(ctx, claimed, snapshots):
         for snapshot in chunk:
-            template = str(format_row.get("template") or "")
             context = await context_of(snapshot)
-            body = await render_html_async(template, context, caller=claimed.caller)
-            mark = "" if one_watermark else watermark_on_first_page(format_row, context)
-            bodies.append(mark + body)
-    first = await context_of(snapshots[0] if snapshots else {})
-    page = await render_format_page(
-        format_row,
-        first,
-        caller=claimed.caller,
-        body='<div style="break-after: page;"></div>'.join(bodies) or "<p>No documents</p>",
-        show_watermark=one_watermark,
-    )
+            language = language if pages else context["locale"]
+            pages.append(await render_format_page(format_row, context, caller=claimed.caller))
     [pdf] = await render_pdfs(
-        [page], page_options_from_format(format_row), seconds=claimed.seconds, caller=claimed.caller
+        pages,
+        page_options_from_format(format_row),
+        seconds=claimed.seconds,
+        caller=claimed.caller,
+        joined=True,
     )
     key = batch_pdf_key(claimed.tenant_id, claimed.id)
-    name = batch_file_name(format_row, snapshots, first["locale"])
+    name = batch_file_name(format_row, snapshots, language)
     await _store(ctx, claimed, key, pdf, filename=f"{name}.pdf")
     return _stored_batch(key, pdf, "application/pdf", len(snapshots))
 

@@ -17,7 +17,7 @@ __all__ = ["batch_file_name", "document_file_name", "list_file_name", "without_d
 
 #: What Windows, macOS or Linux refuses in a name, and what is invisible in it.
 _UNSAFE: Final = re.compile(
-    r'[\\/:*?"<>|\s\x00-\x1f\x7f-\x9f\u200b-\u200f\u2028-\u202e\u2066-\u2069]+'
+    r'[\\/:*?"<>|\s\x00-\x1f\x7f-\x9f\xad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]+'
 )
 #: Bytes; file systems take 255, and the ending and a number come on top.
 _LONGEST: Final = 235

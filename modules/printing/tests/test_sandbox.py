@@ -521,3 +521,26 @@ def test_rows_go_by_the_number_not_by_its_text() -> None:
     source = "{% for row in rows|by_number('rate') %}{{ row.rate|default('?') }};{% endfor %}"
     assert render_html(source, {"rows": rows}) == "0;5.00;18;27;;x;NaN;?;"
     assert render_html(source, {"rows": None}) == ""
+
+
+def test_an_empty_value_has_no_length() -> None:
+    source = "{{ doc.phone|length }}{% if doc.phone|length > 0 %}!{% endif %} {{ 'abc'|length }}"
+    assert render_html(source, {"doc": {"phone": None}}) == "0 3"
+
+
+@pytest.mark.parametrize(
+    ("value", "currency", "expected"),
+    [
+        ("1.000", "KWD", "KWD 1.000"),
+        ("3.704", "KWD", "KWD 3.704"),
+        ("5", "JPY", "\u00a55"),
+        ("5", "ISK", "ISK 5"),
+        ("5", "HUF", "HUF 5.00"),
+        ("5", "EUR", "\u20ac5.00"),
+    ],
+)
+def test_without_a_language_a_currency_has_its_own_precision(
+    value: str, currency: str, expected: str
+) -> None:
+    source = "{{ value|format_currency(currency) }}"
+    assert render_html(source, {"value": value, "currency": currency}) == expected

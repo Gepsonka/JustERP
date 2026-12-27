@@ -126,17 +126,21 @@ _MONEY: Final = """\
 {%- endmacro -%}
 """
 
-#: A line stores no rate when the rate came from its tax category, so it is
-#: looked up in the tax rows, and only where one row alone can be meant.
+#: The applied rate is stored since #526. For an invoice from before, which stored
+#: no rate that came from a category, it is looked up in the tax rows, and only
+#: where one row alone can be meant.
 _TAX_RATE: Final = """\
 {#- The tax rate of a line; its category, or nothing, where the document does not tell. -#}
 {%- macro tax_rate(line) -%}
+  {%- set applied = line.applied_tax_rate|default(none) -%}
   {%- set category = line.tax_category|default('') or '' -%}
   {%- set same = taxes|selectattr('tax_category', 'defined')
         |selectattr('tax_category', 'equalto', category)|list if category else [] -%}
   {%- set untaxed = taxes|selectattr('tax_code', 'defined')
         |selectattr('tax_code', 'equalto', 'simple-0')|list -%}
-  {%- if taxes|length == 1 -%}
+  {%- if applied is not none -%}
+    {{ percent(applied) }}
+  {%- elif taxes|length == 1 -%}
     {{ percent(taxes[0].rate|default(none)) }}
   {%- elif same|length == 1 -%}
     {{ percent(same[0].rate|default(none)) }}
@@ -171,6 +175,8 @@ SUBHEADING  </div>
 </div>
 {%- if doc.docstatus|default(0) == 2 %}
 <p class="print-notice">{{ texts.cancelled_notice }}</p>
+{%- elif doc.docstatus|default(1) == 0 and format.submittable %}
+<p class="print-notice">{{ texts.draft_notice }}</p>
 {%- endif %}
 """
 

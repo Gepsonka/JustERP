@@ -36,6 +36,7 @@ def test_the_type_in_the_language_of_the_document_and_the_name(
         ('a\\b:c*d?e"f<g>h|i', "a b c d e f g h i"),
         ("a\r\nX-Header: 1\x00", "a X-Header 1"),
         ("\u202egnp.exe", "gnp.exe"),
+        ("a\u061cb\ufeffc\u00add\u2060e", "a b c d e"),
         ("ends with dots...", "ends with dots"),
         ("O\u0301zd", "Ózd"),
     ],

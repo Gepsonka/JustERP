@@ -31,6 +31,7 @@ def printed(
     document: Mapping[str, Any],
     language: str | None = None,
     titles: Mapping[str, str] | None = None,
+    submittable: bool = True,
 ) -> str:
     """The text a shipped format prints for ``document``, a space between two values."""
     shipped = SHIPPED[key]
@@ -43,6 +44,7 @@ def printed(
         tenant_name="Seller Ltd",
         language=language,
         titles=titles,
+        submittable=submittable,
     )
     page = render_html(document_template(shipped["layout"]), context)
     text = unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", page)).strip())
@@ -143,6 +145,15 @@ def test_an_amount_whose_currency_is_hidden_names_none() -> None:
 @pytest.mark.parametrize(
     ("line", "taxes", "expected"),
     [
+        # The rate the tax was computed with, whatever the rest says.
+        (
+            {"applied_tax_rate": "27", "tax_rate": None},
+            [_tax("HU-27", "27"), _tax("HU-5", "5")],
+            "27%",
+        ),
+        ({"applied_tax_rate": "0", "tax_rate": "5"}, [_tax("HU-5", "5")], "0%"),
+        # An invoice from before it was stored.
+        ({"applied_tax_rate": None, "tax_rate": None}, [_tax("HU-27", "27")], "27%"),
         # One row: whatever the line says, its tax is in that row.
         ({"tax_rate": "0"}, [_tax("HU-27", "27")], "27%"),
         ({"tax_rate": None}, [_tax("HU-27", "27")], "27%"),
@@ -297,3 +308,14 @@ def test_the_head_has_a_place_for_the_seller() -> None:
     page = render_html(document_template(SHIPPED[SALES_INVOICE]["layout"]), context)
     text = re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", page)).strip()
     assert text.startswith("Seller Ltd 1 Main Street Tax number 1 Invoice")
+
+
+@pytest.mark.parametrize("key", SHIPPED)
+def test_a_draft_says_so_in_its_text(key: str) -> None:
+    """The watermark can be switched off; a draft must not pass for the real thing."""
+    assert "This is a draft" in printed(key, {"docstatus": 0})
+    assert "Ez egy piszkozat" in printed(key, {"docstatus": 0}, "hu")
+    for document, submittable in (({"docstatus": 1}, True), ({"docstatus": 2}, True), ({}, True)):
+        assert "draft" not in printed(key, document, submittable=submittable)
+    # A quotation has no submit: it is never a draft.
+    assert "draft" not in printed(key, {"docstatus": 0}, submittable=False)

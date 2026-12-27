@@ -23,12 +23,13 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import replace
 from html import escape
 from typing import Any, Final
 from uuid import UUID
 
+from erp_core import errors
 from erp_core.child_process import ChildCaller
 from erp_core.sdk import Table, audit_table, register_document_rules
 
@@ -37,10 +38,12 @@ from erp_printing.pdf import PageOptions
 from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS, render_parts_async
 
 __all__ = [
+    "MAX_REQUEST_BYTES",
     "MAX_SNAPSHOT_BYTES",
     "RENDER_EVENT_TYPE",
     "TEMPLATE_PARTS",
     "build_template_context",
+    "check_size",
     "emit_render_requested",
     "load_format_for_render",
     "load_theme_for_print",
@@ -49,10 +52,8 @@ __all__ = [
     "render_job_html",
     "resolve_print_language",
     "snapshot_company_id",
-    "snapshot_size_ok",
     "theme_for_snapshot",
     "watermark_for_snapshot",
-    "watermark_on_first_page",
     "wrap_document_html",
     "wrap_list_html",
 ]
@@ -152,9 +153,11 @@ TEMPLATE_PARTS: Final = (
     "footer_first_page_html",
 )
 
-#: Snapshots are pinned document JSON; cap them so one render request
-#: cannot bloat the database.
-MAX_SNAPSHOT_BYTES: Final[int] = 256_000
+#: What one document may be as JSON; a line of an invoice takes about 800 bytes.
+#: The page of a larger one would pass the limit of the sandbox.
+MAX_SNAPSHOT_BYTES: Final[int] = 2_000_000
+#: The same for all documents of a request together, which wait in one row.
+MAX_REQUEST_BYTES: Final[int] = 100_000_000
 
 
 def watermark_for_snapshot(
@@ -189,20 +192,6 @@ def _watermark_text(format_row: Mapping[str, Any], context: Mapping[str, Any]) -
         submittable=bool(format_row.get("is_submittable", True)),
     )
     return str(context["texts"].get(mark.lower(), mark)) if mark else ""
-
-
-def watermark_on_first_page(format_row: Mapping[str, Any], context: Mapping[str, Any]) -> str:
-    """The watermark of one document among others, whose pages must stay without it.
-
-    To put before its body: a watermark of the page itself is on every page.
-    """
-    text = _watermark_text(format_row, context)
-    if not text:
-        return ""
-    return (
-        '<div class="print-own-watermark">'
-        f'<div class="print-watermark" aria-hidden="true">{escape(text)}</div></div>'
-    )
 
 
 def wrap_document_html(
@@ -268,8 +257,6 @@ def wrap_document_html(
         # WeasyPrint skips the rule.
         "@supports (display: flex) { body { display: flex; flex-direction: column; }"
         " .print-footer, .print-footer-first { order: 1; } }"
-        ".print-own-watermark { position: relative; height: 0; }"
-        ".print-own-watermark .print-watermark { position: absolute; top: 110mm; }"
         f"{DOCUMENT_CSS}"
         "</style></head><body>"
         f'<div class="print-header">{header_html}</div>'
@@ -343,6 +330,7 @@ def build_template_context(
     theme: Mapping[str, Any] | None = None,
     language: str | None = None,
     titles: Mapping[str, str] | None = None,
+    submittable: bool = False,
 ) -> dict[str, Any]:
     """Build the exact variable set a template renders with.
 
@@ -356,6 +344,7 @@ def build_template_context(
     without a database (unit previews). ``texts`` are the texts of
     :func:`~erp_printing.layout.print_texts` in ``language``. ``titles`` are
     those of the linked records by id (:mod:`erp_printing.links`).
+    ``submittable`` says whether a document of this type can be a draft.
     """
     return {
         "doc": dict(document),
@@ -363,6 +352,7 @@ def build_template_context(
             "title": format_title,
             "entity": entity_key,
             "template_version": template_version,
+            "submittable": submittable,
         },
         "tenant": {"id": str(tenant_id), "name": tenant_name},
         "theme": dict(theme) if theme is not None else {},
@@ -531,19 +521,12 @@ async def render_format_page(
     *,
     caller: ChildCaller,
     timeout: float = RENDER_TIMEOUT_SECONDS,
-    body: str | None = None,
-    show_watermark: bool = True,
 ) -> str:
     """The full HTML page of a format for one document.
 
-    ``context`` comes from :func:`build_template_context`. A ``body`` that is
-    rendered already, such as that of many documents, replaces the template of
-    the format; header, footer and watermark are those of ``context``, unless
-    ``show_watermark`` is off because not all documents of the body share it.
+    ``context`` comes from :func:`build_template_context`.
     """
     parts = {part: str(format_row.get(part) or "") for part in TEMPLATE_PARTS}
-    if body is not None:
-        parts["template"] = ""
     filled = [part for part, source in parts.items() if source]
     if filled:
         # Together: starting a process for each part would take most of the time.
@@ -552,12 +535,12 @@ async def render_format_page(
         )
         parts.update(zip(filled, rendered, strict=True))
     return wrap_document_html(
-        parts["template"] if body is None else body,
+        parts["template"],
         header_html=parts["header_html"],
         footer_html=parts["footer_html"],
         header_first_html=parts["header_first_page_html"],
         footer_first_html=parts["footer_first_page_html"],
-        watermark=_watermark_text(format_row, context) if show_watermark else "",
+        watermark=_watermark_text(format_row, context),
         options=replace(
             page_options_from_format(format_row), page_number_text=context["texts"]["page_of"]
         ),
@@ -596,6 +579,7 @@ async def render_job_html(
         theme=theme,
         language=language,
         titles=titles,
+        submittable=bool(format_row.get("is_submittable", True)),
     )
     return await render_format_page(format_row, context, caller=caller, timeout=timeout)
 
@@ -619,9 +603,19 @@ async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUI
     )
 
 
-def snapshot_size_ok(snapshot: Mapping[str, Any]) -> bool:
-    """Whether a pinned snapshot fits :data:`MAX_SNAPSHOT_BYTES`."""
-    try:
-        return len(json.dumps(snapshot, default=str)) <= MAX_SNAPSHOT_BYTES
-    except (TypeError, ValueError):
-        return False
+def check_size(documents: Sequence[Mapping[str, Any]]) -> None:
+    """Refuse what is too large to print, before anything waits for the worker."""
+    sizes = [len(json.dumps(document, default=str)) for document in documents]
+    for document, size in zip(documents, sizes, strict=True):
+        if size > MAX_SNAPSHOT_BYTES:
+            name = str(document.get("name") or "")
+            raise errors.ValidationError(
+                f"{name} has too many lines to print. Split it into smaller documents.",
+                code="printing.error.document_too_large",
+                params={"name": name},
+            )
+    if sum(sizes) > MAX_REQUEST_BYTES:
+        raise errors.ValidationError(
+            "These documents are too large to print together. Select fewer.",
+            code="printing.error.request_too_large",
+        )

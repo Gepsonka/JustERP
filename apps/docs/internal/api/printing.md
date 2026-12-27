@@ -35,7 +35,8 @@ the print log and the batches are no entities and are declared in
   are check-constrained, and the template columns carry byte caps.
 - `printing.print_job`: `format_id`, `entity_key`, `document_id`,
   pinned `document_version` / `format_version`, `shown_fields` (the names of
-  the fields the print shows, never a value), `status`
+  the fields the print shows and the ids of the linked records it names, never a
+  value), `status`
   (`queued → rendering → done|failed`), `requested_by`, `pdf_key`,
   `pdf_size`, `error` (a reason, see below), `finished_at`. A partial unique
   index over document, format, both versions, requester and `shown_fields` in
@@ -43,7 +44,7 @@ the print log and the batches are no entities and are declared in
   person's running or finished job, and a failed row falls outside the index so
   the next attempt starts fresh.
 - `printing.print_input`: what a waiting job or batch shows, as its requester
-  may read it (256 KiB cap for one document). Deleted in the transaction that
+  may read it (2 MB for one document, 100 MB for a request: `service.check_size`). Deleted in the transaction that
   ends the print. It is a table of its own because `print_job` and
   `print_batch` are audited, and audit rows stay for ever. **Never audit this
   table, and never copy values into a job, a batch, the log, an event, an error
@@ -69,8 +70,10 @@ the print log and the batches are no entities and are declared in
   Documents are permission-filtered at request time; the worker renders
   in `BATCH_CHUNK_SIZE` (50) chunks with bounded memory. A document in a ZIP is
   made by the same function as a single print (`service.render_format_page`), so
-  it has the same language, header and footer. A combined PDF is one long
-  document with the header and footer of its first one.
+  it has the same language, header and footer. So is one in a combined PDF: the
+  child lays out each document on its own and joins the pages
+  (`PdfRenderer.render_joined`), so page numbers and watermarks are its own. They
+  share the fonts, which would take most of the memory otherwise.
 
 ### Saving a format
 
@@ -116,16 +119,16 @@ the list as `print_formats.<module>`: when Printing is installed or upgraded, it
 seeds the lists of the tenant's enabled modules, so the order of enabling does not
 matter.
 
-These modules ship a `layout`, not a template. `erp_printing.layout` turns it into
-the stored template, and `DOCUMENT_CSS` there is the look of all of them; change
-the look there, never in a module. The generated Jinja calculates nothing: every
-amount is a stored field. The snapshot leaves hidden fields out, and every value is
-printed only when it is there, so a format needs no rights of its own. The tax rate
-of a line is looked up in the document's tax rows when the line stores none; where
-more than one row could be meant, the category is printed instead of a guess. The
-stylesheet must not use `>`, the sanitizer escapes it. The letterhead prints the
-lines of `tenant.details` under the name of the tenant; nothing fills them until
-tenants have an address, a tax number and a bank account.
+These modules ship a `layout`, not a template. `erp_printing.layout` turns it into the
+stored template, and `DOCUMENT_CSS` there is the look of all of them; change the look
+there, never in a module. The generated Jinja calculates nothing: every amount is a
+stored field. The snapshot leaves hidden fields out, and every value is printed only
+when it is there, so a format needs no rights of its own. The tax rate of a line is its
+`applied_tax_rate`; an invoice from before that was stored gets it from the document's
+tax rows, and where more than one row could be meant, the category is printed instead of
+a guess. The stylesheet must not use `>`, the sanitizer escapes it. The letterhead
+prints the lines of `tenant.details` under the name of the tenant; nothing fills them
+until tenants have an address, a tax number and a bank account.
 
 ### Linked records
 
@@ -133,11 +136,12 @@ The snapshot holds the ids of linked records. `erp_printing.links` looks their
 titles up with `link_labels` of the SDK, for the fields of the document and of its
 table rows, as far as the person who prints may read the records. The titles are
 kept in `print_input` beside the documents (`{"rows", "titles"}`) and reach a
-template as `titles`. `shown_fields` gets an entry `field@digest@check` for every
-link field with a title: the digest is of the links **without** a title, and
-`may_still_see` refuses the file when there are others now. The check is of the
-titles, so a renamed customer does not reuse the finished PDF; it is four digits
-long so that it cannot confirm a guessed name after an anonymization.
+template as `titles`. `shown_fields` gets an entry `entity@field@check@ids` for every entity with a
+title: the field the titles come from and the ids of the records.
+`may_still_see` refuses the file when the reader may no longer read one of them or
+that field, whatever the document links to by then. The check is of the titles, so
+a renamed customer does not reuse the finished PDF; it is four digits long so that
+it cannot confirm a guessed name after an anonymization.
 
 ### Empty values
 
@@ -291,11 +295,11 @@ cannot be stopped, so nothing of a print runs in the worker or the API itself.
 Three small scripts do it, each in a process of its own that is killed when it
 passes a limit:
 
-| Script              | What it does                                  | Seconds                                             | Memory  |
-| ------------------- | --------------------------------------------- | --------------------------------------------------- | ------- |
-| `_render_child.py`  | checks or renders all templates of one format | `RENDER_TIMEOUT_SECONDS` (10)                       | 512 MiB |
-| `_pdf_child.py`     | typesets one PDF, or up to 50 for a ZIP       | what is left of `_PRINT_SECONDS` / `_BATCH_SECONDS` | 2 GiB   |
-| `_preview_child.py` | cleans the HTML of a preview                  | `RENDER_TIMEOUT_SECONDS` (10)                       | 512 MiB |
+| Script              | What it does                                    | Seconds                                             | Memory  |
+| ------------------- | ----------------------------------------------- | --------------------------------------------------- | ------- |
+| `_render_child.py`  | checks or renders all templates of one format   | `RENDER_TIMEOUT_SECONDS` (10)                       | 512 MiB |
+| `_pdf_child.py`     | typesets a PDF, a combined one, or 50 for a ZIP | what is left of `_PRINT_SECONDS` / `_BATCH_SECONDS` | 2 GiB   |
+| `_preview_child.py` | cleans the HTML of a preview                    | `RENDER_TIMEOUT_SECONDS` (10)                       | 512 MiB |
 
 They share the kernel's runner, `erp_core.child_process.run_child`. Any module
 can use it for work that may get out of hand; `erp_core.child_side.serve` is its
@@ -331,7 +335,7 @@ room for one PDF; the API makes none, and needs 512 MiB for each place.
 
 A child per print costs about half a second, nearly all of it for loading
 WeasyPrint; the layout of a normal page takes less than 0.1 s. That is why one
-child makes all PDFs of a ZIP chunk and renders all templates of a format, and
+child makes all PDFs of a ZIP chunk or a whole combined PDF and renders all templates of a format, and
 why there is no pool of waiting children: it would hold 200 MiB each, and need
 rules for when to replace them.
 

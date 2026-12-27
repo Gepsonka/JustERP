@@ -122,11 +122,9 @@ previews the first of them. Choose the format and what to download: one PDF
 with all documents, or a ZIP file with one PDF each. The print goes on when you
 clear the selection or open another page: the file downloads when it is ready,
 and a message says so, or why it failed. The files in the ZIP have the names of
-their records; a second one with the same name gets `(2)`. A PDF in the ZIP looks like
-the print of that document alone, in the same language and with its own header
-and footer; a combined PDF has the header and footer of its first document, and
-each document its own `DRAFT` or `CANCELLED`. The
-window counts the
+their records; a second one with the same name gets `(2)`. Both ways each document
+looks like the print of that document alone: its own language, header, footer and
+page numbers, and `DRAFT` or `CANCELLED` on each of its pages. The window counts the
 finished documents while the worker makes them. If you may not print one of
 the selected records, nothing is printed and the window says so.
 
@@ -217,7 +215,7 @@ the running header/footer. Drafts of documents that can be submitted
 watermark `DRAFT` and cancelled ones `CANCELLED` (toggle per format); a customer
 or an item has no draft. The page number and the watermark are in the language of
 the document. The shipped formats also say in a line of text that a document is
-cancelled.
+a draft or cancelled, with the watermark switched off too.
 Letterhead colours should come from the tenant
 [theme](../administration/themes.md) tokens (and `theme.logo` for the
 mark) so print and screen stay consistent.
@@ -241,6 +239,8 @@ is the whole mechanism.
   your running or finished job instead of rendering twice. Editing the record
   or the template starts a fresh job, and so does a change of the fields you
   may read or of the title of a linked record.
+- A document may have about 2,000 lines, and the documents of one request 100 MB
+  together. Above that you are asked to split the document or to select fewer.
 - Finished PDFs download from a link that expires after five minutes; asking
   for the job again gives a new one.
 - What a print shows is kept only until the print ends, and never in the change
@@ -269,7 +269,7 @@ is the whole mechanism.
 - Three of these processes run at once in each worker and each API container, and
   one for each tenant. A preview that finds no place within 3 seconds says so;
   a print waits for its turn.
-- A normal document takes about 200 MiB, a batch of 500 invoices over 1 GiB. The
+- A normal document takes about 200 MiB, a batch of 500 invoices about 1 GiB. The
   worker makes one print at a time, so give its container room for one PDF. The
   API needs up to 512 MiB for each place. On a small server, lower
   `PRINTING_PDF_MEMORY_MB` or `CHILD_PROCESSES`

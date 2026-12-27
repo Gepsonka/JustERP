@@ -304,6 +304,10 @@ async def test_a_country_pack_gives_the_reason_for_zero(
     assert [_number(cell) for cell in exempt[1:]] == [500, 0]
     [lesson] = [row for row in rows if row[0] == "Lesson"]
     assert lesson[-2] == "0%"
+    # Neither a rate nor a category of its own: the default of the country.
+    [desk] = [row for row in rows if row[0] == "Desk"]
+    assert desk[-2] == "27%"
+    assert [Decimal(line["applied_tax_rate"]) for line in stored["lines"]] == [27, 0]
     assert _total(page, "Tax") == Decimal(stored["tax_total"]) == 270
 
 

@@ -15,7 +15,7 @@ import httpx
 import pytest
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_printing.files import batch_pdf_key, batch_zip_key, pdf_key
-from printing_helpers import API, CUSTOMER, Shop, without_right, work
+from printing_helpers import API, CUSTOMER, Shop, restricted_field, without_right, work
 
 pytestmark = pytest.mark.db
 
@@ -158,6 +158,52 @@ async def test_a_file_goes_with_the_right_to_read_what_it_names(
         await ask(404)
     async with _only_customers_called(shop, "Somebody else"):
         await ask(404)
+    assert (await ask(200))["download_url"]
+
+
+@EVERY_WAY
+async def test_a_file_follows_what_it_names_not_what_is_linked_now(
+    shop: Shop, print_as: Printed
+) -> None:
+    """The contact moves on to another customer; the file still names the first."""
+    acme, beta = await shop.customer("Acme"), await shop.customer("Beta")
+    contact = await _contact(shop, "Ada", acme)
+    file, ask = await print_as(shop, [contact["id"]])
+    assert b"Acme" in file
+    path = f"/api/v1/resource/{CONTACT}/{contact['id']}"
+    change = {"customer": beta["id"], "version": contact["version"]}
+    await shop.call(shop.admin, "PATCH", path, status=200, json=change)
+    assert (await ask(200))["download_url"]
+    async with _only_customers_called(shop, "Beta"):
+        await ask(404)
+    async with _only_customers_called(shop, "Acme"):
+        assert (await ask(200))["download_url"]
+
+
+@EVERY_WAY
+async def test_a_new_right_takes_no_file_away(shop: Shop, print_as: Printed) -> None:
+    ids = [
+        (await _contact(shop, person, await shop.customer(name)))["id"]
+        for person, name in (("Ada", "Acme"), ("Bob", "Beta"))
+    ]
+    async with _only_customers_called(shop, "Acme"):
+        _file, ask = await print_as(shop, ids)
+    assert (await ask(200))["download_url"]
+
+
+@EVERY_WAY
+async def test_a_file_goes_with_the_field_its_titles_come_from(
+    shop: Shop, print_as: Printed
+) -> None:
+    contact = await _contact(shop, "Ada", await shop.customer("Acme"))
+    other = await _contact(shop, "Bob", await shop.customer("Beta"))
+    _file, ask = await print_as(shop, [contact["id"]])
+    async with restricted_field(shop.db, "customer_name"):
+        await ask(404)
+        # Printed now, it has the number of the customer, and may be fetched.
+        file, ask_other = await print_as(shop, [other["id"]])
+        assert b"Beta" not in file
+        assert (await ask_other(200))["download_url"]
     assert (await ask(200))["download_url"]
 
 

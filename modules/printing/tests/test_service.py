@@ -7,17 +7,21 @@ from __future__ import annotations
 
 import json
 import uuid
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 import pytest
+from erp_core.errors import ValidationError
+from erp_printing import service
 from erp_printing.files import pdf_key
 from erp_printing.pdf import PageOptions
 from erp_printing.service import (
     MAX_SNAPSHOT_BYTES,
     build_template_context,
+    check_size,
     load_theme_for_print,
     snapshot_company_id,
-    snapshot_size_ok,
     theme_for_snapshot,
     wrap_document_html,
 )
@@ -61,6 +65,7 @@ def test_template_context_shape() -> None:
         "title": "Standard Customer",
         "entity": "crm.Customer",
         "template_version": 3,
+        "submittable": False,
     }
     assert context["tenant"] == {"id": str(tenant_id), "name": "Acme Tenant"}
     assert context["document_version"] == 2
@@ -224,25 +229,25 @@ def test_storage_key_is_tenant_namespaced() -> None:
     assert key == f"t/{tenant_id}/printing/{job_id}/document.pdf"
 
 
-def test_snapshot_cap() -> None:
-    assert snapshot_size_ok({"a": 1}) is True
-    assert snapshot_size_ok({"blob": "x" * (MAX_SNAPSHOT_BYTES + 1)}) is False
+def test_a_document_too_large_to_print_is_refused_by_name() -> None:
+    check_size([{"name": "INV-1", "total": Decimal("10.5"), "day": date(2026, 1, 1)}])
+    large = {"name": "INV-2", "blob": "x" * MAX_SNAPSHOT_BYTES}
+    with pytest.raises(ValidationError, match="INV-2 has too many lines") as refused:
+        check_size([{"name": "INV-1"}, large])
+    assert refused.value.code == "printing.error.document_too_large"
 
 
-def test_snapshot_allows_json_like_values() -> None:
-    from datetime import date
-    from decimal import Decimal
-
-    assert snapshot_size_ok({"total": Decimal("10.5"), "day": date(2026, 1, 1)}) is True
+def test_documents_too_large_together_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(service, "MAX_REQUEST_BYTES", 100)
+    check_size([{"blob": "x" * 60}])
+    with pytest.raises(ValidationError, match="Select fewer") as refused:
+        check_size([{"blob": "x" * 60}, {"blob": "x" * 60}])
+    assert refused.value.code == "printing.error.request_too_large"
 
 
 def test_json_snapshot_roundtrip() -> None:
     doc = {"name": "CUST-1", "total": 10.5}
     assert json.loads(json.dumps(doc, default=str)) == doc
-
-
-def test_max_snapshot_bytes_sane() -> None:
-    assert MAX_SNAPSHOT_BYTES == 256_000
 
 
 def test_upload_without_storage_is_actionable() -> None:

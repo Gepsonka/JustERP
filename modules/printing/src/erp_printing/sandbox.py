@@ -49,6 +49,7 @@ from pathlib import Path
 from typing import Any, Final
 from uuid import UUID
 
+from babel.numbers import get_currency_precision
 from erp_core.child_process import (
     ChildCaller,
     ChildError,
@@ -369,7 +370,7 @@ def format_currency(
     if decimals is not None:
         places = max(0, int(decimals))
     else:
-        places = 0 if code == "JPY" else 2
+        places = get_currency_precision(code)
         if exact:
             places = max(places, decimal_places(number))
     return f"{_CURRENCY_SYMBOLS.get(code, f'{code} ')}{number:,.{places}f}"
@@ -771,6 +772,7 @@ _TEXT_FILTERS: Final[tuple[str, ...]] = (
     "escape",
     "forceescape",
     "indent",
+    "length",
     "lower",
     "replace",
     "string",
