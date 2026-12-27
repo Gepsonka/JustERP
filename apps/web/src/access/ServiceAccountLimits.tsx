@@ -18,6 +18,27 @@ export const SELECT_CLASS = "h-11 rounded-md border border-input bg-background p
 /** Records a summary names before it only counts. */
 const NAMED_RECORDS = 3;
 
+/** The options of a select of record types, under a heading for each module. */
+export function RecordTypeOptions({ types }: { types: ServiceAccountRecordType[] }): JSX.Element {
+  const modules = new Map<string, ServiceAccountRecordType[]>();
+  for (const type of types) {
+    modules.set(type.module_label, [...(modules.get(type.module_label) ?? []), type]);
+  }
+  return (
+    <>
+      {[...modules].map(([module, ofModule]) => (
+        <optgroup key={module} label={module}>
+          {ofModule.map((type) => (
+            <option key={type.entity} value={type.entity}>
+              {type.label}
+            </option>
+          ))}
+        </optgroup>
+      ))}
+    </>
+  );
+}
+
 /** `values` with `value` added or taken away. */
 export function toggled<Value>(values: Value[], value: Value): Value[] {
   return values.includes(value) ? values.filter((item) => item !== value) : [...values, value];
@@ -130,6 +151,9 @@ export function LimitsEditor({
       .map((type) => type.label);
   }
 
+  // The list has only what the caller may give, so nothing is known of the links of these.
+  const unknown = scopes.map((scope) => scope.entity).filter((scope) => !labelOf.has(scope));
+
   function problem(): string | undefined {
     if (!refused || !isUnfinished(draft, limits)) return undefined;
     return draft.search.trim() === ""
@@ -179,6 +203,14 @@ export function LimitsEditor({
           </div>
         );
       })}
+      {limits.length > 0 && unknown.length > 0 && (
+        <p role="status" className="break-words text-xs">
+          {t("access.service_accounts.limit_unknown", {
+            types: formatList(unknown, language),
+            count: unknown.length,
+          })}
+        </p>
+      )}
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="limit-entity">{t("access.service_accounts.limit_entity")}</Label>
         <select
@@ -188,11 +220,7 @@ export function LimitsEditor({
           onChange={(event) => onDraft({ entity: event.target.value, search: "" })}
         >
           <option value="">{t("access.service_accounts.limit_none")}</option>
-          {recordTypes.map((type) => (
-            <option key={type.entity} value={type.entity}>
-              {type.label}
-            </option>
-          ))}
+          <RecordTypeOptions types={recordTypes} />
         </select>
       </div>
       {entity !== "" && (

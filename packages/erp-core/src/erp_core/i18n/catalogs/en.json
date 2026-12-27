@@ -204,6 +204,7 @@
   "access.service_accounts.limits": "Limits",
   "access.service_accounts.limits_hint": "Choose records to keep the account to them, for example one customer. It then works only with them and with documents that link to them. Record types without such a link stay open.",
   "access.service_accounts.limit_open": "The limit to {type} does not narrow {types}: the account sees all their records.",
+  "access.service_accounts.limit_unknown": "The limits may not narrow {types} either. This can't be checked here, because you have no rights to {count, plural, one {this record type} other {these record types}}.",
   "access.service_accounts.limit_without_record": "No record is picked for {type}, so nothing would be limited. Pick a record, or set the list above back to “{none}”.",
   "access.service_accounts.limit_not_picked": "What you typed is not picked yet. Pick a record from the results, or empty the search.",
   "access.service_accounts.scope_not_added": "{type} is not added yet. Press “{add}”, or set the list back to “{none}”.",

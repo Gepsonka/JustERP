@@ -16,7 +16,8 @@ see the page. How a program signs in is described in
 1. Choose **New account** and give it a name that says which program uses it. Use
    one account per program, so that you can stop one without the others.
 2. Add the record types it works with, and tick what it may do. Without scopes
-   an account can sign in and do nothing.
+   an account can sign in and do nothing. The list is grouped by module and has
+   only the types that you may use yourself.
 3. Save, then choose **Issue a secret**. Copy the client ID and the secret into
    the program's own settings. The secret is shown only this once; JustERP keeps
    only a hash of it.
@@ -52,7 +53,9 @@ filled with a permitted record.
 
 A limit narrows only the record types that have a link to the limited type. The
 others **stay open**: an account limited to one customer still works with every
-item. The window lists which of the chosen record types a limit does not narrow.
+item. The window lists which of the chosen record types a limit does not narrow. If
+the account has a type that you have no rights to, the window can't check that one
+and says so; ask somebody who has them.
 Rows count when an account writes, not when it reads: limited to one item, it sees
 every order, but can't save one with a row for another item.
 Look at this list when you limit an account to a company: orders and invoices have
