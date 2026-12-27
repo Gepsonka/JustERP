@@ -304,7 +304,7 @@ async def document_matches(
 
 
 #: Rights that show a readable document in another form and change nothing.
-_VIEWING_RIGHTS: Final = frozenset({"print", "export", "report", "email"})
+_VIEWING_RIGHTS: Final = frozenset({"print", "export", "email"})
 
 
 async def action_allowed(

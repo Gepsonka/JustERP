@@ -20,6 +20,7 @@ into this suite.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import os
@@ -346,6 +347,13 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "POST /api/v1/invitations/{invitation_id}/revoke": ("test_users_routes_are_tenant_scoped",),
     "GET /api/v1/invitations/pending": ("test_users_self_service_is_caller_scoped",),
     "POST /api/v1/invitations/accept": ("test_users_self_service_is_caller_scoped",),
+    "GET /api/v1/my-files": ("test_my_files_stay_in_the_tenant_they_were_made_in",),
+    "GET /api/v1/my-files/{module}/{file_id}/download": (
+        "test_my_files_stay_in_the_tenant_they_were_made_in",
+    ),
+    "POST /api/v1/my-files/{module}/{file_id}/repeat": (
+        "test_my_files_stay_in_the_tenant_they_were_made_in",
+    ),
     "GET /api/v1/profile": ("test_users_self_service_is_caller_scoped",),
     "PATCH /api/v1/profile": ("test_users_self_service_is_caller_scoped",),
     "POST /api/v1/profile/sign-out-everywhere": ("test_users_self_service_is_caller_scoped",),
@@ -423,9 +431,8 @@ def _served_routes() -> tuple[set[str], set[str]]:
     ``app.state.module_route_paths`` (recorded by
     :func:`erp_api.module_routers.mount_module_routers`, both the default
     ``/api/v1/m/{module}`` mounts and stable ``api_prefix`` aliases); the
-    kernel gate below covers kernel routes, and each module's own
-    isolation suite (e.g. ``modules/webhooks/tests/test_webhooks_isolation.py``)
-    covers its module routes. A route that is neither kernel-covered nor
+    kernel gate below covers kernel routes, ``test_isolation_modules.py``
+    walks every module route. A route that is neither kernel-covered nor
     module-attributed still fails loudly: no route ships without an owner.
     """
     from erp_api.module_routers import iter_served_routes
@@ -2154,9 +2161,28 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
     created = await _request(app_a, "POST", f"/api/v1/resource/{WIDGET}", json=_fresh_body(WIDGET))
     assert created.status_code == 201, created.text
     document_id = created.json()["id"]
+    # Both administrators may share widgets, so only the company keeps B out.
+    async with _widgets_shareable():
+        await _attack_shares(app_a, app_b, seed, document_id)
 
-    # B holds no share right on the entity (403); even with one, the read
-    # check on A's document would 404. Either way nothing leaks.
+
+@contextlib.asynccontextmanager
+async def _widgets_shareable() -> AsyncIterator[None]:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    grant = "UPDATE meta.permission SET can_share = $2 WHERE entity_key = $1"
+    try:
+        await admin.execute(grant, WIDGET, True)
+        invalidate_all_cached()
+        yield
+    finally:
+        await admin.execute(grant, WIDGET, False)
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def _attack_shares(
+    app_a: FastAPI, app_b: FastAPI, seed: dict[str, Any], document_id: str
+) -> None:
     foreign_share = await _request(
         app_b,
         "POST",
@@ -2167,7 +2193,7 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
             "shared_with_user_id": str(seed["tenant_b"]["user_id"]),
         },
     )
-    assert foreign_share.status_code in (403, 404), foreign_share.text
+    assert foreign_share.status_code == 404, foreign_share.text
 
     foreign_list = await _request(
         app_b,
@@ -2178,8 +2204,32 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
     # B may read widgets, so the answer is that of an id that does not exist.
     assert foreign_list.status_code == 404, foreign_list.text
 
-    foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{uuid.uuid4()}")
-    assert foreign_revoke.status_code == 404, foreign_revoke.text
+    # A's own share, not a made-up id: revoking it is what a hole would allow.
+    shared = await _request(
+        app_a,
+        "POST",
+        "/api/v1/shares",
+        json={"entity_key": WIDGET, "document_id": document_id, "shared_with_user_id": None},
+    )
+    assert shared.status_code == 201, shared.text
+    share_id = shared.json()["id"]
+    made_up = str(uuid.uuid4())
+    unknown = await _request(app_b, "DELETE", f"/api/v1/shares/{made_up}")
+    foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{share_id}")
+    assert foreign_revoke.status_code == unknown.status_code == 404, foreign_revoke.text
+    assert foreign_revoke.text.replace(share_id, made_up) == unknown.text
+
+    kept = await _request(
+        app_a,
+        "GET",
+        "/api/v1/shares",
+        params={"entity_key": WIDGET, "document_id": document_id},
+    )
+    assert kept.status_code == 200, kept.text
+    assert share_id in kept.text
+    # The control: the same request from the company that owns the share.
+    revoked = await _request(app_a, "DELETE", f"/api/v1/shares/{share_id}")
+    assert revoked.status_code == 204, revoked.text
 
 
 async def test_inspector_cross_tenant_user_is_404(seed: dict[str, Any]) -> None:
@@ -2576,6 +2626,50 @@ async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) 
     dumped = catalog_a.text + catalog_b.text + detail_a.text + detail_b.text
     assert str(catalog_members["tenant_a"]["tenant_id"]) not in dumped
     assert str(catalog_members["tenant_b"]["tenant_id"]) not in dumped
+
+
+async def test_my_files_stay_in_the_tenant_they_were_made_in(
+    catalog_members: dict[str, Any],
+) -> None:
+    """Not even the person who made a file finds it from another tenant of theirs."""
+    here, there = catalog_members["tenant_a"], catalog_members["tenant_b"]
+    abroad = {**here, "tenant_id": there["tenant_id"]}
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id)"
+            " SELECT tenant_id, $2, role_id FROM core.user_role WHERE tenant_id = $1",
+            there["tenant_id"],
+            here["user_id"],
+        )
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " SELECT unnest($1::uuid[]), 'import_export', 'enabled'",
+            [here["tenant_id"], there["tenant_id"]],
+        )
+        made = await _request(
+            _app_for(abroad), "POST", "/api/v1/import_export/export/core.Company", json={}
+        )
+        assert made.status_code == 201, made.text
+        listed = await _request(_app_for(abroad), "GET", "/api/v1/my-files")
+        [file] = listed.json()["items"]
+
+        for other in (here, there):
+            answer = await _request(_app_for(other), "GET", "/api/v1/my-files")
+            assert answer.json() == {"items": [], "next_cursor": None, "incomplete": False}
+        app = _app_for(here)
+        path = f"/api/v1/my-files/import_export/{file['id']}"
+        assert (await _request(app, "GET", f"{path}/download")).status_code == 404
+        assert (await _request(app, "POST", f"{path}/repeat")).status_code == 404
+        assert await admin.fetchval(
+            "SELECT count(*) = 1 FROM import_export.transfer_job WHERE tenant_id = ANY($1::uuid[])",
+            [here["tenant_id"], there["tenant_id"]],
+        )
+    finally:
+        await admin.execute(
+            "DELETE FROM import_export.transfer_job WHERE tenant_id = $1", there["tenant_id"]
+        )
+        await admin.close()
 
 
 async def test_module_enable_disable_are_tenant_scoped(

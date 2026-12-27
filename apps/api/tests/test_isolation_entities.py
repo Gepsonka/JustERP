@@ -29,6 +29,8 @@ sets up a storage client).
 
 Child entities are covered through their parent's ``/children`` route and
 singletons by the settings isolation tests in ``test_isolation.py``.
+The routes modules mount, and submit, cancel and amend with posted documents,
+are attacked in ``test_isolation_modules.py``.
 """
 
 from __future__ import annotations
@@ -1029,6 +1031,27 @@ async def _check_links(
     return checked, controlled
 
 
+async def _tenant_fingerprint(admin: asyncpg.Connection, tenant_id: UUID) -> list[str]:
+    """Every row tenant B owns in any tenant table, as text (change detector)."""
+    tables = await admin.fetch(
+        "SELECT c.table_schema, c.table_name FROM information_schema.columns c"
+        " JOIN information_schema.tables t ON t.table_schema = c.table_schema"
+        " AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'"
+        " WHERE c.column_name = 'tenant_id' AND c.table_schema NOT IN ('audit', 'events')"
+        " AND c.table_schema NOT IN ('pg_catalog', 'information_schema')"
+        " ORDER BY 1, 2"
+    )
+    snapshot: list[str] = []
+    for row in tables:
+        rows = await admin.fetch(
+            f'SELECT * FROM "{row["table_schema"]}"."{row["table_name"]}"'  # noqa: S608 catalogue identifiers
+            " WHERE tenant_id = $1 ORDER BY 1",
+            tenant_id,
+        )
+        snapshot.extend(f"{row['table_name']}:{sorted(dict(r).items())!s}" for r in rows)
+    return snapshot
+
+
 async def test_every_entity_is_isolated_between_tenants(linked: dict[str, Any]) -> None:
     admin: asyncpg.Connection = linked["admin"]
     rows: dict[str, dict[str, UUID]] = linked["rows"]
@@ -1100,148 +1123,11 @@ async def test_every_write_by_id_is_isolated_between_tenants(
 
     assert not problems, "tenant isolation broken:\n" + "\n".join(problems)
     # The attacks must not go vacuous. A few entities refuse a write by rules of
-    # their own; submitting and cancelling mostly need posting data not seeded here.
+    # their own; submitting and cancelling mostly need posting data, which
+    # test_isolation_modules.py has.
     hollow = f"too few own-tenant controls passed ({dict(passed)} of {dict(possible)}): {failed}"
     for kind in ("PATCH", "bulk update", "comment", "DELETE"):
         assert possible[kind] >= 30, hollow
         assert passed[kind] * 10 >= possible[kind] * 9, hollow
     for kind in ("submit", "cancel", "amend", "transition"):
         assert passed[kind] >= 1, hollow
-
-
-_PATH_PARAM = re.compile(r"\{([^{}:]+)(?::[^{}]*)?\}")
-#: Module routes that stream or long-poll: a sweep request would block.
-_SWEEP_SKIP = re.compile(r"/stream$|/events$|/sse$")
-
-
-async def _tenant_fingerprint(admin: asyncpg.Connection, tenant_id: UUID) -> list[str]:
-    """Every row tenant B owns in any tenant table, as text (change detector)."""
-    tables = await admin.fetch(
-        "SELECT c.table_schema, c.table_name FROM information_schema.columns c"
-        " JOIN information_schema.tables t ON t.table_schema = c.table_schema"
-        " AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'"
-        " WHERE c.column_name = 'tenant_id' AND c.table_schema NOT IN ('audit', 'events')"
-        " AND c.table_schema NOT IN ('pg_catalog', 'information_schema')"
-        " ORDER BY 1, 2"
-    )
-    snapshot: list[str] = []
-    for row in tables:
-        rows = await admin.fetch(
-            f'SELECT * FROM "{row["table_schema"]}"."{row["table_name"]}"'  # noqa: S608 catalogue identifiers
-            " WHERE tenant_id = $1 ORDER BY 1",
-            tenant_id,
-        )
-        snapshot.extend(f"{row['table_name']}:{sorted(dict(r).items())!s}" for r in rows)
-    return snapshot
-
-
-async def _b_names(admin: asyncpg.Connection, world: dict[str, Any]) -> dict[str, str]:
-    """The ``name`` of tenant B's seeded row of every entity."""
-    names: dict[str, str] = {}
-    for entity in world["entities"]:
-        schema, name = entity["table"].split(".", 1)
-        names[entity["key"]] = str(
-            await admin.fetchval(
-                f'SELECT name FROM "{schema}"."{name}" WHERE id = $1',  # noqa: S608 identifiers come from the entity catalogue
-                world["rows"][entity["key"]]["b"],
-            )
-        )
-    return names
-
-
-def _module_routes(app: FastAPI) -> list[tuple[str, str]]:
-    """Every (method, path) of the mounted module routes."""
-    from erp_api.module_routers import iter_served_routes
-
-    module_keys = set(getattr(app.state, "module_route_paths", frozenset()))
-    return sorted(
-        (method, path)
-        for path, methods in iter_served_routes(app.routes)
-        for method in methods
-        if f"{method} {path}" in module_keys and method in {"GET", "POST", "PATCH", "PUT", "DELETE"}
-    )
-
-
-def _sweep_urls(
-    template: str, world: dict[str, Any], b_names: dict[str, str], b_ids: set[str]
-) -> list[str]:
-    """The URLs to request for ``template``: path parameters filled with B's ids and names."""
-    params = _PATH_PARAM.findall(template)
-    if not params:
-        return [template]
-    # ``/api/v1/m/<module>/...`` or the stable ``/api/v1/<module>/...`` alias.
-    module = template.removeprefix("/api/v1/").removeprefix("m/").split("/", 1)[0]
-    candidates = [
-        (str(world["rows"][e["key"]]["b"]), b_names[e["key"]])
-        for e in world["entities"]
-        if e["key"].split(".", 1)[0] == module
-    ] or [(next(iter(b_ids)), "ISOB")]
-    fills = [
-        _PATH_PARAM.sub(value, template)
-        for row_id, row_name in candidates
-        for value in (row_id, row_name)
-    ]
-    return list(dict.fromkeys(fills))
-
-
-def _sweep_problem(
-    method: str, template: str, url: str, response: httpx.Response, b_ids: set[str]
-) -> str | None:
-    """What is wrong with ``response`` to a sweep request, or ``None`` when it is fine."""
-    # An error may echo the caller's own path input; anything else of B's in
-    # the body is a leak.
-    text = response.text
-    for fragment in url.split("/"):
-        if fragment:
-            text = text.replace(fragment, "")
-    leaked = any(b_id in text for b_id in b_ids) or "ISOB-" in text
-    described = f"{method} {template} ({url})"
-    # 5xx (a TenantScopeError surfaces as one) is recorded by _failing_client.
-    if response.is_success and _PATH_PARAM.search(template):
-        # The path names one of B's rows: any success reached it.
-        return f"{described} -> {response.status_code}"
-    if response.is_success and leaked:
-        return f"{described} returned B's data"
-    if leaked:
-        return f"{described} echoed B's data in an error"
-    return None
-
-
-async def test_every_module_route_is_isolated_between_tenants(world: dict[str, Any]) -> None:
-    """Sweep every mounted module route as tenant A with tenant B's ids.
-
-    Each path parameter is filled with every B row id (and name) of the
-    route's module; collection routes get no parameters. A response may never
-    be a success that carries B's data, and B's rows must be byte-identical
-    after the sweep (no write route reaches them). Module suites add the
-    scenario-level checks (``modules/*/tests/*isolation*``).
-    """
-    admin: asyncpg.Connection = world["admin"]
-    rows: dict[str, dict[str, UUID]] = world["rows"]
-    b_tenant = world["b"]["tenant_id"]
-    b_ids = {str(r["b"]) for r in rows.values()}
-    b_names = await _b_names(admin, world)
-    before = await _tenant_fingerprint(admin, b_tenant)
-
-    app = _app_for(world["a"])
-    routes = _module_routes(app)
-    assert len(routes) >= 50, "the module route enumeration went hollow"
-
-    problems: list[str] = []
-    swept = 0
-    async with _failing_client(app, problems) as client:
-        for method, template in routes:
-            if _SWEEP_SKIP.search(template):
-                continue
-            for url in _sweep_urls(template, world, b_names, b_ids):
-                body: dict[str, Any] | None = None if method in {"GET", "DELETE"} else {}
-                response = await client.request(method, url, json=body)
-                swept += 1
-                problem = _sweep_problem(method, template, url, response, b_ids)
-                if problem:
-                    problems.append(problem)
-    after = await _tenant_fingerprint(admin, b_tenant)
-    if after != before:
-        problems.append("tenant B's rows changed during the sweep")
-    assert swept >= len(routes)
-    assert not problems, "module route isolation broken:\n" + "\n".join(problems)

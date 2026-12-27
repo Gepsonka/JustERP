@@ -444,6 +444,20 @@ Type: `object`
 | --- | --- |
 | `features` | `array[FeatureStateOut]` |
 
+## `FileState`
+
+Type: `'waiting' | 'ready' | 'failed' | 'expired'`
+
+## `FileUrl`
+
+Type: `object`
+
+Required: `url`
+
+| Property | Type |
+| --- | --- |
+| `url` | `string` |
+
 ## `FrontendBundleSignatureOut`
 
 Type: `object`
@@ -793,6 +807,41 @@ Required: `name`, `title`
 | `title` | `string` |
 | `unmet_uses` | `array[UnmetUseOut]` |
 
+## `MyFile`
+
+Type: `object`
+
+Required: `module`, `id`, `made_at`, `kind`, `state`
+
+| Property | Type |
+| --- | --- |
+| `available_until` | `string (date-time) \| null` |
+| `document_id` | `string (uuid) \| null` |
+| `entity_key` | `string \| null` |
+| `format` | `string \| null` |
+| `id` | `string (uuid)` |
+| `kind` | `string` |
+| `made_at` | `string (date-time)` |
+| `module` | `string` |
+| `name` | `string \| null` |
+| `note` | `string \| null` |
+| `problem` | `string \| null` |
+| `record_type` | `string \| null` |
+| `repeatable` | `boolean` |
+| `state` | `FileState` |
+
+## `MyFiles`
+
+Type: `object`
+
+Required: `items`
+
+| Property | Type |
+| --- | --- |
+| `incomplete` | `boolean` |
+| `items` | `array[MyFile]` |
+| `next_cursor` | `string \| null` |
+
 ## `NavigationEntryOut`
 
 Type: `object`
@@ -832,6 +881,7 @@ Required: `id`, `template`, `subject`, `body_text`, `created_at`
 | `id` | `string` |
 | `link_entity` | `string \| null` |
 | `link_id` | `string \| null` |
+| `link_page` | `string \| null` |
 | `read_at` | `string \| null` |
 | `subject` | `string` |
 | `template` | `string` |

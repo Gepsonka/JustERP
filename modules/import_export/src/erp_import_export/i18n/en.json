@@ -8,6 +8,20 @@
     "cldr": "47"
   },
   "import_export.anonymizing": "Personal data is being anonymized. Try again in a moment.",
+  "import_export.cell.check": "must be yes or no, not “{value}”.",
+  "import_export.cell.date": "must be a date such as 2026-01-31, not “{value}”.",
+  "import_export.cell.datetime": "must be a date and time such as 2026-01-31 14:30, not “{value}”.",
+  "import_export.cell.decimal": "must be a number, not “{value}”.",
+  "import_export.cell.int": "must be a whole number, not “{value}”.",
+  "import_export.cell.link": "must be the ID of a record, not “{value}”.",
+  "import_export.cell.no": "no, n, false",
+  "import_export.cell.select": "must be one of {choices}, not “{value}”.",
+  "import_export.cell.time": "must be a time such as 14:30, not “{value}”.",
+  "import_export.cell.unsupported": "cannot be imported from a file.",
+  "import_export.cell.yes": "yes, y, true",
+  "import_export.error.no_record": "There is no record with “{value}” as {field}.",
+  "import_export.error.running": "This import is already running.",
+  "import_export.error.stopped": "The import stopped at row {row}, and no row was imported. {reason}",
   "import_export.export.action": "Export",
   "import_export.export.again": "Export again",
   "import_export.export.columns": "Columns",
@@ -26,6 +40,7 @@
   "import_export.export.scope_filtered": "Exports the list with {count, plural, one {# active filter} other {# active filters}}, in the current order.",
   "import_export.export.title": "Export {entity}",
   "import_export.export.truncated": "The export hit the row cap. Narrow the filters and export again for the rest.",
+  "import_export.files.export": "List export",
   "import_export.import.action": "Import",
   "import_export.import.atomic": "All or nothing (up to 1,000 rows)",
   "import_export.import.back": "Back",
@@ -71,5 +86,6 @@
   "import_export.import.step.options": "Review and run",
   "import_export.import.step.result": "Result",
   "import_export.import.title": "Import into {entity}",
-  "import_export.import.upload": "Upload and preview"
+  "import_export.import.upload": "Upload and preview",
+  "import_export.report.left_out": "(left out, the report is too large)"
 }

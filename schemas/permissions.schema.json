@@ -25,8 +25,6 @@
           "cancel": { "type": "boolean" },
           "amend": { "type": "boolean" },
           "email": { "type": "boolean" },
-          "report": { "type": "boolean" },
-          "import": { "type": "boolean" },
           "export": { "type": "boolean" },
           "print": { "type": "boolean" },
           "share": { "type": "boolean" },
