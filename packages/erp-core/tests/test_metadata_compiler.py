@@ -267,7 +267,9 @@ def test_a_custom_field_has_its_help_text_where_a_module_field_has_it(
     assert nickname.options == options
 
 
-@pytest.mark.parametrize(("stored", "ignored"), [({"ignore_user_permissions": True}, True), ({}, False)])
+@pytest.mark.parametrize(
+    ("stored", "ignored"), [({"ignore_user_permissions": True}, True), ({}, False)]
+)
 def test_a_custom_link_field_can_opt_out_of_user_permissions(
     stored: dict[str, Any], ignored: bool
 ) -> None:
