@@ -8,6 +8,20 @@
     "cldr": "47"
   },
   "import_export.anonymizing": "A személyes adatok anonimizálása folyamatban van. Próbálja újra rövidesen.",
+  "import_export.cell.check": "igen vagy nem lehet, nem „{value}”.",
+  "import_export.cell.date": "dátum kell, például 2026-01-31, nem „{value}”.",
+  "import_export.cell.datetime": "dátum és időpont kell, például 2026-01-31 14:30, nem „{value}”.",
+  "import_export.cell.decimal": "szám kell, nem „{value}”.",
+  "import_export.cell.int": "egész szám kell, nem „{value}”.",
+  "import_export.cell.link": "egy rekord azonosítója kell, nem „{value}”.",
+  "import_export.cell.no": "nem, n, hamis",
+  "import_export.cell.select": "ezek egyike lehet: {choices}; nem „{value}”.",
+  "import_export.cell.time": "időpont kell, például 14:30, nem „{value}”.",
+  "import_export.cell.unsupported": "nem importálható fájlból.",
+  "import_export.cell.yes": "igen, i, igaz",
+  "import_export.error.no_record": "Nincs olyan rekord, amelynél ez az érték: {field} = „{value}”.",
+  "import_export.error.running": "Ez az importálás már fut.",
+  "import_export.error.stopped": "Az importálás a(z) {row}. sornál leállt, egyetlen sor sem került be. {reason}",
   "import_export.export.action": "Exportálás",
   "import_export.export.again": "Exportálás újra",
   "import_export.export.columns": "Oszlopok",
@@ -26,6 +40,7 @@
   "import_export.export.scope_filtered": "A listát {count, plural, other {# aktív szűrővel}}, a jelenlegi sorrendben exportálja.",
   "import_export.export.title": "{entity} exportálása",
   "import_export.export.truncated": "Az exportálás elérte a sorok felső határát. A többihez szűkítse a szűrőket, és exportáljon újra.",
+  "import_export.files.export": "Listaexport",
   "import_export.import.action": "Importálás",
   "import_export.import.atomic": "Mindent vagy semmit (legfeljebb 1000 sor)",
   "import_export.import.back": "Vissza",
@@ -71,5 +86,6 @@
   "import_export.import.step.options": "Áttekintés és futtatás",
   "import_export.import.step.result": "Eredmény",
   "import_export.import.title": "Importálás ide: {entity}",
-  "import_export.import.upload": "Feltöltés és előnézet"
+  "import_export.import.upload": "Feltöltés és előnézet",
+  "import_export.report.left_out": "(kimaradt, a jelentés túl nagy)"
 }

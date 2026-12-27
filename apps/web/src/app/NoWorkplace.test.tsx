@@ -80,6 +80,7 @@ beforeEach(() => {
 
 afterEach(() => {
   vi.useRealTimers();
+  vi.restoreAllMocks();
   act(endSession);
 });
 
@@ -239,6 +240,63 @@ describe("a suspended tenant", () => {
     await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => expect(screen.queryByText(SUSPENDED)).not.toBeInTheDocument());
     expect(screen.getByLabelText("Email")).toHaveValue("new@example.com");
+  });
+
+  it("keeps the list of finished files, and downloads one once it is reopened", async () => {
+    const file = {
+      module: "sheets",
+      id: "f1",
+      made_at: "2026-05-04T12:00:00Z",
+      kind: "Report",
+      state: "ready",
+      entity_key: null,
+      record_type: null,
+      document_id: null,
+      name: "May sales",
+      format: "csv",
+      available_until: "2026-05-11T12:00:00Z",
+      problem: null,
+      note: null,
+      repeatable: true,
+    };
+    const whileOpen = (answer: () => Response) => (): Response =>
+      suspended.has(ACME.id) ? refusal() : answer();
+    server.use(
+      http.get(
+        "/api/v1/my-files",
+        whileOpen(() => HttpResponse.json({ items: [file], next_cursor: null, incomplete: false })),
+      ),
+      http.get(
+        "/api/v1/my-files/sheets/f1/download",
+        whileOpen(() => HttpResponse.json({ url: "https://files.test/f1.csv" })),
+      ),
+      http.post("/api/v1/my-files/sheets/f1/repeat", refusal),
+    );
+    const saved = vi.fn();
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (
+      this: HTMLAnchorElement,
+    ) {
+      saved(this.href);
+    });
+    const user = open("/app/files");
+    const download = await screen.findByRole("button", { name: /^Download: May sales/ });
+    const again = screen.getByRole("button", { name: /^Export again: May sales/ });
+    suspended.add(ACME.id);
+    await user.click(download);
+    await screen.findByRole("heading", { name: SUSPENDED });
+    expect(saved).not.toHaveBeenCalled();
+    suspended.clear();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(saved.mock.calls).toEqual([["https://files.test/f1.csv"]]));
+    expect(screen.getByText("May sales")).toBeVisible();
+
+    suspended.add(ACME.id);
+    await user.click(again);
+    await screen.findByRole("heading", { name: SUSPENDED });
+    suspended.clear();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(screen.queryByText(/suspended/i)).not.toBeInTheDocument());
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("looks again by itself after a minute, however often the page asks", async () => {

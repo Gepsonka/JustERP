@@ -158,6 +158,30 @@ describe("the chart", () => {
     expect(await screen.findByRole("img", { name: "Sales (no currency)" })).toBeInTheDocument();
   });
 
+  it("leaves older periods out of a line, and counts them in the currency shown", async () => {
+    const other = { key: "__other__", label: "Other", other: true };
+    const payload = report(
+      [
+        { ...line("2026-03-01", "HUF", "40"), label: "Mar 2026" },
+        { key: null, label: "Not set", value: "600", currency: "HUF" },
+        { key: null, label: "Not set", value: "700", currency: "EUR" },
+        { ...other, value: "3", currency: "HUF", records: 2 },
+        { ...other, value: "9", currency: "EUR", records: 1 },
+      ],
+      { bucket: "month" },
+    );
+    show(<ReportCharts payload={payload} kind="line" title="Sales" />);
+    expect(await screen.findByText(/^2 older records are not in the chart/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show data" }));
+    const rows = (): string[] => screen.getAllByRole("row").map((row) => row.textContent);
+    expect(rows().slice(1)).toEqual(["Mar 202640", "Not set600", "Other (all other values)3"]);
+
+    await userEvent.selectOptions(screen.getByLabelText("Currency"), "EUR");
+    expect(await screen.findByText(/^1 older record is not in the chart/)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Show data" }));
+    expect(rows().slice(1)).toEqual(["Not set700", "Other (all other values)9"]);
+  });
+
   it("asks for no choice where there is none", async () => {
     show(<ReportCharts payload={report([line("A", "HUF", "5")])} kind="bar" title="Sales" />);
     expect(await screen.findByRole("img", { name: "Sales (HUF)" })).toBeInTheDocument();

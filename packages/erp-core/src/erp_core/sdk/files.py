@@ -7,6 +7,9 @@ files). A file is a copy no access rule reaches any more, so it needs the
 calls :func:`hold_off_erasure` before reading the records, and whoever erases
 them calls :func:`wait_for_files` before deleting the files.
 Part of the module SDK (:mod:`erp_core.sdk`, since 1.14.0).
+
+Since 1.17.0 a module also offers its finished files to their owners on the
+page "My files" through a :class:`FileSource` (:mod:`erp_core.finished_files`).
 """
 
 from __future__ import annotations
@@ -19,6 +22,15 @@ from typing import TYPE_CHECKING, Any, Final, Literal
 import asyncpg
 
 from erp_core import errors
+from erp_core.finished_files import (
+    MY_FILES_PAGE,
+    FileContent,
+    FileLink,
+    FilePosition,
+    FileSource,
+    FileState,
+    FinishedFile,
+)
 from erp_core.permissions import can, forbidden
 from erp_core.sdk.backend import engine_backend
 
@@ -29,7 +41,14 @@ if TYPE_CHECKING:
     from erp_core.permissions import PermissionBundle
 
 __all__ = [
+    "MY_FILES_PAGE",
     "ExportScope",
+    "FileContent",
+    "FileLink",
+    "FilePosition",
+    "FileSource",
+    "FileState",
+    "FinishedFile",
     "export_scope",
     "hold_off_erasure",
     "linked_types",
@@ -320,8 +339,9 @@ async def hold_off_erasure(
         await connection.execute(f"{_GATE_SQL} FOR SHARE", tenant_id, module)
     except asyncpg.LockNotAvailableError as exc:
         # The transaction is over with this, and the setting with it.
-        busy = errors.ConflictError("Personal data is being anonymized. Try again shortly.")
-        # For the client, which has the words in the person's language.
+        busy = errors.ConflictError(
+            "Personal data is being anonymized. Try again shortly.", code="anonymizing"
+        )
         busy.details = {"reason": "anonymizing", "retryable": True}
         raise busy from exc
     await connection.execute(set_wait, before)

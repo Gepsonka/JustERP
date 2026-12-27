@@ -418,6 +418,30 @@ async def smtp_env(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[None]:
 # ---------------------------------------------------------------------------
 # ctx.notify service
 # ---------------------------------------------------------------------------
+async def test_a_notice_leads_to_a_page_of_the_app_only(notify_seed: dict[str, Any]) -> None:
+    """``link_page`` is followed as it is, so nothing else gets in."""
+    member = notify_seed["member"]
+
+    async def _notify(link_page: str) -> None:
+        async with _EngineScope(member["tenant_id"]) as conn:
+            await notify_service.notify(
+                conn,
+                tenant_id=member["tenant_id"],
+                template="comment_mentioned",
+                context=_MENTION_CONTEXT,
+                recipients=[member["user_id"]],
+                link_page=link_page,
+            )
+
+    for outside in ("https://x.example", "//x.example", "app/files", "/a?b=1", "/a\n", "/", ""):
+        with pytest.raises(errors.ValidationError, match="link_page"):
+            await _notify(outside)
+    await _notify("/app/files")
+    app = _app_for(member["tenant_id"], member["user_id"], ("Tenant Admin",))
+    response = await _request(app, "GET", "/api/v1/notifications")
+    assert [item["link_page"] for item in response.json()["items"]] == ["/app/files"]
+
+
 async def test_notify_user_targeting(notify_seed: dict[str, Any]) -> None:
     """A user id target gets exactly one rendered in-app row."""
     tenant_id = notify_seed["member"]["tenant_id"]

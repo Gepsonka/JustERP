@@ -26,6 +26,7 @@ import { ResetPasswordPage } from "./app/ResetPasswordPage.js";
 import { AppErrorFallback, RouteBoundary } from "./app/RouteBoundary.js";
 import { AppDetailPage } from "./catalog/AppDetailPage.js";
 import { AppsPage } from "./catalog/AppsPage.js";
+import { MyFilesPage } from "./files/MyFilesPage.js";
 import { WidgetGallery } from "./gallery.js";
 import { I18nSetup } from "./i18n/I18nSetup.js";
 import { UpdatePrompt } from "./pwa/UpdatePrompt.js";
@@ -177,6 +178,14 @@ export function AppRoutes(): JSX.Element {
           element={
             <RouteBoundary name="route:profile">
               <ProfilePage />
+            </RouteBoundary>
+          }
+        />
+        <Route
+          path="/app/files"
+          element={
+            <RouteBoundary name="route:files">
+              <MyFilesPage />
             </RouteBoundary>
           }
         />

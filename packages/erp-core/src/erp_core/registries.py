@@ -22,6 +22,7 @@ from pathlib import Path
 from fastapi import Request
 
 from erp_core.controllers import ControllerRegistry
+from erp_core.finished_files import FileSource
 from erp_core.hooks import HookRegistry
 from erp_core.modules.discovery import discover_modules
 from erp_core.modules.features import (
@@ -54,9 +55,10 @@ class EngineRegistries:
     Controllers and hooks stay the hot path; ``services`` backs
     ``ctx.services`` (``optional`` never raises for an absent provider),
     ``features`` backs ``ctx.features`` (graceful degradation, §9.12),
-    and ``manifests`` feeds ``uses`` fallback lookup plus the features
-    endpoint. All three default to empty registries so test-injected
-    overrides keep working without them.
+    ``manifests`` feeds ``uses`` fallback lookup plus the features
+    endpoint, and ``files`` has what each module offers on the page "My
+    files". These default to empty so test-injected overrides keep working
+    without them.
     """
 
     controllers: ControllerRegistry
@@ -66,6 +68,7 @@ class EngineRegistries:
     services: ServiceRegistry = field(default_factory=ServiceRegistry)
     features: FeatureRegistry = field(default_factory=FeatureRegistry)
     manifests: dict[str, ModuleManifest] = field(default_factory=dict)
+    files: Mapping[str, FileSource] = field(default_factory=dict)
 
 
 _DEFAULT: EngineRegistries | None = None
@@ -101,6 +104,7 @@ async def build_engine_registries(
         services=result.services,
         features=result.features,
         manifests=dict(result.manifests),
+        files=result.files,
     )
 
 

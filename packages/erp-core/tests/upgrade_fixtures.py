@@ -87,8 +87,6 @@ def upgrade_payload_for_kind(kind: str, entity_key: str, *, field: str = "title"
             "cancel": False,
             "amend": False,
             "email": False,
-            "report": False,
-            "import": False,
             "export": False,
             "print": False,
             "share": False,

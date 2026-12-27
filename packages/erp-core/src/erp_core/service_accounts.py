@@ -37,8 +37,8 @@ __all__ = [
 ]
 
 #: What a scope can allow, in the order it is shown. The other rights people
-#: have (``share``, ``import``, ``print``, ``email`` and
-#: ``set_user_permissions``) can't be given to an account.
+#: have (``share``, ``print``, ``email`` and ``set_user_permissions``) can't be
+#: given to an account.
 SCOPE_ACTIONS: Final[tuple[str, ...]] = (
     "read",
     "create",

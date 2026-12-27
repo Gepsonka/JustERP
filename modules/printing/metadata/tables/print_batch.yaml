@@ -50,6 +50,11 @@ checks:
   - name: ck_print_batch_result_mime_length
     expression: result_mime IS NULL OR char_length(result_mime) BETWEEN 1 AND 100
 indexes:
+  - name: ix_print_batch_requester
+    columns:
+      - requested_by
+      - { column: created_at, descending: true }
+      - { column: id, descending: true }
   - name: ix_print_batch_tenant_status
     columns: [status]
     where: deleted_at IS NULL
