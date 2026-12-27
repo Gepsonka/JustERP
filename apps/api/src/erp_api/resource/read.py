@@ -152,7 +152,11 @@ async def read_documents(
                 f"These {entity_key} documents have more than {max_rows} rows",
                 code="too_many_rows",
             )
-        for page in _cut_by_rows(documents, counts):
+        for number, page in enumerate(_cut_by_rows(documents, counts)):
+            if number:
+                # The pages before took their time: these may be changed or gone.
+                ids = [UUID(document["id"]) for document in page]
+                bundle, page, readable = await _read_without_rows(engine, entity_key, ids)
             await _attach_rows_and_files(engine, bundle, page, readable)
             yield page
 
