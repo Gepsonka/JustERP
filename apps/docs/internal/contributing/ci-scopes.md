@@ -52,7 +52,9 @@ A module change can affect:
 2. every module that `uses` one of their features, or whose tests name one of
    them (an import of `erp_<name>`, an entity or table such as
    `crm.Customer`, or the quoted module name). A module only acts for a tenant
-   that enabled it, and tests enable modules by name;
+   that enabled it, and tests enable modules by name. A module's `*_attacks.py`
+   does not count: the isolation walk in `apps/api/tests` runs it, and every
+   module change selects that;
 3. the `walkers` in `[db_tests]`: module suites that work on whatever is
    installed (export, anonymization, configuration kinds, query reports);
 4. for a module with a ledger entity (accounting, inventory), every module that
