@@ -8,6 +8,7 @@
     "cldr": "47"
   },
   "import_export.anonymizing": "A személyes adatok anonimizálása folyamatban van. Próbálja újra rövidesen.",
+  "import_export.error.running": "Ez az importálás már fut.",
   "import_export.export.action": "Exportálás",
   "import_export.export.again": "Exportálás újra",
   "import_export.export.columns": "Oszlopok",
@@ -26,6 +27,7 @@
   "import_export.export.scope_filtered": "A listát {count, plural, other {# aktív szűrővel}}, a jelenlegi sorrendben exportálja.",
   "import_export.export.title": "{entity} exportálása",
   "import_export.export.truncated": "Az exportálás elérte a sorok felső határát. A többihez szűkítse a szűrőket, és exportáljon újra.",
+  "import_export.files.export": "Listaexport",
   "import_export.import.action": "Importálás",
   "import_export.import.atomic": "Mindent vagy semmit (legfeljebb 1000 sor)",
   "import_export.import.back": "Vissza",

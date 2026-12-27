@@ -8,6 +8,7 @@
     "cldr": "47"
   },
   "import_export.anonymizing": "Personal data is being anonymized. Try again in a moment.",
+  "import_export.error.running": "This import is already running.",
   "import_export.export.action": "Export",
   "import_export.export.again": "Export again",
   "import_export.export.columns": "Columns",
@@ -26,6 +27,7 @@
   "import_export.export.scope_filtered": "Exports the list with {count, plural, one {# active filter} other {# active filters}}, in the current order.",
   "import_export.export.title": "Export {entity}",
   "import_export.export.truncated": "The export hit the row cap. Narrow the filters and export again for the rest.",
+  "import_export.files.export": "List export",
   "import_export.import.action": "Import",
   "import_export.import.atomic": "All or nothing (up to 1,000 rows)",
   "import_export.import.back": "Back",

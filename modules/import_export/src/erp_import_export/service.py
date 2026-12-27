@@ -157,6 +157,7 @@ async def _validate_row_preview(
 # ---------------------------------------------------------------------------
 async def run_import(
     engine: EngineHandle,
+    entity_key: str,
     job_id: UUID,
     *,
     column_mapping: dict[str, str | None],
@@ -182,13 +183,19 @@ async def run_import(
             f"Invalid on_error {on_error!r}: expected 'collect' or 'fail'",
             field_errors=[{"field": "on_error", "message": "expected 'collect' or 'fail'"}],
         )
-    job = await access.visible_job(engine, job_id, kind="import")
-    entity_key = str(job["entity_key"])
+    await access.visible_job(engine, job_id, kind="import", entity_key=entity_key)
     # The upload may be days old: whoever runs it needs the right now.
     right = "create" if mode == "create" else "write"
     await access.require_import(engine, entity_key, right=right)
     await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
-    # Read again: the wait may have been for an erasure that took the upload.
+    if not await tables.lock_job(
+        engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id
+    ):  # A second click, or another tab. Its rows would be there twice.
+        raise errors.ConflictError(
+            f"Import {job_id} is running already", code="import_export.error.running"
+        )
+    # Read again: another request may have run it, and the wait may have been
+    # for an erasure that took the upload.
     job = await access.visible_job(engine, job_id, kind="import")
     if job["status"] == "expired" or _expired(job):
         raise errors.ValidationError(
@@ -606,14 +613,14 @@ def _export_cell(value: Any) -> str:
 # Owned downloads (error reports and exports)
 # ---------------------------------------------------------------------------
 async def download_result(
-    engine: EngineHandle, job_id: UUID, *, kind: str
+    engine: EngineHandle, job_id: UUID, *, kind: str, entity_key: str | None = None
 ) -> tuple[str, str, bytes]:
     """``(name, content_type, bytes)`` of a finished file the caller may have.
 
     Not theirs, not finished, expired, or showing something they may not see
     any more: all of it reads as 404, never 403, so job ids tell nothing.
     """
-    job = await access.visible_job(engine, job_id, kind=kind)
+    job = await access.visible_job(engine, job_id, kind=kind, entity_key=entity_key)
     data = (
         await tables.get_job_result(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
         if await _available(engine, job)
@@ -628,9 +635,11 @@ async def download_result(
     )
 
 
-async def job_status(engine: EngineHandle, job_id: UUID, *, kind: str) -> dict[str, Any]:
+async def job_status(
+    engine: EngineHandle, job_id: UUID, *, kind: str, entity_key: str
+) -> dict[str, Any]:
     """A job the caller may see; ``available`` says whether they may have its file now."""
-    job = await access.visible_job(engine, job_id, kind=kind)
+    job = await access.visible_job(engine, job_id, kind=kind, entity_key=entity_key)
     return {**job, "available": await _available(engine, job)}
 
 

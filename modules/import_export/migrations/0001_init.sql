@@ -45,4 +45,6 @@ CREATE TABLE import_export.transfer_job (
 
 CREATE INDEX ix_transfer_job_recent ON import_export.transfer_job (tenant_id, created_at DESC);
 
+CREATE INDEX ix_transfer_job_requester ON import_export.transfer_job (tenant_id, requested_by, created_at DESC, id DESC);
+
 CREATE INDEX ix_transfer_job_status ON import_export.transfer_job (tenant_id, status);

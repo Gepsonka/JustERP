@@ -47,7 +47,8 @@ shows the list as it was at one moment, also when others edit records meanwhile.
 least one column ticked: a file without columns is refused.
 
 Click **Export**, wait for the progress to finish, then **Download file**.
-The file is deleted after 7 days.
+You find the file again under [My files](../my-files.md) until it is deleted
+after 7 days.
 
 What the export respects, automatically:
 
@@ -92,7 +93,8 @@ creating rows needs the `create` right, updating needs `write`, and both
 are checked for each row, together with field permission levels and record
 rules. A row that would change a record you may not see is reported like a
 row whose record does not exist. A validate hook that rejects a row rejects it
-in imports too.
+in imports too. An import runs once: starting it a second time while it runs is
+refused.
 
 Uploaded files are never evaluated as formulas and are deleted after 7 days,
 error reports too. Anonymizing a person deletes every export, upload and error
