@@ -330,4 +330,15 @@ test.describe("custom fields end to end (#13)", () => {
 
     expect(errors).toEqual([]);
   });
+
+  test("the Customize dialog fits a phone", async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 812 });
+    await installBackend(page, freshState());
+    await signIn(page);
+    await page.getByRole("button", { name: "Customize" }).click();
+    const dialog = page.getByRole("dialog", { name: "Customize Customer" });
+    await expect(dialog.getByRole("tab", { name: "Add field" })).toBeVisible();
+    const cutOff = await dialog.evaluate((element) => element.scrollWidth - element.clientWidth);
+    expect(cutOff).toBe(0);
+  });
 });

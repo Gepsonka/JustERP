@@ -20,7 +20,7 @@ import {
   TabsTrigger,
 } from "@justerp/ui";
 import { Pencil, Settings2, Trash2 } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX } from "react";
 import {
   useCreateCustomField,
   useCustomFields,
@@ -28,6 +28,7 @@ import {
   useDeleteCustomField,
   useUpdateCustomField,
 } from "../engine/customFields.js";
+import { keepMovedFocus } from "../views/keepMovedFocus.js";
 import { CustomFieldForm, type CustomFieldSubmit } from "./CustomFieldForm.js";
 import { FieldManager } from "./FieldManager.js";
 import { FormLayoutEditor } from "./FormLayoutEditor.js";
@@ -59,6 +60,7 @@ export function CustomizeDialog({
   const [tab, setTab] = useState("add");
   const [editing, setEditing] = useState<CustomField | null>(null);
   const [deleting, setDeleting] = useState<CustomField | null>(null);
+  const deleteButton = useRef<HTMLButtonElement | null>(null);
   const createField = useCreateCustomField(entity);
   const updateField = useUpdateCustomField(entity);
   const deleteField = useDeleteCustomField(entity);
@@ -118,7 +120,7 @@ export function CustomizeDialog({
             <DialogTitle>{t("custom.dialog.title", { label: entityLabel })}</DialogTitle>
             <DialogDescription>{t("custom.dialog.hint")}</DialogDescription>
           </DialogHeader>
-          <Tabs value={tab} onValueChange={setTab}>
+          <Tabs value={tab} onValueChange={setTab} className="min-w-0">
             <TabsList>
               <TabsTrigger value="add">
                 {editing === null ? t("custom.fields.add") : t("custom.fields.edit")}
@@ -173,6 +175,11 @@ export function CustomizeDialog({
                           {field.name} · {field.type}
                           {field.required ? t("custom.dialog.required_suffix") : ""}
                         </p>
+                        {field.orphaned === true && (
+                          <p className="text-xs text-destructive">
+                            {t("custom.fields.name_taken")}
+                          </p>
+                        )}
                       </div>
                       <Button
                         type="button"
@@ -189,7 +196,10 @@ export function CustomizeDialog({
                         size="icon"
                         aria-label={t("custom.dialog.deactivate_field", { name: field.name })}
                         disabled={deleteField.isPending}
-                        onClick={() => setDeleting(field)}
+                        onClick={(event) => {
+                          deleteButton.current = event.currentTarget;
+                          setDeleting(field);
+                        }}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
                       </Button>
@@ -220,7 +230,14 @@ export function CustomizeDialog({
         </DialogContent>
       </Dialog>
       <AlertDialog open={deleting !== null} onOpenChange={(next) => !next && setDeleting(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            if (!keepMovedFocus(event) && deleteButton.current?.isConnected) {
+              event.preventDefault();
+              deleteButton.current.focus();
+            }
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("custom.dialog.deactivate_title", { label: deleting?.label ?? "" })}

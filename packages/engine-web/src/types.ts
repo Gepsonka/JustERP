@@ -235,6 +235,8 @@ export interface CustomField {
   in_list_view: boolean;
   in_filter: boolean;
   help_text: string | null;
+  /** A module now has a field of this name, so this one is hidden. */
+  orphaned?: boolean;
 }
 
 /** The values stored under a custom field name, whether the field exists or not (#482). */

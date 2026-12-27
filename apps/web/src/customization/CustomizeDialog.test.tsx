@@ -4,15 +4,19 @@ import {
   type CustomField,
   type CustomFieldValues,
 } from "@justerp/engine";
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { CustomizeButton, CustomizeDialog } from "./CustomizeDialog.js";
 
 const ENTITY = "test.Customer";
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 const tierField: CustomField = {
   name: "loyalty_tier",
@@ -282,6 +286,66 @@ describe("old values of a deactivated field", () => {
     await user.type(screen.getByLabelText("Label"), "Tier");
     expect(await screen.findByText(/are being cleared: 3 records are left/)).toBeVisible();
     expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull();
+  });
+
+  it("offers to clear again when the clearing stands still", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime });
+    const { cleared } = useFieldBackend([], { ...old, clearing: true });
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    await screen.findByText(/are being cleared: 3 records are left/);
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.queryByRole("button", { name: "Clear the old values" })).toBeNull();
+    await act(() => vi.advanceTimersByTimeAsync(31_000));
+    expect(screen.getByText(/has not moved for a while: 3 records are left/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Clear the old values" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Clear the old values" }));
+    await waitFor(() => expect(cleared).toEqual([{ name: "tier", body: { records: 3 } }]));
+  });
+
+  it.each([
+    ["select", true],
+    ["data", false],
+  ])("warns about other options for a %s field: %s", async (type, warns) => {
+    const user = userEvent.setup();
+    useFieldBackend([], { ...old, deleted_type: type });
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    if (type !== "data") {
+      await user.click(screen.getByRole("combobox", { name: "Type" }));
+      await user.click(await screen.findByRole("option", { name: type }));
+    }
+    await screen.findByText(/The values come back with this field/);
+    expect(screen.queryByText(/may not be among the new options/) !== null).toBe(warns);
+  });
+
+  it("gives the focus back to the button after Escape", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([tierField], old);
+    renderDialog();
+    await user.type(screen.getByLabelText("Label"), "Tier");
+    const clear = await screen.findByRole("button", { name: "Clear the old values" });
+    await user.click(clear);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(clear).toHaveFocus());
+
+    await user.click(screen.getByRole("tab", { name: /Fields \(1\)/ }));
+    const deactivate = await screen.findByRole("button", { name: "Deactivate loyalty_tier" });
+    await user.click(deactivate);
+    await screen.findByRole("alertdialog");
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(deactivate).toHaveFocus());
+  });
+
+  it("says that a module's field has taken the name", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([{ ...tierField, orphaned: true }]);
+    renderDialog();
+    await user.click(await screen.findByRole("tab", { name: /Fields \(1\)/ }));
+    expect(screen.getByText(/a module now has a field with this name/)).toBeVisible();
   });
 
   it("is quiet about the name of a field that exists", async () => {
