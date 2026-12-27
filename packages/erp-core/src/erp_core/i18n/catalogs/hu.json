@@ -1137,5 +1137,9 @@
   "ui.number.read_as_whole": "A(z) „{text}” értéket egész számként olvastuk be: {value}. Kérjük, ellenőrizze.",
   "ui.number.read_as_decimal": "A(z) „{text}” értéket tizedes törtként olvastuk be, nem ezres tagolással. Kérjük, ellenőrizze.",
   "auth.session.tenant_continue": "Folytatás az új bérlőben",
-  "auth.session.not_sent": "Nem lett mentve: más felhasználó jelentkezett be, vagy megváltozott a bérlő. Ellenőrizze, hol dolgozik most, majd próbálja újra."
+  "auth.session.not_sent": "Nem lett mentve: más felhasználó jelentkezett be, vagy megváltozott a bérlő. Ellenőrizze, hol dolgozik most, majd próbálja újra.",
+  "auth.session.unavailable_retrying": "Próbálkozás…",
+  "auth.sign_out.pending_title": "A munkamenete a kiszolgálón még nem ért véget",
+  "auth.sign_out.pending_body": "Itt már kijelentkezett, de a szolgáltatás nem érhető el. Az alkalmazás tovább próbálkozik. Közös számítógépen hagyja nyitva ezt az oldalt, amíg meg nem jelenik, hogy a munkamenet véget ért.",
+  "auth.sign_out.confirmed": "A munkamenete a kiszolgálón is véget ért."
 }

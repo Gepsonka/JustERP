@@ -1137,5 +1137,9 @@
   "ui.number.read_as_whole": "“{text}” was read as the whole number {value}. Please check.",
   "ui.number.read_as_decimal": "“{text}” was read as a number with decimals, not in thousands. Please check.",
   "auth.session.tenant_continue": "Go on in the new tenant",
-  "auth.session.not_sent": "Not saved: another user signed in or the tenant changed. Check where you are working now, then try again."
+  "auth.session.not_sent": "Not saved: another user signed in or the tenant changed. Check where you are working now, then try again.",
+  "auth.session.unavailable_retrying": "Trying…",
+  "auth.sign_out.pending_title": "Your session on the server has not ended yet",
+  "auth.sign_out.pending_body": "You are signed out here, but the service cannot be reached. The app keeps trying. On a shared computer, leave this page open until it says that the session has ended.",
+  "auth.sign_out.confirmed": "Your session on the server has ended too."
 }

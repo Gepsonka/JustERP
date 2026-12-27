@@ -1137,5 +1137,9 @@
   "ui.number.read_as_whole": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ t̊h̋ě w̏h̽ól̂ẽ n̄u̅m̆ḃër̉ ~~~~~~~~~~{value}. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~⟧",
   "ui.number.read_as_decimal": "⟦“~~{text}” ẃâs̃ r̄e̅ăḋ äs̉ å n̋ǔm̏b̽ér̂ w̃īt̅h̆ ḋëc̉i̊m̋ǎl̏s̽, ńôt̃ īn̅ t̆ḣöủs̊a̋ňd̏s̽. Ṕl̂ẽās̅ĕ ċḧẻc̊k̋.~~~~~~~~~~~~~~~~~~~~~~~⟧",
   "auth.session.tenant_continue": "⟦Ǵô õn̄ i̅n̆ ṫḧẻ n̊e̋w̌ t̏e̽ńâñt̄~~~~~~~⟧",
-  "auth.session.not_sent": "⟦Ńôt̃ s̄a̅v̆ėd̈: ản̊őťh̏e̽ŕ ûs̃ēr̅ s̆i̇g̈n̉e̊d̋ ǐn̏ o̽ŕ t̂h̃ē t̅ĕṅän̉t̊ c̋ȟȁn̽ǵêd̃. C̄h̅ĕċk̈ w̉h̊e̋řȅ y̽óû ãr̄e̅ w̆ȯr̈k̉i̊n̋ǧ n̏o̽ẃ, t̂h̃ēn̅ t̆ṙÿ ảg̊a̋ǐn̏.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
+  "auth.session.not_sent": "⟦Ńôt̃ s̄a̅v̆ėd̈: ản̊őťh̏e̽ŕ ûs̃ēr̅ s̆i̇g̈n̉e̊d̋ ǐn̏ o̽ŕ t̂h̃ē t̅ĕṅän̉t̊ c̋ȟȁn̽ǵêd̃. C̄h̅ĕċk̈ w̉h̊e̋řȅ y̽óû ãr̄e̅ w̆ȯr̈k̉i̊n̋ǧ n̏o̽ẃ, t̂h̃ēn̅ t̆ṙÿ ảg̊a̋ǐn̏.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.session.unavailable_retrying": "⟦T́r̂ỹīn̅ğ…~~⟧",
+  "auth.sign_out.pending_title": "⟦Ýôũr̄ s̅ĕṡs̈ỉo̊n̋ ǒn̏ t̽h́ê s̃ēr̅v̆ėr̈ h̉ås̋ ňȍt̽ én̂d̃ēd̅ y̆ėẗ~~~~~~~~~~~~~~⟧",
+  "auth.sign_out.pending_body": "⟦Ýôũ ār̅ĕ ṡïg̉n̊e̋ď ȍu̽t́ ĥẽr̄e̅, b̆u̇ẗ t̉h̊e̋ šȅr̽v́îc̃ē c̅ăṅn̈ỏt̊ b̋ě ȑe̽áĉh̃ēd̅. T̆ḣë ảp̊p̋ ǩȅe̽ṕŝ t̃r̄y̅ĭṅg̈. Ỏn̊ a̋ šh̏a̽ŕêd̃ c̄o̅m̆ṗüt̉e̊r̋, ľȅa̽v́ê t̃h̄i̅s̆ ṗäg̉e̊ őp̌ȅn̽ ún̂t̃īl̅ ĭṫ s̈ảẙs̋ ťh̏a̽t́ t̂h̃ē s̅ĕṡs̈ỉo̊n̋ ȟȁs̽ én̂d̃ēd̅.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "auth.sign_out.confirmed": "⟦Ýôũr̄ s̅ĕṡs̈ỉo̊n̋ ǒn̏ t̽h́ê s̃ēr̅v̆ėr̈ h̉ås̋ ěn̏d̽éd̂ t̃ōo̅.~~~~~~~~~~~~~⟧"
 }

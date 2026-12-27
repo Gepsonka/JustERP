@@ -1,6 +1,6 @@
 import { useI18n } from "@justerp/engine";
 import { Button, buttonVariants } from "@justerp/ui";
-import type { JSX } from "react";
+import { useState, type JSX } from "react";
 import { refreshAccessToken, useSessionProblem, type SessionProblem } from "./session.js";
 
 const TITLES = {
@@ -14,16 +14,37 @@ const BODIES = {
   unavailable: "auth.session.unavailable_body",
 } as const satisfies Record<SessionProblem, string>;
 
-/** Asks at once; the session itself asks again after ever longer pauses. */
+/** A quick refusal would otherwise look as if the button did nothing. */
+const SHORTEST_TRY_MS = 600;
+
+/**
+ * Asks at once; the session itself asks again after ever longer pauses. The
+ * button keeps the focus while it works, and its new text is read out: it is
+ * inside an alert.
+ */
 function TryAgain(): JSX.Element {
   const { t } = useI18n();
+  const [trying, setTrying] = useState(false);
+
+  async function tryAgain(): Promise<void> {
+    if (trying) return;
+    setTrying(true);
+    await Promise.all([
+      refreshAccessToken().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, SHORTEST_TRY_MS)),
+    ]);
+    setTrying(false);
+  }
+
   return (
     <Button
       variant="outline"
       size="sm"
-      onClick={() => void refreshAccessToken().catch(() => undefined)}
+      aria-disabled={trying}
+      className="aria-disabled:opacity-50"
+      onClick={() => void tryAgain()}
     >
-      {t("auth.session.unavailable_retry")}
+      {trying ? t("auth.session.unavailable_retrying") : t("auth.session.unavailable_retry")}
     </Button>
   );
 }

@@ -25,6 +25,7 @@ import {
   tokenUser,
   type AuthUser,
 } from "./authClient.js";
+import { isSignOutPending, onPendingSignOut } from "./pendingSignOut.js";
 import { announceSession, onSessionEvent } from "./sessionChannel.js";
 
 /** Refresh the access token this long before it expires. */
@@ -44,7 +45,8 @@ export type SessionProblem = "ended" | "tenant" | "unavailable";
 /** Whether nobody judged the request: no connection, or a server in trouble. */
 export function isUnanswered(caught: unknown): boolean {
   if (caught instanceof ApiError || caught instanceof AuthServiceError) return caught.status >= 500;
-  return caught instanceof TypeError; // What `fetch` rejects with.
+  // What `fetch` rejects with, and an own time limit that has passed.
+  return caught instanceof TypeError || (caught instanceof Error && caught.name === "AbortError");
 }
 
 /** Thrown when the account signs in but belongs to no tenant yet. */
@@ -90,6 +92,11 @@ export function useSessionProblem(): SessionProblem | null {
   );
 }
 
+/** Any clear answer ends the outage, also a refusal: "you stay signed in" must not outlive it. */
+function endOutage(): void {
+  if (problem === "unavailable") setProblem(null);
+}
+
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
 /** When the next refresh is due (epoch ms); null without a session to refresh. */
 let refreshDueAt: number | null = null;
@@ -122,8 +129,9 @@ function refreshIfDue(): void {
 
 /** No answer from the server says nothing about the session: ask again soon. */
 function retryRefresh(caught: unknown): void {
+  if (!isUnanswered(caught)) endOutage();
   // What is known about the session is more useful than that it can't be renewed.
-  if (problem === null && isUnanswered(caught)) setProblem("unavailable");
+  else if (problem === null) setProblem("unavailable");
   failedRefreshes += 1;
   scheduleRefresh(Math.min(MIN_REFRESH_DELAY_MS * 2 ** (failedRefreshes - 1), MAX_RETRY_DELAY_MS));
 }
@@ -334,6 +342,47 @@ export function watchSession(): () => void {
   };
 }
 
+/** Another tab hears of a sign-out too, but leaves it to the first one for this long. */
+const OTHER_TAB_DELAY_MS = 5_000;
+
+/** Repeat a sign-out until the service has confirmed it. Returns the stop function. */
+export function watchSignOut(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let asking = false;
+  let failed = 0;
+
+  function schedule(delay: number): void {
+    clearTimeout(timer);
+    timer = setTimeout(() => void ask(), delay);
+  }
+  async function ask(): Promise<void> {
+    clearTimeout(timer);
+    if (asking || !isSignOutPending()) return;
+    asking = true;
+    try {
+      await getAuthClient().signOut();
+      failed = 0;
+    } catch {
+      failed += 1;
+      schedule(Math.min(MIN_REFRESH_DELAY_MS * 2 ** (failed - 1), MAX_RETRY_DELAY_MS));
+    } finally {
+      asking = false;
+    }
+  }
+  const stopListening = onPendingSignOut((elsewhere) => {
+    if (elsewhere) schedule(OTHER_TAB_DELAY_MS);
+    else void ask();
+  });
+  const onOnline = (): void => void ask();
+  window.addEventListener("online", onOnline);
+  void ask();
+  return () => {
+    clearTimeout(timer);
+    stopListening();
+    window.removeEventListener("online", onOnline);
+  };
+}
+
 /** Whether two tokens are for the same user in the same tenant. */
 function isSameSession(token: string, other: string): boolean {
   return tokenUser(token) === tokenUser(other) && tokenTenant(token) === tokenTenant(other);
@@ -388,6 +437,7 @@ connectSession({
   keepsPage: () => {
     // The sidecar could not be asked: that is no reason to sign out.
     if (failedRefreshes > 0) return true;
+    endOutage();
     if (problem === null && hasUnsavedChanges()) keepPage("ended");
     return problem !== null;
   },

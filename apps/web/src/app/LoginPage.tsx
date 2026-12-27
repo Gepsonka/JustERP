@@ -5,6 +5,7 @@ import { LanguageSwitcher } from "../i18n/LanguageSwitcher.js";
 import { DEFAULT_AFTER_LOGIN, safeNextPath } from "./api.js";
 import { useAuth } from "./auth.js";
 import { isUnanswered, NoTenantError } from "./session.js";
+import { SignOutNotice } from "./SignOutNotice.js";
 
 interface LocationState {
   from?: string;
@@ -61,6 +62,7 @@ export function LoginPage(): JSX.Element {
         className="w-full max-w-sm rounded-lg border border-border bg-card p-6"
       >
         <h1 className="text-xl font-semibold text-foreground">{t("auth.sign_in.title")}</h1>
+        <SignOutNotice />
         <form onSubmit={(event) => void onSubmit(event)} className="mt-4 flex flex-col gap-3">
           <label className="flex flex-col gap-1 text-sm text-foreground">
             {t("auth.sign_in.email")}

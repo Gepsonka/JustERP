@@ -291,12 +291,17 @@ stops, `compose run` included, for two reasons:
   has to be changed along with `JUSTERP_SUBNET`, and a service with a fixed
   address can't run twice.
 
-The bundled nginx looks `api` and `auth` up while it serves, and again after
-5 seconds. If you recreate one of them, it is reached at its new address
-within that time, without a restart of `web`. nginx asks the name servers in
-the container's `/etc/resolv.conf`. If you replace `nginx.conf`, keep the
-`resolver` line and the variables in `proxy_pass`: nginx looks a name written
-there directly up only once, when it starts.
+The bundled nginx looks `api` and `auth` up again every 5 seconds. If you
+recreate one of them, it is reached at its new address within that time,
+without a restart of `web`. While the name server doesn't answer, nginx goes on
+with the last address. It asks the name servers in the container's
+`/etc/resolv.conf`. If you replace `nginx.conf`, keep the two `upstream`
+blocks: nginx looks a name written into `proxy_pass` up only once, when it
+starts. They need nginx 1.27.3 or newer; building the web image tests this.
+
+The web image also runs with a read-only file system or as another user, such
+as `nginx` (101). Give it a writable `/run` and `/var/cache/nginx`: nginx keeps
+its configuration and its temporary files there.
 
 ## When the sign-in service is away
 
@@ -310,6 +315,11 @@ would only fit tokens that have expired. After that, and for keys it doesn't
 know, it answers `503` with `Retry-After`. Nobody is signed out: the web app
 says that the service is briefly unavailable, keeps what was typed, and tries
 again.
+
+Whoever signs out in that time leaves the app at once, but their session on the
+server only ends when `auth` answers. The app repeats the sign-out until then
+and says so on the sign-in page. Nobody is signed in with the old session in
+the meantime, also not after a reload.
 
 ### Withdrawing a signing key
 
