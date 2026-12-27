@@ -5,9 +5,9 @@ title: Entities made in the app
 # Entities made in the app
 
 Why they are stored as they are is in
-[ADR 0016](adr/0016-entities-made-in-the-app.md), how to use them in the
-[API guide](../public/api/own-entities.md). This page is for people who change the
-code around them.
+[ADR 0016](adr/0016-entities-made-in-the-app.md), how to use them in _Making your own
+entities_ (`api/own-entities` in the public docs). This page is for people who change
+the code around them.
 
 ## The pieces (`erp_core.custom_entities`)
 
