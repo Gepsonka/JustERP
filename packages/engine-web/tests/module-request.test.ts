@@ -3,6 +3,7 @@ import { ApiError, createApiClient } from "../src/api-client.js";
 import {
   callModuleRoute,
   connectModuleRequests,
+  connectRecordPages,
   fetchModuleRoute,
   postOnce,
   readModuleFile,
@@ -309,6 +310,40 @@ describe("postOnce", () => {
     expect(useUiStore.getState().toasts.map((item) => item.title)).toEqual([
       expect.stringMatching(/first attempt had already gone through/),
     ]);
+  });
+
+  describe("when the first answer is no longer kept", () => {
+    const record = { entity: "test.Order", id: "rec-1" };
+    const answerGone = () => json(410, { title: "Already done", details: { records: [record] } });
+    const opened: unknown[] = [];
+    beforeEach(() => connectRecordPages((ref) => opened.push(ref)));
+    afterEach(() => {
+      connectRecordPages(null);
+      opened.length = 0;
+    });
+
+    it("opens what a module's route made, says so and starts anew", async () => {
+      const sent = serve(breaksOff(201), answerGone(), json(201, { id: 2 }));
+      await refusal(postOnce(PATH, {}));
+      const refused = await refusal(postOnce(PATH, {}));
+      expect(refused.message).toMatch(/^This was saved at the first attempt/);
+      expect(opened).toEqual([record]);
+      expect(useUiStore.getState().toasts.map((item) => item.title)).toEqual([refused.message]);
+      expect(await postOnce(PATH, {})).toEqual({ id: 2 });
+      const keys = sent.map((request) => request.headers.get("Idempotency-Key"));
+      expect(keys[1]).toBe(keys[0]);
+      expect(keys[2]).not.toBe(keys[0]);
+    });
+
+    it("gives the record that the generic route made", async () => {
+      const path = "/api/v1/resource/test.Order";
+      const sent = serve(breaksOff(201), answerGone(), json(200, { id: "rec-1", title: null }));
+      await refusal(postOnce(path, { title: "x" }));
+      expect(await postOnce(path, { title: "x" })).toEqual({ id: "rec-1", title: null });
+      expect(sent[2]).toMatchObject({ url: `${path}/rec-1`, method: "GET" });
+      expect(useUiStore.getState().toasts).toHaveLength(1);
+      expect(opened).toEqual([]);
+    });
   });
 
   it("keeps the attempts of two users apart", async () => {

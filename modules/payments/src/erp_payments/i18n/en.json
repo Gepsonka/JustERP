@@ -167,5 +167,11 @@
   "payments.nav.section.payments": "Payments",
   "payments.roles.Bank Reconciliation": "Bank Reconciliation",
   "payments.roles.Payments Manager": "Payments Manager",
-  "payments.roles.Payments User": "Payments User"
+  "payments.roles.Payments User": "Payments User",
+  "payments.BankAccount.fields.bic.label": "BIC",
+  "payments.BankAccount.fields.bic.help": "Also called SWIFT code. Customers in other countries need it to pay.",
+  "payments.BankAccount.fields.invoice_default.label": "Shown on invoices",
+  "payments.BankAccount.fields.invoice_default.help": "Sales invoices in this currency show this account. Only one active account per currency can be the one.",
+  "payments.error.second_invoice_account": "Invoices in {currency} already show the account at {account}. Switch that off first.",
+  "payments.error.hidden_invoice_account": "Invoices in {currency} already show another account, one that you can't see."
 }

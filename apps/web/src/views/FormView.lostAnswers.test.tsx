@@ -378,6 +378,81 @@ describe("a change whose answer gets lost on a form that closes since", () => {
   });
 });
 
+describe("an answer that is no longer kept after an anonymization", () => {
+  async function loseAnswerToNew(): Promise<void> {
+    open(null);
+    await type(/Customer name/, "Acme");
+    await type(/Phone/, "1");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    backend.anonymize();
+  }
+
+  it("counts as saved, and leads to the new record", async () => {
+    await loseAnswerToNew();
+    await press("Try again");
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+    expect(useUiStore.getState().toasts.map((item) => item.variant)).toEqual(["success"]);
+    expect(backend.rows).toEqual([expect.objectContaining({ phone: null, version: 2 })]);
+  });
+
+  it("offers the way to the record when more was typed, and makes no second one", async () => {
+    await loseAnswerToNew();
+    await type(/Customer name/, "Acme Ltd");
+    for (const button of ["Save", "Save"]) {
+      await press(button);
+      expect(await screen.findByText(/had already created the record/)).toBeInTheDocument();
+    }
+    expect(backend.rows).toEqual([expect.objectContaining({ customer_name: "Acme", phone: null })]);
+    await press("Open the record");
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+  });
+
+  async function loseAnswerToChange(): Promise<Row> {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    backend.anonymize();
+    return row;
+  }
+
+  it("counts as saved, and shows what the record holds now", async () => {
+    const row = await loseAnswerToChange();
+    await press("Try again");
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue(""));
+    expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+    expect(row.phone).toBeNull();
+  });
+
+  it("never brings erased values back with what was typed since", async () => {
+    const row = await loseAnswerToChange();
+    await type(/Customer name/, "Acme Ltd");
+    await press("Save");
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+    await press("Save");
+    await waitFor(() => expect(backend.writes).toBe(3));
+    expect(row).toMatchObject({ customer_name: "Acme", phone: null });
+    await press("Reload");
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue(""));
+  });
+
+  it("counts as submitted", async () => {
+    openStored();
+    backend.fates = ["lost"];
+    await press("Submit");
+    await press("Submit");
+    await screen.findByText(UNANSWERED);
+    backend.anonymize();
+    await press("Try again");
+    expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+  });
+});
+
 describe("two writes at the same moment", () => {
   it.each([
     ["a new record", null],

@@ -1,10 +1,16 @@
-from erp_core.definitions import Entity, Naming, Text
+from erp_core.definitions import Data, Entity, Naming, Text
 
 
 class Company(Entity):
+    """Company: the tenant's own business. What stands on its documents (address,
+    tax numbers, contact) is optional; an invoice keeps a copy of it from the day
+    it is submitted (issue #527). The logo is a brand asset, not a field.
+    The length limits stand in erp_core.countries.company too, which names the field.
+    """
+
     table = "core.company"
     submittable = False
-    people_only = False  # a scope may open it to programs
+    people_only = True  # it says who issues the invoices, so people decide it
     naming = Naming(series="COMP-.#####")
 
     company_name = Text(required=True, in_list_view=True)
@@ -25,10 +31,37 @@ class Company(Entity):
             " Settings first. Empty follows the country pack."
         ),
     )
+    address_line1 = Data(label="Address line 1")
+    address_line2 = Data(label="Address line 2")
+    city = Data()
+    postal_code = Data()
+    tax_id = Data(
+        label="Tax number",
+        description="The number the tax office of the country gave the company",
+    )
+    vat_id = Data(
+        label="VAT ID",
+        description="A second number for trade with other countries, such as the EU VAT number",
+        help="A second tax number for trade with other countries, such as the EU VAT number.",
+    )
+    registration_number = Data(description="Number in the company register")
+    email = Data()
+    phone = Data()
+    website = Data()
 
     checks = {
         "ck_company_language_shape": (
             "language IS NULL OR language ~ '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$'"
         ),
         "ck_company_currency_shape": "currency IS NULL OR currency ~ '^[A-Z]{3}$'",
+        "ck_company_address_line1_length": "char_length(address_line1) <= 200",
+        "ck_company_address_line2_length": "char_length(address_line2) <= 200",
+        "ck_company_city_length": "char_length(city) <= 100",
+        "ck_company_postal_code_length": "char_length(postal_code) <= 20",
+        "ck_company_tax_id_length": "char_length(tax_id) <= 50",
+        "ck_company_vat_id_length": "char_length(vat_id) <= 50",
+        "ck_company_registration_number_length": "char_length(registration_number) <= 50",
+        "ck_company_email_length": "char_length(email) <= 320",
+        "ck_company_phone_length": "char_length(phone) <= 50",
+        "ck_company_website_length": "char_length(website) <= 200",
     }

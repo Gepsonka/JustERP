@@ -6,10 +6,12 @@ describe("invoicing frontend module", () => {
     expect(definition.name).toBe("invoicing");
     expect(definition.widgets ?? {}).toEqual({
       "invoicing.InvoiceSettings.base_currency": expect.any(Function),
+      "invoicing.SalesInvoice.customer_id": expect.any(Function),
       "invoicing.SalesInvoice.tax_number": expect.any(Function),
       "invoicing.PurchaseInvoice.tax_number": expect.any(Function),
     });
     expect(definition.slots ?? {}).toEqual({
+      "invoicing.SalesInvoice.form.notices": expect.any(Function),
       "sales.SalesOrder.form.actions": expect.any(Function),
       "sales.DeliveryNote.form.actions": expect.any(Function),
       "purchasing.PurchaseOrder.form.actions": expect.any(Function),

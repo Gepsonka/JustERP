@@ -13,9 +13,16 @@ import {
   type ApiClient,
 } from "./api-client.js";
 import { kernelText } from "./i18n/catalog.js";
-import { isAnswerMissing, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
+import {
+  isAnswerGone,
+  isAnswerMissing,
+  isRetryableConflict,
+  recordOf,
+  RepeatSafeWrite,
+} from "./repeat-safe.js";
 import { useSessionStore } from "./store/session.js";
 import { useUiStore } from "./store/ui.js";
+import type { RecordRef } from "./types.js";
 
 type ModuleTransport = Pick<ApiClient, "sendModuleRequest">;
 
@@ -24,6 +31,13 @@ let transport: ModuleTransport | null = null;
 /** The app shell hands over its client; without one (unit tests) there is no renewal. */
 export function connectModuleRequests(client: ModuleTransport): void {
   transport = client;
+}
+
+let openRecord: ((record: RecordRef) => void) | null = null;
+
+/** The app shell hands over how to open a record's page, with what is stored now. */
+export function connectRecordPages(open: ((record: RecordRef) => void) | null): void {
+  openRecord = open;
 }
 
 /**
@@ -73,19 +87,35 @@ async function postWithKey(path: string, body: string, key: string): Promise<Key
 }
 
 /**
+ * What stands for an answer that is no longer kept. That of the generic route
+ * is the record itself; only the module knows what its own routes answer.
+ */
+async function readCreated(path: string, record: RecordRef): Promise<KeyedAnswer> {
+  if (path !== `/api/v1/resource/${record.entity}`) {
+    throw new ApiError(410, "", { details: { records: [record] } });
+  }
+  const body = await callModuleRoute(`${path}/${encodeURIComponent(record.id)}`);
+  return { body, replayed: true };
+}
+
+/**
  * `POST` to a module route that creates something, for a button that may be
  * pressed again after an error: it is created once. The route must declare
  * `@repeat_safe`; creating a record (`/api/v1/resource/...`) works as well.
  * After a lost answer the next press gets the answer of the first attempt, if
  * that had gone through, and a message says that nothing new was created: the
- * person may have changed the content since, or want a second one.
+ * person may have changed the content since, or want a second one. If the API
+ * no longer keeps that answer, the record is opened, and the error says so.
  */
 export async function postOnce<T = unknown>(path: string, content: unknown): Promise<T> {
   const { userId, tenantId } = useSessionStore.getState();
   const place = `${userId ?? ""} ${tenantId ?? ""} ${path}`;
   const post =
     openPosts.get(place) ??
-    new RepeatSafeWrite<string, KeyedAnswer>((body, key) => postWithKey(path, body, key));
+    new RepeatSafeWrite<string, KeyedAnswer>(
+      (body, key) => postWithKey(path, body, key),
+      (record) => readCreated(path, record),
+    );
   openPosts.set(place, post);
   try {
     const { answer, earlier } = await post.run(JSON.stringify(content));
@@ -99,8 +129,23 @@ export async function postOnce<T = unknown>(path: string, content: unknown): Pro
     }
     return answer.body as T;
   } catch (caught) {
+    if (isAnswerGone(caught)) {
+      openPosts.delete(place);
+      throw await wentThrough(caught);
+    }
     throw await explained(caught);
   }
+}
+
+/** Leads to what the first attempt made; the error is for the page that asked. */
+async function wentThrough(gone: unknown): Promise<ApiError> {
+  const title = await kernelText("write.answer_gone");
+  const record = recordOf(gone);
+  if (record !== null && openRecord !== null) {
+    useUiStore.getState().pushToast({ title, variant: "info", stays: true });
+    openRecord(record);
+  }
+  return new ApiError(410, title);
 }
 
 /** The error with a text for the person, where the server has none that helps. */

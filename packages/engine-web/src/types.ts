@@ -230,7 +230,14 @@ export interface ConflictDetails {
   constraint?: string;
   /** The offending field for a unique violation (absent for lock conflicts). */
   field?: string;
+  /** With a 410 to a repeated write: what the answer held that is no longer kept. */
+  records?: RecordRef[];
   [key: string]: unknown;
+}
+
+export interface RecordRef {
+  entity: string;
+  id: string;
 }
 
 /** One tenant custom field from `GET /api/v1/meta/{entity}/custom-fields` (#13). */

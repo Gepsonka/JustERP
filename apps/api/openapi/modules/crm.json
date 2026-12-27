@@ -137,6 +137,9 @@
           "409": {
             "description": "Lead already converted"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {

@@ -167,5 +167,11 @@
   "payments.nav.section.payments": "Fizetések",
   "payments.roles.Bank Reconciliation": "Bankegyeztetés",
   "payments.roles.Payments Manager": "Fizetési vezető",
-  "payments.roles.Payments User": "Fizetési ügyintéző"
+  "payments.roles.Payments User": "Fizetési ügyintéző",
+  "payments.BankAccount.fields.bic.label": "BIC",
+  "payments.BankAccount.fields.bic.help": "SWIFT-kódnak is nevezik. A külföldi vevőknek szükségük van rá a fizetéshez.",
+  "payments.BankAccount.fields.invoice_default.label": "Szerepel a számlákon",
+  "payments.BankAccount.fields.invoice_default.help": "Az ebben a pénznemben kiállított értékesítési számlákon ez a bankszámla szerepel. Pénznemenként csak egy aktív számla lehet ilyen.",
+  "payments.error.second_invoice_account": "A(z) {currency} pénznemű számlákon már szerepel egy bankszámla ({account}). Előbb annál kapcsolja ki.",
+  "payments.error.hidden_invoice_account": "A(z) {currency} pénznemű számlákon már szerepel egy másik bankszámla, amelyet Ön nem láthat."
 }

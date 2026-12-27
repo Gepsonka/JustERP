@@ -93,6 +93,7 @@ export class WriteBackend {
   readOnlyFields: string[] = [];
   mayCreate = true;
   private lineIds = 0;
+  private isKept = true;
   private answers = new Map<string, { body: string; answer: Row; status: number }>();
 
   private async write(request: Request, status: number, carryOut: (body: Row) => Row | Response) {
@@ -105,6 +106,9 @@ export class WriteBackend {
     if (fate === "collision") return refuse(409, { title: "x", details: { retryable: true } });
     const key = request.headers.get("Idempotency-Key");
     const stored = key === null ? undefined : this.answers.get(key);
+    if (stored !== undefined && !this.isKept) {
+      return refusal(answers.gone.same_again, { record: stored.answer.id });
+    }
     if (stored !== undefined && stored.body !== text) {
       return refusal(answers.stored.none.other_with_the_key, { key: key ?? "" });
     }
@@ -167,6 +171,12 @@ export class WriteBackend {
       version: row.version + 1,
       modified_by: "user-2",
     });
+  }
+
+  /** An anonymization: the phone goes from the records, and the stored answers go too. */
+  anonymize(): void {
+    this.isKept = false;
+    for (const row of this.rows) Object.assign(row, { phone: null, version: row.version + 1 });
   }
 
   handlers() {

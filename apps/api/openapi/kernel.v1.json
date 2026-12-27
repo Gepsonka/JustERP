@@ -195,6 +195,46 @@
         "title": "CompanyBrandingResponse",
         "type": "object"
       },
+      "CompanyHintOut": {
+        "additionalProperties": false,
+        "description": "One hint: a catalog key and what its text names.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "CompanyHintOut",
+        "type": "object"
+      },
+      "CompanyHintsOut": {
+        "additionalProperties": false,
+        "description": "The hints for one company; empty when nothing is missing.",
+        "properties": {
+          "hints": {
+            "items": {
+              "$ref": "#/components/schemas/CompanyHintOut"
+            },
+            "title": "Hints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hints"
+        ],
+        "title": "CompanyHintsOut",
+        "type": "object"
+      },
       "CompiledEntity": {
         "additionalProperties": false,
         "description": "The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5).",
@@ -7217,6 +7257,61 @@
         ]
       }
     },
+    "/api/v1/companies/{company_id}/hints": {
+      "get": {
+        "description": "A missing address or tax number, and a tax number that the pack of the company's country finds malformed. Hints only: the company can be saved as it is.",
+        "operationId": "read_company_hints_api_v1_companies__company_id__hints_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "company_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Company Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CompanyHintsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on companies."
+          },
+          "404": {
+            "description": "Unknown company in this tenant."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What the documents of a company will lack",
+        "tags": [
+          "companies"
+        ]
+      }
+    },
     "/api/v1/countries": {
       "get": {
         "description": "Country packs registered in this build with their regional defaults (language, locale, currency, tax-id rules and the suggested default tax provider). ``defaults.name`` is the pack's source-language name; the web picker localizes the code with ``Intl.DisplayNames``. ``available`` is the tenant-scoped feature verdict; ``selected`` comes from the kernel Company country.",
@@ -11713,6 +11808,9 @@
           "404": {
             "description": "Unknown entity"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -12143,6 +12241,9 @@
           "409": {
             "description": "An item is stale or conflicts (atomic)"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -12457,6 +12558,9 @@
           "409": {
             "description": "Stale version or non-editable document"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -12545,6 +12649,9 @@
           },
           "409": {
             "description": "Stale version or name clash on amend"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "description": "Idempotency key reused with a different body"
@@ -13028,6 +13135,9 @@
           },
           "404": {
             "description": "Unknown entity or document"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "description": "Idempotency key reused with a different body"
@@ -13584,6 +13694,9 @@
           },
           "409": {
             "description": "Stale version"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

@@ -23,7 +23,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.hooks import HookEvent
-from erp_core.sdk import NOW, update, update_where
+from erp_core.sdk import NOW, read_document, update, update_where
 
 from erp_payments import matching, posting
 from erp_payments.currency import valid_currency_code
@@ -408,6 +408,38 @@ async def validate_payment_settings(doc: Any, ctx: Any) -> None:
         )
 
 
+async def _refuse_second_default(
+    engine: Any, tenant_id: UUID, currency: str, document_id: UUID | None
+) -> None:
+    """One account per currency stands on invoices; name it to whoever may read it."""
+    other = await engine.tx.connection.fetchval(
+        "SELECT id FROM payments.bank_account"
+        " WHERE tenant_id = $1 AND currency_code = $2 AND id IS DISTINCT FROM $3"
+        " AND invoice_default AND active AND deleted_at IS NULL",
+        tenant_id,
+        currency,
+        document_id,
+    )
+    if other is None:
+        return
+    try:
+        name = (await read_document(engine, BANK_ACCOUNT, other)).get("bank_name")
+    except (errors.NotFound, errors.PermissionDenied):
+        name = None
+    account = str(name or "another account")
+    if name:
+        code = "payments.error.second_invoice_account"
+    else:
+        code = "payments.error.hidden_invoice_account"
+    message = f"invoices in {currency} already show {account}"
+    raise errors.ValidationError(
+        f"Invalid {BANK_ACCOUNT} document: {message}",
+        field_errors=[{"field": "invoice_default", "code": code, "message": message}],
+        code=code,
+        params={"currency": currency, "account": account},
+    )
+
+
 def bank_account_hooks() -> dict[HookEvent, Hook]:
     """Normalize and validate a bank account's currency and ledger account."""
 
@@ -437,6 +469,8 @@ def bank_account_hooks() -> dict[HookEvent, Hook]:
             currency=code,
             services=engine.services,
         )
+        if doc.get("invoice_default") and doc.get("active"):
+            await _refuse_second_default(engine, tenant_id, code, ctx.document_id)
 
     validate_bank_account.__name__ = "validate_bank_account_bank_account"
     return {"validate": validate_bank_account}

@@ -21,6 +21,7 @@ import httpx
 import pytest
 import pytest_asyncio
 from access_world import DOC, LINE, Caller, Traits, World, grant, open_world
+from erp_core.kernel.stored_answers import forget_erased_answers
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
 from pilot_fixture import api_request
@@ -186,6 +187,38 @@ async def _new(world: World) -> dict[str, Any]:
     }
 
 
+async def _gone(world: World) -> dict[str, Any]:
+    """The change is stored, and then an anonymization empties the record and the answer."""
+    app, document_id, _ = await _open_to_write(world, "none")
+    path = f"{PATH}/{document_id}"
+    before = (await api_request(app, "GET", path)).json()["version"]
+    first = {"Idempotency-Key": uuid4().hex}
+    change = {"note": "first", "version": before}
+    saved = await api_request(app, "PATCH", path, json=change, headers=first)
+    assert saved.status_code == 200, saved.text
+    async with world.admin.transaction():
+        await world.admin.execute(
+            "UPDATE t415m.doc SET note = NULL, version = version + 1 WHERE id = $1", document_id
+        )
+        erased = {DOC: [document_id]}
+        assert await forget_erased_answers(
+            world.admin, tenant_id=world.tenant_id, records=erased
+        ), "no answer was emptied"
+    names = {"key": first["Idempotency-Key"], "record": str(document_id), "entity": DOC}
+    again = await api_request(app, "PATCH", path, json=change, headers=first)
+    other = {"note": "second", "version": before}
+    later = {"note": "second", "version": saved.json()["version"]}
+    return {
+        "same_again": _told(again, names),
+        "other_with_the_key": _told(
+            await api_request(app, "PATCH", path, json=other, headers=first), names
+        ),
+        "change_of_the_version_it_made": _told(
+            await api_request(app, "PATCH", path, json=later), names
+        ),
+    }
+
+
 async def _rows(world: World) -> dict[str, list[str]]:
     """Which rows a change leaves: those it names, in its order, and new ones without an id."""
     app, document_id, (first, second) = await _open_to_write(world, "none")
@@ -217,6 +250,7 @@ async def test_the_stub_of_the_forms_answers_like_the_api(world: World) -> None:
     answers = {
         "stored": {cause: await _stored(world, cause) for cause in CAUSES},
         "new": await _new(world),
+        "gone": await _gone(world),
         "rows": await _rows(world),
     }
     if os.environ.get("UPDATE_SERVER_ANSWERS"):

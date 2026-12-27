@@ -58,12 +58,15 @@ function asDashboard(body: unknown): Dashboard {
 
 /** Layout saves of one dashboard: after a lost answer the next one goes on from it. */
 function layoutSavesOf(id: string): RepeatSafeUpdate<object, { version?: unknown }> {
-  return new RepeatSafeUpdate((values, version, key) =>
-    callModuleRoute(`/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`, {
-      method: "PATCH",
-      headers: { "Idempotency-Key": key },
-      body: JSON.stringify({ ...values, version }),
-    }),
+  const path = `/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`;
+  return new RepeatSafeUpdate(
+    (values, version, key) =>
+      callModuleRoute(path, {
+        method: "PATCH",
+        headers: { "Idempotency-Key": key },
+        body: JSON.stringify({ ...values, version }),
+      }),
+    () => callModuleRoute(path),
   );
 }
 

@@ -317,6 +317,9 @@
           "409": {
             "description": "Order already fully received"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
