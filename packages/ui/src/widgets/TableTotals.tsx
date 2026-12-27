@@ -67,7 +67,7 @@ export function TableTotals({
           const Text = field.name === headline ? "strong" : "span";
           return (
             <div key={field.name} className="flex flex-wrap justify-between gap-x-4">
-              <dt>
+              <dt className="[overflow-wrap:anywhere]">
                 <Text>{fieldLabel(field)}</Text>
               </dt>
               <dd className="tabular-nums">

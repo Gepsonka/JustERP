@@ -122,7 +122,9 @@ export class RepeatSafeWrite<Content, Answer> {
         return { answer: await this.readInstead(content, caught), earlier: null };
       }
       if (!isKeyUsed(caught)) throw caught;
-      const { answer, sent } = await this.findSent((_sent, gone) => Promise.reject(gone));
+      const { answer, sent } = await this.findSent((_sent, gone) => {
+        throw gone;
+      });
       return { answer, earlier: sent };
     }
   }

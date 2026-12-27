@@ -342,6 +342,31 @@ describe("a change whose answer gets lost on a form that closes since", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("keeps later text whose field closed while the save before it had no answer", async () => {
+    // The first save says nothing of the phone, which is empty then.
+    const row = backend.add({ id: "rec-1", customer_name: "Acme" });
+    open("rec-1");
+    await type(/Customer name/, "Acme Ltd");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await type(/Customer name/, "Acme Kft");
+    await type(/Phone/, "2");
+    backend.readOnlyFields = ["phone"];
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+    await press("Save");
+    expect(await screen.findByText(/^Saved, except for Phone: /)).toBeInTheDocument();
+    expect(useUiStore.getState().toasts).toEqual([]);
+    expect(row).toMatchObject({ customer_name: "Acme Kft", version: 5 });
+    expect(row.phone ?? "").toBe("");
+    expect(await field(/Phone/)).toHaveValue("2");
+    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+    await press("Discard");
+    expect(await field(/Phone/)).toHaveValue("");
+    expect(await field(/Customer name/)).toHaveValue("Acme Kft");
+  });
+
   it("does not do so in a new record either, and makes no second one", async () => {
     open(null);
     await type(/Customer name/, "Acme");
