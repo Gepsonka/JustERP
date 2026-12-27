@@ -29,7 +29,8 @@ web app's own nginx forwards them only under Compose. The sidecar's internal lis
 (token claims for the sidecar, Service `<release>-api-internal`) stay inside
 the cluster. Because the api's internal listener runs in each api process,
 api pods run one worker process each: scale with replicas, not workers.
-See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
+With a read-only file system, mount a writable `/run` and `/var/cache/nginx`
+into the web pods. See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
 for the full values reference.
 
 ## Database
