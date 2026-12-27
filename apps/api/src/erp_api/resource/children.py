@@ -295,6 +295,23 @@ async def _load_child_rows(
     return rows
 
 
+async def _readable_row_names(
+    engine: EngineHandle, bundle: CompiledRequest, *, shared: bool
+) -> set[str]:
+    """What the caller reads of the rows of one child type."""
+    grants = await _bundle_for(engine, bundle.entity.key)
+    names = _readable_names(
+        grants,
+        engine=engine,
+        entity_key=bundle.entity.key,
+        spec=bundle.spec,
+        compiled=bundle.entity,
+    ) | set(CHILD_LINK_COLUMNS)
+    if shared:  # A share shows the base fields of the rows as well.
+        names |= level0_field_names(bundle.entity)
+    return names
+
+
 async def _attach_child_tables(
     engine: EngineHandle,
     bundle: CompiledRequest,
@@ -319,16 +336,7 @@ async def _attach_child_tables(
             parent_id=parent_id,
             parent_field=field_name,
         )
-        grants = await _bundle_for(engine, child_key)
-        child_readable = _readable_names(
-            grants,
-            engine=engine,
-            entity_key=child_key,
-            spec=child_bundle.spec,
-            compiled=child_bundle.entity,
-        ) | set(CHILD_LINK_COLUMNS)
-        if shared:  # A share shows the base fields of the rows as well.
-            child_readable |= level0_field_names(child_bundle.entity)
+        child_readable = await _readable_row_names(engine, child_bundle, shared=shared)
         document[field_name] = [
             _strip_unreadable(_row_to_document(item), readable=child_readable) for item in stored
         ]

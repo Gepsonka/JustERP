@@ -102,6 +102,10 @@ client-chosen unique value per operation (a UUID is a good default).
 - Same key + same body: the stored status/body returns with an
   `Idempotent-Replay: true` header and no side effects — safe to retry
   after a timeout.
+- The stored answer passes the checks of a read first. If you may no longer
+  read the record type, the answer is `403`; if you can no longer see one of
+  the records, or it was deleted, `404`. Fields you may no longer read are left
+  out. The key stays used, so the retry never makes a second record.
 - Same key + different body: `422` (the key already ran a different
   operation; generate a new key).
 - Concurrent duplicates: the second request waits for the first to commit
