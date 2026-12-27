@@ -166,6 +166,17 @@ class HookContext(Protocol):
         ...
 
     @property
+    def emptied_fields(self) -> frozenset[str]:
+        """Fields this create or update empties: the client sent ``null``.
+
+        ``doc`` cannot tell: a field that was empty before and is not sent
+        looks the same there. 0, off or no text stands in ``doc`` for an
+        emptied field whose column always holds a value. Always empty on
+        other events.
+        """
+        ...
+
+    @property
     def amended_from(self) -> Mapping[str, Any] | None:
         """On an amendment, the header of the cancelled original; else ``None``."""
         ...

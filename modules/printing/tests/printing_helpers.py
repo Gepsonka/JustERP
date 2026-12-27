@@ -117,9 +117,9 @@ class Shop:
         return batch
 
     async def render_batch(
-        self, person: Person, document_ids: list[str], *, mode: str = "combined"
+        self, person: Person, document_ids: list[str], *, mode: str = "combined", **more: Any
     ) -> dict[str, Any]:
-        body = {"entity": CUSTOMER, "document_ids": document_ids, "mode": mode}
+        body = {"entity": CUSTOMER, "document_ids": document_ids, "mode": mode, **more}
         batch: dict[str, Any] = await self.call(
             person, "POST", f"{API}/batches/render", status=202, json=body
         )

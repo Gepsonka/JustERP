@@ -13,17 +13,19 @@ twice reports the existing tenant and changes nothing.
 from __future__ import annotations
 
 import asyncio
+import http.client
 import json
 import os
 import re
 import secrets
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Coroutine, Mapping
 from pathlib import Path
-from typing import Any
+from typing import Any, Final
 from uuid import UUID, uuid4
 
 import asyncpg
@@ -70,6 +72,12 @@ _SLUG_RE = re.compile(r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?$")
 _LOCAL_HOSTS = frozenset({"localhost", "127.0.0.1", "::1"})
 _IDENT_RE = re.compile(r"^[a-z_][a-z0-9_]*$")
 
+#: How long a command waits for the sign-in service, the limit of one call to
+#: it, and the pause before it is asked again (seconds).
+SIGN_IN_WAIT_SECONDS: Final = 60.0
+SIGN_IN_CALL_SECONDS: Final = 15.0
+SIGN_IN_PAUSE_SECONDS: Final = 2.0
+
 SAMPLE_SEED = kernel_table("meta.tenant_sample_seed")
 
 
@@ -98,8 +106,18 @@ def _auth_settings(auth_url: str, allow_remote: bool) -> tuple[str, str]:
     return url.rstrip("/"), key
 
 
+class _NoAnswerError(typer.BadParameter):
+    """The sign-in service gave no answer, or could not work yet: asking again may help."""
+
+
 def _auth_request(
-    base_url: str, key: str, method: str, path: str, payload: dict[str, object] | None = None
+    base_url: str,
+    key: str,
+    method: str,
+    path: str,
+    payload: dict[str, object] | None = None,
+    *,
+    timeout_seconds: float = SIGN_IN_CALL_SECONDS,
 ) -> dict[str, object]:
     """One auth sidecar internal API call (stdlib only: no new dependencies)."""
     data = json.dumps(payload or {}).encode() if payload is not None else None
@@ -113,38 +131,93 @@ def _auth_request(
         },
     )
     try:
-        with urllib.request.urlopen(request, timeout=15) as response:  # noqa: S310 URL built from the configured API base, http(s) only
+        with urllib.request.urlopen(request, timeout=timeout_seconds) as response:  # noqa: S310 URL built from the configured API base, http(s) only
             body = response.read().decode()
     except urllib.error.HTTPError as exc:
         detail = exc.read().decode()[:300]
-        raise typer.BadParameter(f"auth admin API {method} {path}: {exc.code} {detail}") from exc
-    except OSError as exc:
-        raise typer.BadParameter(f"cannot reach auth admin API at {base_url}: {exc}") from exc
+        # Without the shared secret the service never works, however long one waits.
+        passing = exc.code >= 500 and "internal_api_disabled" not in detail
+        failure = _NoAnswerError if passing else typer.BadParameter
+        raise failure(f"auth admin API {method} {path}: {exc.code} {detail}") from exc
+    except (OSError, http.client.HTTPException) as exc:
+        raise _NoAnswerError(f"cannot reach auth admin API at {base_url}: {exc}") from exc
     parsed = json.loads(body) if body else {}
     if not isinstance(parsed, dict):
         raise typer.BadParameter(f"auth admin API {method} {path}: unexpected response")
     return parsed
 
 
+def _auth_request_until_answered(
+    base_url: str,
+    key: str,
+    method: str,
+    path: str,
+    payload: dict[str, object] | None = None,
+    *,
+    wait_seconds: float | None = None,
+) -> dict[str, object]:
+    """:func:`_auth_request`, repeated while no answer comes, for up to a minute by default.
+
+    Right after a start the service may still be on its way up. Only for calls
+    that may arrive twice: the answer can be lost after the work was done.
+    """
+    deadline = time.monotonic() + (SIGN_IN_WAIT_SECONDS if wait_seconds is None else wait_seconds)
+    told = False
+    while True:
+        left = max(1.0, deadline - time.monotonic())
+        try:
+            return _auth_request(
+                *(base_url, key, method, path, payload),
+                timeout_seconds=min(SIGN_IN_CALL_SECONDS, left),
+            )
+        except _NoAnswerError as exc:
+            if time.monotonic() + SIGN_IN_PAUSE_SECONDS >= deadline:
+                raise
+            if not told:
+                told = True
+                typer.echo(f"waiting for the sign-in service: {exc}", err=True)
+            time.sleep(SIGN_IN_PAUSE_SECONDS)
+
+
 def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str:
-    response = _auth_request(
-        base_url,
-        key,
-        "POST",
-        "/users",
-        {"email": email, "password": password, "email_verified": True},
-    )
+    # The id is chosen here, so that the service recognises a repeated request
+    # and answers it with the account the first one made. It is new: whoever has
+    # it was made by this call, and no account that existed before can have it.
+    chosen_id = str(uuid4())
+    try:
+        response = _auth_request_until_answered(
+            base_url,
+            key,
+            "POST",
+            "/users",
+            {"id": chosen_id, "email": email, "password": password, "email_verified": True},
+        )
+    except _NoAnswerError:
+        # A request may have made the account, or half of it, all the same. It
+        # would keep the address from the next attempt.
+        _delete_auth_user(base_url, key, chosen_id, wait_seconds=SIGN_IN_CALL_SECONDS)
+        raise
     user_id = response.get("id")
     if not isinstance(user_id, str) or not user_id:
         raise typer.BadParameter(f"auth admin API did not return a user id: {response!r}")
     return user_id
 
 
-def _delete_auth_user(base_url: str, key: str, user_id: str) -> None:
+def _delete_auth_user(
+    base_url: str, key: str, user_id: str, *, wait_seconds: float | None = None
+) -> None:
+    """Delete an account this command made, or say which one is left and how to delete it."""
+    path = f"/users/{user_id}"
     try:
-        _auth_request(base_url, key, "DELETE", f"/users/{user_id}")
+        _auth_request_until_answered(base_url, key, "DELETE", path, wait_seconds=wait_seconds)
     except typer.BadParameter as exc:
-        typer.echo(f"warning: could not clean up auth user {user_id}: {exc}")
+        typer.echo(
+            f"warning: the sign-in account {user_id} may be left over: {exc}\n"
+            "Delete it before you run the command again, or the address counts as taken:"
+            f" send DELETE {base_url}/internal/v1{path} with the header"
+            ' "Authorization: Bearer <AUTH_INTERNAL_SECRET>".',
+            err=True,
+        )
 
 
 def _read_password(password_stdin: bool) -> tuple[str, bool]:

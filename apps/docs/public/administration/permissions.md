@@ -139,8 +139,9 @@ subscriptions belong to Tenant Admin alone. Comments on a document are open to
 everybody who may read the document; see
 [Working with documents](../working-with-documents.md).
 
-"Edit their own" means the records a person created: what somebody else created
-is read-only for them. The **submit** and **cancel** rights matter for journal
+"Edit their own" means the records a person created. Changing, submitting and
+deleting do not check that yet: whoever can open a colleague's record can change
+it too, so do not rely on it to protect records. The **submit** and **cancel** rights matter for journal
 entries, stock entries, sales and purchase invoices, payments, purchase orders
 and receipts, sales orders and delivery notes; other record types have no such
 step.

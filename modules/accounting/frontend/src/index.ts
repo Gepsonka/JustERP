@@ -102,6 +102,5 @@ export default defineFrontendModule({
       permission: "accounting.GLEntry:read",
     },
   ],
-  actions: [],
   navigation: [],
 });

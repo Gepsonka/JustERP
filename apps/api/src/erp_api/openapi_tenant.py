@@ -29,15 +29,23 @@ from erp_core.permissions import PermissionStore
 from fastapi import Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
-from pydantic import create_model
+from pydantic import BaseModel, create_model
 
-from erp_api.models import READABLE_STANDARD_FIELDS, get_write_spec, python_type_for
+from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec, python_type_for
 from erp_api.module_routers import module_openapi_paths
 from erp_api.navigation import NavigationResponse, enabled_modules_for
 
 router = APIRouter(prefix="/api/v1", tags=["meta"])
 
 _BULK_CAP = 200
+
+
+_PATCH_RULE = (
+    "A field that is not sent stays as it is; null empties an optional field, also in a table row."
+)
+_NEEDS_VALUE = {"description": "A field that needs a value was sent as null; the error names it"}
+#: What says something about a property rather than about its value.
+_ANNOTATIONS = frozenset({"title", "description", "default", "examples", "deprecated"})
 
 
 def _safe_name(entity_key: str) -> str:
@@ -55,6 +63,23 @@ def _read_schema(entity: CompiledEntity) -> dict[str, Any]:
     model = create_model(f"{_safe_name(entity.key)}Read", **definitions)
     schema: dict[str, Any] = model.model_json_schema(ref_template="#/components/schemas/{model}")
     schema["required"] = ["id", "name", "version", "docstatus"]
+    return schema
+
+
+def _write_schema(spec: WriteSpec, model: type[BaseModel]) -> dict[str, Any]:
+    """The schema of a write body: every optional field also takes ``null``, which empties it."""
+    schema = model.model_json_schema(ref_template="#/components/schemas/{model}")
+    for name, field in schema.get("properties", {}).items():
+        # A schema without a type takes any JSON, null included.
+        if name in spec.required or not field.keys() & {"type", "anyOf", "$ref", "enum"}:
+            continue
+        choices = field.pop("anyOf", None)
+        if choices is None:
+            shape = {key: field.pop(key) for key in list(field) if key not in _ANNOTATIONS}
+            choices = [shape]
+        if {"type": "null"} not in choices:
+            choices = [*choices, {"type": "null"}]
+        field["anyOf"] = choices
     return schema
 
 
@@ -166,6 +191,7 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
     if "write" in rights:
         paths.setdefault(f"/api/v1/resource/{entity_key}/{{document_id}}", {})["patch"] = {
             "summary": f"Patch a {entity_key} document (carries ``version``)",
+            "description": _PATCH_RULE,
             "requestBody": {
                 "required": True,
                 "content": {"application/json": {"schema": _schema_ref(f"{safe}Update")}},
@@ -176,7 +202,8 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
                     "content": {
                         "application/json": {"schema": _schema_ref(_safe_name(entity_key))}
                     },
-                }
+                },
+                "422": _NEEDS_VALUE,
             },
         }
     if "delete" in rights:
@@ -250,6 +277,7 @@ def _settings_paths(entity_key: str, *, rights: frozenset[str]) -> dict[str, Any
     if "write" in rights:
         operations["patch"] = {
             "summary": f"Update the {entity_key} settings document",
+            "description": _PATCH_RULE,
             "requestBody": {
                 "required": True,
                 "content": {"application/json": {"schema": _schema_ref(f"{safe}Update")}},
@@ -258,7 +286,8 @@ def _settings_paths(entity_key: str, *, rights: frozenset[str]) -> dict[str, Any
                 "200": {
                     "description": "The updated settings document",
                     "content": {"application/json": {"schema": _schema_ref(safe)}},
-                }
+                },
+                "422": _NEEDS_VALUE,
             },
         }
     return {path: operations} if operations else {}
@@ -307,7 +336,7 @@ async def build_tenant_openapi(
             (f"{safe}Create", spec.model),
             (f"{safe}Update", spec.partial_model),
         ):
-            rendered = model.model_json_schema(ref_template="#/components/schemas/{model}")
+            rendered = _write_schema(spec, model)
             for def_name, definition in rendered.pop("$defs", {}).items():
                 schemas.setdefault(def_name, definition)
             schemas[name] = rendered

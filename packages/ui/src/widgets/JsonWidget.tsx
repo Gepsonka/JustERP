@@ -1,4 +1,4 @@
-import type { WidgetProps } from "@justerp/engine";
+import { type WidgetProps, needsValue } from "@justerp/engine";
 import { type JSX, useEffect, useState } from "react";
 import { Textarea } from "../components/ui/textarea.js";
 import { FieldShell, errorClass, isLocked } from "./field.js";
@@ -67,8 +67,8 @@ export function JsonWidget(props: WidgetProps): JSX.Element {
             rows={6}
             spellCheck={false}
             placeholder={def.options?.placeholder ?? '{"key": "value"}'}
-            required={def.required}
-            aria-required={def.required}
+            required={needsValue(def)}
+            aria-required={needsValue(def)}
             aria-invalid={shownError !== undefined}
             aria-describedby={describedBy}
             disabled={props.disabled}

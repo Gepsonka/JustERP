@@ -7,19 +7,36 @@ Print formats turn any record — a customer, an invoice, a delivery note —
 into a PDF. A Tenant Admin designs the layout once as Jinja-flavoured
 HTML, with paper size, orientation, margins, letterhead variants, and a
 repeating header and footer; anyone with read and print access to the
-record can then print it. Rendering runs in the background worker, so
+record can then print it, from the record or from a list. Rendering runs in the background worker, so
 large documents never block the page, and the finished PDF downloads
 from a short-lived link.
 
 ## Printing a document
 
-Entity forms that offer printing show a **Print** button. Clicking it
-renders the record through the entity's default format and downloads
-the PDF when the background job finishes — a few seconds for a normal
-document. If the job fails, the button names the cause (for example a
-broken template) instead of failing silently. After about a minute and a
-half without a result the page stops asking and says so; the print goes on
-in the background, and **Check again** asks about the same print.
+A saved record shows a **Print** button when its record type has a print
+format in use and you hold the `print` right on the record. You need no right
+on the print formats themselves.
+
+1. Choose **Print**. A window opens with a preview of the saved record.
+   Changes you have not saved are not in it.
+2. If there is more than one format, choose one. The default format comes
+   first.
+3. Choose **Download PDF**. The file downloads when the background job
+   finishes, a few seconds for a normal document.
+
+You may close the window meanwhile: the button shows how the print stands, and
+the file still downloads as long as you stay on the record. If the print
+fails, the window names the cause and offers **Try again**. After about a
+minute and a half without a result the page stops asking and says so; the
+print goes on in the background, and **Check again** asks about the same
+print.
+
+The language of a print is that of the document, else of its company, else of
+your organization. It is not chosen in the window.
+
+Where no PDF can be made (see [Limits](#limits)), the window offers **Print in
+the browser** instead: the same page opens in the print window of your
+browser, which can usually save it as a PDF too.
 
 The file is named after the type and the name of the record, in the language of
 the document: `Sales Invoice INV-2026-00012.pdf`. Characters that a file system
@@ -43,7 +60,8 @@ new one.
 What the PDF contains is exactly what you are allowed to see: rows you
 cannot read never render, and fields hidden from you are left out — in
 single prints, browser HTML, lists, and batches alike. Printing needs
-both `read` and `print` on the record. A link to another tenant's
+both `read` and `print` on the record; without them there is no Print
+button. A link to another tenant's
 document reads as not found. Every queued print writes the print log
 (Administration / Print Log, Tenant Admin): who printed which document,
 with which format and version, as PDF or HTML.
@@ -60,7 +78,7 @@ entity (for example `crm.Customer`) and carries a title, the Jinja HTML
 template, optional header and footer HTML, the paper geometry, and two
 flags:
 
-- **Default for entity** — the format the Print button uses. Only one
+- **Default for entity** — the format the Print window starts with. Only one
   format per entity is the default; marking a new one clears the old, also
   through the API. If somebody else does the same at that moment, you are asked
   to reload and try again.
@@ -97,24 +115,28 @@ Creating a format needs only an entity and a title; the template starts
 blank. A Tenant Admin alone can create, edit, and delete formats —
 members can read and, with read access to the record, print.
 
-## Lists, batches, and browser print
+## Printing many records at once
 
-- **Lists** print the current list view — its filters, sort, and visible
-  columns — as a table with repeating headers. A column with links shows the
-  titles of the records you may read. Large lists are bounded
-  (500 rows): beyond that, narrow the filters and print again.
-- **Batches** print many selected documents at once: one combined PDF,
-  or one PDF per document packed as a ZIP. The files in the ZIP have the names of
-  their records; a second one with the same name gets `(2)`. A PDF in the ZIP looks like the
-  print of that document alone, in the same language and with its own header and
-  footer; a combined PDF has the header and footer of its first document, and each
-  document its own `DRAFT` or `CANCELLED`. Batches
-  run as worker jobs
-  with progress (`done` of `total`); the button polls the status and
-  downloads the finished file. 500 documents queue immediately and
-  render in chunks without blocking the page.
-- **Browser print** renders the same snapshot as printable HTML in a
-  new flow instead of a PDF download.
+Select rows in a list and choose **Print** in the bar that appears. The window
+previews the first of them. Choose the format and what to download: one PDF
+with all documents, or a ZIP file with one PDF each. The print goes on when you
+clear the selection or open another page: the file downloads when it is ready,
+and a message says so, or why it failed. The files in the ZIP have the names of
+their records; a second one with the same name gets `(2)`. A PDF in the ZIP looks like
+the print of that document alone, in the same language and with its own header
+and footer; a combined PDF has the header and footer of its first document, and
+each document its own `DRAFT` or `CANCELLED`. The
+window counts the
+finished documents while the worker makes them. If you may not print one of
+the selected records, nothing is printed and the window says so.
+
+This needs PDF printing: where only the browser can print, the bar has no
+Print button. One request takes at most 500 documents.
+
+The API can also print a list itself, with its filters, sort and columns, as a
+table with repeating headers (`POST /api/v1/m/printing/lists/render`, at most
+500 rows). A column with links shows the titles of the records you may read.
+The app has no button for it.
 
 ## Versions
 
@@ -255,28 +277,12 @@ is the whole mechanism.
 
 ## For module authors
 
-Entity owners wire printing through their own frontend module's
-`actions` — the printing module never references another module's
-entity. The documented `PrintButton` component (`@justerp/module-printing`)
-lists the entity's formats, renders through the default, polls the job,
-and downloads the PDF:
-
-```tsx
-import { PrintButton } from "@justerp/module-printing";
-
-defineFrontendModule({
-  name: "crm",
-  actions: [
-    {
-      entity: "crm.Customer",
-      label: "Print",
-      placement: "form.menu",
-      feature: "printing.render",
-      run: (doc) => openPrintDialog(doc),
-    },
-  ],
-});
-```
+A record type gets the Print button as soon as it has a format in use. No
+module has to do anything for it, or know about printing: the printing module
+adds its buttons to every form (`{entity}.form.actions`) and every list
+(`{entity}.list.row_actions`), and asks
+`GET /api/v1/m/printing/formats/choices` whether there is something to print.
+Without the module, or with it disabled, the buttons are not there.
 
 A module can ship formats of its own through the `printing.formats` service.
 Each has a `key` that never changes; it is how an update finds the format after
@@ -328,15 +334,10 @@ formats too:
 ctx.services.provide("print_formats.sales", DEFAULT_FORMATS)
 ```
 
-Render `PrintButton` with `{ entity: "crm.Customer", documentId: doc.id }`
-in the dialog the action opens. Gate the action on the
-`printing.render` feature so it hides — not breaks — where printing is
-unavailable. Backend modules need nothing: any entity with `read` and `print`
-grants is printable through `POST /api/v1/m/printing/formats/{id}/render`
-(single PDF), `POST /api/v1/m/printing/lists/render` (list table), and
-`POST /api/v1/m/printing/batches/render` (combined PDF or ZIP). The
-`PrintBatchButton` component (`@justerp/module-printing`) queues batches
-with progress toasts: `PrintBatchButton({ entity, documentIds, mode })`.
+Prints can also be asked for through the API:
+`POST /api/v1/m/printing/formats/{id}/render` (one PDF),
+`POST /api/v1/m/printing/batches/render` (many documents as a PDF or a ZIP)
+and `POST /api/v1/m/printing/lists/render` (a list as a table).
 See the [API reference](../api-reference/paths.md) and the internal
 [printing notes](/internal/api/printing) for the sandbox rules,
 the job contract, and the PDF backend interface.

@@ -82,7 +82,8 @@ smallest unit of its currency. It differs in these cases:
 - **Discount lines do not lower it.** Only the lines with a positive amount
   count, because goods can be received without the discount.
 - **Other currencies are converted** at the order's exchange rate. Leave the
-  rate empty to use the latest Currency Rate from Master data. A rate you enter
+  rate empty, or empty it again later, to use the latest Currency Rate from
+  Master data. A rate you enter
   may differ from the latest one by at most 10%; a Tenant Admin can change this
   in Purchasing Settings. If your rate is the lower one, the value goes by the
   latest rate. A new or changed order without any rate cannot be saved. Only

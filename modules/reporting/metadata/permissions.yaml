@@ -46,24 +46,21 @@ permissions:
     create: true
     delete: true
     export: true
+  # Runs are written by the reporting API and the worker, never by hand. A run
+  # belongs to the person who ordered it, administrators see them all.
   - entity: reporting.ReportRun
     role: Tenant Admin
     permlevel: 0
     read: true
-    write: true
-    create: true
-    delete: true
     export: true
   - entity: reporting.ReportRun
     role: Sales User
     permlevel: 0
     read: true
-    create: true
+    if_owner: true
   - entity: reporting.ReportRun
     role: Sales Manager
     permlevel: 0
     read: true
-    write: true
-    create: true
-    delete: true
     export: true
+    if_owner: true

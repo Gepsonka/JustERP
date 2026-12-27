@@ -12,7 +12,7 @@ from datetime import datetime
 from typing import Any
 from uuid import UUID
 
-from erp_core.sdk import NOW, Table, insert, update
+from erp_core.sdk import NOW, Lt, Ne, Table, insert, update, update_where
 
 from erp_import_export import limits
 
@@ -164,17 +164,25 @@ async def get_job_file(connection: Any, *, tenant_id: UUID, job_id: UUID) -> byt
     return bytes(raw) if raw is not None else None
 
 
-async def get_job_result(
-    connection: Any, *, tenant_id: UUID, job_id: UUID
-) -> dict[str, Any] | None:
-    """Fetch the stored result file of one job, and what it shows."""
-    row = await connection.fetchrow(
-        "SELECT result_name, result_type, result_data, shown, status, expires_at"
-        " FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
+async def get_job_result(connection: Any, *, tenant_id: UUID, job_id: UUID) -> bytes | None:
+    """Fetch the bytes of the finished file of one job of this tenant."""
+    raw: Any = await connection.fetchval(
+        "SELECT result_data FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
         job_id,
         tenant_id,
     )
-    return {**dict(row), "shown": _json_object(row["shown"])} if row is not None else None
+    return bytes(raw) if raw is not None else None
+
+
+async def get_shown(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str, Any]:
+    """What the finished file of one job shows, as recorded with it."""
+    return _json_object(
+        await connection.fetchval(
+            "SELECT shown FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2",
+            job_id,
+            tenant_id,
+        )
+    )
 
 
 async def update_job(connection: Any, *, tenant_id: UUID, job_id: UUID, **fields: Any) -> None:
@@ -189,3 +197,33 @@ async def update_job(connection: Any, *, tenant_id: UUID, job_id: UUID, **fields
     await update(
         connection, TRANSFER_JOB, job_id, {**values, "updated_at": NOW}, tenant_id=tenant_id
     )
+
+
+async def forget_jobs(connection: Any, *, tenant_id: UUID, overdue_only: bool) -> int:
+    """Delete the files and the content of the tenant's jobs; return how many had any.
+
+    The row stays, as ``expired``: who transferred how many records of which
+    type, and when. ``overdue_only`` leaves the jobs that haven't expired.
+    """
+    where: dict[str, Any] = {"status": Ne("expired")}
+    if overdue_only:
+        where["expires_at"] = Lt(NOW)
+    forgotten = await update_where(
+        connection,
+        TRANSFER_JOB,
+        {
+            "status": "expired",
+            "params": "{}",
+            "file_name": None,
+            "file_data": None,
+            "result_name": None,
+            "result_data": None,
+            "shown": "{}",
+            "summary": "{}",
+            "expires_at": NOW,
+            "updated_at": NOW,
+        },
+        where,
+        tenant_id=tenant_id,
+    )
+    return len(forgotten)

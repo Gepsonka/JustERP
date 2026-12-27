@@ -381,6 +381,26 @@ async def test_a_version_conflict_says_how_to_go_on(shop: Shop) -> None:
         assert stored["document"]["docstatus"] == 0
 
 
+async def test_null_empties_a_field_and_an_unsent_one_stays(shop: Shop) -> None:
+    async with shop.agent("Sales User") as agent:
+        order = await agent.change(
+            "doc_create",
+            ORDER,
+            idempotency_key=str(uuid.uuid4()),
+            values={**shop.order(), "notes": "first"},
+        )
+        target = {"id": order["id"], "version": order["version"]}
+        changed = await agent.change("doc_update", ORDER, **target, values={"notes": None})
+        assert changed["notes"] is None
+        assert changed["customer"] == order["customer"]
+
+        target["version"] = changed["version"]
+        refused = await agent.ask("doc_update", entity=ORDER, **target, values={"customer": None})
+        assert refused.failed
+        assert "HTTP 422" in refused.text
+        assert "Customer" in refused.text
+
+
 async def test_validation_errors_name_the_fields(shop: Shop) -> None:
     async with shop.agent("Sales User") as agent:
         values = shop.order(order_date="tomorrow")
