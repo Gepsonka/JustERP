@@ -60,6 +60,10 @@ What the export respects, automatically:
   so spreadsheet apps never execute them as formulas. Negative numbers stay
   numbers.
 
+A **date with a time** is written on your clock with its offset, such as
+`2026-07-01T10:00:00+02:00`, so a colleague in another time zone imports the same
+moment.
+
 Limits: at most 20,000 rows per export (default 5,000); the file is kept
 for 7 days.
 
@@ -86,6 +90,10 @@ Click **Import** in any list toolbar. The wizard has four steps:
 4. **Result** — rows created, updated and failed. Failures never abort
    the summary: **Download error report** gives a CSV of the failed rows
    with the original values plus `row`, `field` and `message` columns.
+
+A **date with a time** without an offset (`2026-07-01 10:00`) is read in your
+[time zone](../profile.md); one with an offset or a `Z` means exactly that
+moment.
 
 The import needs the same rights as the equivalent manual edits:
 creating rows needs the `create` right, updating needs `write`, and both

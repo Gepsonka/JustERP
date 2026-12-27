@@ -6406,6 +6406,17 @@
           "slug": {
             "title": "Slug",
             "type": "string"
+          },
+          "time_zone": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Time Zone"
           }
         },
         "required": [
@@ -17679,7 +17690,7 @@
         ]
       },
       "patch": {
-        "description": "Self-service: display name, language, time zone and default company. Password and email changes go through the auth sidecar's own confirmation flows in the client.",
+        "description": "Self-service: display name, language, time zone and default company. A time zone of `null` goes back to the company's, else the browser's. Password and email changes go through the auth sidecar's own confirmation flows in the client.",
         "operationId": "update_profile_api_v1_profile_patch",
         "requestBody": {
           "content": {
@@ -20431,7 +20442,7 @@
     },
     "/api/v1/session/tenants": {
       "get": {
-        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active and the caller's default company in it), so the tenant switcher can offer a pick list instead of a raw UUID input.",
+        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active, the caller's default company in it and the time zone that applies to them: their own, else the company's, else null), so the tenant switcher can offer a pick list instead of a raw UUID input.",
         "operationId": "list_tenants_api_v1_session_tenants_get",
         "responses": {
           "200": {

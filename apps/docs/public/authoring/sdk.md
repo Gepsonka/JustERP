@@ -381,6 +381,27 @@ Store what the file shows when you write it (types, fields, rule), check it
 again at the download, and offer a feature that deletes the files, for the
 compliance module to call. Delete them after their time with a scheduled job.
 
+### Days and times (`erp_core.time_zones`)
+
+A point in time is stored in UTC. Which day it is depends on the time zone of the
+person, else of their company; the engine sets it before your code runs, in a
+request and in a job.
+
+| Function                            | What it does                                                                                                   |
+| ----------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `today()`                           | The day it is for the person. Use it for a default date, never `date.today()`                                  |
+| `local_now()`                       | Now on their clock                                                                                             |
+| `read_moment(text)`                 | The moment that a text names; without an offset it is a time of the person                                     |
+| `localize(moment)`                  | The same for a `datetime`                                                                                      |
+| `iso_text(moment)`                  | For a file: their clock with its offset, so that it is read back as the same moment                            |
+| `short_text(moment)`                | For a person: `2026-12-27 10:00`                                                                               |
+| `current_zone()`, `use_time_zone()` | Take the zone along to a job: put `current_zone().key` in its payload and run it in `with use_time_zone(name)` |
+
+When the clocks change, an hour is missing or comes twice. A time in the missing
+hour is moved on by the length of the gap (02:30 becomes 03:30), one in the
+doubled hour is the first of the two. In the web, `@justerp/engine` has the same
+with `today()`, `formatDateTime` and the date widgets of `@justerp/ui`.
+
 ## Writing data
 
 Since SDK 1.1.0 every row a module writes outside the document lifecycle

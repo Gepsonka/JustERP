@@ -1396,6 +1396,7 @@ Required: `id`, `name`, `slug`, `current`
 | `id` | `string (uuid)` |
 | `name` | `string` |
 | `slug` | `string` |
+| `time_zone` | `string \| null` |
 
 ## `TenantModuleDisableOut`
 
