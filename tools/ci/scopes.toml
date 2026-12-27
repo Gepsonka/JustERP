@@ -402,6 +402,17 @@ printing = [
   "modules/labels/tests",
   "modules/printing/tests",
 ]
+# From the printing suite: what renders many or large documents, or waits for the worker.
+# Together with the rest it reached the job's time limit.
+print-jobs = [
+  "modules/printing/tests/test_printing_batch_pages.py",
+  "modules/printing/tests/test_printing_batches.py",
+  "modules/printing/tests/test_printing_endings.py",
+  "modules/printing/tests/test_printing_job.py",
+  "modules/printing/tests/test_printing_lists.py",
+  "modules/printing/tests/test_printing_places.py",
+  "modules/printing/tests/test_printing_problems.py",
+]
 modules = [
   # From the api and kernel suites, to keep the jobs of similar length.
   "apps/api/tests/test_access_sharing.py",
