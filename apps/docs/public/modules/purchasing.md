@@ -158,11 +158,11 @@ arrived can always be received, even if somebody left a draft behind.
   Cannot change the limit.
 - **Purchase User** — read and create everything, edit only records
   they own, submit orders for approval, submit (but not cancel)
-  receipts. Ordering items and warehouses reads the inventory masters,
+  receipts, and print all of them. Ordering items and warehouses reads the inventory masters,
   and submitting a receipt posts stock, so purchasers who receive
   goods also hold a stock role (Stock User or Stock Manager).
 - **Director** — read everything, approve orders of any size above the
-  limit through **Approve (Director)**.
+  limit through **Approve (Director)**, and print orders.
 
 With the import and export module, Purchase Managers and Tenant Admins see the
 list toolbar's **Export** button. A Purchase User sees **Import** only, and a
