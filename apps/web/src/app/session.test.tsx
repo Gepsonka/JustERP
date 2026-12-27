@@ -411,8 +411,21 @@ describe("a sign-in service that does not answer", () => {
     await act(() => refreshAccessToken().catch(() => undefined));
     expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
 
-    server.use(...sidecar.handlers(), http.get("/api/v1/me", away));
-    await act(() => refreshAccessToken().catch(() => undefined));
+    let answer: (() => void) | undefined;
+    server.use(
+      ...sidecar.handlers(),
+      http.get("/api/v1/me", async () => {
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return away();
+      }),
+    );
+    const refresh = refreshAccessToken().catch(() => undefined);
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+    answer?.();
+    await act(() => refresh);
     expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
   });
 

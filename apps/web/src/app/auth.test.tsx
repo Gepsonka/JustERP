@@ -117,7 +117,12 @@ describe("auth shell", () => {
     sidecar.signedIn = true;
     server.use(http.get("*/auth/get-session", () => HttpResponse.error()));
     const user = userEvent.setup();
-    renderAppRoutes("/app/test.Customer");
+    renderWithProviders(
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>,
+      { route: "/app/test.Customer", signedIn: false },
+    );
 
     expect(await screen.findByRole("alert")).toHaveTextContent("Service briefly unavailable");
     expect(screen.queryByLabelText(/password/i)).not.toBeInTheDocument();
