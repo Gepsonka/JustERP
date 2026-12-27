@@ -395,13 +395,7 @@ async def inspect_permission(
             field_errors=[{"field": "right", "message": "not a permission right"}],
         )
     tenant_id = UUID(ctx.tenant_id)
-    engine = EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=tenant_id,
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    engine = EngineHandle.for_request(ctx, tx, registries)
     member = await tx.connection.fetchval(
         'SELECT id FROM core."user" WHERE id = $1 AND active_tenant_id = $2',
         user_id,

@@ -115,7 +115,7 @@ async def _may_use_printing(ctx: CurrentContext, tx: TransactionContext) -> Requ
     """
     await require_module_allowed(
         tx,
-        PermissionStore(),
+        PermissionStore.for_context(ctx),
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         entity_key=FORMAT,
@@ -377,13 +377,7 @@ class BatchOut(BaseModel):
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 def _row_to_out(row: Any) -> PrintFormatOut:
