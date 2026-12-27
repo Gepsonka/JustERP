@@ -53,6 +53,7 @@ PROBLEM_TITLE_KEYS: dict[str, str] = {
     "forbidden": "problem.forbidden",
     "tenant_suspended": "problem.tenant_suspended",
     "conflict": "problem.conflict",
+    "answer_gone": "problem.answer_gone",
     "unauthorized": "problem.unauthorized",
     "method_not_allowed": "problem.method_not_allowed",
     "rate_limited": "problem.rate_limited",

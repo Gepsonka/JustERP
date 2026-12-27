@@ -45,7 +45,7 @@ A scope names one **record type** and the **actions** allowed on it:
   `people_only: true` in their definition: records that configure the system or
   run with other rights than the caller's (webhook subscriptions, saved reports
   and dashboards, print formats, label and mail templates, exchange rate
-  settings), what belongs to one person (saved list settings), and comments, which
+  settings, and the company, which says who issues the invoices), what belongs to one person (saved list settings), and comments, which
   an account reads and writes through their document. Without the
   mark, `write` on webhook subscriptions would send every document elsewhere.
 - There are no wildcards. `sales.*` would grow with every module upgrade

@@ -12,6 +12,7 @@ import type {
  * without an outlet. `{entity}` is an entity key such as `test.Customer`.
  */
 export const STANDARD_SLOT_NAMES: readonly string[] = [
+  "{entity}.form.notices",
   "{entity}.form.footer",
   "{entity}.form.actions",
   "{entity}.list.toolbar",

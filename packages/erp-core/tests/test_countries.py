@@ -8,10 +8,12 @@ from uuid import UUID, uuid4
 
 import pytest
 from erp_core.countries import (
+    COMPANY_DETAIL_LIMITS,
     CountryDefaults,
     CountryPack,
     CountryPackContractError,
     assert_country_pack_contract,
+    company_hints,
     country_pack_feature,
     country_pack_for_tenant,
     country_pack_service_name,
@@ -206,6 +208,71 @@ async def test_company_validation_fills_pack_defaults_but_never_overrides() -> N
     with pytest.raises(errors.ValidationError) as language:
         await validate_company({"country": "ZZ", "language": "xx"}, services=services)
     assert language.value.field_errors[0]["field"] == "language"
+
+
+@pytest.mark.asyncio
+async def test_company_details_are_trimmed_and_limited() -> None:
+    from erp_core import errors
+    from erp_core.kernel.validation import validate_company
+
+    company: dict[str, Any] = {"city": "  Budapest ", "phone": "  ", "tax_id": "1" * 50}
+    await validate_company(company, services=_registry())
+    assert {name: company[name] for name in ("city", "phone", "tax_id")} == {
+        "city": "Budapest",
+        "phone": None,
+        "tax_id": "1" * 50,
+    }
+    for name, limit in COMPANY_DETAIL_LIMITS.items():
+        with pytest.raises(errors.ValidationError) as refused:
+            await validate_company({name: "x" * (limit + 1)}, services=_registry())
+        assert refused.value.field_errors[0]["field"] == name
+        assert refused.value.field_errors[0]["code"] == "too_long"
+
+
+class _PackFeatures:
+    def __init__(self, allowed: bool) -> None:
+        self.allowed = allowed
+
+    async def available(self, feature: str) -> bool:
+        return self.allowed and feature == "country.pack.zz"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("changes", "pack_on", "codes"),
+    [
+        ({}, True, []),
+        ({"city": None}, True, ["company.hint.address_missing"]),
+        ({"country": None}, True, ["company.hint.address_missing"]),
+        ({"tax_id": None}, True, ["company.hint.tax_id_missing_example"]),
+        ({"tax_id": "wrong"}, True, ["company.hint.tax_id_shape"]),
+        # Without the pack nobody knows the shape.
+        ({"tax_id": "wrong"}, False, []),
+        ({"tax_id": None}, False, ["company.hint.tax_id_missing"]),
+    ],
+)
+async def test_company_hints(changes: dict[str, Any], pack_on: bool, codes: list[str]) -> None:
+    class StrictPack(FakePack):
+        def validate_tax_id(self, value: str) -> bool:
+            return value == "ZZ123456"
+
+    company = {
+        "address_line1": "Main street 1",
+        "city": "Town",
+        "country": "ZZ",
+        "tax_id": "ZZ123456",
+    } | changes
+    services = _registry(StrictPack(tax_id_label="ZZ number", tax_id_hint="ZZ123456"))
+
+    hints = await company_hints(company, services=services, features=_PackFeatures(pack_on))
+
+    assert [hint.code for hint in hints] == codes
+
+
+@pytest.mark.asyncio
+async def test_no_company_is_a_hint_too() -> None:
+    hints = await company_hints(None, services=None, features=_PackFeatures(True))
+    assert [hint.code for hint in hints] == ["company.hint.no_company"]
 
 
 @pytest.mark.asyncio

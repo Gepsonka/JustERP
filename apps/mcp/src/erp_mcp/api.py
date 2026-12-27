@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Final
@@ -256,8 +256,8 @@ class ErpApi:
             return _refusal_advice(
                 problem, is_account=claims(token).get("principal_type") == "service"
             )
-        if status == HTTPStatus.CONFLICT:
-            return _conflict_advice(problem)
+        if status in _ADVICE_ON:
+            return _ADVICE_ON[status](problem)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             seconds = problem.get("retry_after")
             wait = f"{seconds} seconds" if isinstance(seconds, int) else "a minute"
@@ -302,6 +302,19 @@ def _refusal_advice(problem: dict[str, Any], *, is_account: bool) -> str:
     )
 
 
+def _done_before_advice(problem: dict[str, Any]) -> str:
+    """For a repeated request that went through and whose answer is no longer kept."""
+    details = problem.get("details")
+    records = details.get("records") if isinstance(details, dict) else None
+    names = [
+        _shorten(f"{record.get('entity')} {record.get('id')}")
+        for record in (records if isinstance(records, list) else [])[:MAX_FIELD_PROBLEMS]
+        if isinstance(record, dict)
+    ]
+    found = f" Read it with doc_get: {', '.join(names)}." if names else ""
+    return f"nothing is left to do; do not repeat the call with a new key.{found}"
+
+
 def _scope_advice(problem: dict[str, Any]) -> str:
     """What a service account lacks. Its rights are scopes, never roles."""
     details = problem.get("details")
@@ -335,6 +348,13 @@ def _conflict_advice(problem: dict[str, Any]) -> str:
         " again with doc_get, check that your change still makes sense, and only then repeat"
         " it with the new version."
     )
+
+
+#: What to do next depends on what the answer names.
+_ADVICE_ON: Final[Mapping[int, Callable[[dict[str, Any]], str]]] = {
+    HTTPStatus.CONFLICT: _conflict_advice,
+    HTTPStatus.GONE: _done_before_advice,
+}
 
 
 def _shorten(text: str) -> str:

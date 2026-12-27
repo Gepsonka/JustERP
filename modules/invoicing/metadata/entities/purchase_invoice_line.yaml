@@ -25,6 +25,11 @@ fields:
     label: Quantity
     required: true
 
+  - name: uom
+    type: data
+    label: Unit
+    description: Unit of measure; a conversion takes it from the item
+
   - name: rate
     type: currency
     label: Rate

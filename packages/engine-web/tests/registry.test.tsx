@@ -32,6 +32,7 @@ beforeEach(() => {
 
 describe("isStandardSlotName", () => {
   it.each([
+    "crm.Customer.form.notices",
     "crm.Customer.form.footer",
     "sales.SalesOrder.form.actions",
     "sales.SalesOrder.list.toolbar",
@@ -40,6 +41,7 @@ describe("isStandardSlotName", () => {
     "app.header.actions",
     "app.mobile.tabs",
     // Generic contributions serve every entity (issue #223).
+    "{entity}.form.notices",
     "{entity}.form.footer",
     "{entity}.form.actions",
     "{entity}.list.toolbar",

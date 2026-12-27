@@ -28,6 +28,40 @@ function currencyOf(def: WidgetProps["def"]): string | undefined {
   return typeof raw === "string" && raw.length > 0 ? raw : undefined;
 }
 
+/** How the metadata of a row names a field of the document that holds the row. */
+const PARENT = "parent.";
+
+/** Name of the document field with the currency of the amounts of `def`. */
+function currencyField(options: WidgetProps["def"]["options"]): string {
+  if (options?.company_currency === true) return "base_currency";
+  const named = options?.currency_field ?? "currency_code";
+  return named.startsWith(PARENT) ? named.slice(PARENT.length) : named;
+}
+
+/**
+ * Currency of an amount in `document`: the field's own, else the one in the
+ * document field that the metadata names (`currency_code`). For an amount of a
+ * row, `document` is the one that holds the row.
+ */
+export function amountCurrency(
+  def: WidgetProps["def"],
+  document: Record<string, unknown> | undefined,
+): string | undefined {
+  const own = currencyOf(def);
+  if (own !== undefined || def.type !== "currency") return own;
+  const currency = document?.[currencyField(def.options)];
+  return typeof currency === "string" && currency !== "" ? currency : undefined;
+}
+
+/** The field, showing its amounts in `currency`. */
+export function inCurrency(
+  def: WidgetProps["def"],
+  currency: string | undefined,
+): WidgetProps["def"] {
+  if (currency === undefined || currency === "" || currency === currencyOf(def)) return def;
+  return { ...def, options: { ...def.options, currency } };
+}
+
 /**
  * Locale-aware display formatting with tabular figures, without float64.
  * Values are exact decimal strings (the API wire form for `numeric`, §20);
@@ -116,14 +150,8 @@ export function NumberWidget(
         ? null
         : value.trim()
       : decimalStringFromValue(value);
-  const documentCurrency =
-    typeof props.formValues?.currency_code === "string"
-      ? props.formValues.currency_code
-      : undefined;
   const displayDef =
-    kind === "currency" && currencyOf(def) === undefined && documentCurrency !== undefined
-      ? { ...def, options: { ...def.options, currency: documentCurrency } }
-      : def;
+    kind === "currency" ? inCurrency(def, amountCurrency(def, props.formValues)) : def;
   const input = useNumberDraft({
     value: current,
     plain: current === null ? "" : decimalEditText(current, props.locale),

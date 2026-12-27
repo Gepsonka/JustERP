@@ -1,4 +1,4 @@
-import { frontendRegistry } from "@justerp/engine";
+import { frontendRegistry, postOnce } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
 import { fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -69,6 +69,25 @@ describe("AppShell", () => {
     expect(screen.getByRole("link", { name: "Customers" }).querySelector("svg")).not.toBeNull();
     expect(screen.getByLabelText("Active company")).toHaveTextContent("tenant-1");
     expect(screen.getByRole("button", { name: /sign out/i })).toBeVisible();
+  });
+
+  it("opens the record of a module's write whose answer is no longer kept", async () => {
+    useShellBackend();
+    const [record] = customerRecords;
+    const details = { records: [{ entity: ENTITY, id: record?.id }] };
+    server.use(
+      http.post("/api/v1/m/test/make", () =>
+        HttpResponse.json({ title: "Already done", details }, { status: 410 }),
+      ),
+    );
+    renderShell("/app/test.Customer");
+    await screen.findByRole("heading", { name: "Customer" });
+    await expect(postOnce("/api/v1/m/test/make", {})).rejects.toThrow(/saved at the first attempt/);
+    // The list has a filter of that name.
+    await waitFor(() =>
+      expect(screen.getByLabelText(/Customer name/)).toHaveValue(String(record?.customer_name)),
+    );
+    expect(await screen.findByText(/^This was saved at the first attempt/)).toBeInTheDocument();
   });
 
   it("still applies the tenant theme when the memberships request fails", async () => {

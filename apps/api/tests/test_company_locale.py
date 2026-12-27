@@ -64,14 +64,14 @@ async def tenants() -> AsyncIterator[dict[str, Any]]:
             await admin.close()
 
 
-def _app_for(member: dict[str, UUID]) -> FastAPI:
+def _app_for(member: dict[str, UUID], role: str = "Tenant Admin") -> FastAPI:
     app = create_app()
 
     def _override() -> RequestContext:
         return RequestContext(
             user_id=str(member["user_id"]),
             tenant_id=str(member["tenant_id"]),
-            roles=("Tenant Admin",),
+            roles=(role,),
             platform_admin=False,
             principal_type="user",
             scopes=(),
@@ -121,6 +121,42 @@ async def test_blank_values_are_normalized_and_pack_defaults_fill(
     # Blank means no opinion; the enabled pack fills it again.
     assert cleared.json()["language"] == "hu"
     assert cleared.json()["currency"] == "HUF"
+
+
+async def test_missing_details_are_hints_and_no_errors(tenants: dict[str, Any]) -> None:
+    app = _app_for(tenants["enabled"])
+    created = await _request(
+        app,
+        "POST",
+        f"/api/v1/resource/{ENTITY}",
+        json={"company_name": "Acme Kft", "country": "HU", "tax_id": "123"},
+    )
+    assert created.status_code == 201, created.text
+    hints_path = f"/api/v1/companies/{created.json()['id']}/hints"
+    hints = await _request(app, "GET", hints_path)
+    assert [hint["code"] for hint in hints.json()["hints"]] == [
+        "company.hint.address_missing",
+        "company.hint.tax_id_shape",
+    ]
+    assert hints.json()["hints"][1]["params"]["value"] == "123"
+    completed = await _request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{ENTITY}/{created.json()['id']}",
+        json={
+            "version": 1,
+            "address_line1": "Fő utca 1.",
+            "city": "Budapest",
+            "tax_id": "10773381-2-44",
+        },
+    )
+    assert completed.status_code == 200, completed.text
+    assert (await _request(app, "GET", hints_path)).json() == {"hints": []}
+
+    other = await _request(_app_for(tenants["disabled"]), "GET", hints_path)
+    visitor = await _request(_app_for(tenants["enabled"], "Visitor"), "GET", hints_path)
+    assert other.status_code == 404
+    assert visitor.status_code == 403
 
 
 async def test_disabled_pack_leaves_blanks_null(tenants: dict[str, Any]) -> None:

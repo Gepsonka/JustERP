@@ -820,10 +820,12 @@ export function createApiClient(opts: ApiClientOptions) {
     if (!res.ok) {
       // 422, 5xx and friends: surface the server title so the form can
       // show it (issue #272); only a real network failure (no response)
-      // gets the retry treatment. A 422 may name the fields it is about.
+      // gets the retry treatment. A 422 may name the fields it is about,
+      // and a 410 the records.
       const body = await readAnswer(res);
       throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`), {
         fieldErrors: fieldErrorsFrom(body),
+        details: detailsFrom(body),
         detail: detailFrom(body),
       });
     }
