@@ -214,7 +214,7 @@ async def test_builder_groups_custom_numbers_and_dates_beside_another_tenants_te
             },
         )
         assert response.status_code == 200, response.text
-        assert [group["value"] for group in response.json()["groups"]] == [7.5]
+        assert [group["value"] for group in response.json()["groups"]] == ["7.5"]
     finally:
         await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tenant_a)
         invalidate_all_cached()

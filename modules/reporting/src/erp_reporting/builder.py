@@ -15,25 +15,28 @@ documents (``resolve_link_column``), readable-field projection
 (``readable_names``/``strip_unreadable``) and the aggregate field
 resolvers. No raw SQL anywhere: field names are identifiers from
 compiled metadata, values travel as bound parameters. Bounds are
-server-side: at most ``BUILDER_MAX_ROWS`` table rows, ``BUILDER_MAX_GROUPS``
-groups, ``BUILDER_MAX_MEASURES`` measures, and a ``BUILDER_TIMEOUT_MS``
-statement timeout per run.
+server-side: ``SCREEN`` or ``FILE`` say how many rows and groups, and there are
+at most ``BUILDER_MAX_MEASURES`` measures and a ``BUILDER_TIMEOUT_MS`` statement
+timeout per run. Amounts stay ``Decimal``: who shows or writes them makes text
+of them.
 """
 
 from __future__ import annotations
 
 import json
-from decimal import Decimal
-from typing import Any
+from dataclasses import dataclass
+from datetime import datetime
+from decimal import Decimal, InvalidOperation
+from typing import Any, Final
 
 from erp_core import errors
-from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
+from erp_core.sdk import EngineHandle, ReadSpec, ensure_any_grant, permission_bundle
 from erp_core.sdk.query import (
     OTHER_KEY,
     aggregate_sql,
     check_identifier,
     compile_list_filter,
-    date_groups,
+    filter_fields,
     link_labels,
     offset_placeholders,
     qualified,
@@ -47,16 +50,20 @@ from erp_core.sdk.query import (
     resolve_sort,
     row_to_document,
     strip_unreadable,
-    text_label,
 )
 
-from erp_reporting.query_reports import _jsonable
+from erp_reporting.exports import EXPORT_MAX_ROWS
+from erp_reporting.groups import bucket_label, in_order, label, report_text
+from erp_reporting.query_reports import cell_value
 
 __all__ = [
     "BUILDER_MAX_GROUPS",
     "BUILDER_MAX_MEASURES",
     "BUILDER_MAX_ROWS",
     "BUILDER_TIMEOUT_MS",
+    "FILE",
+    "SCREEN",
+    "Bounds",
     "run_builder",
     "validate_builder_definition",
 ]
@@ -66,6 +73,21 @@ BUILDER_MAX_ROWS = 1000
 BUILDER_MAX_GROUPS = 50
 BUILDER_MAX_MEASURES = 5
 BUILDER_TIMEOUT_MS = 10_000
+
+
+@dataclass(frozen=True, slots=True)
+class Bounds:
+    """How much of a report is read at most."""
+
+    #: Rows of a table whose definition sets no limit, and the most it may set.
+    usual_rows: int
+    rows: int
+    #: Groups with a line of their own; the rest is added up in one more.
+    groups: int
+
+
+SCREEN: Final = Bounds(usual_rows=200, rows=BUILDER_MAX_ROWS, groups=BUILDER_MAX_GROUPS)
+FILE: Final = Bounds(usual_rows=EXPORT_MAX_ROWS, rows=EXPORT_MAX_ROWS, groups=EXPORT_MAX_ROWS)
 
 _MEASURES: frozenset[str] = frozenset({"count", "sum", "avg", "min", "max"})
 
@@ -79,7 +101,7 @@ def _definition_error(message: str, field: str = "definition") -> errors.Validat
     return errors.ValidationError(message, field_errors=[{"field": field, "message": message}])
 
 
-def validate_builder_definition(definition: Any) -> dict[str, Any]:
+def validate_builder_definition(definition: Any, bounds: Bounds = SCREEN) -> dict[str, Any]:
     """Validate a builder definition object (400 with a field error)."""
     if not isinstance(definition, dict):
         raise _definition_error("Report definition must be an object")
@@ -126,7 +148,7 @@ def validate_builder_definition(definition: Any) -> dict[str, Any]:
     sort = definition.get("sort")
     if sort is not None and (not isinstance(sort, str) or not sort):
         raise _definition_error("Report definition 'sort' must be a field name")
-    limit = definition.get("limit", 200)
+    limit = definition.get("limit", bounds.usual_rows)
     if not isinstance(limit, int) or isinstance(limit, bool) or limit < 1:
         raise _definition_error("Report definition 'limit' must be a positive integer")
     return {
@@ -136,18 +158,25 @@ def validate_builder_definition(definition: Any) -> dict[str, Any]:
         "bucket": bucket,
         "measures": [dict(item) for item in measures],
         "sort": sort,
-        "limit": min(limit, BUILDER_MAX_ROWS),
+        "limit": min(limit, bounds.rows),
     }
 
 
 async def run_builder(
-    engine: EngineHandle, entity_key: str, definition: dict[str, Any]
+    engine: EngineHandle,
+    entity_key: str,
+    definition: dict[str, Any],
+    *,
+    language: str = "en",
+    bounds: Bounds = SCREEN,
 ) -> dict[str, Any]:
     """Run a validated builder definition as the caller (record rules apply)."""
-    cleaned = validate_builder_definition(definition)
+    cleaned = validate_builder_definition(definition, bounds)
     await engine.tx.connection.execute(f"SET LOCAL statement_timeout = '{BUILDER_TIMEOUT_MS}ms'")
     if cleaned["group_by"] is not None:
-        return await _run_grouped(engine, entity_key, cleaned)
+        return await _run_grouped(
+            engine, entity_key, cleaned, language=language, most=bounds.groups
+        )
     return await _run_table(engine, entity_key, cleaned)
 
 
@@ -225,6 +254,7 @@ async def _run_table(
     clauses, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
+    filtered = len(params)
     column_fields = set(spec.column_fields)
     select_names = [
         "custom",
@@ -263,12 +293,24 @@ async def _run_table(
     )
     overflow = len(rows) > cleaned["limit"]
     page = rows[: cleaned["limit"]]
+    total_rows = len(page)
+    if overflow:
+        total_rows = await engine.tx.connection.fetchval(
+            f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
+            f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)}""",
+            *params[:filtered],
+        )
+    numeric = await _numeric_columns(engine, bundle, cleaned["fields"])
     items = []
     for row in page:
         document = strip_unreadable(row_to_document(dict(row)), readable=readable)
-        for alias, name in linked.items():
-            document[name] = _jsonable(row[alias])
-        items.append({key: _jsonable(value) for key, value in document.items()})
+        document.update({name: row[alias] for alias, name in linked.items()})
+        items.append(
+            {
+                name: _amount(value) if name in numeric else cell_value(value)
+                for name, value in document.items()
+            }
+        )
     columns = [{"name": name, "label": name} for name in cleaned["fields"]]
     return {
         "entity": entity_key,
@@ -276,13 +318,47 @@ async def _run_table(
         "rows": items,
         "truncated": overflow,
         "total": len(items),
+        "total_rows": total_rows,
     }
 
 
+async def _numeric_columns(engine: EngineHandle, bundle: ReadSpec, names: list[str]) -> set[str]:
+    """The columns that hold numbers; a custom one arrives as text or as a float."""
+    found: set[str] = set()
+    targets = {field.name: field.target for field in bundle.entity.fields}
+    for name in names:
+        link, dot, leaf = name.partition(".")
+        spec = bundle.spec
+        if dot:
+            target = targets.get(link)
+            if target is None:  # pragma: no cover - the column was resolved before
+                continue
+            spec = (await read_spec(engine.tx, engine.tenant_id, target))[0].spec
+        declared = filter_fields(spec).get(leaf or link)
+        if declared is not None and declared.fieldtype in ("int", "decimal"):
+            found.add(name)
+    return found
+
+
+def _amount(value: Any) -> Any:
+    """A number as it was entered, decimals included."""
+    if not isinstance(value, str | float):
+        return value
+    try:
+        return Decimal(str(value))
+    except InvalidOperation:
+        return value
+
+
 async def _run_grouped(
-    engine: EngineHandle, entity_key: str, cleaned: dict[str, Any]
+    engine: EngineHandle, entity_key: str, cleaned: dict[str, Any], *, language: str, most: int
 ) -> dict[str, Any]:
-    """Group visible rows and reduce each group (aggregate path)."""
+    """Group visible rows and reduce each group (aggregate path).
+
+    ``most`` groups get a line of their own: the newest periods, else the
+    largest groups by the first measure, as on the cards of the start page.
+    All others are added up in the line "Other".
+    """
     bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key, alias=_BASE)
     spec = bundle.spec
     grants = await permission_bundle(engine, entity_key)
@@ -290,134 +366,163 @@ async def _run_grouped(
     readable = readable_names(
         grants, engine=engine, entity_key=entity_key, spec=spec, compiled=bundle.entity
     )
+    group_by = str(cleaned["group_by"])
     group_expr, group_type, is_date = resolve_group_field(
         entity_key=entity_key,
         spec=spec,
         readable=readable,
-        group_by=str(cleaned["group_by"]),
+        group_by=group_by,
         bucket=cleaned["bucket"],
     )
-    resolved: list[tuple[str, str | None]] = []
-    for item in cleaned["measures"] or [{"measure": "count"}]:
+    asked = cleaned["measures"] or [{"measure": "count"}]
+    selects: list[str] = []
+    for item in asked:
+        measure = str(item.get("measure", "count"))
         value = resolve_measure_field(
             entity_key=entity_key,
             spec=spec,
             readable=readable,
-            measure=str(item.get("measure", "count")),
+            measure=measure,
             field=item.get("field"),
         )
-        resolved.append((str(item.get("measure", "count")), value[0] if value else None))
-    selects: list[str] = []
-    totals: list[str] = []
-    having_parts: list[str] = []
-    for measure, value_expr in resolved:
-        group_select, total_select, having = aggregate_sql(measure, value_expr)
-        selects.append(group_select)
-        totals.append(total_select)
-        if having is not None:
-            having_parts.append(having)
+        # Its HAVING is not for here: it would drop a whole group because one
+        # of the measures has nothing to work on.
+        reduced = aggregate_sql(measure, value[0] if value else None)[0]
+        selects.append(_average_sql(reduced) if measure == "avg" else reduced)
     select_list = ", ".join(f"{part} AS v{i}" for i, part in enumerate(selects))
     clauses, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
-    having = " AND ".join(having_parts) if having_parts else "TRUE"
     where = " AND ".join(clauses)
+    # The records without a date come first, or a limit would cut them off
+    # unseen. They take none of the places.
+    order = "1 DESC NULLS FIRST" if is_date else "2 DESC NULLS LAST, 1 ASC NULLS LAST"
     # NOTE: no user input reaches SQL here: the group expression comes
     # from the aggregate resolver (quoted identifiers from metadata) and
     # every value travels as a bound parameter.
     rows = await engine.tx.connection.fetch(
         f'SELECT {group_expr} AS gkey, {select_list} FROM {qualified(bundle)} AS "_base"'
         f' WHERE "_base".tenant_id = $1 AND {where}'
-        f" GROUP BY 1 HAVING {having} ORDER BY 1 ASC NULLS LAST"
+        f" GROUP BY 1 ORDER BY {order}"
         f" LIMIT ${len(params) + 1}",
         *params,
-        BUILDER_MAX_GROUPS + 1,
+        most + 2,
     )
-    overflow = len(rows) > BUILDER_MAX_GROUPS
-    kept = rows[:BUILDER_MAX_GROUPS]
-    keys = [None if row["gkey"] is None else str(row["gkey"]) for row in kept]
-    link_names: dict[str, str] = {}
-    if group_type == "link":
-        target: str | None = None
-        for field in bundle.entity.fields:
-            if field.name == cleaned["group_by"]:
-                target = field.target
-                break
-        if target is not None:
-            link_names = await link_labels(
-                engine, target_key=target, keys=[key for key in keys if key is not None]
-            )
+    places = most + 1 if is_date and rows and rows[0]["gkey"] is None else most
+    kept = rows[:places]
+    overflow = len(rows) > places
     if is_date:
-        dated = [{"gkey": row["gkey"], "gval": row["v0"]} for row in kept]
-        groups = date_groups(rows=dated, bucket=str(cleaned.get("bucket") or "month"))
-        values = [
-            [float(row[f"v{i}"]) if row[f"v{i}"] is not None else None for row in kept]
-            for i in range(len(resolved))
-        ]
-        dated_groups = []
-        for index, group in enumerate(groups):
-            dated_groups.append(
-                {
-                    **group,
-                    "values": [
-                        values[i][index] if index < len(values[i]) else None
-                        for i in range(len(resolved))
-                    ],
-                }
-            )
-        groups = dated_groups
+        groups = _periods(kept, bucket=group_type, language=language)
     else:
-        groups = []
-        for row in kept:
-            key = None if row["gkey"] is None else str(row["gkey"])
-            groups.append(
-                {
-                    "key": key,
-                    "label": text_label(field_type=str(group_type), key=key, link_names=link_names),
-                    "value": _number_or_none(row["v0"]),
-                    "values": [_number_or_none(row[f"v{i}"]) for i in range(len(resolved))],
-                }
-            )
-        if overflow:
-            groups.append(
-                {
-                    "key": OTHER_KEY,
-                    "label": "Other",
-                    "value": None,
-                    "values": [None for _ in resolved],
-                    "other": True,
-                }
-            )
+        keys = [str(row["gkey"]) for row in kept if row["gkey"] is not None]
+        target = next(
+            (field.target for field in bundle.entity.fields if field.name == group_by), None
+        )
+        names: dict[str, str] = {}
+        if group_type == "link" and target is not None:
+            names = await link_labels(engine, target_key=target, keys=keys)
+        groups = [
+            _group(key, label(group_type, key, names, language), row)
+            for row in kept
+            for key in [None if row["gkey"] is None else str(row["gkey"])]
+        ]
+        groups.sort(key=lambda group: in_order(group["key"], group["label"]))
+    if overflow:
+        condition, value = _not_among(
+            group_expr, [row["gkey"] for row in kept], is_date=is_date, mark=f"${len(params) + 1}"
+        )
+        rest = await engine.tx.connection.fetchrow(
+            f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'
+            f' WHERE "_base".tenant_id = $1 AND {where}'
+            f" AND {condition}",
+            *params,
+            value,
+        )
+        other = _group(OTHER_KEY, report_text("reporting.groups.other", language), rest, first=0)
+        groups.append({**other, "other": True})
     total_rows = await engine.tx.connection.fetchval(
         f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
         f' WHERE "_base".tenant_id = $1 AND {where}',
         *params,
     )
+    measures = [
+        {"measure": str(item.get("measure", "count")), "field": item.get("field")} for item in asked
+    ]
     return {
         "entity": entity_key,
-        "group_by": cleaned["group_by"],
-        "measures": [
-            {
-                "measure": measure,
-                "field": cleaned["measures"][i].get("field") if cleaned["measures"] else None,
-            }
-            for i, (measure, _) in enumerate(resolved)
-        ],
+        "group_by": group_by,
+        "measures": measures,
         "groups": groups,
+        **_as_table(group_by, measures, groups),
         "truncated": overflow,
         "total_rows": int(total_rows or 0),
     }
 
 
-def _number_or_none(value: Any) -> int | float | None:
-    if value is None:
-        return None
-    if isinstance(value, bool):
-        return int(value)
-    if isinstance(value, int):
-        return value
-    if isinstance(value, float):
-        return value
-    if isinstance(value, Decimal):
-        return float(value)
-    return float(value)
+def _group(key: str | None, name: str, row: Any, *, first: int = 1) -> dict[str, Any]:
+    """One line; its measures are the columns of ``row`` from ``first`` on."""
+    values = [_measured(value) for value in list(row)[first:]]
+    return {"key": key, "label": name, "value": values[0], "values": values}
+
+
+def _periods(rows: list[Any], *, bucket: str, language: str) -> list[dict[str, Any]]:
+    """The lines of a report by date, the oldest first and the undated last."""
+    dated: list[tuple[datetime, Any]] = [
+        (row["gkey"], row) for row in rows if row["gkey"] is not None
+    ]
+    dated.sort(key=lambda item: item[0])
+    return [
+        *(
+            _group(start.date().isoformat(), bucket_label(start, bucket, language), row)
+            for start, row in dated
+        ),
+        *(
+            _group(None, report_text("reporting.groups.not_set", language), row)
+            for row in rows
+            if row["gkey"] is None
+        ),
+    ]
+
+
+def _not_among(group_expr: str, keys: list[Any], *, is_date: bool, mark: str) -> tuple[str, Any]:
+    """The condition for the records of no group in ``keys``, and its value for ``mark``."""
+    known = [key for key in keys if key is not None]
+    if is_date:  # The newest have a line, so the others are older.
+        return f"{group_expr} < {mark}", min(known)
+    unset = "" if None in keys else f" OR {group_expr} IS NULL"
+    return f"(NOT ({group_expr} = ANY({mark})){unset})", known
+
+
+def _as_table(
+    group_by: str, measures: list[dict[str, Any]], groups: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The groups as ``columns`` and ``rows``, the shape of every other report.
+
+    Files are written from it. A measure is called as on the screen (``sum(total)``).
+    """
+    names = [group_by]
+    for item in measures:
+        name = f"{item['measure']}({item['field']})" if item["field"] else str(item["measure"])
+        while name in names:  # A field may be called ``count``, a measure be asked for twice.
+            name += "_"
+        names.append(name)
+    return {
+        "columns": [{"name": name, "label": name} for name in names],
+        "rows": [
+            dict(zip(names, [group["label"], *group["values"]], strict=True)) for group in groups
+        ],
+    }
+
+
+def _measured(value: Any) -> int | Decimal | None:
+    """An exact number without the zeros the database adds: ``3.5``, not ``3.5000000000000000``."""
+    if not isinstance(value, Decimal):
+        return None if value is None else int(value)
+    text = format(value, "f")
+    return Decimal(text.rstrip("0").rstrip(".") if "." in text else text)
+
+
+def _average_sql(average: str) -> str:
+    """The average to 15 digits, what a spreadsheet keeps, but never less than cents."""
+    whole = f"length(trunc(abs({average}))::text)"
+    return f"ROUND({average}, GREATEST(2, 15 - {whole}))"

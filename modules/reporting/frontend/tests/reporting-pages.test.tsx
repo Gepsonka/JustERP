@@ -58,6 +58,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -98,6 +99,8 @@ describe("ReportBuilderPage", () => {
       fields: ["widget_name"],
       filters: { field: "status", op: "=", value: "Active" },
     });
+    // Nobody asked for a limit, so the file has all records.
+    expect(definition).not.toHaveProperty("limit");
     expect(await screen.findByText("Acme")).toBeInTheDocument();
   });
 
@@ -149,6 +152,31 @@ describe("ReportViewerPage", () => {
         {},
         { timeout: 3000 },
       ),
+    ).toBeInTheDocument();
+  });
+
+  it("says how much of a report is in its file", async () => {
+    vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(() => undefined);
+    stubFetch((url) => {
+      if (url.includes("/run/query/")) return { ...PAYLOAD, can_export: true };
+      if (url.endsWith("/runs")) return { run_id: "run-1", status: "pending" };
+      if (url.endsWith("/runs/run-1"))
+        return { run_id: "run-1", status: "done", total_rows: 200, found_rows: 260 };
+      if (url.endsWith("/download")) return { download_url: "http://files.example/1" };
+      return { reports: [] };
+    });
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
+    expect(
+      await screen.findByText("The file has 200 of 260 records.", {}, { timeout: 3000 }),
     ).toBeInTheDocument();
   });
 

@@ -21,6 +21,7 @@ from zoneinfo import ZoneInfo
 from babel import Locale
 from babel.core import UnknownLocaleError
 from babel.dates import format_date as _babel_date
+from babel.dates import format_skeleton as _babel_skeleton
 from babel.dates import format_time as _babel_time
 from babel.lists import format_list as _babel_list
 from babel.numbers import (
@@ -44,6 +45,7 @@ __all__ = [
     "format_datetime",
     "format_integer",
     "format_list",
+    "format_month",
     "format_number",
     "format_percent",
     "format_relative_time",
@@ -122,6 +124,11 @@ def format_date(value: Any, *, locale: str, style: str = "medium") -> str:
     """Format a date (``Intl.DateTimeFormat(locale, {dateStyle: style})``)."""
     moment = _coerce_datetime(value)
     return _babel_date(moment, format=style, locale=supported_locale(locale))
+
+
+def format_month(value: Any, *, locale: str) -> str:
+    """A month of a year (``Intl`` with ``{month: "short", year: "numeric"}``)."""
+    return _babel_skeleton("yMMM", _coerce_datetime(value), locale=supported_locale(locale))
 
 
 def format_time(value: Any, *, locale: str, style: str = "short") -> str:

@@ -1007,51 +1007,55 @@ async def _run_rows_scope(
     if clause is not None:
         inner_where += f" AND {clause}"
         inner_params.extend(record_params)
-    limit_pos = len(bound) + len(inner_params) + 1
     # NOTE: the wrapper references only quoted identifiers from validated
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
-    query = (
+    visible = (
         f"SELECT r.* FROM ({sql}) r"
         f' WHERE r."{column}" IN ('
         f"SELECT e.id FROM {qualified(entity_bundle)} e"
-        f" WHERE e.tenant_id = $1 AND {inner_where}"
-        f") LIMIT ${limit_pos}"
+        f" WHERE e.tenant_id = $1 AND {inner_where})"
     )
-    rows = await engine.tx.connection.fetch(query, *bound, *inner_params, QUERY_MAX_ROWS + 1)
-    overflow = len(rows) > QUERY_MAX_ROWS
-    page = rows[:QUERY_MAX_ROWS]
-    return {
-        "report": report.key,
-        "columns": [{"name": name, "label": name} for name in report.columns],
-        "rows": [{key: _jsonable(value) for key, value in dict(row).items()} for row in page],
-        "truncated": overflow,
-        "total": len(page),
-    }
+    return await _first_rows(engine, report, visible, [*bound, *inner_params])
 
 
 async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
     """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
+    return await _first_rows(engine, report, f"SELECT r.* FROM ({sql}) r", bound)
+
+
+async def _first_rows(
+    engine: EngineHandle, report: QueryReport, query: str, bound: list[Any]
+) -> dict[str, Any]:
+    """The rows of ``query`` up to the cap, and how many there are in all.
+
+    Callers pass the whole statement: `tools/ci/check_tenant_sql.py` can't read
+    one that is put together from parts.
+    """
     rows = await engine.tx.connection.fetch(
-        f"SELECT * FROM ({sql}) r LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
+        f"SELECT * FROM ({query}) shown LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
     )
     overflow = len(rows) > QUERY_MAX_ROWS
     page = rows[:QUERY_MAX_ROWS]
+    total_rows = len(page)
+    if overflow:
+        total_rows = await engine.tx.connection.fetchval(
+            f"SELECT COUNT(*) FROM ({query}) counted", *bound
+        )
     return {
         "report": report.key,
         "columns": [{"name": name, "label": name} for name in report.columns],
-        "rows": [{key: _jsonable(value) for key, value in dict(row).items()} for row in page],
+        "rows": [{key: cell_value(value) for key, value in dict(row).items()} for row in page],
         "truncated": overflow,
         "total": len(page),
+        "total_rows": total_rows,
     }
 
 
-def _jsonable(value: Any) -> Any:
-    """Serialize numerics as strings where the REST API does (§20)."""
-    if isinstance(value, Decimal):
-        return str(value)
+def cell_value(value: Any) -> Any:
+    """A database value as plain data; a ``Decimal`` stays one until it is written."""
     if isinstance(value, UUID):
         return str(value)
     if isinstance(value, datetime | date):
