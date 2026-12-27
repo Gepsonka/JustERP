@@ -171,7 +171,7 @@ class AnonymizingError(Exception):
 
 
 @asynccontextmanager
-async def _short_lock_wait(connection: Any, wait: str = _LOCK_WAIT) -> AsyncIterator[None]:
+async def _short_lock_wait(connection: Any, wait: str) -> AsyncIterator[None]:
     """Inside, a statement that waits too long for a lock raises :class:`AnonymizingError`.
 
     That undoes what happened inside, and the setting with it.
@@ -196,7 +196,7 @@ async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
     each other.
     """
     try:
-        async with _short_lock_wait(connection):
+        async with _short_lock_wait(connection, _LOCK_WAIT):
             await connection.execute(f"{_GATE_SQL} FOR SHARE", tenant_id)
     except AnonymizingError as exc:
         busy = errors.ConflictError(
@@ -284,7 +284,7 @@ async def take_input(connection: Any, *, tenant_id: UUID, print_id: UUID) -> Non
     the worker holds, but once it took the input, no file may appear any more.
     Until its run has ended nobody knows whether it did: :class:`AnonymizingError`.
     """
-    async with _short_lock_wait(connection):
+    async with _short_lock_wait(connection, _LOCK_WAIT):
         taken = await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
     if taken is None:
         raise PrintStoppedError
@@ -307,7 +307,7 @@ async def end_print(
         tenant_id=tenant_id,
     )
     with contextlib.suppress(AnonymizingError):
-        async with _short_lock_wait(connection):
+        async with _short_lock_wait(connection, _LOCK_WAIT):
             await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
 
 

@@ -159,6 +159,9 @@ async def notify_on_submit(event: object, ctx: object) -> None: ...
 
 - `@job` runs on demand (queues: `default`, `long`, `events`,
   `webhooks`).
+- `long` is for jobs of many minutes. A tenant has one job of each name running
+  there, and tenants take turns. Declare `bulk=True` for work nobody waits for at
+  the screen: it leaves a place free for other jobs. Scheduled jobs are bulk.
 - A job normally runs inside one database transaction (`ctx.connection`).
   A job that waits for another server declares `transaction=False`: it holds no
   connection and opens short transactions with

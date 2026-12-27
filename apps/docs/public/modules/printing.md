@@ -44,15 +44,15 @@ refuses become spaces.
 
 Every print ends, one way or the other:
 
-| What you read                               | What happened, and what helps                                                                                                                                        |
-| ------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                                                                    |
-| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                                                              |
-| The print needs too much memory             | The document, or the batch, is too large or its images are. Print fewer documents at once, or simplify the format.                                                   |
-| The program that makes the PDF stopped      | It crashed on this document. Try again; if it happens again, simplify the format.                                                                                    |
-| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                                                             |
-| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes.                                              |
-| The print waited too long or was stopped    | No worker took it for 30 minutes, or the worker died: check that the worker runs. Or a person was anonymized meanwhile, or the module was switched off. Print again. |
+| What you read                               | What happened, and what helps                                                                                                                                                              |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| The print format does not fit this document | The template uses something the document does not have. Correct it in the editor.                                                                                                          |
+| The print took too long                     | Rendering passed its time limit. Print fewer documents at once, or simplify the format.                                                                                                    |
+| The print needs too much memory             | The document, or the batch, is too large or its images are. Print fewer documents at once, or simplify the format.                                                                         |
+| The program that makes the PDF stopped      | It crashed on this document. Try again; if it happens again, simplify the format.                                                                                                          |
+| PDF printing is not set up                  | The server has no PDF backend or no file storage. See [Limits](#limits).                                                                                                                   |
+| The file could not be made or stored        | Three attempts failed (two for a batch), usually because the file storage was out of reach. Try again in a few minutes.                                                                    |
+| The print waited too long or was stopped    | No worker took it for 30 minutes (3 hours for a batch), or the worker died: check that the worker runs. Or a person was anonymized meanwhile, or the module was switched off. Print again. |
 
 A failed or stuck print never blocks the document: printing it again starts a
 new one.
@@ -248,8 +248,8 @@ is the whole mechanism.
 - Finished PDFs download from a link that expires after five minutes; asking
   for the job again gives a new one.
 - What a print shows is kept only until the print ends, and never in the change
-  history. That takes at most about 40 minutes while the worker and the
-  scheduler run; when they are down, it waits until they are back. The finished
+  history. That takes at most about 40 minutes, for a batch about 3 hours, while
+  the worker and the scheduler run; when they are down, it waits until they are back. The finished
   PDF stays in the file storage, a failed print leaves no file there.
 - PDF rendering needs file storage configured by the operator; when it
   is missing, printing reports itself unavailable instead of queueing
@@ -270,11 +270,19 @@ is the whole mechanism.
   | Make the PDF                | 2.5 minutes for a print, 13 minutes for a batch | 2 GiB   | 200 MB               |
   | Clean the HTML of a preview | 10 seconds                                      | 512 MiB | 20 MB                |
 
-- Three of these processes run at once in each worker and each API container, and
-  one for each tenant. A preview that finds no place within 3 seconds says so;
-  a print waits for its turn.
-- A normal document takes about 200 MiB, a batch of 500 invoices about 1 GiB. The
-  worker makes one print at a time, so give its container room for one PDF. The
+- Three of these processes run at once in each worker and each API container. A
+  preview that finds no place within 3 seconds says so; a print waits for its turn.
+- A tenant has one single print and one batch or list in the making at a time; the
+  next ones follow in order. So nobody waits for a colleague's batch to print one
+  document. Tenants take turns: whoever has nothing in the making comes first,
+  however much another tenant asked for.
+- Batches never take the last place of a worker, and neither do single prints. A
+  worker with `CHILD_PROCESSES=1` has only one place, so there a single print
+  waits for a batch.
+- A batch that cannot be made in time is refused at once: more than about 45,000
+  lines, or 30,000 with 500 documents. Print it in parts.
+- A normal document takes about 200 MiB, a batch of 500 invoices about 1 GiB. A
+  worker makes up to three at a time, so give its container room for three PDFs. The
   API needs up to 512 MiB for each place. On a small server, lower
   `PRINTING_PDF_MEMORY_MB` or `CHILD_PROCESSES`
   ([Configuration](../deployment/self-hosting.md#configuration)).

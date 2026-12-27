@@ -185,14 +185,13 @@ only). Both PDF backends resolve only `data:` image URIs.
    through the single read path (`read_document`: record rules, field
    permissions, 404 for hidden or foreign rows), puts what it shows in
    `print_input`, and reuses or inserts the job row. A live job that waited longer than
-   `prints.WAIT_MINUTES` (30) is ended first instead of being reused.
-2. The same transaction emits `printing.render_requested` to
-   `events.outbox`. The outbox is the handoff by design: the event
-   commits with the job row, and only the worker consumes the job queue
-   (`erp_core.data.components`).
-3. The dispatcher moves the event to the `default` queue; the runner
-   dedupes by `event_id` and invokes `render_pdf(event, ctx)` with a
-   300 s timeout inside the job's tenant transaction.
+   `prints.WAIT_MINUTES` (30; `BATCH_WAIT_MINUTES`, 180, for a batch) is ended first instead of being reused.
+2. The same transaction puts a message for the job `printing.render_pdf` on the
+   `long` queue (`prints.queue_print`), so there is one exactly when the job row is
+   there. A batch or list does the same for `printing.render_batch`.
+3. A worker takes it when it is the tenant's turn (see
+   [Who waits for whom](#who-waits-for-whom)) and calls `render_pdf(ctx, job_id)`
+   with a 300 s timeout inside the job's tenant transaction.
 4. The handler claims the row (`queued → rendering`; a redelivery finds
    no `queued` row and renders nothing twice), renders HTML through
    the sandbox with the recorded version of the format, has a child process make
@@ -201,17 +200,43 @@ only). Both PDF backends resolve only `data:` image URIs.
    so the name is in no table and goes with the file, and
    ends the job (`end_print`), which also deletes its input.
 
+### Who waits for whom
+
+Printing decides none of this: it says that a batch is `bulk` work and a single
+print is not. The rules belong to the `long` queue
+([Architecture §13.3](/root/ARCHITECTURE#133-background-jobs)):
+
+| Rule                                                                                              | Holds for              |
+| ------------------------------------------------------------------------------------------------- | ---------------------- |
+| A tenant has one single print and one batch or list running, never more                           | the whole installation |
+| A tenant with nothing running comes first, then the one whose last start is longest ago           | the whole installation |
+| Three jobs run at once (`CHILD_PROCESSES`); batches leave one place free, and so do single prints | each worker            |
+
+- With a batch of its own running, a tenant's single print comes after the work
+  of tenants with nothing running.
+- With `CHILD_PROCESSES=1` a worker has one place for everything, so a print waits
+  for a batch. Run a second worker then.
+- After a worker died, its prints count as running until their lease ends (a
+  minute); then another worker makes them.
+
+**A batch that would take too long is refused** when it is asked for, with 400 and
+`printing.error.request_too_large`. `batches.most_rows_in_time` allows for 0.4 s
+for each document and 0.01 s for each table row, together 500 of the 800 seconds
+an attempt has: about 48,000 rows in 45 documents. Invoices of 1,000 lines took that long on a
+slow server, and a third of it on a fast one. A template that needs far more for a row can still
+reach the limit; the batch ends as `too_heavy` then.
+
 ### Every print ends
 
-| `error`          | When                                                                                                                                 | Tried again               |
-| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------ | ------------------------- |
-| `template_error` | the template or the PDF backend cannot render this document                                                                          | no                        |
-| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout, or a template its own limit             | no                        |
-| `out_of_memory`  | a child process passed its memory limit, or made more than it may return                                                             | no                        |
-| `crashed`        | a child process ended without an answer                                                                                              | no                        |
-| `unavailable`    | no PDF backend, or no storage configured                                                                                             | no                        |
-| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`, or no free place for a child process               | yes; the last one ends it |
-| `expired`        | it waited longer than `WAIT_MINUTES` (no worker, a lost event, or a worker killed mid-attempt), or `printing.end_waiting` stopped it | —                         |
+| `error`          | When                                                                                                                                           | Tried again               |
+| ---------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------- |
+| `template_error` | the template or the PDF backend cannot render this document                                                                                    | no                        |
+| `too_heavy`      | an attempt passed `_PRINT_SECONDS` / `_BATCH_SECONDS`, which are below the runner's timeout, or a template its own limit                       | no                        |
+| `out_of_memory`  | a child process passed its memory limit, or made more than it may return                                                                       | no                        |
+| `crashed`        | a child process ended without an answer                                                                                                        | no                        |
+| `unavailable`    | no PDF backend, or no storage configured                                                                                                       | no                        |
+| `no_file`        | anything else, such as storage that refuses or stays silent for `_STORE_SECONDS`, or no free place for a child process                         | yes; the last one ends it |
+| `expired`        | it waited longer than `WAIT_MINUTES` or `BATCH_WAIT_MINUTES` (no worker, or a worker killed mid-attempt), or `printing.end_waiting` stopped it | —                         |
 
 A preview and saving a format answer with the same texts
 (`rendering.stopped_problem`). Without a PDF backend or storage, asking for a
@@ -247,10 +272,12 @@ print shows.
   database connection. So a print request gives up after two seconds
   (`_LOCK_WAIT`) with a 409, `details.reason` = `anonymizing`, which the print
   button words in the person's language.
-- A worker gives up after two seconds too: when it claims a print, and before it
-  stores the file (`take_input`). It raises `TryLaterError`, which is no failed
-  attempt: the print is made again about 15 seconds later, until the run has
-  ended it or it has waited for `WAIT_MINUTES`.
+- A worker that claims a held print does not wait at all (`_CLAIM_WAIT`), so held
+  prints take no place from other tenants. It raises `TryLaterError`, which is no
+  failed attempt: the print looks again after a quarter of the time it has waited,
+  between 2 and 60 seconds, until the run has ended it or it has waited too long.
+- Before it stores the file (`take_input`) the worker waits up to two seconds. A
+  print cut off there is made again about 15 seconds later.
 - A print that failed ends at once, also during a run. When `end_print` cannot
   delete the input within two seconds, it leaves that to the run, or to the
   clean-up if the run fails.
@@ -288,8 +315,10 @@ A batch reads its documents, their rows and the titles of their links together
 (`documents.read_in_pages`, on `read_documents` of the SDK), with the rights each
 would be read with alone. A page has up to 200 documents and about 20,000 table
 rows; a document with more rows is a page of its own. The rows are counted
-before they are read: more than 250,000 in all cannot fit into a request and are
-refused by the count. Sizes are checked after each page, so a selection that is
+before they are read: more than can be printed in time
+([Who waits for whom](#who-waits-for-whom)) are refused by the count. Reading alone,
+as before a finished batch is handed out, may take 250,000. From the second page on, the documents are
+read again right before their rows, so both show the same state. Sizes are checked after each page, so a selection that is
 too large never is in memory as a whole.
 So 200 invoices take as many queries as 20, just under 60, and the status of the
 finished batch about 25. `test_invoicing_print_people.py` holds both numbers.
@@ -335,20 +364,21 @@ other half, inside the child. What the runner promises:
   around it, and so can a flaw in a C library, such as the one that reads fonts.
 - **Its memory is limited** with `RLIMIT_AS`. macOS ignores that limit, so there
   a thread in the child watches its size.
-- **Three run at once** in one worker or API process, and one for each tenant.
-  So a tenant with heavy previews waits for itself and not everybody for it. Only
-  three tenants with heavy work at the same moment keep a fourth waiting.
+- **Three run at once** in one worker or API process, and one for each tenant and
+  kind of work (`ChildCaller.kind`). So a tenant with heavy previews waits for
+  itself and not everybody for it. Only three tenants with heavy work at the same
+  moment keep a fourth waiting.
 - **Nobody waits long.** Who gets no place in time gets `ChildBusyError`. A person
   waits 3 seconds, then the answer is a 409 with `details.reason` = `busy`. The
-  worker waits 5 seconds, then the print comes back later, which is no failed
-  attempt.
+  worker starts no more jobs than it has places. Should one be missing anyway for
+  5 seconds, the print comes back later, which is no failed attempt.
 - **Errors do not quote.** A child names the type of an exception, never its
   text, because that can repeat the document. Before a log it is cut to 100 plain
   characters.
 
 `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` change the number of places and
-the memory of `_pdf_child.py`. The worker makes one print at a time, so it needs
-room for one PDF; the API makes none, and needs 512 MiB for each place.
+the memory of `_pdf_child.py`. The worker makes up to three PDFs at a time, so it
+needs room for three; the API makes none, and needs 512 MiB for each place.
 
 A child per print costs about half a second, nearly all of it for loading
 WeasyPrint; the layout of a normal page takes less than 0.1 s. That is why one

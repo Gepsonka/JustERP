@@ -292,6 +292,16 @@ def test_a_limit_can_be_set_and_a_mistake_does_no_harm(
     assert child_process.limit_from_env("CHILD_PROCESSES", 3) == limit
 
 
+def test_a_limit_too_small_to_work_with_is_raised(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("MOST_MEMORY", "20")
+    assert child_process.limit_from_env("MOST_MEMORY", 2048, least=256) == 256
+    assert "MOST_MEMORY is too small: using 256" in caplog.text
+    monkeypatch.setenv("MOST_MEMORY", "600")
+    assert child_process.limit_from_env("MOST_MEMORY", 2048, least=256) == 600
+
+
 async def test_the_number_of_places_can_be_set(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:

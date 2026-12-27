@@ -766,6 +766,17 @@ def test_compose_lets_the_worker_drain_before_the_kill() -> None:
     assert dev["services"]["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
 
 
+def test_compose_passes_the_limits_of_heavy_work_on() -> None:
+    """Issue #522: what an operator sets in ``.env`` reaches the containers."""
+    services = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )["services"]
+    for name in ("api", "worker"):
+        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-3}"
+    memory = services["worker"]["environment"]["PRINTING_PDF_MEMORY_MB"]
+    assert memory == "${PRINTING_PDF_MEMORY_MB:-2048}"
+
+
 def test_compose_module_store_is_fixed_and_shared() -> None:
     """Both backend containers mount the same store at the image's fixed path."""
     rendered = yaml.safe_load(

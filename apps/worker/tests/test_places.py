@@ -251,15 +251,17 @@ async def test_the_turn_survives_the_worker(office: Office) -> None:
 
 
 async def test_nobody_gets_a_second_place_while_another_company_waits(office: Office) -> None:
+    """Also when the other one's last turn was later."""
     await office.ask(A, BATCH, "a batch")
-    await office.ask(B, PRINT, "b print")
     async with office.worker(places=2):
-        await office.until("start a batch", "start b print")
+        await office.until("start a batch")
+        await office.ask(B, PRINT, "b1")
+        await office.until("start b1")
         await office.ask(A, PRINT, "a print")
-        await office.ask(C, PRINT, "c print")
-        office.let_go("b print", "c print", "a print")
+        await office.ask(B, PRINT, "b2")
+        office.let_go("b1", "b2", "a print")
         await office.until("end a print")
-        assert office.started() == ["a batch", "b print", "c print", "a print"]
+        assert office.started() == ["a batch", "b1", "b2", "a print"]
         office.let_go("a batch")
 
 

@@ -1359,7 +1359,12 @@ async def rebuild_stock_balances(ctx, warehouse_id: str): ...
 async def nightly_reorder_check(ctx): ...
 ```
 
-- **Queues:** `default`, `long` (imports, PDFs, month-end), `events`, `webhooks`, operated by `erp_core.queue` (§6.7) over one plain table pair per queue.
+- **Queues:** `default`, `long` (prints and the fetching of exchange rates), `events`, `webhooks`, operated by `erp_core.queue` (§6.7) over one plain table pair per queue.
+- **One at a time, or shared places:** a worker runs the messages of a queue one after the other, for all tenants together, so slow work on `default` holds up everybody. `long` is shared out instead (`erp_worker.places`, `erp_core.queue.claim_in_turn`):
+  - In the whole installation a tenant has one job of each name running. The next job belongs to a tenant with nothing running, then to the one whose last start is longest ago (`queue.turns`), then it is the oldest. All of this is in tables, read under a row lock of the queue, so it holds between workers and after a crash; a dead worker's jobs count as running until their lease ends.
+  - Each worker runs up to `CHILD_PROCESSES` jobs. Bulk jobs (`@job(bulk=True)`, and scheduled ones) leave one place free for jobs somebody waits for, and the other way round. With one place there is nothing to leave free.
+  - A job with `transaction=False` mostly waits for another server: it needs no place, and one of them runs beside the others.
+  - Today prints and batches share the places; fetching exchange rates needs none. Exports, imports and anonymizations do not run on `long`, so prints and they do not hold each other up there.
 - **Tenant context** is serialized with the job, so jobs run with the same isolation as requests.
 - **Transactions:** a job runs inside one engine transaction. A job that waits for another server declares `transaction=False`, holds no connection while it waits and opens short transactions with `ctx.transaction()`; it must be idempotent.
 - **Delivery is at least once.** A claim is a lease on the message (`WORKER_VISIBILITY_TIMEOUT_SECONDS`): the worker checks and renews it before each start and while the job runs, on a new connection if the old one breaks, and archives the message in one transaction with its next attempt or dead letter. A job still runs twice when a worker dies, blocks its event loop or loses the database for longer than the lease, so jobs are idempotent; an `event_id` makes a job's database changes apply once.

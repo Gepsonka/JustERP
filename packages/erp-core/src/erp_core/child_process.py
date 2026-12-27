@@ -148,11 +148,16 @@ def child_places() -> int:
     return limit_from_env("CHILD_PROCESSES", _PLACES)
 
 
-def limit_from_env(name: str, default: int) -> int:
-    """The whole number above zero in an environment variable, or ``default``."""
+def limit_from_env(name: str, default: int, *, least: int = 1) -> int:
+    """The whole number above zero in an environment variable, or ``default``.
+
+    One below ``least`` counts as ``least``, because nothing would work with it.
+    """
     given = os.environ.get(name, "").strip()
     if given.isdecimal() and int(given) > 0:
-        return int(given)
+        if int(given) < least:
+            logger.warning("%s is too small: using %d", name, least)
+        return max(int(given), least)
     if given:
         logger.warning("%s is not a whole number above zero: using %d", name, default)
     return default
