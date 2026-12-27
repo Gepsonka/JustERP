@@ -26,7 +26,7 @@ fields:
   - name: rate
     type: currency
     label: Rate
-    options: { unit_price: true }
+    options: { unit_price: true, currency_field: parent.currency_code }
 
   - name: discount_percent
     type: percent
@@ -41,6 +41,7 @@ fields:
   - name: amount
     type: currency
     label: Amount
+    options: { currency_field: parent.currency_code }
 
 checks:
   - name: ck_quotation_line_qty_positive

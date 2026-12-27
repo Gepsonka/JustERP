@@ -28,18 +28,20 @@ fields:
   - name: rate
     type: currency
     label: Rate
-    options: { unit_price: true }
+    options: { unit_price: true, currency_field: parent.currency_code }
     column: { default: 0 }
 
   - name: amount
     type: currency
     label: Amount
+    options: { currency_field: parent.currency_code }
     read_only: true
     column: { default: 0 }
 
   - name: tax_amount
     type: currency
     label: Tax
+    options: { currency_field: parent.currency_code }
     description: Line tax as in the tax breakdown, computed by the server
     read_only: true
 
