@@ -24,11 +24,15 @@ modules, and module defaults. `my-env-values.yaml` is yours: the public URL
 (`publicUrl`, which the sidecar issues tokens for as `<publicUrl>/auth`),
 S3, host, TLS, the sidecar's SMTP relay. The ingress routes `/api` to the
 api, `/auth` to the sidecar's public listener and everything else to the
-web app. The sidecar's internal listener and the api's internal listener
+web app. Keep the `/api` and `/auth` paths if you change `ingress.hosts`: the
+web app's own nginx forwards them only under Compose. The sidecar's internal listener and the api's internal listener
 (token claims for the sidecar, Service `<release>-api-internal`) stay inside
 the cluster. Because the api's internal listener runs in each api process,
 api pods run one worker process each: scale with replicas, not workers.
-See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
+The chart mounts a writable `/run` and `/var/cache/nginx` into the web pods, so
+they also run with a read-only file system. Their nginx looks for the Compose
+names `api` and `auth` and logs every few seconds that it can't find them; on
+Kubernetes that means nothing. See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
 for the full values reference.
 
 ## Database
@@ -105,6 +109,9 @@ longer and should not be restarted by a deploy.
 
 The api and the workers log to stderr (`kubectl logs`); `logLevel` (default
 `INFO`) sets the level.
+
+To withdraw a signing key at once, see
+[Withdrawing a signing key](self-hosting.md#withdrawing-a-signing-key).
 
 ## Upgrade
 

@@ -355,6 +355,21 @@ def create_app(
             language=language,
         )
 
+    @app.exception_handler(errors.ServiceUnavailable)
+    async def service_unavailable_handler(
+        request: Request, exc: errors.ServiceUnavailable
+    ) -> JSONResponse:
+        language = _handler_language(request)
+        return problem_response(
+            503,
+            "service_unavailable",
+            problem_title("service_unavailable", language),
+            detail=localize_detail(exc, language=language),
+            retry_after=exc.retry_after,
+            headers={"Retry-After": str(exc.retry_after)},
+            language=language,
+        )
+
     @app.exception_handler(errors.ValidationError)
     async def validation_handler(request: Request, exc: errors.ValidationError) -> JSONResponse:
         language = _handler_language(request)

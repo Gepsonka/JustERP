@@ -138,3 +138,23 @@ class FeatureUnavailable(DomainError):
             self.details["provider"] = provider
         if reason is not None:
             self.details["reason"] = reason
+
+
+class ServiceUnavailable(DomainError):
+    """A service the request needs does not answer right now; HTTP 503.
+
+    Nothing was carried out, and the same request can work after
+    ``retry_after`` seconds. A missing feature is :class:`FeatureUnavailable`.
+    """
+
+    def __init__(
+        self,
+        message: str,
+        path: str | None = None,
+        *,
+        retry_after: int,
+        code: str | None = None,
+        params: dict[str, Any] | None = None,
+    ) -> None:
+        super().__init__(message, path, code=code, params=params)
+        self.retry_after = retry_after
