@@ -145,7 +145,11 @@ def test_reset_without_a_host_follows_pghost(monkeypatch: pytest.MonkeyPatch) ->
     assert require_local_database("postgresql://u:p@/justerp") == "justerp"
 
 
-def test_reset_asks_before_dropping_and_aborts_on_no(runner: CliRunner) -> None:
+def test_reset_asks_before_dropping_and_aborts_on_no(
+    runner: CliRunner, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    # The developer's own would be named in the question instead of the derived one.
+    monkeypatch.delenv("IDENTITY_DATABASE_URL", raising=False)
     # Port 1 on loopback: nothing listens, so a connection attempt would fail loudly.
     result = runner.invoke(
         app,

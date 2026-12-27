@@ -32,6 +32,7 @@ import hmac
 import os
 from collections.abc import AsyncIterator, Iterable, Mapping
 from contextlib import asynccontextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from datetime import datetime
 from http import HTTPStatus
@@ -345,6 +346,11 @@ class SidecarIdentityDirectory:
         return revoked
 
 
+#: The sidecar of the running :func:`use_sidecar` block. Every task has its own,
+#: so blocks that overlap in one process don't take each other's.
+_chosen: ContextVar[IdentityDirectory | None] = ContextVar("erp_chosen_sidecar", default=None)
+
+
 class _Slot:
     directory: IdentityDirectory | None = None
     client: SidecarClient | None = None
@@ -387,21 +393,24 @@ async def use_sidecar(base_url: str, internal_secret: str) -> AsyncIterator[None
     """Read sign-in data from this sidecar inside the block, whatever the environment says.
 
     For commands that take the sidecar's address as an option: the kernel
-    write hooks then ask the same sidecar as the command itself. The
-    directory in place before is restored, and the pool closed, afterwards.
+    write hooks then ask the same sidecar as the command itself. It holds for
+    the task that enters the block and the ones started inside. The pool is
+    closed afterwards.
     """
-    previous = _Slot.directory
     client = SidecarClient(base_url, internal_secret)
-    _Slot.directory = SidecarIdentityDirectory(client)
+    token = _chosen.set(SidecarIdentityDirectory(client))
     try:
         yield
     finally:
-        _Slot.directory = previous
+        _chosen.reset(token)
         await client.aclose()
 
 
 def get_identity_directory() -> IdentityDirectory:
-    """The installed directory, else the sidecar from ``AUTH_INTERNAL_URL``/``_SECRET``."""
+    """The one of :func:`use_sidecar`, the installed one, or the environment's sidecar."""
+    chosen = _chosen.get()
+    if chosen is not None:
+        return chosen
     if _Slot.directory is not None:
         return _Slot.directory
     client = sidecar_client()
