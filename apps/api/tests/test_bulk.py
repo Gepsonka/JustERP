@@ -316,7 +316,14 @@ async def test_bulk_non_atomic_returns_per_item_results(seed: dict[str, Any]) ->
     assert {item["company_name"] for item in listed.json()["items"]} == {"Kept", "Also kept"}
 
 
-@pytest.mark.parametrize("wrong", [{"company_name": "a\x00b"}, {"company_name\ud800": "x"}])
+@pytest.mark.parametrize(
+    "wrong",
+    [
+        {"company_name": "a\x00b"},
+        {"company_name\ud800": "x"},
+        {"company_name": "a\x00b", "notes": "x" * 100_000},
+    ],
+)
 async def test_text_that_cant_be_stored_is_the_answer_of_its_own_item(
     seed: dict[str, Any], wrong: dict[str, Any]
 ) -> None:

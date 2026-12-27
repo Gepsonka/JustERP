@@ -67,7 +67,7 @@ from erp_api.resource.write import (
     patch_document,
     reject_singleton_resource,
 )
-from erp_api.text_input import checks_its_items
+from erp_api.text_input import checks_its_items, refuse_unstorable_value
 
 router = APIRouter(
     prefix="/api/v1/resource", tags=["resource"], dependencies=[Depends(require_rate_limit)]
@@ -195,6 +195,7 @@ async def bulk_resources(
     if replay is not None:
         return replay_response(await readable_replay(engine, entity, replay))
     body = await _json_body(request)
+    refuse_unstorable_value({name: value for name, value in body.items() if name != "items"})
     mode = body.get("mode")
     items = body.get("items")
     if not isinstance(mode, str) or not isinstance(items, list):
