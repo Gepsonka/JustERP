@@ -274,7 +274,7 @@ export function AppShell(): JSX.Element {
   const [tenantOpen, setTenantOpen] = useState(false);
   const shownToastIds = useRef(new Set<string>());
 
-  // A module's page made something and cannot tell what (issue #550).
+  // A module's page made something and cannot tell what: lead to it.
   const queryClient = useQueryClient();
   useEffect(() => {
     connectRecordPages(({ entity, id }) => {
