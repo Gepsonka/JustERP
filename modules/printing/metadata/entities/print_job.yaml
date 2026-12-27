@@ -69,7 +69,7 @@ fields:
 # `printing.print_input` until the job ends.
 internal_columns:
   - { name: format_id, type: link, target: printing.PrintFormat, required: true }
-  - { name: shown_fields, type: json, default: [] } # names only: the file needs a right to each
+  - { name: shown_fields, type: json, default: [] } # no values: the file needs a right to each
   - { name: requested_by, type: uuid }
   - { name: pdf_key, type: data }
   - { name: pdf_size, type: int }

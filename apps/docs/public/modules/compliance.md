@@ -11,7 +11,7 @@ there is no export route, anonymization wizard, or retention job
 ## What it exports (and what it leaves out)
 
 The full export contains every row of every enabled module's tables
-plus the non-entity tenant tables (customizations, module enablement,
+plus the non-entity tenant tables (customizations, deleted custom fields, module enablement,
 roles and memberships, counters, invitations, notifications, print logs,
 transfer jobs, webhook deliveries), the tenant row itself and its member
 users. Deliberately NOT exported (listed in the manifest under
@@ -49,7 +49,7 @@ Fields that hold personal data carry `personal_data: true` in entity
 YAML (default `false`); module patches may set it and tenant custom
 fields may declare it. The metadata serves it on the compiled field
 (`GET /api/v1/meta/{entity}`), and the anonymization job replaces
-exactly those values. Flag names, emails, phones and addresses where
+those values, and removes what deleted custom fields left behind. Flag names, emails, phones and addresses where
 they are personal — never business keys, amounts, or ledger dimensions.
 
 ## For module authors
@@ -59,7 +59,8 @@ they are personal — never business keys, amounts, or ledger dimensions.
 - Exports read your tables through the tenant scope, so nothing special
   is needed — but keep tenant data in entity tables (never side tables
   outside the metadata) or the export cannot see it.
-- Anonymization only rewrites `personal_data` columns through the
+- Anonymization only rewrites `personal_data` fields and removes the values of
+  deleted custom fields, through the
   single exception in the kernel's lifecycle write hooks; ledger
   amounts and non-personal columns stay immutable by construction. If your entity stores personal data
   in free-text bodies or snapshots (comments, rendered PDFs, payloads),

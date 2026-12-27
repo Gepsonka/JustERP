@@ -42,6 +42,9 @@ uses:
   - feature: purchasing.invoice_sources
     fallback: skip
     reason: Create Purchase Invoices from Purchase Orders and Purchase Receipts only when the Purchasing module is enabled (orders, receipts and their lines are read through the service)
+  - feature: printing.formats
+    fallback: skip
+    reason: Default print formats for invoices ship as module data, seeded through the printing format service
 # Stable top-level prefix for the conversion actions (ARCHITECTURE.md
 # §9.11): the module router mounts here in addition to
 # /api/v1/m/invoicing so the paths the web client uses never change.

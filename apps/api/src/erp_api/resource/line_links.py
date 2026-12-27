@@ -115,7 +115,7 @@ async def _stored_rows(
         parent_id=UUID(str(current["id"])),
         parent_field=table_field,
     )
-    return {row["id"]: _row_to_document(row) for row in rows}
+    return {row["id"]: _row_to_document(row, child.spec) for row in rows}
 
 
 def _named_lines(

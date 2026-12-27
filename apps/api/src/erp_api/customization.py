@@ -31,6 +31,15 @@ from erp_core.metadata.compiler import (
     get_compiled_entity,
     invalidate_cached_entity,
 )
+from erp_core.metadata.custom_fields import (
+    OldValues,
+    check_new_field,
+    field_deleted,
+    old_values,
+    one_field_per_name,
+    refuse_existing,
+    start_clearing,
+)
 from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
 from erp_core.tables import CUSTOMIZATION
 from fastapi import Depends, status
@@ -85,6 +94,8 @@ class CustomFieldCreate(BaseModel):
     in_list_view: bool = False
     in_filter: bool | None = None
     help_text: str | None = None
+    #: Left out, it is on if the field brings back values of one that had it on.
+    personal_data: bool | None = None
 
 
 class CustomFieldPatch(BaseModel):
@@ -98,6 +109,33 @@ class CustomFieldPatch(BaseModel):
     in_list_view: bool | None = None
     in_filter: bool | None = None
     help_text: str | None = None
+    personal_data: bool | None = None
+
+
+class CustomFieldValuesResponse(BaseModel):
+    """The values stored under one custom field name, whether the field exists or not."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: Records with a value, those in the trash and cancelled ones included.
+    records: int
+    #: The type of the deleted field the values come from; null while the field
+    #: exists, and when nobody knows.
+    deleted_type: str | None = None
+    #: The values are being cleared; ``records`` still have one.
+    clearing: bool = False
+    #: The deleted field held personal data. A field that brings the values
+    #: back does too, unless it is created with ``personal_data: false``.
+    personal_data: bool = False
+
+
+class ClearCustomFieldValues(BaseModel):
+    """Body for clearing the values of a deleted custom field."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    #: The number of records the administrator confirmed. 409 if it changed.
+    records: int
 
 
 class CustomFieldResponse(BaseModel):
@@ -113,6 +151,8 @@ class CustomFieldResponse(BaseModel):
     in_list_view: bool = False
     in_filter: bool = False
     help_text: str | None = None
+    #: Anonymizing a record removes the field's value.
+    personal_data: bool = False
     orphaned: bool = False
 
 
@@ -207,23 +247,29 @@ def _check_type(field_type: Any) -> str:
     return field_type
 
 
+def _choices_key(options: dict[str, Any]) -> str:
+    """Where ``options`` has the choices; a file may call them ``options`` too."""
+    return "options" if "options" in options and "choices" not in options else "choices"
+
+
 def _payload_to_response(payload: dict[str, Any], *, orphaned: bool = False) -> CustomFieldResponse:
     options = payload.get("options")
     choices: list[str] | None = None
     if isinstance(options, dict):
-        raw_choices = options.get("choices", options.get("options"))
+        raw_choices = options.get(_choices_key(options))
         if isinstance(raw_choices, list) and all(isinstance(item, str) for item in raw_choices):
             choices = [str(item) for item in raw_choices]
     description = payload.get("description")
     return CustomFieldResponse(
         name=str(payload.get("name")),
         type=str(payload.get("type")),
-        label=str(payload.get("label")),
+        label=str(payload.get("label") or payload.get("name")),
         options=choices,
         required=bool(payload.get("required", False)),
         in_list_view=bool(payload.get("in_list_view", False)),
         in_filter=bool(payload.get("in_filter", False)),
         help_text=str(description) if isinstance(description, str) and description else None,
+        personal_data=bool(payload.get("personal_data", False)),
         orphaned=orphaned,
     )
 
@@ -239,10 +285,37 @@ def _response_to_payload(
         "required": response.required,
         "in_list_view": response.in_list_view,
         "in_filter": response.in_filter,
+        "personal_data": response.personal_data,
     }
     if response.help_text is not None:
         payload["description"] = response.help_text
     return payload
+
+
+def _edited(
+    payload: dict[str, Any], current: CustomFieldResponse, body: CustomFieldPatch
+) -> dict[str, Any]:
+    """``payload`` with the changes of ``body``; a value it already has is not checked."""
+    wanted = {
+        name: value
+        for name, value in body.model_dump(exclude_none=True).items()
+        if value != getattr(current, name)
+    }
+    if "in_list_view" in wanted and body.in_filter is None:
+        wanted["in_filter"] = wanted["in_list_view"]
+    stored = {**payload, **wanted}
+    if "label" in wanted:
+        stored["label"] = _clean_label(wanted["label"])
+    if "options" in wanted:
+        old = payload.get("options") or {}
+        choices = _clean_select_options(current.type, wanted["options"])
+        stored["options"] = {**old, _choices_key(old): choices}
+    if "help_text" in wanted:
+        text = _clean_help_text(stored.pop("help_text"))
+        stored["description"] = text
+        if text is None:
+            del stored["description"]
+    return stored
 
 
 async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
@@ -335,7 +408,10 @@ async def list_custom_fields(
     status_code=status.HTTP_201_CREATED,
     summary="Add a tenant custom field",
     responses={
-        400: {"description": "Invalid name, type, label, or options."},
+        400: {
+            "description": "Invalid name, type, label, or options, or records have values of"
+            " a deleted field of this name with another type."
+        },
         403: {"description": "Missing the Tenant Admin role."},
         404: {"description": "Unknown entity."},
     },
@@ -343,7 +419,12 @@ async def list_custom_fields(
 async def create_custom_field(
     entity: str, body: CustomFieldCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> CustomFieldResponse:
-    """Create one tenant custom field; it merges into metadata on next read."""
+    """Create one tenant custom field; it merges into metadata on next read.
+
+    Records can still have values of a deleted field of the same name. With the
+    same type they come back. With another type the field is refused (400, with
+    ``details.old_values``) until they are cleared.
+    """
     await _require_admin(entity, ctx, tx)
     document = await _compiled_for_customization(entity, ctx, tx)
     existing = {field.name for field in document.fields}
@@ -362,6 +443,7 @@ async def create_custom_field(
         in_list_view=in_list_view,
         in_filter=in_filter,
         help_text=_clean_help_text(body.help_text),
+        personal_data=body.personal_data is True,
     )
     stored = _response_to_payload(response)
     # Write-time validation through the shared kind registry (same function
@@ -371,16 +453,26 @@ async def create_custom_field(
     validate_customization_payload(
         _CUSTOMIZATION_KIND, stored, source=f"custom field {name!r} on {entity!r}"
     )
-    await insert(
+    personal = await check_new_field(
         tx.connection,
-        CUSTOMIZATION,
-        {
-            "target": entity,
-            "kind": _CUSTOMIZATION_KIND,
-            "payload": json.dumps(stored),
-            "created_by": _created_by(ctx),
-        },
+        tenant_id=UUID(ctx.tenant_id),
+        entity_key=entity,
+        name=name,
+        fieldtype=field_type,
     )
+    if personal and body.personal_data is None:
+        response.personal_data = stored["personal_data"] = True
+    with one_field_per_name(name):
+        await insert(
+            tx.connection,
+            CUSTOMIZATION,
+            {
+                "target": entity,
+                "kind": _CUSTOMIZATION_KIND,
+                "payload": json.dumps(stored),
+                "created_by": _created_by(ctx),
+            },
+        )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return response
 
@@ -402,12 +494,17 @@ async def update_custom_field(
     ctx: CurrentContext,
     tx: TransactionContext,
 ) -> CustomFieldResponse:
-    """Update label, options, required, list visibility, or help text."""
+    """Change what the body names; everything else stays as it is stored.
+
+    A configuration file can set more on a field than this API knows, so the
+    stored definition is edited, never written anew.
+    """
     await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     row = await tx.connection.fetchrow(
         "select id, payload from meta.customization"
-        " where tenant_id = $4::uuid and target = $1 and kind = $2 and payload->>'name' = $3",
+        " where tenant_id = $4::uuid and target = $1 and kind = $2 and payload->>'name' = $3"
+        " for update",
         entity,
         _CUSTOMIZATION_KIND,
         field_name,
@@ -419,42 +516,15 @@ async def update_custom_field(
     if payload is None:
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     current = _payload_to_response(payload)
-    label = _clean_label(body.label) if body.label is not None else current.label
-    if body.options is not None:
-        options = _clean_select_options(current.type, body.options)
-    else:
-        options = current.options
-        if current.type == "select" and not options:
-            raise _field_error("options", "select fields need a non-empty options list")
-    in_list_view = (
-        bool(body.in_list_view) if body.in_list_view is not None else current.in_list_view
-    )
-    if body.in_filter is not None:
-        in_filter = bool(body.in_filter)
-    elif body.in_list_view is not None:
-        in_filter = in_list_view
-    else:
-        in_filter = current.in_filter
-    updated = CustomFieldResponse(
-        name=current.name,
-        type=current.type,
-        label=label,
-        options=options,
-        required=bool(body.required) if body.required is not None else current.required,
-        in_list_view=in_list_view,
-        in_filter=in_filter,
-        help_text=_clean_help_text(body.help_text)
-        if body.help_text is not None
-        else current.help_text,
-    )
+    stored = _edited(payload, current, body)
     await update(
         tx.connection,
         CUSTOMIZATION,
         row["id"],
-        {"payload": json.dumps(_response_to_payload(updated)), "updated_at": NOW},
+        {"payload": json.dumps(stored), "updated_at": NOW},
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return updated
+    return _payload_to_response(stored)
 
 
 @router.delete(
@@ -469,16 +539,18 @@ async def update_custom_field(
 async def delete_custom_field(
     entity: str, field_name: str, ctx: CurrentContext, tx: TransactionContext
 ) -> None:
-    """Remove the customization row; ``custom`` values stay in the JSONB.
+    """Remove the field; the records keep their values, and its index is dropped.
 
+    Creating a field with the same name and type brings the values back.
     Refused while a workflow state locks the field.
     """
     await _require_admin(entity, ctx, tx)
     before = await _compiled_for_customization(entity, ctx, tx)
     # The JSON payload predicate is a read; the rows it finds are deleted by id.
     matched = await tx.connection.fetch(
-        "select id from meta.customization where tenant_id = $4::uuid"
-        " and target = $1 and kind = $2 and payload->>'name' = $3",
+        "select id, payload from meta.customization where tenant_id = $4::uuid"
+        " and target = $1 and kind = $2 and payload->>'name' = $3 order by created_at, id"
+        " for update",
         entity,
         _CUSTOMIZATION_KIND,
         field_name,
@@ -487,6 +559,13 @@ async def delete_custom_field(
     if not matched:
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     await delete_where(tx.connection, CUSTOMIZATION, {"id": In([item["id"] for item in matched])})
+    await field_deleted(
+        tx.connection,
+        tenant_id=UUID(ctx.tenant_id),
+        entity_key=entity,
+        field=_coerce_payload(matched[0]["payload"]) or {},
+        actor=_created_by(ctx),
+    )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     after = await _compiled_for_customization(entity, ctx, tx)
     if after.workflow_problem is not None and before.workflow_problem is None:
@@ -496,6 +575,76 @@ async def delete_custom_field(
             f"custom field {field_name!r} is locked by the approval workflow of {entity!r}:"
             " remove the lock in the workflow designer first",
         )
+
+
+def _values_response(old: OldValues) -> CustomFieldValuesResponse:
+    return CustomFieldValuesResponse(
+        records=old.records,
+        deleted_type=old.fieldtype,
+        clearing=old.clearing,
+        personal_data=old.personal_data,
+    )
+
+
+@router.get(
+    "/{entity}/custom-fields/{field_name}/values",
+    response_model=CustomFieldValuesResponse,
+    summary="Count the records with a value under a custom field name",
+    responses={
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity."},
+    },
+)
+async def count_custom_field_values(
+    entity: str, field_name: str, ctx: CurrentContext, tx: TransactionContext
+) -> CustomFieldValuesResponse:
+    """How many records have a value, for a field that exists or was deleted."""
+    await _require_admin(entity, ctx, tx)
+    await _compiled_for_customization(entity, ctx, tx)
+    return _values_response(
+        await old_values(
+            tx.connection, tenant_id=UUID(ctx.tenant_id), entity_key=entity, name=field_name
+        )
+    )
+
+
+@router.post(
+    "/{entity}/custom-fields/{field_name}/clear-values",
+    response_model=CustomFieldValuesResponse,
+    summary="Clear the values of a deleted custom field",
+    responses={
+        400: {"description": "The field exists; delete it first."},
+        403: {"description": "Missing the Tenant Admin role."},
+        404: {"description": "Unknown entity."},
+        409: {"description": "Another number of records has a value now."},
+    },
+)
+async def clear_custom_field_values(
+    entity: str,
+    field_name: str,
+    body: ClearCustomFieldValues,
+    ctx: CurrentContext,
+    tx: TransactionContext,
+) -> CustomFieldValuesResponse:
+    """Remove a deleted field's values from every record, for good.
+
+    A small number is done at once. Otherwise the worker goes on in the
+    background: the answer says how many records are left.
+    """
+    await _require_admin(entity, ctx, tx)
+    document = await _compiled_for_customization(entity, ctx, tx)
+    if any(field.name == field_name for field in document.fields):
+        refuse_existing(entity, field_name)
+    return _values_response(
+        await start_clearing(
+            tx.connection,
+            tenant_id=UUID(ctx.tenant_id),
+            entity_key=entity,
+            name=field_name,
+            records=body.records,
+            actor=_created_by(ctx),
+        )
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -1329,16 +1478,25 @@ async def discard_customization(
     except ValueError:
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}") from None
     # The entity-scope check is a read; the row it finds is deleted by id.
-    in_scope = await tx.connection.fetchval(
-        "select id from meta.customization where tenant_id = $3::uuid and id = $1"
-        " and (target = $2 or target like $2 || '.%')",
+    in_scope = await tx.connection.fetchrow(
+        "select id, target, kind, payload from meta.customization"
+        " where tenant_id = $3::uuid and id = $1"
+        " and (target = $2 or target like $2 || '.%') for update",
         row_id,
         entity,
         ctx.tenant_id,
     )
     if in_scope is None:
         raise errors.NotFound(f"Unknown customization {customization_id!r} on {entity!r}")
-    await delete(tx.connection, CUSTOMIZATION, in_scope)
+    await delete(tx.connection, CUSTOMIZATION, in_scope["id"])
+    if in_scope["kind"] == _CUSTOMIZATION_KIND:
+        await field_deleted(
+            tx.connection,
+            tenant_id=UUID(ctx.tenant_id),
+            entity_key=str(in_scope["target"]),
+            field=_coerce_payload(in_scope["payload"]) or {},
+            actor=_created_by(ctx),
+        )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
 
 

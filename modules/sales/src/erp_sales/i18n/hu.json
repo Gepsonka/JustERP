@@ -116,5 +116,10 @@
   "sales.SalesOrder.views.form.sec_lines.label": "Tételek",
   "sales.SalesOrder.views.form.sec_totals.label": "Összegek",
   "sales.SalesOrder.views.form.sec_notes.label": "Megjegyzések",
+  "sales.print.delivery_note": "Szállítólevél",
+  "sales.print.order_date": "Rendelés dátuma",
+  "sales.print.quotation": "Árajánlat",
+  "sales.print.sales_order": "Értékesítési rendelés",
+  "sales.print.valid_until": "Érvényes eddig",
   "sales.nav.section.sales": "Értékesítés"
 }

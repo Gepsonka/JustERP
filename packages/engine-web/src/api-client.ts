@@ -16,6 +16,7 @@ import type {
   CustomField,
   CustomFieldCreate,
   CustomFieldPatch,
+  CustomFieldValues,
   CustomizationItem,
   CustomizationPreview,
   Document,
@@ -969,6 +970,30 @@ export function createApiClient(opts: ApiClientOptions) {
       request<CustomField>(`/api/v1/meta/${entity}/custom-fields/${name}`, {
         method: "PATCH",
         body: JSON.stringify(patch),
+      }),
+
+    /** How many records have a value under a custom field name (#482). */
+    customFieldValues: (
+      entity: string,
+      name: string,
+      options?: { signal?: AbortSignal },
+    ): Promise<CustomFieldValues> =>
+      request<CustomFieldValues>(`/api/v1/meta/${entity}/custom-fields/${name}/values`, {
+        signal: options?.signal,
+      }),
+
+    /**
+     * Remove the values of a deleted custom field for good (#482). `records` is
+     * the number the user confirmed; 409 when it changed.
+     */
+    clearCustomFieldValues: (
+      entity: string,
+      name: string,
+      records: number,
+    ): Promise<CustomFieldValues> =>
+      request<CustomFieldValues>(`/api/v1/meta/${entity}/custom-fields/${name}/clear-values`, {
+        method: "POST",
+        body: JSON.stringify({ records }),
       }),
 
     /** Deactivate a custom field; stored values stay in the JSONB (#13). */

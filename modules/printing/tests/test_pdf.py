@@ -297,6 +297,6 @@ def test_a_layout_error_does_not_look_like_a_missing_backend(
     def _broken(*_: object, **__: object) -> None:
         raise RuntimeError("cannot lay this out")
 
-    monkeypatch.setattr(weasyprint.HTML, "write_pdf", _broken)
+    monkeypatch.setattr(weasyprint.HTML, "render", _broken)
     with pytest.raises(RuntimeError, match="lay this out"):
         WeasyPrintPdfRenderer().render_pdf("<p>x</p>", PageOptions())

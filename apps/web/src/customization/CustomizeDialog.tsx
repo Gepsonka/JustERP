@@ -1,4 +1,10 @@
-import { fieldLabel, useI18n, useIsTenantAdmin, type CustomField } from "@justerp/engine";
+import {
+  fieldLabel,
+  useI18n,
+  useIsTenantAdmin,
+  type CustomField,
+  type CustomFieldPatch,
+} from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -20,13 +26,15 @@ import {
   TabsTrigger,
 } from "@justerp/ui";
 import { Pencil, Settings2, Trash2 } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useRef, useState, type JSX } from "react";
 import {
   useCreateCustomField,
   useCustomFields,
+  useCustomFieldValues,
   useDeleteCustomField,
   useUpdateCustomField,
 } from "../engine/customFields.js";
+import { keepMovedFocus } from "../views/keepMovedFocus.js";
 import { CustomFieldForm, type CustomFieldSubmit } from "./CustomFieldForm.js";
 import { FieldManager } from "./FieldManager.js";
 import { FormLayoutEditor } from "./FormLayoutEditor.js";
@@ -58,41 +66,22 @@ export function CustomizeDialog({
   const [tab, setTab] = useState("add");
   const [editing, setEditing] = useState<CustomField | null>(null);
   const [deleting, setDeleting] = useState<CustomField | null>(null);
+  const deleteButton = useRef<HTMLButtonElement | null>(null);
   const createField = useCreateCustomField(entity);
   const updateField = useUpdateCustomField(entity);
   const deleteField = useDeleteCustomField(entity);
+  const stored = useCustomFieldValues(entity, deleting?.name ?? null);
   const fields = fieldsQuery.data ?? [];
 
-  function submit(values: CustomFieldSubmit): Promise<unknown> {
+  function submit(values: CustomFieldSubmit, patch: CustomFieldPatch): Promise<unknown> {
     if (editing === null) {
-      return createField
-        .mutateAsync({
-          name: values.name,
-          type: values.type,
-          label: values.label,
-          options: values.options,
-          required: values.required,
-          in_list_view: values.in_list_view,
-          help_text: values.help_text,
-        })
-        .then(() => setTab("fields"));
+      return createField.mutateAsync(values).then(() => setTab("fields"));
     }
     const name = editing.name;
-    return updateField
-      .mutateAsync({
-        name,
-        patch: {
-          label: values.label,
-          options: values.options,
-          required: values.required,
-          in_list_view: values.in_list_view,
-          help_text: values.help_text,
-        },
-      })
-      .then(() => {
-        setEditing(null);
-        setTab("fields");
-      });
+    return updateField.mutateAsync({ name, patch }).then(() => {
+      setEditing(null);
+      setTab("fields");
+    });
   }
 
   function startEdit(field: CustomField): void {
@@ -116,7 +105,7 @@ export function CustomizeDialog({
             <DialogTitle>{t("custom.dialog.title", { label: entityLabel })}</DialogTitle>
             <DialogDescription>{t("custom.dialog.hint")}</DialogDescription>
           </DialogHeader>
-          <Tabs value={tab} onValueChange={setTab}>
+          <Tabs value={tab} onValueChange={setTab} className="min-w-0">
             <TabsList>
               <TabsTrigger value="add">
                 {editing === null ? t("custom.fields.add") : t("custom.fields.edit")}
@@ -130,6 +119,7 @@ export function CustomizeDialog({
             <TabsContent value="add">
               <CustomFieldForm
                 key={editing?.name ?? "new"}
+                entity={entity}
                 editing={editing}
                 pending={pending}
                 onSubmit={submit}
@@ -186,7 +176,10 @@ export function CustomizeDialog({
                         size="icon"
                         aria-label={t("custom.dialog.deactivate_field", { name: field.name })}
                         disabled={deleteField.isPending}
-                        onClick={() => setDeleting(field)}
+                        onClick={(event) => {
+                          deleteButton.current = event.currentTarget;
+                          setDeleting(field);
+                        }}
                       >
                         <Trash2 className="size-4" aria-hidden="true" />
                       </Button>
@@ -217,16 +210,34 @@ export function CustomizeDialog({
         </DialogContent>
       </Dialog>
       <AlertDialog open={deleting !== null} onOpenChange={(next) => !next && setDeleting(null)}>
-        <AlertDialogContent>
+        <AlertDialogContent
+          onCloseAutoFocus={(event) => {
+            if (!keepMovedFocus(event) && deleteButton.current?.isConnected) {
+              event.preventDefault();
+              deleteButton.current.focus();
+            }
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {t("custom.dialog.deactivate_title", { label: deleting?.label ?? "" })}
             </AlertDialogTitle>
             <AlertDialogDescription>{t("custom.dialog.deactivate_hint")}</AlertDialogDescription>
+            {stored.isSuccess && (
+              <p className="text-sm font-medium">
+                {t("custom.dialog.deactivate_count", { count: stored.data.records })}
+              </p>
+            )}
+            {stored.isLoading && (
+              <p role="status" className="text-sm text-muted-foreground">
+                {t("custom.dialog.deactivate_counting")}
+              </p>
+            )}
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>{t("access.common.cancel")}</AlertDialogCancel>
             <AlertDialogAction
+              disabled={stored.isLoading}
               onClick={() => {
                 if (deleting !== null) {
                   deleteField.mutate(deleting.name, { onSuccess: () => setDeleting(null) });

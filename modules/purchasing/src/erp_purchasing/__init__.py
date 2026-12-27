@@ -16,7 +16,7 @@ from erp_purchasing import api as purchasing_api
 from erp_purchasing import hooks as purchasing_hooks
 from erp_purchasing.api import ORDER, RECEIPT, router
 from erp_purchasing.approval import SETTINGS
-from erp_purchasing.fixtures import ensure_default_formats
+from erp_purchasing.fixtures import DEFAULT_FORMATS, ensure_default_formats
 from erp_purchasing.invoice_sources import INVOICE_SOURCES_SERVICE, InvoiceSourcesService
 
 __all__ = ["ORDER", "RECEIPT", "PurchasingModule", "module", "router"]
@@ -37,6 +37,8 @@ class PurchasingModule(Module):
         # receipts as invoice sources through it (issue #348).
         ctx.features.provide(INVOICE_SOURCES_SERVICE)
         ctx.services.provide(INVOICE_SOURCES_SERVICE, InvoiceSourcesService())
+        # Printing asks for them when a tenant enables it after this module.
+        ctx.services.provide("print_formats.purchasing", DEFAULT_FORMATS)
         ctx.hooks.register(
             purchasing_hooks.ORDER,
             "before_validate",

@@ -57,6 +57,7 @@ from erp_core.kernel.document_guards import (
     registered_document_table,
     unregister_document_table,
 )
+from erp_core.metadata import custom_fields
 from erp_core.modules.activation import EnablePlan
 from erp_core.modules.errors import ModuleActivationError
 from erp_core.modules.lifecycle import apply_enable_plan, run_upgrade_for_tenant
@@ -1188,3 +1189,87 @@ async def test_a_version_bump_batch_costs_a_fixed_number_of_statements(
         counts.append(await _statements(raw, tenants[0], write))
     assert counts[0] == counts[1]
     assert counts[0] <= 3  # plus the batch's one audit INSERT (#357)
+
+
+# ---------------------------------------------------------------------------
+# Values of deleted custom fields (issue #482)
+# ---------------------------------------------------------------------------
+async def _forget_field(conn: TenantConnection, entity: str, name: str) -> None:
+    await custom_fields.field_deleted(
+        conn,
+        tenant_id=conn.tenant_id,
+        entity_key=entity,
+        field={"name": name, "type": "data"},
+        actor=None,
+    )
+
+
+async def _clear(conn: TenantConnection, entity: str, name: str, records: int) -> int:
+    left = await custom_fields.start_clearing(
+        conn, tenant_id=conn.tenant_id, entity_key=entity, name=name, records=records, actor=None
+    )
+    return left.records
+
+
+async def test_clearing_reaches_documents_and_lines_in_every_state(
+    conn: TenantConnection,
+) -> None:
+    for status in (0, 1, 2):
+        row = await _doc(conn, custom=json.dumps({"grade": "a", "other": "x"}))
+        await insert(conn, LINE, {**_line(row), "custom": json.dumps({"grade": "a"})})
+        for step in range(1, status + 1):
+            row = await _set(conn, row, docstatus=step)
+    for entity, table, rest in (
+        ("t358.Doc", "t358.doc", {"other": "x"}),
+        ("t358.DocLine", "t358.doc_line", {}),
+    ):
+        await _forget_field(conn, entity, "grade")
+        assert await _clear(conn, entity, "grade", 3) == 0
+        rows = await conn.fetch(
+            f"SELECT custom FROM {table} WHERE tenant_id = $1",  # noqa: S608 fixed names
+            conn.tenant_id,
+        )
+        assert [json.loads(row["custom"]) for row in rows] == [rest] * 3
+
+
+async def test_only_values_of_deleted_fields_may_go_from_a_submitted_document(
+    conn: TenantConnection,
+) -> None:
+    immutable = "Cannot change t358.doc document: it is submitted and immutable"
+    row = await _doc(conn, docstatus=1, custom=json.dumps({"grade": "a", "other": "x"}))
+    without = json.dumps({"other": "x"})
+    assert await _refusal(_set(conn, row, custom=without)) == immutable  # a live field's
+    await _forget_field(conn, "t358.Doc", "grade")
+    assert await _refusal(_set(conn, row, custom=without, title="new")) == immutable
+    assert await _refusal(_set(conn, row, custom="{}")) == immutable
+    changed = json.dumps({"grade": "b", "other": "x"})
+    assert await _refusal(_set(conn, row, custom=changed)) == immutable
+    row = await _set(conn, row, custom=without)
+    assert json.loads(row["custom"]) == {"other": "x"}
+
+
+async def test_anonymization_may_remove_custom_values_no_field_has(conn: TenantConnection) -> None:
+    """Together with personal data, though nobody remembers a deleted field of that name."""
+    immutable = "Cannot change t358.doc document: it is submitted and immutable"
+    values = {"nickname": "n", "gone": "g", "live": "x"}
+    await conn.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        ' VALUES ($1, \'t358.Doc\', \'custom_field\', \'{"name": "live", "type": "data"}\')',
+        conn.tenant_id,
+    )
+    row = await _doc(conn, docstatus=1, secret="s", custom=json.dumps(values))
+    scrubbed = {"secret": "***", "custom": json.dumps({"nickname": "***", "live": "x"})}
+    assert await _refusal(_set(conn, row, **scrubbed)) == immutable
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.Doc', true)")
+    for wrong in ({"nickname": "***", "gone": "other", "live": "x"}, {"nickname": "***"}):
+        assert await _refusal(_set(conn, row, custom=json.dumps(wrong))) == immutable
+    row = await _set(conn, row, **scrubbed)
+    assert json.loads(row["custom"]) == {"nickname": "***", "live": "x"}
+
+    parent = await _doc(conn)
+    line = await insert(conn, LINE, _line(parent, contact="c", custom=json.dumps({"gone": "g"})))
+    await _set(conn, parent, docstatus=1)
+    await conn.execute("SELECT set_config('app.anonymize_entity', 't358.DocLine', true)")
+    after = await update(conn, LINE, line["id"], {"contact": "***", "custom": "{}"})
+    assert after is not None
+    assert json.loads(after["custom"]) == {}

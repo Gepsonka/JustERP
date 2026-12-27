@@ -315,6 +315,7 @@ _TABLES = (
     "printing.print_format",
     "compliance.anonymization_log",
     "compliance.anonymization_run",
+    "crm.contact",
     "crm.customer",
     "core.naming_counter",
     "events.outbox",

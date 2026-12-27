@@ -11,6 +11,10 @@ deliveries, print-job snapshots and rendered PDFs, outbox event payloads,
 comment and free-text bodies, earlier compliance exports until retention,
 webhook delivery logs, and attachments unless explicitly requested.
 
+Values of deleted custom fields go from every row in scope, and from its
+history, whether they were personal or not: nobody can tell any more, and a new
+field of the same name would show them again (issue #482).
+
 Copies in files go with the run, all of the tenant's, because a file about
 anything can show the person: list exports, uploads and error reports of
 import_export, and report files of reporting. A module that is switched off
@@ -21,8 +25,9 @@ Immutability (section 19): submitted documents and ledger entries are
 protected by the kernel's lifecycle write hooks; the anonymization path
 is the ONLY exception -- a transaction-local ``app.anonymize_entity``
 setting those hooks honour solely for ``personal_data`` columns and custom
-keys (``erp_core.kernel.document_guards``), set here only after the
-Tenant Admin check in the API layer. The service writes a unique random
+keys and values of deleted custom fields
+(``erp_core.kernel.document_guards``), set here only after the Tenant Admin
+check in the API layer. The service writes a unique random
 marker per row for unique or required fields (nullable fields become
 NULL, which never collides), so unique indexes can never abort a run.
 Every other column of a submitted document stays immutable during the
@@ -46,6 +51,7 @@ import hashlib
 import json
 import re
 import secrets
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, time
 from typing import Any, Final
@@ -53,7 +59,17 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.db import EngineConnection
-from erp_core.sdk import NOW, In, Increment, Table, audit_scrub, update, update_where
+from erp_core.sdk import (
+    NOW,
+    In,
+    Increment,
+    Table,
+    audit_scrub,
+    live_custom_fields,
+    lock_records,
+    update,
+    update_where,
+)
 from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
 from erp_compliance import common, limits
@@ -111,6 +127,16 @@ class EntityPersonals:
     columns: tuple[PersonalColumn, ...]
     custom: tuple[PersonalCustom, ...]
     skipped: tuple[str, ...]
+    #: Every custom field there is, with the time the tenant added it (``None``
+    #: for a module's). All other custom values are those of deleted fields.
+    live_custom: Mapping[str, datetime | None]
+
+    def owns(self, name: str, at: datetime) -> bool:
+        """Whether a custom value written at ``at`` belongs to the field of its name."""
+        if name not in self.live_custom:
+            return False
+        since = self.live_custom[name]
+        return since is None or since <= at
 
 
 def placeholder_for(
@@ -492,6 +518,9 @@ async def _personals(engine: common.EngineHandle, entity_key: str) -> EntityPers
         columns=tuple(columns),
         custom=tuple(custom),
         skipped=tuple(skipped),
+        live_custom=await live_custom_fields(
+            connection, tenant_id=engine.tenant_id, entity_key=entity_key
+        ),
     )
 
 
@@ -551,6 +580,7 @@ async def _count_preview(
         if table_max is not None:
             max_created[entity_key] = str(table_max)
         field_counts: dict[str, int] = {}
+        deleted_counts: dict[str, int] = {}
         entity_fingerprints: dict[str, list[Any]] = {}
         if ids:
             column_names = [col.name for col in personals.columns]
@@ -580,15 +610,17 @@ async def _count_preview(
                     for name in column_names:
                         if row[name] is not None:
                             field_counts[name] = field_counts.get(name, 0) + 1
-                    if personals.custom:
-                        custom_doc = common.parse_custom(row["custom"])
-                        for custom in personals.custom:
-                            if custom_doc.get(custom.name) is not None:
-                                field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
+                    custom_doc = common.parse_custom(row["custom"])
+                    for custom in personals.custom:
+                        if custom_doc.get(custom.name) is not None:
+                            field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
+                    for name in common.deleted_field_values(custom_doc, personals.live_custom):
+                        deleted_counts[name] = deleted_counts.get(name, 0) + 1
         fingerprints[entity_key] = dict(sorted(entity_fingerprints.items()))
         entities[entity_key] = {
             "rows": len(ids),
             "fields": dict(sorted(field_counts.items())),
+            "deleted_fields": dict(sorted(deleted_counts.items())),
             "personal_fields": sorted(
                 [col.name for col in personals.columns]
                 + [custom.name for custom in personals.custom]
@@ -668,13 +700,15 @@ async def execute_run(
 ) -> dict[str, Any]:
     """Execute a previewed anonymization run, irreversibly (issue #71).
 
-    Claims the preview atomically and re-verifies the dataset (sorted id
-    set included): anything the preview did not cover fails closed with
-    409. Then replaces every personal value in scope (setting-gated, the
-    ONLY trigger exception), scrubs the audit diffs, optionally deletes
-    attachments, and appends the audit rows -- all in the request
-    transaction, so a failure rolls everything back and the log never
-    claims erasures that did not happen. Raises
+    Claims the preview atomically, locks every record in scope and re-verifies
+    the dataset (sorted id set included): anything the preview did not cover
+    fails closed with 409, a save this waited for too. Nobody can save the
+    records from then on, so what is written back is what is stored. Then
+    replaces every personal value in scope (setting-gated, the ONLY exception
+    of the write hooks), scrubs the audit diffs, optionally deletes
+    attachments, and appends the audit rows -- all in the request transaction,
+    so a failure rolls everything back and the log never claims erasures that
+    did not happen. Raises
     :class:`AnonymizationCancelled` on tenant cancel.
     """
     connection = engine.tx.connection
@@ -725,30 +759,13 @@ async def execute_run(
     }
     if not resolved:
         raise errors.ConflictError("Preview has no stored id set: review and confirm a new preview")
-    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
-    counts["skipped_entities"] = stored.get("skipped_entities", [])
-    identity = {
-        "ids": ids_by_entity,
-        "fingerprints": fingerprints,
-        "max_created": max_created,
-    }
-    if _preview_hash(scope, counts, identity) != run["preview_hash"]:
-        # The claim already committed through the side channel, so a bare
-        # raise would strand the run in 'running': mark it failed (the
-        # preview can never succeed) and fail closed. Unlike the losers'
-        # 409 below -- their claim found no row, so the row is untouched --
-        # this request owns the claim.
-        await common.write_job(
-            tenant_id,
-            "fail_run",
-            run_id=run_id,
-            error="Dataset changed since the preview: review and confirm a new preview",
-        )
-        raise errors.ConflictError(
-            "Dataset changed since the preview: review and confirm a new preview"
-        )
-
     try:
+        # Copies of the old values. First, before this run locks any record: they
+        # wait for transfers under way, which may need the same records.
+        for feature in _FORGET_FILES.values():
+            await engine.features.call(feature, connection, tenant_id=tenant_id)
+        await lock_records(connection, tenant_id=tenant_id, records=resolved)
+        await _require_unchanged(engine, run, resolved, scope)
         result = await _erase(engine, run_id, resolved, scope, s3=s3, s3_settings=s3_settings)
     except AnonymizationCancelled:
         raise
@@ -770,6 +787,22 @@ async def execute_run(
     return await compliance_tables.get_run(connection, tenant_id=tenant_id, run_id=run_id)
 
 
+async def _require_unchanged(
+    engine: common.EngineHandle,
+    run: dict[str, Any],
+    resolved: dict[str, list[UUID]],
+    scope: dict[str, Any],
+) -> None:
+    """Refuse unless the records, locked by now, are still those of the preview (409)."""
+    counts, ids, fingerprints, max_created = await _count_preview(engine, resolved)
+    counts["skipped_entities"] = run["preview"].get("skipped_entities", [])
+    identity = {"ids": ids, "fingerprints": fingerprints, "max_created": max_created}
+    if _preview_hash(scope, counts, identity) != run["preview_hash"]:
+        raise errors.ConflictError(
+            "Dataset changed since the preview: review and confirm a new preview"
+        )
+
+
 async def _erase(
     engine: common.EngineHandle,
     run_id: UUID,
@@ -780,10 +813,6 @@ async def _erase(
     s3_settings: Any,
 ) -> dict[str, Any]:
     """Everything a run erases (main transaction); returns the run's result."""
-    # Copies of the old values. First, before this run locks any record: they
-    # wait for transfers under way, which may need the same records.
-    for feature in _FORGET_FILES.values():
-        await engine.features.call(feature, engine.tx.connection, tenant_id=engine.tenant_id)
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
@@ -829,6 +858,7 @@ async def _execute_resolved(
         personals = await _personals(engine, entity_key)
         ids = resolved[entity_key]
         rows_done = 0
+        deleted_counts: dict[str, int] = {}
         # The only exception to the lifecycle write hooks: this
         # setting lets exactly the personal_data columns and custom
         # keys change on submitted and cancelled rows, with docstatus
@@ -852,8 +882,11 @@ async def _execute_resolved(
                     old_rows = await _fetch_personal_rows(connection, tenant_id, personals, chunk)
                     for old in old_rows:
                         column_sets, custom_sets, custom_doc, used = _replacements(old, personals)
-                        if not column_sets and not custom_sets:
+                        deleted = common.deleted_field_values(custom_doc, personals.live_custom)
+                        if not column_sets and not custom_sets and not deleted:
                             continue
+                        for name in deleted:
+                            deleted_counts[name] = deleted_counts.get(name, 0) + 1
                         await _update_personal_row(
                             connection,
                             tenant_id,
@@ -863,6 +896,7 @@ async def _execute_resolved(
                             column_sets,
                             custom_sets,
                             custom_doc,
+                            deleted,
                         )
                         affected.setdefault(entity_key, {})[old["id"]] = used
                         rows_done += 1
@@ -888,6 +922,7 @@ async def _execute_resolved(
             [col.name for col in personals.columns]
             + [custom.name for custom in personals.custom]
             + list(personals.skipped)
+            + list(deleted_counts)
         )
         await compliance_tables.log_execution(
             connection,
@@ -907,6 +942,7 @@ async def _execute_resolved(
                 + [custom.name for custom in personals.custom]
             ),
             "skipped": sorted(personals.skipped),
+            "deleted_fields": dict(sorted(deleted_counts.items())),
             "audit_rows_scrubbed": scrubbed,
         }
         total_rows += rows_done
@@ -919,7 +955,7 @@ async def _fetch_personal_rows(
     personals: EntityPersonals,
     chunk: list[UUID],
 ) -> list[dict[str, Any]]:
-    """Fetch one chunk with the personal columns plus custom payload."""
+    """Fetch one chunk with the personal columns plus custom payload (rows this run locked)."""
     column_names = [col.name for col in personals.columns]
     select_list = ", ".join(
         [common.qi("id")] + [common.qi(name) for name in column_names] + ["custom"]
@@ -998,11 +1034,15 @@ async def _update_personal_row(
     column_sets: list[tuple[str, Any]],
     custom_sets: list[tuple[str, Any]],
     custom_doc: dict[str, Any],
+    deleted: Mapping[str, Any],
 ) -> None:
-    """Replace one row's personal values (setting-gated: the lifecycle rule allows it)."""
+    """Replace one row's personal values and drop those of ``deleted`` fields.
+
+    Setting-gated: the lifecycle rule allows it.
+    """
     values: dict[str, Any] = {name: _to_db(value) for name, value in column_sets}
-    if custom_sets:
-        merged = dict(custom_doc)
+    if custom_sets or deleted:
+        merged = {name: value for name, value in custom_doc.items() if name not in deleted}
         for name, value in custom_sets:
             merged[name] = _to_json(value)
         values["custom"] = json.dumps(merged)
@@ -1077,7 +1117,8 @@ async def _scrub_audit_diffs(
     actually written (empty when the row needed no UPDATE). Markers for
     untouched fields resolve deterministically per row, so unique
     per-row values scrub to their exact value and already-cleared rows
-    are scrubbed too. Precise per-field scrubbing -- never a blind
+    are scrubbed too. Values of deleted custom fields go as well, also those
+    older than a new field of the same name. Precise per-field scrubbing -- never a blind
     find-and-replace, so unrelated values that happen to match stay
     untouched. Returns the number of audit rows rewritten.
     """
@@ -1097,8 +1138,6 @@ async def _scrub_audit_diffs(
             column_ph, custom_ph = _scrub_markers(
                 str(row["document_id"]), personals, docs.get(row["document_id"], {})
             )
-            if not column_ph and not custom_ph:
-                continue
             try:
                 diff = (
                     json.loads(row["diff"]) if isinstance(row["diff"], str) else dict(row["diff"])
@@ -1107,6 +1146,9 @@ async def _scrub_audit_diffs(
                 continue
             if not isinstance(diff, dict):
                 continue
+            for name in _custom_names(str(row["action"]), diff):
+                if not personals.owns(name, row["created_at"]):
+                    custom_ph.setdefault(name, None)
             new_diff, changed = _scrub_one(str(row["action"]), diff, column_ph, custom_ph)
             if changed:
                 await update(
@@ -1118,6 +1160,15 @@ async def _scrub_audit_diffs(
                 )
                 rewritten += 1
     return rewritten
+
+
+def _custom_names(action: str, diff: dict[str, Any]) -> set[str]:
+    """The names of the custom values in an audit diff."""
+    node = diff.get("custom")
+    if not isinstance(node, dict):
+        return set()
+    parts = [node.get("old"), node.get("new")] if action == "update" else [node]
+    return {str(name) for part in parts if isinstance(part, dict) for name in part}
 
 
 def _scrub_one(

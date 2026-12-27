@@ -96,6 +96,16 @@ Type: `object`
 | `favicon` | `AssetMeta \| null` |
 | `logo` | `AssetMeta \| null` |
 
+## `ClearCustomFieldValues`
+
+Type: `object`
+
+Required: `records`
+
+| Property | Type |
+| --- | --- |
+| `records` | `integer` |
+
 ## `CompanyBrandingResponse`
 
 Type: `object`
@@ -245,6 +255,7 @@ Required: `name`, `type`, `label`
 | `label` | `string` |
 | `name` | `string` |
 | `options` | `array[string] \| null` |
+| `personal_data` | `boolean \| null` |
 | `required` | `boolean` |
 | `type` | `string` |
 
@@ -259,6 +270,7 @@ Type: `object`
 | `in_list_view` | `boolean \| null` |
 | `label` | `string \| null` |
 | `options` | `array[string] \| null` |
+| `personal_data` | `boolean \| null` |
 | `required` | `boolean \| null` |
 
 ## `CustomFieldResponse`
@@ -276,8 +288,22 @@ Required: `name`, `type`, `label`
 | `name` | `string` |
 | `options` | `array[string] \| null` |
 | `orphaned` | `boolean` |
+| `personal_data` | `boolean` |
 | `required` | `boolean` |
 | `type` | `string` |
+
+## `CustomFieldValuesResponse`
+
+Type: `object`
+
+Required: `records`
+
+| Property | Type |
+| --- | --- |
+| `clearing` | `boolean` |
+| `deleted_type` | `string \| null` |
+| `personal_data` | `boolean` |
+| `records` | `integer` |
 
 ## `CustomizationItem`
 

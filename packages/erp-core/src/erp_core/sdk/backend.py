@@ -311,7 +311,7 @@ class EngineBackend(DocumentBackend, Protocol):
         """Filterable fields of an entity for :func:`erp_core.filters.compile_filter`."""
         ...
 
-    def row_to_document(self, row: Any) -> dict[str, Any]:
+    def row_to_document(self, row: Any, spec: WriteSpec) -> dict[str, Any]:
         """A fetched row as an API document (custom fields folded in)."""
         ...
 

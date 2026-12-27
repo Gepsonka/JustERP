@@ -37,6 +37,7 @@ import base64
 import logging
 import os
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final, Protocol
 
@@ -98,6 +99,8 @@ class PageOptions:
     custom_width_mm: int | None = None
     custom_height_mm: int | None = None
     show_page_numbers: bool = True
+    #: The page number, in the language of the document.
+    page_number_text: str = "Page {page} of {pages}"
 
     @property
     def page_css(self) -> str:
@@ -116,10 +119,21 @@ class PageOptions:
         )
         if self.show_page_numbers:
             css += (
-                '\n@page { @bottom-right { content: "Page " counter(page) " of "'
-                " counter(pages); font-size: 8pt; color: #555; } }"
+                f"\n@page {{ @bottom-right {{ content: {self._page_number_css};"
+                " font-family: sans-serif; font-size: 8pt; color: #555; } }"
             )
         return css
+
+    @property
+    def _page_number_css(self) -> str:
+        """:attr:`page_number_text` as CSS ``content``."""
+        counters = {"{page}": "counter(page)", "{pages}": "counter(pages)"}
+        parts = re.split(r"({pages?})", self.page_number_text)
+        return " ".join(
+            counters.get(part) or '"' + re.sub(r'["\\<\n]', "", part) + '"'
+            for part in parts
+            if part
+        )
 
 
 class PdfRenderer(Protocol):
@@ -129,6 +143,10 @@ class PdfRenderer(Protocol):
 
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
         """Render full HTML to PDF bytes; an exception means it cannot be laid out."""
+        ...  # pragma: no cover - interface
+
+    def render_joined(self, pages: Sequence[str], options: PageOptions) -> bytes:
+        """One PDF of many documents, each as :meth:`render_pdf` makes it alone."""
         ...  # pragma: no cover - interface
 
 
@@ -206,10 +224,13 @@ class TestDoublePdfRenderer:
 
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
         """Render ``html`` text content to deterministic PDF bytes."""
+        return self.render_joined([html], options)
+
+    def render_joined(self, pages: Sequence[str], options: PageOptions) -> bytes:
+        """The texts of all ``pages`` on one page."""
         _ = options
-        html = sanitize_pdf_html(html)
         lines: list[str] = []
-        for paragraph in _strip_to_text(html).split("  "):
+        for paragraph in (_strip_to_text(sanitize_pdf_html(html)) for html in pages):
             paragraph = paragraph.strip()
             if not paragraph:
                 continue
@@ -281,10 +302,14 @@ class WeasyPrintPdfRenderer:
 
     def render_pdf(self, html: str, options: PageOptions) -> bytes:
         """Typeset ``html`` to PDF bytes."""
+        return self.render_joined([html], options)
+
+    def render_joined(self, pages: Sequence[str], options: PageOptions) -> bytes:
+        """Typeset each document on its own, so each counts its own pages."""
         _ = options
-        html = sanitize_pdf_html(html)
         try:
             from weasyprint import HTML
+            from weasyprint.text.fonts import FontConfiguration
         except Exception as exc:
             raise PdfUnavailableError(
                 "WeasyPrint is unavailable (it needs the Pango system library):"
@@ -295,7 +320,16 @@ class WeasyPrintPdfRenderer:
         # make the worker fetch URLs or read files. attachments= is
         # never passed, so there is no second resolution path.
         fetcher = _embedded_images_only()
-        return bytes(HTML(string=html, base_url=None, url_fetcher=fetcher).write_pdf())
+        # A batch has up to 500 documents: fonts of its own and the parsed HTML would
+        # take four times the memory of the pages.
+        fonts = FontConfiguration()
+        laid_out = []
+        for html in pages:
+            source = HTML(string=sanitize_pdf_html(html), base_url=None, url_fetcher=fetcher)
+            document = source.render(font_config=fonts)
+            laid_out += document.pages
+        joined = document.copy(laid_out)
+        return bytes(joined.write_pdf())
 
 
 def pdf_backend_name() -> str:

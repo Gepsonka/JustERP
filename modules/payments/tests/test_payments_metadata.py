@@ -105,7 +105,7 @@ def test_payments_manifest() -> None:
     dependencies = {entry.split()[0] for entry in manifest.depends}
     assert {"accounting", "invoicing"} <= dependencies
     assert {"payments.entries", "payments.reconciliation"} <= set(manifest.provides_features)
-    assert {"masterdata.currency"} <= {use.feature for use in manifest.uses}
+    assert {"masterdata.currency", "printing.formats"} <= {use.feature for use in manifest.uses}
     assert {
         "PaymentEntry",
         "PaymentAllocation",

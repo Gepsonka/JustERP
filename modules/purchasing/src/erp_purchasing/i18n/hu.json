@@ -87,5 +87,9 @@
   "purchasing.PurchaseReceipt.views.form.sec_lines.label": "Tételek",
   "purchasing.PurchasingSettings.views.form.sec_approval.label": "Jóváhagyás",
   "purchasing.Supplier.views.form.tab_details.label": "Adatok",
+  "purchasing.print.order_date": "Rendelés dátuma",
+  "purchasing.print.purchase_order": "Beszerzési rendelés",
+  "purchasing.print.purchase_receipt": "Beszerzési átvétel",
+  "purchasing.print.required_by": "Kért teljesítési dátum",
   "purchasing.nav.section.purchasing": "Beszerzés"
 }

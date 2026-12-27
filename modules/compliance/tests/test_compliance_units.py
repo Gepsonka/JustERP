@@ -56,6 +56,7 @@ def _personals() -> EntityPersonals:
         ),
         custom=(PersonalCustom(name="nickname", nullable=True, field_type="data"),),
         skipped=("lines",),
+        live_custom={"nickname": None},
     )
 
 
