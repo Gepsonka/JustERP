@@ -203,7 +203,7 @@ export function sideScroll(page: Page): Promise<string> {
     });
     const furthest = Math.max(...ends.map(({ end }) => end));
     const node = ends.filter(({ end }) => end > furthest - 0.5).at(-1)?.node;
-    const label = node?.getAttribute("aria-label") ?? node?.textContent?.trim().slice(0, 40) ?? "";
+    const label = node?.getAttribute("aria-label") ?? node?.textContent.trim().slice(0, 40) ?? "";
     return (
       `at ${clientWidth}px the page is ${scrollWidth - clientWidth}px too wide: ` +
       `<${node?.localName} class="${node?.getAttribute("class") ?? ""}"> "${label}" ` +
