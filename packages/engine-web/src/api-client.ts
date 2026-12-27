@@ -596,11 +596,29 @@ function isOwnPath(path: string): boolean {
   return path.startsWith("/") && new URL(path, own).origin === own;
 }
 
+/**
+ * What a response says, `null` when it says nothing. One that breaks off, or is
+ * not the API's at all, throws like a lost connection: whoever takes half an
+ * answer to a write for a success sends the next one with a new key, and it is
+ * done twice (issue #421). Only a gateway's error page has nothing to tell.
+ */
+export async function readAnswer(response: Response): Promise<unknown> {
+  const text = await response.text();
+  const isJson = response.headers.get("content-type")?.includes("json") === true;
+  if (text === "" && !isJson) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (caught) {
+    if (!response.ok && !isJson) return null;
+    throw new Error("The server's answer could not be read", { cause: caught });
+  }
+}
+
 /** A refusal of a module route as an `ApiError` carrying what the server said. */
 export async function moduleRouteError(response: Response): Promise<ApiError> {
   const { status } = response;
   if (status === 401) return new ApiError(401, "Session expired — please sign in again");
-  const body: unknown = await response.json().catch(() => null);
+  const body = await readAnswer(response);
   const fieldErrors = fieldErrorsFrom(body);
   const detail = detailFrom(body);
   const fields = fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ");
@@ -680,16 +698,6 @@ export function createApiClient(opts: ApiClientOptions) {
       : attemptAgainAfterCollision(() => attempt(renewed));
   }
 
-  async function parseBody(res: Response): Promise<unknown> {
-    const text = await res.text();
-    if (text.length === 0) return null;
-    try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      return null;
-    }
-  }
-
   async function request<T>(
     path: string,
     // Plain-object headers only: they are spread into the merged header
@@ -715,7 +723,7 @@ export function createApiClient(opts: ApiClientOptions) {
       // 401 signs the shell out. The server message wins when present so
       // tenant switching still explains itself.
       if (options?.silentUnauthorized === true) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
       }
       opts.onUnauthorized?.();
@@ -723,13 +731,13 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
     if (res.status === 403) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       throw new ApiError(403, errorMessage(body, "Request failed: 403"), {
         detail: detailFrom(body),
       });
     }
     if (res.status === 409) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       const fieldErrors = fieldErrorsFrom(body);
       const message =
         fieldErrors.length > 0
@@ -742,7 +750,7 @@ export function createApiClient(opts: ApiClientOptions) {
       });
     }
     if (res.status === 400) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       const fieldErrors = fieldErrorsFrom(body);
       const message =
         fieldErrors.length > 0
@@ -754,13 +762,13 @@ export function createApiClient(opts: ApiClientOptions) {
       // 422, 5xx and friends: surface the server title so the form can
       // show it (issue #272); only a real network failure (no response)
       // gets the retry treatment. A 422 may name the fields it is about.
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`), {
         fieldErrors: fieldErrorsFrom(body),
         detail: detailFrom(body),
       });
     }
-    return (await parseBody(res)) as T;
+    return (await readAnswer(res)) as T;
   }
 
   function searchParams(params: ListParams): string {
@@ -807,7 +815,7 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 401) {
       if (options?.silentUnauthorized === true) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
       }
       opts.onUnauthorized?.();
@@ -815,11 +823,11 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
     if (res.status === 403) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       throw new ApiError(403, errorMessage(body, "Request failed: 403"));
     }
     if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-    const data = (await parseBody(res)) as TenantTheme;
+    const data = (await readAnswer(res)) as TenantTheme;
     // The body is cast, not parsed: keep the fallback for a server that omits `etag`.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
@@ -1238,11 +1246,11 @@ export function createApiClient(opts: ApiClientOptions) {
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
       if (res.status === 403) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
       }
       if (!res.ok) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
       }
       const etag = res.headers.get("etag");
@@ -1272,11 +1280,11 @@ export function createApiClient(opts: ApiClientOptions) {
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
       if (res.status === 403) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
       }
       if (!res.ok) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
       }
       const etag = res.headers.get("etag");
@@ -1357,10 +1365,12 @@ export function createApiClient(opts: ApiClientOptions) {
     patchSettings: (
       entity: string,
       values: Record<string, unknown> & { version: number },
+      options?: WriteOptions,
     ): Promise<Document> =>
       request<Document>(`/api/v1/settings/${entity}`, {
         method: "PATCH",
         body: JSON.stringify(values),
+        headers: keyHeader(options),
       }),
 
     /** With an `idempotencyKey` a repeated create answers with the first one's record. */
@@ -1375,14 +1385,17 @@ export function createApiClient(opts: ApiClientOptions) {
         headers: keyHeader(options),
       }),
 
+    /** With an `idempotencyKey` a repeated change answers with what the first one made. */
     updateDocument: <T = Document>(
       entity: string,
       id: string,
       values: Record<string, unknown> & { version: number },
+      options?: WriteOptions,
     ): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, {
         method: "PATCH",
         body: JSON.stringify(values),
+        headers: keyHeader(options),
       }),
 
     /**

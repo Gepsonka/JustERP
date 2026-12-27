@@ -1252,5 +1252,8 @@
   "write.collided": "Somebody else was saving at the same moment, so nothing was saved here. Please try again.",
   "write.already_done": "This had already gone through at the first attempt. It was not done again.",
   "write.earlier_done": "The first attempt had already gone through, without what you changed afterwards. Please check the result.",
+  "write.earlier_changed": "The first attempt had already created the record, and somebody has changed it since. What you changed afterwards is not saved: open the record to add it.",
+  "write.open_record": "Open the record",
+  "write.move_unanswered": "The server did not answer, so it is not known whether the card was moved. The board is loaded again and shows where it is.",
   "form.lock.unsettled": "Locked until it is known whether the last action went through."
 }

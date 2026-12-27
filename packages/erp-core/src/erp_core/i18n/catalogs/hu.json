@@ -1252,5 +1252,8 @@
   "write.collided": "Ugyanebben a pillanatban más is mentett, ezért itt semmi sem lett mentve. Próbálja újra.",
   "write.already_done": "Ez már az első próbálkozásra megtörtént, most nem történt meg újra.",
   "write.earlier_done": "Az első próbálkozás már sikerült, az azóta tett módosítások nélkül. Kérjük, ellenőrizze az eredményt.",
+  "write.earlier_changed": "Az első próbálkozás már létrehozta a rekordot, és azóta valaki módosította. Az Ön későbbi módosításai nincsenek mentve: nyissa meg a rekordot, és vigye be őket.",
+  "write.open_record": "Rekord megnyitása",
+  "write.move_unanswered": "A kiszolgáló nem válaszolt, ezért nem tudni, hogy a kártya átkerült-e. A tábla újra betöltődik, és azt mutatja, hol van a kártya.",
   "form.lock.unsettled": "Zárolva, amíg ki nem derül, hogy az utolsó művelet megtörtént-e."
 }

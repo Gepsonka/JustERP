@@ -36,6 +36,11 @@ export function isVersionConflict(caught: unknown): boolean {
   );
 }
 
+/** Whether the API never got to look at the write: it is about the session or the number of requests. */
+function isTurnedAway(caught: unknown): boolean {
+  return caught instanceof ApiError && [401, 408, 429].includes(caught.status);
+}
+
 /** The API's word that the key already did something else. */
 function isKeyUsed(caught: unknown): boolean {
   return (
@@ -43,6 +48,17 @@ function isKeyUsed(caught: unknown): boolean {
     caught.status === 422 &&
     caught.fieldErrors.some((item) => item.field === "Idempotency-Key")
   );
+}
+
+/**
+ * A repeated write failed too, in a way that says nothing about the attempt
+ * before it (a 503, say): that one may still have gone through.
+ */
+export class StillUnanswered extends Error {
+  constructor(cause: unknown) {
+    super("The outcome of an earlier attempt is not known", { cause });
+    this.name = "StillUnanswered";
+  }
 }
 
 export interface RepeatSafeAnswer<Content, Answer> {
@@ -56,15 +72,21 @@ export class RepeatSafeWrite<Content, Answer> {
   private key = newIdempotencyKey();
   /** What was sent without a clear answer; at most one of these took effect. */
   private unanswered: Content[] = [];
+  private open = false;
 
   /** `send` must make the same request of the same content and key every time. */
   constructor(private readonly send: (content: Content, key: string) => Promise<Answer>) {}
 
+  /** Something was sent, and nobody knows whether it took effect. */
+  get isOpen(): boolean {
+    return this.open;
+  }
+
+  /** Every failure that leaves the outcome open is one that {@link isAnswerMissing} knows. */
   async run(content: Content): Promise<RepeatSafeAnswer<Content, Answer>> {
     try {
-      return this.done(await this.send(content, this.key), null);
+      return this.done(await this.attempt(content), null);
     } catch (caught) {
-      if (isOutcomeUnknown(caught)) this.unanswered.push(content);
       if (!isKeyUsed(caught)) throw caught;
       return await this.findEarlier(caught);
     }
@@ -74,16 +96,37 @@ export class RepeatSafeWrite<Content, Answer> {
   forget(): void {
     this.key = newIdempotencyKey();
     this.unanswered = [];
+    this.open = false;
+  }
+
+  private async attempt(content: Content): Promise<Answer> {
+    try {
+      return await this.send(content, this.key);
+    } catch (caught) {
+      if (isKeyUsed(caught)) throw caught;
+      if (isOutcomeUnknown(caught)) this.unanswered.push(content);
+      if (isAnswerMissing(caught)) {
+        this.open = true;
+        throw caught;
+      }
+      const saysNothing =
+        isOutcomeUnknown(caught) || isRetryableConflict(caught) || isTurnedAway(caught);
+      if (this.open && saysNothing) throw new StillUnanswered(caught);
+      // The key was free, so nothing had been done with it.
+      this.open = false;
+      throw caught;
+    }
   }
 
   private async findEarlier(refused: unknown): Promise<RepeatSafeAnswer<Content, Answer>> {
-    for (const content of this.unanswered) {
+    for (const content of [...this.unanswered]) {
       try {
-        return this.done(await this.send(content, this.key), content);
+        return this.done(await this.attempt(content), content);
       } catch (caught) {
         if (!isKeyUsed(caught)) throw caught;
       }
     }
+    this.open = false;
     throw refused;
   }
 
@@ -93,53 +136,44 @@ export class RepeatSafeWrite<Content, Answer> {
   }
 }
 
-interface StoredRecord {
-  version?: unknown;
-  modified_by?: unknown;
+interface Change<Content> {
+  content: Content;
+  version: number;
 }
 
 /**
- * Changes to one record. They carry no key: a repeated one is refused,
- * because the first has moved the record's version. So after a lost answer a
- * refusal is looked at: if the next version is this user's own, it was the
- * change that got lost, and the new one goes on top of it.
+ * Changes to one record, each made to a version of it. After a lost answer the
+ * API tells whether that change went through. If so, the next one goes on top
+ * of the version it made; if not, only somebody else can have moved the
+ * record, and the refusal stands.
  */
-export class RepeatSafeUpdate<Content, Stored extends StoredRecord> {
-  /** The version the last change without an answer was made to. */
-  private unanswered: number | null = null;
-  /** A version found to be this user's own lost change. */
-  private own: number | null = null;
+export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
+  private readonly write: RepeatSafeWrite<Change<Content>, Stored>;
+  /** What this user's own change made of the record, when only the answer to it was found later. */
+  private ownVersion = 0;
 
-  constructor(
-    private readonly send: (content: Content, version: number) => Promise<Stored>,
-    private readonly read: () => Promise<Stored>,
-    private readonly userId: string | null,
-  ) {}
+  /** `send` must make the same request of the same content, version and key every time. */
+  constructor(send: (content: Content, version: number, key: string) => Promise<Stored>) {
+    this.write = new RepeatSafeWrite(({ content, version }, key) => send(content, version, key));
+  }
 
+  /** A change was sent, and nobody knows whether it took effect. */
+  get isOpen(): boolean {
+    return this.write.isOpen;
+  }
+
+  /** `version` is what the caller has seen; it may not know of its own change yet. */
   async run(content: Content, version: number): Promise<Stored> {
-    try {
-      const saved = await this.send(content, version);
-      this.forget();
-      return saved;
-    } catch (caught) {
-      if (isOutcomeUnknown(caught)) this.unanswered = version;
-      if (this.unanswered === null || !isVersionConflict(caught)) throw caught;
-      const stored = await this.read();
-      const next = stored.version;
-      if (typeof next !== "number" || next <= version || !this.isOwn(stored)) throw caught;
-      this.own = next;
-      return await this.run(content, next);
-    }
+    const base = Math.max(version, this.ownVersion);
+    const { answer, earlier } = await this.write.run({ content, version: base });
+    if (earlier === null) return answer;
+    this.ownVersion = Number(answer.version);
+    return await this.run(content, version);
   }
 
-  /** Whether a stored record is the result of a change that got no answer. */
-  isOwn(stored: StoredRecord): boolean {
-    if (this.unanswered === null || stored.modified_by !== this.userId) return false;
-    return stored.version === this.unanswered + 1 || stored.version === this.own;
-  }
-
+  /** The caller has taken over the record as it is stored. */
   forget(): void {
-    this.unanswered = null;
-    this.own = null;
+    this.write.forget();
+    this.ownVersion = 0;
   }
 }
