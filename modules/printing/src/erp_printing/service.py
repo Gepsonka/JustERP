@@ -53,6 +53,7 @@ __all__ = [
     "resolve_print_language",
     "snapshot_company_id",
     "theme_for_snapshot",
+    "too_large_together",
     "watermark_for_snapshot",
     "wrap_document_html",
     "wrap_list_html",
@@ -618,8 +619,13 @@ def check_size(document: Mapping[str, Any], *, before: int = 0) -> int:
             params={"name": name},
         )
     if before + size > MAX_REQUEST_BYTES:
-        raise errors.ValidationError(
-            "These documents are too large to print together. Select fewer.",
-            code="printing.error.request_too_large",
-        )
+        raise too_large_together()
     return before + size
+
+
+def too_large_together() -> errors.ValidationError:
+    """The answer to a request for more than ``MAX_REQUEST_BYTES`` of documents."""
+    return errors.ValidationError(
+        "These documents are too large to print together. Select fewer.",
+        code="printing.error.request_too_large",
+    )

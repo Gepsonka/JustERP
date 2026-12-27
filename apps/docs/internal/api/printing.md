@@ -180,8 +180,8 @@ only). Both PDF backends resolve only `data:` image URIs.
 
 ## Request flow
 
-1. `POST .../formats/{id}/render` (needs `read` on the format and
-   `read` on the document entity) loads the format and the document
+1. `POST .../formats/{id}/render` (needs `read` and `print` on the
+   document, nothing on the format) loads the format and the document
    through the single read path (`read_document`: record rules, field
    permissions, 404 for hidden or foreign rows), puts what it shows in
    `print_input`, and reuses or inserts the job row. A live job that waited longer than
@@ -278,6 +278,18 @@ presigned GET URL (five minutes). Non-admins see only their own
 (`requested_by`) jobs. A finished job or batch is a 404 unless the caller may
 still read and print every document in it, read every field in `shown_fields`,
 and read the linked records it names (`access.may_still_see`).
+
+The button asks for the status every few seconds, so that check reads no
+document: it counts the ids the caller still finds in a list, and takes the
+fields from their rights. Only when a field is left over does it read the
+documents, because a share opens more fields of its own document.
+
+A batch reads its documents, their rows and the titles of their links together
+(`documents.read_in_pages`, on `read_documents` of the SDK), 200 at a time, with
+the rights each would be read with alone. Sizes are checked after each page,
+and a page with more than 250,000 table rows is refused before they are read.
+So 200 invoices take as many queries as 20, about 50, and the status of the
+finished batch about 25. `test_invoicing_print_people.py` holds both numbers.
 
 Slice 1 adds: `GET .../formats/{id}/versions` and
 `POST .../formats/{id}/restore` (restore-as-new);
@@ -422,7 +434,8 @@ are for the settings pages.
 
 Printing itself asks for the document's `read` and `print` alone. A role with
 `print` on its documents and nothing on the formats, such as Purchase Manager,
-can print. The module profile still counts: the `Printer` dependency of
+can print. It gets the names of the formats and the finished file, never what a
+template says: the text of a template error is for people who read formats. The module profile still counts: the `Printer` dependency of
 `api.py` refuses people for whom printing is blocked. Asking for a preview with
 sample data, not a document, takes `read` on the formats.
 
@@ -430,6 +443,11 @@ sample data, not a document, takes `read` on the formats.
 with: `id`, `title` and `is_default` of the enabled formats, the default first.
 It is an empty list without the `print` right, not a 403, because every form
 asks it.
+
+Every shipped role that works with a document (creates, edits, submits or
+cancels it) has `print` on it. `test_printing_shipped_roles.py` reads the
+permissions of all modules and names who lacks it. A role that only reads a
+document, and a record type nobody prints, need an entry with a reason there.
 
 ## Frontend and shell mounting
 
@@ -452,6 +470,7 @@ of `.../formats/{id}/html` from a hidden frame without scripts
 
 A template that does not fit the document refuses the preview and the browser
 page with a 400 and `details.reason` = `template_error`. The Print window
-words that in the person's language; only the editor shows the technical text.
+words that in the person's language; only the editor shows the technical text,
+which the API gives to nobody else.
 
 All requests go through `callModuleRoute` of `@justerp/engine`.

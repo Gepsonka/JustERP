@@ -19,15 +19,16 @@ from erp_core.sdk import (
     ensure_any_grant,
     list_documents,
     permission_bundle,
-    read_document,
 )
+from erp_core.sdk.query import readable_standard_fields
 
+from erp_printing.documents import PAGE, read_in_pages
 from erp_printing.links import MARK, readable_fields, titles_still_readable
 
 __all__ = ["may_still_see", "require_print", "shown_fields"]
 
-#: The most documents one list query may return.
-_PAGE: Final = 200
+#: What every table row says besides its fields: whose it is, and its place.
+_ROW_PLACE: Final = ("parent_id", "parent_field", "idx")
 
 
 def shown_fields(documents: Iterable[Mapping[str, Any]]) -> list[str]:
@@ -69,29 +70,31 @@ async def _readable(engine: EngineHandle, entity_key: str) -> set[str]:
     todo = [("", entity_key)]
     for prefix, key in todo:
         entity, found = await readable_fields(engine, key)
-        names |= {f"{prefix}{name}" for name in found}
+        names |= {f"{prefix}{name}" for name in found | readable_standard_fields()}
         if not prefix:
             todo += [
                 (f"{field.name}.", field.target)
                 for field in entity.fields
                 if field.type == "table" and field.target and field.name in found
             ]
+        else:
+            names |= {f"{prefix}{name}" for name in _ROW_PLACE}
     return names
 
 
 async def _read_rows(
     engine: EngineHandle, entity_key: str, ids: Sequence[UUID], columns: Sequence[str]
 ) -> list[dict[str, Any]]:
-    """The rows of a printed list as the caller may see them now."""
+    """These columns of the documents the caller may still see."""
     rows: list[dict[str, Any]] = []
-    for start in range(0, len(ids), _PAGE):
-        page = [str(item) for item in ids[start : start + _PAGE]]
+    for start in range(0, len(ids), PAGE):
+        page = [str(item) for item in ids[start : start + PAGE]]
         found = await list_documents(
             engine,
             entity_key,
             filters=json.dumps({"field": "id", "op": "in", "value": page}),
             fields=",".join(columns),
-            limit=_PAGE,
+            limit=PAGE,
         )
         rows.extend(found["items"])
     return rows
@@ -107,22 +110,24 @@ async def may_still_see(
 ) -> bool:
     """Whether the caller may read and print everything a finished file shows.
 
-    ``columns`` are those of a printed list; its rows are looked up as a list,
-    not one by one.
+    ``columns`` are those of a printed list. Asked whenever a finished print is
+    polled or fetched, so the documents are only counted, and which fields the
+    caller sees follows from their rights. A share opens more fields of its own
+    document alone: only when that would make the difference are they read.
     """
     ids = list(dict.fromkeys(document_ids))
     try:
         await require_print(engine, entity_key)
-        if columns is not None:
-            documents = await _read_rows(engine, entity_key, ids, columns)
-            if len(documents) < len(ids):
-                return False
-        else:
-            documents = [await read_document(engine, entity_key, item) for item in ids]
+        rows = await _read_rows(engine, entity_key, ids, columns or ("id",))
+        if len(rows) < len(ids):
+            return False
         titles = [item for item in shown if MARK in item]
-        fields = set(shown).difference(titles)
-        return fields <= set(shown_fields(documents)) | await _readable(
-            engine, entity_key
-        ) and await titles_still_readable(engine, titles)
+        missing = set(shown).difference(titles) - await _readable(engine, entity_key)
+        if columns is not None:
+            missing.difference_update(shown_fields(rows))
+        elif missing:
+            async for page in read_in_pages(engine, entity_key, ids):
+                missing.difference_update(shown_fields(page))
+        return not missing and await titles_still_readable(engine, titles)
     except errors.DomainError:  # hidden, deleted, no right, or the module is off
         return False
