@@ -62,9 +62,7 @@ async def _make_receipt(c: Company) -> Prepared:
 async def _related(c: Company) -> Prepared:
     store = await c.once(warehouse)
     source = await approved_order(c)
-    await c.ok(
-        "POST", f"{API}/orders/{source['id']}/make-receipt", json={"warehouse": store["id"]}
-    )
+    await c.ok("POST", f"{API}/orders/{source['id']}/make-receipt", json={"warehouse": store["id"]})
     return Prepared(ids={"order": source["id"]}, call=lambda i: Call(path={"order_id": i["order"]}))
 
 

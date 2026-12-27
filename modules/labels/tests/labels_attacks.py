@@ -125,7 +125,9 @@ async def _get_template(c: Company) -> Prepared:
 async def _put_template(c: Company) -> Prepared:
     made = await template(c)
     body = {**_template_body(c), "version": made["version"]}
-    return Prepared(ids={"key": made["key"]}, call=lambda i: Call(path={"key": i["key"]}, json=body))
+    return Prepared(
+        ids={"key": made["key"]}, call=lambda i: Call(path={"key": i["key"]}, json=body)
+    )
 
 
 async def _printed(c: Company) -> Prepared:

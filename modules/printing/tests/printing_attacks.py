@@ -10,10 +10,16 @@ from isolation_kit import Attack, Call, Company, NoIds, Prepared
 from printing_helpers import work
 
 API = "/api/v1/m/printing"
+#: Renders without the PDF library.
+ENVIRONMENT = {"PRINTING_PDF_BACKEND": "test-double"}
 
 
 def _format_body(c: Company) -> dict[str, Any]:
-    return {"entity": STOCK_ENTRY, "title": c.unique("format-"), "template": "<p>{{ doc.name }}</p>"}
+    return {
+        "entity": STOCK_ENTRY,
+        "title": c.unique("format-"),
+        "template": "<p>{{ doc.name }}</p>",
+    }
 
 
 async def new_format(c: Company) -> dict[str, Any]:
@@ -60,7 +66,9 @@ async def _batch(c: Company) -> str:
 
 async def _get_format(c: Company) -> Prepared:
     made = await c.once(new_format)
-    return Prepared(ids={"format": made["id"]}, call=lambda i: Call(path={"format_id": i["format"]}))
+    return Prepared(
+        ids={"format": made["id"]}, call=lambda i: Call(path={"format_id": i["format"]})
+    )
 
 
 async def _patch_format(c: Company) -> Prepared:
@@ -74,7 +82,9 @@ async def _patch_format(c: Company) -> Prepared:
 
 async def _delete_format(c: Company) -> Prepared:
     made = await new_format(c)
-    return Prepared(ids={"format": made["id"]}, call=lambda i: Call(path={"format_id": i["format"]}))
+    return Prepared(
+        ids={"format": made["id"]}, call=lambda i: Call(path={"format_id": i["format"]})
+    )
 
 
 async def _restore_format(c: Company) -> Prepared:

@@ -8,6 +8,9 @@ Each module keeps its own requests in ``modules/<name>/tests/<name>_attacks.py``
     One :class:`Attack` or :class:`NoIds` per route the module mounts.
 ``DOCUMENTS``
     One :class:`Submittable` per record type that is submitted and cancelled.
+``ENVIRONMENT`` and ``CACHES``
+    Optional: the environment variables the routes need, and the cached
+    functions (settings) that must forget what another test read before.
 
 An attack builds the same documents in both companies. Company A then sends the
 route's own request with company B's ids in it, one id at a time and all at
@@ -43,9 +46,7 @@ from fastapi import FastAPI
 
 MODULES = Path(__file__).resolve().parents[3] / "modules"
 
-ADMIN_DSN = os.environ.get(
-    "DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp"
-)
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
 #: The roles the two companies' administrators hold. Some documents are
 #: cancelled with a manager's grant only.
@@ -364,9 +365,7 @@ async def ids_of_b_only(world: World) -> set[str]:
     return theirs - _record_ids(await world.rows.read(world.a))
 
 
-def _difference(
-    before: Counter[tuple[str, str]], after: Counter[tuple[str, str]]
-) -> str | None:
+def _difference(before: Counter[tuple[str, str]], after: Counter[tuple[str, str]]) -> str | None:
     gone = list((before - after).elements())
     new = list((after - before).elements())
     if not gone and not new:
@@ -424,9 +423,7 @@ def _made_up(own: str) -> str:
     return f"{own[: max(0, len(own) - 8)]}{uuid.uuid4().hex[:8]}"
 
 
-def _plain(
-    response: httpx.Response, sent: Mapping[str, str], theirs: set[str]
-) -> tuple[int, str]:
+def _plain(response: httpx.Response, sent: Mapping[str, str], theirs: set[str]) -> tuple[int, str]:
     """Status and body without what two equal answers may differ in.
 
     The ids of the request become their names, times and the ids of records the
@@ -475,9 +472,93 @@ def _leaks(world: World, theirs: set[str], text: str, sent: Sequence[str]) -> st
     return f"the ids {sorted(found)}" if found else None
 
 
-async def _build(prepared: Prepared, ids: Ids) -> Call:
+async def build_call(prepared: Prepared, ids: Ids) -> Call:
+    """The request of ``prepared`` that names ``ids``."""
     call = prepared.call(ids)
     return await call if inspect.isawaitable(call) else call
+
+
+async def _prepare_both(
+    world: World, route: str, prepare: Prepare | None
+) -> tuple[Prepared, Prepared]:
+    """A's request and B's, and a check that they can prove something."""
+    mine = theirs = Prepared(call=lambda _ids: Call())
+    if prepare is not None:
+        theirs = await prepare(world.b)
+        mine = await prepare(world.a)
+    assert mine.ids.keys() == theirs.ids.keys(), f"{route}: the two companies name other ids"
+    for name, own in mine.ids.items():
+        assert own != theirs.ids[name], f"{route}: {name!r} is the same in both companies"
+        sent = (await build_call(mine, mine.ids)).sent()
+        assert own in sent, f"{route}: the request never sends {name!r}"
+
+    rows = await world.rows.read(world.b)
+    held = {value for _table, row in rows for value in _values(json.loads(row))}
+    for name, value in theirs.ids.items():
+        # Otherwise the attack would not be on anything of B.
+        assert not _UUID.fullmatch(value) or value in held, f"{route}: {name!r} is nothing of B's"
+    world.prepared.update(value for value in theirs.ids.values() if _UUID.fullmatch(value))
+    return mine, theirs
+
+
+async def _send_foreign(
+    world: World,
+    path: str,
+    *,
+    mine: Prepared,
+    theirs: Prepared,
+    swap: tuple[str, ...],
+    b_only: set[str],
+) -> list[str]:
+    """Send B's ids in the places of ``swap``: the answer must be that of made-up ids."""
+    problems: list[str] = []
+    label = f"{path} with B's {', '.join(swap)}"
+    foreign = {**mine.ids, **{name: theirs.ids[name] for name in swap}}
+    missing = {**mine.ids, **{name: _made_up(mine.ids[name]) for name in swap}}
+    answers = []
+    for ids in (missing, foreign):
+        call = await build_call(mine, ids)
+        world.sent.update(set(theirs.ids.values()) & set(ids.values()))
+        method, url = _url(path, call)
+        response = await world.a.send(method, url, **_request_kwargs(call))
+        if response.status_code >= 500:
+            problems.append(f"{label}: {response.status_code} {response.text[:300]}")
+        leak = _leaks(world, b_only, response.text, [ids[name] for name in swap])
+        if leak:
+            problems.append(f"{label}: the answer shows {leak}")
+        answers.append(_plain(response, {name: ids[name] for name in swap}, b_only))
+    if answers[0] != answers[1]:
+        problems.append(
+            f"{label}: not answered like an id that does not exist:\n"
+            f"  made up: {answers[0][0]} {answers[0][1][:300]}\n"
+            f"  B's:     {answers[1][0]} {answers[1][1][:300]}"
+        )
+    return problems
+
+
+async def _control(
+    world: World,
+    route: str,
+    *,
+    mine: Prepared,
+    status: frozenset[int],
+    done: Callable[[Any], bool] | None,
+    b_only: set[str],
+) -> list[str]:
+    """A's own request does the work; also the only call of a route that takes no id."""
+    problems: list[str] = []
+    call = await build_call(mine, mine.ids)
+    method, url = _url(route, call)
+    response = await world.a.send(method, url, **_request_kwargs(call))
+    if response.status_code not in status or (done and not done(response.json())):
+        problems.append(
+            f"{route}: A's own request answers {response.status_code} without doing the"
+            f" work, so the attacks prove nothing: {response.text[:400]}"
+        )
+    leak = _leaks(world, b_only, response.text, [])
+    if leak:
+        problems.append(f"{route}: the answer to A's own request shows {leak}")
+    return problems
 
 
 async def run_attack(
@@ -493,68 +574,25 @@ async def run_attack(
 
     ``aliases`` are other paths of the same route: they get the attacks too.
     """
-    problems: list[str] = []
-    mine = theirs = Prepared(call=lambda _ids: Call())
-    if prepare is not None:
-        theirs = await prepare(world.b)
-        mine = await prepare(world.a)
-    assert mine.ids.keys() == theirs.ids.keys(), f"{route}: the two companies name other ids"
-    for name, own in mine.ids.items():
-        assert own != theirs.ids[name], f"{route}: {name!r} is the same in both companies"
-        sent = (await _build(mine, mine.ids)).sent()
-        assert own in sent, f"{route}: the request never sends {name!r}"
-
+    mine, theirs = await _prepare_both(world, route, prepare)
     swaps: list[tuple[str, ...]] = [(name,) for name in mine.ids]
     if len(mine.ids) > 1:
         swaps.append(tuple(mine.ids))
     before = await world.rows.read(world.b)
-    held = {value for _table, row in before for value in _values(json.loads(row))}
-    for name, value in theirs.ids.items():
-        # Otherwise the attack would not be on anything of B.
-        assert not _UUID.fullmatch(value) or value in held, f"{route}: {name!r} is nothing of B's"
-    world.prepared.update(value for value in theirs.ids.values() if _UUID.fullmatch(value))
     b_only = await ids_of_b_only(world)
+    problems: list[str] = []
     for swap in swaps:
-        foreign = {**mine.ids, **{name: theirs.ids[name] for name in swap}}
-        missing = {**mine.ids, **{name: _made_up(mine.ids[name]) for name in swap}}
         for path in (route, *aliases):
-            label = f"{path} with B's {', '.join(swap)}"
-            answers = []
-            for ids in (missing, foreign):
-                call = await _build(mine, ids)
-                world.sent.update(set(theirs.ids.values()) & set(ids.values()))
-                method, url = _url(path, call)
-                response = await world.a.send(method, url, **_request_kwargs(call))
-                if response.status_code >= 500:
-                    problems.append(f"{label}: {response.status_code} {response.text[:300]}")
-                leak = _leaks(world, b_only, response.text, [ids[name] for name in swap])
-                if leak:
-                    problems.append(f"{label}: the answer shows {leak}")
-                answers.append(_plain(response, {name: ids[name] for name in swap}, b_only))
-            if answers[0] != answers[1]:
-                problems.append(
-                    f"{label}: not answered like an id that does not exist:\n"
-                    f"  made up: {answers[0][0]} {answers[0][1][:300]}\n"
-                    f"  B's:     {answers[1][0]} {answers[1][1][:300]}"
-                )
+            problems += await _send_foreign(
+                world, path, mine=mine, theirs=theirs, swap=swap, b_only=b_only
+            )
             after = await world.rows.read(world.b)
             changed = _difference(before, after)
             if changed:
-                problems.append(f"{label}: B's rows changed:\n{changed}")
+                problems.append(f"{path} with B's {', '.join(swap)}: B's rows changed:\n{changed}")
                 before = after
 
-    # The control, and the only call of a route that takes no id.
-    call = await _build(mine, mine.ids)
-    method, url = _url(route, call)
-    response = await world.a.send(method, url, **_request_kwargs(call))
-    if response.status_code not in status or (done and not done(response.json())):
-        problems.append(
-            f"{route}: A's own request answers {response.status_code} without doing the"
-            f" work, so the attacks prove nothing: {response.text[:400]}"
-        )
-    leak = _leaks(world, b_only, response.text, [])
-    if leak:
-        problems.append(f"{route}: the answer to A's own request shows {leak}")
+    problems += await _control(world, route, mine=mine, status=status, done=done, b_only=b_only)
     changed = _difference(before, await world.rows.read(world.b))
     if changed:
         problems.append(f"{route}: A's own request changed B's rows:\n{changed}")

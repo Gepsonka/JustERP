@@ -35,12 +35,11 @@ async def delivery(c: Company) -> dict[str, Any]:
     """A draft delivery note made from a submitted order, with stock to post."""
     stock = await c.once(stocked)
     source = await submitted_order(c)
-    made = await c.ok(
+    return await c.ok(  # type: ignore[no-any-return]
         "POST",
         f"{API}/orders/{source['id']}/make-delivery",
         json={"warehouse": stock["warehouse"]},
     )
-    return made  # type: ignore[no-any-return]
 
 
 async def _make_order(c: Company) -> Prepared:

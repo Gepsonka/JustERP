@@ -119,9 +119,7 @@ async def _reconciliation(c: Company) -> Prepared:
     made = await statement(c)
     return Prepared(
         ids={"bank_account": made["bank_account"], "statement": made["statement"]},
-        call=lambda i: Call(
-            query={"bank_account": i["bank_account"], "statement": i["statement"]}
-        ),
+        call=lambda i: Call(query={"bank_account": i["bank_account"], "statement": i["statement"]}),
     )
 
 

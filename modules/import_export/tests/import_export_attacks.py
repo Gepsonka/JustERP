@@ -39,9 +39,7 @@ async def _export(c: Company) -> Prepared:
         ids={"customer": record["id"]},
         call=lambda i: Call(
             path={"entity": EXPORTED},
-            json={
-                "filters": json.dumps({"field": "id", "op": "in", "value": [i["customer"]]})
-            },
+            json={"filters": json.dumps({"field": "id", "op": "in", "value": [i["customer"]]})},
         ),
     )
 

@@ -25,12 +25,11 @@ import asyncpg
 import pytest
 import pytest_asyncio
 import yaml
-from cryptography.fernet import Fernet
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, service_accounts_allowed
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.modules.features import invalidate_feature_cache
 from erp_core.modules.discovery import load_repo_manifests
+from erp_core.modules.features import invalidate_feature_cache
 from erp_core.service_accounts import AccountAccess, Guarantor, Scope
 from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from erp_core.testing import clear_module_enabled_cache, create_app
@@ -51,6 +50,7 @@ from isolation_kit import (
     Submittable,
     World,
     app_as,
+    build_call,
     drop_companies,
     held_by_a,
     make_company,
@@ -106,7 +106,7 @@ def _routes() -> tuple[Route, ...]:
         for route in registration.router.routes:
             if not isinstance(route, APIRoute):
                 continue
-            for method in sorted(route.methods):
+            for method in sorted(route.methods or ()):
                 paths = tuple(f"{mount}{route.path}" for mount in mounts)
                 routes.append(Route(registration.module, method, route.endpoint, paths, route))
     listed = {key for route in routes for key in route.keys}
@@ -220,9 +220,10 @@ def test_every_submittable_record_type_is_attacked() -> None:
 async def world() -> AsyncIterator[World]:
     """Two companies with every module; their documents are shared by the tests."""
     with pytest.MonkeyPatch.context() as patch:
-        # The host needs no PDF library, and no queued file is rendered here.
-        patch.setenv("PRINTING_PDF_BACKEND", "test-double")
-        patch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+        # What each module's routes need set, as its attacks say.
+        for module in ATTACKED:
+            for name, value in getattr(_attacks(module), "ENVIRONMENT", {}).items():
+                patch.setenv(name, value)
         settings = s3_settings_from_env()
         if settings.endpoint_url and settings.bucket:
             ensure_bucket(get_s3_client(settings), settings.bucket)
@@ -230,7 +231,9 @@ async def world() -> AsyncIterator[World]:
         companies = []
         try:
             for tag in ("A", "B"):
-                companies.append(await make_company(admin, tag, sorted(load_repo_manifests(MODULES))))
+                companies.append(
+                    await make_company(admin, tag, sorted(load_repo_manifests(MODULES)))
+                )
             _forget_caches()
             yield World(companies[0], companies[1], await Rows.of(admin), admin)
         finally:
@@ -241,6 +244,9 @@ async def world() -> AsyncIterator[World]:
 
 
 def _forget_caches() -> None:
+    for module in ATTACKED:
+        for cached in getattr(_attacks(module), "CACHES", ()):
+            cached.cache_clear()
     clear_module_enabled_cache()
     invalidate_all_cached()
     invalidate_feature_cache()
@@ -285,8 +291,9 @@ def _only_shared_names(spec: SharedNames) -> Prepare:
 
     async def prepare(company: Company) -> Prepared:
         made = await spec.prepare(company)
-        values = set(made.call(made.ids).path.values())
-        assert not made.ids and values <= _shipped_names(), f"not shared names: {values}"
+        values = set((await build_call(made, made.ids)).path.values())
+        assert not made.ids, "names every company shares are not ids"
+        assert values <= _shipped_names(), f"not shared names: {values}"
         return made
 
     return prepare
@@ -331,7 +338,7 @@ async def test_the_routes_of_a_module_hold_against_another_company(
                     aliases=aliases,
                     done=None if isinstance(spec, SharedNames) else spec.done,
                 )
-            except Exception:  # one route that cannot be prepared hides no other
+            except Exception:  # noqa: BLE001 - one broken preparation hides no other route
                 problems.append(_failure(spec.route))
     problems += await held_by_a(world, _kept())
     assert not problems, "\n\n".join(problems)
@@ -360,7 +367,7 @@ async def test_submit_cancel_and_amend_hold_against_another_company(
 
         try:
             problems += await run_attack(world, route, prepare, SUCCESS)
-        except Exception:
+        except Exception:  # noqa: BLE001 - one broken step hides no other
             problems.append(_failure(route))
     problems += await held_by_a(world, _kept())
     assert not problems, "\n\n".join(problems)

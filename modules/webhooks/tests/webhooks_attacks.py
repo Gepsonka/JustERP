@@ -4,9 +4,15 @@ from __future__ import annotations
 
 from typing import Any
 
+from cryptography.fernet import Fernet
+from erp_webhooks.config import get_webhook_settings
 from isolation_kit import Attack, Call, Company, NoIds, Prepared
 
 API = "/api/v1/webhooks"
+#: A subscription's secret is stored encrypted.
+ENVIRONMENT = {"JUSTERP_WEBHOOK_SECRET_KEY": Fernet.generate_key().decode()}
+#: Read once per process: dropped so the key is seen, and again when it is gone.
+CACHES = (get_webhook_settings,)
 
 
 def _body(c: Company) -> dict[str, Any]:
