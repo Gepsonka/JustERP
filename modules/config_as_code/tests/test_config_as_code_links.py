@@ -264,6 +264,45 @@ async def test_a_record_the_person_may_not_use_is_refused(companies: Companies) 
     await _applied(a, _file(settings=[_settings_item(custom={"x_buyer": allowed})]))
 
 
+async def test_every_bad_link_of_a_settings_item_is_named(companies: Companies) -> None:
+    a = companies.a
+    await _applied(a, _file(customizations=[_field("x_buyer")]))
+    theirs = await _account(companies.b)
+    settings = _settings_item(
+        income_account=theirs,
+        expense_account=theirs,
+        custom={"x_buyer": await _customer(companies.b)},
+    )
+    await _refused(a, _file(settings=[settings]), "income_account", "expense_account", "x_buyer")
+
+
+async def test_an_id_in_capitals_is_the_record_that_is_stored(companies: Companies) -> None:
+    a = companies.a
+    account = await _account(a)
+    await _applied(a, _file(settings=[_settings_item(income_account=account)]))
+    await _delete(companies, "accounting.account", account)
+    settings = _settings_item(income_account=account.upper(), base_currency="EUR")
+    await _applied(a, _file(settings=[settings]))
+    assert (await _stored(a))["income_account"] == account
+
+
+async def test_emptying_a_link_is_judged_like_in_a_form(companies: Companies) -> None:
+    """Without its link the document is outside the records of a restricted person."""
+    a = companies.a
+    await _applied(a, _file(customizations=[_field("x_buyer")]))
+    mine = await _customer(a)
+    await _applied(a, _file(settings=[_settings_item(custom={"x_buyer": mine})]))
+    await companies.admin.execute(
+        "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
+        " VALUES ($1, $2, 'crm.Customer', $3)",
+        a.tenant_id,
+        a.user_id,
+        mine,
+    )
+    await _refused(a, _file(settings=[_settings_item(custom={"x_buyer": None})]), "x_buyer")
+    await _refused(a, _file(settings=[_settings_item(custom={})]), "x_buyer")
+
+
 async def test_the_command_line_checks_the_record_too(companies: Companies) -> None:
     """``erp config`` has no person; and an apply looks again after its plan."""
     a = companies.a
