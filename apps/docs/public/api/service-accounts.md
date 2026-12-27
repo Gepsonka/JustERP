@@ -29,14 +29,15 @@ The answer looks like this:
 
 A token works for 15 minutes. Get a new one shortly before it ends, or when the
 API answers `401`. There is no refresh token: use the secret again. Keep the
-token and reuse it, since the number of token requests per minute is limited. The
-limit counts per address: programs behind the same address share it, so one that
-asks too often also stops the others there from signing in.
+token and reuse it, since the number of tokens per account and minute is limited.
+Other accounts are not affected when one asks too often. Requests with a wrong
+client ID or secret count per address instead: after too many of them, every
+program behind that address has to wait a minute.
 
 | Answer | Meaning                                                                                                                                           |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `401`  | The client ID or the secret is wrong, or the account is disabled or deleted, or the secret has ended. The answer is the same for all, on purpose. |
-| `429`  | Too many requests from your address. Wait as long as the `X-Retry-After` header says, in seconds.                                                 |
+| `429`  | Too many tokens for this account, or too many refused requests from your address. Wait as long as the `X-Retry-After` header says, in seconds.    |
 | `503`  | Sign-in is not available right now. Try again later.                                                                                              |
 
 The token belongs to one tenant, the one the account was created in.
