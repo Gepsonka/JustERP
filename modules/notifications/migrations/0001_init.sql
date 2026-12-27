@@ -18,6 +18,7 @@ CREATE TABLE notifications.notification (
     body_html TEXT,
     link_entity TEXT,
     link_id UUID,
+    link_page TEXT,
     read_at TIMESTAMP WITH TIME ZONE,
     created_at TIMESTAMP WITH TIME ZONE NOT NULL,
     CONSTRAINT notification_pkey PRIMARY KEY (tenant_id, id)
