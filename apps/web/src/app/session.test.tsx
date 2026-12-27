@@ -1,6 +1,7 @@
 /** Renewing the session must not cost anybody their unsaved input (#108). */
-import { useSessionStore } from "@justerp/engine";
-import { act, screen, waitFor, within } from "@testing-library/react";
+import { I18nProvider, useSessionStore } from "@justerp/engine";
+import { useLinkLabel } from "@justerp/ui";
+import { act, renderHook, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,7 +10,7 @@ import { customerFormView, customerMeta, customerRecords } from "../test/fixture
 import { FakeAuthSidecar, fakeJwt } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
-import { renderWithProviders } from "../test/render.js";
+import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { getApi } from "./api.js";
 import { AuthProvider } from "./auth.js";
 import { getAuthClient, tokenPayload } from "./authClient.js";
@@ -209,6 +210,9 @@ describe("a session that ended by itself", () => {
   });
 });
 
+const INPUT_REMOVED =
+  "Another user signed in. What was typed here was not saved and has been removed.";
+
 describe("a refused save after the session changed hands", () => {
   /** Accepts only tokens for which `accepts` holds; returns the writes it carried out. */
   function strictApi(accepts: (claims: Record<string, unknown>) => boolean): unknown[] {
@@ -277,9 +281,43 @@ describe("a refused save after the session changed hands", () => {
     await waitFor(() => expect(useSessionStore.getState().email).toBe("bob@example.com"));
     await waitFor(() => expect(name()).toHaveValue("Acme"));
     expect(carriedOut).toEqual([]);
-    // Alice's form is gone with everything else of hers, so a toast says it.
-    expect(await screen.findByText(/^Not saved: another user/)).toBeInTheDocument();
+    // Alice's form is gone with everything else of hers, so a message says it.
+    expect(await screen.findByText(INPUT_REMOVED)).toBeInTheDocument();
+    expect(screen.queryByText(/^Not saved: another user/)).not.toBeInTheDocument();
     // Bob's session is not the one the API refused.
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+  });
+
+  it("does not end the other user's session when a second refusal comes meanwhile", async () => {
+    await openEditedForm();
+    strictApi((claims) => claims.sub === "user-2");
+    const refusals: (() => void)[] = [];
+    server.use(
+      http.patch(RECORD, async () => {
+        await new Promise<void>((resolve) => refusals.push(resolve));
+        return HttpResponse.json({ title: "expired" }, { status: 401 });
+      }),
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-2", tenant_id: "tenant-1" })),
+    );
+    const saves = [1, 2].map((version) =>
+      getApi()
+        .updateDocument(ENTITY, "rec-1", { version })
+        .catch((caught: unknown) => caught),
+    );
+    await waitFor(() => expect(refusals).toHaveLength(2));
+    sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
+    // The second refusal arrives while Bob's token is being fetched.
+    const client = getAuthClient();
+    const real = client.accessToken.bind(client);
+    vi.spyOn(client, "accessToken").mockImplementationOnce(async () => {
+      refusals[1]?.();
+      await delay(50);
+      return real();
+    });
+    act(() => refusals[0]?.());
+
+    for (const save of saves) expect(await save).toBeInstanceOf(SessionMovedError);
+    await waitFor(() => expect(useSessionStore.getState().email).toBe("bob@example.com"));
     expect(sidecar.callsTo("sign-out")).toEqual([]);
   });
 
@@ -632,6 +670,56 @@ describe("switching the tenant with unsaved input", () => {
 });
 
 describe("another tab", () => {
+  it("in which somebody else signed in takes the input, and a message that stays says so", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openEditedForm();
+    server.use(
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-2", tenant_id: "tenant-1" })),
+    );
+    sidecar.account = { ...sidecar.account, id: "user-2", email: "bob@example.com" };
+    act(() => announceSession({ type: "signed-in", userId: "user-2" }));
+
+    expect(await screen.findByText(INPUT_REMOVED)).toBeInTheDocument();
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(screen.getByText(INPUT_REMOVED)).toBeInTheDocument();
+    vi.useRealTimers();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Close message" }));
+    await waitFor(() => expect(screen.queryByText(INPUT_REMOVED)).not.toBeInTheDocument());
+  });
+
+  it("that switched the tenant leaves nothing of the old one to look at", async () => {
+    const queryClient = testQueryClient();
+    renderWithProviders(
+      <AuthProvider>
+        <AppRoutes />
+      </AuthProvider>,
+      { route: `/app/${ENTITY}/rec-1`, signedIn: false, queryClient },
+    );
+    expect(await screen.findByRole("textbox", { name: /Customer name/ })).toHaveValue("Acme");
+    server.use(
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-2" })),
+      http.get(RECORD, async () => {
+        await delay("infinite");
+        return HttpResponse.json(null);
+      }),
+    );
+    const title = (loaded: string) =>
+      renderHook(() => useLinkLabel("customer-1", () => Promise.resolve(loaded)), {
+        wrapper: I18nProvider,
+      }).result;
+    const seen = title("Old tenant's customer");
+    await waitFor(() => expect(seen.current).toBe("Old tenant's customer"));
+    sidecar.account.tenantId = "tenant-2";
+
+    await act(() => refreshAccessToken());
+
+    await waitFor(() => expect(useSessionStore.getState().tenantId).toBe("tenant-2"));
+    expect(title("Not available").current).toBe("…");
+    const cached = queryClient.getQueriesData({}).filter(([, data]) => data !== undefined);
+    expect(JSON.stringify(cached)).not.toContain("rec-1");
+    expect(screen.queryByDisplayValue("Acme")).not.toBeInTheDocument();
+  });
+
   it("that switched the tenant does not take the input here with it", async () => {
     const user = await openEditedForm();
     const token = useSessionStore.getState().accessToken;

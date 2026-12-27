@@ -10,7 +10,8 @@
  */
 import {
   ApiError,
-  loadMessages,
+  isOutcomeUnknown,
+  kernelText,
   useSessionStore,
   useUiStore,
   hasUnsavedChanges,
@@ -44,9 +45,7 @@ export type SessionProblem = "ended" | "tenant" | "unavailable";
 
 /** Whether nobody judged the request: no connection, or a server in trouble. */
 export function isUnanswered(caught: unknown): boolean {
-  if (caught instanceof ApiError || caught instanceof AuthServiceError) return caught.status >= 500;
-  // What `fetch` rejects with, and an own time limit that has passed.
-  return caught instanceof TypeError || (caught instanceof Error && caught.name === "AbortError");
+  return caught instanceof AuthServiceError ? caught.status >= 500 : isOutcomeUnknown(caught);
 }
 
 /** Thrown when the account signs in but belongs to no tenant yet. */
@@ -180,7 +179,11 @@ async function syncSession(
   // Somebody else signed in with the shared cookie: the previous user's
   // screens go first, so none of their state carries over.
   const previous = useSessionStore.getState().userId;
-  if (previous !== null && previous !== user.id) endSession();
+  if (previous !== null && previous !== user.id) {
+    const heldInput = hasUnsavedChanges() || refusedWrites > 0;
+    endSession();
+    if (heldInput) tellInputRemoved();
+  }
   run.session = endedSessions;
   const { token, expiresAt } = await getAuthClient().accessToken();
   if (run.session !== endedSessions) return;
@@ -388,18 +391,26 @@ function isSameSession(token: string, other: string): boolean {
   return tokenUser(token) === tokenUser(other) && tokenTenant(token) === tokenTenant(other);
 }
 
-/** A kernel text in the user's language; a failed download must not hide the reason. */
-async function kernelText(key: string, fallback: string): Promise<string> {
-  const messages = await loadMessages(document.documentElement.lang, []).catch(() => ({}));
-  return (messages as Record<string, string>)[key] ?? fallback;
+/** The ended session whose lost input has been mentioned: once is enough. */
+let toldInputRemovedFor = 0;
+
+/** Says until it is closed that another user's sign-in took the input with it. */
+function tellInputRemoved(): void {
+  if (toldInputRemovedFor === endedSessions) return;
+  toldInputRemovedFor = endedSessions;
+  void kernelText("auth.session.input_removed").then((title) =>
+    useUiStore.getState().pushToast({ title, variant: "error", stays: true }),
+  );
 }
 
 /** Says in the user's language that a refused request was not sent again. */
-async function sessionMoved(isWrite: boolean): Promise<SessionMovedError> {
-  const text = await kernelText(
-    "auth.session.not_sent",
-    "Not saved: another user signed in or the tenant changed.",
-  );
+async function sessionMoved(isWrite: boolean, refused: string): Promise<SessionMovedError> {
+  const { accessToken } = useSessionStore.getState();
+  if (isWrite && accessToken !== null && tokenUser(accessToken) !== tokenUser(refused)) {
+    tellInputRemoved();
+    return new SessionMovedError(await kernelText("auth.session.input_removed"));
+  }
+  const text = await kernelText("auth.session.not_sent");
   // The page that would show the error is gone, unless it was kept for its input.
   if (isWrite && problem !== "tenant") {
     useUiStore.getState().pushToast({ title: text, variant: "error" });
@@ -411,8 +422,10 @@ connectSession({
   renewToken: async (refused, isWrite) => {
     if (refused === tokenOnTrial) return null;
     let failure: unknown = null;
-    // Unless another request had it renewed while this one was under way.
-    if (useSessionStore.getState().accessToken === refused) {
+    // Unless another request had it renewed while this one was under way. A
+    // renewal that still runs may be for another user, so it is waited for:
+    // the store says only afterwards whose session this is now.
+    if (refreshing !== null || useSessionStore.getState().accessToken === refused) {
       if (isWrite) refusedWrites += 1;
       failure = await refreshAccessToken().then(
         () => null,
@@ -422,15 +435,10 @@ connectSession({
     }
     const { accessToken } = useSessionStore.getState();
     if (problem === "tenant" || (accessToken !== null && !isSameSession(accessToken, refused))) {
-      throw await sessionMoved(isWrite);
+      throw await sessionMoved(isWrite, refused);
     }
     if (isUnanswered(failure) && accessToken === refused) {
-      throw new SessionUnavailableError(
-        await kernelText(
-          "auth.session.unavailable_request",
-          "The service is briefly unavailable. Please try again in a moment.",
-        ),
-      );
+      throw new SessionUnavailableError(await kernelText("auth.session.unavailable_request"));
     }
     return accessToken;
   },
