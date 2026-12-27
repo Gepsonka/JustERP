@@ -23,7 +23,9 @@ be adapted:
   row this was a `400`**, or, for a column with a default, the default was
   stored without a word.
 - A text of nothing but spaces in a required text field answers `422`, code
-  `required`, on documents and rows (issue #514). It was stored before.
+  `required`, on documents, settings and rows (issue #514). It was stored before,
+  or refused with a `400`. So does one in a text field that needs a value and has
+  a default.
 - A row that a `PATCH` adds gets the defaults of its fields, and a required field
   that is missing in it is refused, as in a new document (issue #514).
 - Leaving out a field that needs a value and has no default answers `422`, code

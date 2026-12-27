@@ -142,7 +142,7 @@ async def test_a_needed_field_is_named_and_a_computed_one_is_not_asked_for(
     bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
     statement = {"bank_account": bank["id"], "statement_date": "2026-03-01"}
     left_out = await api_request(app, "POST", f"/api/v1/resource/{STATEMENT}", json=statement)
-    assert _required(left_out) == ["opening_balance", "closing_balance"]
+    assert _required(left_out) == ["closing_balance", "opening_balance"]
     stored = await create_doc(
         app, STATEMENT, {**statement, "opening_balance": "0", "closing_balance": "5"}
     )

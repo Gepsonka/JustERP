@@ -10,6 +10,7 @@ other widgets.
 
 from __future__ import annotations
 
+import json
 from typing import Any
 from uuid import UUID
 
@@ -391,4 +392,4 @@ async def test_a_dashboard_and_a_report_without_roles_are_open_to_nobody_in_part
     ):
         created = await _request(app, "POST", f"{RESOURCE}/{entity}", values)
         assert created.status_code == 201, created.text
-        assert created.json()["allowed_roles"] == []
+        assert json.loads(created.json()["allowed_roles"]) == []

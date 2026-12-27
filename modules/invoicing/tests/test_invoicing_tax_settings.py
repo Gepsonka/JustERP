@@ -262,7 +262,7 @@ async def test_tax_pack_hooks_reject_overlap_backwards_ranges_and_seed_edits(
     assert any(error["field"] == "code" for error in blank_category.json()["errors"])
 
     blank_default = await _patch_settings(app, HU_SETTINGS, default_category=" ")
-    assert blank_default.status_code == 400, blank_default.text
+    assert blank_default.status_code == 422, blank_default.text
     assert any(error["field"] == "default_category" for error in blank_default.json()["errors"])
 
 
