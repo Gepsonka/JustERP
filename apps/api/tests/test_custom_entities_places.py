@@ -5,6 +5,7 @@ Nothing may fail with a server error only because the entity has no table of its
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import uuid
@@ -15,6 +16,7 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_api.resource.attachments import attachment_store
 from erp_api.resource.read import read_documents
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool, engine_transaction_for_job
@@ -23,6 +25,7 @@ from erp_core.metadata.customizations import refresh_orphan_flags
 from erp_core.permissions import RIGHTS
 from erp_core.registries import EngineRegistries
 from erp_core.sdk import EngineHandle
+from erp_core.storage import S3Settings
 from erp_worker.attachments import _resolve_parent_table
 from isolation_kit import Company, drop_companies, make_company
 from made_entities import DEFINITIONS, VEHICLE, apply, changed, make_vehicles
@@ -183,6 +186,38 @@ async def test_many_documents_are_read_together(
     documents = [document for page in pages for document in page]
     assert [document["title"] for document in documents] == ["V2", "V1", "V0"]
     assert [document["trips"][0]["place"] for document in documents] == ["P2", "P1", "P0"]
+
+
+class _Storage:
+    """An S3 client that signs, and has every file that was asked for."""
+
+    def generate_presigned_url(self, operation: str, **_: Any) -> str:
+        return f"https://files.test/{operation}"
+
+    def head_object(self, **_: Any) -> dict[str, Any]:
+        return {"ContentLength": 5}
+
+    def get_object(self, **_: Any) -> dict[str, Any]:
+        return {"Body": io.BytesIO(b"hello")}
+
+
+async def test_files_and_the_history_of_a_record(company: Company) -> None:
+    settings = S3Settings(
+        endpoint_url="https://files.test", access_key="a", secret_key="b", bucket="c"
+    )
+    company.app.dependency_overrides[attachment_store] = lambda: (_Storage(), settings)
+    van = await company.create(KEY, {"title": "Van"})
+    record = f"{VEHICLES}/{van['id']}"
+    file = {"filename": "a.pdf", "size": 5, "content_type": "application/pdf"}
+    upload = await company.ok("POST", f"{record}/attachments/uploads", json=file)
+    await company.ok("POST", f"{VEHICLES}/attachments/{upload['id']}/finalize", json={})
+    listed = await company.ok("GET", f"{record}/attachments")
+    assert [item["filename"] for item in listed["items"]] == ["a.pdf"]
+
+    await company.ok("PATCH", record, json={"version": van["version"], "title": "Bus"})
+    history = json.dumps(await company.ok("GET", f"{record}/timeline"))
+    assert '"Bus"' in history
+    assert "text_1" not in history
 
 
 async def test_the_clean_up_of_files_finds_the_record(

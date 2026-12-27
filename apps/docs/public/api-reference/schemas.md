@@ -32,6 +32,49 @@ Required: `tenant_id`
 | --- | --- |
 | `tenant_id` | `string (uuid)` |
 
+## `AppliedOut`
+
+Type: `object`
+
+Required: `key`, `version`, `is_draft`, `applied_version`, `definition`, `permissions`, `modified_at`, `modified_by`, `changes`, `remarks`
+
+| Property | Type |
+| --- | --- |
+| `applied_version` | `integer \| null` |
+| `changes` | `array[ChangeOut]` |
+| `definition` | `object` |
+| `is_draft` | `boolean` |
+| `key` | `string` |
+| `modified_at` | `string (date-time)` |
+| `modified_by` | `string (uuid) \| null` |
+| `permissions` | `array[object]` |
+| `remarks` | `array[ProblemOut]` |
+| `version` | `integer` |
+
+## `AppliedVersionOut`
+
+Type: `object`
+
+Required: `version`, `applied_at`, `applied_by`, `definition`, `permissions`
+
+| Property | Type |
+| --- | --- |
+| `applied_at` | `string (date-time)` |
+| `applied_by` | `string (uuid) \| null` |
+| `definition` | `object` |
+| `permissions` | `array[object]` |
+| `version` | `integer` |
+
+## `AppliedVersionsOut`
+
+Type: `object`
+
+Required: `items`
+
+| Property | Type |
+| --- | --- |
+| `items` | `array[AppliedVersionOut]` |
+
 ## `AssetMeta`
 
 Type: `object`
@@ -95,6 +138,42 @@ Type: `object`
 | --- | --- |
 | `favicon` | `AssetMeta \| null` |
 | `logo` | `AssetMeta \| null` |
+
+## `BuilderRoles`
+
+Type: `object`
+
+Required: `roles`
+
+| Property | Type |
+| --- | --- |
+| `roles` | `array[string]` |
+
+## `ChangeOut`
+
+Type: `object`
+
+Required: `kind`, `field`, `options`
+
+| Property | Type |
+| --- | --- |
+| `field` | `string \| null` |
+| `kind` | `string` |
+| `options` | `array[string]` |
+
+## `CheckOut`
+
+Type: `object`
+
+Required: `can_apply`, `problems`, `remarks`, `changes`, `records`
+
+| Property | Type |
+| --- | --- |
+| `can_apply` | `boolean` |
+| `changes` | `array[ChangeOut]` |
+| `problems` | `array[ProblemOut]` |
+| `records` | `integer` |
+| `remarks` | `array[ProblemOut]` |
 
 ## `ClearCustomFieldValues`
 
@@ -257,6 +336,7 @@ Required: `name`, `type`, `label`
 | `options` | `array[string] \| null` |
 | `personal_data` | `boolean \| null` |
 | `required` | `boolean` |
+| `target` | `string \| null` |
 | `type` | `string` |
 
 ## `CustomFieldPatch`
@@ -290,6 +370,7 @@ Required: `name`, `type`, `label`
 | `orphaned` | `boolean` |
 | `personal_data` | `boolean` |
 | `required` | `boolean` |
+| `target` | `string \| null` |
 | `type` | `string` |
 
 ## `CustomFieldValuesResponse`
@@ -358,6 +439,27 @@ Required: `target`
 | `to_disable` | `array[string]` |
 | `unaffected` | `array[string]` |
 
+## `DraftRestore`
+
+Type: `object`
+
+Required: `version`, `applied_version`
+
+| Property | Type |
+| --- | --- |
+| `applied_version` | `integer` |
+| `version` | `integer` |
+
+## `DraftVersion`
+
+Type: `object`
+
+Required: `version`
+
+| Property | Type |
+| --- | --- |
+| `version` | `integer` |
+
 ## `EmailPreference`
 
 Type: `object`
@@ -398,6 +500,56 @@ Required: `requested`
 | `applied` | `boolean` |
 | `requested` | `string` |
 | `to_enable` | `array[string]` |
+
+## `EntityDefinitionCreate`
+
+Type: `object`
+
+Required: `definition`
+
+| Property | Type |
+| --- | --- |
+| `definition` | `_Definition` |
+| `permissions` | `_Permissions` |
+
+## `EntityDefinitionListOut`
+
+Type: `object`
+
+Required: `items`
+
+| Property | Type |
+| --- | --- |
+| `items` | `array[EntityDefinitionOut]` |
+
+## `EntityDefinitionOut`
+
+Type: `object`
+
+Required: `key`, `version`, `is_draft`, `applied_version`, `definition`, `permissions`, `modified_at`, `modified_by`
+
+| Property | Type |
+| --- | --- |
+| `applied_version` | `integer \| null` |
+| `definition` | `object` |
+| `is_draft` | `boolean` |
+| `key` | `string` |
+| `modified_at` | `string (date-time)` |
+| `modified_by` | `string (uuid) \| null` |
+| `permissions` | `array[object]` |
+| `version` | `integer` |
+
+## `EntityDefinitionSave`
+
+Type: `object`
+
+Required: `definition`, `permissions`, `version`
+
+| Property | Type |
+| --- | --- |
+| `definition` | `_Definition` |
+| `permissions` | `_Permissions` |
+| `version` | `integer` |
 
 ## `FeatureStateOut`
 
@@ -888,6 +1040,17 @@ Type: `object`
 | `columns` | `array[string] \| null` |
 | `default_sort` | `SortSpec \| null` |
 | `saved_filters` | `array[SavedFilter]` |
+
+## `ProblemOut`
+
+Type: `object`
+
+Required: `path`, `message`
+
+| Property | Type |
+| --- | --- |
+| `message` | `string` |
+| `path` | `array[string \| integer]` |
 
 ## `ProfileOut`
 
@@ -1694,3 +1857,11 @@ Required: `entity`, `workflow`, `base`
 | `orphan_reason` | `string \| null` |
 | `orphaned` | `boolean` |
 | `workflow` | `object \| null` |
+
+## `_Definition`
+
+Type: `object`
+
+## `_Permissions`
+
+Type: `array[object]`

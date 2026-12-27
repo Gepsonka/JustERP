@@ -1322,7 +1322,9 @@ async def test_entity_definition_routes_are_tenant_scoped() -> None:
                 await a.send("DELETE", theirs, params=version),
                 await a.send("POST", f"{theirs}/check"),
                 await a.send("POST", f"{theirs}/apply", json=version),
-                await a.send("POST", f"{theirs}/restore", json={"version": 0, "applied_version": 1}),
+                await a.send(
+                    "POST", f"{theirs}/restore", json={"version": 0, "applied_version": 1}
+                ),
             ]
             return [answer.status_code for answer in answers]
 

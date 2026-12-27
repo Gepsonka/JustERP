@@ -1571,7 +1571,9 @@ def _compile_tree(
             entity_key=entity_key,
             layer=layer,
         )
-    if declared.type != "link" or declared.storage not in ("column", "custom"):
+    # Entities made in the app keep every field in ``custom``, and a copy of links.
+    stored = "custom" if is_custom(entity_key) else "column"
+    if declared.type != "link" or declared.storage != stored:
         raise MetadataCompileError(
             f"tree parent {parent!r} of {entity_key!r} must be a stored"
             " link (column) field to the entity itself",

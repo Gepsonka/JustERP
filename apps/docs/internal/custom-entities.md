@@ -1,0 +1,69 @@
+---
+title: Entities made in the app
+---
+
+# Entities made in the app
+
+Why they are stored as they are is in
+[ADR 0016](adr/0016-entities-made-in-the-app.md), how to use them in the
+[API guide](../public/api/own-entities.md). This page is for people who change the
+code around them.
+
+## The pieces (`erp_core.custom_entities`)
+
+| Module    | What it does                                                                  |
+| --------- | ----------------------------------------------------------------------------- |
+| `names`   | The namespace `custom`, which no module can take, and the key `custom.<Name>` |
+| `rules`   | Pure: what is wrong with a draft, what a change does, what will be slow       |
+| `drafts`  | Save, check, apply, older versions. Apply is one transaction                  |
+| `applied` | Reads the entities in use, always for one company                             |
+| `copies`  | Which fields get a typed column, and their values                             |
+| `source`  | The query that stands for the table of an entity                              |
+| `links`   | Whether something without a foreign key links to a record                     |
+| `upkeep`  | Fills copies, finds and repairs differences                                   |
+
+The definitions are in `meta.custom_entity`, `meta.custom_entity_version` and
+`meta.custom_entity_copy`, not in `meta.entity`. The records are in `core.record`, the
+rows of their documents in `core.record_row`.
+
+## Rules
+
+- **The key alone finds nothing.** Two companies can both have `custom.Vehicle`. Every
+  cache, message and stored answer with an entity key needs the company too, and
+  `applied_entity` asks for it.
+- **A list of all entities** from `meta.entity` misses these. Add
+  `applied_entities(connection, tenant_id=…)`, or decide that the place does
+  not offer them yet. `test_custom_entities_places.py` has a line for each place.
+- **Read from `CompiledEntity.from_sql()`**, not from `entity.table`. The tenant guard
+  refuses a statement on the shared tables that does not say which entity it
+  means, even where it only warns about others. In a module that is
+  `erp_core.sdk.query.qualified(spec)`; name columns by an alias, never by the table.
+- **`custom` is the truth.** Forms, prints and exports show it. The typed columns are for
+  conditions and sorting, and only once they are complete. The write layer sets them
+  with every write and refuses a value for one of them by hand.
+- **Links have no foreign key**, neither these nor custom fields of the type
+  `link`. Deleting asks `linking_entity`. A link that is written at the same moment as
+  its target is deleted can be left over, as with the links a module only `uses`.
+
+## Copies
+
+When a field in use starts to need a copy, applying reserves a column and queues
+`core.fill_record_copies`. It works in portions of 1,000 records with a transaction
+each. New writes fill the column from the start, and lists read `custom` until
+`finish_fill` finds the column complete.
+
+Every night `core.check_record_copies` compares the copies with the records. It logs
+each difference as an error, because only a write past the write layer can cause one,
+and has it repaired. By hand:
+
+```bash
+erp records check --tenant acme
+erp records check --repair
+```
+
+## Tests
+
+`apps/api/tests/made_entities.py` makes entities for tests.
+`test_custom_entities_isolation.py` attacks every generic route with the records of a
+second company that uses the same name, and with those of another entity of the
+same company, which are in the same table. A new generic route belongs into its list.

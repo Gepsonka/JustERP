@@ -769,6 +769,244 @@ Tags: `countries`
 | `404` | Unknown country pack in this build. |
 | `422` | Validation Error |
 
+## `/api/v1/entity-definitions`
+
+### `GET /api/v1/entity-definitions`
+
+List Entity Definitions
+
+Operation ID: `list_entity_definitions_api_v1_entity_definitions_get`
+
+Tags: `entity definitions`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+
+### `POST /api/v1/entity-definitions`
+
+Create Entity Definition
+
+Operation ID: `create_entity_definition_api_v1_entity_definitions_post`
+
+Tags: `entity definitions`
+
+Request body: `EntityDefinitionCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `400` | Something in the body cannot be used. |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `409` | Somebody else changed the draft, or the name is taken. |
+| `422` | Validation Error |
+
+## `/api/v1/entity-definitions/access`
+
+### `GET /api/v1/entity-definitions/access`
+
+Read Builder Roles
+
+Operation ID: `read_builder_roles_api_v1_entity_definitions_access_get`
+
+Tags: `entity definitions`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+
+### `PUT /api/v1/entity-definitions/access`
+
+Save Builder Roles
+
+Operation ID: `save_builder_roles_api_v1_entity_definitions_access_put`
+
+Tags: `entity definitions`
+
+Request body: `BuilderRoles`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+| `422` | Validation Error |
+
+## `/api/v1/entity-definitions/schema`
+
+### `GET /api/v1/entity-definitions/schema`
+
+The rules of a definition as JSON Schema
+
+Operation ID: `read_definition_schema_api_v1_entity_definitions_schema_get`
+
+Tags: `entity definitions`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+
+## `/api/v1/entity-definitions/{key}`
+
+### `GET /api/v1/entity-definitions/{key}`
+
+Read Entity Definition
+
+Operation ID: `read_entity_definition_api_v1_entity_definitions__key__get`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `422` | Validation Error |
+
+### `PUT /api/v1/entity-definitions/{key}`
+
+Save Entity Definition
+
+Operation ID: `save_entity_definition_api_v1_entity_definitions__key__put`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+Request body: `EntityDefinitionSave`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Something in the body cannot be used. |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `409` | Somebody else changed the draft, or the name is taken. |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/entity-definitions/{key}`
+
+Discard Entity Draft
+
+Operation ID: `discard_entity_draft_api_v1_entity_definitions__key__delete`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+| `version` | query | yes | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `400` | Something in the body cannot be used. |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `409` | Somebody else changed the draft, or the name is taken. |
+| `422` | Validation Error |
+
+## `/api/v1/entity-definitions/{key}/apply`
+
+### `POST /api/v1/entity-definitions/{key}/apply`
+
+Apply Entity Definition
+
+Operation ID: `apply_entity_definition_api_v1_entity_definitions__key__apply_post`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+Request body: `DraftVersion`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Something in the body cannot be used. |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `409` | Somebody else changed the draft, or the name is taken. |
+| `422` | Validation Error |
+
+## `/api/v1/entity-definitions/{key}/check`
+
+### `POST /api/v1/entity-definitions/{key}/check`
+
+Check Entity Definition
+
+Operation ID: `check_entity_definition_api_v1_entity_definitions__key__check_post`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `422` | Validation Error |
+
+## `/api/v1/entity-definitions/{key}/restore`
+
+### `POST /api/v1/entity-definitions/{key}/restore`
+
+Restore Applied Version
+
+Operation ID: `restore_applied_version_api_v1_entity_definitions__key__restore_post`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+Request body: `DraftRestore`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `400` | Something in the body cannot be used. |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `409` | Somebody else changed the draft, or the name is taken. |
+| `422` | Validation Error |
+
+## `/api/v1/entity-definitions/{key}/versions`
+
+### `GET /api/v1/entity-definitions/{key}/versions`
+
+List Applied Versions
+
+Operation ID: `list_applied_versions_api_v1_entity_definitions__key__versions_get`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `422` | Validation Error |
+
 ## `/api/v1/frontend-modules/{module}/{version}/{path}`
 
 ### `GET /api/v1/frontend-modules/{module}/{version}/{path}`

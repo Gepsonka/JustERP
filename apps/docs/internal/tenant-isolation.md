@@ -226,6 +226,15 @@ sidecar's internal API (`erp_core.identity`).
   connects only to the separate identity database and holds nothing in
   the main one (`db/tests/009_tenant_isolation_test.sql` pins it).
 
+## Tables with the records of many entities
+
+`core.record` and `core.record_row` hold the records of all
+[entities made in the app](custom-entities.md). A statement on them has to name the
+entity as well as the tenant (`entity_id = $2`), or read from
+`CompiledEntity.from_sql()`, which does. The runtime guard refuses any other in every
+mode but `off`: a record read under another entity would be shown with that one's
+rights.
+
 ## Tests
 
 - pgTAP keeps constraints, triggers and grants:

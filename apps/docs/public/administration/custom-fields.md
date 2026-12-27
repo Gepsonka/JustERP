@@ -33,6 +33,7 @@ Fill in the form:
 - **Type** — one of `data` (short text), `text` (long text), `int`
   (whole number), `decimal`, `check` (yes/no), `date`, or `select` (a
   fixed list of options). The type can never be changed after creation.
+  Links to other records can be added [through the API](../api/own-entities.md#links).
 - **Options** — for `select` only: one option per line, unique, at most 50.
 - **Required** — when on, every record must have a value.
 - **Show in list** — when on (the default), the field becomes a list
