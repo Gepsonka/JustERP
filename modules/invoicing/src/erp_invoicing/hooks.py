@@ -64,6 +64,7 @@ NEW_RATE_ATTR: Final = "_invoicing_new_rate"
 
 #: The registered hook events, in lifecycle order.
 HOOK_EVENTS: tuple[HookEvent, ...] = (
+    "lock_sources",
     "before_insert",
     "before_update",
     "after_insert",
@@ -146,13 +147,13 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         if pack is not None and "tax_country" not in provided and not doc.get("tax_country"):
             doc["tax_country"] = pack.code
 
-    async def before_insert(doc: Any, ctx: Any) -> None:
-        """Set what a new invoice starts with, and lock what its lines bill.
+    async def lock_sources(doc: Any, ctx: Any) -> None:
+        """Lock what the lines of new invoices bill.
 
         The lock comes before the invoice's number, as in ``make-invoice``: a
         gap-free number is a lock too (issue #456).
         """
-        await reset_status(doc, ctx)
+        del doc
         engine, tenant_id, _ = _request_state(ctx, entity)
         await SourceShares.lock(
             engine.tx.connection,
@@ -425,7 +426,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     # Hook names must be unique in registration logs and metrics; the
     # entity suffix keeps the two invoices' closures apart.
     for hook in (
-        before_insert,
+        lock_sources,
+        reset_status,
         guard_status,
         validate_dates,
         after_insert,
@@ -437,7 +439,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     ):
         hook.__name__ = f"{hook.__name__}_{kind.parent_table.replace('.', '_')}"
     return {
-        "before_insert": before_insert,
+        "lock_sources": lock_sources,
+        "before_insert": reset_status,
         "validate": validate_dates,
         "before_validate": validate_tax_number,
         "before_update": guard_status,

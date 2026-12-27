@@ -54,6 +54,14 @@ export function canEditInState(
   return roles.some((role) => editRoles.includes(role));
 }
 
+/** The roles a state leaves editing to; empty when nobody edits there or anyone may. */
+export function editRolesOfState(
+  workflow: WorkflowDefinition | null | undefined,
+  stateName: string | null | undefined,
+): readonly string[] {
+  return workflowStateDef(workflow, stateName)?.edit_roles ?? [];
+}
+
 /** Fields the state locks read-only (empty outside a workflow). */
 export function lockedFieldsForState(
   workflow: WorkflowDefinition | null | undefined,

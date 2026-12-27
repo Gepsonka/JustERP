@@ -25,6 +25,7 @@ from erp_core.sdk import (
     EngineHandle,
     create_document,
     list_documents,
+    lock_new_documents,
     patch_document,
     validate_document,
 )
@@ -274,11 +275,16 @@ async def run_import(
     failures: list[dict[str, Any]] = []
     key_cache: dict[str, tuple[UUID, int]] = {}
     connection = engine.tx.connection
+    built = [
+        (lineno, *build_values(column_mapping, parsed.columns, cells, fields_by_name, reader))
+        for lineno, cells in parsed.rows
+    ]
+    if mode == "create" or on_missing == "create":
+        await lock_new_documents(
+            engine, entity_key, [values for _, values, cell_errors in built if not cell_errors]
+        )
     try:
-        for lineno, cells in parsed.rows:
-            values, cell_errors = build_values(
-                column_mapping, parsed.columns, cells, fields_by_name, reader
-            )
+        for lineno, values, cell_errors in built:
             problems = list(cell_errors)
             if not problems:
                 try:

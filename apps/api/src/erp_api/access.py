@@ -46,6 +46,7 @@ from erp_core.data import (
     upsert,
 )
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.filters import coerce_value
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
@@ -232,6 +233,8 @@ async def list_users(
     _require_admin(ctx)
     tenant_id = _tenant_id(ctx)
     needle = q.strip() if isinstance(q, str) and q.strip() else None
+    if needle is not None:
+        coerce_value(needle, "text", name="q")
     rows = await tx.connection.fetch(
         "SELECT u.id AS id, u.display_name AS display_name,"
         " coalesce(array_agg(r.name) FILTER (WHERE r.name IS NOT NULL), '{}') AS roles"

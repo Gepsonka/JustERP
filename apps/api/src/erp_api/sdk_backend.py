@@ -38,7 +38,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from erp_api import i18n, models, problem, ratelimit
-from erp_api.resource import lifecycle, read, write
+from erp_api.resource import batch_locks, lifecycle, read, write
 from erp_api.resource.aggregate import (
     _aggregate_sql,
     _date_groups,
@@ -130,6 +130,12 @@ class ApiEngineBackend(EngineBackend):
         return await write.create_document(engine, entity_key, values)
 
     @override
+    async def lock_new_documents(
+        self, engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+    ) -> None:
+        await batch_locks.lock_new_documents(engine, entity_key, documents)
+
+    @override
     async def patch_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:
@@ -180,24 +186,26 @@ class ApiEngineBackend(EngineBackend):
             engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
         )
         spec = models.get_write_spec(str(engine.tenant_id), entity_key, entity, etag)
-        validated, emptied = await write.prepare_new_values(
+        new = await write.prepare_new_values(
             engine, entity_key=entity_key, compiled=entity, spec=spec, values=values
         )
-        document: dict[str, Any] = {"docstatus": 0, **validated}
+        document: dict[str, Any] = {"docstatus": 0, **new.fields}
         hook_ctx = write.RequestHookContext(
             tenant_id=engine.tenant_id,
             user_id=engine.user_id,
             engine=engine,
             provided_fields=write.provided_fields(values),
-            emptied_fields=emptied,
+            emptied_fields=new.emptied,
+            new_rows=new.new_rows(),
         )
         hooks = engine.registries.hooks
         await hooks.dispatch(entity_key, "before_validate", document, hook_ctx, controller=None)
         await hooks.dispatch(entity_key, "validate", document, hook_ctx, controller=None)
         # A ``before_insert`` hook may write, so it does not run here: what only
         # such a hook would fill counts as empty.
-        refuse_empty(spec, still_empty(spec, document, emptied))
-        return validated
+        refuse_empty(spec, still_empty(spec, document, spec.writable))
+        rows = {name: [row for _, row in table] for name, (_, table) in new.children.items()}
+        return {**new.fields, **rows}
 
     # -- metadata and permissions --------------------------------------------------
     @override

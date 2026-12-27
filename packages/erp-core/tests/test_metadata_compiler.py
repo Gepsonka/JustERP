@@ -28,6 +28,7 @@ from erp_core.metadata.compiler import (
     CompiledView,
     MetadataCompileError,
     _child_column_defs,
+    _override_child_rows,
     compile_entity_document,
     compute_etag,
     customization_fingerprint,
@@ -1060,6 +1061,41 @@ def test_child_columns_follow_the_entity_file() -> None:
     columns = _child_column_defs(rows, {name: {"name": name} for name in file_order})
 
     assert [column["name"] for column in columns] == [*file_order, "added_later"]
+
+
+def test_child_columns_carry_the_tenant_changes() -> None:
+    rows = [_field_row("qty", fieldtype="int"), _field_row("kind", default_val='"Sale"')]
+    changes = [
+        {"kind": "property_override", "payload": {"field": name, "property": prop, "value": value}}
+        for name, prop, value in (
+            ("qty", "required", True),
+            ("qty", "label", "Pieces"),
+            ("kind", "default", "Return"),
+        )
+    ]
+
+    qty, kind = _child_column_defs(_override_child_rows(rows, changes, entity_key="t.Line"), {})
+
+    assert (qty["required"], qty["label"]) == (True, "Pieces")
+    assert (kind["required"], kind["default"]) == (False, "Return")
+    assert _override_child_rows(rows, [], entity_key="t.Line") == rows
+
+
+def test_a_module_patch_cannot_put_files_in_rows() -> None:
+    patch = {
+        "id": "1",
+        "module": "extra",
+        "payload": {"add_fields": [{"name": "scan", "type": "image", "label": "Scan"}]},
+    }
+    with pytest.raises(MetadataCompileError, match=r"\(scan\).*files belong to a document"):
+        compile_entity_document(
+            entity=_entity_row(is_child=True),
+            fields=_base_rows()[0],
+            entity_patches=[patch],
+            customizations=[],
+            views=[],
+            version=7,
+        )
 
 
 def test_table_field_without_child_columns_has_no_row_schema() -> None:

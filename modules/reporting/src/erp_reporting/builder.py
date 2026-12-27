@@ -134,9 +134,15 @@ def validate_builder_definition(definition: Any, bounds: Bounds = SCREEN) -> dic
     for item in measures:
         if not isinstance(item, dict):
             raise _definition_error("Report definition measures must be objects")
-        if item.get("measure") not in _MEASURES:
+        measure, field = item.get("measure"), item.get("field")
+        if not isinstance(measure, str) or measure not in _MEASURES:
             raise _definition_error(
-                f"Invalid measure {item.get('measure')!r}: use count, sum, avg, min or max",
+                f"Invalid measure {measure!r}: use count, sum, avg, min or max",
+                field="measures",
+            )
+        if field is not None and not isinstance(field, str):
+            raise _definition_error(
+                f"Invalid field {field!r} of measure {measure!r}: must be a field name",
                 field="measures",
             )
     if measures and group_by is None:

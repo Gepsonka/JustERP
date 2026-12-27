@@ -18,10 +18,10 @@ export function NotificationsMobileTab(): JSX.Element | null {
       type="button"
       aria-label={t("shell.nav.mobile_alerts")}
       onClick={() => navigate("/app/notifications")}
-      className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+      className="flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
     >
       <Bell className="size-5" aria-hidden="true" />
-      {t("shell.nav.mobile_alerts")}
+      <span className="max-w-full truncate">{t("shell.nav.mobile_alerts")}</span>
     </button>
   );
 }

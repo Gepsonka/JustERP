@@ -126,6 +126,53 @@ async def test_csv_import_is_idempotent_and_keeps_signed_lines(
     assert duplicate_import.json()["line_count"] == 2
 
 
+def _required(response: Any) -> list[str]:
+    """The fields the answer says are required."""
+    assert response.status_code == 422, response.text
+    errors = response.json()["errors"]
+    assert {error["code"] for error in errors} == {"required"}
+    return [error["field"] for error in errors]
+
+
+async def test_a_needed_field_is_named_and_a_computed_one_is_not_asked_for(
+    payments_tenants: dict[str, Any],
+) -> None:
+    tenants = payments_tenants
+    app = app_for(tenants["users"]["admin"], ("Tenant Admin",))
+    bank = await create_bank_account(app, account=tenants["accounts"]["6700"])
+    statement = {"bank_account": bank["id"], "statement_date": "2026-03-01"}
+    left_out = await api_request(app, "POST", f"/api/v1/resource/{STATEMENT}", json=statement)
+    assert _required(left_out) == ["closing_balance", "opening_balance"]
+    stored = await create_doc(
+        app, STATEMENT, {**statement, "opening_balance": "0", "closing_balance": "5"}
+    )
+    for entity, document in (("payments.BankAccount", bank), (STATEMENT, stored)):
+        for empty in (None, " "):
+            refused = await api_request(
+                app,
+                "PATCH",
+                f"/api/v1/resource/{entity}/{document['id']}",
+                json={"version": document["version"], "currency_code": empty},
+            )
+            assert _required(refused) == ["currency_code"]
+
+    line = await create_doc(
+        app,
+        LINE,
+        {
+            "bank_account": bank["id"],
+            "statement": stored["id"],
+            "line_date": "2026-03-01",
+            "description": "Fee",
+            "amount": "5",
+        },
+    )
+    assert line["fingerprint"]
+    meta = await api_request(app, "GET", f"/api/v1/meta/{LINE}")
+    [field] = [f for f in meta.json()["fields"] if f["name"] == "fingerprint"]
+    assert (field["required"], field["needs_value"]) == (False, False)
+
+
 async def test_matching_is_directional_bounded_and_locks_the_line(
     payments_tenants: dict[str, Any],
 ) -> None:

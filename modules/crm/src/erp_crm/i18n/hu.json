@@ -89,5 +89,6 @@
   "crm.Lead.views.form.tab_conversion.label": "Átalakítás",
   "crm.Opportunity.views.form.tab_details.label": "Adatok",
   "crm.Opportunity.views.form.sec_notes.label": "Megjegyzések",
+  "crm.error.address_owner": "Válasszon ügyfelet vagy kapcsolattartót.",
   "crm.nav.section.crm": "CRM"
 }

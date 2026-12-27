@@ -15,14 +15,12 @@ key is not a compiled entity view, so it 404s there).
 
 from __future__ import annotations
 
-import base64
-import binascii
-import json
 from datetime import datetime
 from typing import Annotated, Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.cursors import decode_time_cursor, encode_time_cursor
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.sdk import NOW, delete, update, update_where
 from fastapi import APIRouter, Query
@@ -109,22 +107,6 @@ def _caller_user_id(ctx: CurrentContext) -> UUID:
         ) from exc
 
 
-def _encode_cursor(at: datetime, row_id: UUID) -> str:
-    payload = json.dumps({"at": at.isoformat(), "id": str(row_id)}).encode()
-    return base64.urlsafe_b64encode(payload).decode()
-
-
-def _decode_cursor(cursor: str) -> tuple[datetime, UUID]:
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
-        return datetime.fromisoformat(payload["at"]), UUID(str(payload["id"]))
-    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
-        raise errors.ValidationError(
-            "Invalid cursor: not decodable",
-            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
-        ) from exc
-
-
 def _item(row: Any) -> NotificationItem:
     return NotificationItem(
         id=str(row["id"]),
@@ -160,7 +142,7 @@ async def list_notifications(
     since_at: datetime | None = None
     since_id: UUID | None = None
     if cursor is not None:
-        since_at, since_id = _decode_cursor(cursor)
+        since_at, since_id = decode_time_cursor(cursor)
     clauses = ["user_id = $2"]
     args: list[Any] = [ctx.tenant_id, user_id]
     if unread_only:
@@ -179,7 +161,7 @@ async def list_notifications(
     )
     page = list(rows[:limit])
     next_cursor = (
-        _encode_cursor(page[-1]["created_at"], page[-1]["id"]) if len(rows) > limit else None
+        encode_time_cursor(page[-1]["created_at"], page[-1]["id"]) if len(rows) > limit else None
     )
     return NotificationList(items=[_item(row) for row in page], next_cursor=next_cursor)
 

@@ -197,6 +197,12 @@ class DocumentBackend(Protocol):
         """Create one document through the full write lifecycle."""
         ...
 
+    async def lock_new_documents(
+        self, engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Take the locks that creating ``documents`` will need."""
+        ...
+
     async def patch_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:

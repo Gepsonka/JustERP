@@ -12,6 +12,7 @@ database: per-test tenants, everything seeded is deleted afterwards.
 from __future__ import annotations
 
 import asyncio
+import base64
 import json
 import os
 import uuid
@@ -908,10 +909,24 @@ async def test_inbox_keyset_paging(notify_seed: dict[str, Any]) -> None:
     assert second.json()["next_cursor"] is None
 
 
-async def test_inbox_bad_cursor_is_400(notify_seed: dict[str, Any]) -> None:
+@pytest.mark.parametrize(
+    "payload",
+    [
+        "nope",
+        "[]",
+        "[" * 15_000,
+        '{"at": "0001-01-01T00:00:00+14:00", "id": "00000000-0000-0000-0000-000000000000"}',
+        '{"at": "2026-03-01T10:00:00+00:00", "id": "\\ud800"}',
+        '{"at": "2026-03-01T10:00:00+00:00"}',
+    ],
+)
+async def test_inbox_bad_cursor_is_400(notify_seed: dict[str, Any], payload: str) -> None:
     app = _user_app(notify_seed, "seller_id", ("Sales User",))
-    response = await _request(app, "GET", "/api/v1/notifications", params={"cursor": "nope"})
-    assert response.status_code == 400, response.text
+    cursor = base64.urlsafe_b64encode(payload.encode()).decode()
+    for changed in ("nope", cursor):
+        response = await _request(app, "GET", "/api/v1/notifications", params={"cursor": changed})
+        assert response.status_code == 400, response.text
+        assert response.json()["errors"][0]["field"] == "cursor"
 
 
 async def test_inbox_never_serves_another_users_rows(

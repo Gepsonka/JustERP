@@ -65,8 +65,9 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``before_transition`` hook, 1.10.0 ``order_sql`` on the sort plan,
     # 1.11.0 ``new_rows`` on the hook context, 1.12.0 ``read_spec(alias=...)``
     # and ``query.resolve_link_column``, 1.13.0 ``emptied_fields`` on the hook
-    # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``,
-    # 1.17.0 the finished files of a module and ``erp_core.sdk.language``.
+    # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``, 1.15.0
+    # the ``lock_sources`` hook and ``lock_new_documents``, 1.17.0 the finished
+    # files of a module and ``erp_core.sdk.language``.
     assert sdk.SDK_VERSION == "1.17.0"
     assert isinstance(sdk.SortPlan.order_sql, property)
     for member in (
@@ -80,6 +81,7 @@ def test_sdk_version_announces_the_write_api() -> None:
         assert isinstance(getattr(sdk.HookContext, member), property), member
     assert "sees_every_row" in sdk_query.__all__
     assert "before_transition" in HOOK_EVENTS
+    assert "lock_sources" in HOOK_EVENTS
     assert sdk.member_emails is directory.member_emails
     assert sdk.queue_send is job_queue.send
     assert sdk.QueueError is job_queue.QueueError

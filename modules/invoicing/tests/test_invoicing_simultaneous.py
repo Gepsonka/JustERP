@@ -351,7 +351,9 @@ async def test_a_draft_note_is_refused_without_locking_anything(
 
 
 @asynccontextmanager
-async def _gap_free(tenant_id: UUID, entity: str) -> AsyncIterator[None]:
+async def _gap_free(
+    tenant_id: UUID, entity: str, series: str = "GF-.YYYY.-.#####"
+) -> AsyncIterator[None]:
     """``entity`` takes its numbers from a gap-free series."""
     admin = await connect_admin()
     try:
@@ -360,7 +362,7 @@ async def _gap_free(tenant_id: UUID, entity: str) -> AsyncIterator[None]:
             " VALUES ($1, $2, 'naming_override', $3::jsonb)",
             tenant_id,
             entity,
-            json.dumps({"series": "GF-.YYYY.-.#####", "gap_free": True}),
+            json.dumps({"series": series, "gap_free": True}),
         )
         invalidate_all_cached()
         yield
