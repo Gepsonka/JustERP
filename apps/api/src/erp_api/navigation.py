@@ -185,6 +185,21 @@ def _nav_section(language: str, module: str, section: str) -> str:
     return kernel_translate(f"nav.section.{slug}", language=language, default=section)
 
 
+def _module_title(module: str) -> str:
+    manifest = _manifest_for(module)
+    return manifest.title if manifest is not None and manifest.title else module
+
+
+def module_label(language: str, module: str) -> str:
+    """What a module is called: its ``<module>.title``, or the menu section named after it."""
+    from erp_core.kernel import KERNEL_NAME
+
+    if module == KERNEL_NAME:
+        return _nav_section(language, KERNEL_NAME, "Core")
+    title = translate(f"{module}.title", language=language, default="")
+    return title or _nav_section(language, module, _module_title(module))
+
+
 async def build_navigation(
     tx: TransactionContext,
     *,
@@ -324,7 +339,7 @@ async def build_navigation(
 
     for module in allowed:
         manifest = _manifest_for(module)
-        title = manifest.title if manifest is not None and manifest.title else module
+        title = _module_title(module)
         for entry in manifest.navigation if manifest is not None else ():
             declared = declared_entry(module, entry, entry.section or title)
             if declared is not None:

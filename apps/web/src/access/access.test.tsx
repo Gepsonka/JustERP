@@ -3,6 +3,7 @@ import { screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { AccessLayout } from "./AccessLayout.js";
@@ -10,6 +11,7 @@ import { InspectorPage } from "./InspectorPage.js";
 import { MatrixPage } from "./MatrixPage.js";
 import { RolesPage } from "./RolesPage.js";
 import { ShareDialog } from "./ShareDialog.js";
+import { UserPermissionsPage } from "./UserPermissionsPage.js";
 
 const ADMIN = { tenantId: "tenant-1", userId: "user-1", roles: ["Tenant Admin"] as string[] };
 
@@ -47,8 +49,6 @@ const RIGHTS = [
   "cancel",
   "amend",
   "email",
-  "report",
-  "import",
   "export",
   "print",
   "share",
@@ -147,7 +147,7 @@ function stubAccessBackend(): {
       seenShare = payload;
       return HttpResponse.json({ id: "share-1", ...payload }, { status: 201 });
     }),
-    http.delete("/api/v1/shares/:id", () => new HttpResponse(null, { status: 204 })),
+    http.delete("/api/v1/shares/:id", () => noContent()),
   );
   return { seenPut: () => seenPut, seenShare: () => seenShare };
 }
@@ -286,6 +286,50 @@ describe("InspectorPage", () => {
   });
 });
 
+describe("UserPermissionsPage", () => {
+  it("gives the focus back when a dialog closes, also when its row is gone", async () => {
+    const base = "/api/v1/access/user-permissions";
+    const rule = {
+      id: "rule-1",
+      user_id: "user-2",
+      entity_key: "crm.Customer",
+      value: "customer-1",
+      apply_to_all: true,
+      entities: [],
+      is_default: false,
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    const rules = [rule];
+    server.use(
+      http.get("/api/v1/meta/navigation", () => HttpResponse.json(NAVIGATION)),
+      http.get("/api/v1/access/users", () => HttpResponse.json({ items: [] })),
+      http.get(base, () => HttpResponse.json(rules)),
+      http.delete(`${base}/:id`, () => {
+        rules.length = 0;
+        return noContent();
+      }),
+    );
+    signInAsAdmin();
+    const user = userEvent.setup();
+    renderWithProviders(<UserPermissionsPage />);
+    const add = await screen.findByRole("button", { name: "Add User Permission" });
+    const remove = screen.getByRole("button", { name: /crm\.Customer/ });
+    for (const button of [add, remove]) {
+      await user.click(button);
+      expect(button).not.toHaveFocus();
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(button).toHaveFocus());
+    }
+
+    await user.click(remove);
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Remove restriction" }),
+    );
+    await waitFor(() => expect(remove).not.toBeInTheDocument());
+    expect(add).toHaveFocus();
+  });
+});
+
 describe("ShareDialog", () => {
   it("lists shares and shares with the whole tenant", async () => {
     const { seenShare } = stubAccessBackend();
@@ -324,7 +368,7 @@ describe("ShareDialog", () => {
       http.delete("/api/v1/shares/:id", ({ params }) => {
         const index = live.findIndex((share) => share.id === params.id);
         if (index >= 0) live.splice(index, 1);
-        return new HttpResponse(null, { status: 204 });
+        return noContent();
       }),
     );
     const user = userEvent.setup();

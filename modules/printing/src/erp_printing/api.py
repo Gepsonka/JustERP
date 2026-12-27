@@ -50,7 +50,7 @@ from erp_core.sdk import (
     read_document,
     update,
 )
-from erp_core.storage import s3_settings_from_env
+from erp_core.storage import require_stored, s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
@@ -60,6 +60,7 @@ from erp_printing.batches import (
     MAX_LIST_ROWS,
     emit_batch_requested,
 )
+from erp_printing.documents import read_in_pages
 from erp_printing.files import download_url
 from erp_printing.formats import (
     ONE_DEFAULT,
@@ -115,7 +116,7 @@ async def _may_use_printing(ctx: CurrentContext, tx: TransactionContext) -> Requ
     """
     await require_module_allowed(
         tx,
-        PermissionStore(),
+        PermissionStore.for_context(ctx),
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         entity_key=FORMAT,
@@ -377,13 +378,7 @@ class BatchOut(BaseModel):
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 def _row_to_out(row: Any) -> PrintFormatOut:
@@ -631,7 +626,7 @@ async def _collect_list_rows(
     return rows[:limit], selected
 
 
-def _batch_out(row: Any) -> BatchOut:
+async def _batch_out(row: Any) -> BatchOut:
     return BatchOut(
         batch_id=row["id"],
         status=str(row["status"]),
@@ -640,18 +635,20 @@ def _batch_out(row: Any) -> BatchOut:
         total=int(row["total"] or 0),
         done=int(row["done_count"] or 0),
         error=row["error"],
-        download_url=_download_link(row["status"], row["result_key"]),
+        download_url=await _download_link(row["status"], row["result_key"]),
         result_size=row["result_size"],
         result_mime=row["result_mime"],
     )
 
 
-def _download_link(status: str, key: str | None) -> str | None:
+async def _download_link(status: str, key: str | None) -> str | None:
     """A link to the file of a finished print; ``None`` when the storage gives none."""
     if status != "done" or not key:
         return None
+    settings = s3_settings_from_env()
     try:
-        return download_url(s3_settings_from_env(), key)
+        await require_stored(settings, key)
+        return download_url(settings, key)
     except Exception:
         return None
 
@@ -754,25 +751,27 @@ async def _template_context(
     )
 
 
-async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> bool:
-    """Require ``read`` on print formats, or ``print`` on the document to preview.
+async def _require_format_read(engine: EngineHandle) -> None:
+    await ensure_any_grant(
+        await permission_bundle(engine, FORMAT), engine=engine, entity_key=FORMAT, right="read"
+    )
 
-    Returns whether the caller reads formats, so may see a disabled one.
-    """
+
+async def _reads_formats(engine: EngineHandle) -> bool:
+    """Whether the caller may see formats, and so what their templates say."""
     try:
-        await ensure_any_grant(
-            await permission_bundle(engine, FORMAT), engine=engine, entity_key=FORMAT, right="read"
-        )
+        await _require_format_read(engine)
     except errors.PermissionDenied:
-        if body.document_id is None:
-            raise
-        await require_print(engine, body.entity, document_id=body.document_id)
         return False
     return True
 
 
 async def _page_on_screen(
-    format_row: Mapping[str, Any], context: Mapping[str, Any], tenant_id: UUID
+    format_row: Mapping[str, Any],
+    context: Mapping[str, Any],
+    tenant_id: UUID,
+    *,
+    reads_formats: bool,
 ) -> str:
     """The cleaned page a person sees on the screen. Needs no database."""
     caller = waiting_request(tenant_id)
@@ -782,13 +781,15 @@ async def _page_on_screen(
     except (TemplateStoppedError, ChildError, ChildBusyError) as exc:
         raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
-        unfit = errors.ValidationError(f"template error: {exc}")
-        # The editor shows the technical text, a Print window its own.
+        # The technical text quotes the template; the editor shows it. The Print
+        # window has a text of its own for the reason.
+        said = f"template error: {exc}" if reads_formats else "this print format does not work"
+        unfit = errors.ValidationError(said)
         unfit.details = {"reason": "template_error"}
         raise unfit from exc
 
 
-def _job_out(row: Any) -> JobOut:
+async def _job_out(row: Any) -> JobOut:
     return JobOut(
         job_id=row["id"],
         status=row["status"],
@@ -798,7 +799,7 @@ def _job_out(row: Any) -> JobOut:
         format_version=row["format_version"],
         document_version=row["document_version"],
         error=row["error"],
-        download_url=_download_link(row["status"], row["pdf_key"]),
+        download_url=await _download_link(row["status"], row["pdf_key"]),
         pdf_size=row["pdf_size"],
     )
 
@@ -1045,7 +1046,11 @@ async def preview_format(
     Rendering stops when the caller hangs up.
     """
     engine = _engine(ctx, tx, registries)
-    reads_formats = await _require_preview(engine, body)
+    reads_formats = await _reads_formats(engine)
+    if body.document_id is None:
+        await _require_format_read(engine)
+    elif not reads_formats:
+        await require_print(engine, body.entity, document_id=body.document_id)
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if format_row["disabled"] and not reads_formats:
         raise errors.ConflictError("this print format is disabled")
@@ -1061,7 +1066,11 @@ async def preview_format(
     context = await _template_context(engine, format_row, body.entity, document, sample=sample)
 
     async def preview() -> PreviewResponse:
-        return PreviewResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+        return PreviewResponse(
+            html=await _page_on_screen(
+                format_row, context, engine.tenant_id, reads_formats=reads_formats
+            )
+        )
 
     return LateResponse(preview)
 
@@ -1119,14 +1128,26 @@ async def render_document(
         tx.connection, PRINT_JOB, tenant_id=tenant_id, print_id=existing["id"]
     ):
         existing = None
+    if existing is not None and await _lost(existing):
+        # Or everybody would get the lost file again until the document changes.
+        await update(
+            tx.connection,
+            PRINT_JOB,
+            existing["id"],
+            {"status": "failed", "error": "no_file", "modified_at": NOW},
+            tenant_id=tenant_id,
+        )
+        existing = None
     if existing is not None:
-        return _job_out(existing)
+        return await _job_out(existing)
     try:
         row = await insert(
             tx.connection,
             PRINT_JOB,
             {
                 **same,
+                # The record API shows a job to its owner.
+                "owner_id": UUID(ctx.user_id),
                 "name": f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex}",
                 "status": "queued",
             },
@@ -1135,7 +1156,7 @@ async def render_document(
     except asyncpg.UniqueViolationError:
         existing = await _live_job(tx, tenant_id, same)
         assert existing is not None
-        return _job_out(existing)
+        return await _job_out(existing)
     await keep_input(
         tx.connection,
         tenant_id=tenant_id,
@@ -1153,7 +1174,20 @@ async def render_document(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return _job_out(row)
+    return await _job_out(row)
+
+
+async def _lost(job: Any) -> bool:
+    """Whether the storage no longer has the file of a finished print."""
+    if job["status"] != "done":
+        return False
+    try:
+        await require_stored(s3_settings_from_env(), str(job["pdf_key"]))
+    except errors.NotFound:
+        return True
+    except errors.ServiceUnavailable:  # It may be there.
+        return False
+    return False
 
 
 async def _live_job(tx: TransactionContext, tenant_id: UUID, same: Mapping[str, Any]) -> Any:
@@ -1201,7 +1235,7 @@ async def get_job(
         _engine(ctx, tx, registries), ctx, row, [row["document_id"]]
     ):
         raise errors.NotFound(f"unknown print job {job_id}")
-    return _job_out(row)
+    return await _job_out(row)
 
 
 # --------------------------------------------------------------------------
@@ -1290,6 +1324,7 @@ async def format_html(
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
     context = await _template_context(engine, format_row, body.entity, document)
+    reads_formats = await _reads_formats(engine)
     await _write_print_log(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
@@ -1302,7 +1337,11 @@ async def format_html(
     )
 
     async def page() -> HtmlResponse:
-        return HtmlResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+        return HtmlResponse(
+            html=await _page_on_screen(
+                format_row, context, engine.tenant_id, reads_formats=reads_formats
+            )
+        )
 
     return LateResponse(page)
 
@@ -1416,7 +1455,7 @@ async def render_list(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return _batch_out(batch)
+    return await _batch_out(batch)
 
 
 @router.post(
@@ -1469,10 +1508,10 @@ async def render_batch(
     snapshots: list[dict[str, Any]] = []
     size = 0
     document_ids = list(dict.fromkeys(body.document_ids))
-    for document_id in document_ids:
-        snapshot = await _read_document_snapshot(engine, body.entity, document_id)
-        size = check_size(snapshot, before=size)
-        snapshots.append(snapshot)
+    async for page in read_in_pages(engine, body.entity, document_ids):
+        for snapshot in page:
+            size = check_size(snapshot, before=size)
+        snapshots += page
     titles = await link_titles(engine, body.entity, snapshots)
     format_id: UUID = chosen["id"]
     format_version = int(chosen["template_version"] or 1)
@@ -1520,7 +1559,7 @@ async def render_batch(
             )
         )
     await insert_many(tx.connection, PRINT_LOG, log_rows, tenant_id=tenant_id)
-    return _batch_out(batch)
+    return await _batch_out(batch)
 
 
 @router.get(
@@ -1552,4 +1591,4 @@ async def get_batch(
         columns=json.loads(row["list_columns"]) if row["mode"] == "list" else None,
     ):
         raise errors.NotFound(f"unknown print batch {batch_id}")
-    return _batch_out(row)
+    return await _batch_out(row)

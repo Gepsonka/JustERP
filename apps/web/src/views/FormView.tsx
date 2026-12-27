@@ -2,6 +2,7 @@ import {
   ApiError,
   choiceLabel,
   fieldLabel,
+  isOutcomeUnknown,
   recordTitle,
   shouldShowField,
   startOfLocalDay,
@@ -683,7 +684,9 @@ function FormBody({
     transitioning,
     lifecycleStatus,
     announcement,
-    retryAction,
+    tryAgain,
+    tryAgainLabel,
+    unsettled,
     refreshNonce,
     userId,
     workflowProblem,
@@ -866,14 +869,14 @@ function FormBody({
           docstatus={lifecycleStatus}
           isDirty={isDirty}
           hasValidationErrors={Object.keys(errors).length > 0}
-          busy={transitioning || isSubmitting}
+          busy={transitioning || isSubmitting || unsettled}
           onAction={(action, options) => void onLifecycleAction(action, options)}
         />
       )}
       {transitions.length > 0 && (
         <TransitionBar
           transitions={transitions}
-          disabled={transitioning || isSubmitting}
+          disabled={transitioning || isSubmitting || unsettled}
           onRun={(action, comment) => void onTransition(action, comment)}
         />
       )}
@@ -1059,9 +1062,15 @@ function FormBody({
           className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive focus:outline-none"
         >
           <p className="min-w-0 flex-1 basis-48">{serverError}</p>
-          {retryAction !== null && (
-            <Button type="button" variant="outline" size="sm" onClick={() => void retryAction()}>
-              {t("form.lifecycle.retry")}
+          {tryAgain !== null && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSubmitting || transitioning}
+              onClick={() => void tryAgain()}
+            >
+              {tryAgainLabel}
             </Button>
           )}
         </div>
@@ -1728,6 +1737,12 @@ function attachmentRefFromItem(item: AttachmentItem): AttachmentRef {
 }
 
 /**
+ * Stored files whose last step got no answer. They may be attached already, so
+ * the same file picked again goes on from there instead of being stored twice.
+ */
+const openUploads = new Map<string, string>();
+
+/**
  * Upload one file straight to storage and return its reference (§20): the
  * API mints a presigned PUT, the browser PUTs the bytes, finalize
  * verifies them, and a fresh GET supplies the download URL. The PUT must
@@ -1740,6 +1755,36 @@ async function uploadAttachmentFile(
   file: File,
   signal: AbortSignal,
 ): Promise<AttachmentRef> {
+  const wish = JSON.stringify([
+    entity,
+    documentId,
+    fieldName,
+    file.name,
+    file.size,
+    file.lastModified,
+  ]);
+  const id =
+    openUploads.get(wish) ?? (await storeFile(entity, documentId, fieldName, file, signal));
+  try {
+    const done = await getApi().finalizeAttachmentUpload(entity, id, {});
+    const full = await getApi().getAttachment(entity, done.id);
+    openUploads.delete(wish);
+    return attachmentRefFromItem(full);
+  } catch (caught) {
+    if (isOutcomeUnknown(caught)) openUploads.set(wish, id);
+    else openUploads.delete(wish);
+    throw caught;
+  }
+}
+
+/** Put the bytes into storage; what is not finalized afterwards is cleaned up by the server. */
+async function storeFile(
+  entity: string,
+  documentId: string | null,
+  fieldName: string | null,
+  file: File,
+  signal: AbortSignal,
+): Promise<string> {
   const contentType = file.type !== "" ? file.type : "application/octet-stream";
   const started = await getApi().requestAttachmentUpload(entity, documentId, {
     filename: file.name,
@@ -1754,9 +1799,7 @@ async function uploadAttachmentFile(
     signal,
   });
   if (!put.ok) throw new Error(`Upload failed (${put.status}).`);
-  const done = await getApi().finalizeAttachmentUpload(entity, started.id, {});
-  const full = await getApi().getAttachment(entity, done.id);
-  return attachmentRefFromItem(full);
+  return started.id;
 }
 
 /**

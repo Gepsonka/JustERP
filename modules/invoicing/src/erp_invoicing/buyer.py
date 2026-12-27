@@ -15,6 +15,8 @@ Three rules decide between the copy and what is there:
   request sends back: a form shows them, an API client that names one field never
   saw them. No invoice mixes two customers.
 
+A value that is too long for an invoice is left out, so the draft can be saved.
+
 The address country never becomes ``party_country``, and the tax number is not
 copied while ``party_country`` is set: those two decide the tax, and nobody would
 see it change. :mod:`erp_invoicing.hints` says so on the draft instead.
@@ -34,9 +36,13 @@ from erp_invoicing.kinds import InvoiceKind
 __all__ = [
     "ADDRESS_FIELDS",
     "CUSTOMERS_FEATURE",
+    "UNIT_LIMIT",
+    "check_length",
     "check_lengths",
     "customer_record",
     "follow_party",
+    "invoice_address",
+    "parsed_id",
     "text",
 ]
 
@@ -52,7 +58,10 @@ ADDRESS_FIELDS: Final[Mapping[str, str]] = {
     "party_address_country": "country_code",
 }
 
-#: Most characters of each part (the database checks repeat them).
+#: Most characters of the unit on a line.
+UNIT_LIMIT: Final = 50
+
+#: Most characters of each part of the address (the database checks repeat them).
 _LIMITS: Final[Mapping[str, int]] = {
     "party_address_line1": 200,
     "party_address_line2": 200,
@@ -69,35 +78,49 @@ def text(value: object) -> str:
     return str(value).strip() if value is not None else ""
 
 
-def _parsed_id(value: object) -> UUID | None:
+def parsed_id(value: object) -> UUID | None:
+    """The id in a text field; ``None`` if there is none."""
     try:
         return UUID(text(value))
     except ValueError:
         return None
 
 
-def check_lengths(entity: str, doc: Mapping[str, Any]) -> None:
+def check_lengths(doc: Mapping[str, Any]) -> None:
     """Refuse a part of the address that is too long, naming the field."""
     for field, limit in _LIMITS.items():
-        if len(text(doc.get(field))) > limit:
-            raise errors.ValidationError(
-                f"Invalid {entity} document: {field} has more than {limit} characters",
-                field_errors=[
-                    {
-                        "field": field,
-                        "code": "too_long",
-                        "message": f"at most {limit} characters",
-                        "limit": str(limit),
-                    }
-                ],
-                code="too_long",
-                params={"limit": str(limit)},
-            )
+        check_length(doc.get(field), limit, field=field)
+
+
+def check_length(value: object, limit: int, *, field: str) -> None:
+    """Refuse a text of more than ``limit`` characters, naming ``field``."""
+    if len(text(value)) > limit:
+        raise errors.ValidationError(
+            f"Invalid {field}: more than {limit} characters",
+            field_errors=[
+                {
+                    "field": field,
+                    "code": "too_long",
+                    "message": f"at most {limit} characters",
+                    "limit": str(limit),
+                }
+            ],
+            code="too_long",
+            params={"limit": str(limit)},
+        )
+
+
+def invoice_address(record: Any) -> tuple[dict[str, Any], list[str]]:
+    """The address of a customer record for an invoice, and the parts too long for one."""
+    address = (record.address if record is not None else None) or {}
+    parts = {field: address.get(source) for field, source in ADDRESS_FIELDS.items()}
+    too_long = [field for field, value in parts.items() if len(text(value)) > _LIMITS[field]]
+    return parts | dict.fromkeys(too_long), too_long
 
 
 async def customer_record(engine: Any, features: Any, services: Any, value: object) -> Any:
     """The CRM record behind ``customer_id``; ``None`` if the caller has none to read."""
-    customer_id = _parsed_id(value)
+    customer_id = parsed_id(value)
     if customer_id is None or not await features.available(CUSTOMERS_FEATURE):
         return None
     service = services.optional(CUSTOMERS_FEATURE)
@@ -136,14 +159,18 @@ async def follow_party(
     """
     request = _Request(doc, stored or {}, ctx.sent_fields, ctx.emptied_fields)
     id_field = kind.party_id_field
-    parsed = _parsed_id(doc.get(id_field))
+    parsed = parsed_id(doc.get(id_field))
     if parsed is not None:  # One spelling, so that the record is found by its id.
         doc[id_field] = str(parsed)
+    elif id_field in doc and not text(doc[id_field]):
+        doc[id_field] = None
     if id_field not in request.sent:
         if stored is not None and request.states(kind.party_field):
             request.forget_unseen(id_field, *ADDRESS_FIELDS, _TAX_NUMBER)
         return
     if text(doc.get(id_field)) in ("", text(request.before.get(id_field))):
+        if stored is not None and request.states(kind.party_field):
+            request.forget_unseen(*ADDRESS_FIELDS, _TAX_NUMBER)
         return
     record = (
         await customer_record(ctx.engine, ctx.features, ctx.services, doc[id_field])
@@ -154,6 +181,12 @@ async def follow_party(
         _rename(request, record, kind=kind)
     if record is not None and text(record.name) != text(doc.get(kind.party_field)):
         record = None  # The invoice is for somebody else: no address of another customer.
+    if (
+        text(request.before.get(kind.party_field)) == text(doc.get(kind.party_field))
+        and not text(request.before.get(id_field))
+        and any(text(doc.get(field)) for field in (*ADDRESS_FIELDS, _TAX_NUMBER))
+    ):
+        return  # The same customer, now with its record: what was typed in stays.
     _take_details(request, record)
 
 
@@ -162,9 +195,7 @@ def _take_details(request: _Request, record: Any) -> None:
     if any(request.states(field) for field in ADDRESS_FIELDS):
         request.forget_unseen(*ADDRESS_FIELDS, _TAX_NUMBER)
         return
-    address = (record.address if record is not None else None) or {}
-    for field, source in ADDRESS_FIELDS.items():
-        request.doc[field] = address.get(source)
+    request.doc.update(invoice_address(record)[0])
     if request.states(_TAX_NUMBER):
         return
     decides_tax = bool(text(request.doc.get("party_country")))

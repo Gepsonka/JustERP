@@ -22,13 +22,13 @@ fields:
     type: decimal
     label: Debit
     default: 0
-    options: { in_grid: true }
+    options: { in_grid: true, company_currency: true }
 
   - name: credit
     type: decimal
     label: Credit
     default: 0
-    options: { in_grid: true }
+    options: { in_grid: true, company_currency: true }
 
   - name: transaction_currency
     type: data
@@ -37,6 +37,7 @@ fields:
   - name: transaction_amount
     type: decimal
     label: Transaction amount
+    options: { currency_field: transaction_currency }
 
   - name: exchange_rate
     type: decimal

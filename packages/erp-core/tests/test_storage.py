@@ -10,8 +10,8 @@ from dataclasses import replace
 from typing import Any
 
 import pytest
-from botocore.exceptions import ClientError
-from erp_core import storage
+from botocore.exceptions import ClientError, EndpointConnectionError
+from erp_core import errors, storage
 
 
 class StubClient:
@@ -208,3 +208,41 @@ def test_a_client_without_credentials_is_not_kept(monkeypatch: pytest.MonkeyPatc
     assert client is not without
     assert "appeared-later" in storage.presigned_get_url(client, "justerp", "t/t1/E/d1/f.pdf")
     assert storage.get_s3_client(settings) is client
+
+
+@pytest.mark.parametrize(
+    ("problem", "told"),
+    [
+        (_client_error("404"), errors.NotFound),
+        (_client_error("403"), errors.ServiceUnavailable),
+        (EndpointConnectionError(endpoint_url="http://10.0.0.7"), errors.ServiceUnavailable),
+        (None, None),
+    ],
+)
+async def test_a_file_is_looked_for_before_a_link_is_given(
+    monkeypatch: pytest.MonkeyPatch, problem: Exception | None, told: type[Exception] | None
+) -> None:
+    """The browser leaves the app for a link and would show the storage's own error."""
+
+    class Bucket(StubClient):
+        def head_object(self, Bucket: str, Key: str) -> dict[str, Any]:
+            if problem is not None:
+                raise problem
+            return {"ContentLength": 1}
+
+    asked: list[float] = []
+
+    def _client(_settings: Any, *, timeout_seconds: float) -> Bucket:
+        asked.append(timeout_seconds)
+        return Bucket()
+
+    monkeypatch.setattr(storage, "get_s3_client", _client)
+    settings = storage.S3Settings("http://10.0.0.7", "x", "b", "k", "s")
+    if told is None:
+        await storage.require_stored(settings, "a/b.pdf")
+    else:
+        with pytest.raises(told) as raised:
+            await storage.require_stored(settings, "a/b.pdf")
+        if isinstance(raised.value, errors.NotFound):
+            assert raised.value.details == {"reason": "file_missing"}
+    assert asked == [5.0]  # Nobody waits longer for the answer.

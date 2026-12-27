@@ -87,7 +87,9 @@ class CustomersService:
                 order_by="created_at",
                 limit=_ADDRESSES,
             )
-        except errors.PermissionDenied:
+        except (errors.PermissionDenied, errors.ValidationError):
+            # A field level can hide which customer an address belongs to. Then
+            # the list refuses the filter, and there is no address to show either.
             addresses = []
         else:
             addresses = page["items"]

@@ -61,10 +61,16 @@ What the PDF contains is exactly what you are allowed to see: rows you
 cannot read never render, and fields hidden from you are left out — in
 single prints, browser HTML, lists, and batches alike. Printing needs
 both `read` and `print` on the record; without them there is no Print
-button. A link to another tenant's
+button. No right on print formats is needed: the formats of a record come with
+it. The [shipped roles](../administration/permissions.md#the-roles-that-ship) can
+print what they work with; a role of your own needs `print` on the record type. A link to another tenant's
 document reads as not found. Every queued print writes the print log
 (Administration / Print Log, Tenant Admin): who printed which document,
-with which format and version, as PDF or HTML.
+with which format and version, as PDF or HTML. Everybody else can read only
+their own print jobs through the API, and nobody can create, change or delete
+one there.
+
+You find your finished prints later under [My files](../my-files.md).
 
 A finished file is for the person who printed it, and for Tenant Admins. When
 you ask for it later, your rights are checked again: after you lose access to
@@ -122,7 +128,8 @@ Select rows in a list and choose **Print** in the bar that appears. The window
 previews the first of them. Choose the format and what to download: one PDF
 with all documents, or a ZIP file with one PDF each. The print goes on when you
 clear the selection or open another page: the file downloads when it is ready,
-and a message says so, or why it failed. The files in the ZIP have the names of
+and a message says so, or why it failed. A notice in your language, which leads to
+[My files](../my-files.md), tells you too when the notifications module is on. The files in the ZIP have the names of
 their records; a second one with the same name gets `(2)`. Both ways each document
 looks like the print of that document alone: its own language, header, footer and
 page numbers, and `DRAFT` or `CANCELLED` on each of its pages. The window counts the

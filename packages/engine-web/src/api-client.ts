@@ -147,6 +147,15 @@ export interface RequestOptions {
   silentUnauthorized?: boolean;
 }
 
+export interface WriteOptions {
+  /** Repeating the write with the same key takes effect once; see `RepeatSafeWrite`. */
+  idempotencyKey?: string;
+}
+
+function keyHeader(options: WriteOptions | undefined): Record<string, string> {
+  return options?.idempotencyKey === undefined ? {} : { "Idempotency-Key": options.idempotencyKey };
+}
+
 /**
  * One idempotency key per user-confirmed action (issue #272): the
  * caller keeps the same key across retries of one attempt so a replay
@@ -238,6 +247,8 @@ export interface AggregateGroup {
   value: number;
   /** True only for the folded tail group (`key` `"__other__"`). */
   other?: boolean;
+  /** Amounts only: a key has one group per currency; `null` holds documents without one. */
+  currency?: string | null;
 }
 
 /**
@@ -360,6 +371,7 @@ export interface IssuedServiceAccountSecret {
 export interface ServiceAccountRecordType {
   entity: string;
   module: string;
+  module_label: string;
   label: string;
   actions: string[];
   field_levels: number[];
@@ -420,7 +432,9 @@ export interface DocShare {
 /** Aggregate response: ordered groups plus the whole-query total. */
 export interface AggregateResponse {
   groups: AggregateGroup[];
-  total: number;
+  /** `null` when the amounts are in several currencies: `totals` has one for each. */
+  total: number | null;
+  totals?: { currency: string | null; value: number }[];
 }
 
 /** One row of the link autocomplete (`GET /api/v1/resource/{entity}/search`). */
@@ -588,11 +602,31 @@ function isOwnPath(path: string): boolean {
   return path.startsWith("/") && new URL(path, own).origin === own;
 }
 
+/**
+ * What a response says, `null` when it says nothing. One that breaks off, or is
+ * not the API's at all, throws like a lost connection: whoever takes half an
+ * answer to a write for a success sends the next one with a new key, and it is
+ * done twice (issue #421). Only a gateway's error page has nothing to tell.
+ */
+export async function readAnswer(response: Response): Promise<unknown> {
+  // It never has a body, though the API names JSON as its type.
+  if (response.status === 204) return null;
+  const text = await response.text();
+  const isJson = response.headers.get("content-type")?.includes("json") === true;
+  if (text === "" && !isJson) return null;
+  try {
+    return JSON.parse(text) as unknown;
+  } catch (caught) {
+    if (!response.ok && !isJson) return null;
+    throw new Error("The server's answer could not be read", { cause: caught });
+  }
+}
+
 /** A refusal of a module route as an `ApiError` carrying what the server said. */
 export async function moduleRouteError(response: Response): Promise<ApiError> {
   const { status } = response;
   if (status === 401) return new ApiError(401, "Session expired — please sign in again");
-  const body: unknown = await response.json().catch(() => null);
+  const body = await readAnswer(response);
   const fieldErrors = fieldErrorsFrom(body);
   const detail = detailFrom(body);
   const fields = fieldErrors.map((item) => `${item.field}: ${item.message}`).join("; ");
@@ -603,6 +637,26 @@ export async function moduleRouteError(response: Response): Promise<ApiError> {
       ? `${detail} (${fields})`
       : (detail ?? (fields || errorMessage(body, `Request failed: ${status}`)));
   return new ApiError(status, message, { fieldErrors, details: detailsFrom(body), detail });
+}
+
+/** Longest pause before a request that collided with another is sent again. */
+const COLLISION_PAUSE_MS = 300;
+
+/**
+ * Two writes at the same moment: the database undid this one and the API says
+ * so with `details.retryable`. That is nobody's change to look at, so it is
+ * sent once more, after a random pause that keeps the two apart.
+ */
+async function attemptAgainAfterCollision(attempt: () => Promise<Response>): Promise<Response> {
+  const res = await attempt();
+  if (res.status !== 409) return res;
+  const body: unknown = await res
+    .clone()
+    .json()
+    .catch(() => null);
+  if (detailsFrom(body)?.retryable !== true) return res;
+  await new Promise((resolve) => setTimeout(resolve, Math.random() * COLLISION_PAUSE_MS));
+  return attempt();
 }
 
 /**
@@ -643,21 +697,13 @@ export function createApiClient(opts: ApiClientOptions) {
         },
       });
     const token = opts.getToken() ?? "";
-    const res = await attempt(token);
+    const res = await attemptAgainAfterCollision(() => attempt(token));
     if (res.status !== 401 || token === "" || opts.renewToken === undefined) return res;
     const isWrite = init.method !== undefined && init.method !== "GET";
     const renewed = await opts.renewToken(token, isWrite);
-    return renewed === null || renewed === token ? res : attempt(renewed);
-  }
-
-  async function parseBody(res: Response): Promise<unknown> {
-    const text = await res.text();
-    if (text.length === 0) return null;
-    try {
-      return JSON.parse(text) as unknown;
-    } catch {
-      return null;
-    }
+    return renewed === null || renewed === token
+      ? res
+      : attemptAgainAfterCollision(() => attempt(renewed));
   }
 
   async function request<T>(
@@ -685,7 +731,7 @@ export function createApiClient(opts: ApiClientOptions) {
       // 401 signs the shell out. The server message wins when present so
       // tenant switching still explains itself.
       if (options?.silentUnauthorized === true) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
       }
       opts.onUnauthorized?.();
@@ -693,13 +739,13 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
     if (res.status === 403) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       throw new ApiError(403, errorMessage(body, "Request failed: 403"), {
         detail: detailFrom(body),
       });
     }
     if (res.status === 409) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       const fieldErrors = fieldErrorsFrom(body);
       const message =
         fieldErrors.length > 0
@@ -712,7 +758,7 @@ export function createApiClient(opts: ApiClientOptions) {
       });
     }
     if (res.status === 400) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       const fieldErrors = fieldErrorsFrom(body);
       const message =
         fieldErrors.length > 0
@@ -724,13 +770,13 @@ export function createApiClient(opts: ApiClientOptions) {
       // 422, 5xx and friends: surface the server title so the form can
       // show it (issue #272); only a real network failure (no response)
       // gets the retry treatment. A 422 may name the fields it is about.
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`), {
         fieldErrors: fieldErrorsFrom(body),
         detail: detailFrom(body),
       });
     }
-    return (await parseBody(res)) as T;
+    return (await readAnswer(res)) as T;
   }
 
   function searchParams(params: ListParams): string {
@@ -777,7 +823,7 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 401) {
       if (options?.silentUnauthorized === true) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(401, errorMessage(body, "Session expired — please sign in again"));
       }
       opts.onUnauthorized?.();
@@ -785,11 +831,11 @@ export function createApiClient(opts: ApiClientOptions) {
     }
     if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
     if (res.status === 403) {
-      const body = await parseBody(res);
+      const body = await readAnswer(res);
       throw new ApiError(403, errorMessage(body, "Request failed: 403"));
     }
     if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-    const data = (await parseBody(res)) as TenantTheme;
+    const data = (await readAnswer(res)) as TenantTheme;
     // The body is cast, not parsed: keep the fallback for a server that omits `etag`.
     // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition
     return { data, etag: res.headers.get("etag") ?? data.etag ?? null, notModified: false };
@@ -1232,11 +1278,11 @@ export function createApiClient(opts: ApiClientOptions) {
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
       if (res.status === 403) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
       }
       if (!res.ok) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
       }
       const etag = res.headers.get("etag");
@@ -1266,11 +1312,11 @@ export function createApiClient(opts: ApiClientOptions) {
       }
       if (res.status === 404) throw new ApiError(404, "Not found (may be another tenant's record)");
       if (res.status === 403) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
       }
       if (!res.ok) {
-        const body = await parseBody(res);
+        const body = await readAnswer(res);
         throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
       }
       const etag = res.headers.get("etag");
@@ -1351,26 +1397,37 @@ export function createApiClient(opts: ApiClientOptions) {
     patchSettings: (
       entity: string,
       values: Record<string, unknown> & { version: number },
+      options?: WriteOptions,
     ): Promise<Document> =>
       request<Document>(`/api/v1/settings/${entity}`, {
         method: "PATCH",
         body: JSON.stringify(values),
+        headers: keyHeader(options),
       }),
 
-    createDocument: <T = Document>(entity: string, values: Record<string, unknown>): Promise<T> =>
+    /** With an `idempotencyKey` a repeated create answers with the first one's record. */
+    createDocument: <T = Document>(
+      entity: string,
+      values: Record<string, unknown>,
+      options?: WriteOptions,
+    ): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}`, {
         method: "POST",
         body: JSON.stringify(values),
+        headers: keyHeader(options),
       }),
 
+    /** With an `idempotencyKey` a repeated change answers with what the first one made. */
     updateDocument: <T = Document>(
       entity: string,
       id: string,
       values: Record<string, unknown> & { version: number },
+      options?: WriteOptions,
     ): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}/${id}`, {
         method: "PATCH",
         body: JSON.stringify(values),
+        headers: keyHeader(options),
       }),
 
     /**
@@ -1386,15 +1443,13 @@ export function createApiClient(opts: ApiClientOptions) {
       id: string,
       action: string,
       payload: { version: number; comment?: string },
-      options?: { idempotencyKey?: string },
+      options?: WriteOptions,
     ): Promise<T> => {
       const encodedAction = encodeURIComponent(action);
       return request<T>(`/api/v1/resource/${entity}/${id}/actions/${encodedAction}`, {
         method: "POST",
         body: JSON.stringify(payload),
-        ...(options?.idempotencyKey !== undefined
-          ? { headers: { "Idempotency-Key": options.idempotencyKey } }
-          : {}),
+        headers: keyHeader(options),
       });
     },
 
@@ -1462,10 +1517,12 @@ export function createApiClient(opts: ApiClientOptions) {
       entity: string,
       id: string,
       payload: { body: string; mentions?: string[] },
+      options?: WriteOptions,
     ): Promise<CommentItem> =>
       request<CommentItem>(`/api/v1/resource/${entity}/${id}/comments`, {
         method: "POST",
         body: JSON.stringify(payload),
+        headers: keyHeader(options),
       }),
 
     /** Edit a comment; only the author may edit (§20). */

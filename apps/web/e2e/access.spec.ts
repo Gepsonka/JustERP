@@ -13,8 +13,6 @@ const RIGHTS = [
   "cancel",
   "amend",
   "email",
-  "report",
-  "import",
   "export",
   "print",
   "share",
@@ -100,6 +98,10 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     if (match?.[1] === "test.Customer" && viewType === null) {
       return json(route, 200, customerMeta);
     }
+    // The record picker shows the titles of what it finds.
+    if (match?.[1] === "crm.Customer" && viewType === null) {
+      return json(route, 200, { ...customerMeta, key: "crm.Customer" });
+    }
     if (match?.[1] === "test.Customer" && viewType !== null) {
       const view = viewType === "form" ? customerFormView : customerListView;
       // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
@@ -129,7 +131,9 @@ async function installBackend(page: Page, state: AccessState): Promise<void> {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (url.pathname.endsWith("/search")) {
-      return json(route, 200, { items: [{ id: "org-1", name: "Acme" }] });
+      return json(route, 200, {
+        items: [{ id: "org-1", name: "CUST-1", customer_name: "Acme" }],
+      });
     }
     const doc = /\/api\/v1\/resource\/(.+?)\/(.+)$/.exec(url.pathname);
     if (method === "GET" && doc) {
@@ -372,7 +376,7 @@ test.describe("access management", () => {
     await page.getByRole("button", { name: "Add User Permission" }).click();
     await page.getByLabel("Member", { exact: true }).selectOption("user-2");
     await page.getByLabel("Record", { exact: true }).fill("Acme");
-    await page.getByRole("button", { name: /Pick record/ }).click();
+    await page.getByRole("button", { name: "Pick record Acme (CUST-1)" }).click();
     await page.getByRole("button", { name: "Add restriction", exact: true }).click();
     await expect(page.getByRole("cell", { name: "Sam Seller" })).toBeVisible();
 
@@ -385,6 +389,31 @@ test.describe("access management", () => {
     await page.getByRole("button", { name: "Inspect" }).click();
     await expect(page.getByText("Verdict: allowed")).toBeVisible();
     await expect(page.getByRole("region", { name: "Role rights" })).toContainText("allow");
+  });
+
+  test("the User Permission dialog fits a phone of 320 px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 });
+    await installBackend(page, freshAccessState());
+    await page.route("**/api/v1/meta/navigation", (route) =>
+      json(route, 200, {
+        navigation: [
+          { section: "Stock", label: "Stock", path: "/app/inventory.StockReconciliationSession" },
+        ],
+      }),
+    );
+    await signIn(page, "/app/admin/access/user-permissions");
+    await page.getByRole("button", { name: "Add User Permission" }).click();
+    const dialog = page.getByRole("dialog");
+    for (const mode of ["single", "bulk"]) {
+      if (mode === "bulk") await dialog.getByRole("group").getByRole("button").last().click();
+      const tooWide = await dialog.evaluate((node) => {
+        const inside = node.getBoundingClientRect().right - 24;
+        return [...node.querySelectorAll("form *")].filter(
+          (part) => part.getBoundingClientRect().right > inside + 1,
+        ).length;
+      });
+      expect(tooWide, mode).toBe(0);
+    }
   });
 
   test("mobile: matrix scrolls inside its container, share dialog works", async ({ page }) => {

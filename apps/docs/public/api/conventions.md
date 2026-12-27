@@ -71,7 +71,8 @@ Every error response is `application/problem+json` with the same shape:
   the HTTP status; `title` is the human-readable summary.
 - Optional members: `detail` (one-line extra), `errors` (per-field
   problems on `400`/`422`), `details` (conflict extras such as
-  `current_version` on `409`), `retry_after` (seconds on `429` and
+  `current_version` on `409`, the missing `right` and its `entity` on a
+  `403`), `retry_after` (seconds on `429` and
   `503`).
 - No endpoint returns a different body shape: request-shape failures
   (`422`), unknown routes (`404`), wrong methods (`405`), auth failures
@@ -91,19 +92,36 @@ Every error response is `application/problem+json` with the same shape:
 | `500`  | `internal_error`      | Server failure; report it, then retry without changing the request                                                                                              |
 | `503`  | `service_unavailable` | A service the API needs does not answer, such as the sign-in service; nothing is wrong with the token. Retry after `retry_after` seconds (`Retry-After` header) |
 
+A NUL character (`\u0000`) or half of a Unicode surrogate pair can't be stored.
+Every endpoint answers `400` with the code `unstorable_text` for the field that
+contains one, wherever it was sent: body, query, path, header or file name. For a
+body of more than 64 KB the field is just `body`. In a bulk request with
+`atomic=false` it is the error of that one item.
+
 ## Idempotency
 
-`POST` endpoints under `/api/v1/resource/...` (single create, bulk,
-lifecycle actions, comment create) accept an `Idempotency-Key` header: a
-client-chosen unique value per operation (a UUID is a good default).
+The writes under `/api/v1/resource/...` (create, change, bulk, lifecycle
+actions, comment create) and the change of settings accept an `Idempotency-Key` header: a
+client-chosen unique value per operation (a UUID is a good default). So do
+the module routes that make a document out of another one, such as an
+invoice from an order, a payment for an invoice or the conversion of a
+lead; the OpenAPI document lists the header at each route that takes it.
 
 - No header: the request runs normally. Headers are opt-in, never required.
 - Fresh key: the request runs and the success response is stored.
 - Same key + same body: the stored status/body returns with an
   `Idempotent-Replay: true` header and no side effects — safe to retry
   after a timeout.
+- The stored answer passes the checks of a read first. If you may no longer
+  read the record type, the answer is `403`; if you can no longer see one of
+  the records, or it was deleted, `404`. Fields you may no longer read are left
+  out. The key stays used, so the retry never makes a second record.
 - Same key + different body: `422` (the key already ran a different
   operation; generate a new key).
+- A change (`PATCH`) names the `version` it starts from, which its own first
+  attempt has moved on. With the key a repeated change gets the first answer
+  instead of the `409` for a stale `version`. `If-Match` counts as part of the
+  body.
 - Concurrent duplicates: the second request waits for the first to commit
   and replays it, or answers `409` while the first is visibly in flight —
   retry instead of double-applying.
@@ -111,6 +129,10 @@ client-chosen unique value per operation (a UUID is a good default).
 Keys are scoped to the calling tenant and user, retained for 7 days, and
 only success is stored: a `4xx`/`5xx` never consumes the key, so fix the
 body and retry with the same key.
+
+An answer that breaks off halfway says no more than one that never came: the
+write may have happened. Repeat it with the same key and body until you can read
+an answer; a `5xx` on the way says nothing about the attempts before it.
 
 ## Pagination
 

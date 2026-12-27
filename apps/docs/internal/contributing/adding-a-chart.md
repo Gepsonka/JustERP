@@ -37,6 +37,10 @@ never fetch and stay usable in unit tests. `format` is `number`,
 `currency` (`formatOptions.currency`, default `USD`) or `percent`; dates
 come from the endpoint's `label` strings, already bucketed.
 
+A group with the value `null`, or with `drawn: false`, isn't drawn. The data
+table, the total and the summary for screen readers still have it, so say in the
+`description` what the drawing leaves out.
+
 Card states are built in: `loading` renders a skeleton, an `error` string
 plus `onRetry` renders the retry state, and empty/undefined data renders a
 calm "No data yet." instead of an empty frame.

@@ -19,6 +19,7 @@ import { type RowCommand, arrowsLeaveControl, opensMenu, rowCommand } from "./gr
 import { usePendingLinks } from "./PendingLinksScope.js";
 import type { GridColumn } from "./table-columns.js";
 import type { RowErrors } from "./TableCards.js";
+import { ColumnTitle } from "./TableColumnTitle.js";
 import { type CellContext, isNarrowColumn, isNumberColumn } from "./TableGridCell.js";
 import { type GridView, TableGridRow } from "./TableGridRow.js";
 import type { ChildRow, TableRows } from "./useTableRows.js";
@@ -322,7 +323,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
                     isNarrowColumn(column) && "w-20 xl:w-24",
                   )}
                 >
-                  {fieldLabel(column)}
+                  <ColumnTitle column={column} gridId={controlId} />
                   {needsValue(column) && !locked ? (
                     <span aria-hidden="true">{"\u00a0*"}</span>
                   ) : null}

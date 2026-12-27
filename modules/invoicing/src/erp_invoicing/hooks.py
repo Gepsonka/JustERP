@@ -240,7 +240,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         del ctx
         if not isinstance(doc, dict):
             return
-        check_lengths(entity, doc)
+        check_lengths(doc)
         if doc.get("due_date") is None:
             return
         posting = to_date(doc.get("posting_date"))

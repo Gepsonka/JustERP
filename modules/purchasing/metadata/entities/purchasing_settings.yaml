@@ -13,6 +13,7 @@ fields:
   - name: approval_limit
     type: decimal
     label: Approval limit
+    options: { company_currency: true }
     default: 100000
     description: >-
       The Purchase Manager approves orders up to this amount, tax included, in the

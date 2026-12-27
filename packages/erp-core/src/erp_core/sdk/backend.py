@@ -20,10 +20,11 @@ listed here.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import entry_points
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -31,7 +32,8 @@ if TYPE_CHECKING:
     from fastapi import Request, Response
     from fastapi.responses import JSONResponse
 
-    from erp_core.db import EngineTransaction
+    from erp_core import errors
+    from erp_core.db import EngineConnection, EngineTransaction
     from erp_core.deps import RequestContext
     from erp_core.engine import EngineHandle
     from erp_core.filters import FilterField
@@ -41,6 +43,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ENGINE_DISTRIBUTION",
     "ENTRY_POINT_GROUP",
+    "AmountCurrency",
     "DocumentBackend",
     "EngineBackend",
     "ReadSpec",
@@ -119,6 +122,23 @@ class ReadSpec(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class AmountCurrency:
+    """In which currency the amounts of one field are (since SDK 1.20.0).
+
+    ``field``: each row says it; ``sql`` is the code in capitals, ``NULL``
+    where a row has none, with local ``$n`` placeholders for ``params``.
+    ``company``: all are in the company's currency. ``unknown``: the metadata
+    does not say, so amounts in several currencies may be among them.
+    """
+
+    kind: Literal["field", "company", "unknown"]
+    #: The field with the currency: of the entity, of its document for a row, or ``link.field``.
+    field: str | None = None
+    sql: str = ""
+    params: tuple[Any, ...] = ()
+
+
 class SortPlan(Protocol):
     """How one list query is ordered: a base column or a dot-path subquery."""
 
@@ -174,6 +194,17 @@ class DocumentBackend(Protocol):
         fields: str | None = None,
     ) -> dict[str, Any]:
         """Read one visible document (``NotFound`` when absent or hidden)."""
+        ...
+
+    def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Read visible documents together, page by page."""
         ...
 
     async def list_documents(
@@ -396,6 +427,16 @@ class EngineBackend(DocumentBackend, Protocol):
         """The value of ``link.field`` as SQL with local placeholders."""
         ...
 
+    async def amount_currency(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> AmountCurrency | None:
+        """In which currency the amounts of a field are; ``None`` when it holds none."""
+        ...
+
+    def places_sql(self, lines: str, *, by_date: bool, measure: str, split: bool) -> str:
+        """``lines`` per group and currency with the ``place`` of their group."""
+        ...
+
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:
         """``(group SELECT, total SELECT, HAVING)`` SQL for one measure."""
         ...
@@ -465,10 +506,50 @@ class EngineBackend(DocumentBackend, Protocol):
         """The per-user request rate limit (429 problem when exceeded)."""
         ...
 
+    async def run_once[T](
+        self,
+        request: Request,
+        engine: EngineHandle,
+        ctx: RequestContext,
+        *,
+        run: Callable[[], Awaitable[T]],
+        stored: Callable[[T], tuple[int, Any]],
+        records: str | Mapping[str, str],
+    ) -> T | JSONResponse:
+        """Run the request unless its ``Idempotency-Key`` has an answer already.
+
+        ``stored`` turns the result into the status and JSON body to answer
+        repeats with. ``records`` are the entities of the records in it, by
+        their name there, or the entity of the answer itself.
+        """
+        ...
+
     async def field_labels(
         self, request: Request, engine: EngineHandle, entity_key: str
     ) -> dict[str, str]:
         """Field labels by name in the caller's language, the tenant's own names included."""
+        ...
+
+    # -- texts for a person --------------------------------------------------------
+    async def reader_language(
+        self,
+        connection: EngineConnection,
+        *,
+        tenant_id: UUID,
+        user_id: UUID,
+        accept_language: str | None,
+    ) -> str:
+        """Their own choice, else the tenant's, else the browser's."""
+        ...
+
+    async def choice_labels(
+        self, engine: EngineHandle, entity_key: str, *, language: str
+    ) -> dict[str, dict[str, str]]:
+        """``{field: {value: label}}`` of the select fields."""
+        ...
+
+    def explain(self, exc: errors.DomainError, *, language: str) -> list[dict[str, str]]:
+        """A refusal as translated ``{"field", "message"}`` entries."""
         ...
 
 

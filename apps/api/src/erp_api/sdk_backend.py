@@ -14,23 +14,30 @@ integration tests build the app and reset its caches through it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any, cast, override
 from uuid import UUID
 
-from erp_core.db import EngineTransaction
+from erp_core import errors
+from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.deps import RequestContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import FilterField
-from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_field, resolve_label
+from erp_core.i18n.metadata_labels import (
+    label_catalogs,
+    label_path_for_field,
+    label_path_for_option,
+    resolve_label,
+    select_choices,
+)
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionBundle, forbidden_document
-from erp_core.sdk.backend import EngineBackend, ReadSpec, SortPlan, WriteSpec
+from erp_core.sdk.backend import AmountCurrency, EngineBackend, ReadSpec, SortPlan, WriteSpec
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from erp_api import i18n, models, problem, ratelimit
+from erp_api import i18n, idempotency, models, problem, ratelimit
 from erp_api.resource import batch_locks, lifecycle, read, write
 from erp_api.resource.aggregate import (
     _aggregate_sql,
@@ -60,12 +67,14 @@ from erp_api.resource.compiled import (
     _strip_unreadable,
     right_held,
 )
+from erp_api.resource.currencies import amount_currency, places_sql
 from erp_api.resource.emptying import refuse_empty, still_empty
 from erp_api.resource.filters import (
     _compile_list_filter,
     _resolve_link_column,
     _resolve_sort,
 )
+from erp_api.resource.replays import readable_answer
 from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
@@ -93,6 +102,17 @@ class ApiEngineBackend(EngineBackend):
         fields: str | None = None,
     ) -> dict[str, Any]:
         return await read.read_document(engine, entity_key, document_id, fields=fields)
+
+    @override
+    def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        return read.read_documents(engine, entity_key, document_ids, max_rows=max_rows)
 
     @override
     async def list_documents(
@@ -378,6 +398,16 @@ class ApiEngineBackend(EngineBackend):
         return await _resolve_link_column(engine, bundle=_request(bundle), grants=grants, name=name)
 
     @override
+    async def amount_currency(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> AmountCurrency | None:
+        return await amount_currency(engine, bundle=_request(bundle), grants=grants, name=name)
+
+    @override
+    def places_sql(self, lines: str, *, by_date: bool, measure: str, split: bool) -> str:
+        return places_sql(lines, by_date=by_date, measure=measure, split=split)
+
+    @override
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:
         return _aggregate_sql(measure, value_expr)
 
@@ -461,6 +491,27 @@ class ApiEngineBackend(EngineBackend):
         await ratelimit.require_rate_limit(request, ctx, response)
 
     @override
+    async def run_once[T](
+        self,
+        request: Request,
+        engine: EngineHandle,
+        ctx: RequestContext,
+        *,
+        run: Callable[[], Awaitable[T]],
+        stored: Callable[[T], tuple[int, Any]],
+        records: str | Mapping[str, str],
+    ) -> T | JSONResponse:
+        tx, raw = engine.tx, await request.body()
+        key, replay = await idempotency.claim_for_request(request, ctx, tx, raw)
+        if replay is not None:
+            return idempotency.replay_response(await readable_answer(engine, records, replay))
+        result = await run()
+        if key is not None:
+            status_code, body = stored(result)
+            await idempotency.complete_for_request(tx, ctx, key, status_code=status_code, body=body)
+        return result
+
+    @override
     async def field_labels(
         self, request: Request, engine: EngineHandle, entity_key: str
     ) -> dict[str, str]:
@@ -473,23 +524,76 @@ class ApiEngineBackend(EngineBackend):
             user_id=engine.user_id,
             accept_language=request.headers.get("accept-language"),
         )
-        overrides = await i18n.fetch_string_overrides(
-            engine.tx.connection,
-            tenant_id=engine.tenant_id,
-            entity_key=entity_key,
-            language=language,
-        )
-        catalogs = label_catalogs(entity_key, language)
+        name = await _labeller(engine, entity_key, language)
         return {
-            field.name: resolve_label(
-                label_path_for_field(entity_key, field.name),
-                field.label,
-                language=language,
-                catalogs=catalogs,
-                overrides=overrides,
-            )
+            field.name: name(label_path_for_field(entity_key, field.name), field.label)
             for field in compiled.fields
         }
+
+    # -- texts for a person --------------------------------------------------------
+    @override
+    async def reader_language(
+        self,
+        connection: EngineConnection,
+        *,
+        tenant_id: UUID,
+        user_id: UUID,
+        accept_language: str | None,
+    ) -> str:
+        return await i18n.resolve_request_language(
+            connection, tenant_id=tenant_id, user_id=user_id, accept_language=accept_language
+        )
+
+    @override
+    async def choice_labels(
+        self, engine: EngineHandle, entity_key: str, *, language: str
+    ) -> dict[str, dict[str, str]]:
+        compiled, _ = await get_compiled_entity(
+            engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+        )
+        name = await _labeller(engine, entity_key, language)
+        return {
+            field.name: {
+                choice: name(label_path_for_option(entity_key, field.name, choice), choice)
+                for choice in select_choices(field.options)
+            }
+            for field in compiled.fields
+            if field.type == "select"
+        }
+
+    @override
+    def explain(self, exc: errors.DomainError, *, language: str) -> list[dict[str, str]]:
+        entries = i18n.localize_field_errors(
+            getattr(exc, "field_errors", None), language=language, params=exc.params
+        )
+        if not entries:
+            return [{"field": "", "message": i18n.localize_detail(exc, language=language)}]
+        # An entry without a code of its own is English; the error's code says it better.
+        whole = i18n.localize_detail(exc, language=language) if exc.code else None
+        return [
+            {
+                "field": entry.get("field", ""),
+                "message": entry["message"] if whole is None or entry.get("code") else whole,
+            }
+            for entry in entries
+        ]
+
+
+async def _labeller(
+    engine: EngineHandle, entity_key: str, language: str
+) -> Callable[[str, str], str]:
+    """What looks up ``(label path, compiled text)``, the tenant's own names first."""
+    overrides = await i18n.fetch_string_overrides(
+        engine.tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key, language=language
+    )
+    catalogs = label_catalogs(entity_key, language)
+
+    def name(path: str, default: str) -> str:
+        return resolve_label(
+            path, default, language=language, catalogs=catalogs, overrides=overrides
+        )
+
+    return name
 
 
 class ApiIntegrationHost:

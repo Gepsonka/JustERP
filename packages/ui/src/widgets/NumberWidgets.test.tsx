@@ -1,6 +1,11 @@
 // @vitest-environment jsdom
 import "@testing-library/jest-dom/vitest";
-import { type FieldDef, frontendRegistry, SUPPORTED_LANGUAGES } from "@justerp/engine";
+import {
+  decimalEditText,
+  type FieldDef,
+  frontendRegistry,
+  SUPPORTED_LANGUAGES,
+} from "@justerp/engine";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState } from "react";
@@ -417,7 +422,10 @@ describe.each(SUPPORTED_LANGUAGES.map(({ code }) => code))("numbers in %s", (lan
       expect(["1234", "1.234"]).toContain(sent());
       const whole = sent() === "1234";
       const notice = screen.getByText(/“1\.234” was read as/);
-      expect(notice).toHaveTextContent(whole ? "the whole number 1234" : "a number with decimals");
+      const decimal = decimalEditText("1.234", language);
+      expect(notice).toHaveTextContent(
+        whole ? "the whole number 1234" : `the decimal number ${decimal}, not as thousands`,
+      );
       // It stays when the field is left, and goes with the next edit.
       await user.tab();
       expect(notice).toBeInTheDocument();

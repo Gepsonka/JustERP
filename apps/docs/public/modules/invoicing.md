@@ -113,10 +113,15 @@ Without CRM, type them in.
   address and tax number. This also holds for the API and for imports: a request that
   changes only the customer record gets the new details, and one that
   changes only the name leaves the address and the tax number empty.
+- **The invoice gets the record of the customer it already names.** An address
+  or tax number that you typed stays.
 - **The name on the invoice is not the one of the record.** Then nothing is
   copied, and a hint tells you.
 - **You may not see the customer or their addresses.** The fields stay empty,
   and a hint says so.
+- **A part of the address is too long for an invoice**, such as a postal code of
+  more than 20 characters. It is left out, and a hint names it. The same goes for
+  the unit of an item with more than 50.
 
 The address does not decide the tax; **Party country** does. When the two name
 different countries, a hint tells you, but the tax stays as it is. While a party country

@@ -47,6 +47,8 @@ from erp_core.events import TryLaterError, WorkerEvent, on_event
 from erp_core.i18n import module_translate
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.modules.features import invalidate_feature_cache
+from erp_core.sdk.files import MY_FILES_PAGE
+from erp_core.sdk.language import reader_language
 from erp_core.storage import s3_settings_from_env
 
 from erp_printing.batches import (
@@ -313,10 +315,7 @@ async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     last = event.attempts + 1 >= _BATCH_ATTEMPTS
     produce = _render_list_claimed if claimed.row["mode"] == "list" else _render_batch_claimed
     outcome = await _finish(ctx, PRINT_BATCH, claimed, produce, last=last)
-    ok = outcome["status"] == "done"
-    key = "printing.batch.ready" if ok else f"printing.jobs.error.{outcome['error']}"
-    message = module_translate("printing", key, language="en", args={"count": claimed.row["total"]})
-    await _notify_batch_done(ctx, claimed, ok=ok, message=message)
+    await _notify_batch_done(ctx, claimed, error=outcome.get("error"))
     return {"batch_id": str(batch_id), **outcome}
 
 
@@ -368,9 +367,16 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     )
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
     themes: dict[str, dict[str, Any]] = {}
+    # By the language a document asks for: the others share the company's.
+    languages: dict[str, str | None] = {}
 
     async def context_of(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         """What a single print of the document would show."""
+        wanted = str(snapshot.get("language") or "")
+        if wanted not in languages:
+            languages[wanted] = await resolve_print_language(
+                ctx.connection, tenant_id=tenant_id, document=snapshot
+            )
         return build_template_context(
             snapshot,
             format_title=str(format_row.get("title") or ""),
@@ -380,9 +386,7 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
             tenant_name=tenant_name,
             document_version=int(snapshot.get("version") or 1),
             theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, themes),
-            language=await resolve_print_language(
-                ctx.connection, tenant_id=tenant_id, document=snapshot
-            ),
+            language=languages[wanted],
             titles=claimed.content["titles"],
             submittable=bool(format_row["is_submittable"]),
         )
@@ -465,8 +469,8 @@ async def _chunks[T](ctx: Any, claimed: _Claimed, items: Sequence[T]) -> AsyncIt
         )
 
 
-async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, ok: bool, message: str) -> None:
-    """Best-effort completion notice (never fails the batch).
+async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, error: str | None) -> None:
+    """Best-effort completion notice in the person's language (never fails the batch).
 
     Uses ``notifications.send`` only through ``ctx.features`` with
     ``fallback="skip"``: without the notifications module this is a typed
@@ -476,6 +480,13 @@ async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, ok: bool, message: 
     try:
         if claimed.row["requested_by"] is None:
             return
+        language = await reader_language(
+            ctx.connection, tenant_id=claimed.tenant_id, user_id=claimed.row["requested_by"]
+        )
+
+        def text(key: str, **args: Any) -> str:
+            return module_translate("printing", key, language=language, args=args)
+
         # A savepoint: a failing notification must not undo the finished print.
         async with ctx.connection.transaction():
             await ctx.features.call(
@@ -484,18 +495,19 @@ async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, ok: bool, message: 
                 tenant_id=claimed.tenant_id,
                 template="print_batch_done",
                 context={
-                    "entity": claimed.row["entity_key"],
-                    "mode": claimed.row["mode"],
-                    "ok": ok,
-                    "message": message,
+                    "title": text(f"printing.batch.notice.{'failed' if error else 'ready'}"),
+                    "message": text(f"printing.jobs.error.{error}")
+                    if error
+                    else text("printing.batch.ready", count=claimed.row["total"]),
                     "batch_id": str(claimed.id),
                 },
                 recipients=[str(claimed.row["requested_by"])],
                 channels=["in_app"],
+                link_page=MY_FILES_PAGE,
                 fallback="skip",
             )
     except Exception as exc:  # noqa: BLE001 - whatever it is, the print is done
-        logger.debug("batch notification skipped for %s: %s", claimed.id, error_text(exc))
+        logger.warning("batch notification skipped for %s: %s", claimed.id, error_text(exc))
 
 
 # --------------------------------------------------------------------------

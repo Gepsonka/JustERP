@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import json
+from collections import Counter
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -276,10 +278,10 @@ async def _load_child_rows(
     *,
     tenant_id: UUID,
     bundle: CompiledRequest,
-    parent_id: UUID,
+    parent_ids: Sequence[UUID],
     parent_field: str,
 ) -> list[Any]:
-    """Load stored child rows for one parent field, in ``idx`` order (§6.2)."""
+    """Load stored child rows of one table field, those of each parent in ``idx`` order (§6.2)."""
     names = [
         "custom",
         *(name for name in READABLE_STANDARD_FIELDS if name != "deleted_at"),
@@ -291,54 +293,104 @@ async def _load_child_rows(
     )
     rows: list[Any] = await connection.fetch(
         f"SELECT {select_list} FROM {_qualified(bundle)}"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
+        " WHERE tenant_id = $1 AND parent_id = ANY($2::uuid[]) AND parent_field = $3"
         ' AND deleted_at IS NULL ORDER BY "idx" ASC, "id" ASC',
         tenant_id,
-        parent_id,
+        list(parent_ids),
         parent_field,
     )
     return rows
 
 
+async def _count_child_rows(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    document_ids: Sequence[str],
+    *,
+    readable: Mapping[str, set[str]],
+) -> Counter[str]:
+    """How many table rows :func:`_attach_child_tables` would embed into each document."""
+    counts: Counter[str] = Counter()
+    for field_name, child_key in bundle.spec.child_targets.items():
+        parents = [UUID(item) for item in document_ids if field_name in readable[item]]
+        if not parents:
+            continue
+        child_bundle = await _child_request(engine, child_key)
+        for row in await engine.tx.connection.fetch(
+            f"SELECT parent_id, count(*) AS n FROM {_qualified(child_bundle)}"
+            " WHERE tenant_id = $1 AND parent_id = ANY($2::uuid[]) AND parent_field = $3"
+            " AND deleted_at IS NULL GROUP BY parent_id",
+            engine.tenant_id,
+            parents,
+            field_name,
+        ):
+            counts[str(row["parent_id"])] += row["n"]
+    return counts
+
+
+async def _readable_row_names(
+    engine: EngineHandle, bundle: CompiledRequest, *, shared: bool
+) -> set[str]:
+    """What the caller reads of the rows of one child type."""
+    grants = await _bundle_for(engine, bundle.entity.key)
+    names = _readable_names(
+        grants,
+        engine=engine,
+        entity_key=bundle.entity.key,
+        spec=bundle.spec,
+        compiled=bundle.entity,
+    ) | set(CHILD_LINK_COLUMNS)
+    if shared:  # A share shows the base fields of the rows as well.
+        names |= level0_field_names(bundle.entity)
+    return names
+
+
 async def _attach_child_tables(
     engine: EngineHandle,
     bundle: CompiledRequest,
-    document: dict[str, Any],
+    documents: Sequence[dict[str, Any]],
     *,
-    readable: set[str],
-) -> dict[str, Any]:
-    """Embed child tables into a parent document, ordered by ``idx`` (§12)."""
+    readable: Mapping[str, set[str]],
+) -> None:
+    """Embed the child tables into parent documents, ordered by ``idx`` (§12).
+
+    ``readable`` has the fields the caller sees of each document, by its id: a
+    share may open more of one than of the next.
+    """
     targets = bundle.spec.child_targets
-    if not targets:
-        return document
-    parent_id = UUID(str(document["id"]))
-    shared = str(parent_id) in await shared_document_ids(engine, entity_key=bundle.entity.key)
+    if not targets or not documents:
+        return
+    shared_ids = await shared_document_ids(engine, entity_key=bundle.entity.key)
     for field_name, child_key in targets.items():
-        if field_name not in readable:
+        parents = {
+            str(document["id"]): document
+            for document in documents
+            if field_name in readable[str(document["id"])]
+        }
+        if not parents:
             continue
         child_bundle = await _child_request(engine, child_key)
         stored = await _load_child_rows(
             engine.tx.connection,
             tenant_id=engine.tenant_id,
             bundle=child_bundle,
-            parent_id=parent_id,
+            parent_ids=[UUID(parent_id) for parent_id in parents],
             parent_field=field_name,
         )
-        grants = await _bundle_for(engine, child_key)
-        child_readable = _readable_names(
-            grants,
-            engine=engine,
-            entity_key=child_key,
-            spec=child_bundle.spec,
-            compiled=child_bundle.entity,
-        ) | set(CHILD_LINK_COLUMNS)
-        if shared:  # A share shows the base fields of the rows as well.
-            child_readable |= level0_field_names(child_bundle.entity)
-        document[field_name] = [
-            _strip_unreadable(_row_to_document(item, child_bundle.spec), readable=child_readable)
-            for item in stored
-        ]
-    return document
+        names = {
+            shared: await _readable_row_names(engine, child_bundle, shared=shared)
+            for shared in {parent_id in shared_ids for parent_id in parents}
+        }
+        for document in parents.values():
+            document[field_name] = []
+        for row in stored:
+            parent_id = str(row["parent_id"])
+            parents[parent_id][field_name].append(
+                _strip_unreadable(
+                    _row_to_document(row, child_bundle.spec),
+                    readable=names[parent_id in shared_ids],
+                )
+            )
 
 
 async def _insert_child_rows(
@@ -426,7 +478,7 @@ async def _save_child_diff(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
         bundle=child_bundle,
-        parent_id=parent_id,
+        parent_ids=[parent_id],
         parent_field=field_name,
     )
     stored_rows = {row["id"]: row for row in current}

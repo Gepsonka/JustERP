@@ -84,11 +84,21 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **the page "My files"** (since 1.17.0) — ``ctx.files.provide`` in
+  ``Module.register`` with a :class:`erp_core.sdk.files.FileSource`: the
+  module's finished files, offered to the people who asked for them;
+- **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
+  language they read, what their screens call the choices of a field, and a
+  refusal in their words;
 - **what a write names** (since 1.19.0) — ``sent_fields`` on
   :class:`HookContext`, for a hook that must know whether the caller saw a value;
+- **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
+  and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
+- **many documents at once** (since 1.21.0) — :func:`read_documents`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
-  (``field_labels`` since 1.14.0).
+  (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
+  something since 1.18.0).
 
 The API app implements the engine half (:mod:`erp_core.sdk.backend`);
 unit tests swap the documents half for the in-memory double in
@@ -97,7 +107,7 @@ unit tests swap the documents half for the in-memory double in
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from erp_core import errors
@@ -235,6 +245,7 @@ __all__ = [
     "queue_send",
     "raw_write",
     "read_document",
+    "read_documents",
     "register_document_rules",
     "reject_singleton_resource",
     "submit_document",
@@ -248,7 +259,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.19.0"
+SDK_VERSION = "1.21.0"
 
 
 # ---------------------------------------------------------------------------
@@ -264,6 +275,32 @@ async def read_document(
     query parameter (dot paths allowed).
     """
     return await document_backend().read_document(engine, entity_key, document_id, fields=fields)
+
+
+def read_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    document_ids: Sequence[UUID],
+    *,
+    max_rows: int | None = None,
+) -> AsyncIterator[list[dict[str, Any]]]:
+    """Read many documents the caller may see, in pages.
+
+    Since 1.21.0::
+
+        async for page in read_documents(engine, "sales.SalesOrder", ids):
+            for order in page: ...
+
+    Each document is what :func:`read_document` returns, table rows included,
+    but a page takes a few queries however many documents it has. A page has up
+    to 200 documents and about 20,000 rows, so only that much is in memory. The
+    order is that of ``document_ids``; an id given twice is read once, and no
+    ids give no page, whatever the caller may read. The first document that
+    cannot be read raises what reading it alone would. More table rows than
+    ``max_rows`` in all are a ``ValidationError`` with the code
+    ``too_many_rows``; they are counted before they are read.
+    """
+    return document_backend().read_documents(engine, entity_key, document_ids, max_rows=max_rows)
 
 
 async def list_documents(

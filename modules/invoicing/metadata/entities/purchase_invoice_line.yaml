@@ -33,18 +33,20 @@ fields:
   - name: rate
     type: currency
     label: Rate
-    options: { unit_price: true }
+    options: { unit_price: true, currency_field: parent.currency_code }
     column: { default: 0 }
 
   - name: amount
     type: currency
     label: Amount
+    options: { currency_field: parent.currency_code }
     read_only: true
     column: { default: 0 }
 
   - name: tax_amount
     type: currency
     label: Tax
+    options: { currency_field: parent.currency_code }
     description: Line tax as in the tax breakdown, computed by the server
     read_only: true
 
@@ -104,8 +106,6 @@ checks:
     expression: applied_tax_rate >= 0 AND applied_tax_rate <= 100
   - name: ck_purchase_invoice_line_tax_rate
     expression: tax_rate >= 0 AND tax_rate <= 100
-  - name: ck_purchase_invoice_line_uom_length
-    expression: char_length(uom) <= 50
 
 indexes:
   - name: ix_purchase_invoice_line_item

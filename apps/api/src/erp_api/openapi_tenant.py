@@ -172,6 +172,10 @@ def _entity_paths(entity_key: str, *, rights: frozenset[str], submittable: bool)
         paths[f"/api/v1/resource/{entity_key}/aggregate"] = {
             "get": {
                 "summary": f"Aggregate {entity_key} rows by a groupable field",
+                "description": (
+                    "An amount that names its currency has one group per key and currency; "
+                    "`totals` has each currency, and `total` is null when there are several."
+                ),
                 "responses": {"200": {"description": "Groups plus the overall total"}},
             }
         }

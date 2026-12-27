@@ -170,6 +170,7 @@ fields:
   - name: subtotal
     type: currency
     label: Subtotal
+    options: { currency_field: currency_code }
     read_only: true
     in_list_view: true
     column: { default: 0 }
@@ -177,6 +178,7 @@ fields:
   - name: tax_total
     type: currency
     label: Tax total
+    options: { currency_field: currency_code }
     read_only: true
     column: { default: 0 }
 
@@ -191,6 +193,7 @@ fields:
   - name: grand_total
     type: currency
     label: Grand total
+    options: { currency_field: currency_code }
     read_only: true
     in_list_view: true
     column: { default: 0 }
@@ -198,6 +201,7 @@ fields:
   - name: outstanding_amount
     type: currency
     label: Outstanding amount
+    options: { currency_field: currency_code }
     description: Open amount maintained by submitted payments (read-only)
     # Set when the invoice is submitted: 0 on a draft would read as paid.
     depends_on: doc.status and doc.status != 'Draft'

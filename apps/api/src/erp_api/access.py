@@ -48,7 +48,6 @@ from erp_core.data import (
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.filters import coerce_value
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
-from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import ADMIN_ROLES, RIGHTS, _parse_tenant_permission_rule
@@ -58,6 +57,7 @@ from erp_core.tables import (
     ROLE,
     ROLE_PROFILE,
     USER_MODULE_PROFILE,
+    USER_PERMISSION,
     USER_ROLE_PROFILE,
 )
 from fastapi import Depends, Query
@@ -70,8 +70,6 @@ from erp_api.ratelimit import require_rate_limit
 router = APIRouter(
     prefix="/api/v1/access", tags=["access"], dependencies=[Depends(require_rate_limit)]
 )
-
-USER_PERMISSION = kernel_table("core.user_permission")
 
 #: Seeded/structural roles: marked in responses, never renamed or deleted
 #: through the API. ``Tenant Admin`` is the legacy seed name still
@@ -95,8 +93,6 @@ _RIGHT_COLUMNS: Final = (
     ("cancel", "can_cancel"),
     ("amend", "can_amend"),
     ("email", "can_email"),
-    ("report", "can_report"),
-    ("import", "can_import"),
     ("export", "can_export"),
     ("print", "can_print"),
     ("share", "can_share"),
@@ -1365,7 +1361,7 @@ def _rights_map(row: dict[str, Any]) -> dict[str, bool]:
 
 
 class MatrixCellSave(BaseModel):
-    """Save one cell: the full 14-right grant for a role x level x owner."""
+    """Save one cell: the full 12-right grant for a role x level x owner."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -1407,7 +1403,7 @@ async def get_matrix(
     module_rows = await tx.connection.fetch(
         "SELECT role, permlevel, if_owner,"
         " can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
-        " can_amend, can_email, can_report, can_import, can_export, can_print,"
+        " can_amend, can_email, can_export, can_print,"
         " can_share, can_set_user_permissions"
         " FROM meta.permission WHERE entity_key = $1 AND is_active",
         entity,
@@ -1531,7 +1527,7 @@ async def save_matrix_cell(
         )
     module_row = await tx.connection.fetchrow(
         "SELECT can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
-        " can_amend, can_email, can_report, can_import, can_export, can_print,"
+        " can_amend, can_email, can_export, can_print,"
         " can_share, can_set_user_permissions"
         " FROM meta.permission WHERE entity_key = $1 AND role = $2"
         " AND permlevel = $3 AND if_owner = $4 AND is_active",

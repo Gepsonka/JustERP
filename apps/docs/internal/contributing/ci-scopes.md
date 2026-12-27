@@ -11,7 +11,8 @@ change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the
 database tests). Business modules under `modules/` are picked up
 automatically with the dependencies from their `module.yaml`. A module whose
 checks also cover files of other modules names them in `[module_paths]`: the
-labels module draws the labels every module ships. Releases run every scope. The **CI result** job is the one to require in branch
+labels module draws the labels every module ships, and the printing module checks
+who may print the documents of every module. Releases run every scope. The **CI result** job is the one to require in branch
 protection.
 
 Preview what a change would run **(verified)**:
@@ -52,7 +53,9 @@ A module change can affect:
 2. every module that `uses` one of their features, or whose tests name one of
    them (an import of `erp_<name>`, an entity or table such as
    `crm.Customer`, or the quoted module name). A module only acts for a tenant
-   that enabled it, and tests enable modules by name;
+   that enabled it, and tests enable modules by name. A module's `*_attacks.py`
+   does not count: the isolation walk in `apps/api/tests` runs it, and every
+   module change selects that;
 3. the `walkers` in `[db_tests]`: module suites that work on whatever is
    installed (export, anonymization, configuration kinds, query reports);
 4. for a module with a ledger entity (accounting, inventory), every module that
@@ -88,8 +91,8 @@ uv run python tools/ci/check_db_test_shards.py
 To keep the jobs of similar length, compare their durations in the job logs
 (each prints its slowest tests) and move directories between shards. A shard may
 also name a single test file of a directory another shard runs; that job then
-leaves the file out (`apps/api/tests/test_isolation.py` runs in the `modules`
-job this way). A new shard is one entry in `[db_tests.shards]`.
+leaves the file out (the tenant isolation suites of `apps/api/tests` run in the
+`isolation` job this way). A new shard is one entry in `[db_tests.shards]`.
 
 ## Runners and pinned tools
 

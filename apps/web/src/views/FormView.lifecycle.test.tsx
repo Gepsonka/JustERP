@@ -727,7 +727,7 @@ describe("<FormView> document lifecycle", () => {
     await user.click(await screen.findByRole("button", { name: "Submit" }));
 
     expect(await screen.findByText(`broken (${status})`)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
   });
 
@@ -743,7 +743,7 @@ describe("<FormView> document lifecycle", () => {
 
     // 404s stay on the established client message (no existence leak).
     expect(await screen.findByText(/may be another tenant's record/)).toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
   });
 
@@ -757,8 +757,8 @@ describe("<FormView> document lifecycle", () => {
     await user.click(await screen.findByRole("button", { name: "Submit" }));
     await user.click(await screen.findByRole("button", { name: "Submit" }));
 
-    expect(await screen.findByText(/did not reach the server/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/not known whether this went through/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByText("Submitted")).toBeInTheDocument();
     await waitFor(() => {
       expect(state.actions).toHaveLength(2);
@@ -781,8 +781,8 @@ describe("<FormView> document lifecycle", () => {
     await user.click(screen.getByRole("button", { name: "Submit" }));
     await user.click(await screen.findByRole("button", { name: "Submit" }));
 
-    expect(await screen.findByText(/did not reach the server/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/not known whether this went through/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => {
       expect(state.actions).toHaveLength(2);
     });
@@ -804,8 +804,8 @@ describe("<FormView> document lifecycle", () => {
     await user.type(screen.getByLabelText(/Reason/), "Duplicate order");
     await user.click(screen.getByRole("button", { name: "Cancel document" }));
 
-    expect(await screen.findByText(/did not reach the server/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/not known whether this went through/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     expect(await screen.findByTitle("Document state: Cancelled")).toBeInTheDocument();
     await waitFor(() => {
       expect(state.comments).toHaveLength(1);
@@ -823,8 +823,8 @@ describe("<FormView> document lifecycle", () => {
     await user.click(await screen.findByRole("button", { name: "Amend" }));
     await user.click(await screen.findByRole("button", { name: "Create amendment" }));
 
-    expect(await screen.findByText(/did not reach the server/)).toBeInTheDocument();
-    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByText(/not known whether this went through/)).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Try again" }));
     await waitFor(() => {
       expect(screen.getByTestId("test-location")).toHaveTextContent("/app/test.Order/rec-amended");
     });
@@ -865,7 +865,7 @@ describe("<FormView> document lifecycle", () => {
     await waitFor(() => expect(problem.closest("[role=alert]")).toHaveFocus());
     await waitFor(() => expect(screen.queryByRole("dialog")).not.toBeInTheDocument());
     expect(problem.closest("[role=alert]")).toHaveFocus();
-    expect(screen.queryByRole("button", { name: "Retry" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     expect(screen.getByText("Draft")).toBeInTheDocument();
   });
 

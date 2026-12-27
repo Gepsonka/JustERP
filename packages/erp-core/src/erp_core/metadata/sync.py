@@ -49,6 +49,7 @@ from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.metadata.currency_fields import currency_field_problems
 from erp_core.metadata.grid_columns import grid_column_problems
 from erp_core.metadata.indexes import (
     TableBusyError,
@@ -157,8 +158,6 @@ class PermissionRow:
     can_cancel: bool
     can_amend: bool
     can_email: bool
-    can_report: bool
-    can_import: bool
     can_export: bool
     can_print: bool
     can_share: bool
@@ -706,8 +705,6 @@ def _normalize_permission(
         can_cancel=flags["cancel"],
         can_amend=flags["amend"],
         can_email=flags["email"],
-        can_report=flags["report"],
-        can_import=flags["import"],
         can_export=flags["export"],
         can_print=flags["print"],
         can_share=flags["share"],
@@ -849,9 +846,8 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
 
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
-    for problem in line_field_problems(
-        {entity.key: json.loads(entity.definition) for entity in entities}
-    ):
+    definitions = {entity.key: json.loads(entity.definition) for entity in entities}
+    for problem in (*line_field_problems(definitions), *currency_field_problems(definitions)):
         raise MetadataValidationError(problem)
     workflows: list[WorkflowRow] = []
     workflows_dir = module_dir / "metadata" / "workflows"
@@ -932,7 +928,7 @@ async def _sync_permissions(
         for record in await conn.fetch(
             "select id, entity_key, role, permlevel, if_owner, can_read, can_write,"
             " can_create, can_delete, can_submit, can_cancel, can_amend, can_email,"
-            " can_report, can_import, can_export, can_print, can_share,"
+            " can_export, can_print, can_share,"
             " can_set_user_permissions,"
             " is_active from meta.permission where module = $1",
             metadata.module,
@@ -954,8 +950,6 @@ async def _sync_permissions(
             row.can_cancel,
             row.can_amend,
             row.can_email,
-            row.can_report,
-            row.can_import,
             row.can_export,
             row.can_print,
             row.can_share,
@@ -984,8 +978,6 @@ async def _sync_permissions(
                 and bool(record["can_cancel"]) == row.can_cancel
                 and bool(record["can_amend"]) == row.can_amend
                 and bool(record["can_email"]) == row.can_email
-                and bool(record["can_report"]) == row.can_report
-                and bool(record["can_import"]) == row.can_import
                 and bool(record["can_export"]) == row.can_export
                 and bool(record["can_print"]) == row.can_print
                 and bool(record["can_share"]) == row.can_share

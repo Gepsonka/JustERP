@@ -1,4 +1,10 @@
-import { callModuleRoute, fetchModuleRoute, readModuleFile } from "@justerp/engine";
+import {
+  callModuleRoute,
+  fetchModuleRoute,
+  readModuleFile,
+  saveFile,
+  saveLink,
+} from "@justerp/engine";
 
 /**
  * Compliance API client (issue #71): tenant exports and anonymization.
@@ -133,30 +139,10 @@ async function downloadResult(path: string): Promise<ExportDownloadResult> {
   return { kind: "link", url: body.url, expires_in: body.expires_in };
 }
 
-let lastObjectUrl: string | null = null;
-
-/** Save a download the way its kind demands: navigate to links, anchor blobs.
-
-The previous blob URL (if any) is revoked when the next download starts:
-no timers, no race with the click, no leak growth. */
+/** Save a download the way its kind demands. */
 export function saveDownload(result: ExportDownloadResult): void {
-  if (lastObjectUrl !== null) {
-    URL.revokeObjectURL(lastObjectUrl);
-    lastObjectUrl = null;
-  }
-  const anchor = document.createElement("a");
-  if (result.kind === "link") {
-    anchor.href = result.url;
-    anchor.rel = "noopener";
-  } else {
-    const objectUrl = URL.createObjectURL(result.blob);
-    lastObjectUrl = objectUrl;
-    anchor.href = objectUrl;
-    anchor.download = result.filename;
-  }
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  if (result.kind === "link") saveLink(result.url);
+  else saveFile(result.blob, result.filename);
 }
 
 export function createComplianceClient() {

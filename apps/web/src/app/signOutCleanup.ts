@@ -1,5 +1,5 @@
 import { useUiStore, forgetUnsavedChanges } from "@justerp/engine";
-import { clearLinkLabelCache } from "@justerp/ui";
+import { clearLinkLabelCache, toast } from "@justerp/ui";
 import type { QueryClient } from "@tanstack/react-query";
 import { clearStaticCaches } from "../pwa/appUpdate.js";
 import { applyFavicon, clearBrandBlobCache } from "../theme/branding.js";
@@ -24,20 +24,26 @@ export function hasUserTraces(): boolean {
   return readLastTenant() !== null;
 }
 
+/** Requests still under way go with their queries and can not refill the cache. */
+export function clearTenantRecords(queryClient: QueryClient): void {
+  queryClient.clear();
+  clearLinkLabelCache();
+}
+
 /**
  * Leave nothing of the signed-out user on a shared device. An installed app
  * is not reloaded between users, so records in memory have to go too, not
  * only what is stored (company theme, per-user view choices, app files).
  */
 export async function clearUserTraces(queryClient: QueryClient): Promise<void> {
-  // Requests still under way go with their queries and can not refill the cache.
-  queryClient.clear();
-  clearLinkLabelCache();
+  clearTenantRecords(queryClient);
   // Brand blob URLs are revoked: the next company must not keep this logo.
   clearBrandBlobCache();
   applyFavicon(null);
   forgetUnsavedChanges();
   useUiStore.getState().clearToasts();
+  // Those on screen would come back with the next user's shell.
+  toast.dismiss();
   clearStoredChoices();
   applyTenantTheme("", null);
   await clearStaticCaches();

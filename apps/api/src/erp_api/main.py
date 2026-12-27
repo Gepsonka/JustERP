@@ -47,6 +47,7 @@ from erp_api.logs import configure_api_logging, log_unhandled
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
 from erp_api.modules import router as modules_router
+from erp_api.my_files import router as my_files_router
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
 from erp_api.platform import router as platform_router
@@ -71,6 +72,7 @@ from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
 from erp_api.tax import router as tax_router
 from erp_api.tenants import router as tenants_router
+from erp_api.text_input import refuse_unstorable_text
 from erp_api.theme import router as theme_router
 from erp_api.users import invitation_router as users_invitation_router
 from erp_api.users import router as users_router
@@ -183,6 +185,8 @@ def create_app(
         redoc_url=None,
         openapi_url="/openapi.json",
         swagger_ui_oauth2_redirect_url=None,
+        # Before the dependencies of every route, also those of modules.
+        dependencies=[Depends(refuse_unstorable_text)],
     )
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
@@ -277,6 +281,7 @@ def create_app(
     app.include_router(service_accounts_router)
     app.include_router(inspector_router)
     app.include_router(preferences_router)
+    app.include_router(my_files_router)
     app.include_router(theme_router)
     app.include_router(branding_router)
     app.include_router(meta_router)
@@ -329,6 +334,7 @@ def create_app(
             "not_found",
             problem_title("not_found", language),
             detail=localize_detail(exc, language=language),
+            details=exc.details or None,
             language=language,
         )
 
@@ -340,6 +346,12 @@ def create_app(
             "forbidden",
             problem_title("forbidden", language),
             detail=localize_detail(exc, language=language),
+            # Which right is missing on what, for a program that has to say so.
+            details=(
+                {name: exc.params[name] for name in ("entity", "right")}
+                if {"entity", "right"} <= exc.params.keys()
+                else None
+            ),
             language=language,
         )
 

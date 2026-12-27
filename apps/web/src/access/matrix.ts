@@ -10,8 +10,6 @@ export const ACCESS_RIGHTS = [
   "cancel",
   "amend",
   "email",
-  "report",
-  "import",
   "export",
   "print",
   "share",

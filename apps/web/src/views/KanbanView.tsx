@@ -1,6 +1,9 @@
 import {
   ApiError,
   choiceLabel,
+  isAnswerMissing,
+  isRetryableConflict,
+  RepeatSafeUpdate,
   resourceKeys,
   useI18n,
   useUiStore,
@@ -22,7 +25,7 @@ import {
 } from "@justerp/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { MoreHorizontal } from "lucide-react";
-import { useEffect, useMemo, useState, type JSX } from "react";
+import { useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { Link, useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
@@ -64,6 +67,8 @@ export interface KanbanViewProps {
   entity: string;
 }
 
+type CardMoves = RepeatSafeUpdate<Record<string, unknown>, Document>;
+
 interface DraggingCard {
   id: string;
   record: Document;
@@ -76,6 +81,7 @@ interface DraggingCard {
  * version (409 shows the conflict banner like the form).
  */
 export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
+  const { t } = useI18n();
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "kanban");
   useRealtimeInvalidation({ entities: [entity] });
@@ -85,6 +91,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
   const [announcement, setAnnouncement] = useState("");
   const [pendingMoves, setPendingMoves] = useState<Record<string, string>>({});
   const [dragging, setDragging] = useState<DraggingCard | null>(null);
+  const movesByCard = useRef(new Map<string, CardMoves>());
 
   const meta = metaQuery.data?.data;
   const config = useMemo<KanbanConfig | null>(
@@ -104,12 +111,22 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
     return orderColumns(config, groupField, strays);
   }, [config, groupField, strays]);
 
+  /** Moves of one card, which know their own move when its answer got lost. */
+  function movesOf(id: string): CardMoves {
+    const moves =
+      movesByCard.current.get(id) ??
+      new RepeatSafeUpdate((values, version, idempotencyKey) =>
+        getApi().updateDocument(entity, id, { ...values, version }, { idempotencyKey }),
+      );
+    movesByCard.current.set(id, moves);
+    return moves;
+  }
+
   const moveMutation = useMutation({
-    mutationFn: (input: { id: string; target: string; version: number }) =>
-      getApi().updateDocument(entity, input.id, {
-        [config?.group_by ?? ""]: input.target === UNASSIGNED_COLUMN ? null : input.target,
-        version: input.version,
-      }),
+    mutationFn: ({ id, target, version }: { id: string; target: string; version: number }) => {
+      const value = target === UNASSIGNED_COLUMN ? null : target;
+      return movesOf(id).run({ [config?.group_by ?? ""]: value }, version);
+    },
     onSuccess: (_data, input) => {
       setPendingMoves((prev) => {
         const next = { ...prev };
@@ -126,12 +143,15 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
         delete next[input.id];
         return next;
       });
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && !isRetryableConflict(error)) {
         setConflict(true);
         setAnnouncement("This record was changed by someone else. Reload to see their version.");
       } else if (error instanceof ApiError && error.status === 403) {
         pushToast({ title: "You don't have permission to move this card.", variant: "error" });
         setAnnouncement("Move failed: no permission.");
+      } else if (isAnswerMissing(error)) {
+        pushToast({ title: t("write.move_unanswered"), variant: "error", stays: true });
+        setAnnouncement(t("write.move_unanswered"));
       } else {
         pushToast({ title: "Move failed — the card is back where it was.", variant: "error" });
         setAnnouncement("Move failed — the card is back where it was.");

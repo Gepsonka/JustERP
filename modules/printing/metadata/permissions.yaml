@@ -30,18 +30,15 @@ permissions:
     role: All
     permlevel: 0
     read: true
+  # Jobs are written by the printing API and the worker, never by hand
+  # (`refuse_changes`). A job belongs to the person who asked for it,
+  # administrators see them all.
   - entity: printing.PrintJob
     role: Tenant Admin
     permlevel: 0
     read: true
-    write: true
-    create: true
-    delete: true
     export: true
-    print: true
-  # Level-1 read for the identifying and diagnostic job fields (issue #274):
-  # `document_id`, the versions and `error` sit at permlevel 1 so member
-  # roles keep `status` but never see another user's job details.
+  # Level-1 read for the identifying and diagnostic job fields (issue #274).
   - entity: printing.PrintJob
     role: Tenant Admin
     permlevel: 1
@@ -50,13 +47,14 @@ permissions:
     role: Sales Manager
     permlevel: 0
     read: true
-    print: true
+    if_owner: true
   - entity: printing.PrintJob
     role: Sales User
     permlevel: 0
     read: true
-    print: true
+    if_owner: true
   - entity: printing.PrintJob
     role: All
     permlevel: 0
     read: true
+    if_owner: true

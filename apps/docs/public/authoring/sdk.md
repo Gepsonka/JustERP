@@ -208,14 +208,15 @@ field permissions, hooks and controllers, validation, naming, the audit
 trail and the outbox all apply. Documents are JSON-ready dicts (UUIDs,
 decimals and dates as strings).
 
-| Function                                                                                             | What it does                                                                              |
-| ---------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
-| `read_document(engine, entity, id, *, fields=None)`                                                  | One visible document; `NotFound` when absent, another tenant's or hidden by a record rule |
-| `list_documents(engine, entity, *, filters=None, fields=None, order_by=None, limit=20, cursor=None)` | One keyset page `{"items": [...], "next_cursor": ...}`; `filters` is the JSON filter DSL  |
-| `create_document(engine, entity, values)`                                                            | Create through the full write lifecycle; returns the stored document                      |
-| `lock_new_documents(engine, entity, documents)`                                                      | Before several creates in one request: take all their locks at once (since SDK 1.15.0)    |
-| `patch_document(engine, entity, id, body)`                                                           | Update; `body["version"]` is the optimistic lock (`ConflictError` when stale)             |
-| `submit_document(engine, entity, id, body)` / `cancel_document(...)`                                 | Lifecycle transitions; `body` carries `version`                                           |
+| Function                                                                                             | What it does                                                                                                                                                                                                                                                                         |
+| ---------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `read_document(engine, entity, id, *, fields=None)`                                                  | One visible document; `NotFound` when absent, another tenant's or hidden by a record rule                                                                                                                                                                                            |
+| `read_documents(engine, entity, ids, *, max_rows=None)`                                              | The same for many: `async for page in read_documents(...)` gives lists of documents in the order of `ids`, each list with a few queries, up to 200 documents and about 20,000 table rows. The first one that cannot be read raises its error; no ids give no page (since SDK 1.21.0) |
+| `list_documents(engine, entity, *, filters=None, fields=None, order_by=None, limit=20, cursor=None)` | One keyset page `{"items": [...], "next_cursor": ...}`; `filters` is the JSON filter DSL                                                                                                                                                                                             |
+| `create_document(engine, entity, values)`                                                            | Create through the full write lifecycle; returns the stored document                                                                                                                                                                                                                 |
+| `lock_new_documents(engine, entity, documents)`                                                      | Before several creates in one request: take all their locks at once (since SDK 1.15.0)                                                                                                                                                                                               |
+| `patch_document(engine, entity, id, body)`                                                           | Update; `body["version"]` is the optimistic lock (`ConflictError` when stale)                                                                                                                                                                                                        |
+| `submit_document(engine, entity, id, body)` / `cancel_document(...)`                                 | Lifecycle transitions; `body` carries `version`                                                                                                                                                                                                                                      |
 
 #### Documents under an approval workflow
 
@@ -284,24 +285,33 @@ record rules and field permissions apply. For a child type the clause asks
 the parent documents, so always append it: a query without it needs an
 entry with a reason in `tools/ci/row_access_allowlist.toml`.
 
-| Function                                                                                                                 | What it does                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `read_spec(tx, tenant_id, entity, *, alias=None)`                                                                        | Compiled spec (`entity`, `spec`, `schema`, `table`, `alias`) plus the `SELECT` list                      |
-| `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                                       |
-| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0) |
-| `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                                           |
-| `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan; append its `order_sql` after `ORDER BY` as it is (since SDK 1.10.0)  |
-| `resolve_link_column(engine, *, bundle, grants, name)`                                                                   | The value of `link.field` as a column; `NULL` where the linked document is hidden (since SDK 1.12.0)     |
-| `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                                  |
-| `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                                              |
-| `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)                                   |
-| `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                       |
-| `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                               |
+| Function                                                                                                                 | What it does                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `read_spec(tx, tenant_id, entity, *, alias=None)`                                                                        | Compiled spec (`entity`, `spec`, `schema`, `table`, `alias`) plus the `SELECT` list                            |
+| `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                                             |
+| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0)       |
+| `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                                                 |
+| `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan; append its `order_sql` after `ORDER BY` as it is (since SDK 1.10.0)        |
+| `resolve_link_column(engine, *, bundle, grants, name)`                                                                   | The value of `link.field` as a column; `NULL` where the linked document is hidden (since SDK 1.12.0)           |
+| `amount_currency(engine, *, bundle, grants, name)`                                                                       | In which currency the amounts of a field are, as SQL to group by; `None` when it holds none (since SDK 1.20.0) |
+| `places_sql(lines, *, by_date, measure, split)`                                                                          | Ranks groups that have one line per currency, so that a limit counts groups (since SDK 1.20.0)                 |
+| `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                                        |
+| `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                                                    |
+| `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)                                         |
+| `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                             |
+| `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                                     |
 
 A query that renames the entity's table (`FROM … AS "o"`) passes that name
 once, as `read_spec(..., alias="o")` (since SDK 1.12.0). Filters, sorts and
 link columns made for that spec then use it. `record_clause` takes no read
 spec: give it `table_alias=bundle.alias`.
+
+Amounts in two currencies have no sum, no order and no average. A query that
+reduces an amount asks `amount_currency` first. With `kind == "field"` it groups by
+`sql` (its `$n` start at 1: shift them with `offset_placeholders`, and append
+`params`). `company` amounts are all in the company's currency; for `unknown` ones
+say that the currency is not known. It answers 400 when the caller may not read the
+currency.
 
 ### HTTP helpers (`erp_core.sdk.http`)
 
@@ -311,6 +321,32 @@ the engine's own), `require_rate_limit` (the per-user rate limit, as
 `APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.14.0,
 `field_labels(request, engine, entity)` (the field labels by name as the
 caller's screens show them: their language, the tenant's own names).
+
+A route that creates something should bear being called twice, because an
+answer can get lost on the way. Since SDK 1.18.0 `repeat_safe` makes it accept
+an `Idempotency-Key`, by the [rules of the generic
+API](../api/conventions.md#idempotency):
+
+```python
+@router.post("/orders/{order_id}/make-invoice", status_code=201)
+@repeat_safe({"invoice": SALES_INVOICE, "order": SALES_ORDER})
+async def make_invoice(
+    order_id: UUID, body: MakeInvoice, tx: TransactionContext
+) -> MadeInvoice: ...
+```
+
+The argument names the entity of every record in the answer, by its name there
+(or only the entity, if the answer is itself a record). `"{kind}"` stands for the
+entity in the path parameter `kind`. A repeated request checks them as a read
+does: the caller may have lost a right since. An answer with a record that is not
+named is an error. `erp_core.testing.check_repeated_post` tests all of this.
+
+The route must do its writes in the request's transaction. Its answer is what
+the return type says, or a `JSONResponse`. On the web side call it with
+`postOnce(path, content)` from `@justerp/engine`: it keeps the key until there
+is an answer, also when the dialog was closed in between, and says so when an
+earlier attempt had gone through. It works for creating a record
+(`/api/v1/resource/...`) as well.
 
 `row_to_document(row, spec)` needs the spec since SDK 1.16.0: a stored custom
 value that does not fit its field's type is `None`. A deleted custom field
@@ -345,6 +381,69 @@ For a module that writes records into a file somebody downloads later:
 Store what the file shows when you write it (types, fields, rule), check it
 again at the download, and offer a feature that deletes the files, for the
 compliance module to call. Delete them after their time with a scheduled job.
+
+#### The page "My files" (since SDK 1.17.0)
+
+People find their finished files on the page [My files](../my-files.md). The
+kernel knows no module that makes files; yours offers its own through one
+object, in `Module.register`:
+
+```python
+from erp_core.sdk.files import FileContent, FinishedFile
+
+
+class LetterFiles:
+    async def recent(self, engine, *, language, before, limit):
+        """The person's own files, the newest first, older than `before`."""
+        rows = await my_letters(engine, before=before, limit=limit)
+        return [
+            FinishedFile(id=row["id"], made_at=row["created_at"], kind="Letter", state="ready")
+            for row in rows
+        ]
+
+    async def fetch(self, engine, file_id):
+        """The same checks as every other way to the file; `NotFound` otherwise."""
+        return FileContent("letter.pdf", "application/pdf", await my_letter(engine, file_id))
+
+    async def repeat(self, engine, file_id, *, language):
+        """Only called for a file whose `repeatable` is true."""
+
+
+ctx.files.provide(LetterFiles())
+```
+
+- `engine` acts for the person who asks. The page is strictly for one's own files:
+  `recent` returns no others, whatever the role, in the order `(made_at, id)`,
+  descending, and `fetch` and `repeat` raise `NotFound` for the files of others,
+  for a Tenant Admin too. Your own routes may allow more.
+- `recent` only reads: what it changes is rolled back. It has five seconds. A list
+  that comes later, or has something else in it than `FinishedFile`s with the
+  right types and times with a zone, counts as failed.
+- `FinishedFile` also takes the record type, the one record it shows, a name, the
+  format, the time it is deleted, why it failed, what to know about it (`note`, for
+  example that it was cut off), and whether it can be made again. A failed file that
+  can't be made again gets a link to its record, or else to the list.
+- `fetch` returns the bytes as `FileContent`, or a `FileLink` to the storage that
+  works for a few minutes. Call `await erp_core.storage.require_stored(settings, key)`
+  before you make a link: the browser leaves the app for it, and without the file it
+  would show the storage's own error page.
+- In the web app, invalidate the query key `MY_FILES_KEY` of `@justerp/engine` when
+  a person orders a file, so that an open page shows it. `saveFile` and `saveLink`
+  let the browser save one.
+- A notice about a finished file leads to `MY_FILES_PAGE`.
+- A module has one source. While it is off, or closed to the person by their
+  module profile, its files are left out; when its list fails, the page says that
+  some files are missing and shows the others.
+
+### Texts for a person (`erp_core.sdk.language`, since SDK 1.17.0)
+
+For a route or a job that writes a file, a notice or messages somebody reads:
+
+| Function                                                              | What it does                                                                                                 |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `reader_language(connection, *, tenant_id, user_id, accept_language)` | The person's choice, else the tenant's, else the browser's. A job leaves `accept_language` out               |
+| `choice_labels(engine, entity, *, language)`                          | What the choices of the select fields are called: `{field: {value: label}}`, the tenant's own names included |
+| `explain(exc, *, language)`                                           | A refusal as `{"field", "message"}` entries, worded as an API answer; without a `code` it stays English      |
 
 ## Writing data
 
