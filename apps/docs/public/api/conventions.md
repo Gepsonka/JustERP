@@ -93,8 +93,9 @@ Every error response is `application/problem+json` with the same shape:
 
 A NUL character (`\u0000`) or half of a Unicode surrogate pair can't be stored.
 Every endpoint answers `400` with the code `unstorable_text` for the field that
-contains one, wherever it was sent: body, query, path, header or file name. In a
-bulk request with `atomic=false` it is the error of that one item.
+contains one, wherever it was sent: body, query, path, header or file name. For a
+body of more than 64 KB the field is just `body`. In a bulk request with
+`atomic=false` it is the error of that one item.
 
 ## Idempotency
 
