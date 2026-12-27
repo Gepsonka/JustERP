@@ -1139,6 +1139,7 @@ NO_ROWS: dict[str, str] = {
     "PATCH /api/v1/settings/{entity}": "singletons only, and a singleton is never a child type",
     f"GET {_IMPORT}/{{job_id}}": "the caller's own upload",
     f"GET {_IMPORT}/{{job_id}}/errors": "the caller's own upload",
+    f"POST {_IMPORT}/{{job_id}}/preview": "the caller's own upload",
 }
 
 
