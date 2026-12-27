@@ -605,6 +605,8 @@ function isOwnPath(path: string): boolean {
  * done twice (issue #421). Only a gateway's error page has nothing to tell.
  */
 export async function readAnswer(response: Response): Promise<unknown> {
+  // It never has a body, though the API names JSON as its type.
+  if (response.status === 204) return null;
   const text = await response.text();
   const isJson = response.headers.get("content-type")?.includes("json") === true;
   if (text === "" && !isJson) return null;
