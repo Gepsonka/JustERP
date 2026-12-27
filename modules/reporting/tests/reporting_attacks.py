@@ -129,7 +129,11 @@ async def _query_report(c: Company) -> Prepared:
 
 ROUTES = [
     Attack(f"GET {API}/dashboards/{{dashboard_id}}", _get_dashboard),
-    Attack(f"POST {API}/dashboards/{{dashboard_id}}/run", _get_dashboard),
+    Attack(
+        f"POST {API}/dashboards/{{dashboard_id}}/run",
+        _get_dashboard,
+        done=lambda body: all(widget["error"] is None for widget in body["widgets"]),
+    ),
     Attack(f"POST {API}/run/report/{{report_id}}", _run_report),
     Attack(f"POST {API}/runs", _create_run),
     Attack(f"GET {API}/runs/{{run_id}}", _get_run),
@@ -138,6 +142,7 @@ ROUTES = [
         f"POST {API}/run/builder",
         _builder,
         account={ENTITY: frozenset({"read", "report"})},
+        done=lambda body: len(body["rows"]) == 1,
     ),
     Attack(f"POST {API}/reports/validate", _validate),
     NoIds(f"GET {API}/reports/query", "the reports modules ship", _query_reports),

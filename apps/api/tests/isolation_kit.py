@@ -19,12 +19,13 @@ request that is refused whoever owns the documents would prove nothing.
 from __future__ import annotations
 
 import copy
+import inspect
 import json
 import os
 import re
 import uuid
 from collections import Counter
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, cast
@@ -81,10 +82,12 @@ class Call:
     json: Any = None
     content: str | None = None
     files: Mapping[str, Any] | None = None
+    #: What an earlier request sent for this one to work on (an uploaded file).
+    planted: str | None = None
 
     def sent(self) -> str:
         """Everything that leaves the client, to see which ids are in it."""
-        parts = (self.path, self.query, self.json, self.content, self.files)
+        parts = (self.path, self.query, self.json, self.content, self.files, self.planted)
         return repr(parts)
 
 
@@ -95,10 +98,11 @@ class Prepared:
     ``ids`` name the documents the request points at, and only those: each one
     is swapped for the other company's. ``call`` builds the request from them;
     everything else it needs (versions, dates, amounts) it takes from the
-    company that was prepared.
+    company that was prepared. ``call`` may be a coroutine when the ids have to
+    be sent ahead of the attacked request; it then says so in ``planted``.
     """
 
-    call: Callable[[Ids], Call]
+    call: Callable[[Ids], Call | Awaitable[Call]]
     ids: Ids = field(default_factory=dict)
 
 
@@ -110,7 +114,8 @@ class Attack:
     """A route that takes ids (or names) of documents.
 
     ``route`` is ``"METHOD /full/path/{param}"``. ``status`` is what the
-    company's own request answers when the route does its work.
+    company's own request answers when the route does its work; ``done`` looks
+    at the body as well, where a success status can hide that nothing happened.
     """
 
     route: str
@@ -119,6 +124,7 @@ class Attack:
     #: For a route open to service accounts: record type -> actions of the
     #: scopes with which one of company A attacks it as well.
     account: Mapping[str, frozenset[str]] | None = None
+    done: Callable[[Any], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -195,11 +201,13 @@ class Company:
         return f"{prefix}{self.marker}-{uuid.uuid4().hex[:8]}"
 
     def acting(self, app: FastAPI) -> Company:
-        """The same company, sending as another principal."""
+        """The same company, sending as another principal.
+
+        Master data is shared with it: what :meth:`once` made already is not
+        made again with rights the principal may not have.
+        """
         other = copy.copy(self)
         other.app = app
-        # What this principal prepares is its own.
-        other._memo = dict(self._memo)
         return other
 
     async def send(self, method: str, url: str, **kwargs: Any) -> httpx.Response:
@@ -446,6 +454,11 @@ def _leaks(world: World, theirs: set[str], text: str, sent: Sequence[str]) -> st
     return f"the ids {sorted(found)}" if found else None
 
 
+async def _build(prepared: Prepared, ids: Ids) -> Call:
+    call = prepared.call(ids)
+    return await call if inspect.isawaitable(call) else call
+
+
 async def run_attack(
     world: World,
     route: str,
@@ -453,6 +466,7 @@ async def run_attack(
     status: frozenset[int],
     *,
     aliases: Sequence[str] = (),
+    done: Callable[[Any], bool] | None = None,
 ) -> list[str]:
     """Attack one route; the problems found, empty when it holds.
 
@@ -466,7 +480,8 @@ async def run_attack(
     assert mine.ids.keys() == theirs.ids.keys(), f"{route}: the two companies name other ids"
     for name, own in mine.ids.items():
         assert own != theirs.ids[name], f"{route}: {name!r} is the same in both companies"
-        assert own in mine.call(mine.ids).sent(), f"{route}: the request never sends {name!r}"
+        sent = (await _build(mine, mine.ids)).sent()
+        assert own in sent, f"{route}: the request never sends {name!r}"
 
     swaps: list[tuple[str, ...]] = [(name,) for name in mine.ids]
     if len(mine.ids) > 1:
@@ -483,7 +498,7 @@ async def run_attack(
             label = f"{path} with B's {', '.join(swap)}"
             answers = []
             for ids in (missing, foreign):
-                call = mine.call(ids)
+                call = await _build(mine, ids)
                 method, url = _url(path, call)
                 response = await world.a.send(method, url, **_request_kwargs(call))
                 if response.status_code >= 500:
@@ -505,13 +520,13 @@ async def run_attack(
                 before = after
 
     # The control, and the only call of a route that takes no id.
-    call = mine.call(mine.ids)
+    call = await _build(mine, mine.ids)
     method, url = _url(route, call)
     response = await world.a.send(method, url, **_request_kwargs(call))
-    if response.status_code not in status:
+    if response.status_code not in status or (done and not done(response.json())):
         problems.append(
-            f"{route}: A's own request answers {response.status_code}, so the attacks"
-            f" prove nothing: {response.text[:400]}"
+            f"{route}: A's own request answers {response.status_code} without doing the"
+            f" work, so the attacks prove nothing: {response.text[:400]}"
         )
     leak = _leaks(world, b_only, response.text, [])
     if leak:
@@ -522,12 +537,28 @@ async def run_attack(
     return problems
 
 
+def _values(value: Any) -> Iterator[str]:
+    """Every string in a row, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _values(item)
+
+
 async def held_by_a(world: World) -> list[str]:
-    """B's ids stored in A's rows: a link across companies that was accepted."""
+    """B's ids stored in A's rows: a link across companies that was accepted.
+
+    Only a value that is the id counts. A filter A typed, kept as text, may
+    name it.
+    """
     theirs = await ids_of_b_only(world)
     problems = []
     for table, row in await world.rows.read(world.a):
-        found = theirs.intersection(_UUID.findall(row))
+        found = theirs.intersection(_values(json.loads(row)))
         if found:
             problems.append(f"A's row in {table} names B's {sorted(found)}: {row[:400]}")
     return problems

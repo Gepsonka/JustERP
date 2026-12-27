@@ -314,7 +314,12 @@ async def test_the_routes_of_a_module_hold_against_another_company(
         for attacker in attackers:
             try:
                 problems += await run_attack(
-                    attacker, spec.route, prepare, spec.status, aliases=aliases
+                    attacker,
+                    spec.route,
+                    prepare,
+                    spec.status,
+                    aliases=aliases,
+                    done=spec.done if isinstance(spec, Attack) else None,
                 )
             except Exception:  # one route that cannot be prepared hides no other
                 problems.append(_failure(spec.route))
