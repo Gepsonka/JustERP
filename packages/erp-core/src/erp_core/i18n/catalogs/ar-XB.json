@@ -1293,5 +1293,17 @@
   "roles.System Manager": "‫Śŷs̃t̄e̅m̆ Ṁän̉åg̋ěȑ‬",
   "roles.Tenant Admin": "‫T́êñān̅t̆ Ȧd̈m̉i̊n̋‬",
   "roles.All": "‫Ál̂l̃‬",
-  "roles.Guest": "‫Ǵûẽs̄t̅‬"
+  "roles.Guest": "‫Ǵûẽs̄t̅‬",
+  "form.lock.unknown": "‫Ít̂ ĩs̄ n̅ŏṫ k̈n̉o̊w̋ň y̏e̽t́ ŵh̃ēt̅h̆ėr̈ ỷo̊ű čȁn̽ ćĥãn̄g̅ĕ ṫḧỉs̊.‬",
+  "form.conflict.title": "‫T́ĥĩs̄ r̅ĕċör̉d̊ w̋ǎs̏ c̽h́âñḡe̅d̆ ḃÿ s̉o̊m̋ěȍn̽é êl̃s̄e̅.‬",
+  "form.conflict.body": "‫Ŕêl̃ōa̅d̆ ṫö s̉e̊e̋ ťh̏e̽ír̂ c̃h̄a̅n̆ġës̉, t̊h̋ěn̏ r̽é-âp̃p̄l̅y̆ ẏöủr̊s̋.‬",
+  "form.conflict.body_locked": "‫Ýôũ c̄a̅n̆ṅöt̉ c̊h̋ǎn̏g̽é ît̃ ān̅y̆ ṁör̉e̊. C̋ǒp̏y̽ ẃĥãt̄ y̅ŏu̇ ẗỷp̊e̋ď ȉf̽ ýôũ s̄t̅ĭl̇l̈ n̉e̊e̋ď ȉt̽, t́ĥẽn̄ r̅ĕl̇öảd̊ t̋ǒ s̏e̽é t̂h̃ēi̅r̆ ċḧản̊g̋ěs̏.‬",
+  "form.conflict.reload": "‫Ŕêl̃ōa̅d̆‬",
+  "form.workflow.comment_title": "‫Ćôm̃m̄e̅n̆ṫ f̈ỏr̊ {action}‬",
+  "form.workflow.comment_body": "‫T́ĥĩs̄ s̅t̆ėp̈ n̉e̊e̋ďs̏ a̽ ćôm̃m̄e̅n̆ṫ, s̈t̉o̊r̋ěd̏ w̽ít̂h̃ t̄h̅ĕ ṙëc̉o̊r̋ď.‬",
+  "form.workflow.comment_label": "‫Ćôm̃m̄e̅n̆ṫ‬",
+  "form.workflow.comment_cancel": "‫Ćâñc̄e̅l̆‬",
+  "form.workflow.comment_confirm": "‫Ćôñf̄i̅r̆ṁ‬",
+  "write.forbidden": "‫Ńôt̃ s̄a̅v̆ėd̈: {reason} Ẃĥãt̄ y̅ŏu̇ ẗỷp̊e̋ď ȉs̽ śt̂ĩl̄l̅ h̆ėr̈ẻ, s̊ő y̌ȍu̽ ćâñ c̄o̅p̆ẏ ït̉.‬",
+  "write.saved_without_later": "‫T́ĥẽ f̄i̅r̆ṡẗ ảt̊t̋ěm̏p̽t́ ĥãd̄ a̅l̆ṙëảd̊y̋ ǧȍn̽é t̂h̃r̄o̅ŭġḧ. W̉h̊a̋ť y̏o̽ú ĉh̃ān̅ğėd̈ ảf̊t̋ěȑw̽ár̂d̃s̄ i̅s̆ ṅöt̉ s̊a̋v̌ȅd̽, b́ût̃ īt̅ ĭṡ s̈t̉i̊l̋ľ h̏e̽ŕê, s̃ō y̅ŏu̇ c̈ản̊ c̋ǒp̏y̽ ít̂.‬"
 }

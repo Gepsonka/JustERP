@@ -151,6 +151,8 @@ export interface RequestOptions {
 /** Answer of `GET /api/v1/resource/{entity}/{id}/rights`. */
 export interface DocumentRights {
   write: boolean;
+  /** Fields the caller reads but may not change, by their level; a column as `lines.rate`. */
+  read_only_fields: string[];
 }
 
 export interface WriteOptions {
@@ -612,14 +614,14 @@ function isOwnPath(path: string): boolean {
  * What a response says, `null` when it says nothing. One that breaks off, or is
  * not the API's at all, throws like a lost connection: whoever takes half an
  * answer to a write for a success sends the next one with a new key, and it is
- * done twice (issue #421). Only a gateway's error page has nothing to tell.
+ * done twice (issue #421). So does an empty success, which is a 204 or got lost.
+ * Only a refusal by a gateway, with a page of its own or none, has nothing to tell.
  */
 export async function readAnswer(response: Response): Promise<unknown> {
   // It never has a body, though the API names JSON as its type.
   if (response.status === 204) return null;
   const text = await response.text();
   const isJson = response.headers.get("content-type")?.includes("json") === true;
-  if (text === "" && !isJson) return null;
   try {
     return JSON.parse(text) as unknown;
   } catch (caught) {

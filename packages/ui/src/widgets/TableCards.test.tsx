@@ -213,7 +213,7 @@ describe("TableWidget on a phone", () => {
     expect(screen.queryByRole("button", { name: /Actions for row/ })).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: /View row 1/ }));
     const sheet = await screen.findByRole("dialog");
-    expect(within(sheet).getByRole("textbox", { name: /Discount/ })).toBeDisabled();
+    expect(within(sheet).getByRole("textbox", { name: /Discount/ })).toHaveAttribute("readonly");
     expect(within(sheet).queryByRole("button", { name: "Remove" })).not.toBeInTheDocument();
   });
 
@@ -305,7 +305,9 @@ describe("TableWidget on a phone", () => {
     );
 
     await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
-    expect(await screen.findByRole("textbox", { name: /Quantity/ })).toBeEnabled();
+    expect(await screen.findByRole("textbox", { name: /Quantity/ })).not.toHaveAttribute(
+      "readonly",
+    );
     expect(screen.queryByRole("textbox", { name: /Amount/ })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Amount")).toHaveTextContent("$19.90");
   });

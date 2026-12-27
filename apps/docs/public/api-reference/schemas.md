@@ -126,6 +126,7 @@ Required: `key`, `module`, `table`, `label`, `metadata_version`
 
 | Property | Type |
 | --- | --- |
+| `caller_read_only_fields` | `array[string] \| null` |
 | `caller_rights` | `object \| null` |
 | `fields` | `array[CompiledField]` |
 | `has_attachments` | `boolean` |
@@ -362,10 +363,11 @@ Required: `target`
 
 Type: `object`
 
-Required: `write`
+Required: `write`, `read_only_fields`
 
 | Property | Type |
 | --- | --- |
+| `read_only_fields` | `array[string]` |
 | `write` | `boolean` |
 
 ## `EmailPreference`

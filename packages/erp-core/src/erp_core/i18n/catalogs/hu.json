@@ -1293,5 +1293,17 @@
   "roles.System Manager": "Rendszerkezelő",
   "roles.Tenant Admin": "Bérlői adminisztrátor",
   "roles.All": "Mindenki",
-  "roles.Guest": "Vendég"
+  "roles.Guest": "Vendég",
+  "form.lock.unknown": "Még nem tudni, hogy módosíthatja-e.",
+  "form.conflict.title": "Ezt a rekordot közben valaki más módosította.",
+  "form.conflict.body": "Töltse újra, hogy lássa a módosításait, majd vigye be újra a sajátjait.",
+  "form.conflict.body_locked": "Ön már nem módosíthatja. Ha még szüksége van arra, amit beírt, másolja ki, majd töltse újra a rekordot, hogy lássa a módosításokat.",
+  "form.conflict.reload": "Újratöltés",
+  "form.workflow.comment_title": "Megjegyzés ehhez: {action}",
+  "form.workflow.comment_body": "Ehhez a lépéshez megjegyzés szükséges, amely a rekorddal együtt tárolódik.",
+  "form.workflow.comment_label": "Megjegyzés",
+  "form.workflow.comment_cancel": "Mégse",
+  "form.workflow.comment_confirm": "Megerősítés",
+  "write.forbidden": "Nincs mentve: {reason} Amit beírt, még itt van, így kimásolhatja.",
+  "write.saved_without_later": "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja."
 }

@@ -58,6 +58,11 @@ sends `null`. Offer a way to do that, by mouse and by keyboard, unless
 empty field. `def.required` alone is not enough, because a field with a default
 may be left out of a new document and still not be emptied.
 
+`readOnly` and `disabled` are two things. With `readOnly` the person may read the
+value but not change it: keep it reachable with `Tab`, and let its text be
+selected and copied (`readonly` on an input, not `disabled`). `disabled` is for
+the moment a save takes.
+
 ## Unsaved input
 
 A page of your own that people edit on tells the app when it holds input
@@ -155,8 +160,10 @@ sales `"Create Sales Order"` on an accepted quotation — without the
 kernel naming the module. The slot receives `RecordActionSlotProps`
 (`entity`, `documentId`, the saved `doc`, `docstatus` (0 Draft /
 1 Submitted / 2 Cancelled, `null` for non-submittable entities),
-`workflowState`, the owner-blind `canWrite` grant from entity
-metadata, and a `reload` helper that refetches the source document).
+`workflowState`, `canWrite`, and a `reload` helper that refetches the
+source document). `canWrite` is the answer the form itself goes by: whether
+the user may change this very record, by roles, shares and record rules. It is
+`false` until the server has answered.
 Return `null` unless the action applies (wrong entity, unusable
 state, no write grant); the outlet renders nothing while no enabled
 module contributes, and makes no request itself. Run the module route

@@ -215,7 +215,13 @@ export type { NavigationResponse, NavigationSection } from "./navigation.js";
 export { parseRealtimeHint } from "./realtime.js";
 export type { RealtimeHint } from "./realtime.js";
 export { choiceLabel, choiceList } from "./choices.js";
-export { buildZodSchema, initialValue, isEditable, needsValue } from "./schema.js";
+export {
+  buildZodSchema,
+  initialValue,
+  isEditable,
+  needsValue,
+  withReadOnlyFields,
+} from "./schema.js";
 export {
   dayOf,
   deviceTimeZone,

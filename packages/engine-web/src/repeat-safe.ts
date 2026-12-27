@@ -82,13 +82,19 @@ export class RepeatSafeWrite<Content, Answer> {
     return this.open;
   }
 
+  /** What was sent last without an answer. */
+  get waiting(): Content | null {
+    return this.open ? (this.unanswered.at(-1) ?? null) : null;
+  }
+
   /** Every failure that leaves the outcome open is one that {@link isAnswerMissing} knows. */
   async run(content: Content): Promise<RepeatSafeAnswer<Content, Answer>> {
     try {
-      return this.done(await this.attempt(content), null);
+      return { answer: this.done(await this.attempt(content)), earlier: null };
     } catch (caught) {
       if (!isKeyUsed(caught)) throw caught;
-      return await this.findEarlier(caught);
+      const { answer, sent } = await this.settle();
+      return { answer, earlier: sent };
     }
   }
 
@@ -118,21 +124,28 @@ export class RepeatSafeWrite<Content, Answer> {
     }
   }
 
-  private async findEarlier(refused: unknown): Promise<RepeatSafeAnswer<Content, Answer>> {
-    for (const content of [...this.unanswered]) {
+  /**
+   * Finds out what became of an unanswered attempt, for somebody who can send
+   * nothing new any more. If none had gone through, the last one is made now;
+   * an error is the API's answer to that.
+   */
+  async settle(): Promise<{ answer: Answer; sent: Content }> {
+    let refused: unknown = new Error("Nothing was sent that waits for an answer");
+    for (const sent of [...this.unanswered].reverse()) {
       try {
-        return this.done(await this.attempt(content), content);
+        return { answer: this.done(await this.attempt(sent)), sent };
       } catch (caught) {
         if (!isKeyUsed(caught)) throw caught;
+        refused = caught;
       }
     }
     this.open = false;
     throw refused;
   }
 
-  private done(answer: Answer, earlier: Content | null): RepeatSafeAnswer<Content, Answer> {
+  private done(answer: Answer): Answer {
     this.forget();
-    return { answer, earlier };
+    return answer;
   }
 }
 
@@ -160,6 +173,18 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
   /** A change was sent, and nobody knows whether it took effect. */
   get isOpen(): boolean {
     return this.write.isOpen;
+  }
+
+  /** What was sent last without an answer. */
+  get waiting(): Content | null {
+    return this.write.waiting?.content ?? null;
+  }
+
+  /** {@link RepeatSafeWrite.settle}: the stored record, and the change that made it. */
+  async settle(): Promise<{ stored: Stored; sent: Content }> {
+    const { answer, sent } = await this.write.settle();
+    this.ownVersion = Number(answer.version);
+    return { stored: answer, sent: sent.content };
   }
 
   /** `version` is what the caller has seen; it may not know of its own change yet. */
