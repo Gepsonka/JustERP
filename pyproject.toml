@@ -115,7 +115,13 @@ ignore = [
 # Command-line tools and CI scripts: printing is their output, and the
 # scripts directories are run as files, not imported as packages.
 "tools/ci/*.py" = ["T201", "INP001"]
+"tools/definitions/*.py" = ["T201", "INP001"]
 "**/scripts/*.py" = ["T201", "INP001"]
+# Definitions (ADR 0015): the class says what it is, its docstring says why, in
+# as many sentences as that takes. Lists and dicts are the way options are
+# written, and the class is only read once.
+"modules/*/src/*/definitions/*.py" = ["D100", "D101", "D205", "D415", "RUF012"]
+"packages/erp-core/src/erp_core/kernel/definitions/*.py" = ["D100", "D101", "D205", "D415", "RUF012"]
 "tools/license-check/*.py" = ["T201", "INP001"]
 "deploy/**/*.py" = ["T201", "INP001"]
 "tools/bench/src/erp_bench/cli.py" = ["T201"]
