@@ -113,14 +113,12 @@ async def lock_delivered_lines(doc: Any, ctx: Any) -> None:
     """
     del doc
     engine, tenant_id = _engine_state(ctx, DELIVERY_NOTE)
-    lines: list[UUID] = []
-    for row in ctx.new_rows.get("lines", ()):
-        try:
-            lines.append(UUID(str(row.get("sales_order_line"))))
-        except ValueError:
-            continue  # none, or one that the insert refuses
+    lines = ctx.new_rows.get("lines", ())
     await InvoiceSourcesService().lock_lines(
-        engine.tx.connection, tenant_id=tenant_id, level="order", ids=lines
+        engine.tx.connection,
+        tenant_id=tenant_id,
+        level="order",
+        ids=[line.get("sales_order_line") for line in lines],
     )
 
 
@@ -363,21 +361,9 @@ async def refuse_empty_delivery_before_submit(doc: Any, ctx: Any) -> None:
         )
     for index, line in enumerate(note_lines):
         where = f"lines[{index}]"
-        link = line["sales_order_line"]
-        if link is None:
+        order_line_id = line["sales_order_line"]
+        if order_line_id is None:
             continue
-        try:
-            order_line_id = UUID(str(link))
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise errors.ValidationError(
-                f"Invalid {DELIVERY_NOTE} document: {where}.sales_order_line is not a valid id",
-                field_errors=[
-                    {
-                        "field": f"{where}.sales_order_line",
-                        "message": "sales order line is not a valid id",
-                    }
-                ],
-            ) from exc
         target = order_lines.get(order_line_id)
         if target is None:
             raise errors.ValidationError(

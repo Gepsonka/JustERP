@@ -253,6 +253,13 @@ CHILD_LINK_COLUMNS: tuple[str, str, str] = ("parent_id", "parent_field", "idx")
 # ---------------------------------------------------------------------------
 # List (filter DSL + keyset pagination on (sort_field, id))
 # ---------------------------------------------------------------------------
+def filterable_type(spec: WriteSpec, name: str) -> FieldType | None:
+    """How a field compares in filters and sorts; ``None`` when it does not."""
+    if name in spec.id_fields:
+        return "uuid"
+    return _FILTERABLE_TYPES.get(spec.field_types.get(name, ""))
+
+
 def _filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[str, FilterField]:
     fields: dict[str, FilterField] = {
         "id": FilterField(name="id", column="id", fieldtype="uuid", table_alias=table_alias),
@@ -294,8 +301,8 @@ def _filter_fields(spec: WriteSpec, *, table_alias: str | None = None) -> dict[s
             name="version", column="version", fieldtype="int", table_alias=table_alias
         ),
     }
-    for name, fieldtype in spec.field_types.items():
-        mapped = _FILTERABLE_TYPES.get(fieldtype)
+    for name in spec.field_types:
+        mapped = filterable_type(spec, name)
         if mapped is None:
             continue
         tree = (

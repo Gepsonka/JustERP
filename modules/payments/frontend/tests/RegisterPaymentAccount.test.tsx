@@ -94,9 +94,8 @@ it("waits for the account that was typed last", async () => {
 });
 
 it.each([
-  // Kernel texts are not loaded here, so their keys show.
-  ["several accounts", "account", "ui.link.pending_several"],
-  ["no account", "zzz", "ui.link.pending_none"],
+  ["several accounts", "account", "“account” matches several records."],
+  ["no account", "zzz", "Nothing matches “zzz”."],
 ])("books nothing for a name that means %s", async (_, text, message) => {
   const user = userEvent.setup();
   await pickCash(user);
@@ -125,7 +124,7 @@ it.each([
   await user.keyboard("account");
   expect(await screen.findAllByRole("option")).toHaveLength(2);
   await user.pointer({ keys, target: record() });
-  expect(await screen.findByRole("alert")).toHaveTextContent("ui.link.pending_several");
+  expect(await screen.findByRole("alert")).toHaveTextContent("“account” matches several records.");
   await waitFor(() => expect(record()).toBeEnabled());
   expect(account()).toHaveTextContent("account");
   expect(booked).toEqual([]);

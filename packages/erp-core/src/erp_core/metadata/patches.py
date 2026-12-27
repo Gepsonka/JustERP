@@ -87,6 +87,8 @@ import re
 from collections.abc import Iterator, Mapping, Sequence
 from typing import Any, Final
 
+from erp_core.kernel.schema.field_types import holds_record_id
+
 __all__ = [
     "FIELD_TYPES",
     "VIEW_OPS",
@@ -381,7 +383,10 @@ def _apply_add_field(
             ref=name,
         )
     positions[name] = len(fields)
-    fields.append(copy.deepcopy(dict(item)))
+    added = copy.deepcopy(dict(item))
+    if holds_record_id(item):
+        added["holds_id"] = True
+    fields.append(added)
 
 
 def _apply_field_modification(
