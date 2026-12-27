@@ -21,7 +21,7 @@ admin if you need an account.
 
 If you belong to more than one tenant (for example a demo tenant and your
 company's tenant), switch between them from the user menu: choose
-**Switch tenant**, pick the tenant, and confirm. The app reloads its data
+**Switch company**, pick the tenant, and confirm. The app reloads its data
 so no record from the previous tenant survives the switch. Switching to a
 tenant you are not a member of is refused and never signs you out.
 

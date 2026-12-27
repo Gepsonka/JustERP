@@ -418,7 +418,7 @@ test("a 403 preview explains the missing role", async ({ page }) => {
   await expect(page.getByRole("heading", { name: "CRM", exact: true })).toBeVisible();
   await page.getByRole("button", { name: "Enable", exact: true }).click();
   const dialog = page.getByRole("dialog", { name: "Enable CRM?" });
-  await expect(dialog.getByRole("alert")).toContainText("Only tenant admins");
+  await expect(dialog.getByRole("alert")).toContainText("Only administrators");
   await expect(dialog.getByRole("button", { name: "Enable", exact: true })).toBeDisabled();
   expect(errors).toEqual([]);
 });

@@ -163,7 +163,7 @@
   "invoicing.SalesInvoice.views.form.sec_totals.label": "Összegek",
   "invoicing.SalesInvoice.views.form.sec_notes.label": "Megjegyzések",
   "invoicing.error.due_before_posting": "Az esedékesség dátuma nem lehet korábbi a könyvelési dátumnál.",
-  "invoicing.error.base_currency_fixed": "Az alappénznem nem módosítható erről: {currency}. A főkönyvben már vannak tételek, és az összegeik ebben a pénznemben vannak megadva. Ha a könyvelést más pénznemben kell vezetni, hozzon létre új bérlőt, és ott rögzítse a záróegyenlegeket.",
+  "invoicing.error.base_currency_fixed": "Az alappénznem nem módosítható erről: {currency}. A főkönyvben már vannak tételek, és az összegeik ebben a pénznemben vannak megadva. Ha a könyvelést más pénznemben kell vezetni, hozzon létre új céges fiókot, és ott rögzítse a záróegyenlegeket.",
   "invoicing.error.base_currency_company": "Az alappénznem itt nem módosítható: {company} pénzneme érvényes ({currency}), és a következő könyvelés rögzíti. Más pénznemhez előbb a vállalat pénznemét módosítsa: {company}.",
   "invoicing.error.base_currency_drafts": "Az alappénznem egyelőre nem módosítható erről: {currency}. Devizás sort tartalmazó naplótétel-piszkozatok száma: {count}. Az összegeiket {currency} pénznemre számították át. Törölje ezeket a piszkozatokat, módosítsa az alappénznemet, majd rögzítse őket újra.",
   "invoicing.error.rate_other_base": "A(z) {rate} árfolyamot {stated} alappénznem mellett adták meg, a jelenlegi alappénznem viszont {base}. Mentse a bizonylatot, ez törli az árfolyamot, majd adja meg a {currency}–{base} árfolyamot.",

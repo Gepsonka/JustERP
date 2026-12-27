@@ -342,7 +342,7 @@ describe("ShareDialog", () => {
     signInAsAdmin();
 
     expect(await screen.findByText("Not shared with anyone yet.")).toBeInTheDocument();
-    await user.click(screen.getByLabelText("Share with everyone in the tenant"));
+    await user.click(screen.getByLabelText("Share with everyone in the company"));
     await user.click(screen.getByRole("button", { name: "Share" }));
     await waitFor(() => {
       expect(seenShare()).toMatchObject({ shared_with_user_id: null });
