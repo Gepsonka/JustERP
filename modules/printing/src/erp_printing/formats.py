@@ -36,7 +36,12 @@ from erp_printing.sandbox import (
     TemplateStoppedError,
     validate_templates_async,
 )
-from erp_printing.service import PRINT_FORMAT, PRINT_FORMAT_VERSION, TEMPLATE_PARTS
+from erp_printing.service import (
+    PRINT_FORMAT,
+    PRINT_FORMAT_VERSION,
+    TEMPLATE_PARTS,
+    with_entity_facts,
+)
 
 __all__ = [
     "ONE_DEFAULT",
@@ -129,10 +134,7 @@ async def check_format_document(doc: dict[str, Any], ctx: Any) -> None:
 
 _VERSION_SQL: Final = (
     "SELECT v.format_id AS id, v.entity_key, v.version_number AS template_version,"  # noqa: S608
-    f" {', '.join(f'v.{name}' for name in VERSIONED)},"
-    " (SELECT e.is_submittable FROM meta.entity AS e WHERE e.key = v.entity_key)"
-    " IS NOT FALSE AS is_submittable,"
-    " (SELECT e.label FROM meta.entity AS e WHERE e.key = v.entity_key) AS entity_label"
+    f" {', '.join(f'v.{name}' for name in VERSIONED)}"
     " FROM printing.print_format_version AS v"
     " WHERE v.tenant_id = $1 AND v.format_id = $2 AND v.version_number = $3"
     " AND v.deleted_at IS NULL"
@@ -149,7 +151,7 @@ async def load_version(
     row = await connection.fetchrow(_VERSION_SQL, tenant_id, format_id, version)
     if row is None:
         raise LookupError(f"unknown version {version} of print format {format_id}")
-    return dict(row)
+    return await with_entity_facts(connection, row, tenant_id=tenant_id)
 
 
 async def _guard_and_number(event: WriteEvent) -> None:

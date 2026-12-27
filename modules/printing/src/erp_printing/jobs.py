@@ -41,6 +41,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.child_process import ChildBusyError, ChildCaller, ChildError
+from erp_core.custom_entities.applied import entity_facts
 from erp_core.data import Table
 from erp_core.error_text import error_text, error_traceback
 from erp_core.events import TryLaterError, WorkerEvent, on_event
@@ -348,10 +349,12 @@ async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     [pdf] = await render_pdfs([page], PageOptions(), seconds=claimed.seconds, caller=claimed.caller)
     key = batch_pdf_key(tenant_id, claimed.id)
     language = await resolve_print_language(ctx.connection, tenant_id=tenant_id, document={})
-    entity = await ctx.connection.fetchrow(
-        "SELECT key AS entity_key, label AS entity_label FROM meta.entity WHERE key = $1",
-        claimed.row["entity_key"],
-    )
+    entity_key = str(claimed.row["entity_key"])
+    facts = await entity_facts(ctx.connection, tenant_id=tenant_id, keys=[entity_key])
+    entity = {
+        "entity_key": entity_key,
+        "entity_label": facts[entity_key].label if entity_key in facts else None,
+    }
     await _store(ctx, claimed, key, pdf, filename=f"{list_file_name(entity, language)}.pdf")
     return _stored_batch(key, pdf, "application/pdf", len(rows))
 

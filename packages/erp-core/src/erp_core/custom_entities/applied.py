@@ -26,8 +26,17 @@ __all__ = [
     "applied_entities",
     "applied_entity",
     "applied_entity_of",
+    "entity_facts",
     "parents_of",
 ]
+
+
+@dataclass(frozen=True, slots=True)
+class EntityFacts:
+    """What a place needs that only names an entity."""
+
+    label: str
+    is_submittable: bool
 
 
 @dataclass(frozen=True)
@@ -57,6 +66,11 @@ class CustomEntity:
         return str(self.definition["label"])
 
     @property
+    def is_submittable(self) -> bool:
+        """Whether its records are drafts until somebody submits them."""
+        return bool(self.definition.get("submittable", False))
+
+    @property
     def table(self) -> str:
         """Which shared table has its records."""
         return ROW_TABLE if self.is_child else RECORD_TABLE
@@ -80,7 +94,7 @@ class CustomEntity:
             "label": self.label,
             "table_name": self.table,
             "is_child": self.is_child,
-            "is_submittable": bool(self.definition.get("submittable", False)),
+            "is_submittable": self.is_submittable,
             "is_singleton": False,
         }
 
@@ -139,6 +153,21 @@ async def applied_entities(
 async def applied_entity(connection: Any, *, tenant_id: UUID, key: str) -> CustomEntity | None:
     """The applied entity ``key`` of a company, if it has one."""
     return (await applied_entities(connection, tenant_id=tenant_id, keys=[key])).get(key)
+
+
+async def entity_facts(
+    connection: Any, *, tenant_id: UUID, keys: Collection[str]
+) -> dict[str, EntityFacts]:
+    """Name and kind of the entities ``keys``, shipped or made; unknown ones are left out."""
+    made = await applied_entities(connection, tenant_id=tenant_id, keys=keys)
+    found = {key: EntityFacts(entity.label, entity.is_submittable) for key, entity in made.items()}
+    if shipped := sorted(key for key in keys if not is_custom(key)):
+        for row in await connection.fetch(
+            "SELECT key, label, is_submittable FROM meta.entity WHERE key = ANY($1::text[])",
+            shipped,
+        ):
+            found[row["key"]] = EntityFacts(str(row["label"]), bool(row["is_submittable"]))
+    return found
 
 
 async def applied_entity_of(
