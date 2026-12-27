@@ -46,8 +46,9 @@ type Row = Record<string, unknown> & { id: string; version: number };
 /**
  * `unsent`: the request never arrives. `lost`: it is carried out, but nobody
  * hears of it. `cut`: the answer breaks off after its headers.
+ * `emptied`: it breaks off in them, or something in between empties it.
  */
-type Fate = "unsent" | "lost" | "cut" | "collision" | "trouble" | "busy";
+type Fate = "unsent" | "lost" | "cut" | "emptied" | "collision" | "trouble" | "busy";
 
 /** The API's rules for versions and idempotency keys, over a connection that fails on demand. */
 class Backend {
@@ -74,6 +75,7 @@ class Backend {
     if (answer instanceof Response) return answer;
     if (key !== null) this.answers.set(key, { body: text, answer: { ...answer } });
     if (fate === "cut") return cutShort(answer);
+    if (fate === "emptied") return new HttpResponse("", { status: 201 });
     return fate === "lost" ? HttpResponse.error() : HttpResponse.json(answer);
   }
 
@@ -184,7 +186,7 @@ async function type(label: RegExp, text: string): Promise<void> {
 }
 
 describe("a new record whose answer gets lost", () => {
-  it.each(["lost", "cut"] as const)(
+  it.each(["lost", "cut", "emptied"] as const)(
     "is created once, however often it is saved (%s)",
     async (how) => {
       open(null);
