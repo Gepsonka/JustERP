@@ -8,7 +8,6 @@ describe("import_export frontend module", () => {
       "{entity}.list.toolbar": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

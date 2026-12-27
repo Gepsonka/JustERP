@@ -52,6 +52,5 @@ export default defineFrontendModule({
     "{entity}.list.toolbar": ImportExportToolbar,
   },
   routes: [],
-  actions: [],
   navigation: [],
 });

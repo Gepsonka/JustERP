@@ -1,6 +1,6 @@
 import { useI18n } from "@justerp/engine";
 import { Button, cn } from "@justerp/ui";
-import type { JSX } from "react";
+import type { JSX, ReactNode } from "react";
 
 export interface ListPagerProps {
   /** Records on this page. */
@@ -48,21 +48,22 @@ export function ListPager({
   );
 }
 
-/** Floating count of the selected records. */
+/** Floating bar with the number of selected records and what can be done with them. */
 export function SelectionBar({
   count,
   onClear,
+  children,
 }: {
   count: number;
   onClear: () => void;
+  /** Buttons for the selected records. */
+  children?: ReactNode;
 }): JSX.Element {
   const { t } = useI18n();
   return (
-    <div
-      role="status"
-      className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg max-md:bottom-[calc(var(--shell-bottom,0px)+0.5rem)]"
-    >
-      <span>{t("list.selection.count", { count })}</span>
+    <div className="fixed bottom-4 left-1/2 z-40 flex max-w-[calc(100vw-2rem)] -translate-x-1/2 items-center gap-3 rounded-xl bg-foreground px-4 py-2 text-sm text-card shadow-lg max-md:bottom-[calc(var(--shell-bottom,0px)+0.5rem)]">
+      <span role="status">{t("list.selection.count", { count })}</span>
+      {children}
       <Button
         type="button"
         variant="ghost"

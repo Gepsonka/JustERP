@@ -13,7 +13,7 @@ import { getApi } from "../app/api.js";
  * (`ARCHITECTURE.md` §9.12). Gated on sign-in like the navigation hook.
  * On success the available ids land in the feature store (behind
  * `useFeature` / `<IfFeature>`) and the registry's feature filter
- * (hiding feature-gated routes, actions and navigation entries).
+ * (hiding feature-gated routes and navigation entries).
  *
  * Loading and error states never flash broken UI: the store starts
  * unknown (`null`), which reads as unavailable everywhere, so dependent

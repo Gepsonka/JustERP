@@ -60,24 +60,22 @@ export async function readModuleFile(response: Response): Promise<ModuleFile> {
   };
 }
 
+type CallerRights = Record<string, boolean>;
+
 /**
- * Whether the caller's roles may create `entity`, for a button that one
- * module puts on another's page: that the page is open says nothing about
- * the entity the button writes. `false` until the server has answered, and
- * for `null` (no button to decide about). The route checks again itself.
+ * What the caller's roles may do with `entity`, `null` until the server has
+ * answered and when they may not even read it.
  */
-export function useMayCreate(entity: string | null): boolean {
+function useCallerRights(entity: string | null): CallerRights | null {
   const tenantId = useSessionStore((state) => state.tenantId);
   const question = entity === null ? null : `${tenantId ?? ""} ${entity}`;
-  const [allowed, setAllowed] = useState<string | null>(null);
+  const [answer, setAnswer] = useState<{ question: string; rights: CallerRights } | null>(null);
   useEffect(() => {
-    if (entity === null) return undefined;
+    if (entity === null || question === null) return undefined;
     let current = true;
-    void callModuleRoute<{ caller_rights?: Record<string, boolean> | null }>(
-      `/api/v1/meta/${entity}`,
-    ).then(
+    void callModuleRoute<{ caller_rights?: CallerRights | null }>(`/api/v1/meta/${entity}`).then(
       (meta) => {
-        if (current && meta.caller_rights?.create !== false) setAllowed(question);
+        if (current) setAnswer({ question, rights: meta.caller_rights ?? {} });
       },
       // Not readable for this caller: nothing to offer.
       () => undefined,
@@ -86,5 +84,21 @@ export function useMayCreate(entity: string | null): boolean {
       current = false;
     };
   }, [entity, question]);
-  return question !== null && allowed === question;
+  return answer !== null && answer.question === question ? answer.rights : null;
+}
+
+/**
+ * Whether the caller's roles may create `entity`, for a button that one
+ * module puts on another's page: that the page is open says nothing about
+ * the entity the button writes. `false` until the server has answered, and
+ * for `null` (no button to decide about). The route checks again itself.
+ */
+export function useMayCreate(entity: string | null): boolean {
+  const rights = useCallerRights(entity);
+  return rights !== null && rights.create !== false;
+}
+
+/** Whether the caller's roles may read `entity`, for a link to its page; as {@link useMayCreate}. */
+export function useMayRead(entity: string | null): boolean {
+  return useCallerRights(entity) !== null;
 }
