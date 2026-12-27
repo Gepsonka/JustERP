@@ -370,9 +370,16 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
     )
     tenant_name = await _tenant_name(ctx.connection, tenant_id)
     themes: dict[str, dict[str, Any]] = {}
+    # By the language a document asks for: the others share the company's.
+    languages: dict[str, str | None] = {}
 
     async def context_of(snapshot: Mapping[str, Any]) -> dict[str, Any]:
         """What a single print of the document would show."""
+        wanted = str(snapshot.get("language") or "")
+        if wanted not in languages:
+            languages[wanted] = await resolve_print_language(
+                ctx.connection, tenant_id=tenant_id, document=snapshot
+            )
         return build_template_context(
             snapshot,
             format_title=str(format_row.get("title") or ""),
@@ -382,9 +389,7 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
             tenant_name=tenant_name,
             document_version=int(snapshot.get("version") or 1),
             theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, themes),
-            language=await resolve_print_language(
-                ctx.connection, tenant_id=tenant_id, document=snapshot
-            ),
+            language=languages[wanted],
             titles=claimed.content["titles"],
             submittable=bool(format_row["is_submittable"]),
         )

@@ -135,8 +135,8 @@
   "error.code.invalid": "Ez az érték nem érvényes.",
   "error.code.unstorable_text": "Ez a szöveg olyan karaktert tartalmaz, amely nem tárolható. Másolás helyett gépelje be újra.",
   "error.code.not_found": "Nem található.",
-  "error.code.forbidden": "Nincs {right} jogosultsága ehhez: {entity}.",
-  "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right} jogosultsága ({entity}).",
+  "error.code.forbidden": "Nincs {right, select, read {olvasási} write {módosítási} create {létrehozási} delete {törlési} submit {benyújtási} cancel {érvénytelenítési} amend {javítási} print {nyomtatási} export {exportálási} import {importálási} report {jelentéskészítési} share {megosztási} email {e-mail-küldési} set_user_permissions {jogosultságkezelési} other {{right}}} joga ehhez: {entity}.",
+  "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right, select, read {olvasási} write {módosítási} create {létrehozási} delete {törlési} submit {benyújtási} cancel {érvénytelenítési} amend {javítási} print {nyomtatási} export {exportálási} import {importálási} report {jelentéskészítési} share {megosztási} email {e-mail-küldési} set_user_permissions {jogosultságkezelési} other {{right}}} joga ({entity}).",
   "error.code.conflict": "A módosítás ütközik a jelenlegi adatokkal.",
   "error.code.sign_in_unavailable": "A bejelentkezési szolgáltatás most nem érhető el, ezért semmi sem történt. Próbálja újra kis idő múlva.",
   "error.code.duplicate": "Ez a(z) {field} már használatban van.",
@@ -1049,6 +1049,7 @@
   "form.lifecycle.submit_disabled_invalid": "A benyújtás előtt javítsa a kiemelt mezőket.",
   "form.lifecycle.readonly_submitted_hint": "Benyújtva — csak a metaadat által engedett mezők szerkeszthetők.",
   "form.lifecycle.readonly_cancelled_hint": "Érvénytelenítve — ez a dokumentum csak olvasható. Módosítással javítható.",
+  "form.lifecycle.readonly_cancelled": "Érvénytelenítve — ez a dokumentum csak olvasható.",
   "form.new_record": "Új {entity}",
   "form.lock.no_write": "Ezt megtekintheti, de nem módosíthatja.",
   "form.lock.no_create": "Ilyen rekordot nem hozhat létre.",
@@ -1308,5 +1309,6 @@
   "form.workflow.comment_cancel": "Mégse",
   "form.workflow.comment_confirm": "Megerősítés",
   "write.forbidden": "Nincs mentve: {reason} Amit beírt, még itt van, így kimásolhatja.",
-  "write.saved_without_later": "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja."
+  "write.saved_without_later": "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja.",
+  "write.saved_without_closed": "Mentve, ennek kivételével: {fields}. Ezt már nem módosíthatja. Amit oda írt, még itt van, így kimásolhatja."
 }

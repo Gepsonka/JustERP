@@ -1049,6 +1049,7 @@
   "form.lifecycle.submit_disabled_invalid": "⟦F́îx̃ t̄h̅ĕ ḣïg̉h̊l̋ǐg̏h̽t́êd̃ f̄i̅ĕl̇d̈s̉ b̊e̋f̌ȍr̽é ŝũb̄m̅ĭṫẗỉn̊g̋.~~~~~~~~~~~~~~~⟧",
   "form.lifecycle.readonly_submitted_hint": "⟦Śûb̃m̄i̅t̆ṫëd̉ — o̊n̋ľy̏ f̽íêl̃d̄s̅ t̆ḣë m̉e̊t̋ǎd̏a̽t́â ãl̄l̅ŏẇs̈ t̉o̊ c̋ȟȁn̽ǵê s̃t̄a̅y̆ ėd̈ỉt̊a̋b̌l̏e̽.~~~~~~~~~~~~~~~~~~~~~~⟧",
   "form.lifecycle.readonly_cancelled_hint": "⟦Ćâñc̄e̅l̆l̇ëd̉ — t̊h̋ǐs̏ d̽óĉũm̄e̅n̆ṫ ïs̉ r̊e̋ǎd̏-o̽ńl̂ỹ. Ām̅ĕṅd̈ t̉o̊ c̋ǒȑr̽éĉt̃ īt̅.~~~~~~~~~~~~~~~~~~~~⟧",
+  "form.lifecycle.readonly_cancelled": "⟦Ćâñc̄e̅l̆l̇ëd̉ — t̊h̋ǐs̏ d̽óĉũm̄e̅n̆ṫ ïs̉ r̊e̋ǎd̏-o̽ńl̂ỹ.~~~~~~~~~~~~~⟧",
   "form.new_record": "⟦Ńêw̃ ~~{entity}⟧",
   "form.lock.no_write": "⟦Ýôũ c̄a̅n̆ ṙëảd̊ t̋ȟȉs̽, b́ût̃ n̄o̅t̆ ċḧản̊g̋ě ȉt̽.~~~~~~~~~~~~⟧",
   "form.lock.no_create": "⟦Ýôũ c̄a̅n̆ṅöt̉ c̊r̋ěȁt̽é r̂ẽc̄o̅r̆ḋs̈ ỏf̊ t̋ȟȉs̽ ḱîñd̄.~~~~~~~~~~~~~⟧",
@@ -1308,5 +1309,6 @@
   "form.workflow.comment_cancel": "⟦Ćâñc̄e̅l̆~~⟧",
   "form.workflow.comment_confirm": "⟦Ćôñf̄i̅r̆ṁ~~⟧",
   "write.forbidden": "⟦Ńôt̃ s̄a̅v̆ėd̈: ~~~{reason} Ẃĥãt̄ y̅ŏu̇ ẗỷp̊e̋ď ȉs̽ śt̂ĩl̄l̅ h̆ėr̈ẻ, s̊ő y̌ȍu̽ ćâñ c̄o̅p̆ẏ ït̉.~~~~~~~~~~~~~~~~⟧",
-  "write.saved_without_later": "⟦T́ĥẽ f̄i̅r̆ṡẗ ảt̊t̋ěm̏p̽t́ ĥãd̄ a̅l̆ṙëảd̊y̋ ǧȍn̽é t̂h̃r̄o̅ŭġḧ. W̉h̊a̋ť y̏o̽ú ĉh̃ān̅ğėd̈ ảf̊t̋ěȑw̽ár̂d̃s̄ i̅s̆ ṅöt̉ s̊a̋v̌ȅd̽, b́ût̃ īt̅ ĭṡ s̈t̉i̊l̋ľ h̏e̽ŕê, s̃ō y̅ŏu̇ c̈ản̊ c̋ǒp̏y̽ ít̂.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
+  "write.saved_without_later": "⟦T́ĥẽ f̄i̅r̆ṡẗ ảt̊t̋ěm̏p̽t́ ĥãd̄ a̅l̆ṙëảd̊y̋ ǧȍn̽é t̂h̃r̄o̅ŭġḧ. W̉h̊a̋ť y̏o̽ú ĉh̃ān̅ğėd̈ ảf̊t̋ěȑw̽ár̂d̃s̄ i̅s̆ ṅöt̉ s̊a̋v̌ȅd̽, b́ût̃ īt̅ ĭṡ s̈t̉i̊l̋ľ h̏e̽ŕê, s̃ō y̅ŏu̇ c̈ản̊ c̋ǒp̏y̽ ít̂.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧",
+  "write.saved_without_closed": "⟦Śâṽēd̅, ĕẋc̈ẻp̊t̋ f̌ȍr̽ ~~~~~~{fields}: t́ĥãt̄ c̅ăṅ n̈ỏ l̊őňg̏e̽ŕ b̂ẽ c̄h̅ăṅg̈ẻd̊. W̋ȟȁt̽ ýôũ t̄y̅p̆ėd̈ t̉h̊e̋řȅ i̽ś ŝt̃īl̅l̆ ḣër̉e̊, s̋ǒ y̏o̽ú ĉãn̄ c̅ŏṗÿ ỉt̊.~~~~~~~~~~~~~~~~~~~~~~~~~~~~~⟧"
 }

@@ -35,7 +35,7 @@ from fastapi.routing import APIRouter
 
 from erp_api.i18n import caller_language, fetch_string_overrides
 from erp_api.ratelimit import require_rate_limit
-from erp_api.resource.compiled import read_only_names
+from erp_api.resource.compiled import hidden_columns, read_only_names
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 
@@ -130,8 +130,19 @@ async def _compiled_for_request(
         ),
     )
     localized["caller_read_only_fields"] = read_only
+    hidden = await hidden_columns(tx, store, roles=ctx.roles, compiled=filtered)
+    for item in localized["fields"]:
+        if names := hidden.get(item["name"]):
+            columns = item["options"]["fields"]
+            item["options"]["fields"] = [one for one in columns if one["name"] not in names]
     # Not the roles alone: a role can gain or lose a right.
-    caller = [*sorted(ctx.roles), *sorted(allowed), str(rights), str(read_only)]
+    caller = [
+        *sorted(ctx.roles),
+        *sorted(allowed),
+        str(rights),
+        str(read_only),
+        *(f"{table}.{name}" for table in sorted(hidden) for name in sorted(hidden[table])),
+    ]
     roles_suffix = hashlib.sha256(",".join(caller).encode()).hexdigest()[:8]
     return localized, f"{etag}.{roles_suffix}.{language}", language
 

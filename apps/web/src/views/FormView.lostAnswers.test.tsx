@@ -13,6 +13,7 @@ import { useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
+import { allFields, type NoWrite, recordRights } from "../test/rights.js";
 import { FormView } from "./FormView.js";
 
 const ENTITY = "test.Order";
@@ -63,7 +64,7 @@ class Backend {
   fates: (Fate | undefined)[] = [];
   writes = 0;
   /** What the user may do with the stored records; taken away by a share or a rule. */
-  mayWrite = true;
+  noWrite: NoWrite | null = null;
   readOnlyFields: string[] = [];
   mayCreate = true;
   private answers = new Map<string, { body: string; answer: Row }>();
@@ -90,7 +91,7 @@ class Backend {
   }
 
   private change(id: unknown, version: number, changes: Record<string, unknown>) {
-    if (!this.mayWrite) {
+    if (this.noWrite !== null) {
       return refuse(403, { title: "Forbidden", detail: "You do not have write access." });
     }
     const row = this.rows.find((item) => item.id === id);
@@ -104,16 +105,23 @@ class Backend {
       http.get(`/api/v1/meta/${ENTITY}`, () =>
         HttpResponse.json({
           ...meta,
-          caller_rights: { ...meta.caller_rights, create: this.mayCreate },
+          caller_rights: {
+            ...meta.caller_rights,
+            create: this.mayCreate,
+            write: this.noWrite !== "role",
+          },
+          caller_read_only_fields: this.noWrite === "role" ? allFields(meta) : this.readOnlyFields,
         }),
       ),
       http.get(`/api/v1/meta/${ENTITY}/views/form`, () => HttpResponse.json(formView)),
       http.get(`${BASE}/:id`, ({ params }) =>
         HttpResponse.json(this.rows.find((row) => row.id === params.id)),
       ),
-      http.get(`${BASE}/:id/rights`, () =>
-        HttpResponse.json({ write: this.mayWrite, read_only_fields: this.readOnlyFields }),
-      ),
+      http.get(`${BASE}/:id/rights`, () => {
+        const rights = recordRights(meta, this.noWrite);
+        const closed = [...rights.read_only_fields, ...this.readOnlyFields];
+        return HttpResponse.json({ ...rights, read_only_fields: closed });
+      }),
       http.post(BASE, ({ request }) =>
         this.write(request, (body) => {
           if (!this.mayCreate) return refuse(403, { title: "Forbidden" });
@@ -202,6 +210,8 @@ const UNANSWERED = /not known whether this went through/;
 const CONFLICT = /changed by someone else/;
 
 async function type(label: RegExp, text: string): Promise<void> {
+  // A stored record opens as soon as its rights are known.
+  await waitFor(async () => expect(await field(label)).not.toHaveAttribute("readonly"));
   const input = await field(label);
   await user.clear(input);
   await user.type(input, text);
@@ -317,6 +327,23 @@ describe("a new record whose answer gets lost", () => {
 });
 
 describe("a change whose answer gets lost", () => {
+  it("is taken back by emptying the field again", async () => {
+    const row = openStored();
+    row.phone = null;
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue(""));
+    await type(/Phone/, "2");
+    await type(/Customer name/, "Acme Ltd");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await user.clear(await field(/Phone/));
+    await press("Save");
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+    expect(row).toMatchObject({ customer_name: "Acme Ltd", phone: null });
+    expect(await field(/Phone/)).toHaveValue("");
+  });
+
   it.each(["lost", "cut"] as const)(
     "is nobody else's: the next one goes on top (%s)",
     async (how) => {
@@ -440,69 +467,174 @@ describe("a change whose answer gets lost", () => {
   });
 });
 
-describe("a change whose answer gets lost on a form that closes since", () => {
+/**
+ * Every way in which a save without an answer and a lost right can meet. Four
+ * times the next fault was in a combination that nobody had written down.
+ */
+describe("a save without an answer, and then the right is gone", () => {
   const LATER = /What you changed afterwards is not saved, but it is still here/;
+  const REFUSED = /^Not saved: .* What you typed is still here, so you can copy it/;
+  type Typed = "nothing" | "the same field" | "another field";
+  type End = "saved" | "later" | "refused";
 
+  /** The first save has phone 1; this is what the form has after it. */
+  const AFTER: Record<Typed, Record<string, string>> = {
+    nothing: { customer_name: "Acme", phone: "1" },
+    "the same field": { customer_name: "Acme", phone: "2" },
+    "another field": { customer_name: "Acme Ltd", phone: "1" },
+  };
+  const FIRST = AFTER.nothing;
+
+  async function typeMore(typed: Typed): Promise<void> {
+    if (typed === "the same field") await type(/Phone/, "2");
+    if (typed === "another field") await type(/Customer name/, "Acme Ltd");
+  }
+  async function expectForm(values: Record<string, string | null>): Promise<void> {
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue(values.phone ?? ""));
+    expect(await field(/Customer name/)).toHaveValue(values.customer_name ?? "");
+  }
+  async function expectMessage(end: End): Promise<void> {
+    if (end === "saved") {
+      await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+      expect(useUiStore.getState().toasts[0]?.title).toBe("Saved");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      return;
+    }
+    expect(await screen.findByText(end === "later" ? LATER : REFUSED)).toBeInTheDocument();
+    expect(screen.getAllByRole("alert")).toHaveLength(1);
+    expect(useUiStore.getState().toasts).toEqual([]);
+  }
+
+  const typings: Typed[] = ["nothing", "the same field", "another field"];
+  const both = [true, false];
+  const word = (yes: boolean, text: string) => (yes ? text : `not ${text}`);
+
+  describe("of a stored record", () => {
+    const causes: NoWrite[] = ["rule", "share", "role"];
+    const cases = causes.flatMap((cause) =>
+      both.flatMap((arrived) =>
+        typings.flatMap((typed) =>
+          both.map((heard) => {
+            const end: End = !arrived ? "refused" : typed === "nothing" ? "saved" : "later";
+            const name = `${cause}, ${word(arrived, "arrived")}, ${typed} typed, ${word(heard, "heard")}: ${end}`;
+            return { name, cause, arrived, typed, heard, end };
+          }),
+        ),
+      ),
+    );
+
+    it.each(cases)("$name", async ({ cause, arrived, typed, heard, end }) => {
+      const before = { customer_name: "Acme", phone: "0" };
+      const row = { id: "rec-1", name: "rec-1", ...before, docstatus: 0, version: 1 };
+      backend.rows.push(row);
+      open("rec-1");
+      await type(/Phone/, "1");
+      backend.fates = [arrived ? "lost" : "unsent"];
+      await press("Save");
+      await screen.findByText(UNANSWERED);
+      await typeMore(typed);
+      backend.noWrite = cause;
+      if (heard) {
+        await loadAgain();
+        await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+      }
+      await press("Try again");
+      await expectMessage(end);
+
+      expect(backend.rows).toEqual([expect.objectContaining(arrived ? FIRST : before)]);
+      expect(row.version).toBe(arrived ? 3 : 1);
+      await expectForm(AFTER[typed]);
+      // The refusal has told the form, too.
+      expect(await screen.findByTestId("form-lock-reason")).toHaveTextContent("You can read this");
+      if (end === "saved") {
+        expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+        expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
+        return;
+      }
+      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
+      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+      await press("Discard");
+      await expectForm(arrived ? FIRST : before);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    });
+  });
+
+  describe("of a new record", () => {
+    /** `create`: only that right goes, so what turns out to exist may still be changed. */
+    type Cause = "rule" | "role" | "create";
+    const causes: Cause[] = ["rule", "role", "create"];
+
+    function endOf(cause: Cause, arrived: boolean, typed: Typed, heard: boolean): End {
+      // A rule for records says nothing about making one.
+      if (!arrived) return cause === "rule" ? "saved" : "refused";
+      if (typed === "nothing") return "saved";
+      return cause === "create" && !heard ? "saved" : "later";
+    }
+    const cases = causes.flatMap((cause) =>
+      both.flatMap((arrived) =>
+        typings.flatMap((typed) =>
+          // The form of a new record has nobody to hear of a rule from.
+          (cause === "rule" ? [false] : both).map((heard) => {
+            const end = endOf(cause, arrived, typed, heard);
+            const name = `${cause}, ${word(arrived, "arrived")}, ${typed} typed, ${word(heard, "heard")}: ${end}`;
+            return { name, cause, arrived, typed, heard, end };
+          }),
+        ),
+      ),
+    );
+
+    it.each(cases)("$name", async ({ cause, arrived, typed, heard, end }) => {
+      open(null);
+      await type(/Customer name/, "Acme");
+      await type(/Phone/, "1");
+      backend.fates = [arrived ? "lost" : "unsent"];
+      await press("Save");
+      await screen.findByText(UNANSWERED);
+      await typeMore(typed);
+      backend.noWrite = cause === "create" ? null : cause;
+      backend.mayCreate = cause === "rule";
+      if (heard) {
+        await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
+        await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+      }
+      await press("Try again");
+      await expectMessage(end);
+
+      if (end === "refused") expect(backend.rows).toEqual([]);
+      else {
+        const stored = end === "later" ? FIRST : AFTER[typed];
+        expect(backend.rows).toEqual([expect.objectContaining(stored)]);
+      }
+      if (end === "saved") {
+        await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+        return;
+      }
+      await expectForm(AFTER[typed]);
+      if (end === "later") {
+        await press("Open the record");
+        await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+        return;
+      }
+      await press("Discard");
+      await expectForm({ customer_name: null, phone: null });
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    });
+  });
+});
+
+describe("a change whose answer gets lost on a form that closes since", () => {
   /** The save is on its way when the right to it goes, and the form hears of that. */
   async function saveAndClose(fate: Fate): Promise<void> {
     await type(/Phone/, "2");
     backend.fates = [fate];
     await press("Save");
     await screen.findByText(UNANSWERED);
-    backend.mayWrite = false;
+    backend.noWrite = "share";
     await loadAgain();
     await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
     expect(screen.getByTestId("form-lock-reason")).toHaveTextContent("You can read this");
   }
-
-  it("is saved, and says so, when it had gone through", async () => {
-    const row = openStored();
-    await saveAndClose("lost");
-    await press("Try again");
-    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
-    expect(useUiStore.getState().toasts[0]?.title).toBe("Saved");
-    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
-    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    expect(await field(/Phone/)).toHaveValue("2");
-    // Asked once more with the same content; no empty change after it.
-    expect(backend.writes).toBe(2);
-    expect(row).toMatchObject({ phone: "2", version: 3 });
-  });
-
-  it("is not saved, and stays there to be copied, when it had never arrived", async () => {
-    const row = openStored();
-    await saveAndClose("unsent");
-    await press("Try again");
-    const alert = await screen.findByText(/^Not saved: /);
-    expect(alert).toHaveTextContent("You do not have write access.");
-    expect(alert).toHaveTextContent("you can copy it");
-    expect(await field(/Phone/)).toHaveValue("2");
-    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
-    expect(useUiStore.getState().toasts).toEqual([]);
-    expect(row).toMatchObject({ phone: "1", version: 1 });
-    await press("Discard");
-    expect(await field(/Phone/)).toHaveValue("1");
-  });
-
-  it("does not pass off as saved what was typed after it", async () => {
-    const row = openStored();
-    await type(/Phone/, "2");
-    backend.fates = ["lost"];
-    await press("Save");
-    await screen.findByText(UNANSWERED);
-    await type(/Phone/, "3");
-    backend.mayWrite = false;
-    await loadAgain();
-    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
-    await press("Try again");
-    expect(await screen.findByText(LATER)).toBeInTheDocument();
-    expect(await field(/Phone/)).toHaveValue("3");
-    expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
-    expect(useUiStore.getState().toasts).toEqual([]);
-    expect(row).toMatchObject({ phone: "2", version: 3 });
-    await press("Discard");
-    expect(await field(/Phone/)).toHaveValue("2");
-  });
 
   it("is settled too when only its field was closed", async () => {
     const row = openStored();
@@ -520,32 +652,69 @@ describe("a change whose answer gets lost on a form that closes since", () => {
     expect(row).toMatchObject({ phone: "2", version: 3 });
   });
 
-  /** The same for a new record: the right to create goes. */
-  async function createAndClose(fate: Fate): Promise<void> {
-    open(null);
-    await type(/Customer name/, "Acme");
-    backend.fates = [fate];
+  it("says it, too, when the answer to what was typed later got lost as well", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost"];
     await press("Save");
     await screen.findByText(UNANSWERED);
-    backend.mayCreate = false;
-    await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
-    await waitFor(async () => expect(await field(/Customer name/)).toHaveAttribute("readonly"));
-  }
-
-  it("leads to the new record when that had gone through", async () => {
-    await createAndClose("lost");
+    await type(/Phone/, "3");
+    // The key is used, the first save is found, and the second never arrives.
+    backend.fates = [undefined, undefined, "unsent"];
+    await press("Save");
+    await waitFor(() => expect(backend.writes).toBe(4));
+    await screen.findByText(UNANSWERED);
+    backend.noWrite = "share";
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
     await press("Try again");
-    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
-    expect(backend.rows).toHaveLength(1);
-    expect(backend.rows[0]).toMatchObject({ customer_name: "Acme", version: 1 });
+    expect(await screen.findByText(/^Not saved: /)).toBeInTheDocument();
+    expect(await field(/Phone/)).toHaveValue("3");
+    await press("Discard");
+    expect(await field(/Phone/)).toHaveValue("2");
+    expect(row.phone).toBe("2");
   });
 
-  it("keeps the text of a new record that had never arrived", async () => {
-    await createAndClose("unsent");
+  it("does not call text saved whose field closed before it was sent", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.readOnlyFields = ["phone"];
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+    await type(/Customer name/, "Acme Ltd");
+    await press("Save");
+    expect(await screen.findByText(/^Saved, except for Phone: /)).toBeInTheDocument();
+    expect(useUiStore.getState().toasts).toEqual([]);
+    expect(row).toMatchObject({ customer_name: "Acme Ltd", phone: "1" });
+    expect(await field(/Phone/)).toHaveValue("2");
+    await press("Discard");
+    expect(await field(/Phone/)).toHaveValue("1");
+    expect(await field(/Customer name/)).toHaveValue("Acme Ltd");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("does not do so in a new record either, and makes no second one", async () => {
+    open(null);
+    await type(/Customer name/, "Acme");
+    await type(/Phone/, "2");
+    backend.readOnlyFields = ["phone"];
+    await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
+    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+    await press("Save");
+    expect(await screen.findByText(/^Saved, except for Phone: /)).toBeInTheDocument();
+    await type(/Customer name/, "Acme Ltd");
+    await press("Save");
+    expect(await screen.findByRole("button", { name: "Open the record" })).toBeInTheDocument();
+    expect(await field(/Phone/)).toHaveValue("2");
+    expect(backend.rows).toHaveLength(1);
+  });
+
+  it("keeps the focus on the page when the answer comes to a locked form", async () => {
+    openStored();
+    await saveAndClose("lost");
     await press("Try again");
-    expect(await screen.findByText(/^Not saved: Forbidden/)).toBeInTheDocument();
-    expect(await field(/Customer name/)).toHaveValue("Acme");
-    expect(backend.rows).toEqual([]);
+    await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
+    expect(document.getElementById("form-document-status")).toHaveFocus();
   });
 
   it("keeps asking while there is still no answer", async () => {

@@ -34,6 +34,8 @@ paths = ["tools/vitest-env/**"]
 # Files outside a module that its own checks cover. The labels module draws the labels every
 # module ships and compares them with its golden files.
 labels = ["modules/*/metadata/labels/**"]
+# The printing module checks that every shipped role may print what it works with.
+printing = ["modules/*/metadata/entities/**", "modules/*/metadata/permissions.yaml"]
 
 # --- Python packages and apps -------------------------------------------------------------
 

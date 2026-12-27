@@ -61,6 +61,7 @@ from erp_printing.batches import (
     MAX_LIST_ROWS,
     emit_batch_requested,
 )
+from erp_printing.documents import read_in_pages
 from erp_printing.files import download_url
 from erp_printing.formats import (
     ONE_DEFAULT,
@@ -759,25 +760,27 @@ async def _template_context(
     )
 
 
-async def _require_preview(engine: EngineHandle, body: PreviewRequest) -> bool:
-    """Require ``read`` on print formats, or ``print`` on the document to preview.
+async def _require_format_read(engine: EngineHandle) -> None:
+    await ensure_any_grant(
+        await permission_bundle(engine, FORMAT), engine=engine, entity_key=FORMAT, right="read"
+    )
 
-    Returns whether the caller reads formats, so may see a disabled one.
-    """
+
+async def _reads_formats(engine: EngineHandle) -> bool:
+    """Whether the caller may see formats, and so what their templates say."""
     try:
-        await ensure_any_grant(
-            await permission_bundle(engine, FORMAT), engine=engine, entity_key=FORMAT, right="read"
-        )
+        await _require_format_read(engine)
     except errors.PermissionDenied:
-        if body.document_id is None:
-            raise
-        await require_print(engine, body.entity, document_id=body.document_id)
         return False
     return True
 
 
 async def _page_on_screen(
-    format_row: Mapping[str, Any], context: Mapping[str, Any], tenant_id: UUID
+    format_row: Mapping[str, Any],
+    context: Mapping[str, Any],
+    tenant_id: UUID,
+    *,
+    reads_formats: bool,
 ) -> str:
     """The cleaned page a person sees on the screen. Needs no database."""
     caller = waiting_request(tenant_id)
@@ -787,8 +790,10 @@ async def _page_on_screen(
     except (TemplateStoppedError, ChildError, ChildBusyError) as exc:
         raise stopped_problem(exc) from exc
     except PrintTemplateError as exc:
-        unfit = errors.ValidationError(f"template error: {exc}")
-        # The editor shows the technical text, a Print window its own.
+        # The technical text quotes the template; the editor shows it. The Print
+        # window has a text of its own for the reason.
+        said = f"template error: {exc}" if reads_formats else "this print format does not work"
+        unfit = errors.ValidationError(said)
         unfit.details = {"reason": "template_error"}
         raise unfit from exc
 
@@ -1050,7 +1055,11 @@ async def preview_format(
     Rendering stops when the caller hangs up.
     """
     engine = _engine(ctx, tx, registries)
-    reads_formats = await _require_preview(engine, body)
+    reads_formats = await _reads_formats(engine)
+    if body.document_id is None:
+        await _require_format_read(engine)
+    elif not reads_formats:
+        await require_print(engine, body.entity, document_id=body.document_id)
     format_row = await _load_format_or_404(tx, ctx, format_id)
     if format_row["disabled"] and not reads_formats:
         raise errors.ConflictError("this print format is disabled")
@@ -1066,7 +1075,11 @@ async def preview_format(
     context = await _template_context(engine, format_row, body.entity, document, sample=sample)
 
     async def preview() -> PreviewResponse:
-        return PreviewResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+        return PreviewResponse(
+            html=await _page_on_screen(
+                format_row, context, engine.tenant_id, reads_formats=reads_formats
+            )
+        )
 
     return LateResponse(preview)
 
@@ -1295,6 +1308,7 @@ async def format_html(
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
     context = await _template_context(engine, format_row, body.entity, document)
+    reads_formats = await _reads_formats(engine)
     await _write_print_log(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
@@ -1307,7 +1321,11 @@ async def format_html(
     )
 
     async def page() -> HtmlResponse:
-        return HtmlResponse(html=await _page_on_screen(format_row, context, engine.tenant_id))
+        return HtmlResponse(
+            html=await _page_on_screen(
+                format_row, context, engine.tenant_id, reads_formats=reads_formats
+            )
+        )
 
     return LateResponse(page)
 
@@ -1474,10 +1492,10 @@ async def render_batch(
     snapshots: list[dict[str, Any]] = []
     size = 0
     document_ids = list(dict.fromkeys(body.document_ids))
-    for document_id in document_ids:
-        snapshot = await _read_document_snapshot(engine, body.entity, document_id)
-        size = check_size(snapshot, before=size)
-        snapshots.append(snapshot)
+    async for page in read_in_pages(engine, body.entity, document_ids):
+        for snapshot in page:
+            size = check_size(snapshot, before=size)
+        snapshots += page
     titles = await link_titles(engine, body.entity, snapshots)
     format_id: UUID = chosen["id"]
     format_version = int(chosen["template_version"] or 1)

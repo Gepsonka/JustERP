@@ -609,6 +609,39 @@ def row_writable_names(
     return names | level0_field_names(child) if shared else names
 
 
+def row_readable_names(
+    child: CompiledEntity, grants: PermissionBundle, *, roles: Sequence[str]
+) -> set[str]:
+    """Columns the caller may see in the rows of a document they may read.
+
+    The base columns come with the document: a share can open them, too.
+    """
+    names = readable_fields(grants, roles=roles, entity_key=child.key, fields=_field_levels(child))
+    return set(names) | level0_field_names(child)
+
+
+async def hidden_columns(
+    tx: EngineTransaction,
+    permissions: PermissionStore,
+    *,
+    roles: Sequence[str],
+    compiled: CompiledEntity,
+) -> dict[str, set[str]]:
+    """The columns above the caller's level, for each table field that has some."""
+    hidden: dict[str, set[str]] = {}
+    for item in compiled.fields:
+        if item.type != "table" or item.target is None:
+            continue
+        child, _ = await get_compiled_entity(tx, tenant_id=tx.tenant_id, entity_key=item.target)
+        grants = await permissions.for_entity(
+            tx.connection, tenant_id=tx.tenant_id, entity_key=item.target
+        )
+        shown = row_readable_names(child, grants, roles=roles)
+        if names := {column.name for column in child.fields} - shown:
+            hidden[item.name] = names
+    return hidden
+
+
 async def read_only_names(
     tx: EngineTransaction,
     permissions: PermissionStore,
@@ -639,10 +672,11 @@ async def read_only_names(
         )
         columns = row_writable_names(child, grants, roles=roles, shared=shared)
         if columns:
+            shown = row_readable_names(child, grants, roles=roles) - columns
             names += [
                 f"{item.name}.{column.name}"
                 for column in child.fields
-                if column.name not in columns and not column.read_only
+                if column.name in shown and not column.read_only
             ]
         else:
             names.append(item.name)

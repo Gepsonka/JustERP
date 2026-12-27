@@ -8,6 +8,7 @@ language-neutral.
 
 from __future__ import annotations
 
+import pytest
 from erp_core.i18n.catalog import (
     available_catalogs,
     catalog_keys,
@@ -27,6 +28,7 @@ from erp_core.i18n.metadata_labels import (
     resolve_label,
     role_labels,
 )
+from erp_core.permissions import RIGHTS
 
 
 def test_english_catalog_is_complete_and_authoritative() -> None:
@@ -95,6 +97,17 @@ def test_translate_with_args_formats_through_the_fallback() -> None:
         "error.code.forbidden", language="de", args={"right": "read", "entity": "crm.Customer"}
     )
     assert rendered == "Dir fehlt der read-Zugriff auf crm.Customer."
+
+
+@pytest.mark.parametrize("code", ["forbidden", "forbidden_document"])
+@pytest.mark.parametrize("right", RIGHTS)
+def test_a_missing_right_has_a_hungarian_name(code: str, right: str) -> None:
+    text = kernel_translate(
+        f"error.code.{code}", language="hu", args={"right": right, "entity": "crm.Customer"}
+    )
+    # "e-mail" is also the Hungarian word.
+    assert right not in text.replace("e-mail", "").split()
+    assert " joga" in text
 
 
 def test_kernel_catalogs_carry_no_module_strings() -> None:

@@ -187,13 +187,24 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     return { stored: answer, sent: sent.content };
   }
 
-  /** `version` is what the caller has seen; it may not know of its own change yet. */
-  async run(content: Content, version: number): Promise<Stored> {
+  /**
+   * `version` is what the caller has seen; it may not know of its own change yet.
+   *
+   * `onFound` hears of an earlier change that turns out to be stored, before
+   * anything goes on top of it: that may be refused, and the earlier one stays.
+   * It returns what is left to send, or `null` for nothing.
+   */
+  async run(
+    content: Content,
+    version: number,
+    onFound: (stored: Stored, sent: Content) => Content | null = () => content,
+  ): Promise<Stored> {
     const base = Math.max(version, this.ownVersion);
     const { answer, earlier } = await this.write.run({ content, version: base });
     if (earlier === null) return answer;
     this.ownVersion = Number(answer.version);
-    return await this.run(content, version);
+    const rest = onFound(answer, earlier.content);
+    return rest === null ? answer : await this.run(rest, version, onFound);
   }
 
   /** The caller has taken over the record as it is stored. */

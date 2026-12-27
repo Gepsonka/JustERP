@@ -1049,6 +1049,7 @@
   "form.lifecycle.submit_disabled_invalid": "Fix the highlighted fields before submitting.",
   "form.lifecycle.readonly_submitted_hint": "Submitted — only fields the metadata allows to change stay editable.",
   "form.lifecycle.readonly_cancelled_hint": "Cancelled — this document is read-only. Amend to correct it.",
+  "form.lifecycle.readonly_cancelled": "Cancelled — this document is read-only.",
   "form.new_record": "New {entity}",
   "form.lock.no_write": "You can read this, but not change it.",
   "form.lock.no_create": "You cannot create records of this kind.",
@@ -1308,5 +1309,6 @@
   "form.workflow.comment_cancel": "Cancel",
   "form.workflow.comment_confirm": "Confirm",
   "write.forbidden": "Not saved: {reason} What you typed is still here, so you can copy it.",
-  "write.saved_without_later": "The first attempt had already gone through. What you changed afterwards is not saved, but it is still here, so you can copy it."
+  "write.saved_without_later": "The first attempt had already gone through. What you changed afterwards is not saved, but it is still here, so you can copy it.",
+  "write.saved_without_closed": "Saved, except for {fields}: that can no longer be changed. What you typed there is still here, so you can copy it."
 }

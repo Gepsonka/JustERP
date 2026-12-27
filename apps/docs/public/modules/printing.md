@@ -61,7 +61,9 @@ What the PDF contains is exactly what you are allowed to see: rows you
 cannot read never render, and fields hidden from you are left out — in
 single prints, browser HTML, lists, and batches alike. Printing needs
 both `read` and `print` on the record; without them there is no Print
-button. A link to another tenant's
+button. No right on print formats is needed: the formats of a record come with
+it. The [shipped roles](../administration/permissions.md#the-roles-that-ship) can
+print what they work with; a role of your own needs `print` on the record type. A link to another tenant's
 document reads as not found. Every queued print writes the print log
 (Administration / Print Log, Tenant Admin): who printed which document,
 with which format and version, as PDF or HTML.

@@ -20,6 +20,7 @@ Flows
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Sequence
 from typing import Annotated, Any
 from uuid import UUID
 
@@ -521,36 +522,35 @@ async def sync_attachment_fields(
 async def attach_attachment_fields(
     engine: EngineHandle,
     bundle: CompiledRequest,
-    document: dict[str, Any],
+    documents: Sequence[dict[str, Any]],
     *,
-    readable: set[str],
-) -> dict[str, Any]:
-    """Embed virtual attachment values into one read document (§7.2).
+    readable: Mapping[str, set[str]],
+) -> None:
+    """Embed virtual attachment values into the documents read (§7.2).
 
     ``attachment`` fields read as id lists, ``image`` fields as one id or
-    ``None``; fields above the caller's permlevel stay omitted.
+    ``None``; fields above the caller's permlevel stay omitted. ``readable``
+    has the fields the caller sees of each document, by its id.
     """
     attachment_fields = set(getattr(bundle.spec, "attachment_fields", set()))
-    if not attachment_fields:
-        return document
-    parent_id = UUID(str(document["id"]))
+    if not attachment_fields or not documents:
+        return
     rows = await engine.tx.connection.fetch(
-        "SELECT id, field_name FROM core.attachment WHERE tenant_id = $1"
-        " AND parent_entity = $2 AND parent_id = $3 AND status = 'attached'"
+        "SELECT id, parent_id, field_name FROM core.attachment WHERE tenant_id = $1"
+        " AND parent_entity = $2 AND parent_id = ANY($3::uuid[]) AND status = 'attached'"
         " ORDER BY created_at, id",
         engine.tenant_id,
         bundle.entity.key,
-        parent_id,
+        [UUID(str(document["id"])) for document in documents],
     )
-    by_field: dict[str, list[str]] = {}
+    held: dict[tuple[str, str], list[str]] = {}
     for row in rows:
-        by_field.setdefault(str(row["field_name"]), []).append(str(row["id"]))
-    for field_name in attachment_fields:
-        if field_name not in readable:
-            continue
-        ids = by_field.get(field_name, [])
-        if bundle.spec.field_types.get(field_name) == "image":
-            document[field_name] = ids[0] if ids else None
-        else:
-            document[field_name] = ids
-    return document
+        held.setdefault((str(row["parent_id"]), str(row["field_name"])), []).append(str(row["id"]))
+    for document in documents:
+        document_id = str(document["id"])
+        for field_name in attachment_fields & readable[document_id]:
+            ids = held.get((document_id, field_name), [])
+            if bundle.spec.field_types.get(field_name) == "image":
+                document[field_name] = ids[0] if ids else None
+            else:
+                document[field_name] = ids

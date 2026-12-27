@@ -14,7 +14,7 @@ integration tests build the app and reset its caches through it.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from typing import Any, cast, override
 from uuid import UUID
 
@@ -95,6 +95,17 @@ class ApiEngineBackend(EngineBackend):
         fields: str | None = None,
     ) -> dict[str, Any]:
         return await read.read_document(engine, entity_key, document_id, fields=fields)
+
+    @override
+    def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        return read.read_documents(engine, entity_key, document_ids, max_rows=max_rows)
 
     @override
     async def list_documents(

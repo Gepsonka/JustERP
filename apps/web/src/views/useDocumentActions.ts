@@ -357,7 +357,10 @@ type IsEdit = (field: FieldDef, value: unknown) => boolean;
 /** A new record, of which an earlier attempt without an answer had gone through after all. */
 interface CreatedEarlier {
   record: Document;
+  /** What the record was made of, with the changes since. */
   sent: Record<string, unknown>;
+  /** What in the form is newer than that. */
+  isEdit: IsEdit;
   updates: RepeatSafeUpdate<Record<string, unknown>, Document>;
   told: boolean;
 }
@@ -427,6 +430,13 @@ export function useDocumentActions({
       ),
   );
   const createdEarlier = useRef<CreatedEarlier | null>(null);
+  /**
+   * The fields that could be edited at some time. One that is closed since may
+   * hold text that nobody saved; one that never was open holds none.
+   */
+  const onceOpen = useRef(new Set<string>());
+  /** An earlier save was found, and what was typed after it is on its way. */
+  const [sendingRest, setSendingRest] = useState(false);
   /** For each content that was sent: what in the form is newer. */
   const editsAfter = useRef(new WeakMap<Record<string, unknown>, IsEdit>());
   const [updates] = useState(() => updatesOf(entity, settingsMode ? null : documentId));
@@ -471,6 +481,13 @@ export function useDocumentActions({
       ),
     [meta],
   );
+  // Caller rights from entity metadata (issue #272): absent on older
+  // backends and unstubbed fixtures, which keep today's behavior.
+  const callerRights = meta.caller_rights ?? null;
+  const canAmend = callerRights?.create ?? true;
+  const cancelledReason = t(
+    canAmend ? "form.lifecycle.readonly_cancelled_hint" : "form.lifecycle.readonly_cancelled",
+  );
   /** Whether an action was sent and nobody knows what came of it. */
   const unsettled = retry?.what === "ask";
   const lock = useMemo<FormLock>(() => {
@@ -491,12 +508,7 @@ export function useDocumentActions({
       return { ...open, fields: all, reason: t("form.lock.unsettled"), closed: true };
     }
     if (isSubmittable && lifecycleStatus === 2) {
-      return {
-        ...open,
-        fields: all,
-        reason: t("form.lifecycle.readonly_cancelled_hint"),
-        closed: true,
-      };
+      return { ...open, fields: all, reason: cancelledReason, closed: true };
     }
     if (mayWrite === null) {
       return { ...open, fields: all, reason: t("form.lock.unknown"), closed: true };
@@ -538,9 +550,15 @@ export function useDocumentActions({
     meta,
     allowOnSubmit,
     unsettled,
+    cancelledReason,
     t,
     roleLabel,
   ]);
+  useEffect(() => {
+    for (const field of meta.fields) {
+      if (isEditable(field) && !lock.fields.has(field.name)) onceOpen.current.add(field.name);
+    }
+  }, [meta, lock.fields]);
 
   // The button or field with the focus may be of no use on a form that closes.
   const wasClosed = useRef(lock.closed);
@@ -550,6 +568,15 @@ export function useDocumentActions({
     }
     wasClosed.current = lock.closed;
   }, [lock.closed]);
+  // So may "Try again", which goes when it is pressed.
+  const offersRetry = retry !== null;
+  const offeredRetry = useRef(offersRetry);
+  useEffect(() => {
+    if (!offersRetry && offeredRetry.current && isFocusLost()) {
+      focusStatusRegion({ preventScroll: true });
+    }
+    offeredRetry.current = offersRetry;
+  }, [offersRetry]);
 
   const schema = useMemo(
     () =>
@@ -589,7 +616,7 @@ export function useDocumentActions({
   // The form is disabled while it saves, and the browser takes the focus off
   // what is disabled. It goes back to where the save was started.
   const savedFrom = useRef<Element | null>(null);
-  const saving = isSubmitting || settlingLinks;
+  const saving = isSubmitting || settlingLinks || sendingRest;
   useEffect(() => {
     const started = savedFrom.current;
     if (saving || started === null) return;
@@ -620,7 +647,6 @@ export function useDocumentActions({
       const nextStatus = docStatusOf(saved);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
       const edits = meta.fields
-        .filter(isEditable)
         .map((field) => ({ field, value: form.getValues<string>(field.name) }))
         .filter(({ field, value }) => isEdit(field, value));
       reset(values);
@@ -631,12 +657,37 @@ export function useDocumentActions({
     },
     [form, meta, reset],
   );
-  /** {@link adoptSaved}'s `isEdit` for what is changed from now on, while a request is under way. */
+  /** Whether a save would send the field now. */
+  function canSend(field: FieldDef): boolean {
+    return isEditable(field) && !lock.fields.has(field.name);
+  }
+  /**
+   * {@link adoptSaved}'s `isEdit` for what a request sent now does not have:
+   * later changes, and text in fields that were closed before.
+   *
+   * Which fields those are is settled now, with their columns. The right to
+   * change them may be gone by the time that somebody asks, and the text in
+   * them is no less unsaved then.
+   */
   function editsFromNowOn(): IsEdit {
     const sent = new Map(
-      meta.fields.map((field) => [field.name, wireText(field, form.getValues(field.name))]),
+      meta.fields
+        .filter((field) => onceOpen.current.has(field.name))
+        .map((field) => {
+          const value: unknown = canSend(field)
+            ? form.getValues(field.name)
+            : (startedFrom ?? initial)[field.name];
+          return [field.name, { field, text: wireText(field, value) }];
+        }),
     );
-    return (field, value) => wireText(field, value) !== sent.get(field.name);
+    return ({ name }, value) => {
+      const before = sent.get(name);
+      return before !== undefined && wireText(before.field, value) !== before.text;
+    };
+  }
+  /** The fields that hold such an edit. */
+  function fieldsWith(isEdit: IsEdit): FieldDef[] {
+    return meta.fields.filter((field) => isEdit(field, form.getValues(field.name)));
   }
 
   // Server-state adoption (issues 274, 287): refetches land here through
@@ -693,7 +744,8 @@ export function useDocumentActions({
       // tracking silently, keep the form (dirty edits stay untouched).
       syncedVersion.current = version;
       setCurrentVersion(version);
-      dropRetry();
+      // Of an attempt without an answer this says nothing.
+      if (!updates.isOpen) dropRetry();
       // The held-back change was taken back, or was the user's own save.
       if (heldBack) setConflict(false);
       const nextStatus = docStatusOf(doc);
@@ -757,9 +809,6 @@ export function useDocumentActions({
         : availableTransitions(workflow, docForConditions, roles),
     [workflow, workflowProblem, documentId, docForConditions, roles],
   );
-  // Caller rights from entity metadata (issue #272): absent on older
-  // backends and unstubbed fixtures, which keep today's behavior.
-  const callerRights = meta.caller_rights ?? null;
   // The server refuses the plain Submit under a workflow, and the plain
   // Cancel when the workflow cancels: its transitions are the buttons then.
   const canSubmit = workflow === null && (callerRights?.submit ?? true);
@@ -767,7 +816,6 @@ export function useDocumentActions({
     workflowProblem === null &&
     (workflow === null || !cancelsByTransition(workflow)) &&
     (callerRights?.cancel ?? true);
-  const canAmend = callerRights?.create ?? true;
 
   /** The person's time zone can come from a company, by way of the memberships. */
   function refreshMemberships(): void {
@@ -977,30 +1025,34 @@ export function useDocumentActions({
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
     setRetry(null);
-    const changes = submitPayload(meta, values, startedFrom ?? initial);
-    const payload = Object.fromEntries(
-      Object.entries(changes).filter(([name]) => !lock.fields.has(name)),
-    );
+    const payload = sendable(values, startedFrom ?? initial);
+    const earlierSave = { isStored: false };
     try {
-      if (!settingsMode && documentId === null) {
-        if (isKeptFrom(creation.waiting)) return await settleCreation();
-        noteSent(payload);
-        const created = await createOnce(payload, values);
-        refreshMemberships();
-        pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
-        return created;
-      }
+      if (!settingsMode && documentId === null) return await saveNew(payload, values);
       if (currentVersion === null) {
         setServerError(t("form.lifecycle.no_version"));
         return null;
       }
       if (isKeptFrom(updates.waiting)) return await settleUpdate(currentVersion);
       if (isSubmittable && lifecycleStatus === 2) {
-        setServerError(t("form.lifecycle.readonly_cancelled_hint"));
+        setServerError(cancelledReason);
         return null;
       }
       const isEdit = noteSent(payload);
-      const saved = await updates.run(payload, currentVersion);
+      const closed = fieldsWith(isEdit);
+      let known = startedFrom ?? initial;
+      const saved = await updates.run(payload, currentVersion, (stored, sent) => {
+        earlierSave.isStored = true;
+        adoptSaved(stored, currentVersion, editsSince(sent).isEdit);
+        refreshMemberships();
+        setConflict(false);
+        known = { ...known, ...sent };
+        const rest = changesSince(values, known);
+        if (rest === null) return null;
+        editsAfter.current.set(rest, isEdit);
+        setSendingRest(true);
+        return rest;
+      });
       adoptSaved(saved, currentVersion, isEdit);
       refreshMemberships();
       // Only now: a save that fails leaves a held-back update to warn about.
@@ -1009,6 +1061,10 @@ export function useDocumentActions({
       if (settingsMode) {
         void queryClient.invalidateQueries({ queryKey: settingsKeys.document(entity) });
       } else askForRights();
+      if (closed.length > 0) {
+        setServerError(savedWithout(closed));
+        return null;
+      }
       pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
       return saved;
     } catch (caught) {
@@ -1026,7 +1082,10 @@ export function useDocumentActions({
       const refused = caught as ApiError;
       if (refused.status === 403) {
         askForRights();
-        setServerError(t("write.forbidden", { reason: refused.detail ?? refused.message }));
+        const created = createdEarlier.current;
+        if (created !== null) offerRecord(created, t("write.saved_without_later"));
+        else if (earlierSave.isStored) setServerError(t("write.saved_without_later"));
+        else setServerError(t("write.forbidden", { reason: refused.detail ?? refused.message }));
         return null;
       }
       if (refused.status === 409 && refused.fieldErrors.length > 0) {
@@ -1038,18 +1097,51 @@ export function useDocumentActions({
       if (!isVersionConflict(refused)) setServerError(refused.message);
       else if (settingsMode || documentId !== null) setConflict(true);
       else if (found === null) setServerError(refused.message);
-      else {
-        const path = recordPath(entity, found.record.id);
-        setRetry({ what: "open", text: t("write.earlier_changed"), path });
-      }
+      else offerRecord(found, t("write.earlier_changed"));
       return null;
+    } finally {
+      setSendingRest(false);
     }
+  }
+
+  /** What a save sends of `values`: nothing of a locked field. */
+  function sendable(
+    values: Record<string, unknown>,
+    before: Record<string, unknown>,
+  ): Record<string, unknown> {
+    const changes = submitPayload(meta, values, before);
+    return Object.fromEntries(Object.entries(changes).filter(([name]) => !lock.fields.has(name)));
+  }
+
+  /** {@link sendable}, or `null` when all of it is `known` to be stored already. */
+  function changesSince(
+    values: Record<string, unknown>,
+    known: Record<string, unknown>,
+  ): Record<string, unknown> | null {
+    const changes = sendable(values, known);
+    const isNew = meta.fields.some(
+      (field) =>
+        field.name in changes &&
+        wireText(field, changes[field.name]) !== wireText(field, known[field.name]),
+    );
+    return isNew ? changes : null;
+  }
+
+  function savedWithout(closed: FieldDef[]): string {
+    return t("write.saved_without_closed", {
+      fields: closed.map((field) => field.label ?? field.name).join(", "),
+    });
+  }
+
+  /** The new record exists, and the form holds text that is not in it. */
+  function offerRecord({ record }: CreatedEarlier, text: string): void {
+    setRetry({ what: "open", text, path: recordPath(entity, record.id) });
   }
 
   /** Whether something in `sent` can no longer be sent as it was: its field is locked by now. */
   function isKeptFrom(sent: Record<string, unknown> | null): boolean {
-    const open = new Set(meta.fields.filter(isEditable).map((field) => field.name));
-    return Object.keys(sent ?? {}).some((name) => lock.fields.has(name) || !open.has(name));
+    const open = new Set(meta.fields.filter(canSend).map((field) => field.name));
+    return Object.keys(sent ?? {}).some((name) => !open.has(name));
   }
 
   /** Remember the form as `payload` is sent: {@link editsSince} compares with it. */
@@ -1061,10 +1153,7 @@ export function useDocumentActions({
 
   function editsSince(sent: Record<string, unknown>): { isEdit: IsEdit; isLate: boolean } {
     const isEdit = editsAfter.current.get(sent) ?? (() => false);
-    const isLate = meta.fields.some(
-      (field) => isEditable(field) && isEdit(field, form.getValues(field.name)),
-    );
-    return { isEdit, isLate };
+    return { isEdit, isLate: fieldsWith(isEdit).length > 0 };
   }
 
   /**
@@ -1087,17 +1176,70 @@ export function useDocumentActions({
     return stored;
   }
 
-  /** {@link settleUpdate} for a new record. */
-  async function settleCreation(): Promise<Document | null> {
-    const { answer: created, sent } = await creation.settle();
+  /** {@link saveDocument} for a record that is not stored yet, as far as the form knows. */
+  async function saveNew(
+    payload: Record<string, unknown>,
+    values: Record<string, unknown>,
+  ): Promise<Document | null> {
+    const earlier = createdEarlier.current;
+    const isClosed =
+      earlier === null
+        ? isKeptFrom(creation.waiting)
+        : isKeptFrom(earlier.updates.waiting) ||
+          fieldsWith(earlier.isEdit).some((field) => !canSend(field));
+    if (isClosed) return await settleCreation();
+    const isEdit = noteSent(payload);
+    const closed = fieldsWith(isEdit);
+    const created = await createOnce(payload, values, isEdit);
     refreshMemberships();
-    if (editsSince(sent).isLate) {
-      const path = recordPath(entity, created.id);
-      setRetry({ what: "open", text: t("write.saved_without_later"), path });
+    if (closed.length > 0) {
+      offerRecord(
+        createdEarlier.current ?? rememberCreated(created, payload),
+        savedWithout(closed),
+      );
       return null;
     }
     pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
     return created;
+  }
+
+  /** {@link settleUpdate} for a new record. */
+  async function settleCreation(): Promise<Document | null> {
+    let found = createdEarlier.current;
+    if (found === null) {
+      const { answer, sent } = await creation.settle();
+      found = rememberCreated(answer, sent);
+    } else if (found.updates.isOpen) {
+      const { stored, sent } = await found.updates.settle();
+      noteChanged(found, stored, sent);
+    }
+    if (fieldsWith(found.isEdit).length > 0) {
+      offerRecord(found, t("write.saved_without_later"));
+      return null;
+    }
+    pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
+    return found.record;
+  }
+
+  /** From now on a save changes this record: another one is never made. */
+  function rememberCreated(record: Document, sent: Record<string, unknown>): CreatedEarlier {
+    refreshMemberships();
+    const { isEdit } = editsSince(sent);
+    const updates = updatesOf(entity, String(record.id));
+    const found = { record, sent, isEdit, updates, told: false };
+    createdEarlier.current = found;
+    return found;
+  }
+
+  function noteChanged(
+    found: CreatedEarlier,
+    stored: Document,
+    sent: Record<string, unknown>,
+  ): void {
+    refreshMemberships();
+    found.record = stored;
+    found.sent = { ...found.sent, ...sent };
+    found.isEdit = editsSince(sent).isEdit;
   }
 
   /**
@@ -1107,26 +1249,47 @@ export function useDocumentActions({
   async function createOnce(
     payload: Record<string, unknown>,
     values: Record<string, unknown>,
+    isEdit: IsEdit,
   ): Promise<Document> {
-    if (createdEarlier.current === null) {
+    let found = createdEarlier.current;
+    if (found === null) {
       const { answer: record, earlier } = await creation.run(payload);
       if (earlier === null) return record;
-      const updates = updatesOf(entity, String(record.id));
-      createdEarlier.current = { record, sent: earlier, updates, told: false };
+      found = rememberCreated(record, earlier);
     }
-    const found = createdEarlier.current;
     try {
-      const changes = submitPayload(meta, values, found.sent);
-      return await found.updates.run(changes, Number(found.record.version));
+      return await bringUpToDate(found, values, isEdit);
     } catch (caught) {
       // Whoever gives up now should know that there is a record. After a
-      // conflict the form says so itself.
-      if (!found.told && !isVersionConflict(caught)) {
+      // conflict or a refusal the form says so itself.
+      const saysSo =
+        isVersionConflict(caught) || (caught instanceof ApiError && caught.status === 403);
+      if (!found.told && !saysSo) {
         pushToast({ title: t("write.earlier_done"), variant: "info", stays: true });
         found.told = true;
       }
       throw caught;
     }
+  }
+
+  async function bringUpToDate(
+    found: CreatedEarlier,
+    values: Record<string, unknown>,
+    isEdit: IsEdit,
+  ): Promise<Document> {
+    const known = found.sent;
+    // With a change under way nobody knows what is stored: the next one finds out.
+    const changes =
+      changesSince(values, known) ?? (found.updates.isOpen ? sendable(values, known) : null);
+    if (changes === null) return found.record;
+    editsAfter.current.set(changes, isEdit);
+    const stored = await found.updates.run(changes, Number(found.record.version), (own, sent) => {
+      noteChanged(found, own, sent);
+      const rest = changesSince(values, found.sent);
+      if (rest !== null) editsAfter.current.set(rest, isEdit);
+      return rest;
+    });
+    return stored;
   }
 
   /** Save button path: keep the `Promise<void>` shape so `isSubmitting` tracks the flight. */
@@ -1232,6 +1395,8 @@ export function useDocumentActions({
   function takeHeldUpdate(): void {
     takeHeld.current = true;
     dropRetry();
+    // It was about what is given up here.
+    setServerError(null);
     // What is entered next is another record.
     creation.forget();
     createdEarlier.current = null;
@@ -1257,10 +1422,10 @@ export function useDocumentActions({
     setError,
     reset,
     isDirty: isDirty || hasTypedLinks,
-    isSubmitting: isSubmitting || settlingLinks,
+    isSubmitting: saving,
     // A running save writes the values anyway: nothing to take back yet. One
     // that still waits for a search has sent nothing, and Discard calls it off.
-    canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !transitioning,
+    canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !sendingRest && !transitioning,
     errors,
     serverError: serverError ?? retry?.text ?? null,
     setServerError,

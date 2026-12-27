@@ -2,16 +2,10 @@
  * Entering order lines on a desktop screen with the keyboard alone
  * (issue #414): items by name, five rows, one corrected, one removed, saved.
  */
-import type { Page } from "@playwright/test";
+import type { Locator, Page } from "@playwright/test";
 import { ITEM, ORDER, orderFormView, orderMeta } from "../src/test/orderFixtures.js";
 import { expect, test } from "./hermetic.js";
-import {
-  boxOf,
-  expectAccessible,
-  expectNoSideScroll,
-  installOrders,
-  speak,
-} from "./order-backend.js";
+import { expectAccessible, expectNoSideScroll, installOrders, speak } from "./order-backend.js";
 
 test.use({ viewport: { width: 1280, height: 900 } });
 
@@ -293,6 +287,69 @@ test("a name typed again right after Escape is not lost", async ({ page }) => {
   await expect(item).toHaveText("Nut M8");
 });
 
+const FONTS = [
+  "color: inherit",
+  "font-family: Verdana, 'DejaVu Sans', sans-serif !important",
+  "font-family: 'Arial Narrow', 'Liberation Sans Narrow', sans-serif !important",
+  "letter-spacing: 0.12em !important",
+  "letter-spacing: -0.05em !important",
+];
+
+/**
+ * What of the totals somebody does not see where it belongs: a box that sticks
+ * out of its place, a text that leaves the card, or one that covers another.
+ */
+function outsideTheCard(totals: Locator): Promise<string[]> {
+  return totals.evaluate((box) => {
+    const place = box.parentElement!.getBoundingClientRect();
+    let card = box.parentElement!;
+    while (parseFloat(getComputedStyle(card).borderLeftWidth) === 0) card = card.parentElement!;
+    const edge = card.getBoundingClientRect();
+    const own = box.getBoundingClientRect();
+    const problems: string[] = [];
+    if (own.left < place.left - 1 || own.right > place.right + 1) problems.push("the box");
+    const above = box.previousElementSibling?.getBoundingClientRect();
+    if (above !== undefined && above.bottom > own.top + 1) problems.push("covers what is above");
+    const texts = [...box.querySelectorAll("dt, dd")].map((item) => {
+      const range = document.createRange();
+      range.selectNodeContents(item);
+      return { name: item.textContent, at: range.getBoundingClientRect() };
+    });
+    if (texts.length === 0) problems.push("no totals");
+    texts.forEach(({ name, at }, index) => {
+      if (at.left < edge.left || at.right > edge.right) problems.push(`${name} leaves the card`);
+      for (const other of texts.slice(index + 1)) {
+        const apart =
+          at.right <= other.at.left + 1 ||
+          other.at.right <= at.left + 1 ||
+          at.bottom <= other.at.top + 1 ||
+          other.at.bottom <= at.top + 1;
+        if (!apart) problems.push(`${name} covers ${other.name}`);
+      }
+    });
+    return problems;
+  });
+}
+
+function linesOfTheYear(date: Locator): Promise<number> {
+  return date.evaluate((button) => {
+    const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
+    while (text.nextNode() !== null) {
+      const at = text.currentNode.textContent?.indexOf("2026") ?? -1;
+      if (at < 0) continue;
+      const year = document.createRange();
+      year.setStart(text.currentNode, at);
+      year.setEnd(text.currentNode, at + 4);
+      const rows = [...year.getClientRects()];
+      const { left, right } = button.getBoundingClientRect();
+      // Cut off counts as not there.
+      if (rows.some((row) => row.left < left || row.right > right)) return 0;
+      return new Set(rows.map((row) => row.top)).size;
+    }
+    return 0;
+  });
+}
+
 test.describe("on a tablet", () => {
   test.use({ viewport: { width: 768, height: 1024 }, hasTouch: true });
 
@@ -308,28 +365,14 @@ test.describe("on a tablet", () => {
       });
       await expect(totals).toBeVisible();
       await page.addStyleTag({ content: "html { font-size: 200% }" });
-      // What sticks out to the left makes no side scroll.
-      const field = await boxOf(page.getByRole("textbox", { name: "Reference" }));
-      const box = await boxOf(totals);
-      expect(box.x).toBeGreaterThanOrEqual(field.x - 1);
-      expect(box.x + box.width).toBeLessThanOrEqual(field.x + field.width + 1);
-
-      const linesOfTheYear = await page
-        .getByRole("button", { name: "Order date" })
-        .first()
-        .evaluate((button) => {
-          const text = document.createTreeWalker(button, NodeFilter.SHOW_TEXT);
-          while (text.nextNode() !== null) {
-            const at = text.currentNode.textContent?.indexOf("2026") ?? -1;
-            if (at < 0) continue;
-            const year = document.createRange();
-            year.setStart(text.currentNode, at);
-            year.setEnd(text.currentNode, at + 4);
-            return new Set([...year.getClientRects()].map((rect) => rect.top)).size;
-          }
-          return 0;
-        });
-      expect(linesOfTheYear).toBe(1);
+      const date = page.getByRole("button", { name: "Order date" }).first();
+      // Every system has its own fonts, wider or narrower than those here.
+      for (const font of FONTS) {
+        const style = await page.addStyleTag({ content: `* { ${font} }` });
+        expect(await outsideTheCard(totals), font).toEqual([]);
+        expect(await linesOfTheYear(date), font).toBe(1);
+        await style.evaluate((tag) => (tag as HTMLStyleElement).remove());
+      }
     });
   }
 

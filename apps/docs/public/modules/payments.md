@@ -123,6 +123,8 @@ people cannot over-match the same payment.
 | Payments User       | Payments and settings         | Creates and submits payments; edits only own drafts, no cancel |
 | Bank Reconciliation | Payments (read) and bank data | Bank accounts, statements, lines, matching                     |
 
+Everybody in the table can print payments, except Bank Reconciliation.
+
 Payment staff also need the accounting and invoicing read roles (for
 example `Accounts User` and `Invoicing User`) to pick chart accounts and
 open the invoices they settle. See [Payments
