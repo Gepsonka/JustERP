@@ -47,6 +47,7 @@ from erp_api.logs import configure_api_logging, log_unhandled
 from erp_api.meta import router as meta_router
 from erp_api.module_routers import get_module_router_registrations, mount_module_routers
 from erp_api.modules import router as modules_router
+from erp_api.my_files import router as my_files_router
 from erp_api.navigation import router as navigation_router
 from erp_api.openapi_tenant import router as openapi_router
 from erp_api.platform import router as platform_router
@@ -280,6 +281,7 @@ def create_app(
     app.include_router(service_accounts_router)
     app.include_router(inspector_router)
     app.include_router(preferences_router)
+    app.include_router(my_files_router)
     app.include_router(theme_router)
     app.include_router(branding_router)
     app.include_router(meta_router)
@@ -332,6 +334,7 @@ def create_app(
             "not_found",
             problem_title("not_found", language),
             detail=localize_detail(exc, language=language),
+            details=exc.details or None,
             language=language,
         )
 

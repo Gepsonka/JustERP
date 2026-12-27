@@ -70,7 +70,8 @@ def test_sdk_version_announces_the_write_api() -> None:
     # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``, 1.15.0
     # the ``lock_sources`` hook and ``lock_new_documents``,
     # 1.16.0 the spec for ``query.row_to_document``, ``live_custom_fields`` and
-    # ``lock_records``, 1.18.0 ``http.repeat_safe``, 1.20.0
+    # ``lock_records``, 1.17.0 the finished files of a module and
+    # ``erp_core.sdk.language``, 1.18.0 ``http.repeat_safe``, 1.20.0
     # ``query.amount_currency`` and ``query.places_sql``,
     # 1.21.0 ``read_documents``, 1.25.0 ``erp_core.definitions``,
     # 1.28.0 ``query.qualified`` of an entity made in the app is a query in brackets.

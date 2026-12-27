@@ -38,6 +38,7 @@ __all__ = [
     "CONTENT_TYPES",
     "EXPORT_EVENT_TYPE",
     "EXPORT_MAX_ROWS",
+    "LINK_SECONDS",
     "ExportFile",
     "decimal_text",
     "delete_result_files",
@@ -62,6 +63,12 @@ CONTENT_TYPES: dict[str, tuple[str, str]] = {
 #: Custom events route to the ``default`` queue (§13.3); the runner
 #: dedupes redeliveries by the outbox row id (``event_id``).
 EXPORT_EVENT_TYPE: Final = "reporting.export_requested"
+
+#: How long a download link works: it is a file without a question of rights.
+LINK_SECONDS: Final = 300
+
+#: So long the storage may say nothing before a call is given up; the job tries again.
+_SILENCE_SECONDS: Final = 30.0
 
 #: Hard cap for any export file (server-side, §18 performance).
 EXPORT_MAX_ROWS = 25_000
@@ -179,7 +186,7 @@ def upload_result_bytes(settings: S3Settings, key: str, data: bytes, *, content_
             "Report storage is not configured (S3_ENDPOINT_URL/S3_BUCKET are empty):"
             " the export cannot be stored."
         )
-    client = get_s3_client(settings)
+    client = get_s3_client(settings, timeout_seconds=_SILENCE_SECONDS)
     client.put_object(Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type)
 
 
@@ -188,7 +195,7 @@ def delete_result_files(settings: S3Settings, keys: Sequence[str]) -> dict[str, 
 
     A key without a file is no error.
     """
-    client = get_s3_client(settings, timeout_seconds=30.0)
+    client = get_s3_client(settings, timeout_seconds=_SILENCE_SECONDS)
     answer = client.delete_objects(
         Bucket=settings.bucket,
         Delete={"Objects": [{"Key": key} for key in keys], "Quiet": True},
@@ -205,7 +212,7 @@ def download_url_for_run(
         client,
         settings.bucket,
         key,
-        expires_in=3600,
+        expires_in=LINK_SECONDS,
         content_type=content_type,
         download_filename=filename,
     )

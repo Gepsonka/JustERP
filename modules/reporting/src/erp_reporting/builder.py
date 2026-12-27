@@ -36,6 +36,7 @@ from typing import Any, Final
 from erp_core import errors
 from erp_core.permissions import PermissionBundle
 from erp_core.sdk import EngineHandle, ReadSpec, ensure_any_grant, permission_bundle
+from erp_core.sdk.language import choice_labels
 from erp_core.sdk.query import (
     OTHER_KEY,
     AmountCurrency,
@@ -123,7 +124,14 @@ def validate_builder_definition(definition: Any, bounds: Bounds = SCREEN) -> dic
     if not isinstance(definition, dict):
         raise _definition_error("Report definition must be an object")
     fields = definition.get("fields", [])
-    if not isinstance(fields, list) or not fields or len(fields) > 100:
+    if fields == []:
+        message = "This report has no fields. Open it and choose at least one."
+        raise errors.ValidationError(
+            message,
+            field_errors=[{"field": "definition", "message": message}],
+            code="reporting.error.no_fields",
+        )
+    if not isinstance(fields, list) or len(fields) > 100:
         raise _definition_error("Report definition needs 1..100 'fields'")
     for name in fields:
         if not isinstance(name, str) or not name or len(name) > 300:
@@ -486,6 +494,8 @@ async def _run_grouped(
         names: dict[str, str] = {}
         if group_type == "link" and target is not None:
             names = await link_labels(engine, target_key=target, keys=keys)
+        elif group_type == "select":
+            names = (await choice_labels(engine, entity_key, language=language)).get(group_by, {})
         groups = [
             _group(key, label(group_type, key, names, language), row)
             for row in lines.kept
@@ -494,7 +504,7 @@ async def _run_grouped(
         groups.sort(key=lambda group: in_order(group["key"], group["label"]))
     for rest in lines.others:
         other = _group(OTHER_KEY, report_text("reporting.groups.other", language), rest)
-        groups.append({**other, "other": True})
+        groups.append({**other, "other": True, "records": int(rest["records"])})
     measures = [
         {
             "measure": str(item.get("measure", "count")),
@@ -506,6 +516,7 @@ async def _run_grouped(
     return {
         "entity": entity_key,
         "group_by": group_by,
+        "bucket": group_type if is_date else None,
         "measures": measures,
         "groups": groups,
         **({} if lines.currencies is None else {"currencies": lines.currencies}),
@@ -565,7 +576,7 @@ async def _whole_lines(engine: EngineHandle, asked: _Question, bounds: Bounds) -
     if len(rows) > len(kept):
         condition, value = _not_among(asked, kept, mark=f"${len(params) + 1}")
         others = await engine.tx.connection.fetch(
-            f'SELECT {asked.select_list} FROM {qualified(bundle)} AS "_base"'
+            f'SELECT COUNT(*) AS records, {asked.select_list} FROM {qualified(bundle)} AS "_base"'
             f' WHERE "_base".tenant_id = $1 AND {where}'
             f" AND {condition}",
             *params,
@@ -624,7 +635,8 @@ async def _split_lines(
     if len(rows) > len(kept):
         condition, value = _not_among(asked, kept, mark=f"${len(params) + 1}")
         others = await engine.tx.connection.fetch(
-            f'SELECT {ccy} AS ccy, {asked.select_list} FROM {qualified(bundle)} AS "_base"'
+            f"SELECT {ccy} AS ccy, COUNT(*) AS records, {asked.select_list}"
+            f' FROM {qualified(bundle)} AS "_base"'
             f' WHERE "_base".tenant_id = $1 AND {where}'
             f" AND {condition} GROUP BY 1",
             *params,

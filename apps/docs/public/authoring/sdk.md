@@ -389,6 +389,69 @@ Store what the file shows when you write it (types, fields, rule), check it
 again at the download, and offer a feature that deletes the files, for the
 compliance module to call. Delete them after their time with a scheduled job.
 
+#### The page "My files" (since SDK 1.17.0)
+
+People find their finished files on the page [My files](../my-files.md). The
+kernel knows no module that makes files; yours offers its own through one
+object, in `Module.register`:
+
+```python
+from erp_core.sdk.files import FileContent, FinishedFile
+
+
+class LetterFiles:
+    async def recent(self, engine, *, language, before, limit):
+        """The person's own files, the newest first, older than `before`."""
+        rows = await my_letters(engine, before=before, limit=limit)
+        return [
+            FinishedFile(id=row["id"], made_at=row["created_at"], kind="Letter", state="ready")
+            for row in rows
+        ]
+
+    async def fetch(self, engine, file_id):
+        """The same checks as every other way to the file; `NotFound` otherwise."""
+        return FileContent("letter.pdf", "application/pdf", await my_letter(engine, file_id))
+
+    async def repeat(self, engine, file_id, *, language):
+        """Only called for a file whose `repeatable` is true."""
+
+
+ctx.files.provide(LetterFiles())
+```
+
+- `engine` acts for the person who asks. The page is strictly for one's own files:
+  `recent` returns no others, whatever the role, in the order `(made_at, id)`,
+  descending, and `fetch` and `repeat` raise `NotFound` for the files of others,
+  for a Tenant Admin too. Your own routes may allow more.
+- `recent` only reads: what it changes is rolled back. It has five seconds. A list
+  that comes later, or has something else in it than `FinishedFile`s with the
+  right types and times with a zone, counts as failed.
+- `FinishedFile` also takes the record type, the one record it shows, a name, the
+  format, the time it is deleted, why it failed, what to know about it (`note`, for
+  example that it was cut off), and whether it can be made again. A failed file that
+  can't be made again gets a link to its record, or else to the list.
+- `fetch` returns the bytes as `FileContent`, or a `FileLink` to the storage that
+  works for a few minutes. Call `await erp_core.storage.require_stored(settings, key)`
+  before you make a link: the browser leaves the app for it, and without the file it
+  would show the storage's own error page.
+- In the web app, invalidate the query key `MY_FILES_KEY` of `@justerp/engine` when
+  a person orders a file, so that an open page shows it. `saveFile` and `saveLink`
+  let the browser save one.
+- A notice about a finished file leads to `MY_FILES_PAGE`.
+- A module has one source. While it is off, or closed to the person by their
+  module profile, its files are left out; when its list fails, the page says that
+  some files are missing and shows the others.
+
+### Texts for a person (`erp_core.sdk.language`, since SDK 1.17.0)
+
+For a route or a job that writes a file, a notice or messages somebody reads:
+
+| Function                                                              | What it does                                                                                                 |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `reader_language(connection, *, tenant_id, user_id, accept_language)` | The person's choice, else the tenant's, else the browser's. A job leaves `accept_language` out               |
+| `choice_labels(engine, entity, *, language)`                          | What the choices of the select fields are called: `{field: {value: label}}`, the tenant's own names included |
+| `explain(exc, *, language)`                                           | A refusal as `{"field", "message"}` entries, worded as an API answer; without a `code` it stays English      |
+
 ## Writing data
 
 Since SDK 1.1.0 every row a module writes outside the document lifecycle

@@ -75,6 +75,7 @@ class NotificationsModule(Module):
             channels: Sequence[str] | None = None,
             link_entity: str | None = None,
             link_id: Any | None = None,
+            link_page: str | None = None,
             # Feature-call convention: callers pass the engine connection
             # positionally (``ctx.features.call("notifications.send",
             # connection, ...)``) or as ``connection=``; the kernel's
@@ -97,6 +98,7 @@ class NotificationsModule(Module):
                 channels=channels,
                 link_entity=link_entity,
                 link_id=link_id,
+                link_page=link_page,
             )
 
         ctx.features.provide("notifications.send", send)
