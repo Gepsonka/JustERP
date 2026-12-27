@@ -83,3 +83,9 @@ path = "packages/erp-core/src/erp_core/queue.py"
 scope = "pop"
 reason = "Popping deletes the oldest visible message through a FOR UPDATE SKIP LOCKED sub-select in one statement."
 findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
+scope = "delete_expired_answers"
+reason = "Deleting expired keys in portions needs a LIMIT and FOR UPDATE SKIP LOCKED, so that a key in use is passed over; it runs for all tenants, suspended ones too."
+findings = 1

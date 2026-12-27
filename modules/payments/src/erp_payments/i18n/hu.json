@@ -176,5 +176,11 @@
   "payments.import.amount_places": "{row}. sor: a(z) „{value}” összegben több tizedesjegy van, mint a bankszámla pénznemében.",
   "payments.import.date_unreadable": "{row}. sor: a(z) „{value}” nem dátum a dátumokhoz választott írásmód szerint.",
   "payments.import.description_empty": "{row}. sor: a leírás üres.",
-  "payments.import.too_many_cells": "A(z) {row}. sorban több cella van, mint oszlopfejléc. Ha a cellákat vessző választja el, a vesszős összeget tegye idézőjelbe."
+  "payments.import.too_many_cells": "A(z) {row}. sorban több cella van, mint oszlopfejléc. Ha a cellákat vessző választja el, a vesszős összeget tegye idézőjelbe.",
+  "payments.BankAccount.fields.bic.label": "BIC",
+  "payments.BankAccount.fields.bic.help": "SWIFT-kódnak is nevezik. A külföldi vevőknek szükségük van rá a fizetéshez.",
+  "payments.BankAccount.fields.invoice_default.label": "Szerepel a számlákon",
+  "payments.BankAccount.fields.invoice_default.help": "Az ebben a pénznemben kiállított értékesítési számlákon ez a bankszámla szerepel. Pénznemenként csak egy aktív számla lehet ilyen.",
+  "payments.error.second_invoice_account": "A(z) {currency} pénznemű számlákon már szerepel egy bankszámla ({account}). Előbb annál kapcsolja ki.",
+  "payments.error.hidden_invoice_account": "A(z) {currency} pénznemű számlákon már szerepel egy másik bankszámla, amelyet Ön nem láthat."
 }

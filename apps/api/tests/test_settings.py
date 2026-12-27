@@ -30,6 +30,7 @@ from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.errors import ValidationError
 from erp_core.hooks import HookRegistry
+from erp_core.kernel.stored_answers import forget_answers
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
@@ -327,6 +328,20 @@ async def test_a_repeated_change_gets_the_first_answer(seed: dict[str, Any]) -> 
     assert again.json() == first.json()
     assert other.status_code == 422, other.text
     assert (await _settings(app)).json()["version"] == 2
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        await forget_answers(
+            admin,
+            tenant_id=uuid.UUID(str(seed["tenant_a"]["tenant_id"])),
+            entity_key=SETTINGS,
+            record_id=uuid.UUID(first.json()["id"]),
+        )
+    finally:
+        await admin.close()
+    gone = await _request(app, "PATCH", path, json=change, headers=key)
+    assert gone.status_code == 410, gone.text
+    assert gone.json()["details"]["records"] == [{"entity": SETTINGS, "id": first.json()["id"]}]
 
     without = _app_for(seed["tenant_a"], ("Nobody",))
     refused = await _request(without, "PATCH", path, json=change, headers=key)

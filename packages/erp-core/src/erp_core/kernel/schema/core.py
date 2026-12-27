@@ -35,6 +35,8 @@ sa.Table(
     sa.Column("default_language", sa.Text),
     # NULL: every supported language.
     sa.Column("allowed_languages", postgresql.ARRAY(sa.Text)),
+    # Anonymizations so far, for answers that are stored beside one (issue #550).
+    sa.Column("erasures", sa.Integer, nullable=False, server_default=sa.text("0")),
     sa.PrimaryKeyConstraint("id"),
     sa.UniqueConstraint("slug", name="uq_tenant_slug"),
     sa.CheckConstraint("char_length(name) BETWEEN 1 AND 200", name="name_length"),
@@ -523,16 +525,22 @@ sa.Table(
 )
 
 #: The stored answer of a request that may be repeated (``Idempotency-Key``).
-#: The response is NULL while the first request runs.
+#: Only the key and the fingerprint are there while the first request runs.
+#: ``records`` names what the answer holds (``crm.Customer:<id>``). A forgotten
+#: answer has neither body nor fingerprint, but its key stays used
+#: (:mod:`erp_core.kernel.stored_answers`).
 sa.Table(
     "idempotency_key",
     KERNEL_METADATA,
     tenant_column(),
     sa.Column("user_id", sa.Uuid, nullable=False),
     sa.Column("key", sa.Text, nullable=False),
-    sa.Column("fingerprint", sa.Text, nullable=False),
+    sa.Column("fingerprint", sa.Text),
     sa.Column("status_code", sa.Integer),
     sa.Column("response_body", postgresql.JSONB),
+    sa.Column("records", postgresql.ARRAY(sa.Text)),
+    # ``core.tenant.erasures`` when the request started.
+    sa.Column("erasures_before", sa.Integer, nullable=False, server_default=sa.text("0")),
     timestamp("created_at"),
     sa.Column(
         "expires_at",
@@ -545,11 +553,14 @@ sa.Table(
     tenant_key(),
     sa.CheckConstraint("key <> ''", name="nonblank"),
     sa.CheckConstraint(
-        "(status_code IS NULL AND response_body IS NULL)"
-        " OR (status_code IS NOT NULL AND response_body IS NOT NULL)",
+        "(status_code IS NULL AND records IS NULL AND response_body IS NULL"
+        " AND fingerprint IS NOT NULL)"
+        " OR (status_code IS NOT NULL AND records IS NOT NULL"
+        " AND (response_body IS NULL) = (fingerprint IS NULL))",
         name="response_complete",
     ),
     sa.Index("ix_idempotency_key_expires_at", "expires_at"),
+    sa.Index("ix_idempotency_key_records", "records", postgresql_using="gin"),
     schema="core",
 )
 

@@ -71,6 +71,10 @@ async def test_payments_install_and_resync_are_idempotent() -> None:
                 " ORDER BY filename"
             )
         ]
-        assert files == ["0001_init.sql", "0002_payment_statement_line.sql"]
+        assert files == [
+            "0001_init.sql",
+            "0002_payment_statement_line.sql",
+            "0003_invoice_bank_account.sql",
+        ]
     finally:
         await admin.close()

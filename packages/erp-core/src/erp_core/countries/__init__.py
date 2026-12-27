@@ -8,6 +8,12 @@ names a module, so a minimal build has no packs and no trace of them.
 
 from __future__ import annotations
 
+from erp_core.countries.company import (
+    COMPANY_DETAIL_LIMITS,
+    CompanyHint,
+    company_details,
+    company_hints,
+)
 from erp_core.countries.contract import CountryPackContractError, assert_country_pack_contract
 from erp_core.countries.registry import (
     COUNTRY_PACK_FEATURE_PREFIX,
@@ -24,13 +30,17 @@ from erp_core.countries.registry import (
 from erp_core.countries.types import CountryDefaults, CountryPack, normalize_country_code
 
 __all__ = [
+    "COMPANY_DETAIL_LIMITS",
     "COUNTRY_PACK_FEATURE_PREFIX",
     "COUNTRY_PACK_SERVICE_PREFIX",
+    "CompanyHint",
     "CountryDefaults",
     "CountryPack",
     "CountryPackContractError",
     "CountryPackError",
     "assert_country_pack_contract",
+    "company_details",
+    "company_hints",
     "country_pack_feature",
     "country_pack_for_tenant",
     "country_pack_service_name",

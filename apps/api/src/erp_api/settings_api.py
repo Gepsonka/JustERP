@@ -30,6 +30,7 @@ from fastapi.responses import JSONResponse
 from fastapi.routing import APIRouter
 
 from erp_api.idempotency import (
+    ANSWER_GONE_RESPONSE,
     IDEMPOTENCY_KEY_HEADER,
     claim_for_request,
     complete_for_request,
@@ -39,7 +40,7 @@ from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _json_body
 from erp_api.resource.emptying import NEEDS_VALUE_RESPONSE
 from erp_api.resource.read import read_document
-from erp_api.resource.replays import readable_replay
+from erp_api.resource.replays import readable_replay, records_in
 from erp_api.resource.write import ensure_settings_document, patch_document
 
 router = APIRouter(
@@ -110,6 +111,7 @@ async def read_settings(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity"},
         409: {"description": "Stale version"},
+        410: ANSWER_GONE_RESPONSE,
         422: NEEDS_VALUE_RESPONSE,
     },
 )
@@ -135,7 +137,10 @@ async def patch_settings(
         document_id = await ensure_settings_document(engine, entity, right="write")
         document = await patch_document(engine, entity, document_id, body)
         if key is not None:
-            await complete_for_request(tx, ctx, key, status_code=200, body=document)
+            records = records_in(entity, document)
+            await complete_for_request(
+                tx, ctx, key, status_code=200, body=document, records=records
+            )
     else:
         replay = await readable_replay(engine, entity, replay)
         document = replay.body

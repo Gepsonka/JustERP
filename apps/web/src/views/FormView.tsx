@@ -80,6 +80,7 @@ import {
   FormProvider,
   useFormContext,
   useFormState,
+  useWatch,
   type UseFormReturn,
 } from "react-hook-form";
 import { Link, useSearchParams } from "react-router-dom";
@@ -1088,6 +1089,29 @@ function FormBody({
             totalsTable === undefined ? "lg:basis-80" : "lg:basis-[52rem]",
           )}
         >
+          {/* What a module has to say about the saved record, such as an
+              address that is missing; empty without one. */}
+          {documentId !== null && (
+            <ErrorBoundary
+              name="form-notices"
+              fallback={() => null}
+              onError={(error) =>
+                reportError(error, {
+                  route: window.location.pathname,
+                  entity,
+                  boundary: "form-notices",
+                })
+              }
+            >
+              <Slot
+                name={`${entity}.form.notices`}
+                entity={entity}
+                documentId={documentId}
+                doc={doc}
+                docstatus={lifecycleStatus}
+              />
+            </ErrorBoundary>
+          )}
           <FormProvider {...form}>
             <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4" noValidate>
               <FieldLockContext.Provider value={fieldLocks}>
@@ -1142,9 +1166,7 @@ function FormBody({
                     entity={entity}
                     documentId={documentId}
                     fields={meta.fields}
-                    {...(typeof doc?.currency_code === "string"
-                      ? { currency: doc.currency_code }
-                      : {})}
+                    {...(doc === undefined ? {} : { doc })}
                   />
                 </ErrorBoundary>
               </CardContent>
@@ -1397,6 +1419,21 @@ function isRedundantLabel(meta: EntityMeta, node: SectionViewProps["node"]): boo
   return fieldLabel(def).trim().toLowerCase() === title;
 }
 
+/** Whether any field of the section shows now; other elements in it always do. */
+function hasShownField(
+  meta: EntityMeta,
+  node: SectionViewProps["node"],
+  values: Record<string, unknown>,
+): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  return (node.children ?? []).some((child) => {
+    if (!("field" in child)) return true;
+    const def = meta.fields.find((field) => field.name === child.field.field);
+    if (def === undefined || isHiddenNode(child)) return false;
+    return shouldShowField(def.depends_on ?? null, values, { user: null, today });
+  });
+}
+
 function SectionView({
   entity,
   meta,
@@ -1404,7 +1441,10 @@ function SectionView({
   saving,
   form,
   documentId,
-}: SectionViewProps): JSX.Element {
+}: SectionViewProps): JSX.Element | null {
+  const values = useWatch({ control: form.control });
+  // No empty card, for example on a draft for what only the submit fills in.
+  if (!hasShownField(meta, node, values)) return null;
   const hideLabel = isRedundantLabel(meta, node);
   const fields = (
     <FormNodes
@@ -1554,6 +1594,7 @@ function FieldControlInner({
               disabled={saving}
               error={fieldState.error?.message}
               formValues={values}
+              setFormValue={(name, next) => setValue(name, next, { shouldDirty: true })}
               locale={language}
               {...linkExtras(def)}
               {...attachmentExtras(def, entity, documentId)}

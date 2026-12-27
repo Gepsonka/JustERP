@@ -15,7 +15,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.kernel.document_guards import parent_tables
 
-__all__ = ["lock_records"]
+__all__ = ["documents_of", "lock_records"]
 
 
 async def lock_records(
@@ -56,6 +56,35 @@ async def lock_records(
             tenant_id,
             list(wanted),
         )
+
+
+async def documents_of(
+    connection: Any, *, tenant_id: UUID, records: Mapping[str, Collection[UUID]]
+) -> dict[str, set[UUID]]:
+    """The documents among ``records`` and those of the child rows among them, by entity."""
+    children = {
+        str(row["key"]): str(row["table_name"])
+        for row in await connection.fetch(
+            "SELECT key, table_name FROM meta.entity WHERE is_child AND key = ANY($1::text[])",
+            sorted(records),
+        )
+    }
+    documents: dict[str, set[UUID]] = {}
+    by_table: dict[str, set[UUID]] = {}
+    for entity_key, ids in records.items():
+        if entity_key not in children:
+            documents.setdefault(entity_key, set()).update(ids)
+            continue
+        parents = await _parents(connection, tenant_id, entity_key, children[entity_key], ids)
+        for table, found in parents.items():
+            by_table.setdefault(table, set()).update(found)
+    for row in await connection.fetch(
+        "SELECT key, table_name FROM meta.entity"
+        " WHERE NOT is_child AND table_name = ANY($1::text[])",
+        sorted(by_table),
+    ):
+        documents.setdefault(str(row["key"]), set()).update(by_table[str(row["table_name"])])
+    return documents
 
 
 async def _parents(

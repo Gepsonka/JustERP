@@ -42,6 +42,12 @@ uses:
   - feature: purchasing.invoice_sources
     fallback: skip
     reason: Create Purchase Invoices from Purchase Orders and Purchase Receipts only when the Purchasing module is enabled (orders, receipts and their lines are read through the service)
+  - feature: crm.customers
+    fallback: skip
+    reason: Copy the customer's billing address and tax number to a draft when CRM is enabled, as far as the person may read them (typed in otherwise)
+  - feature: payments.invoice_accounts
+    fallback: skip
+    reason: Show the default bank account of the invoice currency on submitted sales invoices when Payments is enabled (no bank account otherwise)
   - feature: printing.formats
     fallback: skip
     reason: Default print formats for invoices ship as module data, seeded through the printing format service
