@@ -679,11 +679,13 @@ async def test_a_form_is_told_the_fields_that_the_api_refuses(world: World) -> N
     for role, *_ in kinds:
         app = world.app(role)
         meta = (await api_request(app, "GET", f"/api/v1/meta/{DOC}")).json()
-        shown = {item["name"] for item in meta["fields"]}
+        shown = {item["name"] for item in meta["fields"]} | {
+            f"{item['name']}.{column['name']}"
+            for item in meta["fields"]
+            for column in (item.get("options") or {}).get("fields") or []
+        }
         listed = set(meta["caller_read_only_fields"]) - {"party"}
-        assert listed == {
-            name for name in await _refused_fields(app, None) if name.partition(".")[0] in shown
-        }, role
+        assert listed == {name for name in await _refused_fields(app, None) if name in shown}, role
         told[role, "new"] = listed
         for share in ("no", "full"):
             document_id, _ = await world.add(
@@ -694,9 +696,7 @@ async def test_a_form_is_told_the_fields_that_the_api_refuses(world: World) -> N
             listed = set(asked["read_only_fields"]) - {"party"}
             if asked["write"]:
                 assert listed == {
-                    name
-                    for name in await _refused_fields(app, document_id)
-                    if name.partition(".")[0] in shown
+                    name for name in await _refused_fields(app, document_id) if name in shown
                 }, (role, share)
             told[role, share] = listed
     assert told["T538 all", "new"] == told["T538 all", "no"] == set()
@@ -706,7 +706,8 @@ async def test_a_form_is_told_the_fields_that_the_api_refuses(world: World) -> N
     assert told["T538 no rows", "full"] == levels
     assert told["T538 create", "new"] == {"tag", "note", "secret", "lines"}
     assert told["T538 create", "full"] == levels
-    assert "secret" not in told["T538 blind", "no"]
+    # What somebody may not even read has no name here, nor in the metadata.
+    assert told["T538 blind", "new"] == told["T538 blind", "no"] == set()
 
 
 async def test_metadata_changes_with_the_rights_of_a_role(world: World) -> None:
