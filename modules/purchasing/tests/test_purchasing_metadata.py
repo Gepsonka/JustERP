@@ -219,3 +219,8 @@ def test_purchasing_view_ids_are_stable() -> None:
         "Rejected",
         "Cancelled",
     ]
+
+
+def test_the_name_of_a_supplier_is_personal() -> None:
+    """A supplier can be a sole trader."""
+    assert _fields_for("purchasing.Supplier")["supplier_name"].personal_data
