@@ -14,11 +14,14 @@ const READY = {
   made_at: "2026-05-04T12:00:00Z",
   kind: "Report",
   state: "ready",
+  entity_key: "crm.Customer",
   record_type: "Customer",
+  document_id: null,
   name: "Customers of the northern region by their responsible salesperson",
   format: "csv",
   available_until: "2026-05-11T12:00:00Z",
   problem: null,
+  note: "It has 5,000 of 7,000 records.",
   repeatable: true,
 };
 
@@ -86,8 +89,11 @@ test("finished files are found from the user's menu", async ({ page }) => {
   await row.getByRole("button", { name: /^Download/ }).click();
   expect((await saving).suggestedFilename()).toBe("customers.csv");
 
-  await row.getByRole("button", { name: /again$/ }).click();
+  const again = row.getByRole("button", { name: /^Export again/ });
+  await again.click();
   await expect(page.getByText("In progress")).toBeVisible();
+  // The button is not disabled meanwhile, so a keyboard stays where it was.
+  await expect(again).toBeFocused();
   await expect(row).toHaveCount(2);
 });
 

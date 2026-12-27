@@ -40,12 +40,13 @@ export function MyFilesPage(): JSX.Element {
   const pages = files.data?.pages;
   const rows = pages?.flatMap((page) => page.items);
   const news = useNews(rows);
-  const [firstOlder, setFirstOlder] = useState<number | null>(null);
+  const [firstOlder, setFirstOlder] = useState<string | null>(null);
   const loadOlder = async (): Promise<void> => {
     const shown = rows?.length ?? 0;
     const { data } = await files.fetchNextPage();
     // The button may be gone now; the person goes on with what is new.
-    if ((data?.pages.flatMap((page) => page.items).length ?? 0) > shown) setFirstOlder(shown);
+    const next = data?.pages.flatMap((page) => page.items)[shown];
+    if (next !== undefined) setFirstOlder(keyOf(next));
   };
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
@@ -91,7 +92,7 @@ export function MyFilesPage(): JSX.Element {
               key={keyOf(file)}
               file={file}
               number={index + 1}
-              focused={index === firstOlder}
+              focused={keyOf(file) === firstOlder}
             />
           ))}
         </ul>
@@ -129,9 +130,10 @@ function useNews(rows: MyFile[] | undefined): string {
         ? [t(`files.now_${file.state}`, { name: titleOf(file) })]
         : [],
     );
-
-    if (told.length > 0) setNews(told.join(" "));
     waiting.current = new Set(rows.filter((file) => file.state === "waiting").map(keyOf));
+    if (told.length > 0) setNews(told.join(" "));
+    // The same words a second time would not be spoken.
+    else if (waiting.current.size > 0) setNews("");
   }, [rows, t]);
   return news;
 }

@@ -219,6 +219,28 @@ describe("MyFilesPage", () => {
     expect(screen.getAllByRole("listitem")[1]).toHaveTextContent("Older");
   });
 
+  it("leaves the focus alone when a new file moves the others down", async () => {
+    const client = testQueryClient();
+    const newest = [file({ name: "Newer" })];
+    server.use(
+      http.get(PATH, ({ request }) => {
+        const older = new URL(request.url).searchParams.has("cursor");
+        const items = older ? [file({ id: "f2", name: "Older" })] : newest;
+        return HttpResponse.json({ items, next_cursor: older ? null : "x", incomplete: false });
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<MyFilesPage />, { queryClient: client });
+    await user.click(await screen.findByRole("button", { name: "Load older" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")[1]).toHaveFocus());
+    const button = screen.getByRole("button", { name: /^Download: Older/ });
+    button.focus();
+    newest.unshift(file({ id: "f3", name: "Newest" }));
+    await act(() => client.invalidateQueries({ queryKey: MY_FILES_KEY }));
+    expect(await screen.findByText("Newest")).toBeVisible();
+    expect(button).toHaveFocus();
+  });
+
   it("names each button by its own words, its file and the time, in Hungarian too", async () => {
     stubFiles([file({ id: "f1" }), file({ id: "f2", made_at: "2026-05-04T12:00:00Z" })]);
     renderWithProviders(<MyFilesPage />, { language: "hu" });
