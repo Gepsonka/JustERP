@@ -189,7 +189,7 @@ class RecordTypeOut(BaseModel):
 
     entity: str
     module: str
-    module_label: str
+    module_label: str = Field(default="", description="The module's name in the caller's language.")
     label: str
     actions: list[str]
     field_levels: list[int]

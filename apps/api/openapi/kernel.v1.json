@@ -3024,6 +3024,8 @@
             "type": "string"
           },
           "module_label": {
+            "default": "",
+            "description": "The module's name in the caller's language.",
             "title": "Module Label",
             "type": "string"
           }
@@ -3031,7 +3033,6 @@
         "required": [
           "entity",
           "module",
-          "module_label",
           "label",
           "actions",
           "field_levels",

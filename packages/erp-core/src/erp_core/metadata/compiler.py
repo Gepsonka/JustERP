@@ -1765,18 +1765,30 @@ async def _fetch_tenant_customization_rows(
     connection: EngineConnection, *, tenant_id: UUID, entity_keys: Collection[str]
 ) -> dict[str, list[dict[str, Any]]]:
     """The rows of :func:`_fetch_customization_rows` for many entities at once."""
-    found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
-    for record in await connection.fetch(
+    records = await connection.fetch(
         "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
         " from meta.customization where tenant_id = $1 order by created_at, id",
         tenant_id,
-    ):
+    )
+    with_table: dict[str, set[str]] = {}
+    if any(record["kind"] == _PROPERTY_OVERRIDE_KIND for record in records):
+        # The row types of every entity, as the single lookup asks for those of one.
+        for entity, row_type in await connection.fetch(
+            "select e.key, f ->> 'target' from meta.entity e,"
+            " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
+            " union select p.target, f ->> 'target' from meta.patch p,"
+            " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
+        ):
+            with_table.setdefault(row_type, set()).add(entity)
+    found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
+    for record in records:
         row = _row_dict(record)
         parts = str(row["target"]).split(".")
-        for length in range(1, len(parts) + 1):
-            key = ".".join(parts[:length])
-            if key in found:
-                found[key].append(row)
+        keys = {".".join(parts[:length]) for length in range(1, len(parts) + 1)}
+        if row["kind"] == _PROPERTY_OVERRIDE_KIND:
+            keys |= with_table.get(row["target"], set())
+        for key in keys & found.keys():
+            found[key].append(row)
     return found
 
 

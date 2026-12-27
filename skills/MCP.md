@@ -59,7 +59,9 @@ apps/mcp/tests`. The live tests are marked `db` and need `DATABASE_URL`.
   §13.6 first, then code, then tests.
 - **Env, not flags, for connection info.** `ERP_REPO_ROOT` (default: discovered from the file
   location) and `DATABASE_URL` for the developer tools; `ERP_API_URL` (default
-  `http://127.0.0.1:8000` for `api_health` only), `ERP_API_TOKEN` or `ERP_API_TOKEN_FILE`,
+  `http://127.0.0.1:8000` for `api_health` only), `ERP_API_CLIENT_ID` with
+  `ERP_API_CLIENT_SECRET_FILE` or `ERP_API_CLIENT_SECRET` (a service account; `ERP_AUTH_URL` if
+  sign-in has its own address), or a finished `ERP_API_TOKEN` or `ERP_API_TOKEN_FILE`,
   `ERP_API_TIMEOUT_SECONDS` and `ERP_API_ALLOW_HTTP` for the document tools.
 
 ---

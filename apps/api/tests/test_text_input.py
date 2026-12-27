@@ -7,19 +7,25 @@ None of these requests reaches a route, so they need no database and no token.
 
 from __future__ import annotations
 
+import itertools
 import json
 import re
+import tracemalloc
 from collections import Counter
 from collections.abc import Iterator
+from types import SimpleNamespace
 from typing import Any
 from urllib.parse import quote
 
 import httpx
 import pytest
+from erp_api import text_input
 from erp_api.main import create_app
 from erp_api.module_routers import iter_served_routes
-from erp_api.text_input import refuse_unstorable_text
-from fastapi import Depends, FastAPI, Request
+from erp_api.text_input import refuse_unstorable_value
+from erp_core.errors import ValidationError
+from erp_core.filters import UNSTORABLE_TEXT
+from fastapi import FastAPI, Request
 
 NUL = "a\x00b"
 #: A file whose name has a NUL. Written by hand: httpx would escape it.
@@ -196,6 +202,7 @@ def echo() -> FastAPI:
         ({NUL: 1}, "body"),
         ([NUL], "body"),
         (NUL, "body"),
+        ({"x" * 300: NUL}, "body"),
     ],
 )
 @pytest.mark.parametrize("path", ["/echo", "/typed"])
@@ -226,15 +233,133 @@ async def test_every_other_text_passes(echo: FastAPI, text: str, plain: bool) ->
     assert answer.json() == {"name": text}
 
 
-async def test_a_body_nested_too_deep_is_left_to_the_route() -> None:
-    app = FastAPI(dependencies=[Depends(refuse_unstorable_text)])
+@pytest.mark.parametrize(
+    ("text", "stored"),
+    [
+        (rb"\ud83d\ude00", True),
+        (rb"\uD83D\uDE00\ud83d\ude00", True),
+        (rb"\\ud83d", True),
+        (rb"\\\\u0000", True),
+        ("\ud000 \ud7ff".encode(), True),
+        (rb"\\\u0000", False),
+        (rb"\ud83d", False),
+        (rb"\ude00\ud83d", False),
+        (rb"\ud83d\ud83d\ude00", False),
+        (rb"\ud83d\ude00\ude00", False),
+        (rb"\ud83d\\\\\ude00", False),
+        (b"\xed\xa0\x80", False),
+        (b"\xed\xbf\xbf", False),
+        (rb"\ud83d" + b"\xed\xb8\x80", False),
+    ],
+)
+async def test_the_bytes_tell_a_pair_from_half_of_one(
+    echo: FastAPI, text: bytes, stored: bool
+) -> None:
+    answer = await ask(echo, "POST", "/echo", content=b'{"name": "' + text + b'"}')
+    assert refused_field(answer) == (None if stored else "name")
+    value = json.loads(b'"' + text + b'"')
+    if stored:
+        assert answer.json() == {"name": value}
+        refuse_unstorable_value(value)
+    else:
+        with pytest.raises(ValidationError):
+            refuse_unstorable_value(value)
+
+
+def test_the_bytes_and_the_parsed_text_agree() -> None:
+    """The search of the bytes against what Python's JSON reader makes of them."""
+    parts = ["\\", "\\\\", "\\u", "0000", "\\u0000", "\\ud83d", "\\uDE00", "d83d", "a", "\\n"]
+    parts += ["\ud83d", "\ude00", "\ud000", "é", "\x00"]
+    agreed = Counter[bool]()
+    for length in range(5):
+        for chosen in itertools.product(parts, repeat=length):
+            body = f'"{"".join(chosen)}"'.encode("utf-8", "surrogatepass")
+            try:
+                bad = UNSTORABLE_TEXT.search(json.loads(body)) is not None
+            except ValueError:
+                continue
+            assert text_input._has_unstorable_text(body) == bad, body
+            agreed[bad] += 1
+    assert min(agreed.values()) > 4_000
+
+
+# ---------------------------------------------------------------------------
+# What a request without a token can cost
+# ---------------------------------------------------------------------------
+MEGABYTE = 1_000_000
+COSTLY = {
+    "whole pairs and many values": b'["\\ud83d\\ude00"' + b",[]" * (MEGABYTE // 3) + b"%s]",
+    "millions of small values": b"[1" + b",1" * MEGABYTE + b"%s]",
+    "deep nesting": b"[" * MEGABYTE + b"1%s" + b"]" * MEGABYTE,
+    "escaped backslashes": b'["' + rb"\\" * (MEGABYTE // 2) + b'"%s]',
+}
+
+
+@pytest.fixture
+def parsed(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """The sizes of the bodies that the check parses."""
+    sizes: list[int] = []
+
+    def loads(body: bytes) -> Any:
+        sizes.append(len(body))
+        return json.loads(body)
+
+    reader = SimpleNamespace(loads=loads, dumps=json.dumps, detect_encoding=json.detect_encoding)
+    monkeypatch.setattr(text_input, "json", reader)
+    return sizes
+
+
+@pytest.fixture
+def length() -> FastAPI:
+    app = create_app(module_routers=[])
 
     @app.post("/length")
     async def _length(request: Request) -> int:
         return len(await request.body())
 
-    body = "[" * 100_000 + '"\\u0000"' + "]" * 100_000
-    assert (await ask(app, "POST", "/length", content=body)).json() == len(body)
+    return app
+
+
+@pytest.mark.parametrize("body", COSTLY.values(), ids=COSTLY.keys())
+async def test_a_large_body_is_never_parsed(
+    length: FastAPI, parsed: list[int], body: bytes
+) -> None:
+    fine = body.replace(b"%s", b"")
+    assert (await ask(length, "POST", "/length", content=fine)).json() == len(fine)
+    # One real NUL doesn't open the way to more work.
+    bad = body.replace(b"%s", rb',"\u0000"')
+    assert refused_field(await ask(length, "POST", "/length", content=bad)) == "body"
+    assert parsed == []
+
+
+async def test_a_small_body_is_parsed_once_and_only_to_name_the_field(
+    length: FastAPI, parsed: list[int]
+) -> None:
+    room = b" " * (64 * 1024 - len(rb'{"a":"\u0000"}'))
+    fine = rb'{"a":"\ud83d\ude00"}'
+    assert (await ask(length, "POST", "/length", content=fine)).json() == len(fine)
+    assert parsed == []
+    for spaces, field in ((room, "a"), (room + b" ", "body")):
+        bad = rb'{"a":"\u0000"' + spaces + b"}"
+        assert refused_field(await ask(length, "POST", "/length", content=bad)) == field
+    assert parsed == [64 * 1024]
+
+
+async def test_a_small_body_nested_too_deep_is_refused(length: FastAPI) -> None:
+    bad = b"[" * 30_000 + rb'"\u0000"' + b"]" * 30_000
+    assert refused_field(await ask(length, "POST", "/length", content=bad)) == "body"
+
+
+async def test_a_long_name_is_not_copied_for_every_value(length: FastAPI) -> None:
+    rows = b",".join([b"{}"] * 10_000)
+    bad = b'{"' + b"x" * 30_000 + b'":[' + rows + rb',{"a":"\u0000"}]}'
+    assert len(bad) < 64 * 1024
+    tracemalloc.start()
+    try:
+        assert refused_field(await ask(length, "POST", "/length", content=bad)) == "body"
+        assert tracemalloc.get_traced_memory()[1] < 20_000_000
+    finally:
+        tracemalloc.stop()
 
 
 async def test_the_message_is_in_the_language_of_the_reader(echo: FastAPI) -> None:

@@ -978,7 +978,7 @@ Required: `marked`
 
 Type: `object`
 
-Required: `entity`, `module`, `module_label`, `label`, `actions`, `field_levels`, `links`
+Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
 
 | Property | Type |
 | --- | --- |

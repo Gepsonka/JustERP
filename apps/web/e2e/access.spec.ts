@@ -393,6 +393,31 @@ test.describe("access management", () => {
     await expect(page.getByRole("region", { name: "Role rights" })).toContainText("allow");
   });
 
+  test("the User Permission dialog fits a phone of 320 px", async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 667 });
+    await installBackend(page, freshAccessState());
+    await page.route("**/api/v1/meta/navigation", (route) =>
+      json(route, 200, {
+        navigation: [
+          { section: "Stock", label: "Stock", path: "/app/inventory.StockReconciliationSession" },
+        ],
+      }),
+    );
+    await signIn(page, "/app/admin/access/user-permissions");
+    await page.getByRole("button", { name: "Add User Permission" }).click();
+    const dialog = page.getByRole("dialog");
+    for (const mode of ["single", "bulk"]) {
+      if (mode === "bulk") await dialog.getByRole("group").getByRole("button").last().click();
+      const tooWide = await dialog.evaluate((node) => {
+        const inside = node.getBoundingClientRect().right - 24;
+        return [...node.querySelectorAll("form *")].filter(
+          (part) => part.getBoundingClientRect().right > inside + 1,
+        ).length;
+      });
+      expect(tooWide, mode).toBe(0);
+    }
+  });
+
   test("mobile: matrix scrolls inside its container, share dialog works", async ({ page }) => {
     await page.setViewportSize({ width: 375, height: 667 });
     await installBackend(page, freshAccessState());
