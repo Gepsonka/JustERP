@@ -88,6 +88,7 @@ findings = 1
 path = "packages/erp-core/src/erp_core/custom_entities/upkeep.py"
 scope = "refill_portion"
 reason = "Fills the typed copies of records made in the app from their own custom values (ADR 0016): the record does not change, so no write hook may fire, and the write API sets no copy by hand."
+findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
