@@ -303,6 +303,11 @@ entry with a reason in `tools/ci/row_access_allowlist.toml`.
 | `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                             |
 | `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                                     |
 
+`qualified(spec)` gives what comes after `FROM`. For an entity that a company
+[made in the app](../api/own-entities.md) this is a query in brackets instead of a
+table name (since SDK 1.28.0). So name columns alone or by an alias you put behind
+it, never by the table.
+
 A query that renames the entity's table (`FROM … AS "o"`) passes that name
 once, as `read_spec(..., alias="o")` (since SDK 1.12.0). Filters, sorts and
 link columns made for that spec then use it. `record_clause` takes no read

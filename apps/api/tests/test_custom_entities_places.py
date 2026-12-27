@@ -18,9 +18,11 @@ import pytest
 import pytest_asyncio
 from erp_api.resource.attachments import attachment_store
 from erp_api.resource.read import read_documents
+from erp_cli.metadata import _compile_tenant
 from erp_core.controllers import ControllerRegistry
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.hooks import HookRegistry
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.metadata.customizations import refresh_orphan_flags
 from erp_core.permissions import RIGHTS
 from erp_core.registries import EngineRegistries
@@ -28,7 +30,7 @@ from erp_core.sdk import EngineHandle
 from erp_core.storage import S3Settings
 from erp_worker.attachments import _resolve_parent_table
 from isolation_kit import Company, drop_companies, make_company
-from made_entities import DEFINITIONS, VEHICLE, apply, changed, make_vehicles
+from made_entities import DEFINITIONS, VEHICLE, apply, changed, make_vehicles, with_field
 
 pytestmark = pytest.mark.db
 
@@ -149,6 +151,32 @@ async def test_a_shipped_entity_links_to_it(company: Company) -> None:
         "DELETE", f"{VEHICLES}/{van['id']}", json={"version": van["version"]}
     )
     assert refused.status_code == 409
+
+
+async def test_records_stay_usable_without_the_module_they_link_to(
+    company: Company, admin: asyncpg.Connection
+) -> None:
+    customer = await company.create("crm.Customer", {"customer_name": "Zed"})
+    field = {"name": "customer", "type": "link", "label": "Customer", "target": "crm.Customer"}
+    await apply(company, with_field(VEHICLE, **field))
+    van = await company.create(KEY, {"title": "Van", "customer": customer["id"]})
+    await admin.execute(
+        "UPDATE meta.tenant_module SET state = 'disabled' WHERE tenant_id = $1 AND module = 'crm'",
+        company.tenant_id,
+    )
+    invalidate_all_cached()
+    assert (await company.ok("GET", f"/api/v1/meta/{KEY}"))["label"] == "Vehicle"
+    assert len((await company.ok("GET", VEHICLES))["items"]) == 1
+    path = f"{VEHICLES}/{van['id']}"
+    changed_van = await company.ok("PATCH", path, json={"version": van["version"], "seats": 3})
+    assert changed_van["customer"] == customer["id"]
+
+
+async def test_the_check_before_an_upgrade_compiles_them(company: Company) -> None:
+    await company.ok("PUT", f"{DEFINITIONS}/access", json={"roles": ["Director"]})
+    tenant: Any = {"id": company.tenant_id, "slug": "places"}
+    failures, _ = await _compile_tenant(ADMIN_DSN, tenant, [])
+    assert failures == []
 
 
 async def test_a_link_field_does_not_bring_back_links_to_something_else(company: Company) -> None:
