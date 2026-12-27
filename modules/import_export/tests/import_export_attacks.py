@@ -16,9 +16,9 @@ _MAPPING = {"contact_name": "contact_name", "customer": "customer"}
 _SCOPES = {EXPORTED: frozenset({"read", "export"})}
 
 
-async def _upload(c: Company, of_customer: str) -> str:
+async def _upload(c: Company, of_customer: str, *, contact: str | None = None) -> str:
     """A file with one contact of ``of_customer``, waiting to be run."""
-    csv = f"contact_name,customer\n{c.unique('contact-')},{of_customer}\n"
+    csv = f"contact_name,customer\n{contact or c.unique('contact-')},{of_customer}\n"
     made = await c.ok(
         "POST",
         f"{API}/import/{IMPORTED}",
@@ -92,9 +92,11 @@ async def _mapped(c: Company) -> Prepared:
 async def _rows_with_a_link(c: Company) -> Prepared:
     """The customer's id is in the uploaded file, not in the request about it."""
     record = await c.once(customer)
+    # The preview shows the rows, so two answers are only the same for the same contact.
+    contact = c.unique("contact-")
 
     async def call(i: Ids) -> Call:
-        job = await _upload(c, i["customer"])
+        job = await _upload(c, i["customer"], contact=contact)
         return Call(
             path={"entity": IMPORTED, "job_id": job},
             json={"column_mapping": _MAPPING},
