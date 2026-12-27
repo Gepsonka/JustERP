@@ -91,6 +91,23 @@ describe("<KanbanView>", () => {
     });
   });
 
+  it("blames nobody for a move that collided with another write", async () => {
+    useBackend();
+    server.use(
+      http.patch(`/api/v1/resource/${ENTITY}/:id`, () =>
+        HttpResponse.json({ title: "x", details: { retryable: true } }, { status: 409 }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+    await screen.findByText("Globex");
+    await user.click(screen.getByRole("button", { name: "Move Globex to another column" }));
+    await user.click(screen.getByRole("menuitem", { name: "Move to Active" }));
+
+    expect(await screen.findByText(/the card is back where it was/)).toBeInTheDocument();
+    expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+  });
+
   it("groups by the workflow state, which no field lists, and moves nothing", async () => {
     server.use(
       ...fakeBackend(ENTITY, {

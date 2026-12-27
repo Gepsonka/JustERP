@@ -55,6 +55,7 @@ import {
   type MentionSelection,
   type TimelineCache,
 } from "../engine/activity.js";
+import { failureToRepeat } from "../engine/writeFailure.js";
 import { useLinkExtras } from "./linkExtras.js";
 
 const NO_FIELDS: FieldDef[] = [];
@@ -813,8 +814,8 @@ function CommentComposer({
     setPending((current) => [...current, { key, body: trimmed }]);
     try {
       await create.mutateAsync({ body: trimmed, mentions: kept });
-      setBody("");
-      setMentions([]);
+      // What was typed since is the next comment.
+      setBody((current) => (current === body ? "" : current));
       setMentionOpen(false);
     } catch (caught) {
       const inline = composerFieldError(caught);
@@ -824,7 +825,8 @@ function CommentComposer({
         pushToast({
           title: t("activity.comment.post_failed"),
           variant: "error",
-          description: caught instanceof Error ? caught.message : undefined,
+          description:
+            failureToRepeat(caught, t) ?? (caught instanceof Error ? caught.message : undefined),
         });
       }
     } finally {

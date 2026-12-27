@@ -10,7 +10,6 @@ import {
   fieldLabel,
   isAnswerMissing,
   isOutcomeUnknown,
-  isRetryableConflict,
   isVersionConflict,
   lockedFieldsForState,
   RepeatSafeUpdate,
@@ -42,6 +41,7 @@ import {
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { failureToRepeat } from "../engine/writeFailure.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -784,7 +784,7 @@ export function useDocumentActions({
         setConflict(true);
         return null;
       }
-      const again = failureToRepeat(caught);
+      const again = failureToRepeat(caught, t);
       if (again !== null) {
         setRetry(
           isAnswerMissing(caught)
@@ -812,12 +812,6 @@ export function useDocumentActions({
     } finally {
       setTransitioning(false);
     }
-  }
-
-  /** What to say about a failure that the next try may not meet, or null. */
-  function failureToRepeat(caught: unknown): string | null {
-    if (isRetryableConflict(caught)) return t("write.collided");
-    return isAnswerMissing(caught) ? t("write.unanswered") : null;
   }
 
   async function tryAgain(): Promise<void> {
@@ -960,7 +954,7 @@ export function useDocumentActions({
         else if (caught.fieldErrors.length === 0) setServerError(caught.message);
         return null;
       }
-      const again = failureToRepeat(caught);
+      const again = failureToRepeat(caught, t);
       if (again !== null) {
         setRetry({ what: "save", text: again });
         return null;

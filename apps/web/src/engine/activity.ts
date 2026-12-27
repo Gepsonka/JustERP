@@ -1,12 +1,14 @@
 import {
   ApiError,
   activityKeys,
+  RepeatSafeWrite,
   useSessionStore,
   type CommentItem,
   type MentionableItem,
   type TimelineItem,
 } from "@justerp/engine";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMemo } from "react";
 import { getApi } from "../app/api.js";
 
 /** Timeline page size for the Activity panel feed (issue 168). */
@@ -139,6 +141,33 @@ export interface CreateCommentInput {
   mentions: MentionSelection[];
 }
 
+/** Posts comments one after the other; one without an answer is posted once, with its last text. */
+function commentPoster(
+  entity: string,
+  documentId: string,
+): (input: CreateCommentInput) => Promise<CommentItem> {
+  const write = new RepeatSafeWrite((input: CreateCommentInput, idempotencyKey) =>
+    getApi().createComment(
+      entity,
+      documentId,
+      { body: input.body, mentions: input.mentions.map((entry) => entry.id) },
+      { idempotencyKey },
+    ),
+  );
+  /** Posted by an attempt without an answer, and to be given the text of now. */
+  let posted: CommentItem | null = null;
+  return async (input) => {
+    if (posted === null) {
+      const { answer, earlier } = await write.run(input);
+      if (earlier === null) return answer;
+      posted = answer;
+    }
+    const saved = await getApi().patchComment(entity, documentId, posted.id, { body: input.body });
+    posted = null;
+    return saved;
+  };
+}
+
 /**
  * Post a comment with an optimistic insert: the item appears immediately
  * with a pending marker and rolls back with a toast on error (issue 168).
@@ -146,12 +175,9 @@ export interface CreateCommentInput {
  */
 export function useCreateComment(entity: string, documentId: string) {
   const queryClient = useQueryClient();
+  const post = useMemo(() => commentPoster(entity, documentId), [entity, documentId]);
   return useMutation({
-    mutationFn: (input: CreateCommentInput): Promise<CommentItem> =>
-      getApi().createComment(entity, documentId, {
-        body: input.body,
-        mentions: input.mentions.map((entry) => entry.id),
-      }),
+    mutationFn: post,
     onSuccess: (saved) => {
       queryClient.setQueryData<TimelineCache | undefined>(
         activityKeys.timeline(entity, documentId),
