@@ -1,7 +1,8 @@
-"""``Idempotency-Key`` support for POST endpoints (issue #104, slice 1).
+"""``Idempotency-Key`` support for writes (issues #104 and #421).
 
-Covered endpoints (all under ``/api/v1/resource/...``): single create,
-bulk, lifecycle actions, and comment create. The client sends
+Covered endpoints: under ``/api/v1/resource/...`` single create, change,
+bulk, lifecycle actions and comment create; a change of settings; and the
+module routes that declare ``erp_core.sdk.http.repeat_safe``. The client sends
 ``Idempotency-Key: <unique-per-operation>``; the API stores the request
 fingerprint (``sha256`` of method, path and raw body) with the success
 response in ``core.idempotency_key`` (tenant- and user-scoped, 7-day

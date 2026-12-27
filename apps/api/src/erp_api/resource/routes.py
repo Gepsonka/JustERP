@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
@@ -644,6 +644,7 @@ async def patch_resource(
     tx: TransactionContext,
     registries: RegistriesContext,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
     """Patch a document; the body must carry the current ``version`` (§11).
 
@@ -653,15 +654,32 @@ async def patch_resource(
     ``If-Match"`` is accepted as an alias for the body ``version`` (issue
     #104): a lone ``If-Match: "3"`` guards the write, and when both are
     present they must agree. The response carries the new ``ETag``.
+
+    Accepts ``Idempotency-Key`` (issue #421): a repeated change gets the
+    answer of the first one, not a 409 about the version it made itself.
     """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    # A version in the header is as much of the change as one in the body.
+    raw = await request.body() + (if_match or "").encode()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    if replay is not None:
+        return _changed(replay.body, replay_response(replay))
     body = await _json_body(request)
     body = apply_if_match(body, parse_if_match(if_match))
     document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
-    return JSONResponse(content=document, headers={"ETag": entity_etag(int(document["version"]))})
+    if key is not None:
+        await complete_for_request(tx, ctx, key, status_code=200, body=document)
+    return _changed(document, JSONResponse(content=document))
+
+
+def _changed(document: dict[str, Any], response: JSONResponse) -> JSONResponse:
+    """The answer to a change, with the ``ETag`` of the version it made."""
+    response.headers["ETag"] = entity_etag(int(document["version"]))
+    return response
 
 
 def _attachment_id_or_404(entity: str, attachment_id: str) -> UUID:
