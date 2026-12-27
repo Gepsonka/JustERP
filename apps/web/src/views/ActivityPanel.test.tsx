@@ -5,6 +5,7 @@ import {
   type FieldDef,
   type MentionableItem,
   type TimelineItem,
+  useUiStore,
 } from "@justerp/engine";
 import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -312,6 +313,9 @@ describe("<ActivityPanel>", () => {
     await user.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).toBeEnabled());
     expect(box).toHaveValue("Call");
+    // Nobody knows whether it was posted, so it isn't called failed.
+    const [toast] = useUiStore.getState().toasts;
+    expect(toast?.title).toMatch(/not known whether this went through/);
     await user.type(box, " back");
     await user.click(screen.getByRole("button", { name: "Comment" }));
     await waitFor(() => expect(box).toHaveValue(""));
