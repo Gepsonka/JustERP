@@ -222,4 +222,4 @@ ROUTES = [
     NoIds(f"GET {API}/formats/fields", "fields of a record type", _formats),
     NoIds(f"GET {API}/logs", "the company's print log", _printed),
 ]
-JOBS = [Job(render_pdf, _queued_job, "job_id"), Job(render_batch, _queued_batch, "batch_id")]
+JOBS = [Job(render_pdf, _queued_job), Job(render_batch, _queued_batch)]
