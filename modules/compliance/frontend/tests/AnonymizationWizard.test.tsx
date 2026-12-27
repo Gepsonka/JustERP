@@ -96,12 +96,12 @@ describe("AnonymizationWizard", () => {
   });
 
   it.each([
-    ["en", /also removes 3 values of deleted custom fields \(grade, hobby\)/],
-    ["hu", /törölt egyéni mezők 3 értékét is eltávolítja .*\(grade, hobby\)/],
+    ["en", /also removes 4 values of deleted custom fields \(grade, hobby\)/],
+    ["hu", /törölt egyéni mezők 4 értékét is eltávolítja .*\(grade, hobby\)/],
   ])("says in %s how many values of deleted custom fields go", async (language, text) => {
     const entities = {
       "t71.Person": { rows: 1, fields: { email: 1 }, deleted_fields: { grade: 1 } },
-      "t71.Line": { rows: 2, fields: {}, deleted_fields: { grade: 1, hobby: 1 } },
+      "t71.Line": { rows: 2, fields: {}, deleted_fields: { grade: 2, hobby: 1 } },
     };
     mockApi(() => ({ ...PREVIEW, preview: { total_rows: 3, entities } }));
     render(
