@@ -73,7 +73,7 @@ tenant.
 `permission_rule` override (`null` while the tenant follows the
 default), and `effective` is the intersection the engine enforces.
 
-`PUT matrix/cells` takes the full 14-right grant for one cell and runs
+`PUT matrix/cells` takes the full 12-right grant for one cell and runs
 it through the §8 ceiling (`check_permission_ceiling`): rights the
 module never granted are a 400 naming each right. Saving exactly the
 module grant deletes the override row (a reset); `DELETE matrix/cells`

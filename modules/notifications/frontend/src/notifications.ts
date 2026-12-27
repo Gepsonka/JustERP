@@ -7,8 +7,9 @@
  * inbox), the history page paginates behind `next_cursor`, and every
  * mutation refreshes the badge plus both list filters.
  */
-import { useSessionStore } from "@justerp/engine";
+import { MY_FILES_KEY, useSessionStore } from "@justerp/engine";
 import { useInfiniteQuery, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useRef } from "react";
 import {
   deleteNotification,
   getEmailPreference,
@@ -25,13 +26,15 @@ import {
 export const NOTIFICATION_PAGE_SIZE = 20;
 
 /**
- * Where a linked notification lands: the record it points at, or the
- * inbox history page when no record is attached.
+ * Where a linked notification lands: the page or the record it points at,
+ * or the inbox history page when it has neither.
  */
 export function notificationTarget(item: {
   link_entity: string | null;
   link_id: string | null;
+  link_page?: string | null;
 }): string {
+  if (item.link_page) return item.link_page;
   if (item.link_entity !== null && item.link_id !== null) {
     return `/app/${item.link_entity}/${item.link_id}`;
   }
@@ -71,12 +74,23 @@ export function useNotifications(unreadOnly: boolean) {
  */
 export function useUnreadCount() {
   const tenantId = useSessionStore((state) => state.tenantId);
-  return useQuery({
+  const queryClient = useQueryClient();
+  const unread = useQuery({
     queryKey: notificationKeys.unread(),
     enabled: tenantId !== null,
     refetchInterval: UNREAD_POLL_MS,
     queryFn: ({ signal }) => getUnreadCount({ signal }),
   });
+  const count = unread.data?.count;
+  const before = useRef(count);
+  useEffect(() => {
+    // The new notice may be about a finished file, and the page may be open.
+    if (count !== undefined && before.current !== undefined && count > before.current) {
+      void queryClient.invalidateQueries({ queryKey: MY_FILES_KEY });
+    }
+    before.current = count;
+  }, [count, queryClient]);
+  return unread;
 }
 
 function invalidateInbox(client: ReturnType<typeof useQueryClient>): void {

@@ -84,12 +84,20 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **the page "My files"** (since 1.17.0) — ``ctx.files.provide`` in
+  ``Module.register`` with a :class:`erp_core.sdk.files.FileSource`: the
+  module's finished files, offered to the people who asked for them;
+- **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
+  language they read, what their screens call the choices of a field, and a
+  refusal in their words;
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **many documents at once** (since 1.21.0) — :func:`read_documents`;
 - **stored answers** (since 1.22.0) — :func:`forget_erased_answers`: an
   anonymization also empties the answers kept for repeated requests; and
   :func:`documents_of`: the documents of child rows;
+- **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
+  files that describe a module's entities and tables may import (ADR 0015);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
@@ -257,7 +265,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.22.0"
+SDK_VERSION = "1.25.0"
 
 
 # ---------------------------------------------------------------------------

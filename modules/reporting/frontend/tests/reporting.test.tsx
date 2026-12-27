@@ -4,14 +4,14 @@
  * shared ui cards, jsdom-safe) and the result table.
  */
 import { I18nProvider } from "@justerp/engine";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, render, screen, waitFor, within, type RenderResult } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vitest";
 // Side-effect import: registers the module catalog loaders, so these
 // tests prove the real load path, not a stubbed one.
 import "../src/index.js";
-import { NumberCard, ReportChart } from "../src/ReportChart.js";
+import { NumberCard, ReportChart, type ReportChartKind } from "../src/ReportChart.js";
 import { toChartData, toNumberFigure, type ReportPayload } from "../src/reportingApi.js";
 import { ReportingHomeWidget } from "../src/ReportingHomeWidget.js";
 import { ReportResultTable } from "../src/ReportResultTable.js";
@@ -55,7 +55,7 @@ describe("toChartData", () => {
     expect(toChartData(TABLE)).toEqual([]);
   });
 
-  it("keeps the text of an amount, and draws nothing for a group without one", () => {
+  it("keeps the text of an amount, and the groups without one", () => {
     const groups = [
       { key: "a", label: "A", value: "99999999999999.99" },
       { key: "b", label: "B", value: null },
@@ -63,6 +63,7 @@ describe("toChartData", () => {
     ];
     expect(toChartData({ ...GROUPED, groups })).toEqual([
       { key: "a", label: "A", value: Number("99999999999999.99"), text: "99999999999999.99" },
+      { key: "b", label: "B", value: null },
       { key: "__other__", label: "Other", value: 7.25, text: "7.25", other: true },
     ]);
   });
@@ -138,7 +139,7 @@ describe("ReportResultTable", () => {
 
 describe("ReportChart", () => {
   it("returns null without groups", () => {
-    const { container } = render(<ReportChart payload={TABLE} kind="bar" title="Widgets" />);
+    const { container } = showChart(TABLE, "bar");
     expect(container).toBeEmptyDOMElement();
   });
 
@@ -146,17 +147,63 @@ describe("ReportChart", () => {
     ...GROUPED,
     groups: [
       { key: "2026-01-01", label: "Jan 2026", value: "99999999999999.99" },
-      { key: "__other__", label: "Other", value: "5", other: true },
+      { key: "2026-02-01", label: "Feb 2026", value: null },
+      { key: "__other__", label: "Other", value: "5", other: true, records: 3 },
     ],
   };
 
+  function showChart(payload: ReportPayload, kind: ReportChartKind): RenderResult {
+    return render(
+      <I18nProvider initialLanguage="en">
+        <ReportChart payload={payload} kind={kind} title="By month" />
+      </I18nProvider>,
+    );
+  }
+
   it.each(["bar", "line"] as const)("lists exact amounts beside a %s chart", async (kind) => {
-    render(<ReportChart payload={LONG} kind={kind} title="By month" />);
+    showChart(LONG, kind);
     await userEvent.click(await screen.findByRole("button", { name: "Show data" }));
     const table = screen.getByRole("table");
     expect(within(table).getByText("99999999999999.99")).toBeInTheDocument();
-    // The sum of all older months is no point on a line.
-    expect(within(table).queryAllByText("5")).toHaveLength(kind === "line" ? 0 : 1);
+    expect(within(table).getByText("5")).toBeInTheDocument();
+    expect(within(table).getByRole("row", { name: "Feb 2026 —" })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["month", "3 older records are not in the chart."],
+    [null, "3 records of the other groups are not in the chart."],
+  ])("says how many records a line leaves out (%s)", async (bucket, sentence) => {
+    showChart({ ...LONG, bucket }, "line");
+    expect(await screen.findByText(sentence, { exact: false })).toBeInTheDocument();
+  });
+
+  it.each([
+    ["line", false],
+    ["bar", true],
+  ] as const)("draws the other groups only where they have a place (%s)", async (kind, drawn) => {
+    // jsdom has no sizes, and a chart without one draws nothing.
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly tell: (entries: object[]) => void) {}
+        observe(): void {
+          this.tell([{ contentRect: { width: 600, height: 400 } }]);
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+    showChart(LONG, kind);
+    const chart = await screen.findByRole("img", { name: "By month" });
+    await waitFor(() => expect(chart).toHaveTextContent("Jan 2026"));
+    expect(chart.textContent.includes("Other")).toBe(drawn);
+  });
+
+  it("says nothing where the drawing has every record", async () => {
+    showChart(LONG, "bar");
+    await screen.findByRole("button", { name: "Show data" });
+    expect(screen.queryByText(/not in the chart/)).toBeNull();
   });
 });
 

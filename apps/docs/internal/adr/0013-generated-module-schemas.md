@@ -4,12 +4,13 @@
 - Status: accepted
 - Deciders: maintainer (issue #365); the runner and file format, implementation
 - Supersedes: none
-- Superseded by: none
+- Superseded by: [0015](0015-definitions-in-python.md) for the file format: where this says YAML, a
+  definition is now a Python class
 
 ## Context
 
 Each module described its data twice: in the entity YAML
-([§7.3](/root/ARCHITECTURE#73-entity-definition-yaml)), which the engine reads,
+([§7.3](/root/ARCHITECTURE#73-entity-definition-python)), which the engine reads,
 and in hand-written SQL migrations that called the database function
 `core.create_entity_table`. Nothing compared the two. A new option in a
 `select` needed a CHECK edited by hand, links had no foreign keys, and epic

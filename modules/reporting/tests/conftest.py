@@ -97,6 +97,7 @@ async def seed() -> AsyncIterator[dict[str, Any]]:
                     tenant["tenant_id"],
                 )
                 for table in (
+                    "reporting.run_content",
                     "reporting.report_run",
                     "reporting.dashboard",
                     "reporting.report",

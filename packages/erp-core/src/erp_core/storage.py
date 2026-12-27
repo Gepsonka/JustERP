@@ -6,12 +6,15 @@ proxies file bytes. All keys are tenant-namespaced: ``t/{tenant}/{entity}/{doc}/
 
 from __future__ import annotations
 
+import asyncio
 import os
 import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import PurePosixPath
-from typing import Any, Protocol
+from typing import Any, Final, Protocol
+
+from erp_core import errors
 
 _SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 
@@ -19,6 +22,9 @@ _SEGMENT = re.compile(r"^[A-Za-z0-9_.-]+$")
 #: executor (at most 32) and one for the event loop. More threads still work;
 #: their connections are closed after use instead of kept.
 _MAX_POOL_CONNECTIONS = 33
+
+#: How long a person waits for the storage to say whether it has a file.
+_ASK_SECONDS: Final = 5.0
 
 
 class PresigningClient(Protocol):
@@ -206,6 +212,33 @@ def _quote_filename(filename: str) -> str:
 def head_object_info(client: PresigningClient, bucket: str, key: str) -> dict[str, Any]:
     """Metadata of a stored object (size, etag); raises when missing."""
     return client.head_object(Bucket=bucket, Key=key)
+
+
+async def require_stored(settings: S3Settings, key: str) -> None:
+    """Raise unless the storage has a file under ``key``; call it before handing out a link.
+
+    The browser leaves the app for a link, so a storage without the file would
+    show the person its own error page.
+    """
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    client = get_s3_client(settings, timeout_seconds=_ASK_SECONDS)
+    try:
+        await asyncio.to_thread(head_object_info, client, settings.bucket, key)
+    except ClientError as exc:
+        if str(exc.response.get("Error", {}).get("Code")) not in {"404", "NoSuchKey", "NotFound"}:
+            raise _no_answer() from exc
+        missing = errors.NotFound(f"The storage has no file {key}", code="file_missing")
+        missing.details = {"reason": "file_missing"}
+        raise missing from exc
+    except BotoCoreError as exc:
+        raise _no_answer() from exc
+
+
+def _no_answer() -> errors.ServiceUnavailable:
+    return errors.ServiceUnavailable(
+        "The file storage does not answer", retry_after=30, code="storage_unavailable"
+    )
 
 
 def get_object_bytes(client: PresigningClient, bucket: str, key: str, *, max_bytes: int) -> bytes:

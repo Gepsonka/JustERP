@@ -16,7 +16,6 @@ Who may do any of it, and who sees a job, is decided in
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping
 from datetime import UTC, date, datetime, time
 from typing import Any, Final
 from uuid import UUID
@@ -31,9 +30,10 @@ from erp_core.sdk import (
     validate_document,
 )
 from erp_core.sdk.files import hold_off_erasure, read_at_once, wait_for_files
+from erp_core.sdk.language import explain
 
 from erp_import_export import access, limits, parse, tables
-from erp_import_export.mapping import build_values, suggest_mapping
+from erp_import_export.mapping import Reader, build_values, suggest_mapping
 from erp_import_export.parse import ParsedFile, render_csv, render_xlsx
 
 MODULE: Final = "import_export"
@@ -48,11 +48,11 @@ async def preview_import(
     file_name: str,
     data: bytes,
     *,
-    labels: Mapping[str, str] | None = None,
+    reader: Reader,
 ) -> dict[str, Any]:
     """Store the upload and return the preview: columns, suggested mapping,
     type-converted sample rows, and dry-run validation of the first rows.
-    ``labels`` name the fields in the caller's language.
+    ``reader`` is the caller: labels and messages are in their language.
     """
     await access.require_import(engine, entity_key)
     if len(data) > limits.MAX_UPLOAD_BYTES:
@@ -65,7 +65,7 @@ async def preview_import(
         {
             **field,
             "source_label": field["label"],
-            "label": (labels or {}).get(field["name"], field["label"]),
+            "label": reader.labels.get(field["name"], field["label"]),
         }
         for field in await access.importable_fields(engine, entity_key)
     ]
@@ -79,9 +79,12 @@ async def preview_import(
             parsed.columns,
             cells,
             fields_by_name,
+            reader,
         )
         sample.append({"row": lineno, "values": _jsonable(values), "errors": cell_errors})
-    validation = await _dry_run(engine, entity_key, parsed, suggested, fields_by_name)
+    validation = await _dry_run(
+        engine, entity_key, parsed, suggested, fields_by_name, reader=reader
+    )
     job = await tables.create_job(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -114,6 +117,8 @@ async def _dry_run(
     parsed: ParsedFile,
     suggested: dict[str, str | None],
     fields_by_name: dict[str, dict[str, Any]],
+    *,
+    reader: Reader,
 ) -> dict[str, Any]:
     """Validate the first rows without writing (naming is never allocated)."""
     mapping_confirmed = {column: suggested[column] for column in parsed.columns}
@@ -121,9 +126,13 @@ async def _dry_run(
     invalid = 0
     row_errors: list[dict[str, Any]] = []
     for lineno, cells in parsed.rows[: limits.DRY_RUN_ROWS]:
-        values, cell_errors = build_values(mapping_confirmed, parsed.columns, cells, fields_by_name)
+        values, cell_errors = build_values(
+            mapping_confirmed, parsed.columns, cells, fields_by_name, reader
+        )
         hook_errors = (
-            await _validate_row_preview(engine, entity_key, values) if not cell_errors else []
+            await _validate_row_preview(engine, entity_key, values, reader)
+            if not cell_errors
+            else []
         )
         problems = [*cell_errors, *hook_errors]
         if problems:
@@ -140,17 +149,19 @@ async def _dry_run(
 
 
 async def _validate_row_preview(
-    engine: EngineHandle, entity_key: str, values: dict[str, Any]
+    engine: EngineHandle, entity_key: str, values: dict[str, Any], reader: Reader
 ) -> list[dict[str, str]]:
     """Replay the pre-insert half of the create lifecycle, without writes."""
     try:
         await validate_document(engine, entity_key, values)
-    except errors.ValidationError as exc:
-        problems = list(exc.field_errors) or [{"field": "", "message": str(exc)}]
-        return [{"field": item.get("field", ""), "message": item["message"]} for item in problems]
     except errors.DomainError as exc:
-        return [{"field": "", "message": str(exc)}]
+        return _problems(exc, reader)
     return []
+
+
+def _problems(exc: errors.DomainError, reader: Reader) -> list[dict[str, str]]:
+    """What the engine or a module has against a row."""
+    return [reader.named(entry) for entry in explain(exc, language=reader.language)]
 
 
 # ---------------------------------------------------------------------------
@@ -158,8 +169,10 @@ async def _validate_row_preview(
 # ---------------------------------------------------------------------------
 async def run_import(
     engine: EngineHandle,
+    entity_key: str,
     job_id: UUID,
     *,
+    reader: Reader,
     column_mapping: dict[str, str | None],
     mode: str = "create",
     key_field: str | None = None,
@@ -183,13 +196,19 @@ async def run_import(
             f"Invalid on_error {on_error!r}: expected 'collect' or 'fail'",
             field_errors=[{"field": "on_error", "message": "expected 'collect' or 'fail'"}],
         )
-    job = await access.visible_job(engine, job_id, kind="import")
-    entity_key = str(job["entity_key"])
+    await access.visible_job(engine, job_id, kind="import", entity_key=entity_key)
     # The upload may be days old: whoever runs it needs the right now.
     right = "create" if mode == "create" else "write"
     await access.require_import(engine, entity_key, right=right)
     await hold_off_erasure(engine.tx.connection, tenant_id=engine.tenant_id, module=MODULE)
-    # Read again: the wait may have been for an erasure that took the upload.
+    if not await tables.lock_job(
+        engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id
+    ):  # A second click, or another tab. Its rows would be there twice.
+        raise errors.ConflictError(
+            f"Import {job_id} is running already", code="import_export.error.running"
+        )
+    # Read again: another request may have run it, and the wait may have been
+    # for an erasure that took the upload.
     job = await access.visible_job(engine, job_id, kind="import")
     if job["status"] == "expired" or _expired(job):
         raise errors.ValidationError(
@@ -257,7 +276,7 @@ async def run_import(
     key_cache: dict[str, tuple[UUID, int]] = {}
     connection = engine.tx.connection
     built = [
-        (lineno, *build_values(column_mapping, parsed.columns, cells, fields_by_name))
+        (lineno, *build_values(column_mapping, parsed.columns, cells, fields_by_name, reader))
         for lineno, cells in parsed.rows
     ]
     if mode == "create" or on_missing == "create":
@@ -278,6 +297,7 @@ async def run_import(
                             key_field=key_field,
                             on_missing=on_missing,
                             key_cache=key_cache,
+                            reader=reader,
                         )
                     else:
                         async with connection.transaction():
@@ -289,9 +309,10 @@ async def run_import(
                                 key_field=key_field,
                                 on_missing=on_missing,
                                 key_cache=key_cache,
+                                reader=reader,
                             )
                 except errors.DomainError as exc:
-                    problems = _domain_problems(entity_key, exc)
+                    problems = _problems(exc, reader)
                     outcome = None
             else:
                 outcome = None
@@ -305,7 +326,7 @@ async def run_import(
                     }
                 )
                 if on_error == "fail":
-                    raise _ImportFailed(f"Import stopped at row {lineno}: {problems[0]['message']}")
+                    raise _ImportFailed
             elif outcome == "updated":
                 updated += 1
             else:
@@ -315,8 +336,12 @@ async def run_import(
         # persists (atomic and on_error=fail both abort the whole import),
         # the job row reverts to its pre-run status so the run stays
         # retryable, and the 400 below carries the row-level detail.
+        stopped = failures[-1]
+        reason = stopped["errors"][0]["message"]
         raise errors.ValidationError(
-            f"Import {job_id} stopped: {exc}",
+            f"Import stopped at row {stopped['row']}: {reason}",
+            code="import_export.error.stopped",
+            params={"row": str(stopped["row"]), "reason": reason},
             field_errors=[
                 {
                     "field": f"row_{item['row']}",
@@ -342,7 +367,7 @@ async def run_import(
             error_report = render_csv(
                 header,
                 [
-                    [str(item["row"]), "(truncated — see summary)", "", ""]
+                    [str(item["row"]), reader.say("import_export.report.left_out"), "", ""]
                     for item in failures[: limits.ERROR_REPORT_MAX_ROWS]
                 ],
             )
@@ -383,15 +408,6 @@ class _ImportFailed(Exception):
     """Internal stop signal for ``on_error=fail`` (and atomic) imports."""
 
 
-def _domain_problems(entity_key: str, exc: errors.DomainError) -> list[dict[str, str]]:
-    if isinstance(exc, errors.ValidationError) and exc.field_errors:
-        return [
-            {"field": item.get("field", ""), "message": item["message"]}
-            for item in exc.field_errors
-        ]
-    return [{"field": "", "message": str(exc)}]
-
-
 async def _apply_row(
     engine: EngineHandle,
     entity_key: str,
@@ -401,6 +417,7 @@ async def _apply_row(
     key_field: str | None,
     on_missing: str,
     key_cache: dict[str, tuple[UUID, int]],
+    reader: Reader,
 ) -> str:
     """Create or update one row; return ``"created"`` or ``"updated"``."""
     if mode == "create" or key_field is None:
@@ -410,7 +427,9 @@ async def _apply_row(
     if key_value is None:
         raise errors.ValidationError(
             f"Update needs {key_field!r} on every row",
-            field_errors=[{"field": key_field, "message": "this field is required"}],
+            field_errors=[
+                {"field": key_field, "message": "this field is required", "code": "required"}
+            ],
         )
     cache_key = f"{key_field}={key_value}"
     cached = key_cache.get(cache_key)
@@ -420,7 +439,14 @@ async def _apply_row(
             if on_missing == "create":
                 await create_document(engine, entity_key, dict(values))
                 return "created"
-            raise errors.NotFound(f"Unknown {entity_key} with {key_field} {key_value!r}")
+            raise errors.NotFound(
+                f"Unknown {entity_key} with {key_field} {key_value!r}",
+                code="import_export.error.no_record",
+                params={
+                    "field": reader.labels.get(key_field, key_field),
+                    "value": str(key_value),
+                },
+            )
         cached = (found["id"], int(found["version"]))
         key_cache[cache_key] = cached
     document_id, version = cached
@@ -612,14 +638,14 @@ def _export_cell(value: Any) -> str:
 # Owned downloads (error reports and exports)
 # ---------------------------------------------------------------------------
 async def download_result(
-    engine: EngineHandle, job_id: UUID, *, kind: str
+    engine: EngineHandle, job_id: UUID, *, kind: str, entity_key: str | None = None
 ) -> tuple[str, str, bytes]:
     """``(name, content_type, bytes)`` of a finished file the caller may have.
 
     Not theirs, not finished, expired, or showing something they may not see
     any more: all of it reads as 404, never 403, so job ids tell nothing.
     """
-    job = await access.visible_job(engine, job_id, kind=kind)
+    job = await access.visible_job(engine, job_id, kind=kind, entity_key=entity_key)
     data = (
         await tables.get_job_result(engine.tx.connection, tenant_id=engine.tenant_id, job_id=job_id)
         if await _available(engine, job)
@@ -634,9 +660,11 @@ async def download_result(
     )
 
 
-async def job_status(engine: EngineHandle, job_id: UUID, *, kind: str) -> dict[str, Any]:
+async def job_status(
+    engine: EngineHandle, job_id: UUID, *, kind: str, entity_key: str
+) -> dict[str, Any]:
     """A job the caller may see; ``available`` says whether they may have its file now."""
-    job = await access.visible_job(engine, job_id, kind=kind)
+    job = await access.visible_job(engine, job_id, kind=kind, entity_key=entity_key)
     return {**job, "available": await _available(engine, job)}
 
 

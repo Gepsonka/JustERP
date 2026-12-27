@@ -13,6 +13,12 @@ describe("notification inbox helpers", () => {
     expect(notificationTarget({ link_entity: null, link_id: null })).toBe("/app/notifications");
   });
 
+  it("targets the page a notice names", () => {
+    expect(notificationTarget({ link_entity: null, link_id: null, link_page: "/app/files" })).toBe(
+      "/app/files",
+    );
+  });
+
   it("keeps inbox cache keys stable", () => {
     expect(notificationKeys.all).toEqual(["notifications"]);
     expect(notificationKeys.list({ unreadOnly: false })).toEqual(["notifications", "list", "all"]);

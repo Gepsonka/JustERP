@@ -85,15 +85,15 @@ RIGHTS: Final = (
     "cancel",
     "amend",
     "email",
-    "report",
-    "import",
     "export",
     "print",
     "share",
     "set_user_permissions",
 )
 
-_VALID_RIGHTS: Final = frozenset(RIGHTS)
+#: Plus what only a scope of a service account names: people build reports with
+#: their right to read (ADR 0014).
+_VALID_RIGHTS: Final = frozenset({*RIGHTS, "report"})
 
 #: Row rights (single-document reads/writes) that record rules filter. The
 #: other rights follow: whoever exports or deletes a record reads it first.
@@ -821,7 +821,7 @@ class PermissionStore:
             "SELECT entity_key, role, permlevel, if_owner,"
             " can_read, can_write, can_create, can_delete,"
             " can_submit, can_cancel, can_amend, can_email,"
-            " can_report, can_import, can_export, can_print,"
+            " can_export, can_print,"
             " can_share, can_set_user_permissions"
             " FROM meta.permission WHERE entity_key = ANY($1::text[]) AND is_active",
             wanted,
@@ -1113,8 +1113,6 @@ _RIGHT_COLUMNS: Final = (
     ("cancel", "can_cancel"),
     ("amend", "can_amend"),
     ("email", "can_email"),
-    ("report", "can_report"),
-    ("import", "can_import"),
     ("export", "can_export"),
     ("print", "can_print"),
     ("share", "can_share"),
