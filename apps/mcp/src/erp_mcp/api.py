@@ -11,7 +11,7 @@ from __future__ import annotations
 import asyncio
 import json
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from http import HTTPStatus
 from typing import Any, Final
@@ -254,10 +254,8 @@ class ErpApi:
             return self._tokens.give_up(token)
         if status == HTTPStatus.FORBIDDEN and claims(token).get("principal_type") == "service":
             return _scope_advice(problem)
-        if status == HTTPStatus.CONFLICT:
-            return _conflict_advice(problem)
-        if status == HTTPStatus.GONE:
-            return _done_before_advice(problem)
+        if status in _ADVICE_ON:
+            return _ADVICE_ON[status](problem)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             seconds = problem.get("retry_after")
             wait = f"{seconds} seconds" if isinstance(seconds, int) else "a minute"
@@ -337,6 +335,13 @@ def _conflict_advice(problem: dict[str, Any]) -> str:
         " again with doc_get, check that your change still makes sense, and only then repeat"
         " it with the new version."
     )
+
+
+#: What to do next depends on what the answer names.
+_ADVICE_ON: Final[Mapping[int, Callable[[dict[str, Any]], str]]] = {
+    HTTPStatus.CONFLICT: _conflict_advice,
+    HTTPStatus.GONE: _done_before_advice,
+}
 
 
 def _shorten(text: str) -> str:

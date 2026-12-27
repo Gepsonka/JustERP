@@ -228,7 +228,7 @@ async def test_rate_limiting_says_how_long_to_wait() -> None:
 
 async def test_a_create_whose_answer_is_gone_leads_to_the_document() -> None:
     """No advice to correct the call: that would make a second document (issue #550)."""
-    held = {"records": [{"entity": ENTITY, "id": DOCUMENT_ID}]}
+    held = {"records": [{"entity": ENTITY, "id": str(DOCUMENT_ID)}]}
     with pytest.raises(ErpApiError) as failure:
         await create(answering(410, {"type": "answer_gone", "details": held}))
     advice = str(failure.value).splitlines()[-1]
