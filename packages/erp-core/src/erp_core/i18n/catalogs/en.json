@@ -1139,11 +1139,16 @@
   "form.lifecycle.cancel_confirm_dirty": "Unsaved changes will be saved first, then the document is cancelled.",
   "ui.number.several_cells": "Several cells were copied, but only one number fits here. Copy a single cell.",
   "ui.number.read_as_whole": "“{text}” was read as the whole number {value}. Please check.",
-  "ui.number.read_as_decimal": "“{text}” was read as a number with decimals, not in thousands. Please check.",
+  "ui.number.read_as_decimal": "“{text}” was read as the decimal number {value}, not as thousands. Please check.",
   "auth.session.tenant_continue": "Go on in the new tenant",
   "auth.session.not_sent": "Not saved: another user signed in or the tenant changed. Check where you are working now, then try again.",
   "auth.session.unavailable_retrying": "Trying…",
   "auth.sign_out.pending_title": "Your session on the server has not ended yet",
   "auth.sign_out.pending_body": "You are signed out here, but the service cannot be reached. The app keeps trying. On a shared computer, leave this page open until it says that the session has ended.",
-  "auth.sign_out.confirmed": "Your session on the server has ended too."
+  "auth.sign_out.confirmed": "Your session on the server has ended too.",
+  "shell.nav.close_message": "Close message",
+  "auth.session.input_removed": "Another user signed in. What was typed here was not saved and has been removed.",
+  "write.unanswered": "The server did not answer, so it is not known whether this went through. Try again: nothing is done twice.",
+  "write.collided": "Somebody else was saving at the same moment, so nothing was saved here. Please try again.",
+  "write.earlier_done": "The first attempt had already gone through, without what you changed afterwards. Please check the result."
 }

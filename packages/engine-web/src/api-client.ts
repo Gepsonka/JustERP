@@ -146,6 +146,15 @@ export interface RequestOptions {
   silentUnauthorized?: boolean;
 }
 
+export interface WriteOptions {
+  /** Repeating the write with the same key takes effect once; see `RepeatSafeWrite`. */
+  idempotencyKey?: string;
+}
+
+function keyHeader(options: WriteOptions | undefined): Record<string, string> {
+  return options?.idempotencyKey === undefined ? {} : { "Idempotency-Key": options.idempotencyKey };
+}
+
 /**
  * One idempotency key per user-confirmed action (issue #272): the
  * caller keeps the same key across retries of one attempt so a replay
@@ -530,6 +539,26 @@ export async function moduleRouteError(response: Response): Promise<ApiError> {
   return new ApiError(status, message, { fieldErrors, details: detailsFrom(body), detail });
 }
 
+/** Longest pause before a request that collided with another is sent again. */
+const COLLISION_PAUSE_MS = 300;
+
+/**
+ * Two writes at the same moment: the database undid this one and the API says
+ * so with `details.retryable`. That is nobody's change to look at, so it is
+ * sent once more, after a random pause that keeps the two apart.
+ */
+async function attemptAgainAfterCollision(attempt: () => Promise<Response>): Promise<Response> {
+  const res = await attempt();
+  if (res.status !== 409) return res;
+  const body: unknown = await res
+    .clone()
+    .json()
+    .catch(() => null);
+  if (detailsFrom(body)?.retryable !== true) return res;
+  await new Promise((resolve) => setTimeout(resolve, Math.random() * COLLISION_PAUSE_MS));
+  return attempt();
+}
+
 /**
  * Typed client for the generic metadata and resource APIs
  * (`ARCHITECTURE.md` §12). The access token is attached per request;
@@ -568,11 +597,13 @@ export function createApiClient(opts: ApiClientOptions) {
         },
       });
     const token = opts.getToken() ?? "";
-    const res = await attempt(token);
+    const res = await attemptAgainAfterCollision(() => attempt(token));
     if (res.status !== 401 || token === "" || opts.renewToken === undefined) return res;
     const isWrite = init.method !== undefined && init.method !== "GET";
     const renewed = await opts.renewToken(token, isWrite);
-    return renewed === null || renewed === token ? res : attempt(renewed);
+    return renewed === null || renewed === token
+      ? res
+      : attemptAgainAfterCollision(() => attempt(renewed));
   }
 
   async function parseBody(res: Response): Promise<unknown> {
@@ -1258,10 +1289,16 @@ export function createApiClient(opts: ApiClientOptions) {
         body: JSON.stringify(values),
       }),
 
-    createDocument: <T = Document>(entity: string, values: Record<string, unknown>): Promise<T> =>
+    /** With an `idempotencyKey` a repeated create answers with the first one's record. */
+    createDocument: <T = Document>(
+      entity: string,
+      values: Record<string, unknown>,
+      options?: WriteOptions,
+    ): Promise<T> =>
       request<T>(`/api/v1/resource/${entity}`, {
         method: "POST",
         body: JSON.stringify(values),
+        headers: keyHeader(options),
       }),
 
     updateDocument: <T = Document>(
@@ -1287,15 +1324,13 @@ export function createApiClient(opts: ApiClientOptions) {
       id: string,
       action: string,
       payload: { version: number; comment?: string },
-      options?: { idempotencyKey?: string },
+      options?: WriteOptions,
     ): Promise<T> => {
       const encodedAction = encodeURIComponent(action);
       return request<T>(`/api/v1/resource/${entity}/${id}/actions/${encodedAction}`, {
         method: "POST",
         body: JSON.stringify(payload),
-        ...(options?.idempotencyKey !== undefined
-          ? { headers: { "Idempotency-Key": options.idempotencyKey } }
-          : {}),
+        headers: keyHeader(options),
       });
     },
 
@@ -1363,10 +1398,12 @@ export function createApiClient(opts: ApiClientOptions) {
       entity: string,
       id: string,
       payload: { body: string; mentions?: string[] },
+      options?: WriteOptions,
     ): Promise<CommentItem> =>
       request<CommentItem>(`/api/v1/resource/${entity}/${id}/comments`, {
         method: "POST",
         body: JSON.stringify(payload),
+        headers: keyHeader(options),
       }),
 
     /** Edit a comment; only the author may edit (§20). */

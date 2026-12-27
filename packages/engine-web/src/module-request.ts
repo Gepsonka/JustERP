@@ -5,8 +5,11 @@
  * lint refuses it in `modules/<name>/frontend/src`.
  */
 import { useEffect, useState } from "react";
-import { createApiClient, moduleRouteError, type ApiClient } from "./api-client.js";
+import { ApiError, createApiClient, moduleRouteError, type ApiClient } from "./api-client.js";
+import { kernelText } from "./i18n/catalog.js";
+import { isOutcomeUnknown, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
 import { useSessionStore } from "./store/session.js";
+import { useUiStore } from "./store/ui.js";
 
 type ModuleTransport = Pick<ApiClient, "sendModuleRequest">;
 
@@ -41,6 +44,49 @@ export async function callModuleRoute<T = unknown>(path: string, init?: RequestI
   const response = await fetchModuleRoute(path, init);
   const body: unknown = await response.json().catch(() => null);
   return (typeof body === "object" && body !== null ? body : {}) as T;
+}
+
+/** By user and route, so that a dialog that was closed and opened again goes on. */
+const openPosts = new Map<string, RepeatSafeWrite<string, unknown>>();
+
+/**
+ * `POST` to a module route that creates something, for a button that may be
+ * pressed again after an error: it is created once. The route must declare
+ * `@repeat_safe`. When the answer got lost and the content was changed since,
+ * the answer is the one of the first attempt, if that had gone through, and a
+ * message says so.
+ */
+export async function postOnce<T = unknown>(path: string, content: unknown): Promise<T> {
+  const { userId, tenantId } = useSessionStore.getState();
+  const place = `${userId ?? ""} ${tenantId ?? ""} ${path}`;
+  const post =
+    openPosts.get(place) ??
+    new RepeatSafeWrite<string, unknown>((body, key) =>
+      callModuleRoute(path, { method: "POST", body, headers: { "Idempotency-Key": key } }),
+    );
+  openPosts.set(place, post);
+  try {
+    const { answer, earlier } = await post.run(JSON.stringify(content));
+    openPosts.delete(place);
+    if (earlier !== null) {
+      useUiStore.getState().pushToast({
+        title: await kernelText("write.earlier_done"),
+        variant: "info",
+        stays: true,
+      });
+    }
+    return answer as T;
+  } catch (caught) {
+    throw await explained(caught);
+  }
+}
+
+/** The error with a text for the person, where the server has none that helps. */
+async function explained(caught: unknown): Promise<unknown> {
+  if (isRetryableConflict(caught)) return new ApiError(409, await kernelText("write.collided"));
+  if (!isOutcomeUnknown(caught)) return caught;
+  const status = caught instanceof ApiError ? caught.status : 503;
+  return new ApiError(status, await kernelText("write.unanswered"));
 }
 
 /** A downloaded file: the bytes, the server's name for it and its type. */

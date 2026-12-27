@@ -4,10 +4,12 @@ import {
   callModuleRoute,
   connectModuleRequests,
   fetchModuleRoute,
+  postOnce,
   readModuleFile,
   sendModuleRequest,
 } from "../src/module-request.js";
 import { useSessionStore } from "../src/store/session.js";
+import { useUiStore } from "../src/store/ui.js";
 
 interface Sent {
   url: string;
@@ -184,5 +186,73 @@ describe("module requests through the app's client", () => {
     const error = await refusal(callModuleRoute("/api/v1/a"));
     expect(error.status).toBe(401);
     expect(signOuts()).toBe(1);
+  });
+});
+
+describe("postOnce", () => {
+  const PATH = "/api/v1/sales/orders/1/make-invoice";
+
+  /** A server that keeps answers by key, and loses the first `lost` of them on the way. */
+  function creates(lost: number): unknown[] {
+    const created: unknown[] = [];
+    const stored = new Map<string, { body: unknown; id: number }>();
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      const key = new Headers(init.headers).get("Idempotency-Key") ?? "";
+      const before = stored.get(key);
+      if (before !== undefined && before.body !== init.body) {
+        const errors = [{ field: "Idempotency-Key", message: "used" }];
+        return Promise.resolve(json(422, { title: "used", errors }));
+      }
+      if (before === undefined) {
+        created.push(init.body);
+        stored.set(key, { body: init.body, id: created.length });
+      }
+      lost -= 1;
+      if (lost >= 0) return Promise.reject(new TypeError("Failed to fetch"));
+      return Promise.resolve(json(201, { id: stored.get(key)?.id }));
+    });
+    return created;
+  }
+
+  beforeEach(() => vi.stubGlobal("document", { documentElement: { lang: "en" } }));
+  afterEach(() => useUiStore.getState().clearToasts());
+
+  it("creates once when the answer got lost, and again for the next wish", async () => {
+    const created = creates(1);
+    const refused = await refusal(postOnce(PATH, { lines: [1] }));
+    expect(refused.message).toMatch(/not known whether this went through/);
+    expect(await postOnce(PATH, { lines: [1] })).toEqual({ id: 1 });
+    expect(created).toHaveLength(1);
+
+    expect(await postOnce(PATH, { lines: [1] })).toEqual({ id: 2 });
+    expect(created).toHaveLength(2);
+    expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it("answers with the first one when the content was changed after it, and says so", async () => {
+    const created = creates(1);
+    await refusal(postOnce(PATH, { lines: [1] }));
+    expect(await postOnce(PATH, { lines: [1, 2] })).toEqual({ id: 1 });
+    expect(created).toHaveLength(1);
+    expect(useUiStore.getState().toasts.map((item) => item.title)).toEqual([
+      expect.stringMatching(/first attempt had already gone through/),
+    ]);
+  });
+
+  it("keeps the attempts of two users apart", async () => {
+    const created = creates(1);
+    await refusal(postOnce(PATH, {}));
+    useSessionStore.setState({ userId: "user-2" });
+    await postOnce(PATH, {});
+    useSessionStore.setState({ userId: null });
+    expect(created).toHaveLength(2);
+    await postOnce(PATH, {});
+    expect(created).toHaveLength(2);
+  });
+
+  it("says that somebody else was saving when both attempts collided", async () => {
+    serve(json(409, { title: "x", details: { retryable: true } }));
+    const refused = await refusal(postOnce(PATH, {}));
+    expect(refused.message).toMatch(/^Somebody else was saving at the same moment/);
   });
 });
