@@ -9,6 +9,7 @@ return value of :func:`provision_secret`, shown once by the API.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from datetime import datetime, timedelta
 from typing import Any, Final
 from uuid import NAMESPACE_URL, UUID, uuid4, uuid5
@@ -60,6 +61,9 @@ STATUS_SUCCEEDED: Final[str] = "succeeded"
 STATUS_FAILED: Final[str] = "failed"
 STATUS_DEAD: Final[str] = "dead"
 TERMINAL_STATUSES: Final[tuple[str, ...]] = (STATUS_SUCCEEDED, STATUS_DEAD)
+
+#: Why a delivery that was still due is not sent any more.
+CONTENT_GONE: Final[str] = "its content was removed before it was sent"
 
 
 def delivery_id_for(subscription_id: UUID, event_id: UUID) -> UUID:
@@ -170,12 +174,15 @@ async def create_delivery(
     event_type: str,
     delivery_id: UUID | None = None,
     payload: dict[str, Any] | None = None,
+    records: Sequence[str] = (),
+    emptied: bool = False,
 ) -> tuple[UUID, bool]:
     """Insert a pending delivery row; idempotent on (subscription, event).
 
     Returns ``(delivery_id, created)``: ``created`` is ``False`` when the
     row already existed (fan-out retried), in which case the caller must
-    not enqueue a duplicate job.
+    not enqueue a duplicate job. ``records`` names whose values the payload
+    has. An event that was ``emptied`` before is logged, but never sent.
     """
     resolved = (
         delivery_id if delivery_id is not None else delivery_id_for(subscription_id, event_id)
@@ -188,7 +195,10 @@ async def create_delivery(
             "event_id": event_id,
             "delivery_id": resolved,
             "event_type": event_type,
-            "status": "pending",
+            "status": STATUS_DEAD if emptied else STATUS_PENDING,
+            "last_error": CONTENT_GONE if emptied else None,
+            "records": list(records),
+            "emptied_at": NOW if emptied else None,
             "payload": Cast(json.dumps(dict(payload) if payload is not None else {}), "jsonb"),
             "created_at": NOW,
             "updated_at": NOW,
@@ -219,7 +229,7 @@ async def lock_delivery(
 ) -> dict[str, Any] | None:
     """Load a delivery row locked for update (serializes concurrent runs)."""
     row = await connection.fetchrow(
-        "SELECT d.id, d.tenant_id, d.subscription_id, d.event_id, d.delivery_id,"
+        "SELECT d.id, d.tenant_id, d.emptied_at, d.subscription_id, d.event_id, d.delivery_id,"
         " d.event_type, d.status, d.attempts, d.payload, d.created_at,"
         " s.name AS subscription_name, s.target_url, s.active AS subscription_active"
         " FROM webhooks.delivery_log AS d"
@@ -314,8 +324,8 @@ async def list_deliveries(
 ) -> list[dict[str, Any]]:
     """Recent deliveries for one subscription, newest first (secret-free)."""
     rows = await connection.fetch(
-        "SELECT delivery_id, event_id, event_type, status, attempts,"
-        " next_attempt_at, last_status_code, last_error, created_at, updated_at"
+        "SELECT delivery_id, event_id, event_type, status, attempts, next_attempt_at,"
+        " last_status_code, last_error, emptied_at, created_at, updated_at"
         " FROM webhooks.delivery_log"
         " WHERE tenant_id = $1 AND subscription_id = $2"
         " ORDER BY created_at DESC, delivery_id DESC LIMIT $3",
@@ -333,17 +343,22 @@ async def redeliver(
 
     The new runner message carries a fresh ``event_id`` so the claim row
     of the finished run cannot swallow it; ``delivery_id`` stays stable
-    so the receiver still dedupes.
+    so the receiver still dedupes. A delivery without content is refused (409).
     """
     rows = await update_where(
         connection,
         DELIVERY_LOG,
         {"status": STATUS_PENDING, "next_attempt_at": NOW, "updated_at": NOW},
-        {"delivery_id": delivery_id},
+        {"delivery_id": delivery_id, "emptied_at": None},
         tenant_id=tenant_id,
     )
     if not rows:
-        raise LookupError(f"unknown delivery {delivery_id}")
+        if await get_delivery(connection, tenant_id=tenant_id, delivery_id=delivery_id) is None:
+            raise LookupError(f"unknown delivery {delivery_id}")
+        raise errors.ConflictError(
+            "The content of this delivery was removed, so it cannot be sent again",
+            code="content_gone",
+        )
     row = rows[0]
     return {
         key: row[key] for key in ("id", "subscription_id", "event_id", "event_type", "status")

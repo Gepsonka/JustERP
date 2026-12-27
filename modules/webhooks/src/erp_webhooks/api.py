@@ -236,6 +236,9 @@ async def list_subscription_deliveries(
                     else None,
                     "last_status_code": row["last_status_code"],
                     "last_error": row["last_error"],
+                    "emptied_at": row["emptied_at"].isoformat()
+                    if row["emptied_at"] is not None
+                    else None,
                     "created_at": row["created_at"].isoformat(),
                     "updated_at": row["updated_at"].isoformat(),
                 }

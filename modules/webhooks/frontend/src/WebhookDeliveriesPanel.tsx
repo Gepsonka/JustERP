@@ -1,4 +1,4 @@
-import type { SlotProps } from "@justerp/engine";
+import { useI18n, type SlotProps } from "@justerp/engine";
 import {
   Button,
   Card,
@@ -46,6 +46,12 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
   }
   // A separate component so its hooks never run behind the early return above.
   return <SubscriptionDeliveries subscriptionId={documentId} />;
+}
+
+/** Says why there is nothing to send again. */
+function RemovedContent(): JSX.Element {
+  const { t } = useI18n();
+  return <span className="w-full text-xs text-muted-foreground">{t("copies.removed")}</span>;
 }
 
 function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }): JSX.Element {
@@ -210,18 +216,20 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
                     {delivery.last_error}
                   </span>
                 )}
-                {(delivery.status === "failed" || delivery.status === "dead") && (
-                  <Button
-                    type="button"
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy}
-                    onClick={() => void run(() => redeliver(delivery.delivery_id))}
-                    className="ms-auto"
-                  >
-                    Redeliver
-                  </Button>
-                )}
+                {delivery.emptied_at !== null && <RemovedContent />}
+                {delivery.emptied_at === null &&
+                  (delivery.status === "failed" || delivery.status === "dead") && (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() => void run(() => redeliver(delivery.delivery_id))}
+                      className="ms-auto"
+                    >
+                      Redeliver
+                    </Button>
+                  )}
               </li>
             ))}
           </ul>

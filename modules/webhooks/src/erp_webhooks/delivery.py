@@ -43,6 +43,7 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.service import (
+    CONTENT_GONE,
     STATUS_DEAD,
     STATUS_SUCCEEDED,
     create_delivery,
@@ -213,8 +214,9 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
     Handler registration order (``priority=200``) runs fan-out after
     domain handlers, so a domain handler that crashes and retries does
     not duplicate deliveries: rows are idempotent and jobs carry the
-    stable delivery id. Disabled or secret-less subscriptions match
-    nothing here; the API test endpoint explains that case directly.
+    stable delivery id. An event whose content is gone already is only
+    logged: an empty message would tell the receiver nothing. Disabled or
+    secret-less subscriptions match nothing here; the API test endpoint explains that case directly.
     """
     connection = ctx.connection
     subscriptions = await matching_subscriptions(
@@ -233,8 +235,10 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
                 "document_id": str(event.document_id) if event.document_id is not None else None,
                 "payload": event.payload,
             },
+            records=event.records,
+            emptied=event.emptied,
         )
-        if not created:
+        if not created or event.emptied:
             continue
         await send_job(
             connection,
@@ -273,6 +277,15 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         logger.warning("deliver: unknown delivery %s; dropping", delivery_id)
         return
     if row["status"] in ("succeeded", "dead"):
+        return
+    if row["emptied_at"] is not None:
+        await mark_terminal(
+            connection,
+            tenant_id=ctx.tenant_id,
+            delivery_row_id=UUID(str(row["id"])),
+            status=STATUS_DEAD,
+            error=CONTENT_GONE,
+        )
         return
     if not row["subscription_active"]:
         await mark_terminal(

@@ -9,6 +9,8 @@ export interface DeliveryEntry {
   next_attempt_at: string | null;
   last_status_code: number | null;
   last_error: string | null;
+  /** Since when its content is gone; it cannot be sent again. */
+  emptied_at: string | null;
   created_at: string;
   updated_at: string;
 }
