@@ -14,7 +14,8 @@ import { Calendar } from "../components/ui/calendar.js";
 import { Input } from "../components/ui/input.js";
 import { Popover, PopoverContent, PopoverTrigger } from "../components/ui/popover.js";
 import { ClearButton } from "./ClearButton.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked, isReadOnly } from "./field.js";
+import { ReadOnlyField } from "./ReadOnlyField.js";
 
 function asText(value: unknown): string {
   return typeof value === "string" ? value : "";
@@ -100,7 +101,6 @@ function toIsoDate(day: Date): string {
  */
 export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Element {
   const { def, value, onChange, error } = props;
-  const readonly = props.readOnly === true || def.read_only === true;
   const locked = isLocked(def, props);
   const text = asText(value);
   const selected = parseIsoDate(text);
@@ -110,14 +110,14 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) =>
-        locked && readonly ? (
-          <output
+        isReadOnly(def, props) ? (
+          <ReadOnlyField
             id={controlId}
-            aria-describedby={describedBy}
-            className="block min-h-9 text-sm text-foreground tabular-nums"
-          >
-            {text.length > 0 ? formatDate(text, props.locale) : "—"}
-          </output>
+            describedBy={describedBy}
+            text={text === "" ? "" : formatDate(text, props.locale)}
+            invalid={error !== undefined}
+            className="tabular-nums"
+          />
         ) : (
           <div className="flex w-full flex-wrap items-center gap-1">
             <Popover open={open && !locked} onOpenChange={setOpen}>
@@ -130,7 +130,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                   aria-required={needsValue(def)}
                   aria-invalid={error !== undefined}
                   aria-describedby={describedBy}
-                  disabled={locked || props.disabled}
+                  disabled={props.disabled}
                   onKeyDown={(event) => {
                     if (!clearable || !["Backspace", "Delete"].includes(event.key)) return;
                     event.preventDefault();
@@ -197,21 +197,20 @@ export function DateTimeBase(
   const { def, value, onChange, error } = props;
   // Read-only fields show locale-formatted text; a merely disabled picker
   // stays a (non-interactive) native control like the other widgets.
-  const readonly = props.readOnly === true || def.read_only === true;
   const locked = isLocked(def, props);
   const text = asText(value);
   const input = useRef<HTMLInputElement>(null);
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) =>
-        locked && readonly ? (
-          <output
+        isReadOnly(def, props) ? (
+          <ReadOnlyField
             id={controlId}
-            aria-describedby={describedBy}
-            className="block min-h-8 text-sm text-foreground tabular-nums"
-          >
-            {text.length > 0 ? props.parts.format(text, props.locale) : "—"}
-          </output>
+            describedBy={describedBy}
+            text={text === "" ? "" : props.parts.format(text, props.locale)}
+            invalid={error !== undefined}
+            className="tabular-nums"
+          />
         ) : (
           <div className="flex w-full items-center gap-1">
             <Input
@@ -265,7 +264,7 @@ export function DateTimeWidget(props: WidgetProps & { locale?: string }): JSX.El
   const [seconds, setSeconds] = useState(false);
   if (!seconds && moment !== null && moment.getSeconds() !== 0) setSeconds(true);
   const [typed, setTyped] = useState<{ text: string; value: unknown } | null>(null);
-  const asText = props.readOnly === true || props.def.read_only === true;
+  const asText = isReadOnly(props.def, props);
   return (
     <DateTimeBase
       {...props}

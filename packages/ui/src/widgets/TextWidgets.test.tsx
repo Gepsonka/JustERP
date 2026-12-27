@@ -62,14 +62,13 @@ describe("DataWidget", () => {
     expect(screen.getByLabelText(/Notes/)).toHaveClass("border-destructive");
   });
 
-  it("disables the input for readOnly, disabled and field-level read_only", () => {
+  it("disables the input only while it is out of use for a moment", () => {
     const onChange = vi.fn();
-    const { rerender } = render(<DataWidget def={def()} value="x" onChange={onChange} readOnly />);
+    const { rerender } = render(<DataWidget def={def()} value="x" onChange={onChange} disabled />);
     expect(screen.getByLabelText("Notes")).toBeDisabled();
-    rerender(<DataWidget def={def()} value="x" onChange={onChange} disabled />);
-    expect(screen.getByLabelText("Notes")).toBeDisabled();
-    rerender(<DataWidget def={def({ read_only: true })} value="x" onChange={onChange} />);
-    expect(screen.getByLabelText("Notes")).toBeDisabled();
+    rerender(<DataWidget def={def()} value="x" onChange={onChange} readOnly />);
+    expect(screen.getByLabelText("Notes")).toBeEnabled();
+    expect(screen.getByLabelText("Notes")).toHaveAttribute("readonly");
   });
 });
 
@@ -141,7 +140,7 @@ describe("RichTextWidget", () => {
       />,
     );
     expect(screen.getByText("bold").tagName).toBe("STRONG");
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByRole("textbox")).toHaveAttribute("aria-readonly", "true");
   });
 
   it("does not execute embedded scripts in the preview", () => {
