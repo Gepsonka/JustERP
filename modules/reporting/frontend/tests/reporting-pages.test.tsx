@@ -34,13 +34,11 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown): void 
     "fetch",
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       const payload = handler(url, init);
+      if (payload instanceof Error) return Promise.reject(payload);
+      if (payload instanceof Response) return Promise.resolve(payload);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
 }
@@ -313,6 +311,81 @@ describe("DashboardPage", () => {
       { title: "New" },
       { title: "Newer" },
     ]);
+  });
+
+  /** A dashboard behind the API's rules for keys and versions; `cuts` says which answers get lost. */
+  function openStored(...cuts: ("lost" | "cut" | "fine")[]) {
+    const row = { id: "d1", title: "Ops", version: 1, layout: JSON.stringify({ widgets: [W1] }) };
+    const answers = new Map<string | null, { sent: unknown; answer: string }>();
+    stubFetch((url, init) => {
+      if (url.includes("/run")) return { dashboard_id: "d1", widgets: [] };
+      if (init?.method !== "PATCH") return { ...row };
+      const key = new Headers(init.headers).get("Idempotency-Key");
+      const before = answers.get(key);
+      if (before !== undefined && before.sent !== init.body) {
+        const errors = [{ field: "Idempotency-Key", message: "used" }];
+        return Response.json({ title: "used", errors }, { status: 422 });
+      }
+      if (before === undefined) {
+        const sent = JSON.parse(init.body as string) as { version: number; layout: unknown };
+        if (sent.version !== row.version) return 409;
+        Object.assign(row, { version: row.version + 1, layout: JSON.stringify(sent.layout) });
+        answers.set(key, { sent: init.body, answer: JSON.stringify(row) });
+      }
+      const answer = answers.get(key)?.answer ?? "";
+      const cut = cuts.shift() ?? "fine";
+      if (cut === "lost") return new TypeError("Failed to fetch");
+      return new Response(cut === "cut" ? answer.slice(0, 20) : answer);
+    });
+    renderAt(
+      "/reporting/dashboards/d1",
+      <Routes>
+        <Route path="/reporting/dashboards/:id" element={<DashboardPage />} />
+      </Routes>,
+    );
+    const stored = () => JSON.parse(row.layout) as { widgets: { title: string }[] };
+    return { row, titles: () => stored().widgets.map((widget) => widget.title) };
+  }
+
+  it.each(["lost", "cut"] as const)(
+    "adds a widget once when the answer is %s, and keeps it typed until then",
+    async (how) => {
+      const user = userEvent.setup();
+      const { titles } = openStored(how);
+      await screen.findByText("Ops");
+      await addWidget(user, "New");
+      expect(await screen.findByRole("alert")).toHaveTextContent(/not known whether this went/);
+      expect(screen.getByLabelText("Widget title")).toHaveValue("New");
+      expect(screen.getByLabelText("Report id or query key")).toHaveValue("r1");
+      await user.click(screen.getByRole("button", { name: "Add widget" }));
+      await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+      expect(titles()).toEqual(["W", "New"]);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("takes a widget that was changed after a lost answer in place of the first", async () => {
+    const user = userEvent.setup();
+    const { titles } = openStored("lost");
+    await screen.findByText("Ops");
+    await addWidget(user, "New");
+    await screen.findByRole("alert");
+    await user.type(screen.getByLabelText("Widget title"), "er");
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+    expect(titles()).toEqual(["W", "Newer"]);
+  });
+
+  it("loads the layout again when a colleague changed it, and keeps what is typed", async () => {
+    const user = userEvent.setup();
+    const { row, titles } = openStored();
+    await screen.findByText("Ops");
+    Object.assign(row, { version: 2, layout: JSON.stringify({ widgets: [W1, W2] }) });
+    await addWidget(user, "New");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed elsewhere/);
+    expect(screen.getByLabelText("Widget title")).toHaveValue("New");
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(titles()).toEqual(["W", "X", "New"]));
   });
 
   it("moves and removes one widget and keeps the other", async () => {

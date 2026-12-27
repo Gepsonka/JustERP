@@ -166,11 +166,7 @@ describe("ReconciliationPage", () => {
     expect(await screen.findByText("ACME transfer")).toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Match" }));
     await waitFor(() => expect(screen.getByText("Matched")).toBeInTheDocument());
-    finishMatch?.({
-      ok: false,
-      status: 400,
-      json: () => Promise.resolve({ title: "payment is used up" }),
-    });
+    finishMatch?.(Response.json({ title: "payment is used up" }, { status: 400 }));
     expect(await screen.findByRole("alert")).toHaveTextContent("payment is used up");
     expect(screen.getByRole("option", { name: /ACME transfer/ })).toHaveAttribute(
       "aria-selected",
@@ -241,11 +237,7 @@ describe("ReconciliationPage", () => {
     await screen.findByText(/PAY-2026-00001/);
     await user.click(screen.getByRole("button", { name: "Un-match" }));
     await waitFor(() => expect(screen.getByText("Unmatched")).toBeInTheDocument());
-    finishUnmatch?.({
-      ok: false,
-      status: 400,
-      json: () => Promise.resolve({ title: "line is locked" }),
-    });
+    finishUnmatch?.(Response.json({ title: "line is locked" }, { status: 400 }));
     expect(await screen.findByRole("alert")).toHaveTextContent("line is locked");
     expect(screen.getByText("Matched")).toBeInTheDocument();
   });
@@ -265,14 +257,11 @@ describe("ReconciliationPage", () => {
           return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () =>
-              Promise.resolve(
-                didCreate ? reconciliation("Matched", "pay-1") : reconciliation("Unmatched", null),
-              ),
-          });
+          return Promise.resolve(
+            Response.json(
+              didCreate ? reconciliation("Matched", "pay-1") : reconciliation("Unmatched", null),
+            ),
+          );
         }
         if (url.includes("/create-payment") && init?.method === "POST") {
           didCreate = true;

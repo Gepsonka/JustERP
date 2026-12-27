@@ -108,6 +108,44 @@ describe("<KanbanView>", () => {
     expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
   });
 
+  it.each(["lost", "cut"])(
+    "says that it is not known whether a card moved, shows where it is, and goes on (%s)",
+    async (how) => {
+      useBackend(customerRecords.map((record) => ({ ...record })));
+      let requests = 0;
+      server.use(
+        http.patch(`/api/v1/resource/${ENTITY}/:id`, async ({ request }) => {
+          requests += 1;
+          if (requests > 1) return undefined;
+          // The backend carries it out, but its answer does not arrive.
+          await fetch(request.url, { method: "PATCH", body: await request.text() });
+          return how === "lost" ? HttpResponse.error() : new HttpResponse('{"id":');
+        }),
+      );
+      const user = userEvent.setup();
+      renderWithProviders(<KanbanView entity={ENTITY} />);
+      await screen.findByText("Globex");
+      await user.click(screen.getByRole("button", { name: "Move Globex to another column" }));
+      await user.click(screen.getByRole("menuitem", { name: "Move to Active" }));
+
+      expect(await screen.findByText(/not known whether the card was moved/)).toBeInTheDocument();
+      expect(screen.queryByText(/back where it was/)).not.toBeInTheDocument();
+      expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+      await waitFor(() => {
+        const active = screen.getByRole("region", { name: /Active/ });
+        expect(within(active).getByText("Globex")).toBeInTheDocument();
+      });
+
+      await user.click(screen.getByRole("button", { name: "Move Globex to another column" }));
+      await user.click(screen.getByRole("menuitem", { name: "Move to Inactive" }));
+      await waitFor(() => {
+        const inactive = screen.getByRole("region", { name: /Inactive/ });
+        expect(within(inactive).getByText("Globex")).toBeInTheDocument();
+      });
+      expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+    },
+  );
+
   it("groups by the workflow state, which no field lists, and moves nothing", async () => {
     server.use(
       ...fakeBackend(ENTITY, {

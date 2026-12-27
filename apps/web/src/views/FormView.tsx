@@ -1714,8 +1714,16 @@ async function uploadAttachmentFile(
   file: File,
   signal: AbortSignal,
 ): Promise<AttachmentRef> {
-  const wish = JSON.stringify([entity, documentId, fieldName, file.name, file.size, file.lastModified]);
-  const id = openUploads.get(wish) ?? (await storeFile(entity, documentId, fieldName, file, signal));
+  const wish = JSON.stringify([
+    entity,
+    documentId,
+    fieldName,
+    file.name,
+    file.size,
+    file.lastModified,
+  ]);
+  const id =
+    openUploads.get(wish) ?? (await storeFile(entity, documentId, fieldName, file, signal));
   try {
     const done = await getApi().finalizeAttachmentUpload(entity, id, {});
     const full = await getApi().getAttachment(entity, done.id);

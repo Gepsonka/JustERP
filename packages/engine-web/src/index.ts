@@ -225,6 +225,7 @@ export {
   isVersionConflict,
   RepeatSafeUpdate,
   RepeatSafeWrite,
+  StillUnanswered,
 } from "./repeat-safe.js";
 export type { RepeatSafeAnswer } from "./repeat-safe.js";
 export type {

@@ -8,6 +8,7 @@ import {
   readModuleFile,
   sendModuleRequest,
 } from "../src/module-request.js";
+import { isAnswerMissing } from "../src/repeat-safe.js";
 import { useSessionStore } from "../src/store/session.js";
 import { useUiStore } from "../src/store/ui.js";
 
@@ -29,6 +30,21 @@ function serve(...responses: Response[]): Sent[] {
 
 function json(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status });
+}
+
+function jsonText(status: number, text: string): Response {
+  return new Response(text, { status, headers: { "content-type": "application/json" } });
+}
+
+/** The headers and half the body arrive, then the connection breaks. */
+function breaksOff(status: number): Response {
+  const body = new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"id":'));
+      controller.error(new TypeError("network error"));
+    },
+  });
+  return new Response(body, { status, headers: { "content-type": "application/json" } });
 }
 
 async function refusal(work: Promise<unknown>): Promise<ApiError> {
@@ -137,6 +153,24 @@ describe("module requests on their own", () => {
     await expect(callModuleRoute("/api/v1/a")).resolves.toEqual({});
   });
 
+  const BROKEN_ANSWERS: [string, () => Response][] = [
+    ["breaks off as a stream", () => breaksOff(200)],
+    ["ends too early", () => new Response('{"id": "ord', { status: 201 })],
+    ["is empty where JSON was promised", () => jsonText(200, "")],
+    ["is a page of somebody else", () => new Response("<html>Sign in to the Wi-Fi</html>")],
+    ["is a refusal that breaks off", () => breaksOff(409)],
+    ["is half a refusal", () => jsonText(422, '{"title": "us')],
+  ];
+
+  it.each(BROKEN_ANSWERS)("does not take an answer for one that %s", async (_name, answer) => {
+    serve(answer());
+    const caught = await callModuleRoute("/api/v1/a", { method: "POST" }).then(
+      () => null,
+      (error: unknown) => error,
+    );
+    expect(isAnswerMissing(caught)).toBe(true);
+  });
+
   it("reads a download's bytes, name and type", async () => {
     serve(
       new Response("a;b", {
@@ -234,6 +268,30 @@ describe("postOnce", () => {
     expect(await postOnce(PATH, { lines: [1] })).toEqual({ id: 2 });
     expect(created).toHaveLength(2);
     expect(useUiStore.getState().toasts).toEqual([]);
+  });
+
+  it.each([
+    ["breaks off", () => breaksOff(201)],
+    ["ends too early", () => new Response('{"id":', { status: 201 })],
+    ["is empty", () => new Response(null, { status: 201 })],
+  ])("sends the same key again after an answer that %s", async (_name, broken) => {
+    const sent = serve(broken(), json(201, { id: 1 }));
+    const refused = await refusal(postOnce(PATH, { amount: "30" }));
+    expect(refused.message).toMatch(/not known whether this went through/);
+    expect(await postOnce(PATH, { amount: "30" })).toEqual({ id: 1 });
+    const keys = sent.map((request) => request.headers.get("Idempotency-Key"));
+    expect(keys[0]).not.toBeNull();
+    expect(keys[1]).toBe(keys[0]);
+  });
+
+  it("still does not know after a 503 to the second attempt", async () => {
+    const sent = serve(breaksOff(201), json(503, { title: "Try later" }), json(201, { id: 1 }));
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const refused = await refusal(postOnce(PATH, {}));
+      expect(refused.message).toMatch(/not known whether this went through/);
+    }
+    await postOnce(PATH, {});
+    expect(new Set(sent.map((request) => request.headers.get("Idempotency-Key"))).size).toBe(1);
   });
 
   it("answers with the first one when the content was changed after it, and says so", async () => {
