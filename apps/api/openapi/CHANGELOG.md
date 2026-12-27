@@ -33,8 +33,20 @@ be adapted:
 - `null` empties an optional field on every write of a document or of
   settings; most types answered `400` before.
 
+- Every request in a suspended tenant answers `403` with the type
+  `tenant_suspended`, and `POST /api/v1/session/switch-tenant` to one too
+  (issue #397).
+- `GET /api/v1/session/tenants` and `POST /api/v1/session/switch-tenant` refuse a
+  service account with `403`. The first answered an empty list, the second `401`
+  (issue #397).
+- `GET /health` answers `503` once the internal listener has stopped (issue #397).
+
 ## Unreleased (additive, no version bump)
 
+- `GET /api/v1/session/tenants` gives the `status` of each tenant and leaves out
+  those where the caller is deactivated. It and `switch-tenant` also answer when
+  the token's own tenant is suspended or has put the caller out. `GET /api/v1/me`
+  has `left_tenant` (issue #397).
 - The record types of `GET /api/v1/access/service-accounts/record-types` have `module_label`,
   the name of the module in the caller's language (issue #536).
 - The row columns in `options.fields` of a table field have `default`, and show

@@ -345,6 +345,35 @@ async def test_a_small_body_is_parsed_once_and_only_to_name_the_field(
     assert parsed == [64 * 1024]
 
 
+@pytest.mark.parametrize("small", [b"1,", b"[],", b"{},"])
+async def test_a_small_body_of_many_values_is_not_parsed(
+    length: FastAPI, parsed: list[int], small: bytes
+) -> None:
+    """21,800 small lists fit into 64 KB and took 27 ms to parse, without signing in."""
+
+    def body(marks: int) -> bytes:
+        per_value = 1 if small == b"1," else 2
+        around = 3  # the object, the list, the comma after it
+        values, rest = divmod(marks - around, per_value)
+        return b'{"b":[' + small * values + b"1," * rest + rb'1],"a":"\u0000"}'
+
+    many = body(43_000 if len(small) == 3 else 30_000)
+    assert len(many) < 64 * 1024 + len(small) * 100
+    for marks, field in ((1000, "a"), (1001, "body")):
+        bad = body(marks)
+        assert sum(map(bad.count, b",[{")) == marks
+        assert refused_field(await ask(length, "POST", "/length", content=bad)) == field
+    assert parsed == [len(body(1000))]
+    assert refused_field(await ask(length, "POST", "/length", content=many[: 64 * 1024])) == "body"
+    assert len(parsed) == 1
+
+
+async def test_the_deepest_body_that_is_parsed_can_be(length: FastAPI, parsed: list[int]) -> None:
+    deep = b"[" * 1000 + rb'"\u0000"' + b"]" * 1000
+    assert refused_field(await ask(length, "POST", "/length", content=deep)) == "body"
+    assert len(parsed) == 1
+
+
 async def test_a_small_body_nested_too_deep_is_refused(length: FastAPI) -> None:
     bad = b"[" * 30_000 + rb'"\u0000"' + b"]" * 30_000
     assert refused_field(await ask(length, "POST", "/length", content=bad)) == "body"
