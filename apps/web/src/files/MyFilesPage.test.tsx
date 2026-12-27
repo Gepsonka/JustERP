@@ -1,9 +1,10 @@
+import { MY_FILES_KEY } from "@justerp/engine";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
-import { renderWithProviders } from "../test/render.js";
+import { renderWithProviders, testQueryClient } from "../test/render.js";
 import type { MyFile, MyFilesPage as Page } from "./myFiles.js";
 import { MyFilesPage } from "./MyFilesPage.js";
 
@@ -16,11 +17,14 @@ function file(more: Partial<MyFile> = {}): MyFile {
     made_at: "2026-05-04T12:00:00Z",
     kind: "List export",
     state: "ready",
+    entity_key: "test.Widget",
     record_type: "Widget",
+    document_id: null,
     name: null,
     format: "csv",
     available_until: "2026-05-11T12:00:00Z",
     problem: null,
+    note: null,
     repeatable: true,
     ...more,
   };
@@ -70,13 +74,17 @@ describe("MyFilesPage", () => {
     expect(ready).toHaveTextContent("May sales");
     expect(ready).toHaveTextContent("Report · Widget · XLSX");
     expect(ready).toHaveTextContent(/Made May 4, 2026.* · Available until May 11, 2026/);
-    expect(within(ready).getByRole("button", { name: "Download May sales" })).toBeEnabled();
-    expect(within(ready).getByRole("button", { name: "Export May sales again" })).toBeEnabled();
+    expect(
+      within(ready).getByRole("button", { name: /^Download: May sales, May 4, 2026/ }),
+    ).toBeEnabled();
+    expect(
+      within(ready).getByRole("button", { name: /^Export again: May sales, May 4/ }),
+    ).toBeEnabled();
     expect(waiting).toHaveTextContent("In progress");
     expect(within(waiting).queryByRole("button")).toBeNull();
     expect(failed).toHaveTextContent("You may not export widgets.");
     expect(within(failed).queryByRole("button", { name: /Download/ })).toBeNull();
-    expect(within(failed).getByRole("button", { name: "Export Widget again" })).toBeEnabled();
+    expect(within(failed).getByRole("button", { name: /^Export again: Widget, / })).toBeEnabled();
     expect(expired).toHaveTextContent("Expired");
     expect(expired).not.toHaveTextContent("Available until");
     expect(within(expired).queryByRole("button")).toBeNull();
@@ -106,9 +114,9 @@ describe("MyFilesPage", () => {
     const saved = watchSaves();
     const user = userEvent.setup();
     renderWithProviders(<MyFilesPage />);
-    await user.click(await screen.findByRole("button", { name: "Download Widget" }));
+    await user.click(await screen.findByRole("button", { name: /^Download: Widget/ }));
     await waitFor(() => expect(saved).toEqual([{ href: "blob:http://x/1", name: "widgets.json" }]));
-    await user.click(screen.getByRole("button", { name: "Download Stored" }));
+    await user.click(screen.getByRole("button", { name: /^Download: Stored/ }));
     await waitFor(() => expect(saved[1]).toEqual({ href: "https://files.example/2", name: "" }));
   });
 
@@ -125,7 +133,7 @@ describe("MyFilesPage", () => {
     );
     const user = userEvent.setup();
     renderWithProviders(<MyFilesPage />);
-    await user.click(await screen.findByRole("button", { name: "Download Widget" }));
+    await user.click(await screen.findByRole("button", { name: /^Download: Widget/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent(
       "This file is no longer available to you.",
     );
@@ -148,7 +156,7 @@ describe("MyFilesPage", () => {
     );
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
     renderWithProviders(<MyFilesPage />);
-    await user.click(await screen.findByRole("button", { name: "Export Widget again" }));
+    await user.click(await screen.findByRole("button", { name: /^Export again: Widget/ }));
     expect(await screen.findByText("In progress")).toBeVisible();
     items[0] = file({ id: "f2" });
     await act(() => vi.advanceTimersByTimeAsync(5_000));
@@ -167,7 +175,7 @@ describe("MyFilesPage", () => {
     );
     const user = userEvent.setup();
     renderWithProviders(<MyFilesPage />);
-    await user.click(await screen.findByRole("button", { name: "Export Widget again" }));
+    await user.click(await screen.findByRole("button", { name: /^Export again: Widget/ }));
     expect(await screen.findByRole("alert")).toHaveTextContent("You may not export.");
   });
 
@@ -189,6 +197,116 @@ describe("MyFilesPage", () => {
     expect(screen.getByText("Newer")).toBeVisible();
     expect(screen.getByRole("status")).toHaveTextContent("Some files could not be loaded");
     expect(screen.queryByRole("button", { name: "Load older" })).toBeNull();
+  });
+
+  it("moves the focus to the first older file, and keeps it on what was pressed", async () => {
+    server.use(
+      http.get(PATH, ({ request }) => {
+        const older = new URL(request.url).searchParams.has("cursor");
+        const items = older ? [file({ id: "f2", name: "Older" })] : [file({ name: "Newer" })];
+        return HttpResponse.json({ items, next_cursor: older ? null : "x", incomplete: false });
+      }),
+      http.post(`${PATH}/sheets/f1/repeat`, () => new HttpResponse(null, { status: 204 })),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<MyFilesPage />);
+    const again = await screen.findByRole("button", { name: /^Export again: Newer/ });
+    await user.click(again);
+    await waitFor(() => expect(again).toHaveAttribute("aria-disabled", "false"));
+    expect(again).toHaveFocus();
+    await user.click(screen.getByRole("button", { name: "Load older" }));
+    await waitFor(() => expect(screen.getAllByRole("listitem")[1]).toHaveFocus());
+    expect(screen.getAllByRole("listitem")[1]).toHaveTextContent("Older");
+  });
+
+  it("names each button by its own words, its file and the time, in Hungarian too", async () => {
+    stubFiles([file({ id: "f1" }), file({ id: "f2", made_at: "2026-05-04T12:00:00Z" })]);
+    renderWithProviders(<MyFilesPage />, { language: "hu" });
+    await screen.findByRole("button", { name: /^Letöltés: Widget, 2026\. máj\. 4\. .* \(1\)$/ });
+    const buttons = screen.getAllByRole("button");
+    const names = buttons.map((button) => button.getAttribute("aria-label") ?? "");
+    expect(new Set(names).size).toBe(4);
+    for (const [index, button] of buttons.entries()) {
+      expect(names[index]?.startsWith(button.textContent)).toBe(true);
+    }
+  });
+
+  it("says aloud when a file is ready or has failed", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const items = [
+      file({ id: "f1", name: "May", state: "waiting" }),
+      file({ id: "f2", name: "June", state: "waiting" }),
+      file({ id: "f3", name: "July" }),
+    ];
+    server.use(
+      http.get(PATH, () => HttpResponse.json({ items, next_cursor: null, incomplete: false })),
+    );
+    const { container } = renderWithProviders(<MyFilesPage />);
+    await screen.findAllByText("In progress");
+    const news = container.querySelector("[aria-live=polite]");
+    expect(news).toBeEmptyDOMElement();
+    items[0] = file({ id: "f1", name: "May" });
+    items[1] = file({ id: "f2", name: "June", state: "failed" });
+    await act(() => vi.advanceTimersByTimeAsync(5_000));
+    await waitFor(() =>
+      expect(news).toHaveTextContent(/^May is ready\. June could not be made\.$/),
+    );
+  });
+
+  it("reads the list again on every visit, however short ago the last one was", async () => {
+    const client = testQueryClient();
+    client.setDefaultOptions({ queries: { staleTime: 30_000, retry: false } });
+    stubFiles([]);
+    const first = renderWithProviders(<MyFilesPage />, { queryClient: client });
+    await screen.findByText(/^No files yet\./);
+    first.unmount();
+    stubFiles([file({ name: "Just made" })]);
+    renderWithProviders(<MyFilesPage />, { queryClient: client });
+    expect(await screen.findByText("Just made")).toBeVisible();
+  });
+
+  it("shows a file that somebody ordered or was told about while the page is open", async () => {
+    const client = testQueryClient();
+    stubFiles([]);
+    renderWithProviders(<MyFilesPage />, { queryClient: client });
+    await screen.findByText(/^No files yet\./);
+    stubFiles([file({ name: "Just made" })]);
+    await act(() => client.invalidateQueries({ queryKey: MY_FILES_KEY }));
+    expect(await screen.findByText("Just made")).toBeVisible();
+  });
+
+  it("says that a file was cut off, and where a failed print can be made again", async () => {
+    stubFiles([
+      file({ id: "f1", note: "It has 5,000 of 7,000 records." }),
+      file({ id: "f2", name: "SO-1", state: "failed", repeatable: false, document_id: "d1" }),
+      file({ id: "f3", state: "failed", repeatable: false }),
+      file({ id: "f4", state: "failed", repeatable: false, entity_key: null, record_type: null }),
+      file({ id: "f5", state: "failed" }),
+    ]);
+    renderWithProviders(<MyFilesPage />);
+    expect(await screen.findByText("It has 5,000 of 7,000 records.")).toBeVisible();
+    expect(
+      screen.getAllByRole("link").map((link) => [link.textContent, link.getAttribute("href")]),
+    ).toEqual([
+      ["Open record", "/app/test.Widget/d1"],
+      ["Open list", "/app/test.Widget"],
+    ]);
+  });
+
+  it("tells a file the storage lost from one that is no longer the person's", async () => {
+    stubFiles([file()]);
+    server.use(
+      http.get(`${PATH}/sheets/f1/download`, () =>
+        HttpResponse.json(
+          { detail: "The file is not in the storage.", details: { reason: "file_missing" } },
+          { status: 404 },
+        ),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<MyFilesPage />);
+    await user.click(await screen.findByRole("button", { name: /^Download: Widget/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("The file is not in the storage.");
   });
 
   it("explains an empty list, and offers to try again after a failure", async () => {

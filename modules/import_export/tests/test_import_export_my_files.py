@@ -10,6 +10,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.i18n import module_translate
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.sdk import TenantConnection
 from erp_import_export import service, tables
@@ -70,6 +71,9 @@ async def test_a_person_finds_their_exports_and_makes_one_again(
     assert _cells(download) == [{"widget_name": "Acme"}]
     assert (await _request(seller, "GET", f"{base}/{theirs}/download")).status_code == 404
     assert (await _request(seller, "POST", f"{base}/{theirs}/repeat")).status_code == 404
+    # The job routes let an administrator in; the page is one's own files only.
+    assert (await _request(admin, "GET", f"{base}/{job_id}/download")).status_code == 404
+    assert (await _request(admin, "POST", f"{base}/{job_id}/repeat")).status_code == 404
 
     await _add_widget(admin, "Beta")
     assert (await _request(seller, "POST", f"{base}/{job_id}/repeat")).status_code == 204
@@ -81,6 +85,19 @@ async def test_a_person_finds_their_exports_and_makes_one_again(
     await _set_right(catalog, "Sales Manager", "export", False)
     assert (await _request(seller, "GET", f"{base}/{job_id}/download")).status_code == 404
     assert (await _request(seller, "POST", f"{base}/{job_id}/repeat")).status_code == 403
+
+
+async def test_a_cut_off_export_says_so_on_the_page(
+    seed: dict[str, Any], catalog: asyncpg.Connection
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    for name in ("Acme", "Beta"):
+        await _add_widget(app, name)
+    await _export(app)
+    await _export(app, limit=1)
+    cut, whole = await _files(app)
+    assert whole["note"] is None
+    assert cut["note"] == module_translate("import_export", "import_export.export.truncated")
 
 
 async def test_an_expired_export_stays_on_the_page_without_its_file(

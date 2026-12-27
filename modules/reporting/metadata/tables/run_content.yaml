@@ -10,7 +10,8 @@ columns:
   - { name: definition, type: json, default: {} }
   # The report as it was written, and the rule its rows were chosen by.
   - { name: shown, type: json, default: {} }
-  - { name: error, type: text } # why it failed; can quote the parameters
+  # Why it failed, as `{code, params}`; can quote the parameters.
+  - { name: failure, type: json }
 checks:
   - name: ck_run_content_params_object
     expression: jsonb_typeof(params) = 'object'

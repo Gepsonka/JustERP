@@ -1363,7 +1363,7 @@ def _rights_map(row: dict[str, Any]) -> dict[str, bool]:
 
 
 class MatrixCellSave(BaseModel):
-    """Save one cell: the full 14-right grant for a role x level x owner."""
+    """Save one cell: the full 12-right grant for a role x level x owner."""
 
     model_config = ConfigDict(extra="forbid")
 

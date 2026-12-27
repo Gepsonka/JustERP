@@ -21,9 +21,11 @@ import {
 } from "../components/ui/dropdown-menu.js";
 import { TableCell, TableRow } from "../components/ui/table.js";
 import { useUiText } from "../text.js";
+import { helpText } from "./field.js";
 import { type RowCommand, SHORTCUTS } from "./grid-keys.js";
 import { LinkRow } from "./PendingLinksScope.js";
 import type { GridColumn } from "./table-columns.js";
+import { columnHelpId } from "./TableColumnTitle.js";
 import {
   type CellContext,
   GridCellEditor,
@@ -106,6 +108,14 @@ function TableGridRowInner({
   const { columns, locked, actions, gridId } = view;
   const problems = Object.entries(errors);
   const messageId = (column: string): string => `${gridId}-${rowKey}-${column}-problem`;
+  // As under a form's field: the help text first, then what is wrong.
+  const describedBy = (column: FieldDef, fine: boolean): string | undefined =>
+    [
+      helpText(column) === undefined ? null : columnHelpId(gridId, column.name),
+      fine ? null : messageId(column.name),
+    ]
+      .filter((id) => id !== null)
+      .join(" ") || undefined;
   return (
     <LinkRow table={view.table} rowKey={rowKey}>
       <TableRow
@@ -172,7 +182,7 @@ function TableGridRowInner({
                     value={value}
                     label={t("ui.table.cell", { column: fieldLabel(def), row: index + 1 })}
                     invalid={problem !== undefined}
-                    describedBy={problem === undefined ? undefined : messageId(def.name)}
+                    describedBy={describedBy(def, problem === undefined)}
                     locale={view.locale}
                     currency={view.currency}
                     columnExtras={view.columnExtras}

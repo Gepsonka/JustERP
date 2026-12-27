@@ -10,6 +10,7 @@ checks the person's rights as on every other way to the file.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import binascii
 import logging
@@ -27,7 +28,7 @@ from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Query
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
-from pydantic import BaseModel
+from pydantic import AwareDatetime, BaseModel
 
 from erp_api.i18n import CallerLanguage, fetch_string_overrides
 from erp_api.ratelimit import require_rate_limit
@@ -42,6 +43,8 @@ router = APIRouter(
 RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 _PAGE: Final = 30
+#: So long the page waits for the list of one module.
+_PATIENCE_SECONDS: Final = 5.0
 
 
 class MyFile(BaseModel):
@@ -49,14 +52,20 @@ class MyFile(BaseModel):
 
     module: str
     id: UUID
-    made_at: datetime
+    made_at: AwareDatetime
     kind: str
     state: FileState
+    #: The record type it shows, and what the caller's screens call it.
+    entity_key: str | None = None
     record_type: str | None = None
+    #: The one record it shows, if the caller may read it.
+    document_id: UUID | None = None
     name: str | None = None
     format: str | None = None
-    available_until: datetime | None = None
+    available_until: AwareDatetime | None = None
     problem: str | None = None
+    #: What to know about a finished file, for example that it was cut off.
+    note: str | None = None
     repeatable: bool = False
 
 
@@ -127,33 +136,53 @@ async def list_my_files(
     ``next_cursor`` continues the list with older ones.
     """
     before = _position(cursor) if cursor else None
-    found: list[tuple[str, FinishedFile]] = []
+    found: list[MyFile] = []
     incomplete = False
     for module, source in (await _sources(engine)).items():
         try:
-            # A savepoint: a database error of one module must not end the others.
-            async with engine.tx.connection.transaction():
-                files = await source.recent(
-                    engine, language=language, before=before, limit=limit + 1
-                )
+            found += await _recent(
+                engine, module, source, language=language, before=before, limit=limit + 1
+            )
         except Exception as exc:  # noqa: BLE001 - whatever it is, the others are listed
             incomplete = True
             # Not logger.exception: a database error quotes the row in its text.
             logger.error(  # noqa: TRY400
                 "the files of module %s could not be listed\n%s", module, error_traceback(exc)
             )
-            continue
-        found += [(module, file) for file in files]
-    found.sort(key=lambda entry: (entry[1].made_at, entry[1].id), reverse=True)
+    found.sort(key=lambda file: (file.made_at, file.id), reverse=True)
     page = found[:limit]
     types = await _type_names(
-        engine, {file.entity_key for _, file in page if file.entity_key}, language
+        engine, {file.entity_key for file in page if file.entity_key}, language
     )
+    for file in page:
+        file.record_type = types.get(file.entity_key, file.entity_key) if file.entity_key else None
     return MyFiles(
-        items=[_shown(module, file, types) for module, file in page],
-        next_cursor=_cursor(page[-1][1]) if len(found) > limit else None,
+        items=page,
+        next_cursor=_cursor(page[-1]) if len(found) > limit else None,
         incomplete=incomplete,
     )
+
+
+async def _recent(
+    engine: EngineHandle,
+    module: str,
+    source: FileSource,
+    *,
+    language: str,
+    before: FilePosition | None,
+    limit: int,
+) -> list[MyFile]:
+    """The answer of one module, checked; it raises what the module raised or got wrong."""
+    # Rolled back in any case: neither a database error of the module nor a
+    # setting it changed (a statement timeout) must reach the others.
+    savepoint = engine.tx.connection.transaction()
+    await savepoint.start()
+    try:
+        async with asyncio.timeout(_PATIENCE_SECONDS):
+            files = await source.recent(engine, language=language, before=before, limit=limit)
+    finally:
+        await savepoint.rollback()
+    return [_checked(module, file) for file in files]
 
 
 @router.get(
@@ -202,18 +231,20 @@ async def repeat_my_file(
     return Response(status_code=204)
 
 
-def _shown(module: str, file: FinishedFile, types: dict[str, str]) -> MyFile:
+def _checked(module: str, file: FinishedFile) -> MyFile:
     return MyFile(
         module=module,
         id=file.id,
         made_at=file.made_at,
         kind=file.kind,
         state=file.state,
-        record_type=types.get(file.entity_key, file.entity_key) if file.entity_key else None,
+        entity_key=file.entity_key,
+        document_id=file.document_id,
         name=file.name,
         format=file.format,
         available_until=file.available_until,
         problem=file.problem,
+        note=file.note,
         repeatable=file.repeatable,
     )
 
@@ -239,7 +270,7 @@ async def _type_names(engine: EngineHandle, keys: set[str], language: str) -> di
     return names
 
 
-def _cursor(file: FinishedFile) -> str:
+def _cursor(file: MyFile) -> str:
     text = f"{file.made_at.isoformat(timespec='microseconds')}|{file.id}"
     return base64.urlsafe_b64encode(text.encode()).decode()
 

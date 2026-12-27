@@ -1,5 +1,5 @@
 /** The label routes (`/api/v1/m/labels`) and their shapes. */
-import { callModuleRoute } from "@justerp/engine";
+import { callModuleRoute, saveLink } from "@justerp/engine";
 import type { Definition, LocalText } from "./definition.js";
 
 const API = "/api/v1/m/labels";
@@ -241,11 +241,5 @@ export async function downloadJob(id: string): Promise<void> {
   const file = await call<{ url: string; filename: string }>(
     `${API}/jobs/${encodeURIComponent(id)}/file`,
   );
-  const anchor = document.createElement("a");
-  anchor.href = file.url;
-  anchor.download = file.filename;
-  anchor.rel = "noopener";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  saveLink(file.url, file.filename);
 }

@@ -28,7 +28,12 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.permissions import can, require_permission
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries, permission_bundle
-from erp_core.storage import get_s3_client, presigned_get_url, s3_settings_from_env
+from erp_core.storage import (
+    get_s3_client,
+    presigned_get_url,
+    require_stored,
+    s3_settings_from_env,
+)
 from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -85,13 +90,7 @@ EntityKey = Annotated[str, Field(min_length=3, max_length=200)]
 
 
 def _engine(ctx: CurrentContext, tx: TransactionContext, registries: Registries) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 Engine = Annotated[EngineHandle, Depends(_engine)]
@@ -726,6 +725,7 @@ async def get_file(_ctx: MayPrint, engine: Engine, job_id: UUID) -> FileOut:
     settings = s3_settings_from_env()
     if not settings.endpoint_url or not settings.bucket:
         raise _unavailable("file storage (S3) is not configured")
+    await require_stored(settings, row["result_key"])
     filename = f"labels-{row['created_at']:%Y%m%d-%H%M%S}.{row['format']}"
     url = presigned_get_url(
         get_s3_client(settings),

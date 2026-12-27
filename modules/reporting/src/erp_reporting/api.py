@@ -51,6 +51,7 @@ from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
 from erp_reporting import runs as _runs
 from erp_reporting import service as _service
+from erp_reporting.failures import failure_text
 from erp_reporting.service import DASHBOARD
 from erp_reporting.sources import REPORT
 
@@ -283,6 +284,7 @@ async def create_report_run(
 @router.get("/runs/{run_id}")
 async def report_run_status(
     run_id: UUID,
+    request: Request,
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
@@ -297,6 +299,9 @@ async def report_run_status(
     engine = _engine(ctx, tx, registries)
     row = await _runs.visible_run(engine, run_id)
     available = await _runs.available(engine, row)
+    error = None
+    if row["status"] == "failed":
+        error = failure_text(row["failure"], await _language(request, ctx, tx))
     return JSONResponse(
         content={
             "run_id": str(row["id"]),
@@ -306,7 +311,7 @@ async def report_run_status(
             "total_rows": row["total_rows"],
             "found_rows": row["found_rows"],
             "result_size": row["result_size"] if not row["expired"] else None,
-            "error": row["error"],
+            "error": error,
             "expired": row["expired"],
             "available": available,
         }

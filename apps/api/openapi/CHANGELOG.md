@@ -18,6 +18,10 @@ the public API conventions page
 No path or schema changes, but a client that relies on the old answers must
 be adapted:
 
+- `GET /resource/{entity}/aggregate` with `sum`, `avg`, `min` or `max` of an amount
+  that names its currency has one group per key and currency, with `currency`, and
+  `totals` per currency (issue #539). **`total` is `null`** when there are several;
+  it added them up before.
 - `null` in a field that needs a value answers `422` (`must_not_be_empty`) with
   the label of the field, on documents, settings and rows (issue #449). **In a
   row this was a `400`**, or, for a column with a default, the default was
@@ -35,6 +39,8 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- The record types of `GET /api/v1/access/service-accounts/record-types` have `module_label`,
+  the name of the module in the caller's language (issue #536).
 - The row columns in `options.fields` of a table field have `default`, and show
   what the tenant changed on the row's fields (issue #514).
 - Entity metadata has `needs_value` on a field: it is not `required`, and the

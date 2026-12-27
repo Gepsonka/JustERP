@@ -78,9 +78,14 @@ _NO_CELL: Final = frozenset({"table", "computed", "attachment", "image"})
 
 
 async def visible_job(
-    engine: EngineHandle, job_id: UUID, *, kind: str, entity_key: str | None = None
+    engine: EngineHandle,
+    job_id: UUID,
+    *,
+    kind: str,
+    entity_key: str | None = None,
+    own_only: bool = False,
 ) -> dict[str, Any]:
-    """The caller's own job (any job for a Tenant Admin), else 404.
+    """The caller's own job (any job for a Tenant Admin, unless ``own_only``), else 404.
 
     ``entity_key`` is the record type the caller looks for it under, if they name one.
 
@@ -92,7 +97,10 @@ async def visible_job(
         job is None
         or job["kind"] != kind
         or entity_key not in (None, job["entity_key"])
-        or (job["requested_by"] != str(engine.user_id) and _TENANT_ADMIN_ROLE not in engine.roles)
+        or (
+            job["requested_by"] != str(engine.user_id)
+            and (own_only or _TENANT_ADMIN_ROLE not in engine.roles)
+        )
     ):
         raise errors.NotFound(f"Unknown {kind} {job_id}")
     return job

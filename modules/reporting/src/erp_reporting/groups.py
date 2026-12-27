@@ -5,14 +5,24 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 
-from erp_core.i18n import format_month, module_translate
+from erp_core.i18n import format_integer, format_month, module_translate
 
-__all__ = ["bucket_label", "in_order", "label", "report_text"]
+__all__ = ["bucket_label", "cut_off_text", "in_order", "label", "report_text"]
 
 
 def report_text(key: str, language: str, **values: str) -> str:
     """A text of this module."""
     return module_translate("reporting", key, language=language, args=values)
+
+
+def cut_off_text(shown: int, found: int, language: str) -> str:
+    """What a file says that does not have all records."""
+    return report_text(
+        "reporting.runs.notice.cut_off",
+        language,
+        shown=format_integer(shown, locale=language),
+        total=format_integer(found, locale=language),
+    )
 
 
 def label(field_type: str, key: str | None, names: Mapping[str, str], language: str) -> str:

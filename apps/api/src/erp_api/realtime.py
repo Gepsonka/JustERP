@@ -37,7 +37,6 @@ import time
 from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Annotated, Any, Final
-from uuid import UUID
 
 from erp_core.db import EngineSettings, EngineTransaction, engine_transaction_for
 from erp_core.deps import CurrentContext
@@ -314,13 +313,7 @@ async def _check_subscribe_permissions(
     entities: list[str],
 ) -> None:
     """Refuse unknown entities (404) and unreadable ones (403, like resource)."""
-    engine = EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    engine = EngineHandle.for_request(ctx, tx, registries)
     for entity_key in entities:
         _check_entity_key(entity_key)
         await get_compiled_entity(tx, tenant_id=engine.tenant_id, entity_key=entity_key)

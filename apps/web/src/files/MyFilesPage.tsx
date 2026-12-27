@@ -1,12 +1,12 @@
-import { ApiError, formatDateTime, useI18n } from "@justerp/engine";
-import { Button, Skeleton, StatusBadge, toast, type StatusTone } from "@justerp/ui";
+import { ApiError, formatDateTime, MY_FILES_KEY, useI18n } from "@justerp/engine";
+import { Button, buttonVariants, Skeleton, StatusBadge, toast, type StatusTone } from "@justerp/ui";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, FolderDown, RotateCw } from "lucide-react";
-import type { JSX } from "react";
+import { useEffect, useRef, useState, type JSX } from "react";
+import { Link } from "react-router-dom";
 import {
   downloadMyFile,
   listMyFiles,
-  myFilesKey,
   repeatMyFile,
   type FileState,
   type MyFile,
@@ -25,10 +25,12 @@ const TONES: Record<FileState, StatusTone> = {
 export function MyFilesPage(): JSX.Element {
   const { t } = useI18n();
   const files = useInfiniteQuery({
-    queryKey: myFilesKey,
+    queryKey: MY_FILES_KEY,
     queryFn: ({ pageParam, signal }) => listMyFiles(pageParam, signal),
     initialPageParam: null as string | null,
     getNextPageParam: (page) => page.next_cursor,
+    // A file may have been made since, however short ago that was.
+    refetchOnMount: "always",
     // Only while something is still being made.
     refetchInterval: ({ state }) =>
       state.data?.pages.some((page) => page.items.some((file) => file.state === "waiting"))
@@ -37,6 +39,14 @@ export function MyFilesPage(): JSX.Element {
   });
   const pages = files.data?.pages;
   const rows = pages?.flatMap((page) => page.items);
+  const news = useNews(rows);
+  const [firstOlder, setFirstOlder] = useState<number | null>(null);
+  const loadOlder = async (): Promise<void> => {
+    const shown = rows?.length ?? 0;
+    const { data } = await files.fetchNextPage();
+    // The button may be gone now; the person goes on with what is new.
+    if ((data?.pages.flatMap((page) => page.items).length ?? 0) > shown) setFirstOlder(shown);
+  };
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-4">
       <div>
@@ -46,6 +56,9 @@ export function MyFilesPage(): JSX.Element {
         </h1>
         <p className="text-sm text-muted-foreground">{t("files.description")}</p>
       </div>
+      <p aria-live="polite" className="sr-only">
+        {news}
+      </p>
       {files.error !== null ? (
         <div role="alert" className="flex flex-wrap items-center gap-3 text-sm text-destructive">
           <span>{t("files.load_failed")}</span>
@@ -73,8 +86,13 @@ export function MyFilesPage(): JSX.Element {
         <p className="text-sm text-muted-foreground">{t("files.empty")}</p>
       ) : (
         <ul className="flex flex-col gap-3">
-          {rows.map((file) => (
-            <FileRow key={`${file.module}/${file.id}`} file={file} />
+          {rows.map((file, index) => (
+            <FileRow
+              key={keyOf(file)}
+              file={file}
+              number={index + 1}
+              focused={index === firstOlder}
+            />
           ))}
         </ul>
       )}
@@ -82,9 +100,11 @@ export function MyFilesPage(): JSX.Element {
         <Button
           type="button"
           variant="outline"
-          className="self-center"
-          disabled={files.isFetchingNextPage}
-          onClick={() => void files.fetchNextPage()}
+          className="self-center aria-disabled:opacity-50"
+          aria-disabled={files.isFetchingNextPage}
+          onClick={() => {
+            if (!files.isFetchingNextPage) void loadOlder();
+          }}
         >
           {t("files.older")}
         </Button>
@@ -93,10 +113,45 @@ export function MyFilesPage(): JSX.Element {
   );
 }
 
-function FileRow({ file }: { file: MyFile }): JSX.Element {
+const keyOf = (file: MyFile): string => `${file.module}/${file.id}`;
+const titleOf = (file: MyFile): string => file.name ?? file.record_type ?? file.kind;
+
+/** What to say about files that were being made when the list was read before. */
+function useNews(rows: MyFile[] | undefined): string {
+  const { t } = useI18n();
+  const [news, setNews] = useState("");
+  const waiting = useRef(new Set<string>());
+  useEffect(() => {
+    if (rows === undefined) return;
+    const ended = rows.filter((file) => waiting.current.has(keyOf(file)));
+    const told = ended.flatMap((file) =>
+      file.state === "ready" || file.state === "failed"
+        ? [t(`files.now_${file.state}`, { name: titleOf(file) })]
+        : [],
+    );
+
+    if (told.length > 0) setNews(told.join(" "));
+    waiting.current = new Set(rows.filter((file) => file.state === "waiting").map(keyOf));
+  }, [rows, t]);
+  return news;
+}
+
+function FileRow({
+  file,
+  number,
+  focused,
+}: {
+  file: MyFile;
+  number: number;
+  focused: boolean;
+}): JSX.Element {
   const { t, language } = useI18n();
   const queryClient = useQueryClient();
-  const refresh = (): Promise<void> => queryClient.invalidateQueries({ queryKey: myFilesKey });
+  const row = useRef<HTMLLIElement>(null);
+  useEffect(() => {
+    if (focused) row.current?.focus();
+  }, [focused]);
+  const refresh = (): Promise<void> => queryClient.invalidateQueries({ queryKey: MY_FILES_KEY });
   const download = useMutation({
     mutationFn: () => downloadMyFile(file),
     // It may have expired since the list was read.
@@ -110,7 +165,12 @@ function FileRow({ file }: { file: MyFile }): JSX.Element {
     },
   });
   const when = (moment: string): string => formatDateTime(moment, language, "medium", TIME_ZONE);
-  const title = file.name ?? file.record_type ?? file.kind;
+  const title = titleOf(file);
+  // Files can have the same title and minute; the visible text comes first for
+  // people who control the page by voice.
+  const named = (action: string): string =>
+    t("files.action_name", { action, name: title, when: when(file.made_at), number });
+  const page = file.state === "failed" && !file.repeatable && pageOf(file);
   const facts = [
     file.kind,
     file.name === null ? null : file.record_type,
@@ -118,7 +178,11 @@ function FileRow({ file }: { file: MyFile }): JSX.Element {
   ].filter((fact) => fact !== null && fact !== title);
   const failure = download.error ?? repeat.error;
   return (
-    <li className="flex flex-col gap-3 rounded-md border border-border p-4 text-sm md:flex-row md:items-center md:justify-between">
+    <li
+      ref={row}
+      tabIndex={-1}
+      className="flex flex-col gap-3 rounded-md border border-border p-4 text-sm md:flex-row md:items-center md:justify-between focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+    >
       <div className="flex min-w-0 flex-col gap-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="min-w-0 break-words font-medium">{title}</span>
@@ -131,12 +195,15 @@ function FileRow({ file }: { file: MyFile }): JSX.Element {
             ? ` · ${t("files.until", { when: when(file.available_until) })}`
             : null}
         </span>
+        {file.note !== null ? <span className="break-words">{file.note}</span> : null}
         {file.problem !== null ? (
           <span className="break-words text-destructive">{file.problem}</span>
         ) : null}
         {failure !== null ? (
           <span role="alert" className="break-words text-destructive">
-            {failure instanceof ApiError && failure.status === 404
+            {failure instanceof ApiError &&
+            failure.status === 404 &&
+            failure.details?.reason === undefined
               ? t("files.gone")
               : failure instanceof ApiError
                 ? failure.message
@@ -149,9 +216,11 @@ function FileRow({ file }: { file: MyFile }): JSX.Element {
           <Button
             type="button"
             variant="outline"
-            disabled={download.isPending}
-            aria-label={t("files.download_name", { name: title })}
+            className="aria-disabled:opacity-50"
+            aria-disabled={download.isPending}
+            aria-label={named(t("files.download"))}
             onClick={() => {
+              if (download.isPending) return;
               repeat.reset();
               download.mutate();
             }}
@@ -164,9 +233,11 @@ function FileRow({ file }: { file: MyFile }): JSX.Element {
           <Button
             type="button"
             variant="ghost"
-            disabled={repeat.isPending}
-            aria-label={t("files.repeat_name", { name: title })}
+            className="aria-disabled:opacity-50"
+            aria-disabled={repeat.isPending}
+            aria-label={named(t("files.repeat"))}
             onClick={() => {
+              if (repeat.isPending) return;
               download.reset();
               repeat.mutate();
             }}
@@ -175,7 +246,25 @@ function FileRow({ file }: { file: MyFile }): JSX.Element {
             {t("files.repeat")}
           </Button>
         ) : null}
+        {page ? (
+          <Link
+            to={page.path}
+            className={buttonVariants({ variant: "outline" })}
+            aria-label={named(t(page.text))}
+          >
+            {t(page.text)}
+          </Link>
+        ) : null}
       </div>
     </li>
   );
+}
+
+/** Where a file can be made again that this page can't make itself. */
+function pageOf(file: MyFile): { path: string; text: string } | null {
+  if (file.entity_key === null) return null;
+  const list = `/app/${file.entity_key}`;
+  return file.document_id === null
+    ? { path: list, text: "files.open_list" }
+    : { path: `${list}/${file.document_id}`, text: "files.open_record" };
 }

@@ -5,9 +5,11 @@ The modules here are made up: the kernel knows no module that makes files.
 
 from __future__ import annotations
 
+import asyncio
 import os
+import time
 import uuid
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -17,6 +19,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+from erp_api import my_files
 from erp_api.main import create_app
 from erp_core import errors
 from erp_core.controllers import ControllerRegistry
@@ -25,7 +28,8 @@ from erp_core.deps import RequestContext, get_request_context
 from erp_core.engine import EngineHandle
 from erp_core.finished_files import FileContent, FileLink, FilePosition, FileSource, FinishedFile
 from erp_core.hooks import HookRegistry
-from erp_core.modules.registration import BoundFiles, ModuleRegistrationError
+from erp_core.modules.errors import ModuleRegistrationError
+from erp_core.modules.registration import BoundFiles
 from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
 
@@ -40,6 +44,8 @@ class Shelf:
 
     files: list[FinishedFile] = field(default_factory=list)
     broken: bool = False
+    #: What the module does instead of answering with its files.
+    answers: Callable[[EngineHandle], Awaitable[Any]] | None = None
     asked: list[tuple[Any, ...]] = field(default_factory=list)
 
     async def recent(
@@ -47,6 +53,9 @@ class Shelf:
     ) -> Sequence[FinishedFile]:
         if self.broken:
             await engine.tx.connection.fetchval("SELECT $1::text::int", str(self.files[0].id))
+        if self.answers is not None:
+            answer: Sequence[FinishedFile] = await self.answers(engine)
+            return answer
         self.asked.append((engine.user_id, language))
         found = [file for file in self.files if before is None or (file.made_at, file.id) < before]
         return sorted(found, key=lambda file: (file.made_at, file.id), reverse=True)[:limit]
@@ -151,8 +160,10 @@ async def test_the_files_of_all_modules_are_one_list(desk: Desk) -> None:
     first, second = desk.shelves.values()
     first.files = [_file(minutes) for minutes in (1, 3, 5)]
     second.files = [_file(minutes) for minutes in (2, 4)]
-    # Made at the same moment: the page boundary must not lose one.
-    second.files.append(replace(first.files[1], id=uuid.uuid4()))
+    # Made at the same moment: the page boundary must not lose one. The higher id
+    # comes first, so the module asked first must not be the one with that.
+    first.files[1] = replace(first.files[1], id=UUID(int=1))
+    second.files.append(replace(first.files[1], id=UUID(int=2)))
     assert await desk.kinds() == ["File 5", "File 4", "File 3", "File 3", "File 2", "File 1"]
 
     seen: list[str] = []
@@ -165,6 +176,7 @@ async def test_the_files_of_all_modules_are_one_list(desk: Desk) -> None:
         if cursor is None:
             break
     assert len(seen) == len(set(seen)) == 6
+    assert seen[2:4] == [f"t524b/{UUID(int=2)}", f"t524a/{UUID(int=1)}"]
     refused = await desk.ask("GET", PATH, params={"cursor": "bm9uc2Vuc2U="})
     assert refused.status_code == 400
     # Each module is asked for the person and in their language.
@@ -175,13 +187,24 @@ async def test_the_files_of_all_modules_are_one_list(desk: Desk) -> None:
 @pytest.mark.db
 async def test_a_file_shows_the_name_of_its_record_type(desk: Desk) -> None:
     desk.shelves["t524a"].files = [
-        _file(2, entity_key="core.Company", name="May", format="csv", repeatable=True),
+        _file(
+            2,
+            entity_key="core.Company",
+            document_id=UUID(int=7),
+            name="May",
+            format="csv",
+            note="It has 5 of 7 records.",
+            repeatable=True,
+        ),
         _file(1, entity_key="gone.Entity"),
     ]
     answer = await desk.ask("GET", PATH, headers={"accept-language": "hu"})
     company, gone = answer.json()["items"]
     assert company["record_type"] == "Vállalat"
     assert (company["name"], company["format"], company["repeatable"]) == ("May", "csv", True)
+    # Where it can be made again, and what to know about it.
+    assert (company["entity_key"], company["document_id"]) == ("core.Company", str(UUID(int=7)))
+    assert company["note"] == "It has 5 of 7 records."
     assert gone["record_type"] == "gone.Entity"
 
 
@@ -231,6 +254,74 @@ async def test_a_module_that_fails_takes_nothing_from_the_others(
     assert [item["kind"] for item in answer.json()["items"]] == ["File 1"]
     assert "t524a" in caplog.text
     assert str(broken.files[0].id) not in caplog.text
+
+
+async def _nothing(engine: EngineHandle) -> Any:
+    return None
+
+
+async def _no_zone(engine: EngineHandle) -> Any:
+    return [replace(_file(3), made_at=datetime(2026, 5, 4, 12, 0))]  # noqa: DTZ001 - on purpose
+
+
+async def _wrong_types(engine: EngineHandle) -> Any:
+    return [_file(3), replace(_file(4), id=17)]  # type: ignore[arg-type]
+
+
+async def _unknown_state(engine: EngineHandle) -> Any:
+    return [replace(_file(3), state="melted")]  # type: ignore[arg-type]
+
+
+async def _slow_query(engine: EngineHandle) -> Any:
+    await engine.tx.connection.execute("SELECT pg_sleep(20)")
+
+
+async def _slow_elsewhere(engine: EngineHandle) -> Any:
+    await asyncio.sleep(20)
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    "answers",
+    [_nothing, _no_zone, _wrong_types, _unknown_state, _slow_query, _slow_elsewhere],
+)
+async def test_a_module_that_answers_wrong_or_late_takes_nothing_from_the_others(
+    desk: Desk,
+    monkeypatch: pytest.MonkeyPatch,
+    answers: Callable[[EngineHandle], Awaitable[Any]],
+) -> None:
+    monkeypatch.setattr(my_files, "_PATIENCE_SECONDS", 0.5)
+    odd, whole = desk.shelves.values()
+    odd.answers = answers
+    whole.files = [_file(1)]
+    started = time.monotonic()
+    answer = await desk.ask("GET", PATH)
+    assert answer.status_code == 200, answer.text
+    assert time.monotonic() - started < 10
+    assert answer.json()["incomplete"] is True
+    assert [item["kind"] for item in answer.json()["items"]] == ["File 1"]
+
+
+@pytest.mark.db
+async def test_what_a_module_sets_does_not_reach_the_others(desk: Desk) -> None:
+    timeouts: list[str] = []
+
+    async def _hurried(engine: EngineHandle) -> Any:
+        await engine.tx.connection.execute("SET LOCAL statement_timeout = '1ms'")
+        return []
+
+    async def _next(engine: EngineHandle) -> Any:
+        timeouts.append(
+            await engine.tx.connection.fetchval("SELECT current_setting('statement_timeout')")
+        )
+        return []
+
+    first, second = desk.shelves.values()
+    first.answers, second.answers = _next, _next
+    assert (await desk.ask("GET", PATH)).json()["incomplete"] is False
+    first.answers = _hurried
+    assert (await desk.ask("GET", PATH)).json()["incomplete"] is False
+    assert timeouts[0] == timeouts[1] == timeouts[2] != "1ms"
 
 
 @pytest.mark.db

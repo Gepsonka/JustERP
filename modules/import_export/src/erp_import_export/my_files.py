@@ -31,18 +31,18 @@ class ExportFiles:
             before=before,
             limit=limit,
         )
-        kind = module_translate("import_export", "import_export.files.export", language=language)
-        return [_file(row, kind) for row in rows]
+        return [_file(row, language) for row in rows]
 
     async def fetch(self, engine: EngineHandle, file_id: UUID) -> FileContent:
         """The file, checked as in the export dialog."""
+        await access.visible_job(engine, file_id, kind="export", own_only=True)
         name, media_type, data = await service.download_result(engine, file_id, kind="export")
         return FileContent(name=name, media_type=media_type, data=data)
 
     async def repeat(self, engine: EngineHandle, file_id: UUID, *, language: str) -> None:
         """The same columns, filters and order, from the records of now."""
         del language  # An export has the stored values, in no language.
-        job = await access.visible_job(engine, file_id, kind="export")
+        job = await access.visible_job(engine, file_id, kind="export", own_only=True)
         params: Mapping[str, Any] = job["params"]
         if not params:  # Emptied when it expired.
             raise errors.NotFound(f"Unknown export {file_id}")
@@ -57,15 +57,19 @@ class ExportFiles:
         )
 
 
-def _file(row: Mapping[str, Any], kind: str) -> FinishedFile:
+def _file(row: Mapping[str, Any], language: str) -> FinishedFile:
+    def text(key: str) -> str:
+        return module_translate("import_export", key, language=language)
+
     return FinishedFile(
         id=row["id"],
         made_at=row["created_at"],
-        kind=kind,
+        kind=text("import_export.files.export"),
         state=_state(row),
         entity_key=row["entity_key"],
         format=row["format"],
         available_until=row["expires_at"],
+        note=text("import_export.export.truncated") if row["truncated"] else None,
         repeatable=row["format"] is not None,
     )
 

@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 from typing import Any
+from uuid import UUID
 
 import pytest
+from erp_core.storage import get_s3_client, s3_settings_from_env
 from erp_core.testing import clear_module_enabled_cache
 from printing_helpers import Person, Shop, attempt, restricted_field, without_right, work
 
@@ -56,6 +58,9 @@ async def test_a_person_finds_their_prints_the_newest_first(shop: Shop) -> None:
         "Nyomtatott dokumentum",
     ]
 
+    # A print of one document can be made again from there.
+    assert [file["document_id"] for file in files] == [None, None, acme["id"]]
+
     # Nobody else's page shows them, the administrator's neither.
     for person in (shop.other_seller, shop.admin):
         assert await _files(shop, person) == []
@@ -85,6 +90,32 @@ async def test_a_print_goes_with_the_rights_to_what_it_shows(shop: Shop) -> None
         await _download(shop, shop.seller, files[0], status=404)  # The list has the column.
     for file in files:
         await _download(shop, shop.seller, file, status=200)
+
+
+async def test_a_print_the_storage_lost_is_told_in_the_app_and_made_anew(shop: Shop) -> None:
+    await shop.format(is_default=True)
+    print_format = (await shop.call(shop.admin, "GET", _FORMATS, status=200))[0]
+    acme = await shop.customer("Acme")
+    single = await shop.print(shop.seller, print_format["id"], acme["id"])
+    await work(shop.tenant_id, single["job_id"])
+    kept = await shop.print(shop.seller, print_format["id"], acme["id"])
+    assert (kept["job_id"], kept["status"]) == (single["job_id"], "done")
+
+    settings = s3_settings_from_env()
+    key = await shop.db.fetchval(
+        "SELECT pdf_key FROM printing.print_job WHERE id = $1", UUID(single["job_id"])
+    )
+    get_s3_client(settings).delete_object(Bucket=settings.bucket, Key=key)
+    [file] = await _files(shop, shop.seller)
+    lost = await _download(shop, shop.seller, file, status=404)
+    assert lost["details"] == {"reason": "file_missing"}
+    path = f"/api/v1/m/printing/jobs/{single['job_id']}"
+    assert (await shop.call(shop.seller, "GET", path, status=200))["download_url"] is None
+    # Without this everybody would get the lost file until the document changes.
+    anew = await shop.print(shop.seller, print_format["id"], acme["id"])
+    assert (anew["status"], anew["job_id"] != single["job_id"]) == ("queued", True)
+    await work(shop.tenant_id, anew["job_id"])
+    assert (await _files(shop, shop.seller))[0]["state"] == "ready"
 
 
 async def test_a_failed_print_says_why(shop: Shop) -> None:

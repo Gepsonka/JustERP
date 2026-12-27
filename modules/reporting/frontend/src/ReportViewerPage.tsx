@@ -5,12 +5,14 @@
  * a typed form from the report's declared types; runs fire on submit
  * (never per keystroke) with the previous run aborted.
  */
-import { useI18n } from "@justerp/engine";
+import { MY_FILES_KEY, saveLink, useI18n } from "@justerp/engine";
 import { Button, Input, Label } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useParams } from "react-router-dom";
-import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
+import { ReportCharts } from "./CurrencyViews.js";
+import { NumberCard, type ReportChartKind } from "./ReportChart.js";
 import {
   apiFetch,
   fetchQueryReports,
@@ -24,15 +26,6 @@ import {
   type ReportPayload,
 } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
-
-function downloadHref(url: string): void {
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.rel = "noopener";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-}
 
 function coerceParam(parameter: QueryParameter, raw: string): unknown {
   if (raw === "") return null;
@@ -120,6 +113,7 @@ function ParamInput({
 
 export function ReportViewerPage(): JSX.Element {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const params = useParams();
   const reportId = params.id;
   const key = params.key;
@@ -220,12 +214,13 @@ export function ReportViewerPage(): JSX.Element {
         query_name: key,
         params: parsed,
       });
+      void queryClient.invalidateQueries({ queryKey: MY_FILES_KEY });
       for (let attempt = 0; attempt < 60; attempt += 1) {
         await new Promise((resolve) => setTimeout(resolve, 1000));
         const status = await fetchRunStatus(started.run_id);
         if (status.status === "done") {
           const { download_url } = await fetchRunDownload(started.run_id);
-          downloadHref(download_url);
+          saveLink(download_url);
           if ((status.found_rows ?? 0) > status.total_rows) {
             setFileNote(
               t("reporting.viewer.export_cut_off", {
@@ -373,7 +368,7 @@ export function ReportViewerPage(): JSX.Element {
         />
       )}
       {payload !== null && chartKind !== null && (
-        <ReportChart payload={payload} kind={chartKind} title={title} />
+        <ReportCharts payload={payload} kind={chartKind} title={title} />
       )}
       {typeof singleFigure === "number" ||
       (typeof singleFigure === "string" &&

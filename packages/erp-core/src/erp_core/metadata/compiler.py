@@ -106,6 +106,7 @@ __all__ = [
     "compute_etag",
     "customization_fingerprint",
     "enabled_patch_modules",
+    "get_compiled_entities",
     "get_compiled_entity",
     "invalidate_all_cached",
     "invalidate_cached_entity",
@@ -517,7 +518,14 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise errors.ValidationError(f"{source}: custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter", "personal_data"):
+    for flag in (
+        "required",
+        "read_only",
+        "in_list_view",
+        "in_filter",
+        "ignore_user_permissions",
+        "personal_data",
+    ):
         if flag in payload and type(payload[flag]) is not bool:
             raise errors.ValidationError(
                 f"{source}: custom_field {name!r} {flag!r} must be true or false"
@@ -528,11 +536,19 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
         "label": label if isinstance(label, str) else name,
         "options": dict(options),
     }
+    # The tenant's help text goes where a module field has its own, so that the
+    # form shows and translates both the same way.
+    description = payload.get("description")
+    if isinstance(description, str) and description.strip():
+        definition["options"]["help"] = description
     for key in (
         "required",
         "read_only",
         "in_list_view",
         "in_filter",
+        # Whoever adds custom fields (Tenant Admin) may also delete any User
+        # Permission, so the opt-out gives away nothing they could not.
+        "ignore_user_permissions",
         "personal_data",
         "depends_on",
         "target",
@@ -1766,6 +1782,37 @@ async def _fetch_customization_rows(
     return [_row_dict(row) for row in records]
 
 
+async def _fetch_tenant_customization_rows(
+    connection: EngineConnection, *, tenant_id: UUID, entity_keys: Collection[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The rows of :func:`_fetch_customization_rows` for many entities at once."""
+    records = await connection.fetch(
+        "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
+        " from meta.customization where tenant_id = $1 order by created_at, id",
+        tenant_id,
+    )
+    with_table: dict[str, set[str]] = {}
+    if any(record["kind"] == _PROPERTY_OVERRIDE_KIND for record in records):
+        # The row types of every entity, as the single lookup asks for those of one.
+        for entity, row_type in await connection.fetch(
+            "select e.key, f ->> 'target' from meta.entity e,"
+            " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
+            " union select p.target, f ->> 'target' from meta.patch p,"
+            " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
+        ):
+            with_table.setdefault(row_type, set()).add(entity)
+    found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
+    for record in records:
+        row = _row_dict(record)
+        parts = str(row["target"]).split(".")
+        keys = {".".join(parts[:length]) for length in range(1, len(parts) + 1)}
+        if row["kind"] == _PROPERTY_OVERRIDE_KIND:
+            keys |= with_table.get(row["target"], set())
+        for key in keys & found.keys():
+            found[key].append(row)
+    return found
+
+
 async def get_compiled_entity(
     tx: EngineTransaction,
     *,
@@ -1791,10 +1838,55 @@ async def get_compiled_entity(
     :class:`MetadataCompileError` for any other layer failure.
     """
     connection = tx.connection
-    version = await _fetch_version(connection)
-    customization_rows = await _fetch_customization_rows(
-        connection, tenant_id=tenant_id, entity_key=entity_key
+    return await _compiled_with(
+        connection,
+        tenant_id=tenant_id,
+        entity_key=entity_key,
+        version=await _fetch_version(connection),
+        customization_rows=await _fetch_customization_rows(
+            connection, tenant_id=tenant_id, entity_key=entity_key
+        ),
+        module_order=module_order,
+        skip_customization_ids=skip_customization_ids,
     )
+
+
+async def get_compiled_entities(
+    tx: EngineTransaction, *, tenant_id: UUID, entity_keys: Collection[str]
+) -> dict[str, CompiledEntity]:
+    """The compiled documents of many entities, with two queries for all cached ones.
+
+    Only an entity that changed since it was last asked for is compiled anew,
+    with the queries that takes.
+    """
+    connection = tx.connection
+    version = await _fetch_version(connection)
+    rows = await _fetch_tenant_customization_rows(
+        connection, tenant_id=tenant_id, entity_keys=entity_keys
+    )
+    compiled: dict[str, CompiledEntity] = {}
+    for key in entity_keys:
+        compiled[key], _ = await _compiled_with(
+            connection,
+            tenant_id=tenant_id,
+            entity_key=key,
+            version=version,
+            customization_rows=rows[key],
+        )
+    return compiled
+
+
+async def _compiled_with(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    entity_key: str,
+    version: int,
+    customization_rows: list[dict[str, Any]],
+    module_order: Sequence[str] | None = None,
+    skip_customization_ids: Sequence[Any] | None = None,
+) -> tuple[CompiledEntity, str]:
+    """:func:`get_compiled_entity` from the version and rows the cache depends on."""
     skipped = {str(item) for item in (skip_customization_ids or ())}
     live_rows: list[dict[str, Any]] = []
     for row in customization_rows:

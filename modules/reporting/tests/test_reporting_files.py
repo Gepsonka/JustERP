@@ -8,6 +8,8 @@ The storage is a set of keys here: what is in it still exists.
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -16,7 +18,9 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from botocore.exceptions import ClientError, EndpointConnectionError
 from erp_core import errors
+from erp_core.i18n.catalog import LocalizedText
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.activation import EnablePlan
 from erp_core.modules.lifecycle import apply_enable_plan
@@ -38,6 +42,13 @@ class Storage:
         self.broken = False
         self.locked: set[str] = set()
 
+    def head_object(self, **request: Any) -> dict[str, Any]:
+        if self.broken:
+            raise EndpointConnectionError(endpoint_url="http://s3.example")
+        if request["Key"] not in self.keys:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": 1}
+
     def delete_objects(self, **request: Any) -> dict[str, Any]:
         keys = {item["Key"] for item in request["Delete"]["Objects"]}
         if self.broken:
@@ -57,6 +68,7 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> Storage:
         jobs, "upload_result_bytes", lambda _s, key, *_a, **_k: bucket.keys.add(key)
     )
     monkeypatch.setattr(exports, "get_s3_client", lambda *_a, **_k: bucket)
+    monkeypatch.setattr("erp_core.storage.get_s3_client", lambda *_a, **_k: bucket)
     return bucket
 
 
@@ -98,7 +110,7 @@ async def _clean_up(db: asyncpg.Connection, tenant_id: UUID) -> None:
 async def _content(db: asyncpg.Connection, run_id: UUID) -> list[Any]:
     """Everything that is kept of the report itself."""
     row = await db.fetchrow(
-        "SELECT params::text, definition::text, shown::text, error"
+        "SELECT params::text, definition::text, shown::text, failure::text"
         " FROM reporting.run_content WHERE run_id = $1",
         run_id,
     )
@@ -426,7 +438,8 @@ _NO_EXPORT = {"right": "export", "entity": "t99.Widget"}
             errors.PermissionDenied(
                 "Forbidden", code="forbidden", params={"right": "export", "entity": "t99.Widget"}
             ),
-            "t99.Widget",
+            # The key of a record type tells a person nothing.
+            "nincs meg a jelentéshez szükséges",
         ),
         (errors.NotFound("Unknown report 7"), "már nem érhető el"),
         (errors.IntegrationError("no answer from 10.0.0.7"), "A jelentés nem készült el"),
@@ -461,7 +474,7 @@ async def test_a_failed_report_says_why_in_the_persons_language(
     answer = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()
     assert answer["status"] == "failed"
     assert told in answer["error"]
-    for internal in ("10.0.0.7", "Invalid", "Unknown", "access"):
+    for internal in ("10.0.0.7", "Invalid", "Unknown", "access", "t99."):
         assert internal not in answer["error"]
 
 
@@ -481,3 +494,54 @@ async def test_a_report_the_database_gives_up_on_is_failed(
     assert outcome["status"] == "failed"
     answer = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()
     assert answer["error"].startswith("The report took too long.")
+
+
+async def test_a_failure_is_told_in_the_language_of_whoever_reads_it(
+    seed: dict[str, Any], db: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run keeps a code and its values, so nothing is written in one language."""
+    member = seed["tenant_a"]
+
+    def _refuse(*_args: Any, **_kwargs: Any) -> None:
+        params = {"count": 2, "name": LocalizedText("Widget")}
+        raise errors.ValidationError("x", code="reporting.error.no_fields", params=params)
+
+    monkeypatch.setattr(jobs, "upload_result_bytes", _refuse)
+    app = app_for(member)
+    run_id = await _order(app)
+    await _run_handler(db, member["tenant_id"], run_id)
+    kept = await db.fetchval(
+        "SELECT failure FROM reporting.run_content WHERE run_id = $1", UUID(str(run_id))
+    )
+    assert json.loads(kept) == {
+        "code": "reporting.error.no_fields",
+        "params": {"count": 2, "name": "Widget"},
+    }
+    told = {}
+    for language in ("en", "hu"):
+        await db.execute(
+            "UPDATE core.tenant SET default_language = $2 WHERE id = $1",
+            member["tenant_id"],
+            language,
+        )
+        told[language] = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()["error"]
+    assert told["en"].startswith("This report has no fields.")
+    assert told["hu"].startswith("Ebben a jelentésben nincsenek mezők.")
+
+
+async def test_a_slow_storage_does_not_hold_up_the_worker(
+    seed: dict[str, Any], db: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = seed["tenant_a"]
+    run_id = await _order(app_for(member))
+    free = threading.Event()
+
+    def _waits(*_args: Any, **_kwargs: Any) -> None:
+        assert free.wait(20), "the event loop stood still"
+
+    monkeypatch.setattr(jobs, "upload_result_bytes", _waits)
+    working = asyncio.create_task(_run_handler(db, member["tenant_id"], run_id))
+    await asyncio.sleep(0.5)
+    free.set()  # Only another task can do this.
+    outcome, _features = await working
+    assert outcome["status"] == "done"

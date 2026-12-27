@@ -3433,7 +3433,7 @@
       },
       "MatrixCellSave": {
         "additionalProperties": false,
-        "description": "Save one cell: the full 14-right grant for a role x level x owner.",
+        "description": "Save one cell: the full 12-right grant for a role x level x owner.",
         "properties": {
           "entity": {
             "title": "Entity",
@@ -3879,6 +3879,29 @@
             ],
             "title": "Available Until"
           },
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "entity_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Key"
+          },
           "format": {
             "anyOf": [
               {
@@ -3918,6 +3941,17 @@
               }
             ],
             "title": "Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
           },
           "problem": {
             "anyOf": [
@@ -4837,6 +4871,12 @@
           },
           "module": {
             "title": "Module",
+            "type": "string"
+          },
+          "module_label": {
+            "default": "",
+            "description": "The module's name in the caller's language.",
+            "title": "Module Label",
             "type": "string"
           }
         },

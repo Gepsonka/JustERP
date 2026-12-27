@@ -11,7 +11,7 @@ from erp_core import errors
 from erp_core.i18n import module_translate
 from erp_core.sdk import EngineHandle, list_documents
 from erp_core.sdk.files import FileLink, FilePosition, FileState, FinishedFile
-from erp_core.storage import s3_settings_from_env
+from erp_core.storage import require_stored, s3_settings_from_env
 
 from erp_printing.access import may_still_see
 from erp_printing.files import download_url
@@ -85,7 +85,9 @@ class PrintFiles:
             )
         ):
             raise errors.NotFound(f"unknown print {file_id}")
-        return FileLink(download_url(s3_settings_from_env(), row["file_key"]))
+        settings = s3_settings_from_env()
+        await require_stored(settings, row["file_key"])
+        return FileLink(download_url(settings, row["file_key"]))
 
     async def repeat(self, engine: EngineHandle, file_id: UUID, *, language: str) -> None:
         """Never offered: a document is printed again from its own page."""
@@ -127,6 +129,7 @@ def _file(row: Mapping[str, Any], names: Mapping[UUID, str], language: str) -> F
         kind=text(f"printing.files.{row['mode']}", count=row["total"]),
         state=_STATES[row["status"]],
         entity_key=row["entity_key"],
+        document_id=row["document_id"] if row["document_id"] in names else None,
         name=names.get(row["document_id"]),
         format="zip" if row["mode"] == "zip" else "pdf",
         problem=text(f"printing.jobs.error.{row['error']}") if row["error"] else None,

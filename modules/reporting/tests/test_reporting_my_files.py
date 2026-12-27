@@ -11,7 +11,7 @@ import asyncpg
 import pytest
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.sdk import TenantConnection
-from erp_core.storage import S3Settings
+from erp_core.storage import S3Settings, get_s3_client
 from erp_reporting import exports, runs, service
 from fastapi import FastAPI
 from reporting_helpers import WIDGET, app_for, make_widget
@@ -101,10 +101,7 @@ async def test_a_report_file_goes_with_the_right_to_export(
 ) -> None:
     tenant_id = seed["tenant_a"]["tenant_id"]
     await _enable(db, tenant_id)
-    settings = S3Settings(
-        endpoint_url="http://s3.example", region="x", bucket="b", access_key="k", secret_key="s"
-    )
-    monkeypatch.setattr(runs, "s3_settings_from_env", lambda: settings)
+    monkeypatch.setattr(runs, "s3_settings_from_env", lambda: _SETTINGS)
     monkeypatch.setattr(exports, "get_s3_client", _get_real_client)
     app = _app(seed["tenant_a"])
     run_id = await _order(app, entity_key=WIDGET, definition=_definition())
@@ -173,7 +170,105 @@ async def test_an_expired_or_failed_report_says_so(
     assert file["problem"].startswith("The report could not be made.")
 
 
-def _get_real_client(settings: S3Settings) -> Any:
-    from erp_core.storage import get_s3_client
+async def test_the_page_shows_nobody_the_files_of_others(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    """The run routes let an administrator fetch any file; the page is one's own."""
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    await _enable(db, tenant_id)
+    seller = _app(seed["seller"], ("Tenant Admin",))
+    run_id = await _order(seller, entity_key=WIDGET, definition=_definition())
+    await _run_handler(db, tenant_id, run_id)
+    admin = _app(seed["tenant_a"])
+    assert await _files(admin) == []
+    assert (await _request(admin, "GET", f"{RUNS}/{run_id}")).status_code == 200
+    base = f"{MY_FILES}/reporting/{run_id}"
+    assert (await _request(admin, "GET", f"{base}/download")).status_code == 404
+    assert (await _request(admin, "POST", f"{base}/repeat")).status_code == 404
 
+
+async def test_a_file_the_storage_lost_is_told_in_the_app(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    await _enable(db, tenant_id)
+    monkeypatch.setattr(runs, "s3_settings_from_env", lambda: _SETTINGS)
+    app = _app(seed["tenant_a"])
+    run_id = await _order(app, entity_key=WIDGET, definition=_definition())
+    await _run_handler(db, tenant_id, run_id)
+    storage.keys.clear()
+    for path in (f"{MY_FILES}/reporting/{run_id}/download", f"{RUNS}/{run_id}/download"):
+        lost = await _request(app, "GET", path)
+        assert lost.status_code == 404
+        assert lost.json()["details"] == {"reason": "file_missing"}
+        storage.broken = True
+        assert (await _request(app, "GET", path)).status_code == 503
+        storage.broken = False
+
+
+async def test_a_cut_off_file_says_so_on_the_page(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    await _enable(db, tenant_id)
+    app = _app(seed["tenant_a"])
+    run_id = await _order(app, entity_key=WIDGET, definition=_definition())
+    await _run_handler(db, tenant_id, run_id)
+    assert (await _files(app))[0]["note"] is None
+    count = "UPDATE reporting.report_run SET total_rows = $2, found_rows = $3 WHERE id = $1"
+    await db.execute(count, run_id, 5000, 7000)
+    assert (await _files(app))[0]["note"] == "It has 5,000 of 7,000 records."
+
+
+async def test_a_report_deleted_or_closed_while_its_file_waits_says_so(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    await _enable(db, tenant_id)
+    app = _app(seed["tenant_a"])
+    values = {
+        "title": "Passing",
+        "kind": "builder",
+        "entity_key": WIDGET,
+        "definition": _definition(),
+        "allowed_roles": [],
+    }
+    report_id = await _create_saved_report(app, values)
+    run_id = await _order(app, report_id=str(report_id))
+    gone = await _request(
+        app, "DELETE", f"/api/v1/resource/reporting.Report/{report_id}", {"version": 1}
+    )
+    assert gone.status_code < 300, gone.text
+    await _run_handler(db, tenant_id, run_id)
+    [file] = await _files(app)
+    assert (file["state"], file["repeatable"]) == ("failed", False)
+    assert "no longer exists" in file["problem"]
+
+    closed = await _create_saved_report(app, {**values, "title": "Closed"})
+    run_id = await _order(app, report_id=str(closed))
+    await db.execute("DELETE FROM core.user_role WHERE user_id = $1", seed["tenant_a"]["user_id"])
+    await _run_handler(db, tenant_id, run_id)
+    file = (await _files(app))[0]
+    assert file["problem"] == "You no longer have the rights this report needs."
+
+
+async def test_a_report_without_fields_is_not_told_as_one_that_was_changed(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    refused = await _request(
+        _app(seed["tenant_a"]),
+        "POST",
+        RUNS,
+        {"kind": "export", "format": "csv", "entity_key": WIDGET, "definition": {"fields": []}},
+    )
+    assert refused.status_code == 400
+    assert refused.json()["detail"].startswith("This report has no fields.")
+
+
+_SETTINGS = S3Settings(
+    endpoint_url="http://s3.example", region="x", bucket="b", access_key="k", secret_key="s"
+)
+
+
+def _get_real_client(settings: S3Settings) -> Any:
     return get_s3_client(settings)

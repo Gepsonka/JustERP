@@ -5,7 +5,8 @@
 -- checksummed and never edited.
 
 -- What a run was asked for and what its file shows moves to a table without
--- change history (#524). An expired run has none.
+-- change history (#524). An expired run has none. Why a run failed is kept as a
+-- code from now on, so a failure of before only says that it failed.
 
 SET LOCAL lock_timeout = '5s';
 
@@ -23,15 +24,15 @@ CREATE TABLE reporting.run_content (
     params JSONB DEFAULT '{}' NOT NULL,
     definition JSONB DEFAULT '{}' NOT NULL,
     shown JSONB DEFAULT '{}' NOT NULL,
-    error TEXT,
+    failure JSONB,
     CONSTRAINT run_content_pkey PRIMARY KEY (tenant_id, run_id),
     CONSTRAINT ck_run_content_definition_object CHECK (jsonb_typeof(definition) = 'object'),
     CONSTRAINT ck_run_content_params_object CHECK (jsonb_typeof(params) = 'object'),
     CONSTRAINT ck_run_content_shown_object CHECK (jsonb_typeof(shown) = 'object')
 );
 
-INSERT INTO reporting.run_content (tenant_id, run_id, params, definition, shown, error)
-SELECT tenant_id, id, params, definition, shown, error
+INSERT INTO reporting.run_content (tenant_id, run_id, params, definition, shown)
+SELECT tenant_id, id, params, definition, shown
 FROM reporting.report_run
 WHERE status <> 'expired';
 

@@ -52,6 +52,9 @@ class FinishedFile:
     state: FileState
     #: The record type it shows; the page adds the type's name.
     entity_key: str | None = None
+    #: The one record it shows, if the person may read it. A failed file that
+    #: can't be repeated leads there, or to the list of ``entity_key``.
+    document_id: UUID | None = None
     #: What tells it from the others, for example the name of the report.
     name: str | None = None
     #: The ending of the file, for example ``csv``.
@@ -60,6 +63,8 @@ class FinishedFile:
     available_until: datetime | None = None
     #: Why it failed.
     problem: str | None = None
+    #: What to know about a finished one, for example that it was cut off.
+    note: str | None = None
     #: Whether :meth:`FileSource.repeat` can make it anew.
     repeatable: bool = False
 
@@ -82,23 +87,27 @@ class FileLink:
 
 @runtime_checkable
 class FileSource(Protocol):
-    """The files of one module. ``engine`` acts for the person who asks."""
+    """The files of one module. ``engine`` acts for the person who asks.
+
+    Everybody gets their own files here, administrators too.
+    """
 
     async def recent(
         self, engine: EngineHandle, *, language: str, before: FilePosition | None, limit: int
     ) -> Sequence[FinishedFile]:
         """The person's own files, the newest first, at most ``limit``.
 
-        Only their own, whatever their role. ``before`` continues a list: only
-        files whose ``(made_at, id)`` is smaller.
+        ``before`` continues a list: only files whose ``(made_at, id)`` is
+        smaller. Only read: what this writes or sets is undone, and an answer
+        that takes seconds is not waited for.
         """
         ...
 
     async def fetch(self, engine: EngineHandle, file_id: UUID) -> FileContent | FileLink:
         """The file, after the same checks as every other way to it.
 
-        ``NotFound`` when it isn't theirs, isn't there, or shows something they
-        may not see any more.
+        ``NotFound`` when somebody else asked for it, when it isn't there, or
+        shows something they may not see any more.
         """
         ...
 
@@ -106,6 +115,6 @@ class FileSource(Protocol):
         """Make it anew from the records of now, with the rights of now.
 
         Only called for what :attr:`FinishedFile.repeatable` offers, but the
-        file may have expired since: ``NotFound`` then.
+        file may have expired since: ``NotFound`` then, and for somebody else's.
         """
         ...

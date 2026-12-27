@@ -3,57 +3,30 @@
 from __future__ import annotations
 
 import asyncio
-import base64
 import functools
 import json
 import logging
-import time
-from collections.abc import Callable
 from pathlib import Path
 from typing import Any
-from uuid import UUID, uuid4
+from uuid import uuid4
 
 import httpx
 import pytest
-from erp_mcp import documents, server
-from erp_mcp.api import ConnectionSettings, ErpApi, ErpApiError, load_settings
+from erp_mcp import connection, documents, server
+from erp_mcp.api import ErpApi
+from erp_mcp.errors import ErpApiError
 from erp_mcp.server import mcp
+from erp_mcp.settings import ConnectionSettings, load_settings
+from erp_mcp.sign_in import FinishedToken
 from mcp.server.fastmcp.exceptions import ToolError
+from mcp_scripted import TENANT, ScriptedApi, make_token
 
-TENANT = uuid4()
 OTHER_TENANT = uuid4()
 DOCUMENT_ID = uuid4()
 ENTITY = "sales.SalesOrder"
 
 READ_TOOLS = {"doc_describe", "doc_list", "doc_get"}
 CHANGING_TOOLS = {"doc_update", "doc_submit", "doc_cancel", "doc_workflow_action"}
-
-
-def make_token(**claims: Any) -> str:
-    """An unsigned token: the MCP server reads claims, only the API verifies them."""
-    payload = {"tenant_id": str(TENANT), "exp": int(time.time()) + 300, **claims}
-
-    def encode(part: dict[str, Any]) -> str:
-        return base64.urlsafe_b64encode(json.dumps(part).encode()).rstrip(b"=").decode()
-
-    return f"{encode({'alg': 'ES256'})}.{encode(payload)}.c2lnbmF0dXJl"
-
-
-class ScriptedApi:
-    """Answers with ``answer`` and records what was sent."""
-
-    def __init__(self, answer: Callable[[httpx.Request], httpx.Response]) -> None:
-        self.requests: list[httpx.Request] = []
-        self._answer = answer
-        self.token = make_token()
-
-    def __call__(self, request: httpx.Request) -> httpx.Response:
-        self.requests.append(request)
-        return self._answer(request)
-
-    def client(self, tenant_id: UUID = TENANT) -> ErpApi:
-        settings = ConnectionSettings("https://erp.test", self.token)
-        return ErpApi(settings, tenant_id, transport=httpx.MockTransport(self))
 
 
 def answering(status: int = 200, body: Any = None, **headers: str) -> ScriptedApi:
@@ -67,15 +40,20 @@ def failing(error: type[httpx.HTTPError]) -> ScriptedApi:
     return ScriptedApi(fail)
 
 
+@pytest.fixture(autouse=True)
+def _no_waits(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(connection, "RETRY_WAITS", (0.0, 0.0))
+
+
 async def create(api: ScriptedApi, key: str = "order-1234") -> dict[str, Any]:
     return await documents.create_document(
         api.client(), ENTITY, {"b": 1, "a": 2}, idempotency_key=key
     )
 
 
-async def update(api: ScriptedApi) -> dict[str, Any]:
+async def update(api: ScriptedApi, version: int = 3) -> dict[str, Any]:
     return await documents.update_document(
-        api.client(), ENTITY, DOCUMENT_ID, version=3, values={"notes": "x"}
+        api.client(), ENTITY, DOCUMENT_ID, version=version, values={"notes": "x"}
     )
 
 
@@ -98,7 +76,7 @@ def test_a_renewed_token_file_is_picked_up(tmp_path: Path) -> None:
     env = {"ERP_API_URL": "https://erp.test", "ERP_API_TOKEN_FILE": str(file)}
     for token in (make_token(), make_token(exp=1)):
         file.write_text(f"{token}\n")
-        assert load_settings(env).token == token
+        assert load_settings(env).credentials == token
 
 
 @pytest.mark.parametrize(
@@ -174,7 +152,8 @@ async def test_proxy_variables_do_not_divert_a_local_token(
         proxy_port = proxy.sockets[0].getsockname()[1]
         monkeypatch.setenv("HTTP_PROXY", f"http://127.0.0.1:{proxy_port}")
         url = f"http://127.0.0.1:{api.sockets[0].getsockname()[1]}"
-        client = ErpApi(ConnectionSettings(url, make_token()), TENANT)
+        token = make_token()
+        client = ErpApi(ConnectionSettings(url, token), FinishedToken(token), TENANT)
         assert await client.get("/api/v1/x") == {"from": "api"}
 
 
@@ -185,10 +164,12 @@ async def test_another_tenant_is_refused_before_anything_is_sent() -> None:
     assert api.requests == []
 
 
-def test_a_token_without_a_tenant_is_refused() -> None:
-    settings = ConnectionSettings("https://erp.test", make_token(tenant_id=None))
+async def test_a_token_without_a_tenant_is_refused_before_anything_is_sent() -> None:
+    api = answering()
+    api.token = make_token(tenant_id=None)
     with pytest.raises(ErpApiError, match="not bound to a tenant"):
-        ErpApi(settings, TENANT)
+        await documents.get_document(api.client(), ENTITY, DOCUMENT_ID)
+    assert api.requests == []
 
 
 async def test_a_redirect_is_not_followed() -> None:
@@ -289,10 +270,11 @@ async def test_a_create_sends_its_key_and_the_same_bytes_every_time() -> None:
     assert first.content == second.content
 
 
-async def test_a_repeated_action_reuses_its_key_only_for_the_same_version() -> None:
+@pytest.mark.parametrize("change", [submit, update])
+async def test_a_repeated_change_reuses_its_key_only_for_the_same_version(change: Any) -> None:
     api = answering(200, {"id": "1"})
     for version in (3, 3, 4):
-        await submit(api, version)
+        await change(api, version)
     first, repeated, later = [request.headers["Idempotency-Key"] for request in api.requests]
     assert first == repeated != later
     assert len(first) <= 128

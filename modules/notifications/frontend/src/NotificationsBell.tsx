@@ -1,4 +1,4 @@
-import { useFeature } from "@justerp/engine";
+import { MY_FILES_KEY, useFeature } from "@justerp/engine";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -8,6 +8,7 @@ import {
   DropdownMenuTrigger,
   toast,
 } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { Bell } from "lucide-react";
 import type { JSX } from "react";
 import { useNavigate } from "react-router-dom";
@@ -40,6 +41,7 @@ export function NotificationsBell(): JSX.Element | null {
 
 function NotificationsBellMenu(): JSX.Element {
   const navigate = useNavigate();
+  const queryClient = useQueryClient();
   const unread = useUnreadCount();
   const preview = useNotifications(false);
   const markAll = useMarkAllNotificationsRead();
@@ -83,7 +85,11 @@ function NotificationsBellMenu(): JSX.Element {
         {rows.map((item) => (
           <DropdownMenuItem
             key={item.id}
-            onSelect={() => navigate(notificationTarget(item))}
+            onSelect={() => {
+              // Going to the page one is on doesn't read it again.
+              if (item.link_page) void queryClient.invalidateQueries({ queryKey: MY_FILES_KEY });
+              void navigate(notificationTarget(item));
+            }}
             className="flex-col items-start gap-0.5"
           >
             <span className="w-full truncate font-medium">

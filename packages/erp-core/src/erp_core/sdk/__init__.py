@@ -90,6 +90,8 @@ Surface:
 - **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
   language they read, what their screens call the choices of a field, and a
   refusal in their words;
+- **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
+  and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -252,7 +254,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.17.0"
+SDK_VERSION = "1.20.0"
 
 
 # ---------------------------------------------------------------------------

@@ -19,6 +19,10 @@ server-side: ``SCREEN`` or ``FILE`` say how many rows and groups, and there are
 at most ``BUILDER_MAX_MEASURES`` measures and a ``BUILDER_TIMEOUT_MS`` statement
 timeout per run. Amounts stay ``Decimal``: who shows or writes them makes text
 of them.
+
+Amounts are never added up across currencies (:mod:`erp_reporting.currencies`):
+as soon as a measure is an amount whose rows name their currency, a group has a
+line per currency. The limits and "Other" go on counting groups.
 """
 
 from __future__ import annotations
@@ -35,12 +39,15 @@ from erp_core.sdk import EngineHandle, ReadSpec, ensure_any_grant, permission_bu
 from erp_core.sdk.language import choice_labels
 from erp_core.sdk.query import (
     OTHER_KEY,
+    AmountCurrency,
     aggregate_sql,
+    amount_currency,
     check_identifier,
     compile_list_filter,
     filter_fields,
     link_labels,
     offset_placeholders,
+    places_sql,
     qualified,
     read_spec,
     readable_names,
@@ -54,6 +61,14 @@ from erp_core.sdk.query import (
     strip_unreadable,
 )
 
+from erp_reporting.currencies import (
+    MAX_CURRENCIES,
+    bound,
+    heading,
+    in_use,
+    measure_name,
+    of_measures,
+)
 from erp_reporting.exports import EXPORT_MAX_ROWS
 from erp_reporting.groups import bucket_label, in_order, label, report_text
 from erp_reporting.query_reports import cell_value
@@ -82,6 +97,7 @@ class Bounds:
     """How much of a report is read at most."""
 
     #: Rows of a table whose definition sets no limit, and the most it may set.
+    #: A grouped report has at most as many lines, one per group and currency.
     usual_rows: int
     rows: int
     #: Groups with a line of their own; the rest is added up in one more.
@@ -108,7 +124,14 @@ def validate_builder_definition(definition: Any, bounds: Bounds = SCREEN) -> dic
     if not isinstance(definition, dict):
         raise _definition_error("Report definition must be an object")
     fields = definition.get("fields", [])
-    if not isinstance(fields, list) or not fields or len(fields) > 100:
+    if fields == []:
+        message = "This report has no fields. Open it and choose at least one."
+        raise errors.ValidationError(
+            message,
+            field_errors=[{"field": "definition", "message": message}],
+            code="reporting.error.no_fields",
+        )
+    if not isinstance(fields, list) or len(fields) > 100:
         raise _definition_error("Report definition needs 1..100 'fields'")
     for name in fields:
         if not isinstance(name, str) or not name or len(name) > 300:
@@ -176,9 +199,7 @@ async def run_builder(
     cleaned = validate_builder_definition(definition, bounds)
     await engine.tx.connection.execute(f"SET LOCAL statement_timeout = '{BUILDER_TIMEOUT_MS}ms'")
     if cleaned["group_by"] is not None:
-        return await _run_grouped(
-            engine, entity_key, cleaned, language=language, most=bounds.groups
-        )
+        return await _run_grouped(engine, entity_key, cleaned, language=language, bounds=bounds)
     return await _run_table(engine, entity_key, cleaned)
 
 
@@ -295,9 +316,15 @@ async def _run_table(
         params.extend(value_params)
         linked[alias] = name
 
-    sort = await resolve_sort(engine, bundle=bundle, grants=grants, order_by=cleaned["sort"])
-    order_clause = offset_placeholders(sort.order_sql, len(params))
-    params.extend(sort.expr_params)
+    order_clause, currency = await _order(engine, bundle, grants, cleaned["sort"], params)
+    names = list(cleaned["fields"])
+    if currency is not None and currency.field not in names:
+        sorted_by = cleaned["sort"].removeprefix("-")
+        select_list += f', {bound(currency, params)[0]} AS "_ccy"'
+        params.extend(currency.params)
+        linked["_ccy"] = _unused(heading(currency), names)
+        place = names.index(sorted_by) + 1 if sorted_by in names else len(names)
+        names.insert(place, linked["_ccy"])
     params.append(cleaned["limit"] + 1)
     rows = await engine.tx.connection.fetch(
         f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'
@@ -326,7 +353,7 @@ async def _run_table(
                 for name, value in document.items()
             }
         )
-    columns = [{"name": name, "label": name} for name in cleaned["fields"]]
+    columns = [{"name": name, "label": name} for name in names]
     return {
         "entity": entity_key,
         "columns": columns,
@@ -335,6 +362,33 @@ async def _run_table(
         "total": len(items),
         "total_rows": total_rows,
     }
+
+
+async def _order(
+    engine: EngineHandle,
+    bundle: ReadSpec,
+    grants: PermissionBundle,
+    order_by: str | None,
+    params: list[Any],
+) -> tuple[str, AmountCurrency | None]:
+    """The order of a table, whose values it adds to ``params``.
+
+    5 EUR is neither more nor less than 1000 HUF, so amounts are sorted within
+    their currency. It is returned to be shown, or nobody would understand the
+    order; not the one of a linked document, which may be one the report only
+    sorts by and does not show.
+    """
+    sort = await resolve_sort(engine, bundle=bundle, grants=grants, order_by=order_by)
+    order = offset_placeholders(sort.order_sql, len(params))
+    params.extend(sort.expr_params)
+    if order_by is None:
+        return order, None
+    name = order_by.strip().removeprefix("-") if sort.is_dot else str(sort.column)
+    currency = await amount_currency(engine, bundle=bundle, grants=grants, name=name)
+    if currency is None or currency.kind != "field":
+        return order, None
+    sql, params[:] = bound(currency, params)
+    return f"{sql} ASC NULLS LAST, {order}", None if sort.is_dot else currency
 
 
 async def _numeric_columns(engine: EngineHandle, bundle: ReadSpec, names: list[str]) -> set[str]:
@@ -366,13 +420,19 @@ def _amount(value: Any) -> Any:
 
 
 async def _run_grouped(
-    engine: EngineHandle, entity_key: str, cleaned: dict[str, Any], *, language: str, most: int
+    engine: EngineHandle,
+    entity_key: str,
+    cleaned: dict[str, Any],
+    *,
+    language: str,
+    bounds: Bounds,
 ) -> dict[str, Any]:
     """Group visible rows and reduce each group (aggregate path).
 
-    ``most`` groups get a line of their own: the newest periods, else the
-    largest groups by the first measure, as on the cards of the start page.
-    All others are added up in the line "Other".
+    ``bounds.groups`` groups get a line of their own: the newest periods, else
+    the largest groups by the first measure, as on the cards of the start page.
+    All others are added up in the line "Other". With amounts in several
+    currencies a group, and "Other", have a line for each (:func:`_split_lines`).
     """
     bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key, alias=_BASE)
     spec = bundle.spec
@@ -405,31 +465,29 @@ async def _run_grouped(
         reduced = aggregate_sql(measure, value[0] if value else None)[0]
         selects.append(_average_sql(reduced) if measure == "avg" else reduced)
     select_list = ", ".join(f"{part} AS v{i}" for i, part in enumerate(selects))
+    currencies = await of_measures(engine, bundle=bundle, grants=grants, asked=asked)
     clauses, params = await _base_where(
         engine, bundle=bundle, grants=grants, entity_key=entity_key, filters=cleaned["filters"]
     )
     where = " AND ".join(clauses)
-    # The records without a date come first, or a limit would cut them off
-    # unseen. They take none of the places.
-    order = "1 DESC NULLS FIRST" if is_date else "2 DESC NULLS LAST, 1 ASC NULLS LAST"
-    # NOTE: no user input reaches SQL here: the group expression comes
-    # from the aggregate resolver (quoted identifiers from metadata) and
-    # every value travels as a bound parameter.
-    rows = await engine.tx.connection.fetch(
-        f'SELECT {group_expr} AS gkey, {select_list} FROM {qualified(bundle)} AS "_base"'
-        f' WHERE "_base".tenant_id = $1 AND {where}'
-        f" GROUP BY 1 ORDER BY {order}"
-        f" LIMIT ${len(params) + 1}",
-        *params,
-        most + 2,
+    question = _Question(
+        bundle=bundle,
+        where=where,
+        params=params,
+        group_expr=group_expr,
+        is_date=is_date,
+        select_list=select_list,
+        measure=str(asked[0].get("measure", "count")),
+        by_amount=currencies.kinds[0] == "field",
     )
-    places = most + 1 if is_date and rows and rows[0]["gkey"] is None else most
-    kept = rows[:places]
-    overflow = len(rows) > places
-    if is_date:
-        groups = _periods(kept, bucket=group_type, language=language)
+    if currencies.split is None:
+        lines = await _whole_lines(engine, question, bounds)
     else:
-        keys = [str(row["gkey"]) for row in kept if row["gkey"] is not None]
+        lines = await _split_lines(engine, question, currencies.split, bounds)
+    if is_date:
+        groups = _periods(lines.kept, bucket=group_type, language=language)
+    else:
+        keys = [str(row["gkey"]) for row in lines.kept if row["gkey"] is not None]
         target = next(
             (field.target for field in bundle.entity.fields if field.name == group_by), None
         )
@@ -440,30 +498,20 @@ async def _run_grouped(
             names = (await choice_labels(engine, entity_key, language=language)).get(group_by, {})
         groups = [
             _group(key, label(group_type, key, names, language), row)
-            for row in kept
+            for row in lines.kept
             for key in [None if row["gkey"] is None else str(row["gkey"])]
         ]
         groups.sort(key=lambda group: in_order(group["key"], group["label"]))
-    if overflow:
-        condition, value = _not_among(
-            group_expr, [row["gkey"] for row in kept], is_date=is_date, mark=f"${len(params) + 1}"
-        )
-        rest = await engine.tx.connection.fetchrow(
-            f'SELECT COUNT(*) AS records, {select_list} FROM {qualified(bundle)} AS "_base"'
-            f' WHERE "_base".tenant_id = $1 AND {where}'
-            f" AND {condition}",
-            *params,
-            value,
-        )
+    for rest in lines.others:
         other = _group(OTHER_KEY, report_text("reporting.groups.other", language), rest)
         groups.append({**other, "other": True, "records": int(rest["records"])})
-    total_rows = await engine.tx.connection.fetchval(
-        f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
-        f' WHERE "_base".tenant_id = $1 AND {where}',
-        *params,
-    )
     measures = [
-        {"measure": str(item.get("measure", "count")), "field": item.get("field")} for item in asked
+        {
+            "measure": str(item.get("measure", "count")),
+            "field": item.get("field"),
+            **({} if kind is None else {"currency": kind}),
+        }
+        for item, kind in zip(asked, currencies.kinds, strict=True)
     ]
     return {
         "entity": entity_key,
@@ -471,16 +519,149 @@ async def _run_grouped(
         "bucket": group_type if is_date else None,
         "measures": measures,
         "groups": groups,
-        **_as_table(group_by, measures, groups),
-        "truncated": overflow,
-        "total_rows": int(total_rows or 0),
+        **({} if lines.currencies is None else {"currencies": lines.currencies}),
+        **_as_table([group_by, heading(currencies.split)], measures, groups, language=language),
+        "truncated": bool(lines.others),
+        "total_rows": lines.total_rows,
     }
 
 
+@dataclass(frozen=True, slots=True)
+class _Question:
+    """What a grouped report asks the database for."""
+
+    bundle: ReadSpec
+    where: str
+    params: list[Any]
+    group_expr: str
+    is_date: bool
+    #: The measures as ``v0``, ``v1``, ...; ``measure`` is what the first one does.
+    select_list: str
+    measure: str
+    #: Whether the first measure has a currency per row.
+    by_amount: bool
+
+
+@dataclass(frozen=True, slots=True)
+class _Lines:
+    """The answer: the lines of the groups that have some, and what is left added up."""
+
+    kept: list[Any]
+    others: list[Any]
+    total_rows: int
+    #: For a report split by currency, all it has.
+    currencies: list[dict[str, Any]] | None = None
+
+
+async def _whole_lines(engine: EngineHandle, asked: _Question, bounds: Bounds) -> _Lines:
+    """One line per group."""
+    bundle, where, params, most = asked.bundle, asked.where, asked.params, bounds.groups
+    # The records without a date come first, or a limit would cut them off
+    # unseen. They take none of the places.
+    order = "1 DESC NULLS FIRST" if asked.is_date else "2 DESC NULLS LAST, 1 ASC NULLS LAST"
+    # NOTE: no user input reaches SQL here: the group expression comes
+    # from the aggregate resolver (quoted identifiers from metadata) and
+    # every value travels as a bound parameter.
+    rows = await engine.tx.connection.fetch(
+        f"SELECT {asked.group_expr} AS gkey, {asked.select_list}"
+        f' FROM {qualified(bundle)} AS "_base"'
+        f' WHERE "_base".tenant_id = $1 AND {where}'
+        f" GROUP BY 1 ORDER BY {order}"
+        f" LIMIT ${len(params) + 1}",
+        *params,
+        most + 2,
+    )
+    kept = rows[: _places(asked, rows, most)]
+    others: list[Any] = []
+    if len(rows) > len(kept):
+        condition, value = _not_among(asked, kept, mark=f"${len(params) + 1}")
+        others = await engine.tx.connection.fetch(
+            f'SELECT COUNT(*) AS records, {asked.select_list} FROM {qualified(bundle)} AS "_base"'
+            f' WHERE "_base".tenant_id = $1 AND {where}'
+            f" AND {condition}",
+            *params,
+            value,
+        )
+    total_rows = await engine.tx.connection.fetchval(
+        f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
+        f' WHERE "_base".tenant_id = $1 AND {where}',
+        *params,
+    )
+    return _Lines(kept=kept, others=others, total_rows=int(total_rows or 0))
+
+
+async def _split_lines(
+    engine: EngineHandle, asked: _Question, currency: AmountCurrency, bounds: Bounds
+) -> _Lines:
+    """One line per group and currency; a group is shown with all of its lines or not at all.
+
+    Which groups are the largest is said by :func:`erp_core.sdk.query.places_sql`.
+    """
+    bundle, where = asked.bundle, asked.where
+    ccy, params = bound(currency, asked.params)
+    counted = await engine.tx.connection.fetch(
+        f'SELECT {ccy} AS ccy, COUNT(*) AS records FROM {qualified(bundle)} AS "_base"'
+        f' WHERE "_base".tenant_id = $1 AND {where}'
+        f" GROUP BY 1 LIMIT ${len(params) + 1}",
+        *params,
+        MAX_CURRENCIES + 1,
+    )
+    currencies = in_use(counted)
+    placed = places_sql(
+        f"SELECT {asked.group_expr} AS gkey, {ccy} AS ccy, {asked.select_list}"
+        f' FROM {qualified(bundle)} AS "_base"'
+        f' WHERE "_base".tenant_id = $1 AND {where}'
+        " GROUP BY 1, 2",
+        by_date=asked.is_date,
+        measure=asked.measure,
+        split=asked.by_amount,
+    )
+    rows = await engine.tx.connection.fetch(
+        f"SELECT * FROM ({placed}) AS placed WHERE place <= ${len(params) + 1}"
+        f" ORDER BY place LIMIT ${len(params) + 2}",
+        *params,
+        bounds.groups + 2,
+        bounds.rows + 1,
+    )
+    last = _places(asked, rows, bounds.groups)
+    if len(rows) > bounds.rows:  # The last group read may have more lines.
+        last = min(last, rows[-1]["place"] - 1)
+    order = {item["currency"]: index for index, item in enumerate(currencies)}
+    kept = sorted(
+        (row for row in rows if row["place"] <= last),
+        key=lambda row: order.get(row["ccy"], len(order)),
+    )
+    others: list[Any] = []
+    if len(rows) > len(kept):
+        condition, value = _not_among(asked, kept, mark=f"${len(params) + 1}")
+        others = await engine.tx.connection.fetch(
+            f"SELECT {ccy} AS ccy, COUNT(*) AS records, {asked.select_list}"
+            f' FROM {qualified(bundle)} AS "_base"'
+            f' WHERE "_base".tenant_id = $1 AND {where}'
+            f" AND {condition} GROUP BY 1",
+            *params,
+            value,
+        )
+        others.sort(key=lambda row: order.get(row["ccy"], len(order)))
+    return _Lines(
+        kept=kept,
+        others=others,
+        total_rows=sum(item["records"] for item in currencies),
+        currencies=currencies,
+    )
+
+
+def _places(asked: _Question, rows: list[Any], most: int) -> int:
+    """How many groups have lines; the one without a date takes no place."""
+    return most + 1 if asked.is_date and rows and rows[0]["gkey"] is None else most
+
+
 def _group(key: str | None, name: str, row: Any) -> dict[str, Any]:
-    """One line; its measures are the columns of ``row`` after the first."""
-    values = [_measured(value) for value in list(row)[1:]]
-    return {"key": key, "label": name, "value": values[0], "values": values}
+    """One line; its measures are the columns ``v0``, ``v1``, ... of ``row``."""
+    cells = dict(row)
+    values = [_measured(value) for column, value in cells.items() if column.startswith("v")]
+    line = {"key": key, "label": name, "value": values[0], "values": values}
+    return {**line, "currency": cells["ccy"]} if "ccy" in cells else line
 
 
 def _periods(rows: list[Any], *, bucket: str, language: str) -> list[dict[str, Any]]:
@@ -502,34 +683,51 @@ def _periods(rows: list[Any], *, bucket: str, language: str) -> list[dict[str, A
     ]
 
 
-def _not_among(group_expr: str, keys: list[Any], *, is_date: bool, mark: str) -> tuple[str, Any]:
-    """The condition for the records of no group in ``keys``, and its value for ``mark``."""
+def _not_among(asked: _Question, kept: list[Any], *, mark: str) -> tuple[str, Any]:
+    """The condition for the records of no group in ``kept``, and its value for ``mark``."""
+    group_expr, keys = asked.group_expr, {row["gkey"] for row in kept}
     known = [key for key in keys if key is not None]
-    if is_date:  # The newest have a line, so the others are older.
+    if asked.is_date:  # The newest have a line, so the others are older.
         return f"{group_expr} < {mark}", min(known)
     unset = "" if None in keys else f" OR {group_expr} IS NULL"
     return f"(NOT ({group_expr} = ANY({mark})){unset})", known
 
 
 def _as_table(
-    group_by: str, measures: list[dict[str, Any]], groups: list[dict[str, Any]]
+    first: list[str],
+    measures: list[dict[str, Any]],
+    groups: list[dict[str, Any]],
+    *,
+    language: str,
 ) -> dict[str, Any]:
     """The groups as ``columns`` and ``rows``, the shape of every other report.
 
     Files are written from it. A measure is called as on the screen (``sum(total)``).
+    ``first`` names the group and the currency; the latter is empty without one.
     """
-    names = [group_by]
-    for item in measures:
-        name = f"{item['measure']}({item['field']})" if item["field"] else str(item["measure"])
-        while name in names:  # A field may be called ``count``, a measure be asked for twice.
-            name += "_"
-        names.append(name)
+    names: list[str] = []
+    for name in (*filter(None, first), *(measure_name(item, language) for item in measures)):
+        names.append(_unused(name, names))
+    unset = report_text("reporting.groups.not_set", language)
+    rows = [
+        [
+            group["label"],
+            *([group["currency"] or unset] if "currency" in group else []),
+            *group["values"],
+        ]
+        for group in groups
+    ]
     return {
         "columns": [{"name": name, "label": name} for name in names],
-        "rows": [
-            dict(zip(names, [group["label"], *group["values"]], strict=True)) for group in groups
-        ],
+        "rows": [dict(zip(names, row, strict=True)) for row in rows],
     }
+
+
+def _unused(name: str, names: list[str]) -> str:
+    """A field may be called ``count``, and a measure be asked for twice."""
+    while name in names:
+        name += "_"
+    return name
 
 
 def _measured(value: Any) -> int | Decimal | None:
