@@ -329,6 +329,57 @@ Store what the file shows when you write it (types, fields, rule), check it
 again at the download, and offer a feature that deletes the files, for the
 compliance module to call. Delete them after their time with a scheduled job.
 
+#### The page "My files" (since SDK 1.17.0)
+
+People find their finished files on the page [My files](../my-files.md). The
+kernel knows no module that makes files; yours offers its own through one
+object, in `Module.register`:
+
+```python
+from erp_core.sdk.files import FileContent, FinishedFile
+
+
+class LetterFiles:
+    async def recent(self, engine, *, language, before, limit):
+        """The person's own files, the newest first, older than `before`."""
+        rows = await my_letters(engine, before=before, limit=limit)
+        return [
+            FinishedFile(id=row["id"], made_at=row["created_at"], kind="Letter", state="ready")
+            for row in rows
+        ]
+
+    async def fetch(self, engine, file_id):
+        """The same checks as every other way to the file; `NotFound` otherwise."""
+        return FileContent("letter.pdf", "application/pdf", await my_letter(engine, file_id))
+
+    async def repeat(self, engine, file_id, *, language):
+        """Only called for a file whose `repeatable` is true."""
+
+
+ctx.files.provide(LetterFiles())
+```
+
+- `engine` acts for the person who asks. `recent` returns only their own files,
+  whatever their role, in the order `(made_at, id)`, descending.
+- `FinishedFile` also takes the record type, a name, the format, the time it is
+  deleted, why it failed, and whether it can be made again.
+- `fetch` returns the bytes as `FileContent`, or a `FileLink` to the storage that
+  works for a few minutes.
+- A notice about a finished file leads to `MY_FILES_PAGE`.
+- A module has one source. While it is off, or closed to the person by their
+  module profile, its files are left out; when its list fails, the page says that
+  some files are missing and shows the others.
+
+### Texts for a person (`erp_core.sdk.language`, since SDK 1.17.0)
+
+For a route or a job that writes a file, a notice or messages somebody reads:
+
+| Function                                                              | What it does                                                                                                 |
+| --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ |
+| `reader_language(connection, *, tenant_id, user_id, accept_language)` | The person's choice, else the tenant's, else the browser's. A job leaves `accept_language` out               |
+| `choice_labels(engine, entity, *, language)`                          | What the choices of the select fields are called: `{field: {value: label}}`, the tenant's own names included |
+| `explain(exc, *, language)`                                           | A refusal as `{"field", "message"}` entries, worded as an API answer; without a `code` it stays English      |
+
 ## Writing data
 
 Since SDK 1.1.0 every row a module writes outside the document lifecycle

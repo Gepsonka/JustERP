@@ -162,5 +162,5 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `403` | The caller may no longer create or change these records |
 | `404` | Unknown import |
-| `409` | A row conflicts (atomic import), or data is being anonymized |
+| `409` | A row conflicts (atomic import), the import is running already, or data is being anonymized |
 | `422` | Validation Error |
