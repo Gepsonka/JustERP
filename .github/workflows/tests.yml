@@ -487,7 +487,7 @@ jobs:
           BASE: ${{ inputs.base }}
         run: |
           gate_one() {
-            target="$1"; base_file="$2"; head_file="$3"
+            target="$1"; base_file="$2"; head_file="$3"; shift 3
             if [ ! -f "$head_file" ]; then
               echo "no head snapshot for $target; skipping"
               return 0
@@ -498,13 +498,18 @@ jobs:
                 --base "/tmp/openapi-base-$(echo "$target" | tr ':,' '__').json" \
                 --head "$head_file" \
                 --target "$target" \
-                --require-version-bump-on-breaking
+                --require-version-bump-on-breaking "$@"
             else
               echo "no base snapshot for $target at $BASE; skipping the version-bump gate"
             fi
           }
           gate_one kernel apps/api/openapi/kernel.v1.json apps/api/openapi/kernel.v1.json
-          gate_one merged apps/api/openapi/openapi.v1.json apps/api/openapi/openapi.v1.json
+          # A module's break in the merged document goes with the module's version.
+          snapshots=/tmp/openapi-base
+          mkdir -p "$snapshots"
+          git archive "$BASE" apps/api/openapi | tar -x -C "$snapshots"
+          gate_one merged apps/api/openapi/openapi.v1.json apps/api/openapi/openapi.v1.json \
+            --base-snapshots "$snapshots/apps/api/openapi" --head-snapshots apps/api/openapi
           for head_file in apps/api/openapi/modules/*.json; do
             name="$(basename "$head_file" .json)"
             gate_one "module:$name" "apps/api/openapi/modules/$name.json" "$head_file"

@@ -319,3 +319,163 @@ def test_target_gate_requires_bump_for_that_target(tmp_path: Path) -> None:
     gate = ["--require-version-bump-on-breaking", "--target", "module:webhooks"]
     assert diff_tool.main(["--base", str(base_file), "--head", str(breaking_file), *gate]) == 1
     assert diff_tool.main(["--base", str(base_file), "--head", str(bumped_file), *gate]) == 0
+
+
+# ---------------------------------------------------------------------------
+# A module's break in the merged document (issue #546)
+# ---------------------------------------------------------------------------
+
+_KERNEL = "kernel"
+Contract = dict[str, dict[str, object]]
+
+
+def _contract() -> Contract:
+    """Kernel and two modules; each has a path and a schema, one schema is in two."""
+
+    def one(name: str, version: str, *shared: str) -> dict[str, object]:
+        schemas = [name.title(), *shared]
+        return _doc(
+            paths={f"/{name}": {"get": _op()}},
+            schemas={key: _schema({"old": {"type": "string"}}) for key in schemas},
+            version=version,
+        )
+
+    return {
+        _KERNEL: one(_KERNEL, "1.0", "Job"),
+        "sales": one("sales", "0.1.0", "Job", "Made"),
+        "payments": one("payments", "0.9.0", "Made"),
+    }
+
+
+def _raised(contract: Contract, module: str, version: str) -> None:
+    contract[module]["info"]["version"] = version  # type: ignore[index]
+
+
+def _without_path(contract: Contract, owner: str) -> None:
+    contract[owner]["paths"] = {}
+
+
+def _changed_schema(contract: Contract, name: str) -> None:
+    """The field ``old`` is gone, wherever the schema is."""
+    for document in contract.values():
+        schemas = document["components"]["schemas"]  # type: ignore[index]
+        if name in schemas:
+            schemas[name] = _schema({"new": {"type": "string"}})
+
+
+def _merged_gate(tmp_path: Path, base: Contract, head: Contract) -> int:
+    """The gate on the merged document, called as CI calls it."""
+    arguments = ["--require-version-bump-on-breaking"]
+    for side, contract in (("base", base), ("head", head)):
+        folder = tmp_path / side
+        (folder / "modules").mkdir(parents=True)
+        paths: dict[str, object] = {}
+        schemas: dict[str, object] = {}
+        for owner, document in contract.items():
+            name = "kernel.v1.json" if owner == _KERNEL else f"modules/{owner}.json"
+            _write(folder, name, document)
+            paths |= document["paths"]  # type: ignore[operator]
+            schemas |= document["components"]["schemas"]  # type: ignore[index]
+        version = contract[_KERNEL]["info"]["version"]  # type: ignore[index]
+        merged = _write(folder, "openapi.v1.json", _doc(paths, schemas, version))
+        arguments += [f"--{side}", str(merged), f"--{side}-snapshots", str(folder)]
+    return int(diff_tool.main(arguments))
+
+
+@pytest.mark.parametrize("version", ["0.2.0", "0.10.0", "1.0.0"])
+def test_a_break_in_a_module_goes_with_its_raised_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], version: str
+) -> None:
+    head = _contract()
+    _without_path(head, "sales")
+    _changed_schema(head, "Sales")
+    _raised(head, "sales", version)
+    assert _merged_gate(tmp_path, _contract(), head) == 0
+    out = capsys.readouterr().out
+    assert out.count("BREAKING") == out.count(f"(accepted: sales 0.1.0 -> {version})") == 2
+
+
+@pytest.mark.parametrize("version", ["0.1.0", "0.0.9"])
+def test_a_break_in_a_module_without_a_raised_version_fails(tmp_path: Path, version: str) -> None:
+    head = _contract()
+    _changed_schema(head, "Sales")
+    _raised(head, "sales", version)
+    assert _merged_gate(tmp_path, _contract(), head) == 1
+
+
+def test_a_raised_module_version_does_not_allow_a_break_in_the_kernel(tmp_path: Path) -> None:
+    for number, change in enumerate(
+        (
+            lambda contract: _without_path(contract, _KERNEL),
+            lambda contract: _changed_schema(contract, "Kernel"),
+        )
+    ):
+        head = _contract()
+        change(head)
+        _raised(head, "sales", "0.2.0")
+        _raised(head, "payments", "1.0.0")
+        assert _merged_gate(tmp_path / str(number), _contract(), head) == 1
+
+
+@pytest.mark.parametrize("shared", ["Job", "Made"])
+def test_a_break_in_a_shared_schema_fails_whoever_raised_a_version(
+    tmp_path: Path, shared: str
+) -> None:
+    """``Job`` is the kernel's too, ``Made`` two modules'."""
+    head = _contract()
+    _changed_schema(head, shared)
+    _raised(head, "sales", "0.2.0")
+    _raised(head, "payments", "1.0.0")
+    assert _merged_gate(tmp_path, _contract(), head) == 1
+
+
+@pytest.mark.parametrize("change", ["taken over", "used by a second"])
+def test_who_has_a_schema_is_asked_of_both_states(tmp_path: Path, change: str) -> None:
+    base, head = _contract(), _contract()
+    _raised(head, "sales", "0.2.0")
+    if change == "taken over":  # the kernel gives it up to the module
+        base[_KERNEL]["components"]["schemas"]["Sales"] = base["sales"]["components"][
+            "schemas"
+        ].pop("Sales")  # type: ignore[index]
+    else:
+        head["payments"]["components"]["schemas"]["Sales"] = {}  # type: ignore[index]
+    _changed_schema(head, "Sales")
+    assert _merged_gate(tmp_path, base, head) == 1
+
+
+def test_of_two_broken_modules_both_have_to_raise_their_version(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    head = _contract()
+    _changed_schema(head, "Sales")
+    _changed_schema(head, "Payments")
+    _raised(head, "sales", "0.2.0")
+    assert _merged_gate(tmp_path / "one", _contract(), head) == 1
+    refused = capsys.readouterr().err
+    assert "Payments" in refused
+    assert "Sales" not in refused
+    _raised(head, "payments", "1.0.0")
+    assert _merged_gate(tmp_path / "both", _contract(), head) == 0
+
+
+def test_a_module_that_is_gone_raised_nothing(tmp_path: Path) -> None:
+    head = _contract()
+    del head["payments"]
+    assert _merged_gate(tmp_path, _contract(), head) == 1
+
+
+def test_without_the_snapshots_the_merged_document_needs_its_own_version(tmp_path: Path) -> None:
+    base = _write(tmp_path, "base.json", _doc(paths={"/sales": {"get": _op()}}))
+    head = _write(tmp_path, "head.json", _doc())
+    call = ["--base", str(base), "--head", str(head), "--require-version-bump-on-breaking"]
+    assert diff_tool.main(call) == 1
+
+
+def test_the_snapshots_go_together_and_only_with_the_merged_document(tmp_path: Path) -> None:
+    file = str(_write(tmp_path, "one.json", _doc()))
+    call = ["--base", file, "--head", file, "--base-snapshots", str(tmp_path)]
+    for more in ([], ["--head-snapshots", str(tmp_path), "--target", "kernel"]):
+        with pytest.raises(SystemExit):
+            diff_tool.main([*call, *more])
+    # A folder without the snapshots is a mistake, not an empty contract.
+    assert diff_tool.main([*call, "--head-snapshots", str(tmp_path)]) == 2
