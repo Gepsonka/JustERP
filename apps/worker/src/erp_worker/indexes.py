@@ -1,15 +1,15 @@
 """Index maintenance (issue #173, ADR 0006).
 
-Two nightly jobs. :func:`build_waiting_indexes` builds the engine's own indexes
-that a module upgrade left out because the table is large (issue #499).
+:func:`run_forever_index_builder` builds the engine's own indexes that a module
+upgrade left out because the table is large (issue #499).
 
-The other is about per-tenant custom-field indexes: it proposes candidates for
+The nightly job is about per-tenant custom-field indexes: it proposes candidates for
 big tables (rows in ``core.custom_field_index_proposal`` for an admin to approve)
 and drops engine-managed indexes whose tenant or field is gone. It never creates
 one: that stays an explicit admin action through
 :func:`erp_core.metadata.indexes.ensure_custom_field_index`.
 
-The work is global, not per tenant — every scheduler fan-out converges on
+The job's work is global, not per tenant — every scheduler fan-out converges on
 the same proposals and orphans (like ``audit_maintenance``) — and runs on
 its own short-lived connection as the worker component
 (``erp_core.data.components``), which may reach the index registry; the
@@ -18,32 +18,34 @@ engine may not.
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import os
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
 from erp_core.data import Component, acting_as
 from erp_core.db import CheckedConnection
 from erp_core.jobs import scheduled
+from erp_core.metadata.index_builds import build_waiting_indexes
 from erp_core.metadata.indexes import (
     PROPOSAL_ROW_THRESHOLD,
-    build_waiting_indexes,
     drop_custom_field_index_if_unused,
     drop_orphan_custom_field_indexes,
     propose_custom_field_indexes,
 )
 
-from erp_worker.runner import DetachedContext, HandlerContext, RunnerSettings
+from erp_worker.runner import HandlerContext, RunnerSettings
+from erp_worker.shutdown import first_of
 
 logger = logging.getLogger(__name__)
 
 THRESHOLD_ENV_VAR = "CUSTOM_FIELD_INDEX_ROW_THRESHOLD"
 SCHEDULE_CRON = "0 4 * * *"
 SCHEDULE_NAME = "core.custom_field_index_maintenance"
-BUILD_CRON = "15 2 * * *"
-BUILD_NAME = "core.build_waiting_indexes"
+#: How often a worker looks whether an index is to be built.
+BUILD_POLL_SECONDS: Final = 300.0
 
 
 def proposal_row_threshold() -> int:
@@ -101,20 +103,35 @@ async def custom_field_index_maintenance(ctx: HandlerContext) -> dict[str, Any]:
     return {"proposed": proposed, "dropped": dropped, "threshold": threshold}
 
 
-@scheduled(
-    BUILD_CRON, name=BUILD_NAME, queue="default", timeout=3600.0, retries=0, transaction=False
-)
-async def build_indexes(_ctx: DetachedContext) -> dict[str, Any]:
-    """Build the engine's indexes that are missing or broken, while people go on writing.
+async def build_due_indexes() -> list[str]:
+    """Build the indexes of large tables whose night has come; the caller acts as the worker."""
+    connection = await _worker_connection()
+    try:
+        return await build_waiting_indexes(connection)
+    finally:
+        await connection.close()
 
-    ``transaction=False``: a build waits for every open transaction, this job's own too.
+
+async def run_forever_index_builder(
+    *, stop_event: asyncio.Event, poll_seconds: float = BUILD_POLL_SECONDS
+) -> None:
+    """Look for indexes to build until ``stop_event`` is set.
+
+    A loop of its own and not a job: a build can wait an hour for an open
+    transaction, which no queue should, and it belongs to no tenant.
     """
-    with acting_as(Component.WORKER):
-        connection = await _worker_connection()
+    while not stop_event.is_set():
+        build = asyncio.create_task(build_due_indexes())
         try:
-            built = await build_waiting_indexes(connection)
+            await first_of(asyncio.wait([build]), stop_event.wait())
         finally:
-            await connection.close()
-    if built:
-        logger.info("built %d index(es): %s", len(built), ", ".join(built))
-    return {"built": built}
+            # Only a build in hand is left here. It goes back to the next worker.
+            build.cancel()
+            await asyncio.wait([build])
+        if not build.cancelled():
+            error = build.exception()
+            if error is not None:
+                logger.error("could not look for indexes to build", exc_info=error)
+            elif build.result():
+                logger.info("built index(es): %s", ", ".join(build.result()))
+        await first_of(stop_event.wait(), seconds=poll_seconds)

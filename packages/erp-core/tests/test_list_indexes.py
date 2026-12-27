@@ -1,24 +1,19 @@
-"""Indexes for the lists of one status or one owner, and how large tables get theirs (issue #499).
+"""Indexes for the lists of one status or one owner (issue #499).
 
-The metadata sync wants them; on a large table the worker builds them, so that
-nobody's save waits. Each test works on its own scratch table.
+How large tables get theirs is in ``test_index_builds.py``.
 """
 
 from __future__ import annotations
 
-import asyncio
 import os
 from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from typing import Any
-from uuid import uuid4
 
 import asyncpg
 import pytest
 from erp_core.metadata import indexes
 from erp_core.metadata.indexes import (
     IndexManagementError,
-    build_waiting_indexes,
     ensure_field_index,
     ensure_list_index,
     list_index_name,
@@ -125,9 +120,10 @@ async def test_an_index_of_the_module_with_the_same_keys_is_enough(
     other = f"create index ix_other on tst.{TABLE}"
     await conn.execute(f"{other} (tenant_id, status, modified_at, id)")
     assert await ensure_list_index(conn, "tst", TABLE, "status") == STATUS
-    await conn.execute(
-        f"drop index tst.ix_other; {other} (tenant_id, status, modified_at desc, id)"
-    )
+    keys = "(tenant_id, status, modified_at desc, id)"
+    await conn.execute(f"drop index tst.ix_other; {other} {keys} where status is not null")
+    assert await ensure_list_index(conn, "tst", TABLE, "status") == STATUS
+    await conn.execute(f"drop index tst.ix_other; {other} {keys}")
     assert await ensure_list_index(conn, "tst", TABLE, "status") == "ix_other"
     assert await _registered(conn) == set()
     assert STATUS not in await _indexes(conn)
@@ -142,111 +138,19 @@ async def test_only_a_list_index_nobody_wants_goes(conn: asyncpg.Connection) -> 
     assert set(await _indexes(conn)) == await _registered(conn) == {single, OWNER}
 
 
-@pytest.fixture
-def every_table_is_large(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.setattr(indexes, "_BUILD_AT_ONCE_BYTES", -1)
-
-
-@asynccontextmanager
-async def _connection() -> AsyncIterator[asyncpg.Connection]:
-    connection = await asyncpg.connect(DSN)
-    try:
-        yield connection
-    finally:
-        await connection.close()
-
-
-async def _save(connection: asyncpg.Connection) -> None:
-    await connection.execute(
-        f"insert into tst.{TABLE} (tenant_id, name) values ($1, $2)",  # noqa: S608 fixed name
-        uuid4(),
-        uuid4().hex,
-    )
-
-
-async def _until_it_waits(conn: asyncpg.Connection) -> None:
-    """Until a build of the scratch table's index waits for somebody's transaction."""
-    async with asyncio.timeout(30):
-        while not await conn.fetchval(  # noqa: ASYNC110 only the database knows
-            "select exists (select 1 from pg_stat_progress_create_index"
-            " where relid = $1::regclass and phase like 'waiting%')",
-            f"tst.{TABLE}",
-        ):
-            await asyncio.sleep(0.02)
-
-
 @pytest.mark.db
-@pytest.mark.usefixtures("every_table_is_large")
-async def test_people_save_while_a_large_table_gets_its_index(
-    conn: asyncpg.Connection, caplog: pytest.LogCaptureFixture
-) -> None:
-    async with conn.transaction():  # like the sync
-        assert await ensure_list_index(conn, "tst", TABLE, "status") == STATUS
-    assert await _registered(conn) == {STATUS}
-    assert await _indexes(conn) == {}
-    async with _connection() as somebody, _connection() as worker, _connection() as other:
-        open_save = somebody.transaction()
-        await open_save.start()
-        await _save(somebody)
-        build = asyncio.create_task(build_waiting_indexes(worker))
-        await _until_it_waits(conn)
-
-        await conn.execute("set statement_timeout = '10s'")
-        await _save(conn)  # does not wait
-        assert not build.done()
-        # Neither a second run nor another upgrade takes the unfinished index for a broken one.
-        assert f"tst.{STATUS}" not in await build_waiting_indexes(other)
-        assert await ensure_list_index(conn, "tst", TABLE, "status") == STATUS
-        assert STATUS in await _indexes(conn)
-        # Nor does it try to drop it: every save would wait behind that.
-        assert STATUS not in caplog.text
-
-        await open_save.commit()
-        assert f"tst.{STATUS}" in await build
-    assert (await _indexes(conn))[STATUS] == ("(tenant_id, status, modified_at DESC, id)", True)
-    assert f"tst.{STATUS}" not in await build_waiting_indexes(conn)
-
-
-@pytest.mark.db
-@pytest.mark.usefixtures("every_table_is_large")
-async def test_a_stopped_build_is_made_again(conn: asyncpg.Connection) -> None:
-    await ensure_list_index(conn, "tst", TABLE, "status")
-    await ensure_field_index(conn, "tst", TABLE, "status")
-    async with _connection() as somebody, _connection() as worker:
-        async with somebody.transaction():
-            await _save(somebody)
-            await worker.execute("set statement_timeout = '300ms'")
-            assert await build_waiting_indexes(worker) == []
-        assert {valid for _, valid in (await _indexes(conn)).values()} == {False}
-        await worker.execute("reset statement_timeout")
-        built = await build_waiting_indexes(worker)
-    assert {f"tst.{STATUS}", f"tst.ix_{TABLE}_tenant_id_status"} <= set(built)
-    assert await _indexes(conn) == {
-        STATUS: ("(tenant_id, status, modified_at DESC, id)", True),
-        f"ix_{TABLE}_tenant_id_status": ("(tenant_id, status, id)", True),
-    }
-
-
-@pytest.mark.db
-@pytest.mark.usefixtures("every_table_is_large")
-async def test_what_is_not_wanted_any_more_is_not_built(
-    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+async def test_an_index_with_other_keys_under_the_engines_name_is_refused(
+    conn: asyncpg.Connection,
 ) -> None:
     await ensure_list_index(conn, "tst", TABLE, "status")
-    make_room = indexes._make_room
-
-    async def released_first(connection: Any, index: Any) -> bool:
-        async with _connection() as upgrade:
-            await release_unwanted_list_indexes(upgrade, "tst", TABLE, ())
-        return await make_room(connection, index)
-
-    monkeypatch.setattr(indexes, "_make_room", released_first)
-    assert f"tst.{STATUS}" not in await build_waiting_indexes(conn)
-    assert await _indexes(conn) == {}
+    await conn.execute(f"drop index tst.{STATUS}")
+    await conn.execute(f"create index {STATUS} on tst.{TABLE} (tenant_id, status)")
+    with pytest.raises(IndexManagementError, match="is not on the columns"):
+        await ensure_list_index(conn, "tst", TABLE, "status")
 
 
 @pytest.mark.db
-async def test_a_build_needs_no_transaction_around_it(conn: asyncpg.Connection) -> None:
-    async with conn.transaction():
-        with pytest.raises(IndexManagementError, match="without a transaction"):
-            await build_waiting_indexes(conn)
+async def test_a_change_waits_five_seconds_for_a_table_at_most(conn: asyncpg.Connection) -> None:
+    """Every save on the table waits behind it."""
+    async with indexes._short_wait(conn, TABLE):
+        assert await conn.fetchval("show lock_timeout") == "5s"

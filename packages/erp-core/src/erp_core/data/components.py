@@ -196,6 +196,7 @@ COMPONENT_CODE: Final[tuple[tuple[str, Component], ...]] = (
     ("apps/worker/src/erp_worker/indexes.py", Component.WORKER),
     ("apps/worker/src/erp_worker/realtime_hints.py", Component.WORKER),
     ("packages/erp-core/src/erp_core/queue.py", Component.WORKER),
+    ("packages/erp-core/src/erp_core/metadata/index_builds.py", Component.WORKER),
     ("packages/erp-core/src/erp_core/metadata/indexes.py", Component.WORKER),
     # Platform administration on the owner connection.
     ("apps/api/src/erp_api/platform.py", Component.PLATFORM),
