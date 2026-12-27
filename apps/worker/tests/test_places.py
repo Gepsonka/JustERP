@@ -26,7 +26,12 @@ from erp_core.events import TryLaterError
 from erp_core.jobs import JobRegistry, JobSpec
 from erp_worker import runner
 from erp_worker.places import Places
-from erp_worker.runner import consume_in_places, enqueue_job
+from erp_worker.runner import (
+    RunnerSettings,
+    consume_in_places,
+    enqueue_job,
+    run_forever_runner,
+)
 
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 
@@ -171,6 +176,35 @@ async def test_a_colleagues_print_is_done_while_a_batch_runs(office: Office) -> 
         assert "end batch" not in office.log
         office.let_go("batch")
         await office.until("end batch")
+
+
+async def test_the_worker_shares_out_the_long_queue(
+    office: Office, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As many jobs at once as child processes, each with the connections it needs."""
+    monkeypatch.setattr(runner, "LONG_QUEUE", office.queue)
+    monkeypatch.setenv("CHILD_PROCESSES", "4")
+    monkeypatch.setenv("WORKER_POOL_MAX_SIZE", "1")
+    settings = RunnerSettings(queues=(office.queue,))
+    stop = asyncio.Event()
+    for tenant_id, handler, name in ((A, BATCH, "a"), (B, BATCH, "b"), (A, PRINT, "c")):
+        await office.ask(tenant_id, handler, name)
+    with acting_as(Component.WORKER):
+        worker = asyncio.create_task(
+            run_forever_runner(
+                settings, jobs=office.jobs, stop_event=stop, watch=lambda _consumer: None
+            )
+        )
+    try:
+        await office.until("start a", "start b", "start c")
+        await office.ask(C, PRINT, "d")
+        await office.until("start d")
+        office.let_go("a", "b", "c", "d")
+        await office.until("end a", "end b", "end c", "end d")
+    finally:
+        stop.set()
+        async with asyncio.timeout(PATIENCE):
+            await worker
 
 
 async def test_a_company_has_one_of_each_kind_running(office: Office) -> None:

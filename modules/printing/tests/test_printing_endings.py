@@ -838,10 +838,15 @@ async def test_the_clean_up_ends_what_a_dead_worker_left(shop: Shop) -> None:
     await _clean_up(shop)
     assert (await shop.job(shop.admin, job["job_id"]))["status"] == "queued"
 
-    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
+    # A company's batches follow each other, so one may wait longer.
+    await _age(shop, minutes=WAIT_MINUTES + 1)
     await _clean_up(shop)
     ended = await shop.job(shop.admin, job["job_id"])
     assert (ended["status"], ended["error"]) == ("failed", "expired")
+    assert (await shop.batch(shop.admin, batch["batch_id"]))["status"] == "queued"
+
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
+    await _clean_up(shop)
     assert (await shop.batch(shop.admin, batch["batch_id"]))["error"] == "expired"
     assert await shop.waiting_input() == 0
     # Its event may still arrive: there is nothing left to do.
