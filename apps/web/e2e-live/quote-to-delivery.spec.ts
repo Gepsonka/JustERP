@@ -105,9 +105,7 @@ test("pilot quote to delivery", async ({ page }) => {
   // See the stock back in the UI: the order reads Completed and the
   // Bin row for the shipped item carries the lowered quantity.
   await page.goto(`/app/sales.SalesOrder/${orderId}`);
-  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
-    "Completed",
-  );
+  await expect(page.getByRole("textbox", { name: "Status", exact: true })).toHaveValue("Completed");
   const afterQty = await binQty(page, pilot.item_a_name);
   expect(afterQty).toBe(beforeQty - 3);
 });

@@ -305,7 +305,9 @@ describe("TableWidget on a phone", () => {
     );
 
     await user.click(screen.getByRole("button", { name: /Edit row 1/ }));
-    expect(await screen.findByRole("textbox", { name: /Quantity/ })).toBeEnabled();
+    expect(await screen.findByRole("textbox", { name: /Quantity/ })).not.toHaveAttribute(
+      "readonly",
+    );
     expect(screen.queryByRole("textbox", { name: /Amount/ })).not.toBeInTheDocument();
     expect(screen.getByLabelText("Amount")).toHaveTextContent("$19.90");
   });

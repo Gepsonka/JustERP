@@ -109,9 +109,7 @@ test("pilot purchase to receipt", async ({ page }) => {
   // The order reads Completed back in the UI and the Bin row for the
   // received item carries the raised quantity.
   await page.goto(`/app/purchasing.PurchaseOrder/${orderId}`);
-  await expect(page.getByRole("combobox", { name: "Status", exact: true })).toContainText(
-    "Completed",
-  );
+  await expect(page.getByRole("textbox", { name: "Status", exact: true })).toHaveValue("Completed");
   const afterQty = await binQty(page, pilot.item_b_name);
   expect(afterQty).toBe(beforeQty + 10);
 });

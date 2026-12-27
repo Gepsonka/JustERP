@@ -244,7 +244,6 @@ function blankValues(meta: EntityMeta): Record<string, unknown> {
 
 /** The server's answer, or `null` for none and for one that does not say it. */
 function readRights(answer: DocumentRights | undefined): DocumentRights | null {
-   
   return typeof answer?.write === "boolean" ? answer : null;
 }
 
@@ -625,11 +624,11 @@ function TransitionBar({
           if (!open) setPending(null);
         }}
       >
-        <DialogContent
-          aria-label={t("form.workflow.comment_title", { action: pendingLabel ?? "" })}
-        >
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>{pendingLabel}</DialogTitle>
+            <DialogTitle>
+              {t("form.workflow.comment_title", { action: pendingLabel ?? "" })}
+            </DialogTitle>
             <DialogDescription>{t("form.workflow.comment_body")}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-1.5">

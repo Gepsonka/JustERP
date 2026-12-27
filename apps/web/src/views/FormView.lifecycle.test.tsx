@@ -562,7 +562,7 @@ describe("<FormView> document lifecycle", () => {
 
     await screen.findByTitle("Document state: Submitted");
     expect(screen.getByRole("textbox", { name: "Customer name" })).toHaveAttribute("readonly");
-    expect(screen.getByRole("textbox", { name: "Phone" })).toBeEnabled();
+    expect(screen.getByRole("textbox", { name: "Phone" })).not.toHaveAttribute("readonly");
     expect(screen.getByRole("textbox", { name: "Notes" })).toHaveAttribute("readonly");
     expect(screen.getAllByText(/only fields the metadata allows to change/).length).toBeGreaterThan(
       0,
