@@ -1540,7 +1540,9 @@ def test_links_of_a_table_without_an_entity_fail_the_build(tmp_path: Path) -> No
     with pytest.raises(BuildError, match=r"notes\.log\.ref: links to 'clients\.Client'"):
         check_metadata(fetched)
     table.write_text("table: notes.log\n")
-    with pytest.raises(BuildError, match=r"notes/metadata/tables/log\.yaml.*'description'"):
+    with pytest.raises(
+        BuildError, match=r"notes/metadata/tables/log\.yaml: description: is missing"
+    ):
         check_metadata(fetched)
 
 

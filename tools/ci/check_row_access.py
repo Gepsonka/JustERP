@@ -19,7 +19,7 @@ apps and modules and reports what does not:
   one says so in ``tools/ci/row_access_allowlist.toml``;
 - a call to ``record_filter`` or ``user_permission_filter``: they know one
   entity's own rules and nothing of a parent's;
-- a child type in ``modules/*/metadata/entities`` that no ``table`` field
+- a child type of a module that no ``table`` field
   holds. Its rows would follow no document, so nobody could read them.
 
 SQL is folded like in the tenant SQL guard. This is a lint, not a proof, and

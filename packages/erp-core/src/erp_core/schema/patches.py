@@ -151,7 +151,7 @@ def _load(module: str, module_dir: Path) -> list[_Patch]:
     try:
         shipped = load_definitions(module_folders(module, module_dir)).patches
     except DefinitionError as exc:
-        raise SchemaError(str(exc).replace(here, shown)) from exc
+        raise SchemaError(str(exc)) from exc
     return [
         _Patch(
             item.source.replace(here, shown),

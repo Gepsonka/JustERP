@@ -29,6 +29,7 @@ from pathlib import Path
 from typing import Any
 
 import typer
+from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.loader import (
     DefinitionFolders,
     kernel_folders,
@@ -796,7 +797,10 @@ def check_command() -> None:
     translation pass pending), never FAIL.
     """
     root = repo_root()
-    problems = check_catalogs(root) + check_hardcoded(root)
+    try:
+        problems = check_catalogs(root) + check_hardcoded(root)
+    except DefinitionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
     for problem in problems:
         typer.echo(f"FAIL {problem}")
     for warning in catalog_fallback_warnings(root):
