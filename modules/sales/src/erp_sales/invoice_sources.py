@@ -87,24 +87,11 @@ def _decimal(value: object) -> Decimal | None:
     return Decimal(str(value)) if value is not None else None
 
 
-def _uuid(value: object, *, field: str) -> UUID | None:
-    """Parse a stored text link; a malformed one is a 400 naming ``field``."""
-    if value is None or value == "":
-        return None
-    try:
-        return UUID(str(value))
-    except (ValueError, TypeError, AttributeError) as exc:
-        raise errors.ValidationError(
-            f"Invalid source reference {value!r}",
-            field_errors=[{"field": field, "message": "is not a valid id"}],
-        ) from exc
-
-
 def _header(row: Any, *, order_column: str | None) -> SourceHeader:
     return SourceHeader(
         id=UUID(str(row["id"])),
         docstatus=int(row["docstatus"]),
-        order=_uuid(row[order_column], field=order_column) if order_column is not None else None,
+        order=row[order_column] if order_column is not None else None,
         currency_code=str(row["currency_code"]) if row["currency_code"] is not None else None,
     )
 
@@ -119,7 +106,7 @@ def _line(row: Any) -> SourceLine:
         discount_percent=_decimal(row["discount_percent"]),
         tax_rate=_decimal(row["tax_rate"]),
         amounts=stored_amounts(row),
-        order_line=_uuid(row["order_line"], field="sales_order_line"),
+        order_line=row["order_line"],
     )
 
 
@@ -174,7 +161,7 @@ class InvoiceSourcesService:
             rows = await connection.fetch(
                 "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
                 " NULL::numeric AS amount, NULL::numeric AS discount_amount,"
-                " NULL::numeric AS tax_amount, NULL::text AS order_line"
+                " NULL::numeric AS tax_amount, NULL::uuid AS order_line"
                 " FROM sales.sales_order_line"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
                 tenant_id,
@@ -183,7 +170,7 @@ class InvoiceSourcesService:
         else:
             rows = await connection.fetch(
                 "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
-                " amount, discount_amount, tax_amount, sales_order_line::text AS order_line"
+                " amount, discount_amount, tax_amount, sales_order_line AS order_line"
                 " FROM sales.delivery_note_line"
                 " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND deleted_at IS NULL",
                 tenant_id,
@@ -204,7 +191,7 @@ class InvoiceSourcesService:
             rows = await connection.fetch(
                 "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
                 " NULL::numeric AS amount, NULL::numeric AS discount_amount,"
-                " NULL::numeric AS tax_amount, NULL::text AS order_line"
+                " NULL::numeric AS tax_amount, NULL::uuid AS order_line"
                 " FROM sales.sales_order_line"
                 " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
                 " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
@@ -214,7 +201,7 @@ class InvoiceSourcesService:
         else:
             rows = await connection.fetch(
                 "SELECT id, parent_id, item, qty, rate, discount_percent, tax_rate,"
-                " amount, discount_amount, tax_amount, sales_order_line::text AS order_line"
+                " amount, discount_amount, tax_amount, sales_order_line AS order_line"
                 " FROM sales.delivery_note_line"
                 " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = 'lines'"
                 " AND deleted_at IS NULL ORDER BY idx ASC, id ASC",
@@ -254,17 +241,17 @@ class InvoiceSourcesService:
         self, connection: asyncpg.Connection, *, tenant_id: UUID, order_line_ids: Iterable[object]
     ) -> dict[UUID, UUID]:
         """Live delivery note lines that deliver ``order_line_ids``: document line → order line."""
-        wanted = [str(value) for value in _ids(order_line_ids)]
+        wanted = _ids(order_line_ids)
         if not wanted:
             return {}
         rows = await connection.fetch(
-            "SELECT id, sales_order_line::text AS order_line FROM sales.delivery_note_line"
-            " WHERE tenant_id = $1 AND sales_order_line::text = ANY($2::text[])"
+            "SELECT id, sales_order_line AS order_line FROM sales.delivery_note_line"
+            " WHERE tenant_id = $1 AND sales_order_line = ANY($2::uuid[])"
             " AND deleted_at IS NULL",
             tenant_id,
             wanted,
         )
-        return {UUID(str(row["id"])): UUID(str(row["order_line"])) for row in rows}
+        return {row["id"]: row["order_line"] for row in rows}
 
     async def party_names(
         self,

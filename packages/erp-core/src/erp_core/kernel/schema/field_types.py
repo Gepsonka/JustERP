@@ -10,7 +10,7 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, Final
 
-__all__ = ["COLUMN_SQL_TYPES", "NUMERIC_TYPES", "UNSTORED_TYPES", "is_stored"]
+__all__ = ["COLUMN_SQL_TYPES", "NUMERIC_TYPES", "UNSTORED_TYPES", "holds_record_id", "is_stored"]
 
 #: Postgres type of every field type that has a column.
 COLUMN_SQL_TYPES: Final[Mapping[str, str]] = {
@@ -49,3 +49,8 @@ NUMERIC_TYPES: Final = frozenset(
 def is_stored(field: Mapping[str, Any]) -> bool:
     """Whether the field has a column on the entity's own table."""
     return field.get("type") not in UNSTORED_TYPES and field.get("storage", "column") == "column"
+
+
+def holds_record_id(field: Mapping[str, Any]) -> bool:
+    """Whether a field as written in the entity YAML is a ``data`` field with a uuid column."""
+    return field.get("type") == "data" and (field.get("column") or {}).get("type") == "uuid"

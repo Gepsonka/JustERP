@@ -22,7 +22,6 @@ from typing import Any
 from uuid import UUID
 
 import asyncpg
-from erp_core import errors
 from erp_core.line_amounts import NOTHING, LineAmounts, LinePart, part_amounts, price_amounts
 
 from erp_invoicing.kinds import InvoiceKind
@@ -103,14 +102,6 @@ class _Source:
             price=lambda units: known(self.price(units)),
         )
         return Share(amounts, self.tax_rate if self.tax_shared else None)
-
-
-def _link(line: Mapping[str, Any], name: str) -> UUID | None:
-    """A stored source link; submitting refuses a malformed one, pricing ignores it."""
-    try:
-        return parse_id(line.get(name) or None, field=name)
-    except errors.ValidationError:
-        return None
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,8 +251,12 @@ class SourceShares:
     def _links(self, line: Mapping[str, Any]) -> tuple[UUID | None, UUID | None]:
         """The order line and the delivery/receipt line that ``line`` bills."""
         level = self._spec.document
-        document = _link(line, level.line_field) if level is not None else None
-        order = _link(line, self._spec.order_line_field)
+        document = (
+            parse_id(line.get(level.line_field), field=level.line_field)
+            if level is not None
+            else None
+        )
+        order = parse_id(line.get(self._spec.order_line_field), field=self._spec.order_line_field)
         if order is None and document is not None:
             order = self._order_of.get(document)
         return order, document

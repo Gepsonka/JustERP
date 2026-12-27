@@ -12,7 +12,7 @@ GENERATED — do not edit by hand. Regenerate with:
 
 Generated from `JustERP API` (version `1.0`), the static OpenAPI document the API serves at `GET /openapi.json`. It describes route shapes only: no tenant data, no custom fields.
 
-This reference covers **133 paths** (172 operations) and **118 schemas**.
+This reference covers **133 paths** (172 operations) and **119 schemas**.
 
 - [REST endpoints](paths.md) — every path and operation.
 - [Schemas](schemas.md) — every component schema.

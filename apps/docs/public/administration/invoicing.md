@@ -227,9 +227,9 @@ WITH billed AS (
     FROM invoicing.sales_invoice_line AS l
     JOIN invoicing.sales_invoice AS i ON i.id = l.parent_id AND i.tenant_id = l.tenant_id
     LEFT JOIN sales.delivery_note_line AS dl
-        ON dl.id::text = l.delivery_note_line AND dl.tenant_id = l.tenant_id
+        ON dl.id::text = l.delivery_note_line::text AND dl.tenant_id = l.tenant_id
     JOIN sales.sales_order_line AS ol
-        ON ol.id::text = coalesce(l.sales_order_line, dl.sales_order_line::text)
+        ON ol.id::text = coalesce(l.sales_order_line::text, dl.sales_order_line::text)
         AND ol.tenant_id = l.tenant_id
     JOIN sales.sales_order AS o ON o.id = ol.parent_id AND o.tenant_id = ol.tenant_id
     WHERE i.docstatus <> 2 AND i.deleted_at IS NULL AND l.deleted_at IS NULL

@@ -25,7 +25,6 @@ from erp_core.permissions import PermissionBundle, readable_fields
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
 from erp_api.resource.common import (
     _CHILD_SORTABLE,
-    _FILTERABLE_TYPES,
     _IDENTIFIER,
     _SORTABLE_STANDARD,
     _check_identifier,
@@ -33,6 +32,7 @@ from erp_api.resource.common import (
     _offset_placeholders,
     _parse_json_object,
     _split_table,
+    filterable_type,
 )
 from erp_api.resource.compiled import (
     CompiledRequest,
@@ -301,7 +301,7 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
         if (
             name not in ordered
             and name in spec.column_fields
-            and _FILTERABLE_TYPES.get(spec.field_types.get(name, "")) is not None
+            and filterable_type(spec, name) is not None
         ):
             ordered.append(name)
     return sorted(ordered)
@@ -323,7 +323,7 @@ def _require_dot_sortable(
             f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
-    mapped = _FILTERABLE_TYPES.get(spec.field_types.get(final_name, ""))
+    mapped = filterable_type(spec, final_name)
     if final_name and final_name in spec.column_fields and mapped is not None:
         return
     raise errors.ValidationError(
@@ -996,7 +996,7 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
             f" Indexed sort fields: {', '.join(indexed_sort_fields(spec))}",
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
-    mapped = _FILTERABLE_TYPES.get(spec.field_types.get(name, ""))
+    mapped = filterable_type(spec, name)
     if name and name in spec.column_fields and mapped is not None:
         return _check_identifier("column", name), direction, mapped
     raise errors.ValidationError(
