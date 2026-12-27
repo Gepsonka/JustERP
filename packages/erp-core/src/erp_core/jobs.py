@@ -132,6 +132,7 @@ class JobSpec:
     max_delay_seconds: float = 3600.0
     backoff: BackoffKind = "exponential"
     transaction: bool = True
+    bulk: bool = False
 
     def __str__(self) -> str:
         return self.name
@@ -250,6 +251,7 @@ def job(
     max_delay_seconds: float = 3600.0,
     backoff: BackoffKind = "exponential",
     transaction: bool = True,
+    bulk: bool = False,
     registry: JobRegistry | None = None,
 ) -> Callable[[F], F]:
     """Declare a background job (``ARCHITECTURE.md`` §13.3).
@@ -265,6 +267,11 @@ def job(
     with ctx.transaction() as tx`` (``tx`` is the usual context, with
     ``connection``, ``features`` and ``services``). What it committed stays
     when it fails later and is retried, so it must be idempotent.
+
+    The ``long`` queue runs several jobs at once, one of each name for a tenant.
+    ``bulk=True`` says that this one may take many minutes: such jobs together
+    leave a place for those a person waits for, and the other way round. A
+    scheduled job is always one, because nobody waits for it.
     """
 
     def decorate(target: F) -> F:
@@ -284,6 +291,7 @@ def job(
             max_delay_seconds=max_delay_seconds,
             backoff=resolved_backoff,
             transaction=transaction,
+            bulk=bulk,
         )
         target.__job_spec__ = spec  # type: ignore[attr-defined]
         (registry if registry is not None else _default_jobs).register(spec, target)
@@ -333,6 +341,7 @@ def scheduled(
             max_delay_seconds=max_delay_seconds,
             backoff=resolved_backoff,
             transaction=transaction,
+            bulk=True,
         )
         target.__job_spec__ = job_spec  # type: ignore[attr-defined]
         schedule_spec = ScheduleSpec(

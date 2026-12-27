@@ -3,7 +3,7 @@
 Pins what the platform discovers without importing the module: the
 ``erp.modules`` entry point resolves to a module named ``printing``
 that registers the API router under ``/api/v1/m/printing``, the
-``printing.render_pdf`` event handler for the worker, and the
+jobs that make the prints, for the worker, and the
 ``printing.render`` feature. Pure tests: no database needed.
 """
 
@@ -26,19 +26,21 @@ def test_entry_point_resolves_to_printing_module() -> None:
     assert found[0].load().name == "printing"
 
 
-def test_worker_handler_is_discoverable() -> None:
+def test_prints_are_jobs_of_the_long_queue() -> None:
     from erp_printing import jobs
 
-    handlers = discover_event_handlers(jobs)
-    assert [(spec.event_type, fn.__name__) for spec, fn in handlers] == [
-        ("printing.render_requested", "render_pdf"),
-        ("printing.batch_requested", "render_batch"),
-    ]
-    spec = handlers[0][0]
-    assert spec.timeout_seconds == 300.0
-    # Rendering is handed to the worker through the outbox. The one job is the
-    # scheduled clean-up of prints that nothing ends.
-    assert [spec.name for spec, _fn in discover_jobs(jobs)] == ["printing.end_overdue_prints"]
+    assert discover_event_handlers(jobs) == []
+    found = {spec.name: spec for spec, _fn in discover_jobs(jobs)}
+    assert set(found) == {
+        "printing.end_overdue_prints",
+        "printing.render_batch",
+        "printing.render_pdf",
+    }
+    single, batch = found["printing.render_pdf"], found["printing.render_batch"]
+    assert (single.queue, batch.queue) == ("long", "long")
+    # A batch leaves a place for the prints somebody waits for.
+    assert (single.bulk, batch.bulk) == (False, True)
+    assert (single.timeout_seconds, batch.timeout_seconds) == (300.0, 900.0)
 
 
 def test_router_paths_are_relative() -> None:
@@ -71,9 +73,7 @@ def test_module_provides_render_feature_and_routes() -> None:
 
     class Jobs:
         def load(self, source: object) -> None:
-            from erp_core.events import discover_event_handlers as discover
-
-            handlers.extend(("handler", fn) for _spec, fn in discover(source))
+            handlers.extend((spec.name, fn) for spec, fn in discover_jobs(source))
 
     class Features:
         def __init__(self) -> None:
@@ -107,7 +107,8 @@ def test_module_provides_render_feature_and_routes() -> None:
     Ctx.hooks = Hooks()  # type: ignore[attr-defined]
     module.register(Ctx())  # type: ignore[arg-type]
     assert len(registrations) == 1
-    assert len(handlers) == 2
+    assert "printing.render_pdf" in dict(handlers)
+    assert "printing.render_batch" in dict(handlers)
     # The generic record API checks the templates of a format too.
     assert hooks == [("printing.PrintFormat", "validate")]
     assert provided.provided == ["printing.render", "printing.end_waiting", "printing.formats"]

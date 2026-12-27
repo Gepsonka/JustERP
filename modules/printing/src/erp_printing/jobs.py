@@ -1,13 +1,14 @@
 """Worker handlers: render queued prints to PDF (issue #51, §13.3, §20).
 
-``printing.render_pdf`` and ``printing.render_batch`` listen for the outbox
-events of a single print and of a batch or list. Each claims its row
+``printing.render_pdf`` makes a single print, ``printing.render_batch`` a batch
+or a list. Both are jobs on the ``long`` queue, where a company has one of each
+running, so a batch holds up neither its colleagues nor another company
+(:mod:`erp_worker.places`). Each claims its row
 (``queued`` -> ``rendering``), renders the pinned documents through the
 sandboxed template and the version of the format the print recorded, converts
 the HTML to PDF, stores the bytes in the tenant-namespaced S3 layout and ends
-the print. The status claim makes the handlers idempotent on business keys, on
-top of the runner's ``event_id`` redelivery dedupe, so a redelivered event
-never renders twice.
+the print. The status claim makes the jobs idempotent, so a message delivered
+twice never renders twice.
 
 **Every print ends** (issue #461):
 
@@ -43,15 +44,14 @@ from uuid import UUID
 from erp_core.child_process import ChildBusyError, ChildCaller, ChildError
 from erp_core.data import Table
 from erp_core.error_text import error_text, error_traceback
-from erp_core.events import TryLaterError, WorkerEvent, on_event
+from erp_core.events import TryLaterError
 from erp_core.i18n import module_translate
-from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
+from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.storage import s3_settings_from_env
 
 from erp_printing.batches import (
     BATCH_CHUNK_SIZE,
-    BATCH_EVENT_TYPE,
     build_zip_bytes,
     update_batch_progress,
 )
@@ -72,8 +72,11 @@ from erp_printing.files import (
 from erp_printing.formats import load_version
 from erp_printing.pdf import PageOptions, PdfUnavailableError, pdf_backend_name
 from erp_printing.prints import (
+    BATCH_JOB,
     PRINT_BATCH,
     PRINT_JOB,
+    PRINT_QUEUE,
+    RENDER_JOB,
     AnonymizingError,
     FailureReason,
     PrintStoppedError,
@@ -83,12 +86,12 @@ from erp_printing.prints import (
     failed_with_files,
     forget_orphaned_input,
     mark_files_gone,
+    seconds_waited,
     take_input,
 )
 from erp_printing.rendering import PdfLayoutError, render_pdfs, stop_reason
 from erp_printing.sandbox import PrintTemplateError, TemplateStoppedError
 from erp_printing.service import (
-    RENDER_EVENT_TYPE,
     build_template_context,
     page_options_from_format,
     render_format_page,
@@ -114,9 +117,13 @@ _BATCH_SECONDS: Final = 800.0
 _STORE_SECONDS: Final = SILENCE_SECONDS
 _PRINT_ATTEMPTS: Final = 3
 _BATCH_ATTEMPTS: Final = 2
-#: Behind an anonymization, or without a place for a child process.
+#: Without a place for a child process, or when an anonymization took the input.
 _LATER_SECONDS: Final = 15.0
-#: Waiting for a place holds up the queue.
+#: Behind an anonymization a print looks again after a quarter of the time it has
+#: waited, at least and at most after so long.
+_SOONEST_SECONDS: Final = 2.0
+_LATEST_SECONDS: Final = 60.0
+#: The ``long`` queue starts no more jobs than there are places for a child.
 _PLACE_SECONDS: Final = 5.0
 
 
@@ -130,10 +137,12 @@ class _Claimed:
     content: Any
     #: How long one attempt may take.
     seconds: float
+    #: The job, which has a place for a child process of its own.
+    kind: str
 
     @property
     def caller(self) -> ChildCaller:
-        return ChildCaller(self.tenant_id, _PLACE_SECONDS)
+        return ChildCaller(self.tenant_id, _PLACE_SECONDS, self.kind)
 
 
 @dataclass(frozen=True, slots=True)
@@ -147,32 +156,37 @@ class _Finished:
 type _Produce = Callable[[Any, _Claimed], Awaitable[_Finished]]
 
 
-@on_event(RENDER_EVENT_TYPE, timeout=300.0, retries=_PRINT_ATTEMPTS - 1)
-async def render_pdf(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
+@job(
+    name=RENDER_JOB,
+    queue=PRINT_QUEUE,
+    timeout=300.0,
+    retries=_PRINT_ATTEMPTS - 1,
+    registry=_jobs,
+)
+async def render_pdf(ctx: Any, job_id: str) -> dict[str, Any]:
     """Render one print job to PDF and store it (see module docstring)."""
-    try:
-        job_id = UUID(str(event.payload.get("job_id")))
-    except (ValueError, AttributeError) as exc:
-        raise RuntimeError(f"render event carries no job_id: {exc}") from exc
-    claimed = await _claim(ctx, PRINT_JOB, job_id, seconds=_PRINT_SECONDS)
+    claimed = await _claim(ctx, PRINT_JOB, UUID(job_id), seconds=_PRINT_SECONDS, kind=RENDER_JOB)
     if claimed is None:
         return {"skipped": "already_claimed"}
-    last = event.attempts + 1 >= _PRINT_ATTEMPTS
+    last = ctx.attempts + 1 >= _PRINT_ATTEMPTS
     outcome = await _finish(ctx, PRINT_JOB, claimed, _render_claimed, last=last)
-    return {"job_id": str(job_id), **outcome}
+    return {"job_id": job_id, **outcome}
 
 
-async def _claim(ctx: Any, table: Table, print_id: UUID, *, seconds: float) -> _Claimed | None:
+async def _claim(
+    ctx: Any, table: Table, print_id: UUID, *, seconds: float, kind: str
+) -> _Claimed | None:
     tenant_id = UUID(str(ctx.tenant_id))
     try:
         taken = await claim_print(ctx.connection, table, print_id=print_id, tenant_id=tenant_id)
     except AnonymizingError as exc:
-        raise TryLaterError(_LATER_SECONDS) from exc
+        waited = await seconds_waited(ctx.connection, table, print_id=print_id, tenant_id=tenant_id)
+        raise TryLaterError(min(max(waited / 4, _SOONEST_SECONDS), _LATEST_SECONDS)) from exc
     if taken is None:
         logger.info("print %s for tenant %s already claimed or finished", print_id, tenant_id)
         return None
     row, content = taken
-    return _Claimed(print_id, tenant_id, row, content, seconds)
+    return _Claimed(print_id, tenant_id, row, content, seconds, kind)
 
 
 async def _finish(
@@ -292,8 +306,15 @@ async def _tenant_name(connection: Any, tenant_id: UUID) -> str:
 # --------------------------------------------------------------------------
 
 
-@on_event(BATCH_EVENT_TYPE, timeout=900.0, retries=_BATCH_ATTEMPTS - 1)
-async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
+@job(
+    name=BATCH_JOB,
+    queue=PRINT_QUEUE,
+    timeout=900.0,
+    retries=_BATCH_ATTEMPTS - 1,
+    bulk=True,
+    registry=_jobs,
+)
+async def render_batch(ctx: Any, batch_id: str) -> dict[str, Any]:
     """Render a queued batch/list job with progress (slice 1).
 
     Claims the batch row, renders pinned snapshots in
@@ -303,21 +324,17 @@ async def render_batch(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     (``fallback="skip"`` so the job never depends on that module).
     Redeliveries skip via the status claim, like single renders.
     """
-    try:
-        batch_id = UUID(str(event.payload.get("batch_id")))
-    except (ValueError, AttributeError) as exc:
-        raise RuntimeError(f"batch event carries no batch_id: {exc}") from exc
-    claimed = await _claim(ctx, PRINT_BATCH, batch_id, seconds=_BATCH_SECONDS)
+    claimed = await _claim(ctx, PRINT_BATCH, UUID(batch_id), seconds=_BATCH_SECONDS, kind=BATCH_JOB)
     if claimed is None:
         return {"skipped": "already_claimed"}
-    last = event.attempts + 1 >= _BATCH_ATTEMPTS
+    last = ctx.attempts + 1 >= _BATCH_ATTEMPTS
     produce = _render_list_claimed if claimed.row["mode"] == "list" else _render_batch_claimed
     outcome = await _finish(ctx, PRINT_BATCH, claimed, produce, last=last)
     ok = outcome["status"] == "done"
     key = "printing.batch.ready" if ok else f"printing.jobs.error.{outcome['error']}"
     message = module_translate("printing", key, language="en", args={"count": claimed.row["total"]})
     await _notify_batch_done(ctx, claimed, ok=ok, message=message)
-    return {"batch_id": str(batch_id), **outcome}
+    return {"batch_id": batch_id, **outcome}
 
 
 def _stored_batch(key: str, data: bytes, mime: str, total: int) -> _Finished:

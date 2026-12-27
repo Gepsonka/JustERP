@@ -69,7 +69,7 @@ _REQUEST_WAIT_SECONDS: Final = 3.0
 
 def waiting_request(tenant_id: UUID) -> ChildCaller:
     """The caller of a child process while a person waits for the answer."""
-    return ChildCaller(tenant_id, _REQUEST_WAIT_SECONDS)
+    return ChildCaller(tenant_id, _REQUEST_WAIT_SECONDS, "request")
 
 
 class PdfLayoutError(Exception):

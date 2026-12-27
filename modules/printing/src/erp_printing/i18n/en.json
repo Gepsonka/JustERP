@@ -64,7 +64,7 @@
   "printing.error.anonymizing": "Personal data is being anonymized. Try again shortly.",
   "printing.error.busy": "Too many prints are being made right now. Try again shortly.",
   "printing.error.document_too_large": "{name} has too many lines to print. Split it into smaller documents.",
-  "printing.error.request_too_large": "These documents are too large to print together. Select fewer.",
+  "printing.error.request_too_large": "These documents are too large to print together. Print them in parts.",
   "printing.document.cancelled": "CANCELLED",
   "printing.document.cancelled_notice": "This document has been cancelled and is no longer valid.",
   "printing.document.country": "Country",

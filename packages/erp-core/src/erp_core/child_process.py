@@ -43,6 +43,7 @@ __all__ = [
     "ChildLimits",
     "ChildOutOfMemoryError",
     "ChildTooSlowError",
+    "child_places",
     "limit_from_env",
     "live_children",
     "plain_text",
@@ -53,7 +54,8 @@ logger = logging.getLogger(__name__)
 
 #: How many children one process runs at a time, unless ``CHILD_PROCESSES`` says
 #: otherwise: several heavy ones together would take the whole machine. A tenant
-#: gets one of these places, so it waits for itself and not everybody for it.
+#: gets one of these places for each kind of work, so it waits for itself and
+#: not everybody for it.
 _PLACES: Final = 3
 #: A killed child is gone at once. Only a disk or a driver that hangs can hold it.
 _END_SECONDS: Final = 5.0
@@ -112,10 +114,15 @@ class ChildLimits:
 
 @dataclass(frozen=True, slots=True)
 class ChildCaller:
-    """For whom a child works, and how long they wait for a place."""
+    """For whom a child works, and how long they wait for a place.
+
+    A tenant has one place for each ``kind`` of work, so that a long one keeps
+    its other work from waiting.
+    """
 
     tenant_id: UUID
     wait_seconds: float
+    kind: str = ""
 
 
 #: The process ids of the children that run now.
@@ -126,12 +133,19 @@ class _Places:
     """The places of one event loop, because a semaphore belongs to one."""
 
     def __init__(self) -> None:
-        self.all = asyncio.Semaphore(limit_from_env("CHILD_PROCESSES", _PLACES))
+        self.all = asyncio.Semaphore(child_places())
         # A tenant's place is forgotten when nobody holds it or waits for it.
-        self.of_tenants: WeakValueDictionary[UUID, asyncio.Semaphore] = WeakValueDictionary()
+        self.of_tenants: WeakValueDictionary[tuple[UUID, str], asyncio.Semaphore] = (
+            WeakValueDictionary()
+        )
 
 
 _places: Final[WeakKeyDictionary[asyncio.AbstractEventLoop, _Places]] = WeakKeyDictionary()
+
+
+def child_places() -> int:
+    """How many children one process runs at a time (``CHILD_PROCESSES``)."""
+    return limit_from_env("CHILD_PROCESSES", _PLACES)
 
 
 def limit_from_env(name: str, default: int) -> int:
@@ -190,7 +204,7 @@ async def run_child(
 async def _place(caller: ChildCaller) -> AsyncIterator[None]:
     loop = asyncio.get_running_loop()
     places = _places.get(loop) or _places.setdefault(loop, _Places())
-    own = places.of_tenants.setdefault(caller.tenant_id, asyncio.Semaphore(1))
+    own = places.of_tenants.setdefault((caller.tenant_id, caller.kind), asyncio.Semaphore(1))
     try:
         async with asyncio.timeout(caller.wait_seconds), AsyncExitStack() as taken:
             # The own one first: who waits for that keeps no other tenant waiting.

@@ -14,8 +14,6 @@ import pytest
 import pytest_asyncio
 from erp_core.data import TenantConnection
 from erp_core.db import get_pool
-from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
-from erp_core.jobs import RetryPolicy
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.registries import build_engine_registries
@@ -25,7 +23,7 @@ from erp_invoicing.fixtures import ensure_default_formats
 from erp_invoicing.kinds import PURCHASE_INVOICE, SALES_INVOICE
 from erp_printing import api, documents
 from erp_printing.jobs import render_batch, render_pdf
-from erp_worker.runner import run_event_handler
+from erp_worker.runner import run_job_handler
 from fastapi import FastAPI
 from invoicing_helpers import api_request, app_for, connect_admin, seed_invoice
 
@@ -76,21 +74,16 @@ async def _call(app: FastAPI, method: str, path: str, *, status: int, **more: An
 async def _work(tenant_id: UUID, print_id: str, *, batch: bool) -> None:
     """The worker's attempt at a queued print."""
     handler = render_batch if batch else render_pdf
-    spec = getattr(handler, HANDLER_SPEC_ATTRIBUTE)
-    await run_event_handler(
+    spec = handler.__job_spec__  # type: ignore[attr-defined]
+    await run_job_handler(
         await get_pool(),
-        handler_name=handler.__qualname__,
+        handler_name=spec.name,
         fn=handler,
-        event=WorkerEvent(
-            event_id=uuid.uuid4(),
-            tenant_id=tenant_id,
-            event_type=spec.event_type,
-            entity_key=None,
-            document_id=UUID(print_id),
-            payload={"batch_id" if batch else "job_id": print_id},
-            attempts=0,
-        ),
-        policy=RetryPolicy(max_attempts=spec.max_attempts),
+        tenant_id=tenant_id,
+        event_id=None,
+        payload={"args": [print_id]},
+        attempts_made=0,
+        policy=spec.retry_policy,
         timeout_seconds=spec.timeout_seconds,
     )
 
@@ -235,7 +228,7 @@ async def test_too_many_lines_are_refused_before_they_are_read(
     monkeypatch.setattr(documents, "MAX_ROWS", rows - 1)
     with _asked(monkeypatch) as queries:
         refused = await _call(app, "POST", "/batches/render", status=400, json=body)
-    assert "Select fewer" in refused["detail"]
+    assert "Print them in parts" in refused["detail"]
     about_lines = [query for query in queries if "sales_invoice_line" in query]
     assert len(about_lines) == 1
     assert "count(*)" in about_lines[0]

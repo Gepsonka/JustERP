@@ -139,7 +139,7 @@ _LEDGERS: Final = frozenset({"meta.module_migrations", "migrations.*"})
 
 #: The message tables the engine may send to; it never reads, archives or
 #: deletes messages and never creates a queue.
-ENGINE_QUEUES: Final = frozenset({"queue.q_default", "queue.q_webhooks"})
+ENGINE_QUEUES: Final = frozenset({"queue.q_default", "queue.q_long", "queue.q_webhooks"})
 
 #: Queue operations by who may run them; ``send`` is open to every component
 #: that may reach the queue's table.
@@ -151,7 +151,7 @@ _QUEUE_CONSUMERS: Final = frozenset(
 COMPONENT_ACCESS: Final[dict[Component, ComponentAccess]] = {
     Component.ENGINE: ComponentAccess(
         schemas=frozenset({"core", "meta", "audit", "events"}),
-        # The queues engine code enqueues on (notifications, webhooks): it
+        # The queues engine code enqueues on (notifications, prints, webhooks): it
         # only sends to them, see :func:`check_queue_operation`.
         tables=frozenset(ENGINE_QUEUES),
         # Platform jobs are platform-global: a tenant session never reads them.

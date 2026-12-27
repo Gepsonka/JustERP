@@ -307,7 +307,9 @@ async def test_a_later_page_shows_a_document_as_it_is_by_then(
         if change == "deleted":
             for table, column in (("line", "parent_id"), ("doc", "id")):
                 await world.admin.execute(
-                    f"UPDATE t415m.{table} SET deleted_at = now() WHERE {column} = $1", second
+                    f"UPDATE t415m.{table} SET deleted_at = now()"  # noqa: S608 a table above
+                    f" WHERE {column} = $1",
+                    second,
                 )
             with pytest.raises(errors.NotFound):
                 await anext(pages)

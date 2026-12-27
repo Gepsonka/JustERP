@@ -31,16 +31,21 @@ from erp_core.sdk import (
     delete,
     delete_where,
     insert,
+    queue_send,
     register_document_rules,
     update,
     update_where,
 )
 
 __all__ = [
+    "BATCH_JOB",
+    "BATCH_WAIT_MINUTES",
     "FAILURE_REASONS",
     "PRINT_BATCH",
     "PRINT_INPUT",
     "PRINT_JOB",
+    "PRINT_QUEUE",
+    "RENDER_JOB",
     "WAIT_MINUTES",
     "AnonymizingError",
     "FailedPrint",
@@ -55,6 +60,8 @@ __all__ = [
     "hold_off_anonymization",
     "keep_input",
     "mark_files_gone",
+    "queue_print",
+    "seconds_waited",
     "take_input",
 ]
 
@@ -78,6 +85,13 @@ FAILURE_REASONS: Final[tuple[str, ...]] = get_args(FailureReason.__value__)
 #: After this a waiting print is given up. The attempts take minutes; the rest
 #: is for a queue that is behind or a worker that was down.
 WAIT_MINUTES: Final = 30
+#: The same for batches and lists: a company's are made one after the other.
+BATCH_WAIT_MINUTES: Final = 180
+
+#: Where the worker finds the prints, and the jobs that make them.
+PRINT_QUEUE: Final = "long"
+RENDER_JOB: Final = "printing.render_pdf"
+BATCH_JOB: Final = "printing.render_batch"
 
 PRINT_JOB: Final = Table(
     "printing.print_job",
@@ -148,6 +162,8 @@ _GATE_SQL: Final = "SELECT 1 FROM meta.tenant_module WHERE tenant_id = $1 AND mo
 #: Whoever waits longer for a lock gives up: it holds a database connection
 #: meanwhile, and a run lasts as long as its slowest storage call.
 _LOCK_WAIT: Final = "2s"
+#: The worker does not wait at all: others need its place (issue #513).
+_CLAIM_WAIT: Final = "10ms"
 
 
 class AnonymizingError(Exception):
@@ -155,8 +171,8 @@ class AnonymizingError(Exception):
 
 
 @asynccontextmanager
-async def _short_lock_wait(connection: Any) -> AsyncIterator[None]:
-    """Inside, a statement that waits too long raises :class:`AnonymizingError`.
+async def _short_lock_wait(connection: Any, wait: str = _LOCK_WAIT) -> AsyncIterator[None]:
+    """Inside, a statement that waits too long for a lock raises :class:`AnonymizingError`.
 
     That undoes what happened inside, and the setting with it.
     """
@@ -164,7 +180,7 @@ async def _short_lock_wait(connection: Any) -> AsyncIterator[None]:
         async with connection.transaction():
             before = await connection.fetchval("SELECT current_setting('lock_timeout')")
             set_wait = "SELECT set_config('lock_timeout', $1, true)"
-            await connection.execute(set_wait, _LOCK_WAIT)
+            await connection.execute(set_wait, wait)
             yield
             await connection.execute(set_wait, before)
     except asyncpg.LockNotAvailableError as exc:
@@ -209,9 +225,9 @@ async def claim_print(
 
     The claim is part of the worker's transaction: an attempt that fails or is
     cut off leaves the print ``queued``. An anonymization may hold the row:
-    :class:`AnonymizingError` then, instead of keeping the worker busy.
+    :class:`AnonymizingError` then, at once, instead of keeping the worker busy.
     """
-    async with _short_lock_wait(connection):
+    async with _short_lock_wait(connection, _CLAIM_WAIT):
         row = await update(
             connection,
             table,
@@ -228,6 +244,33 @@ async def claim_print(
         print_id,
     )
     return row, None if content is None else json.loads(content)
+
+
+async def seconds_waited(
+    connection: Any, table: Table, *, print_id: UUID, tenant_id: UUID
+) -> float:
+    """How long ago the print was asked for."""
+    waited = await connection.fetchval(
+        "SELECT extract(epoch FROM clock_timestamp() - created_at)::float8"  # noqa: S608
+        f" FROM {table.name} WHERE tenant_id = $1 AND id = $2",  # one of the two tables above
+        tenant_id,
+        print_id,
+    )
+    return float(waited or 0)
+
+
+async def queue_print(connection: Any, handler: str, *, print_id: UUID, tenant_id: UUID) -> None:
+    """Have the worker make a print, once the caller's transaction commits.
+
+    On the ``long`` queue: there a print waits for its own company's prints of
+    the same kind, and for nobody else's work.
+    """
+    body = {
+        "handler": handler,
+        "tenant_id": str(tenant_id),
+        "payload": {"args": [str(print_id)]},
+    }
+    await queue_send(connection, PRINT_QUEUE, body)
 
 
 class PrintStoppedError(Exception):
@@ -271,13 +314,14 @@ async def end_print(
 async def end_overdue(
     connection: Any, table: Table, *, tenant_id: UUID, print_id: UUID | None = None
 ) -> list[UUID]:
-    """End the prints (or the one) that waited longer than :data:`WAIT_MINUTES`.
+    """End the prints (or the one) that waited longer than they may (:data:`WAIT_MINUTES`).
 
     An attempt that is cut off, by a timeout or because the worker died, is
     rolled back and cannot write down that it failed.
     """
+    minutes = WAIT_MINUTES if table is PRINT_JOB else BATCH_WAIT_MINUTES
     ended = await _give_up(
-        connection, table, tenant_id=tenant_id, minutes=WAIT_MINUTES, print_id=print_id
+        connection, table, tenant_id=tenant_id, minutes=minutes, print_id=print_id
     )
     if ended:
         logger.warning("%d print(s) in %s waited too long and failed", len(ended), table.name)
