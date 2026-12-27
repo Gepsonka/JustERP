@@ -435,6 +435,11 @@ async def test_import_uses_explicit_money_separators_and_currency_places(
 
     refused = await _import(app, bank["id"], csv_text=csv_text)
     assert refused.status_code == 400, refused.text
+    refused = await _import(app, bank["id"], csv_text=csv_text, delimiter=";")
+    assert refused.status_code == 400, refused.text
+    # One sentence for the person, and nothing beside it that the dialog would add.
+    assert refused.json()["detail"].startswith("Row 2: “1.234,56” is not an amount")
+    assert not refused.json().get("errors")
 
 
 async def test_matching_is_atomic_for_lines_and_payments(

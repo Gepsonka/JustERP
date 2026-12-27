@@ -117,13 +117,15 @@ def _parse_amount(raw: str, *, row: int, sign: DecimalSign | None, max_places: i
 def _row_error(
     row: int, field: str, raw: str, problem: str, *, reason: str = "unreadable"
 ) -> errors.ValidationError:
-    """A row-numbered statement import error; ``raw`` is what the file has there."""
-    message = f"{field} {raw!r} {problem}"
+    """A row-numbered statement import error; ``raw`` is what the file has there.
+
+    Without ``field_errors``: the dialog would add them to the translated
+    sentence, which names the row and the value already.
+    """
     return errors.ValidationError(
-        f"Invalid statement row {row}: {message}",
+        f"Invalid statement row {row}: {field} {raw!r} {problem}",
         code=f"payments.import.{field}_{reason}",
         params={"row": str(row), "value": raw.strip()},
-        field_errors=[{"field": f"rows[{row}].{field}", "message": message}],
     )
 
 
@@ -191,7 +193,6 @@ def parse_statement_csv(
                 f"Invalid statement row {row_number}: it has more cells than the header",
                 code="payments.import.too_many_cells",
                 params={"row": str(row_number)},
-                field_errors=[{"field": f"rows[{row_number}]", "message": "too many cells"}],
             )
         if not any((value or "").strip() for value in row.values()):
             continue
