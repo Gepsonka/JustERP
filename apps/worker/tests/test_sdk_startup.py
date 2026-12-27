@@ -97,7 +97,12 @@ async def test_the_worker_starts_modules_like_the_api_does(
 
     async def idle(*_: object, **__: object) -> None: ...
 
-    for name in ("_run_meta_listener", "run_forever", "run_forever_scheduler"):
+    for name in (
+        "_run_meta_listener",
+        "run_forever",
+        "run_forever_scheduler",
+        "run_forever_cleanup",
+    ):
         monkeypatch.setattr(main, name, idle)
     monkeypatch.setattr(main, "run_forever_runner", job)
     await main.run()
@@ -122,13 +127,14 @@ async def test_the_sidecar_client_is_closed_when_the_loops_end(
         "run_forever",
         "run_forever_runner",
         "run_forever_scheduler",
+        "run_forever_cleanup",
     ):
         monkeypatch.setattr(main, name, loop)
     monkeypatch.setattr(main, "close_sidecar_client", close)
 
     await main.run()
 
-    assert events == ["loop"] * 4 + ["closed"]
+    assert events == ["loop"] * 5 + ["closed"]
 
 
 async def test_run_never_arms_a_forced_exit_of_its_callers_process(
@@ -158,7 +164,12 @@ async def test_run_never_arms_a_forced_exit_of_its_callers_process(
     monkeypatch.setattr(shutdown, "threading", SimpleNamespace(Timer=Timer))
     monkeypatch.setattr(main, "discover_modules", dict)
     monkeypatch.setattr(main, "run_forever", crash)
-    for name in ("_run_meta_listener", "run_forever_runner", "run_forever_scheduler"):
+    for name in (
+        "_run_meta_listener",
+        "run_forever_runner",
+        "run_forever_scheduler",
+        "run_forever_cleanup",
+    ):
         monkeypatch.setattr(main, name, idle)
 
     with pytest.raises(ExceptionGroup, match="unhandled errors"):

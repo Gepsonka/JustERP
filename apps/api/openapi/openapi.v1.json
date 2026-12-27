@@ -13231,6 +13231,9 @@
           "409": {
             "description": "Delivery note already fully invoiced"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -13319,6 +13322,9 @@
           },
           "409": {
             "description": "Order already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -13409,6 +13415,9 @@
           "409": {
             "description": "Receipt already fully invoiced"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -13497,6 +13506,9 @@
           },
           "409": {
             "description": "Order already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -16960,6 +16972,9 @@
           "404": {
             "description": "Unknown invoice in this tenant"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -17128,6 +17143,9 @@
           },
           "409": {
             "description": "A payment was already created from this line"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -18174,6 +18192,9 @@
           "409": {
             "description": "Order already fully received"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -18867,6 +18888,9 @@
           "404": {
             "description": "Unknown entity"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -19297,6 +19321,9 @@
           "409": {
             "description": "An item is stale or conflicts (atomic)"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -19611,6 +19638,9 @@
           "409": {
             "description": "Stale version or non-editable document"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -19699,6 +19729,9 @@
           },
           "409": {
             "description": "Stale version or name clash on amend"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "description": "Idempotency key reused with a different body"
@@ -20183,6 +20216,9 @@
           "404": {
             "description": "Unknown entity or document"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -20572,6 +20608,9 @@
           "409": {
             "description": "Order is fully delivered"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -20658,6 +20697,9 @@
           },
           "409": {
             "description": "Quotation already converted to a sales order"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -20852,6 +20894,9 @@
           },
           "409": {
             "description": "Stale version"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

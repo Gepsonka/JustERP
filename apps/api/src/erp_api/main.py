@@ -461,6 +461,18 @@ def create_app(
             language=language,
         )
 
+    @app.exception_handler(errors.AnswerGone)
+    async def answer_gone_handler(request: Request, exc: errors.AnswerGone) -> JSONResponse:
+        language = _handler_language(request)
+        return problem_response(
+            410,
+            "answer_gone",
+            problem_title("answer_gone", language),
+            detail=localize_detail(exc, language=language),
+            details=exc.details,
+            language=language,
+        )
+
     # A deadlock or serialization failure means a concurrent request won the
     # same rows: the database transaction rolled back and the client may
     # retry. A 409 instead of an unmapped 500. (Side effects outside the
