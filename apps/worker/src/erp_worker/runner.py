@@ -92,6 +92,7 @@ from erp_core.jobs import (
 )
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.kernel.tenant_status import is_suspended
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -260,13 +261,15 @@ async def enqueue_job(
     payload: Mapping[str, Any] | None = None,
     event_id: UUID | None = None,
     delay_seconds: int = 0,
+    while_suspended: bool = False,
 ) -> int:
     """Enqueue a ``@job`` call on ``queue`` with the tenant context serialized.
 
     Usable from engine code (requests, hooks, other jobs) on any
     connection: the runner restores the tenant from the message body.
     ``event_id`` makes the enqueue idempotent when the caller has a
-    natural key for it (the scheduler always sets one).
+    natural key for it (the scheduler always sets one). ``while_suspended``
+    runs it although the tenant is suspended.
     """
     body: dict[str, Any] = {
         "handler": handler,
@@ -276,6 +279,8 @@ async def enqueue_job(
     }
     if event_id is not None:
         body["event_id"] = str(event_id)
+    if while_suspended:
+        body[job_queue.WHILE_SUSPENDED] = True
     return await job_queue.send(connection, queue, body, delay_seconds=delay_seconds)
 
 
@@ -1166,6 +1171,13 @@ async def _consume_batch(
                     logger.warning("unparseable body on %s; archiving", queue)
                     await _archive(connection, queue, row.msg_id)
                     continue
+                # The first was read just now, without those of suspended tenants.
+                if index > 0 and await _must_wait(connection, body):
+                    logger.info(
+                        "message %d on %s waits: its tenant is suspended", row.msg_id, queue
+                    )
+                    await _release(connection, queue, [row])
+                    continue
                 await process_message(
                     connection,
                     engine_pool,
@@ -1187,6 +1199,21 @@ async def _consume_batch(
     finally:
         # Also when the message in hand was cancelled at the end of the grace period.
         await _release(connection, queue, rows[started:])
+
+
+async def _must_wait(connection: QueueConnection, body: object) -> bool:
+    """Whether the tenant was suspended after the message was claimed.
+
+    The read leaves the messages of suspended tenants alone, but the ones before
+    this in the batch may have taken long.
+    """
+    if not isinstance(body, Mapping) or body.get(job_queue.WHILE_SUSPENDED) is True:
+        return False
+    try:
+        tenant_id = UUID(str(body.get("tenant_id")))
+    except ValueError:
+        return False  # malformed: process_message archives it
+    return await connection.run(lambda current: is_suspended(current, tenant_id))
 
 
 async def _release(
