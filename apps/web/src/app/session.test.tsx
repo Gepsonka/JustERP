@@ -373,6 +373,235 @@ describe("an API that refuses every token", () => {
   });
 });
 
+describe("a sign-in service that does not answer", () => {
+  const UNAVAILABLE = "Service briefly unavailable";
+
+  /** Nothing listens, or the proxy or the API says that nobody can tell. */
+  const OUTAGES: [string, () => Response][] = [
+    ["is out of reach", () => HttpResponse.error()],
+    ["is behind a proxy that can not reach it", () => new HttpResponse("", { status: 502 })],
+  ];
+
+  function takeAway(answer: () => Response): void {
+    server.use(http.get("*/auth/get-session", answer), http.get("*/auth/token", answer));
+  }
+
+  it.each(OUTAGES)("ends nothing when it %s, and says so", async (_what, answer) => {
+    const user = await openEditedForm();
+    const before = useSessionStore.getState().accessToken;
+    takeAway(answer);
+    await act(() => refreshAccessToken().catch(() => undefined));
+
+    const notice = await screen.findByText(UNAVAILABLE);
+    expect(name()).toHaveValue("Acme edited");
+    expect(useSessionStore.getState().accessToken).toBe(before);
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+
+    server.use(...sidecar.handlers());
+    await user.click(screen.getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(notice).not.toBeInTheDocument());
+    expect(useSessionStore.getState().accessToken).not.toBe(before);
+    expect(name()).toHaveValue("Acme edited");
+  });
+
+  it("goes on saying so while the API can not check the new token either", async () => {
+    await openEditedForm();
+    const away = (): Response => HttpResponse.json({}, { status: 503 });
+    takeAway(away);
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+
+    let answer: (() => void) | undefined;
+    server.use(
+      ...sidecar.handlers(),
+      http.get("/api/v1/me", async () => {
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return away();
+      }),
+    );
+    const refresh = refreshAccessToken().catch(() => undefined);
+    await waitFor(() => expect(answer).toBeDefined());
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+    answer?.();
+    await act(() => refresh);
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+  });
+
+  it("tells whoever saves with an expired token to try again", async () => {
+    const user = await openEditedForm();
+    const { saved } = refuseOldTokens();
+    takeAway(() => HttpResponse.error());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+
+    expect(
+      await screen.findByText(/service is briefly unavailable\. .*try again/i),
+    ).toBeInTheDocument();
+    expect(name()).toHaveValue("Acme edited");
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+
+    server.use(...sidecar.handlers());
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(saved).toEqual(["Acme edited"]));
+  });
+
+  it("keeps the input when a save is answered with 503", async () => {
+    const user = await openEditedForm();
+    const title = "Service briefly unavailable";
+    server.use(
+      http.patch(RECORD, () =>
+        HttpResponse.json({ type: "service_unavailable", title, status: 503 }, { status: 503 }),
+      ),
+    );
+    await user.click(screen.getByRole("button", { name: "Save" }));
+    expect((await screen.findAllByText(new RegExp(title))).length).toBeGreaterThan(0);
+    expect(name()).toHaveValue("Acme edited");
+    expect(sidecar.callsTo("sign-out")).toEqual([]);
+  });
+
+  describe("and then refuses, because the access was withdrawn meanwhile", () => {
+    const assign = vi.fn();
+    beforeEach(() => {
+      const { origin, href, protocol, host, pathname, search } = window.location;
+      assign.mockReset();
+      vi.stubGlobal("location", { origin, href, protocol, host, pathname, search, assign });
+    });
+    afterEach(() => vi.unstubAllGlobals());
+
+    /** The sign-in service still knows the person; the API refuses every token. */
+    function comeBackRefusing(): void {
+      const refused = (): Response => HttpResponse.json({ title: "refused" }, { status: 401 });
+      server.use(
+        ...sidecar.handlers(),
+        http.get("/api/v1/me", refused),
+        http.all("/api/v1/resource/*", refused),
+      );
+    }
+
+    it("signs out and takes the record away when nothing was typed", async () => {
+      const user = await openEditedForm();
+      await user.click(screen.getByRole("button", { name: "Discard" }));
+      takeAway(() => HttpResponse.error());
+      await act(() => refreshAccessToken().catch(() => undefined));
+      expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+
+      comeBackRefusing();
+      await act(() => refreshAccessToken().catch(() => undefined));
+
+      await waitFor(() => expect(sidecar.callsTo("sign-out")).toHaveLength(1));
+      await waitFor(() => expect(useSessionStore.getState().userId).toBeNull());
+      expect(screen.queryByRole("textbox", { name: /Customer name/ })).not.toBeInTheDocument();
+      expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
+    });
+
+    it("keeps what was typed, and says that the session has ended", async () => {
+      await openEditedForm();
+      takeAway(() => HttpResponse.error());
+      await act(() => refreshAccessToken().catch(() => undefined));
+      expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+
+      comeBackRefusing();
+      await act(() => refreshAccessToken().catch(() => undefined));
+
+      expect(await screen.findByText("Your session has ended")).toBeInTheDocument();
+      expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
+      expect(name()).toHaveValue("Acme edited");
+      expect(sidecar.callsTo("sign-out")).toEqual([]);
+    });
+
+    it("goes to the sign-in page in a tab that was opened during the outage", async () => {
+      sidecar.signedIn = true;
+      takeAway(() => HttpResponse.error());
+      renderWithProviders(
+        <AuthProvider>
+          <AppRoutes />
+        </AuthProvider>,
+        { route: `/app/${ENTITY}/rec-1`, signedIn: false },
+      );
+      expect(await screen.findByRole("alert")).toHaveTextContent(UNAVAILABLE);
+
+      comeBackRefusing();
+      await userEvent.click(screen.getByRole("button", { name: "Try again" }));
+      expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+      await waitFor(() => expect(sidecar.callsTo("sign-out")).toHaveLength(1));
+    });
+  });
+
+  it("is no longer called away once the API refuses for another reason", async () => {
+    await openEditedForm();
+    takeAway(() => HttpResponse.error());
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+    server.use(
+      ...sidecar.handlers(),
+      http.get("/api/v1/me", () => HttpResponse.json({ title: "suspended" }, { status: 403 })),
+    );
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(screen.queryByText(UNAVAILABLE)).not.toBeInTheDocument();
+    expect(name()).toHaveValue("Acme edited");
+  });
+
+  it("says so also after the input was discarded, without asking at once", async () => {
+    const user = await openEditedForm();
+    takeAway(() => HttpResponse.error());
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(await screen.findByText(UNAVAILABLE)).toBeInTheDocument();
+    const getUser = vi.spyOn(getAuthClient(), "getUser");
+
+    await user.click(screen.getByRole("button", { name: "Discard" }));
+
+    await waitFor(() => expect(name()).toHaveValue("Acme"));
+    expect(screen.getByText(UNAVAILABLE)).toBeInTheDocument();
+    expect(getUser).not.toHaveBeenCalled();
+  });
+
+  it("concerns nobody who signed out before it failed to answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    await openEditedForm();
+    let fail: ((reason: Error) => void) | undefined;
+    const getUser = vi
+      .spyOn(getAuthClient(), "getUser")
+      .mockReturnValue(new Promise((_resolve, reject) => (fail = reject)));
+    const refresh = refreshAccessToken().catch(() => undefined);
+    act(endSession);
+    fail?.(new TypeError("Failed to fetch"));
+    await act(() => refresh);
+    expect(await screen.findByRole("heading", { name: "Sign in to JustERP" })).toBeVisible();
+    // Nobody is asked about a session that is over.
+    await act(() => vi.advanceTimersByTimeAsync(60_000));
+    expect(getUser).toHaveBeenCalledOnce();
+  });
+
+  it("shows that a new attempt is under way", async () => {
+    const user = await openEditedForm();
+    takeAway(() => HttpResponse.error());
+    await act(() => refreshAccessToken().catch(() => undefined));
+    const button = await screen.findByRole("button", { name: "Try again" });
+    const getUser = vi.spyOn(getAuthClient(), "getUser");
+
+    await user.click(button);
+    expect(button).toHaveTextContent("Trying…");
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    expect(button).toHaveFocus();
+    // Inside the alert, so that the new text is read out.
+    expect(button.closest("[role=alert]")).not.toBeNull();
+    await user.click(button);
+    await waitFor(() => expect(button).toHaveTextContent("Try again"));
+    expect(getUser).toHaveBeenCalledOnce();
+  });
+
+  it("does not hide that the session is over", async () => {
+    await openEditedForm();
+    sidecar.signedIn = false;
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(await screen.findByText("Your session has ended")).toBeInTheDocument();
+    takeAway(() => HttpResponse.error());
+    await act(() => refreshAccessToken().catch(() => undefined));
+    expect(screen.getByText("Your session has ended")).toBeInTheDocument();
+  });
+});
+
 describe("switching the tenant with unsaved input", () => {
   it("asks first, and goes ahead only after a yes", async () => {
     const switches: unknown[] = [];

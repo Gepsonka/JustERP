@@ -24,6 +24,8 @@ resolves the caller's tenant memberships from it:
 - No or invalid token → `401`. The body distinguishes expired tokens
   from revoked memberships so clients can tell "sign in again" apart
   from "you lost access".
+- The token can't be checked because the sign-in service doesn't answer →
+  `503`. Keep the token and try again after `Retry-After` seconds.
 - Valid token, wrong tenant → `403`. Tenant isolation failures are
   always `403`, never `404`: the API does not leak other tenants'
   existence.
@@ -107,15 +109,16 @@ Every error is `application/problem+json` with a stable `type`
 discriminator — the full table lives in
 [API conventions](conventions.md#errors):
 
-| Status | `type`             | Meaning                                                                                               |
-| ------ | ------------------ | ----------------------------------------------------------------------------------------------------- |
-| `400`  | `validation_error` | Bad input; `errors` names the fields                                                                  |
-| `401`  | `unauthorized`     | Missing/invalid/expired token or revoked membership                                                   |
-| `403`  | `forbidden`        | Authenticated but not allowed                                                                         |
-| `404`  | `not_found`        | Unknown entity, document or route                                                                     |
-| `409`  | `conflict`         | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
-| `422`  | `validation_error` | Request-shape error (see the reference schemas)                                                       |
-| `429`  | `rate_limited`     | Slow down; `retry_after` seconds and a `Retry-After` header                                           |
+| Status | `type`                | Meaning                                                                                               |
+| ------ | --------------------- | ----------------------------------------------------------------------------------------------------- |
+| `400`  | `validation_error`    | Bad input; `errors` names the fields                                                                  |
+| `401`  | `unauthorized`        | Missing/invalid/expired token or revoked membership                                                   |
+| `403`  | `forbidden`           | Authenticated but not allowed                                                                         |
+| `404`  | `not_found`           | Unknown entity, document or route                                                                     |
+| `409`  | `conflict`            | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
+| `422`  | `validation_error`    | Request-shape error (see the reference schemas)                                                       |
+| `429`  | `rate_limited`        | Slow down; `retry_after` seconds and a `Retry-After` header                                           |
+| `503`  | `service_unavailable` | A service the API needs does not answer; keep the token and retry after `retry_after` seconds         |
 
 ## Bulk
 

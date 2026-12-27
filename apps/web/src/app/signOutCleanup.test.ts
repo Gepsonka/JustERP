@@ -4,6 +4,7 @@ import { QueryClient } from "@tanstack/react-query";
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { applyTenantTheme } from "../theme/tenantTheme.js";
+import { PENDING_SIGN_OUT_KEY } from "./pendingSignOut.js";
 import { clearUserTraces } from "./signOutCleanup.js";
 
 afterEach(() => {
@@ -51,6 +52,8 @@ describe("clearUserTraces", () => {
     storage.setItem("justerp.record-view:tenant-1:user-1:crm.Customer", "kanban");
     storage.setItem("justerp-theme", "dark");
     storage.setItem("justerp-language", "hu");
+    // Without it, a reload would sign the person in again.
+    storage.setItem(PENDING_SIGN_OUT_KEY, "1");
     storage.setItem("another-app", "x");
     applyTenantTheme(":root { --card: red }", "acme");
     useUiStore.getState().pushToast({ title: "Saved ORD-1", variant: "success" });
@@ -60,6 +63,7 @@ describe("clearUserTraces", () => {
     expect(Object.keys(storage).sort()).toEqual([
       "another-app",
       "justerp-language",
+      PENDING_SIGN_OUT_KEY,
       "justerp-theme",
     ]);
     expect(document.documentElement.dataset.brand).toBeUndefined();
