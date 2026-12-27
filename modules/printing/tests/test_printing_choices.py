@@ -108,6 +108,21 @@ async def test_a_format_that_does_not_fit_says_so_with_a_reason(shop: Shop, page
     assert refused["details"]["reason"] == "template_error"
 
 
+@pytest.mark.parametrize("page", ["preview", "html"])
+async def test_a_broken_format_quotes_its_template_only_to_who_may_read_it(
+    shop: Shop, clerk: Person, page: str
+) -> None:
+    customer = await shop.customer()
+    form = await shop.format(template="<h1>{{ doc.secret_margin }}</h1>")
+    body = {"entity": CUSTOMER, "document_id": customer["id"]}
+    path = f"{API}/formats/{form['id']}/{page}"
+    told = await shop.call(shop.admin, "POST", path, status=400, json=body)
+    assert "secret_margin" in told["detail"]
+    told = await shop.call(clerk, "POST", path, status=400, json=body)
+    assert "secret_margin" not in str(told)
+    assert told["details"]["reason"] == "template_error"
+
+
 async def test_the_print_right_opens_no_format(shop: Shop, clerk: Person) -> None:
     form = await shop.format()
     path = f"{API}/formats/{form['id']}"
