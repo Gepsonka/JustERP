@@ -13,7 +13,7 @@ default ``{"detail": ...}`` body. ``status`` always mirrors the HTTP
 status code (RFC 9457 §3.1). Optional members: ``detail`` (one-line
 machine-safe extra), ``errors`` (per-field problems on 400/422),
 ``details`` (409 conflict extras such as ``current_version``),
-``retry_after`` (429). The media type is always
+``retry_after`` (429 and 503 ``service_unavailable``). The media type is always
 ``application/problem+json``.
 """
 

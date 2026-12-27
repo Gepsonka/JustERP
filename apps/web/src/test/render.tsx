@@ -2,6 +2,7 @@ import {
   frontendRegistry,
   I18nProvider,
   loadMessages,
+  useI18n,
   useSessionStore,
   type Catalog,
 } from "@justerp/engine";
@@ -45,6 +46,11 @@ export function testQueryClient(): QueryClient {
   return new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
 }
 
+/** English is preloaded; without this, a test in another language could meet raw keys. */
+function WhenTextsAreLoaded({ children }: { children: ReactNode }): ReactNode {
+  return useI18n().ready ? children : null;
+}
+
 export function renderWithProviders(
   ui: ReactElement,
   {
@@ -71,7 +77,9 @@ export function renderWithProviders(
           initialLanguage={language}
           initialMessages={language === "en" ? (testMessages ?? {}) : undefined}
         >
-          <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
+          <WhenTextsAreLoaded>
+            <MemoryRouter initialEntries={[route]}>{children}</MemoryRouter>
+          </WhenTextsAreLoaded>
         </I18nProvider>
       </QueryClientProvider>
     );

@@ -12,14 +12,18 @@ import {
 } from "react";
 import { Navigate, useLocation } from "react-router-dom";
 import { getAuthClient } from "./authClient.js";
+import { setSignOutPending } from "./pendingSignOut.js";
 import {
   endSession,
   NoTenantError,
   refreshAccessToken,
   startSession,
+  useSessionProblem,
   watchSession,
+  watchSignOut,
 } from "./session.js";
 import { announceSession } from "./sessionChannel.js";
+import { SessionUnavailable } from "./SessionNotice.js";
 import { clearUserTraces, hasUserTraces } from "./signOutCleanup.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
@@ -62,6 +66,7 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
   );
 
   useEffect(watchSession, []);
+  useEffect(watchSignOut, []);
 
   useEffect(() => {
     let cancelled = false;
@@ -76,8 +81,8 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
         return refreshAccessToken(user);
       })
       // No connection yet: asked again until there is an answer.
-      .catch(() => {
-        if (!cancelled) void refreshAccessToken().catch(() => undefined);
+      .catch(async () => {
+        if (!cancelled) await refreshAccessToken().catch(() => undefined);
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);
@@ -93,12 +98,12 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
     if (!useSessionStore.getState().tenantId) throw new NoTenantError();
   }, []);
 
-  const signOut = useCallback(async (): Promise<void> => {
-    await getAuthClient()
-      .signOut()
-      .catch(() => undefined);
+  const signOut = useCallback((): Promise<void> => {
+    // Nobody waits for the service: `watchSignOut` asks it until it has confirmed.
+    setSignOutPending(true);
     endSession();
     announceSession({ type: "signed-out" });
+    return Promise.resolve();
   }, []);
 
   const status: AuthStatus = !loaded
@@ -128,11 +133,13 @@ export interface RequireAuthProps {
 export function RequireAuth({ children }: RequireAuthProps): JSX.Element {
   const { t } = useI18n();
   const { status } = useAuth();
+  const problem = useSessionProblem();
   const location = useLocation();
   if (status === "loading") {
     return <p role="status">{t("auth.require.loading")}</p>;
   }
   if (status === "signed-out") {
+    if (problem === "unavailable") return <SessionUnavailable />;
     return <Navigate to="/login" replace state={{ from: location.pathname }} />;
   }
   return children;

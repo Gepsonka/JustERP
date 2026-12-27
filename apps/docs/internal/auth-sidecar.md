@@ -60,7 +60,11 @@ pnpm --filter @justerp/auth typecheck
 
 The JWT plugin issues ES256 access tokens valid for one hour, served by
 `GET /auth/token` and published at `GET /auth/jwks`; the API verifies them
-with `JWT_JWKS_URL`, `JWT_ISS` and `JWT_AUD`. The payload is the user's
+with `JWT_JWKS_URL`, `JWT_ISS` and `JWT_AUD`. While the sidecar doesn't
+answer, the API uses known keys for up to `JWKS_MAX_AGE_SECONDS` (one hour, the
+lifetime of a token; keep the two equal) and otherwise answers 503, never 401.
+In the web app only a clear answer ends a session, not a missing one
+(`isUnanswered` in `apps/web/src/app/session.ts`). The payload is the user's
 `email` plus the claims the engine builds (`tenant_id`, `principal_type`,
 `roles` or `scopes`, `platform_admin`; `erp_core.kernel.claims`, the single
 place claims are built): the sidecar's JWT payload callback calls the API's
