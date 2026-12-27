@@ -60,6 +60,7 @@ export {
   satisfiesCondition,
   stateStyleTone,
   workflowStateDef,
+  workflowStateField,
 } from "./workflows.js";
 export type {
   FrontendModule,

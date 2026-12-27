@@ -38,6 +38,11 @@ be adapted:
 - `GET /api/v1/resource/{entity}/{document_id}/rights` answers `{"write": …}`:
   whether the caller may change this record, by roles, shares and record rules
   (issue #538).
+- In entity metadata, the states and transitions of `workflow` have a `label`
+  where the caller's language has another word for the `name`. Documents and
+  actions keep using the `name` (issue #538).
+- `GET /api/v1/meta/strings` also has `roles.<name>`: what the roles of the
+  tenant's modules are called in that language (issue #538).
 - The row columns in `options.fields` of a table field have `default`, and show
   what the tenant (issue #514) and other modules (issue #538) changed on the
   row's fields.

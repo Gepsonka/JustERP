@@ -97,5 +97,7 @@
   "printing.jobs.waiting": "Print not ready yet",
   "printing.jobs.working": "Printing…",
   "printing.nav.section.administration": "Administration",
-  "printing.nav.section.print_formats": "Print Formats"
+  "printing.nav.section.print_formats": "Print Formats",
+  "printing.roles.Sales Manager": "Sales Manager",
+  "printing.roles.Sales User": "Sales User"
 }

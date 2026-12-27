@@ -216,6 +216,36 @@ def test_check_rejects_stale_and_missing_keys(tmp_path: Path) -> None:
     assert any("is missing key 'dummy.area.title'" in item for item in check_catalogs(tmp_path))
 
 
+def _write_approval(module: Path) -> None:
+    workflows = module / "metadata" / "workflows"
+    workflows.mkdir(parents=True)
+    (workflows / "thing.yaml").write_text(
+        "workflow: ThingApproval\nentity: dummy.Thing\nstates:\n"
+        "  - { name: Open, docstatus: 0, edit_roles: [Clerk] }\n"
+        "  - { name: Closed, docstatus: 1, notify_roles: [Auditor] }\n"
+        "transitions:\n"
+        "  - { from: Open, name: Close, to: Closed, roles: [Boss] }\n",
+        encoding="utf-8",
+    )
+
+
+def test_check_wants_a_text_for_every_role_a_module_names(tmp_path: Path) -> None:
+    _scratch_complete_module(tmp_path)
+    module = tmp_path / "modules" / DUMMY
+    _write_approval(module)
+    (module / "metadata" / "permissions.yaml").write_text(
+        "permissions:\n"
+        "  - { entity: dummy.Thing, role: Porter, read: true }\n"
+        "  - { entity: dummy.Thing, role: Tenant Admin, read: true }\n",
+        encoding="utf-8",
+    )
+    problems = [item for item in check_catalogs(tmp_path) if "role " in item]
+    assert problems == [
+        f"dummy: role {role!r} needs 'dummy.roles.{role}' in en.json"
+        for role in ("Auditor", "Boss", "Clerk", "Porter")
+    ]
+
+
 def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Path) -> None:
     from erp_cli.i18n import metadata_label_keys
 
@@ -235,8 +265,12 @@ def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Pat
         "  - tab: { id: tab_details, label: Details }\n",
         encoding="utf-8",
     )
+    _write_approval(module)
     keys = metadata_label_keys(module / "metadata", DUMMY)
     assert keys == {
+        "dummy.Thing.workflow.states.Open",
+        "dummy.Thing.workflow.states.Closed",
+        "dummy.Thing.workflow.actions.Close",
         "dummy.Thing.label",
         "dummy.Thing.fields.status.label",
         "dummy.Thing.fields.status.help",

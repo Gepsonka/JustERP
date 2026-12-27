@@ -35,7 +35,7 @@ import {
   buildMovePayload,
   cardTitle,
   columnKeyOf,
-  groupFieldOf,
+  boardFieldOf,
   orderColumns,
   parseKanbanConfig,
 } from "./kanban.js";
@@ -52,10 +52,6 @@ function toneForValue(value: string): "success" | "info" | "danger" | "neutral" 
 }
 
 /** A field by name, for the labels of its choices. */
-function fieldOf(meta: EntityMeta, name: string): FieldDef | undefined {
-  return meta.fields.find((field) => field.name === name);
-}
-
 function columnFilters(groupBy: string, column: string): Record<string, unknown> {
   if (column === UNASSIGNED_COLUMN) return { field: groupBy, op: "is_null" };
   return { field: groupBy, op: "=", value: column };
@@ -92,7 +88,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
     () => parseKanbanConfig(viewQuery.data?.data.layout ?? null),
     [viewQuery.data],
   );
-  const groupField = useMemo(() => groupFieldOf(meta, config?.group_by), [meta, config]);
+  const groupField = useMemo(() => boardFieldOf(meta, config?.group_by), [meta, config]);
   const readOnly = groupField?.read_only === true;
 
   // Columns come from the layout order plus the field choices — no extra
@@ -352,7 +348,7 @@ function BoardColumn({
           },
         };
 
-  const columnLabel = choiceLabel(fieldOf(meta, config.group_by), columnKey);
+  const columnLabel = choiceLabel(boardFieldOf(meta, config.group_by), columnKey);
 
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- drag-and-drop drop zone; the handlers only accept drops
@@ -480,7 +476,7 @@ function BoardCard({
   const title = cardTitle(record, meta, config);
   const cardFields = config.card_fields ?? [];
   const badgeFields = config.badge_fields ?? [];
-  const groupField = fieldOf(meta, config.group_by);
+  const groupField = boardFieldOf(meta, config.group_by);
 
   return (
     <li>
@@ -531,7 +527,7 @@ function BoardCard({
             if (value === null || value === undefined || value === "") return null;
             return (
               <p key={field} className="truncate text-sm text-muted-foreground">
-                {displayValue(fieldOf(meta, field), value, language)}
+                {displayValue(boardFieldOf(meta, field), value, language)}
               </p>
             );
           })}
@@ -542,7 +538,7 @@ function BoardCard({
                 if (typeof value !== "string" || value === "") return null;
                 return (
                   <StatusBadge key={field} tone={toneForValue(value)}>
-                    {choiceLabel(fieldOf(meta, field), value)}
+                    {choiceLabel(boardFieldOf(meta, field), value)}
                   </StatusBadge>
                 );
               })}

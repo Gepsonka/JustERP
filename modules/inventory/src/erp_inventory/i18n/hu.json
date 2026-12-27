@@ -48,5 +48,7 @@
   "inventory.StockEntry.views.form.sec_lines.label": "Tételek",
   "inventory.StockEntry.views.form.sec_notes.label": "Megjegyzések",
   "inventory.Warehouse.views.form.tab_details.label": "Adatok",
-  "inventory.nav.section.inventory": "Készlet"
+  "inventory.nav.section.inventory": "Készlet",
+  "inventory.roles.Stock Manager": "Raktárvezető",
+  "inventory.roles.Stock User": "Raktáros"
 }

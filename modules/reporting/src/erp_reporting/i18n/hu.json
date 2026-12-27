@@ -118,5 +118,7 @@
   "reporting.table.cut_off": "{total, number} rekordból {shown, number}",
   "reporting.viewer.export_cut_off": "A fájlban {total, number} rekordból {shown, number} van.",
   "reporting.builder.limit_hint": "A képernyőn 200, a fájlban mind",
-  "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz."
+  "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz.",
+  "reporting.roles.Sales Manager": "Értékesítési vezető",
+  "reporting.roles.Sales User": "Értékesítő"
 }

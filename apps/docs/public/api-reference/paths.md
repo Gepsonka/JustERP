@@ -1330,7 +1330,7 @@ Tags: `customization`
 
 ### `GET /api/v1/meta/strings`
 
-Show the tenant's string overrides for one language
+Show the tenant's own texts for one language
 
 Operation ID: `read_strings_api_v1_meta_strings_get`
 

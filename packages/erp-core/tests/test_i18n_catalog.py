@@ -25,6 +25,7 @@ from erp_core.i18n.metadata_labels import (
     localize_compiled_entity,
     merge_overrides,
     resolve_label,
+    role_labels,
 )
 
 
@@ -186,6 +187,43 @@ def test_table_columns_are_labeled_as_the_child_entitys_fields() -> None:
     labels = [column["label"] for column in localized["fields"][0]["options"]["fields"]]
     assert labels == ["Kedvezmény %", "X"]
     assert columns[0]["label"] == "Discount %"
+
+
+def test_workflow_states_and_steps_gain_labels_and_keep_their_names() -> None:
+    from typing import Any
+
+    document: dict[str, Any] = {
+        "workflow": {
+            "initial_state": "Draft",
+            "states": [{"name": "Draft", "docstatus": 0}, {"name": "At the boss", "docstatus": 0}],
+            "transitions": [{"name": "Approve", "from": "Draft", "to": "At the boss"}],
+        }
+    }
+    localized = localize_compiled_entity(
+        document, entity_key="purchasing.PurchaseOrder", language="hu"
+    )["workflow"]
+    assert localized == {
+        "initial_state": "Draft",
+        "states": [
+            {"name": "Draft", "docstatus": 0, "label": "Piszkozat"},
+            # A state that a company added stays as typed.
+            {"name": "At the boss", "docstatus": 0},
+        ],
+        "transitions": [
+            {"name": "Approve", "from": "Draft", "to": "At the boss", "label": "Jóváhagyás"}
+        ],
+    }
+    assert "label" not in document["workflow"]["states"][0]
+
+
+def test_role_labels_come_from_the_modules_that_bring_the_role() -> None:
+    assert role_labels(["inventory"], "hu") == {
+        "roles.Stock Manager": "Raktárvezető",
+        "roles.Stock User": "Raktáros",
+    }
+    assert role_labels([], "hu") == {}
+    # ``sales`` has no German text, and its English one must not hide that of ``crm``.
+    assert role_labels(["sales", "crm"], "de")["roles.Sales User"] == "Vertrieb"
 
 
 def test_localize_compiled_entity_resolves_labels_without_mutating() -> None:

@@ -116,5 +116,8 @@
   "sales.SalesOrder.views.form.sec_lines.label": "Lines",
   "sales.SalesOrder.views.form.sec_totals.label": "Totals",
   "sales.SalesOrder.views.form.sec_notes.label": "Notes",
-  "sales.nav.section.sales": "Sales"
+  "sales.nav.section.sales": "Sales",
+  "sales.roles.Sales Manager": "Sales Manager",
+  "sales.roles.Sales User": "Sales User",
+  "sales.roles.Stock User": "Stock User"
 }

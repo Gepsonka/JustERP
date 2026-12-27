@@ -186,6 +186,17 @@ describe("RolesPage", () => {
     expect(screen.getByRole("button", { name: "Delete Tenant Admin" })).toBeDisabled();
   });
 
+  it("names the roles that come with the app in the user's language", async () => {
+    stubAccessBackend();
+    renderWithProviders(<RolesPage />, { language: "hu" });
+    signInAsAdmin();
+
+    const row = (await screen.findByText("Bérlői adminisztrátor")).closest("tr");
+    // The name that workflows go by stays next to it.
+    expect(row).toHaveTextContent("Tenant Admin");
+    expect(screen.getAllByText("Warehouse Staff")).toHaveLength(1);
+  });
+
   it("creates a custom role with desk access", async () => {
     stubAccessBackend();
     const user = userEvent.setup();

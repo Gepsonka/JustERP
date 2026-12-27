@@ -8039,7 +8039,7 @@
     },
     "/api/v1/meta/strings": {
       "get": {
-        "description": "Merged ``string_override`` values keyed by catalog key or metadata path for the requested language (requested, then base language). The web app layers these over the static catalogs so a tenant admin can override any string for their tenant only.",
+        "description": "Merged ``string_override`` values keyed by catalog key or metadata path for the requested language (requested, then base language). The web app layers these over the static catalogs so a tenant admin can override any string for their tenant only. ``roles.<name>`` names the roles that the tenant's modules bring.",
         "operationId": "read_strings_api_v1_meta_strings_get",
         "parameters": [
           {
@@ -8089,7 +8089,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Show the tenant's string overrides for one language",
+        "summary": "Show the tenant's own texts for one language",
         "tags": [
           "meta"
         ]

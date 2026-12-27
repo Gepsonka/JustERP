@@ -127,6 +127,25 @@ describe("<KanbanView>", () => {
     expect(screen.queryByRole("button", { name: /to another column/ })).not.toBeInTheDocument();
   });
 
+  it("names the columns of a workflow in the user's language", async () => {
+    const workflow = approvalMeta.workflow!;
+    const states = workflow.states.map((state) => ({ ...state, label: `${state.name} (hu)` }));
+    server.use(
+      ...fakeBackend(ENTITY, {
+        meta: { ...approvalMeta, workflow: { ...workflow, states } },
+        listView: customerListView,
+        kanbanView: approvalKanbanView,
+        records: approvalRecords,
+      }),
+    );
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+
+    const approved = await screen.findByRole("region", { name: /^Approved \(hu\)/ });
+    // Found by the name, which is what the records store.
+    expect(await within(approved).findByText("Acme")).toBeInTheDocument();
+    expect(within(approved).getByRole("heading", { level: 2 })).toHaveTextContent("Approved (hu)");
+  });
+
   it("shows an alert when the board is misconfigured", async () => {
     server.use(
       ...fakeBackend(ENTITY, {

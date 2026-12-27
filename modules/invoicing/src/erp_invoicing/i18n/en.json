@@ -179,5 +179,7 @@
   "invoicing.error.below_base_unit": "The total is less than the smallest amount in {currency}, the base currency, so the ledger cannot show what is owed. Bill these lines on one invoice together with others.",
   "invoicing.error.only_left": "Only {left} left to invoice.",
   "invoicing.nav.section.accounting": "Accounting",
-  "invoicing.nav.section.invoicing": "Invoicing"
+  "invoicing.nav.section.invoicing": "Invoicing",
+  "invoicing.roles.Invoicing Manager": "Invoicing Manager",
+  "invoicing.roles.Invoicing User": "Invoicing User"
 }

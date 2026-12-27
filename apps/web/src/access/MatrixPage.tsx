@@ -56,7 +56,7 @@ function MatrixRow({
   saving: boolean;
   resetting: boolean;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const values = draft ?? cell.effective;
   const blocked = aboveCeiling(cell.module, values);
   const dirty = draft !== undefined;
@@ -66,8 +66,8 @@ function MatrixRow({
   return (
     <tr className={dirty ? "bg-accent/40" : undefined}>
       <th scope="row" className="sticky start-0 min-w-36 bg-card px-2 py-1 text-start align-middle">
-        <span className="block max-w-36 truncate text-sm font-medium" title={cell.role}>
-          {cell.role}
+        <span className="block max-w-36 truncate text-sm font-medium" title={roleLabel(cell.role)}>
+          {roleLabel(cell.role)}
         </span>
         <span className="flex flex-wrap gap-1 pt-0.5">
           {cell.if_owner && <Badge variant="outline">{t("access.matrix.if_owner")}</Badge>}
@@ -172,7 +172,7 @@ function MatrixRow({
  * Space toggles.
  */
 export function MatrixPage(): JSX.Element {
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const entities = useMatrixEntities();
   const [entity, setEntity] = useState("");
   const active = entity !== "" ? entity : (entities[0] ?? "");
@@ -405,7 +405,7 @@ export function MatrixPage(): JSX.Element {
                   key={cellKey(change.role, change.permlevel, change.ifOwner)}
                   className="flex min-h-[44px] flex-wrap items-center gap-2 rounded-md border px-3 py-1 text-sm"
                 >
-                  <span className="font-medium">{change.role}</span>
+                  <span className="font-medium">{roleLabel(change.role)}</span>
                   <span className="text-muted-foreground">
                     {t("access.matrix.preview_level", {
                       level: change.permlevel,

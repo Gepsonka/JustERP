@@ -179,5 +179,7 @@
   "invoicing.error.below_base_unit": "A végösszeg kisebb, mint az alapdeviza ({currency}) legkisebb egysége, ezért a főkönyv nem tudja kimutatni a tartozást. Számlázza ezeket a sorokat más sorokkal együtt, egy számlán.",
   "invoicing.error.only_left": "Még számlázható: {left}.",
   "invoicing.nav.section.accounting": "Könyvelés",
-  "invoicing.nav.section.invoicing": "Számlázás"
+  "invoicing.nav.section.invoicing": "Számlázás",
+  "invoicing.roles.Invoicing Manager": "Számlázási vezető",
+  "invoicing.roles.Invoicing User": "Számlázó"
 }

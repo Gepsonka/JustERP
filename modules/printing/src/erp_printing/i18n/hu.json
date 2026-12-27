@@ -97,5 +97,7 @@
   "printing.jobs.waiting": "A nyomtatás még nem készült el",
   "printing.jobs.working": "Nyomtatás folyamatban…",
   "printing.nav.section.administration": "Adminisztráció",
-  "printing.nav.section.print_formats": "Nyomtatási formátumok"
+  "printing.nav.section.print_formats": "Nyomtatási formátumok",
+  "printing.roles.Sales Manager": "Értékesítési vezető",
+  "printing.roles.Sales User": "Értékesítő"
 }

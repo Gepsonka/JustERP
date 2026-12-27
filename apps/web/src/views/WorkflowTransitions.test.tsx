@@ -268,6 +268,56 @@ describe("<FormView> workflow transitions", () => {
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });
 
+  it("names states, steps and roles in the user's language, and sends their names", async () => {
+    const texts: Record<string, string> = {
+      Draft: "Piszkozat",
+      "Pending Approval": "Jóváhagyásra vár",
+      "Submit for Approval": "Beküldés jóváhagyásra",
+      Reject: "Elutasítás",
+    };
+    const labelled = <T extends { name: string }>(item: T): T =>
+      item.name in texts ? { ...item, label: texts[item.name] } : item;
+    const workflow = {
+      ...WORKFLOW,
+      states: WORKFLOW.states.map((state) =>
+        labelled(
+          state.name === "Pending Approval"
+            ? { ...state, edit_roles: ["Tenant Admin", "Head of Milk"] }
+            : state,
+        ),
+      ),
+      transitions: WORKFLOW.transitions.map(labelled),
+    };
+    const history = {
+      id: "t1",
+      kind: "updated",
+      action: "update",
+      actor: { id: null },
+      at: "2026-03-01T10:00:00Z",
+      changes: [{ field: "workflow_state", label: "State", old: "Draft", new: "Pending Approval" }],
+    };
+    useBackend("Draft", { ...META, workflow });
+    server.use(
+      http.get(`/api/v1/resource/${ENTITY}/:id/timeline`, () =>
+        HttpResponse.json({ items: [history], next_cursor: null }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<FormView entity={ENTITY} documentId="rec-1" />, { language: "hu" });
+    signInAs("Sales Manager");
+
+    expect(await screen.findByTitle("Status: Piszkozat")).toHaveTextContent("Piszkozat");
+    expect(await screen.findByText("Állapot:")).toBeInTheDocument();
+    expect(screen.queryByText("Pending Approval")).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole("button", { name: "Beküldés jóváhagyásra" }));
+    expect(await screen.findByRole("button", { name: "Elutasítás" })).toBeInTheDocument();
+    // A role that the company added stays as typed.
+    expect(await screen.findByTestId("form-lock-reason")).toHaveTextContent(
+      "„Jóváhagyásra vár” állapotban csak olvasható. Csak ezek a szerepkörök módosíthatják: Bérlői adminisztrátor, Head of Milk.",
+    );
+  });
+
   it("offers no step while the workflow is invalid, and says why", async () => {
     const problem = "state 'Draft' locks unknown field 'x_gone'";
     useBackend("Draft", { ...META, is_submittable: true, workflow_problem: problem });

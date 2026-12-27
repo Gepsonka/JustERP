@@ -19,6 +19,7 @@ import {
   useI18n,
   useSessionStore,
   useUiStore,
+  workflowStateDef,
   forgetUnsavedChanges,
   type Document,
   type EntityMeta,
@@ -390,7 +391,7 @@ export function useDocumentActions({
   reloadDocument,
 }: DocumentActionsOptions) {
   const navigate = useNavigate();
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const queryClient = useQueryClient();
   const pushToast = useUiStore((state) => state.pushToast);
   const [serverError, setServerError] = useState<string | null>(null);
@@ -488,13 +489,13 @@ export function useDocumentActions({
     if (!mayWrite) {
       return { ...open, fields: all, reason: t("form.lock.no_write"), closed: true };
     }
-    const state = workflowState ?? "";
+    const state = workflowStateDef(workflow, workflowState)?.label ?? workflowState ?? "";
     if (workflow !== null && !canEditInState(workflow, workflowState, roles)) {
       const editors = editRolesOfState(workflow, workflowState);
       const reason =
         editors.length === 0
           ? t("form.lock.state", { state })
-          : t("form.lock.state_roles", { state, roles: editors.join(", ") });
+          : t("form.lock.state_roles", { state, roles: editors.map(roleLabel).join(", ") });
       return { ...open, fields: all, reason, closed: true };
     }
     const submitted = isSubmittable && lifecycleStatus === 1;
@@ -523,6 +524,7 @@ export function useDocumentActions({
     allowOnSubmit,
     unsettled,
     t,
+    roleLabel,
   ]);
 
   const schema = useMemo(
@@ -852,10 +854,11 @@ export function useDocumentActions({
     try {
       const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
       if (version === null) return;
+      const step = transitions.find((transition) => transition.name === action);
       await performAction({
         action,
         content: { version, ...(comment !== undefined ? { comment } : {}) },
-        successMessage: t("form.lifecycle.transition_done", { action }),
+        successMessage: t("form.lifecycle.transition_done", { action: step?.label ?? action }),
         adopt: true,
         startOver: { kind: "transition", action, ...(comment !== undefined ? { comment } : {}) },
       });

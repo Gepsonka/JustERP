@@ -123,5 +123,6 @@
   "exchange_rates.warning.incomplete": "The last known rates of {currencies} are used until this is solved.",
   "exchange_rates.warning.none_stored": "No rates are stored yet.",
   "exchange_rates.warning.summary": "{company}: no {provider} rates for {expected} ({problem}).",
-  "exchange_rates.warning.title": "Exchange rates are missing"
+  "exchange_rates.warning.title": "Exchange rates are missing",
+  "exchange_rates.roles.Accounts Manager": "Accounts Manager"
 }

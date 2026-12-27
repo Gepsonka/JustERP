@@ -346,7 +346,10 @@ export type CustomizationPreview = ViewPatchPreview | PropertyOverridePreview | 
 
 /** One workflow state (issue #44, `ARCHITECTURE.md` §16). */
 export interface WorkflowState {
+  /** What documents store and rules compare; people see `label`. */
   name: string;
+  /** The name in the user's language, where it differs. */
+  label?: string;
   docstatus: 0 | 1 | 2;
   style?: "neutral" | "info" | "success" | "warning" | "danger";
   /** Roles that may edit in this state; omitted means no workflow
@@ -363,6 +366,8 @@ export interface WorkflowState {
 /** One workflow transition: `POST .../actions/{name}` (issue #44). */
 export interface WorkflowTransition {
   name: string;
+  /** The name in the user's language, where it differs. */
+  label?: string;
   from: string;
   to: string;
   roles: string[];

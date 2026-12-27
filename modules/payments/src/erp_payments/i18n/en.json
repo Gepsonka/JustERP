@@ -155,5 +155,8 @@
   "payments.error.amount_not_positive": "The payment amount must be greater than zero.",
   "payments.error.allocation_exceeds_payment": "Allocated more than the payment amount.",
   "payments.error.allocation_exceeds_outstanding": "Allocated more than the invoice outstanding amount.",
-  "payments.nav.section.payments": "Payments"
+  "payments.nav.section.payments": "Payments",
+  "payments.roles.Bank Reconciliation": "Bank Reconciliation",
+  "payments.roles.Payments Manager": "Payments Manager",
+  "payments.roles.Payments User": "Payments User"
 }

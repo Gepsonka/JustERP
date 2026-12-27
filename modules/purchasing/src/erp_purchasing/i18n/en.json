@@ -87,5 +87,19 @@
   "purchasing.PurchaseReceipt.views.form.sec_lines.label": "Lines",
   "purchasing.PurchasingSettings.views.form.sec_approval.label": "Approval",
   "purchasing.Supplier.views.form.tab_details.label": "Details",
-  "purchasing.nav.section.purchasing": "Purchasing"
+  "purchasing.nav.section.purchasing": "Purchasing",
+  "purchasing.roles.Director": "Director",
+  "purchasing.roles.Purchase Manager": "Purchase Manager",
+  "purchasing.roles.Purchase User": "Purchase User",
+  "purchasing.PurchaseOrder.workflow.states.Draft": "Draft",
+  "purchasing.PurchaseOrder.workflow.states.Pending Approval": "Pending Approval",
+  "purchasing.PurchaseOrder.workflow.states.Approved": "Approved",
+  "purchasing.PurchaseOrder.workflow.states.Rejected": "Rejected",
+  "purchasing.PurchaseOrder.workflow.states.Cancelled": "Cancelled",
+  "purchasing.PurchaseOrder.workflow.actions.Submit for Approval": "Submit for Approval",
+  "purchasing.PurchaseOrder.workflow.actions.Approve": "Approve",
+  "purchasing.PurchaseOrder.workflow.actions.Approve (Director)": "Approve (Director)",
+  "purchasing.PurchaseOrder.workflow.actions.Reject": "Reject",
+  "purchasing.PurchaseOrder.workflow.actions.Revise": "Revise",
+  "purchasing.PurchaseOrder.workflow.actions.Cancel": "Cancel"
 }

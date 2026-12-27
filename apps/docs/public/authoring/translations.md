@@ -28,8 +28,10 @@ i18n:
 key set, and rejects anything outside the module's namespace. A catalog
 marked `_meta.completeness: partial` may omit keys while it falls back to
 English. It also checks metadata labels: every entity title, field label,
-help text (`options.help`), select choice and explicit view-node label in `metadata/` needs an English
-catalog key (and a translation in every complete language). Navigation is
+help text (`options.help`), select choice, explicit view-node label, workflow
+state and workflow step in `metadata/` needs an English
+catalog key (and a translation in every complete language), and so does every
+role that `permissions.yaml` or a workflow names. Navigation is
 covered too: every `section:` a module declares and the title used by
 automatic entity rows needs `<module>.nav.section.<slug>` in English and
 in each declared language. A module without a catalog (such as
@@ -46,6 +48,15 @@ you add the field or menu, not after the first missing label report.
   `crm.Customer.fields.kind.options.Company`, and the help text below a
   field as `crm.Customer.fields.kind.help`. The compiled source text
   stays the default; catalogs only override.
+- Workflow states and steps:
+  `purchasing.PurchaseOrder.workflow.states.Pending Approval` and
+  `purchasing.PurchaseOrder.workflow.actions.Approve`. Documents, conditions
+  and the API keep using the name itself; only what people see changes.
+- Roles: `<module>.roles.<role name>`, for example `crm.roles.Sales User`, in
+  every module that names the role, because any of them may be installed
+  alone. The kernel has the texts of its own roles, such as Tenant Admin. In a
+  frontend, `useI18n().roleLabel(name)` gives the text. States and roles that a
+  company adds itself stay as typed.
 - User-facing errors: `<module>.error.<code>`, for example
   `tax_hu.error.unknown_category`; raise
   `ValidationError(..., code="tax_hu.error.unknown_category")` (and put

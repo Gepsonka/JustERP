@@ -11,6 +11,7 @@ import {
   useI18n,
   useWidget,
   useUnsavedChanges,
+  workflowStateField,
   type AttachmentItem,
   type Document,
   type EntityMeta,
@@ -517,6 +518,7 @@ function TransitionBar({
   const [comment, setComment] = useState("");
   const { t } = useI18n();
   const compact = useIsCompact();
+  const pendingLabel = pending?.label ?? pending?.name;
   if (transitions.length === 0) return null;
   function start(transition: WorkflowTransition): void {
     if (transition.require_comment === true) {
@@ -544,7 +546,7 @@ function TransitionBar({
           >
             {transitions.map((transition) => (
               <DropdownMenuItem key={transition.name} onSelect={() => start(transition)}>
-                {transition.name}
+                {transition.label ?? transition.name}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -560,7 +562,7 @@ function TransitionBar({
               disabled={disabled}
               onClick={() => start(transition)}
             >
-              {transition.name}
+              {transition.label ?? transition.name}
             </Button>
           ))}
         </div>
@@ -571,9 +573,9 @@ function TransitionBar({
           if (!open) setPending(null);
         }}
       >
-        <DialogContent aria-label={`Comment for ${pending?.name ?? "transition"}`}>
+        <DialogContent aria-label={`Comment for ${pendingLabel ?? "transition"}`}>
           <DialogHeader>
-            <DialogTitle>{pending?.name}</DialogTitle>
+            <DialogTitle>{pendingLabel}</DialogTitle>
             <DialogDescription>
               This transition needs a comment, stored with the record.
             </DialogDescription>
@@ -633,9 +635,19 @@ function FormBody({
   const { t } = useI18n();
   const [rowOpen, setRowOpen] = useState(false);
   const [links] = useState(() => new PendingLinks());
-  // A workflow state is no field value: only a plain `status` has choices.
+  const stateField = useMemo(
+    () =>
+      meta.workflow == null ? null : workflowStateField(meta.workflow, t("workflow.state_label")),
+    [meta, t],
+  );
   const statusField =
-    workflowState === null ? meta.fields.find((field) => field.name === "status") : undefined;
+    stateField !== null && workflowState !== null
+      ? stateField
+      : meta.fields.find((field) => field.name === "status");
+  const historyFields = useMemo(
+    () => (stateField === null ? meta.fields : [...meta.fields, stateField]),
+    [meta, stateField],
+  );
   const actions = useDocumentActions({
     entity,
     meta,
@@ -706,9 +718,11 @@ function FormBody({
     () => ({
       lockedFields: lock.fields,
       explained: lock.stateFields,
-      explanation: t("form.lock.state", { state: workflowState ?? "" }),
+      explanation: t("form.lock.state", {
+        state: choiceLabel(stateField ?? undefined, workflowState ?? ""),
+      }),
     }),
-    [lock, workflowState, t],
+    [lock, stateField, workflowState, t],
   );
   useUnsavedChanges(isDirty);
   // Edits that a refusal found stay until Discard, also while retyping them
@@ -903,7 +917,7 @@ function FormBody({
             {settingsMode
               ? meta.label
               : documentId === null
-                ? `New ${meta.label}`
+                ? t("form.new_record", { entity: meta.label ?? entity })
                 : (title ?? meta.label)}
           </h1>
           {documentId !== null && !(compact && docName === title) && (
@@ -1125,7 +1139,7 @@ function FormBody({
                   <ActivityPanel
                     entity={entity}
                     documentId={documentId}
-                    fields={meta.fields}
+                    fields={historyFields}
                     {...(typeof doc?.currency_code === "string"
                       ? { currency: doc.currency_code }
                       : {})}

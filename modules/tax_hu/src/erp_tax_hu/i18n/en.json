@@ -34,5 +34,7 @@
   "tax_hu.TaxSettings.views.form.sec_accounts.label": "VAT accounts",
   "tax_hu.error.unknown_category": "Unknown tax category.",
   "tax_hu.error.no_valid_rate": "No tax rate is valid for this category on the posting date.",
-  "tax_hu.nav.section.accounting": "Accounting"
+  "tax_hu.nav.section.accounting": "Accounting",
+  "tax_hu.roles.Accounts Manager": "Accounts Manager",
+  "tax_hu.roles.Invoicing Manager": "Invoicing Manager"
 }
