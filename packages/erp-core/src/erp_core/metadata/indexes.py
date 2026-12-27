@@ -471,12 +471,16 @@ async def index_is_usable(conn: Any, qualified: str) -> bool | None:
     return usable
 
 
-def other_keys_message(index: ColumnIndex) -> str:
-    """What to say about somebody's index under a name of the engine's."""
-    return (
-        f"index {index.qualified} is not on the columns ({', '.join(index.keys)}) in their order;"
-        " drop it, and the engine makes its own"
-    )
+async def column_index_is_usable(conn: Any, index: ColumnIndex) -> bool | None:
+    """Like :func:`index_is_usable`; refuses somebody's index with other keys under the name."""
+    usable = await index_is_usable(conn, index.qualified)
+    # In this order: the worker may have finished the index only a moment ago.
+    if usable and index.name not in await indexes_with_keys(conn, index):
+        raise IndexManagementError(
+            f"index {index.qualified} is not on the columns ({', '.join(index.keys)}) in their"
+            " order; drop it, and the engine makes its own"
+        )
+    return usable
 
 
 async def _managed(conn: Any, qualified: str) -> Any:
@@ -563,8 +567,8 @@ async def _ensure_column_index(conn: Any, index: ColumnIndex) -> str:
         # CREATE INDEX IF NOT EXISTS would wait for the table all the same, and
         # every write behind it.
         return name
-    if await index_is_usable(conn, qualified):
-        raise IndexManagementError(other_keys_message(index))
+    if await column_index_is_usable(conn, index):
+        return name  # the worker has finished it since the question above
     size = await conn.fetchval("SELECT pg_relation_size($1::oid)", relation)
     if present or size > _BUILD_AT_ONCE_BYTES:
         if managed is None or managed["build_after"] is None:

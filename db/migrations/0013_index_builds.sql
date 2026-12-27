@@ -13,3 +13,5 @@ ALTER TABLE core.managed_index ADD COLUMN build_attempts INTEGER DEFAULT 0 NOT N
 ALTER TABLE core.managed_index ADD COLUMN build_claimed_until TIMESTAMP WITH TIME ZONE;
 
 ALTER TABLE core.managed_index ADD COLUMN build_error TEXT;
+
+ALTER TABLE core.managed_index ADD COLUMN drop_after TIMESTAMP WITH TIME ZONE;

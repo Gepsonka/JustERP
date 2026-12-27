@@ -12,8 +12,8 @@ import logging
 import os
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager, suppress
-from datetime import UTC, datetime, timedelta
-from typing import Any
+from datetime import UTC, datetime, timedelta, tzinfo
+from typing import Any, Self
 from uuid import uuid4
 
 import asyncpg
@@ -294,6 +294,79 @@ async def test_a_build_that_does_not_get_ready_is_reported_and_waits_longer_each
 
 
 @pytest.mark.db
+async def test_what_a_failed_build_left_goes_in_the_next_night_and_not_with_the_next_try(
+    conn: asyncpg.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
+    """Postgres may keep a broken index up to date with every save, for up to 32 nights."""
+    async with _connection() as worker, _open_save():
+        await _set(conn, "build_after = now()", OWNER)
+        assert await build_waiting_indexes(worker, seconds=0.3) == []
+        failed = await _registry(conn, OWNER)
+        assert failed["drop_after"] == build_night(datetime.now(UTC))
+        assert failed["drop_after"] < failed["build_after"]
+
+        # Not before its night.
+        caplog.clear()
+        assert await build_waiting_indexes(worker, seconds=0.3) == []
+        assert caplog.records == []
+
+        # Its night, but the transaction is still open: again in the next one.
+        await _set(conn, "drop_after = now()", OWNER)
+        assert await build_waiting_indexes(worker, seconds=0.3) == []
+        assert await _state(conn) == {OWNER: False}
+        [record] = [entry for entry in caplog.records if entry.levelno == logging.ERROR]
+        assert "was not dropped" in record.getMessage()
+        assert dict(await _registry(conn, OWNER)) == dict(failed)
+    await _set(conn, "drop_after = now()", OWNER)
+    assert await build_waiting_indexes(conn) == []
+    assert await _state(conn) == {}
+    # The build has the night and the reason that it had.
+    assert dict(await _registry(conn, OWNER)) == {**failed, "drop_after": None}
+
+
+@pytest.mark.db
+async def test_a_run_that_is_stopped_while_it_drops_gives_that_back(
+    conn: asyncpg.Connection,
+) -> None:
+    async with _connection() as worker, _open_save() as save:
+        await _set(conn, "build_after = now()", OWNER)
+        await build_waiting_indexes(worker, seconds=0.3)
+        failed = await _registry(conn, OWNER)
+        await _set(conn, "drop_after = now()", OWNER)
+        async with _started(build_waiting_indexes(worker)) as drop:
+            await RowQueue(save.get_server_pid(), conn).waiting(1)
+            drop.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await drop
+        row = await _registry(conn, OWNER)
+        assert row["drop_after"] <= await conn.fetchval("select clock_timestamp()")
+        assert (row["build_attempts"], row["build_after"], row["build_claimed_until"]) == (
+            1,
+            failed["build_after"],
+            None,
+        )
+    assert await build_waiting_indexes(conn) == []
+    assert await _state(conn) == {}
+
+
+@pytest.mark.db
+async def test_an_upgrade_accepts_an_index_that_is_finished_while_it_looks(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    usable = indexes.index_is_usable
+
+    async def finished_first(connection: Any, qualified: str) -> bool | None:
+        monkeypatch.setattr(indexes, "index_is_usable", usable)
+        async with _connection() as worker:
+            await build_waiting_indexes(worker, at_once=True)
+        return await usable(connection, qualified)
+
+    monkeypatch.setattr(indexes, "index_is_usable", finished_first)
+    assert f"tst.{await ensure_list_index(conn, 'tst', TABLE, 'owner_id')}" == OWNER
+    assert await _state(conn) == dict.fromkeys(BOTH, True)
+
+
+@pytest.mark.db
 async def test_nobodys_save_waits_while_a_broken_index_is_dropped(
     conn: asyncpg.Connection,
 ) -> None:
@@ -360,8 +433,19 @@ async def test_somebodys_index_under_the_name_is_reported_and_kept(
 
 
 @pytest.mark.db
-async def test_a_run_that_is_stopped_gives_the_index_back(conn: asyncpg.Connection) -> None:
+async def test_a_run_that_is_stopped_gives_the_index_back(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
     """The worker restarts: that is not a failed build."""
+
+    class Ahead(datetime):
+        """The clock of a worker that is ahead of the database."""
+
+        @classmethod
+        def now(cls, tz: tzinfo | None = None) -> Self:
+            return super().now(tz) + timedelta(hours=1)
+
+    monkeypatch.setattr(index_builds, "datetime", Ahead)
     async with (
         _connection() as worker,
         _open_save(),
@@ -372,7 +456,7 @@ async def test_a_run_that_is_stopped_gives_the_index_back(conn: asyncpg.Connecti
         with pytest.raises(asyncio.CancelledError):
             await build
         row = await _registry(conn, OWNER)
-        assert row["build_after"] <= datetime.now(UTC)
+        assert row["build_after"] <= await conn.fetchval("select clock_timestamp()")
         assert (row["build_attempts"], row["build_claimed_until"]) == (0, None)
     async with _connection() as next_worker:
         assert await build_waiting_indexes(next_worker) == [OWNER]

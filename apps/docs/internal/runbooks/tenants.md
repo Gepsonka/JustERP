@@ -68,6 +68,12 @@ transaction (`CONCURRENTLY` cannot run in one), which blocks writes to the table
 until the build ends. With large tables, run an upgrade whose migrations add
 indexes in a quiet hour.
 
+Stop the workers before an upgrade that changes a large table. While a worker
+builds an index on it (see below), which can take an hour, an `ALTER TABLE` gives
+up after 5 seconds and the upgrade fails, and everybody who reads or saves
+records of that table waits for those seconds. A worker that stops gives its
+build back at once, and goes on with it when it starts again.
+
 The metadata sync does so only for tables up to 16 MB. For a larger one it
 registers the index, and the worker builds it from the next night on (02:15 UTC),
 one index at a time, while people go on working. The upgrade is complete before
@@ -86,7 +92,8 @@ The build waits for transactions that are open when it starts. If one stays open
 for an hour (a forgotten `idle in transaction` connection, a long backup), or the
 table needs more than an hour, the worker logs the error `index ... was not
 built`, writes it to `build_error`, and tries again after 2 nights, then after 4,
-8 and so on. Look for the open transaction in `pg_stat_activity`. To build now,
+8 and so on. The broken index that is left (`indisvalid` is false) goes in the
+next night. Look for the open transaction in `pg_stat_activity`. To build now,
 or with more time than an hour, run this with `DATABASE_URL` set. It does nothing
 while a worker builds, and the worker does nothing while this runs:
 

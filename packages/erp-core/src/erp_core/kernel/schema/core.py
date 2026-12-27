@@ -568,7 +568,8 @@ sa.Table(
 #: (``tenant_id`` NULL), ``custom`` rows belong to one tenant. The worker builds
 #: the ``field`` indexes of large tables (``erp_core.metadata.index_builds``): from
 #: ``build_after`` on, NULL when there is nothing to build. A run claims one index
-#: until ``build_claimed_until``; ``build_error`` is why the last one failed.
+#: until ``build_claimed_until``; ``build_error`` is why the last one failed, and
+#: what it left is dropped from ``drop_after`` on.
 sa.Table(
     "managed_index",
     KERNEL_METADATA,
@@ -588,6 +589,7 @@ sa.Table(
     sa.Column("build_attempts", sa.Integer, nullable=False, server_default=sa.text("0")),
     sa.Column("build_claimed_until", sa.DateTime(timezone=True)),
     sa.Column("build_error", sa.Text),
+    sa.Column("drop_after", sa.DateTime(timezone=True)),
     sa.PrimaryKeyConstraint("index_name"),
     sa.CheckConstraint("kind IN ('field', 'custom')", name="kind"),
     sa.CheckConstraint(

@@ -445,7 +445,8 @@ field indexes of decision 1 too. Until then lists work as before, only slower.
   most 32, so a table that needs more than the hour doesn't cost it every night.
   The runbook shows how to build it with more time.
 - **What a stopped build leaves** is an index that Postgres maintains but does not
-  use. The next try drops it with `DROP INDEX CONCURRENTLY`, which no save waits
+  use. The worker drops it in the next night (`drop_after`), or before the next
+  try if that comes first, with `DROP INDEX CONCURRENTLY`, which no save waits
   for. If Postgres finished the index without the worker, it is kept.
 - **A worker that stops** gives its index back, and the next one goes on.
 - **An index with other columns under the engine's name** is not accepted: the
