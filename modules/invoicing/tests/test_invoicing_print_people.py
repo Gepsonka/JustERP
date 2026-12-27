@@ -20,6 +20,7 @@ from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.registries import build_engine_registries
 from erp_core.services import get_service_registry, set_service_registry
+from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from erp_core.testing import clear_module_enabled_cache
 from erp_invoicing.fixtures import ensure_default_formats
 from erp_invoicing.kinds import PURCHASE_INVOICE, SALES_INVOICE
@@ -44,9 +45,17 @@ async def db() -> AsyncIterator[asyncpg.Connection]:
     await connection.close()
 
 
+@pytest.fixture(scope="module")
+def storage_bucket() -> None:
+    """The configured bucket, created when missing as the API does at startup."""
+    settings = s3_settings_from_env()
+    if settings.endpoint_url and settings.bucket:
+        ensure_bucket(get_s3_client(settings), settings.bucket)
+
+
 @pytest_asyncio.fixture
 async def shop(
-    invoicing_tenants: dict[str, Any], db: asyncpg.Connection
+    invoicing_tenants: dict[str, Any], db: asyncpg.Connection, storage_bucket: None
 ) -> AsyncIterator[dict[str, Any]]:
     """The billing tenant with printing and the formats invoicing ships."""
     before, tenant_id = get_service_registry(), invoicing_tenants["tenant_id"]
