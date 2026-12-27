@@ -629,6 +629,18 @@ describe("the default of a field", () => {
     expect(posted).toHaveLength(0);
   });
 
+  it("is emptied when the type changes", async () => {
+    const user = userEvent.setup();
+    useFieldBackend();
+    useTables([]);
+    renderDialog();
+    await fill(user, "data");
+    await user.type(input(), "north");
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "int" }));
+    expect(input()).toHaveValue("");
+  });
+
   it("is removed by emptying it, and left alone when not touched", async () => {
     const user = userEvent.setup();
     const zone: CustomField = { ...tierField, type: "data", options: null, default: "north" };
