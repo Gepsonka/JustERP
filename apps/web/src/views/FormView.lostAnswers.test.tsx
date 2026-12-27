@@ -1,5 +1,11 @@
 /** What a form does when an answer gets lost or two writes collide (#421). */
-import { type EntityMeta, type CompiledView, resourceKeys, useUiStore } from "@justerp/engine";
+import {
+  type EntityMeta,
+  type CompiledView,
+  metaKeys,
+  resourceKeys,
+  useUiStore,
+} from "@justerp/engine";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
@@ -59,6 +65,7 @@ class Backend {
   /** What the user may do with the stored records; taken away by a share or a rule. */
   mayWrite = true;
   readOnlyFields: string[] = [];
+  mayCreate = true;
   private answers = new Map<string, { body: string; answer: Row }>();
 
   private async write(request: Request, carryOut: (body: Row) => Row | Response) {
@@ -94,7 +101,12 @@ class Backend {
 
   handlers() {
     return [
-      http.get(`/api/v1/meta/${ENTITY}`, () => HttpResponse.json(meta)),
+      http.get(`/api/v1/meta/${ENTITY}`, () =>
+        HttpResponse.json({
+          ...meta,
+          caller_rights: { ...meta.caller_rights, create: this.mayCreate },
+        }),
+      ),
       http.get(`/api/v1/meta/${ENTITY}/views/form`, () => HttpResponse.json(formView)),
       http.get(`${BASE}/:id`, ({ params }) =>
         HttpResponse.json(this.rows.find((row) => row.id === params.id)),
@@ -104,6 +116,7 @@ class Backend {
       ),
       http.post(BASE, ({ request }) =>
         this.write(request, (body) => {
+          if (!this.mayCreate) return refuse(403, { title: "Forbidden" });
           const id = `rec-${this.rows.length + 1}`;
           const row = { ...body, id, name: id, docstatus: 0, version: 1, modified_by: "user-1" };
           this.rows.push(row);
@@ -505,6 +518,34 @@ describe("a change whose answer gets lost on a form that closes since", () => {
     await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
     expect(backend.writes).toBe(2);
     expect(row).toMatchObject({ phone: "2", version: 3 });
+  });
+
+  /** The same for a new record: the right to create goes. */
+  async function createAndClose(fate: Fate): Promise<void> {
+    open(null);
+    await type(/Customer name/, "Acme");
+    backend.fates = [fate];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    backend.mayCreate = false;
+    await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
+    await waitFor(async () => expect(await field(/Customer name/)).toHaveAttribute("readonly"));
+  }
+
+  it("leads to the new record when that had gone through", async () => {
+    await createAndClose("lost");
+    await press("Try again");
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+    expect(backend.rows).toHaveLength(1);
+    expect(backend.rows[0]).toMatchObject({ customer_name: "Acme", version: 1 });
+  });
+
+  it("keeps the text of a new record that had never arrived", async () => {
+    await createAndClose("unsent");
+    await press("Try again");
+    expect(await screen.findByText(/^Not saved: Forbidden/)).toBeInTheDocument();
+    expect(await field(/Customer name/)).toHaveValue("Acme");
+    expect(backend.rows).toEqual([]);
   });
 
   it("keeps asking while there is still no answer", async () => {
