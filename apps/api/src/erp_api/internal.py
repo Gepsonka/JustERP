@@ -3,7 +3,8 @@
 The BetterAuth sidecar no longer reads the main database, so it asks the
 engine for the claims of every access token it mints:
 ``GET /internal/v1/token-claims/{user_id}`` answers
-:func:`erp_core.kernel.claims.token_claims`.
+:func:`erp_core.kernel.claims.token_claims`. For a service account it sends the
+hash of the secret instead, to ``POST /internal/v1/service-account-claims``.
 
 Authenticated with the shared ``AUTH_INTERNAL_SECRET`` (bearer, compared in
 constant time) and refused outright while it is unset. Server to server
@@ -35,8 +36,11 @@ from uuid import UUID
 
 import uvicorn
 from erp_core import db
+from erp_core.data.publish import publishing_transaction
+from erp_core.kernel.account_admin import secret_claims
 from erp_core.kernel.claims import token_claims
 from fastapi import APIRouter, FastAPI, Header, HTTPException, status
+from pydantic import BaseModel, Field
 
 __all__ = [
     "INTERNAL_PREFIX",
@@ -82,7 +86,35 @@ async def read_token_claims(
     _require_internal_secret(authorization)
     pool = await db.get_pool()
     async with pool.acquire() as connection:
-        return await token_claims(connection, user_id)
+        claims = await token_claims(connection, user_id)
+    if claims is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no claims for this user")
+    return claims
+
+
+class ServiceAccountCredentials(BaseModel):
+    """What the sign-in service knows of a secret: its SHA-256, never the secret."""
+
+    account_id: UUID
+    secret_hash: str = Field(pattern="^[0-9a-f]{64}$")
+
+
+@router.post("/service-account-claims")
+async def read_service_account_claims(
+    body: ServiceAccountCredentials, authorization: Annotated[str | None, Header()] = None
+) -> dict[str, Any]:
+    """The subject and claims of a service account's token (ADR 0014).
+
+    One 404 for every failure: which part was wrong is nobody's business.
+    """
+    _require_internal_secret(authorization)
+    pool = await db.get_pool()
+    async with pool.acquire() as connection, publishing_transaction(connection):
+        found = await secret_claims(connection, body.account_id, body.secret_hash)
+    if found is None:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, detail="no such account or secret")
+    subject, claims = found
+    return {"sub": str(subject), "claims": claims}
 
 
 def create_internal_app() -> FastAPI:

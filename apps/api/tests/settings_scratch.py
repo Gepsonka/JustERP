@@ -66,6 +66,7 @@ def write_module(root: Path) -> None:
         "module: t37\n"
         "table: t37.ticket\n"
         "label: T37 Ticket\n"
+        "people_only: false\n"
         "naming:\n"
         "  series: TKT-.#####\n"
         "fields:\n"

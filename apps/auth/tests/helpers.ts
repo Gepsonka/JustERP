@@ -3,6 +3,7 @@ import { memoryAdapter } from "better-auth/adapters/memory";
 import { createAuth, type ClaimsResolver } from "../src/auth.ts";
 import { loadSettings, type AuthSettings } from "../src/config.ts";
 import type { MailMessage, Mailer } from "../src/mailer.ts";
+import type { ServiceAccountResolver } from "../src/service-account.ts";
 
 export const INTERNAL_SECRET = "test-internal-secret-0123456789";
 export const PUBLIC_URL = "http://127.0.0.1:7527";
@@ -50,7 +51,12 @@ export interface TestAuth {
 
 /** A real BetterAuth instance over the in-memory adapter. */
 export function memoryAuth(
-  options: { mail?: boolean; claims?: ClaimsResolver; settings?: AuthSettings } = {},
+  options: {
+    mail?: boolean;
+    claims?: ClaimsResolver;
+    serviceAccounts?: ServiceAccountResolver;
+    settings?: AuthSettings;
+  } = {},
 ): TestAuth {
   const settings = options.settings ?? testSettings();
   const mailer = options.mail === false ? null : new RecordingMailer();
@@ -65,6 +71,7 @@ export function memoryAuth(
   const auth = createAuth(settings, {
     database,
     claims: options.claims ?? (async () => ({})),
+    ...(options.serviceAccounts === undefined ? {} : { serviceAccounts: options.serviceAccounts }),
     mailer,
   });
   return { auth, settings, mailer };
