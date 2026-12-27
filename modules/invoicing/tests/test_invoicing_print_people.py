@@ -21,7 +21,7 @@ from erp_core.services import get_service_registry, set_service_registry
 from erp_core.testing import clear_module_enabled_cache
 from erp_invoicing.fixtures import ensure_default_formats
 from erp_invoicing.kinds import PURCHASE_INVOICE, SALES_INVOICE
-from erp_printing import api, documents
+from erp_printing import api
 from erp_printing.jobs import render_batch, render_pdf
 from erp_worker.runner import run_job_handler
 from fastapi import FastAPI
@@ -225,14 +225,14 @@ async def test_too_many_lines_are_refused_before_they_are_read(
     ids = await _copies(db, invoice, 3)
     rows = 3 * (len(LINES) + 1)  # one tax rate each
     body = {"entity": SALES_INVOICE, "document_ids": ids}
-    monkeypatch.setattr(documents, "MAX_ROWS", rows - 1)
+    monkeypatch.setattr(api, "most_rows_in_time", lambda _documents: rows - 1)
     with _asked(monkeypatch) as queries:
         refused = await _call(app, "POST", "/batches/render", status=400, json=body)
     assert "Print them in parts" in refused["detail"]
     about_lines = [query for query in queries if "sales_invoice_line" in query]
     assert len(about_lines) == 1
     assert "count(*)" in about_lines[0]
-    monkeypatch.setattr(documents, "MAX_ROWS", rows)
+    monkeypatch.setattr(api, "most_rows_in_time", lambda _documents: rows)
     await _call(app, "POST", "/batches/render", status=202, json=body)
 
 

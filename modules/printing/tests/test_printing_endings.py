@@ -27,7 +27,12 @@ from erp_core.data import TenantConnection
 from erp_core.storage import get_s3_client, s3_settings_from_env
 from erp_printing import api, jobs, prints
 from erp_printing.files import batch_zip_key, pdf_key, store_file
-from erp_printing.prints import WAIT_MINUTES, end_waiting, hold_off_anonymization
+from erp_printing.prints import (
+    BATCH_WAIT_MINUTES,
+    WAIT_MINUTES,
+    end_waiting,
+    hold_off_anonymization,
+)
 from erp_printing.rendering import PdfLayoutError
 from erp_printing.sandbox import TemplateStoppedError
 from printing_helpers import (
@@ -374,7 +379,7 @@ async def test_a_worker_does_not_wait_long_for_an_anonymization(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Every waiting print would otherwise keep one of its slots until the run ends."""
-    monkeypatch.setattr(prints, "_LOCK_WAIT", "50ms")
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "1h")
     job, _format, _customer = await _queued(shop)
     async with _anonymizing(shop), asyncio.timeout(60):
         assert await attempt(shop.tenant_id, job["job_id"]) == "later"
@@ -386,7 +391,7 @@ async def test_waiting_for_an_anonymization_is_no_attempt(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """After a long run that failed, the print is made as if nothing had happened."""
-    monkeypatch.setattr(prints, "_LOCK_WAIT", "50ms")
+    monkeypatch.setattr(prints, "_LOCK_WAIT", "1h")
     job, _format, _customer = await _queued(shop)
     async with _failing_anonymization(shop):
         for _ in range(5):  # the runner itself does not count: see its own tests
@@ -442,7 +447,7 @@ async def test_a_failed_print_ends_also_during_an_anonymization(
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "template_error"
     # The run failed, so what the print showed is still there: the clean-up takes it.
     assert await shop.waiting_input() == 1
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     await _clean_up(shop)
     assert await shop.waiting_input() == 0
 
@@ -524,7 +529,7 @@ async def test_the_file_of_a_worker_that_died_after_storing_is_deleted(shop: Sho
         b"%PDF",
         filename="print.pdf",
     )
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     await _clean_up(shop)
     assert (await shop.job(shop.admin, left["job_id"]))["error"] == "expired"
     assert await _files(shop, left["job_id"]) == []
@@ -644,7 +649,7 @@ async def test_the_clean_up_ends_prints_also_without_a_storage(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     job, _format, _customer = await _queued(shop)
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     monkeypatch.setenv("S3_ENDPOINT_URL", DEAD_STORAGE)
     await _clean_up(shop)
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "expired"
@@ -833,7 +838,7 @@ async def test_the_clean_up_ends_what_a_dead_worker_left(shop: Shop) -> None:
     await _clean_up(shop)
     assert (await shop.job(shop.admin, job["job_id"]))["status"] == "queued"
 
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     await _clean_up(shop)
     ended = await shop.job(shop.admin, job["job_id"])
     assert (ended["status"], ended["error"]) == ("failed", "expired")
@@ -847,7 +852,7 @@ async def test_the_clean_up_ends_what_a_dead_worker_left(shop: Shop) -> None:
 
 async def test_the_clean_up_leaves_a_print_the_worker_is_busy_with(shop: Shop) -> None:
     job, _format, _customer = await _queued(shop)
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     worker = await asyncpg.connect(ADMIN_DSN)
     try:
         async with worker.transaction():
@@ -866,7 +871,7 @@ async def test_the_clean_up_works_for_one_tenant(shop: Shop) -> None:
     other = await open_shop(db)
     try:
         job, _format, _customer = await _queued(other)
-        await _age(other, minutes=WAIT_MINUTES + 1)
+        await _age(other, minutes=BATCH_WAIT_MINUTES + 1)
         await _clean_up(shop)
         assert (await other.job(other.admin, job["job_id"]))["status"] == "queued"
         assert await other.waiting_input() == 1
@@ -878,7 +883,7 @@ async def test_the_clean_up_works_for_one_tenant(shop: Shop) -> None:
 async def test_the_clean_up_deletes_the_input_of_a_deleted_print(shop: Shop) -> None:
     await _queued(shop, phone=SECRET)
     await shop.db.execute("DELETE FROM printing.print_job WHERE tenant_id = $1", shop.tenant_id)
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     await _clean_up(shop)
     assert await shop.waiting_input() == 0
 
@@ -887,7 +892,7 @@ async def test_a_stuck_print_does_not_block_a_new_one(shop: Shop) -> None:
     """Also before the clean-up ran, or when the worker that runs it is down."""
     job, format_id, customer_id = await _queued(shop)
     assert (await shop.print(shop.admin, format_id, customer_id))["job_id"] == job["job_id"]
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     again = await shop.print(shop.admin, format_id, customer_id)
     assert again["job_id"] != job["job_id"]
     assert (await shop.job(shop.admin, job["job_id"]))["error"] == "expired"
@@ -897,7 +902,7 @@ async def test_a_stuck_print_does_not_block_a_new_one(shop: Shop) -> None:
 async def test_a_repeated_print_returns_the_finished_file(shop: Shop) -> None:
     job, format_id, customer_id = await _queued(shop)
     await work(shop.tenant_id, job["job_id"])
-    await _age(shop, minutes=WAIT_MINUTES + 1)
+    await _age(shop, minutes=BATCH_WAIT_MINUTES + 1)
     again = await shop.print(shop.admin, format_id, customer_id)
     assert (again["job_id"], again["status"]) == (job["job_id"], "done")
     assert again["download_url"]

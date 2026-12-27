@@ -35,8 +35,8 @@ MAX_LIST_ROWS: Final[int] = 500
 #: A batch beyond this is rejected with a clear 400 (split the selection).
 MAX_BATCH_DOCUMENTS: Final[int] = 500
 
-#: What a batch takes at most on a busy server, by its documents and their table
-#: rows; about twice of what we measured with the invoices we ship.
+#: What a batch takes on a slow server, by its documents and their table rows:
+#: invoices of 1,000 lines took as long there, and a third of it on a fast one.
 _SECONDS_PER_DOCUMENT: Final = 0.4
 _SECONDS_PER_ROW: Final = 0.01
 #: A batch must fit into this, well below the limit of an attempt (800 s).

@@ -324,6 +324,10 @@ async def close_shop(shop: Shop) -> None:
     """Remove the tenant and all its rows."""
     for table in _TABLES:
         await shop.db.execute(f"DELETE FROM {table} WHERE tenant_id = $1", shop.tenant_id)  # noqa: S608
+    await shop.db.execute(
+        "DELETE FROM queue.q_long WHERE message->>'tenant_id' = $1", str(shop.tenant_id)
+    )
+    await shop.db.execute("DELETE FROM queue.turns WHERE tenant_id = $1", shop.tenant_id)
     for person in (shop.admin, shop.seller, shop.other_seller):
         await shop.db.execute('DELETE FROM core."user" WHERE id = $1', person.user_id)
         await delete_identity_user(shop.db, person.user_id)
