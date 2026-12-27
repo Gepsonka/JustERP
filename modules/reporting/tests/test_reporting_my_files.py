@@ -246,8 +246,17 @@ async def test_a_report_deleted_or_closed_while_its_file_waits_says_so(
 
     closed = await _create_saved_report(app, {**values, "title": "Closed"})
     run_id = await _order(app, report_id=str(closed))
-    await db.execute("DELETE FROM core.user_role WHERE user_id = $1", seed["tenant_a"]["user_id"])
+    user_id = seed["tenant_a"]["user_id"]
+    role = await db.fetchval(
+        "DELETE FROM core.user_role WHERE user_id = $1 RETURNING role_id", user_id
+    )
     await _run_handler(db, tenant_id, run_id)
+    await db.execute(
+        "INSERT INTO core.user_role (tenant_id, user_id, role_id) VALUES ($1, $2, $3)",
+        tenant_id,
+        user_id,
+        role,
+    )
     file = (await _files(app))[0]
     assert file["problem"] == "You no longer have the rights this report needs."
 
