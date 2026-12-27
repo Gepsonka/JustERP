@@ -203,11 +203,15 @@ def module_references(root: Path, names: set[str]) -> dict[str, set[str]]:
 
 
 def declares_ledger(module: Path) -> bool:
-    """Whether one of the module's entities is a ledger (a top-level `ledger:` key)."""
-    return any(
-        re.search(r"^ledger:", path.read_text(), re.MULTILINE)
-        for path in module.glob("metadata/entities/*.yaml")
-    )
+    """Whether one of the module's entities is a ledger, in YAML or Python.
+
+    Read as text: this runs before any dependency is installed.
+    """
+    declared = [
+        *((path, r"^ledger:") for path in module.glob("metadata/entities/*.yaml")),
+        *((path, r"^    ledger = Ledger\(") for path in module.glob("src/*/definitions/*.py")),
+    ]
+    return any(re.search(pattern, path.read_text(), re.MULTILINE) for path, pattern in declared)
 
 
 def affected_module_tests(changed: set[str], root: Path, db_tests: DbTests) -> set[str]:
