@@ -149,8 +149,8 @@ The same rule holds for documents, settings and the rows of a table field, and
 for every field type, custom fields included:
 
 - A field you **do not send** stays as it is on `PATCH`. On create it gets its
-  default, in the rows of the new document as well. A row that a `PATCH` adds
-  gets no defaults: send every value it should have.
+  default. So does a row without an `id`, in a new document or added by a `PATCH`,
+  and its required fields must be there.
 - **`null` empties** an optional field. The default does not come back, neither
   now nor on a later `PATCH`. For a table field `null` means no rows, for
   attachments no files.
@@ -161,20 +161,23 @@ for every field type, custom fields included:
   Of the latter, those whose default is `0`, off or an empty text store that
   instead. The metadata (`GET /api/v1/meta/{entity}`) marks the first kind
   `required` and the others `needs_value`. A new document may leave a
-  `needs_value` field out if it has a default.
+  `needs_value` field out if it has a default; without one, leaving it out gets
+  the same `422`.
 - Emptying is a write like any other: it needs write access to the field, and a
   submitted document accepts it only for fields marked `allow_on_submit`.
 - A module may fill an emptied field on purpose, such as the exchange rate of a
   purchase order. The response shows what was stored.
 
-`""` is not `null`. Text fields store it as an empty text; dates, numbers,
-selects and links refuse it with a `400`.
+`""` is not `null`. Dates, numbers, selects and links refuse it with a `400`.
+Optional text fields store it as an empty text. In a text field that is
+`required`, or that needs a value and has a default, a text of nothing but
+spaces counts as empty and gets the same `422` as `null`.
 
 ## Timestamps and JSON values
 
-- `datetime` fields store instants (`timestamptz`). A naive input (no
-  offset) and a date-only string (`"2026-05-06"`) both mean midnight
-  UTC (`"2026-05-06T00:00:00+00:00"`), identically on create and
+- `datetime` fields store instants (`timestamptz`). An input without an
+  offset is UTC, and a date-only string (`"2026-05-06"`) is midnight UTC
+  (`"2026-05-06T00:00:00+00:00"`), identically on create and
   `PATCH` and on every host — naive values never bind in the session
   timezone. An explicit offset is converted to UTC. An instant outside
   years 1–9999 (after conversion) is `400` naming the field.

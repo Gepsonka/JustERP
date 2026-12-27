@@ -1,4 +1,9 @@
-import type { CalendarConfig, Document, EntityMeta } from "@justerp/engine";
+import {
+  startOfLocalDay,
+  type CalendarConfig,
+  type Document,
+  type EntityMeta,
+} from "@justerp/engine";
 import { Button } from "@justerp/ui";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { useMemo, useState, type JSX } from "react";
@@ -88,15 +93,19 @@ export function CalendarView({ entity }: CalendarViewProps): JSX.Element {
   }, [meta, stored]);
 
   const range = useMemo(() => rangeOf(anchor, mode), [anchor, mode]);
+  const isMoment =
+    meta?.fields.find(({ name }) => name === config?.date_field)?.type === "datetime";
   const filters = useMemo<Record<string, unknown> | undefined>(() => {
     if (config === null) return undefined;
+    // A day of the calendar is a day where the person is.
+    const bound = (day: string): string => (isMoment ? (startOfLocalDay(day) ?? day) : day);
     return {
       and: [
-        { field: config.date_field, op: ">=", value: range.start },
-        { field: config.date_field, op: "<", value: range.end },
+        { field: config.date_field, op: ">=", value: bound(range.start) },
+        { field: config.date_field, op: "<", value: bound(range.end) },
       ],
     };
-  }, [config, range]);
+  }, [config, range, isMoment]);
   const listQuery = useDocumentList(entity, { filters, limit: PAGE_LIMIT });
 
   if (metaQuery.isError || viewQuery.isError) {

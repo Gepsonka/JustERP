@@ -19,12 +19,22 @@ machine-safe extra), ``errors`` (per-field problems on 400/422),
 
 from __future__ import annotations
 
-from typing import Any
+import json
+from typing import Any, override
 
 from fastapi.responses import JSONResponse
 
 #: Media type of every error response.
 PROBLEM_MIME = "application/problem+json"
+
+
+class _ProblemResponse(JSONResponse):
+    """A message may quote what the client sent, also a broken Unicode character."""
+
+    @override
+    def render(self, content: Any) -> bytes:
+        text = json.dumps(content, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        return text.encode("utf-8", "replace")
 
 
 def problem_response(
@@ -57,6 +67,6 @@ def problem_response(
     outgoing = dict(headers) if headers else {}
     if language is not None:
         outgoing.setdefault("Content-Language", language)
-    return JSONResponse(
+    return _ProblemResponse(
         status_code=status, content=content, headers=outgoing or None, media_type=PROBLEM_MIME
     )

@@ -68,8 +68,11 @@ Set `gap_free: true` for legally sequential documents (invoices) where
 the numbers must have no gaps. The cost is throughput: creates of that
 series serialize on the counter row, so use the default everywhere else.
 The number is taken after the `before_insert` hooks, right before the insert.
-A hook that locks other rows for a new document must do so by then, see
-"Locks before a new document" in the public page on lifecycle hooks.
+A hook that locks other rows for a new document does so in `lock_sources`, see
+"Locks before a new document" in the public page on lifecycle hooks. A request
+that creates several documents (bulk create, import) locks all their gap-free
+counters before the first one, in the order of their keys. A counter with
+`last_value` 0 is one that such a request locked first and took no number from.
 The allocation always times out after a few seconds rather than hanging a
 request on a contended series row.
 

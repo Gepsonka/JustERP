@@ -2,6 +2,7 @@ import {
   ApiError,
   choiceLabel,
   resourceKeys,
+  useI18n,
   useUiStore,
   type Document,
   type EntityMeta,
@@ -471,6 +472,7 @@ function BoardCard({
   onMove,
   allColumns,
 }: CardProps): JSX.Element {
+  const { language } = useI18n();
   // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
   const id = String(record.id ?? "");
   const optimisticColumn = pendingMoves[id];
@@ -528,7 +530,7 @@ function BoardCard({
             if (value === null || value === undefined || value === "") return null;
             return (
               <p key={field} className="truncate text-sm text-muted-foreground">
-                {displayValue(fieldOf(meta, field), value)}
+                {displayValue(fieldOf(meta, field), value, language)}
               </p>
             );
           })}

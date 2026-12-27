@@ -47,7 +47,7 @@ const workflow: WorkflowDefinition = {
   entity: ORDER,
   state_field: "workflow_state",
   initial_state: "Draft",
-  states: [{ name: "Draft", docstatus: 0, edit_roles: [] }],
+  states: [{ name: "Draft", docstatus: 0, edit_roles: ["Sales User"] }],
   transitions: [{ name: "Approve", from: "Draft", to: "Draft", roles: ["Sales User"] }],
 };
 
@@ -678,6 +678,32 @@ describe("a new record", () => {
     await save(user);
     expect(await screen.findByRole("heading", { name: "Its own page" })).toBeInTheDocument();
     expect(router.state.location.pathname).toBe(`/app/${ORDER}/order-9`);
+  });
+});
+
+describe("a moment", () => {
+  const WHEN = "2026-07-15T10:00:07.250000+00:00";
+  const at: EntityMeta["fields"][number] = { name: "at", type: "datetime", label: "Pickup" };
+  const meta: EntityMeta = { ...requiredReference, fields: [...requiredReference.fields, at] };
+  const formView: CompiledView = {
+    ...orderFormView,
+    layout: [...orderFormView.layout, { field: { id: "f_at", field: "at" } }],
+  };
+
+  beforeEach(() => vi.stubEnv("TZ", "Europe/Budapest"));
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("is shown in local time and goes back unchanged when only another field was edited", async () => {
+    const user = userEvent.setup();
+    stored = { ...stored, at: WHEN };
+    openOrder({ meta, formView });
+    const pickup = await screen.findByLabelText<HTMLInputElement>("Pickup");
+    expect(pickup.value).toMatch(/^2026-07-15T12:00:07/);
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
+    await user.type(screen.getByRole("textbox", { name: /Reference/ }), "!");
+    await save(user);
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]?.at).toBe(WHEN);
   });
 });
 

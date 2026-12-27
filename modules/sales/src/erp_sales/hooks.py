@@ -40,7 +40,7 @@ __all__ = [
     "guard_delivery_link_on_update",
     "guard_order_status_on_insert",
     "guard_order_status_on_update",
-    "lock_delivered_lines_on_insert",
+    "lock_delivered_lines",
     "mark_order_cancelled_on_cancel",
     "mark_order_to_deliver_on_submit",
     "post_delivery_on_submit",
@@ -105,8 +105,8 @@ async def guard_delivery_link_on_insert(doc: Any, ctx: Any) -> None:
         doc["stock_entry"] = None
 
 
-async def lock_delivered_lines_on_insert(doc: Any, ctx: Any) -> None:
-    """Lock the order lines a new note takes from, before the note takes its number.
+async def lock_delivered_lines(doc: Any, ctx: Any) -> None:
+    """Lock the order lines that new notes take from, before they take their numbers.
 
     ``make-delivery`` locks them first as well, and a gap-free number is a
     lock too (issue #456).

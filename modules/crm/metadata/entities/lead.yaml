@@ -60,13 +60,16 @@ fields:
     type: link
     target: crm.Customer
     label: Converted customer
+    read_only: true # set by the conversion
 
   - name: converted_contact
     type: link
     target: crm.Contact
     label: Converted contact
+    read_only: true # set by the conversion
 
   - name: converted_opportunity
     type: link
     target: crm.Opportunity
     label: Converted opportunity
+    read_only: true # set by the conversion

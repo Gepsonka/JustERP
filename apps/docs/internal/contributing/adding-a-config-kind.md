@@ -59,6 +59,10 @@ A kind is a `ConfigKind` (`packages/erp-core/src/erp_core/config_kinds/model.py`
   `"skipped: <reason>"`. Validate through the kind's normal validators
   (the same functions the admin endpoints call), never a parallel
   mechanism; skipped means "the target is gone here", never silent loss.
+- `check_item(ctx, data)` (optional) — refuse in the dry run what no
+  apply could accept, by raising `errors.ValidationError`. It only reads,
+  and leaves alone whatever an earlier layer of the same apply may still
+  change. `apply_item` checks the same again.
 
 Then add the name to the engine order (kernel kinds in
 `packages/erp-core/src/erp_core/config_kinds/kinds.py`, contributed

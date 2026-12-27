@@ -48,7 +48,7 @@ writes through :mod:`erp_core.data.writes` when the engine was built with
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
@@ -266,6 +266,12 @@ class InMemoryDocuments(DocumentBackend):
         }
         self._table(engine.tenant_id, entity_key)[document["id"]] = document
         return copy.deepcopy(document)
+
+    @override
+    async def lock_new_documents(
+        self, engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Nothing to lock in memory."""
 
     @override
     async def patch_document(

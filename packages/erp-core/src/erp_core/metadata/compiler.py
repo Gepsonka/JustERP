@@ -87,6 +87,7 @@ from erp_core.metadata.customizations import (
 )
 from erp_core.metadata.patches import (
     FIELD_TYPES,
+    FILE_FIELD_TYPES,
     PatchError,
     apply_entity_patch,
     apply_view_patch,
@@ -543,7 +544,9 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
 
 
 def _needs_value(*, optional: bool, not_null: bool, default: Any) -> bool:
-    """Whether an ``optional`` field (writable, not required) cannot be emptied (issue #449).
+    """Whether an ``optional`` field cannot be emptied (issue #449).
+
+    Optional: writable, not required, and not filled by the server when blank.
 
     A column that always holds a value has no NULL. If its default is the
     empty value of its type (0, off, no text), emptying stores that. Any
@@ -586,10 +589,13 @@ def _child_column_defs(
             entry["target"] = target
         if bool(raw.get("server_default", False)):
             entry["server_default"] = True
+        default = _coerce_json(row.get("default_val"))
+        if default is not None:
+            entry["default"] = default
         if _needs_value(
-            optional=not (row["required"] or row["read_only"]),
+            optional=not (row["required"] or row["read_only"] or raw.get("server_default")),
             not_null=name in not_null,
-            default=_coerce_json(row.get("default_val")),
+            default=default,
         ):
             entry["needs_value"] = True
         defs.append(entry)
@@ -783,6 +789,48 @@ def _apply_property_overrides(
             raise MetadataCompileError(str(exc), entity_key=entity_key, layer=layer) from exc
         working["fields"] = patched["fields"]
     return default_overrides, label_override
+
+
+def _override_child_rows(
+    field_rows: Sequence[Mapping[str, Any]],
+    overrides: Sequence[Mapping[str, Any]],
+    *,
+    entity_key: str,
+) -> list[Mapping[str, Any]]:
+    """The field rows of a child entity as the tenant changed them (issue #514).
+
+    The write path compiles the child entity itself, so without this the grid
+    and the server would disagree about what a row needs.
+    """
+    if not overrides:
+        return list(field_rows)
+    working: dict[str, Any] = {
+        "fields": [
+            {
+                "name": str(row["fieldname"]),
+                "type": str(row["fieldtype"]),
+                "label": str(row["label"]),
+                "required": bool(row["required"]),
+                "read_only": bool(row["read_only"]),
+                "options": _coerce_json(row.get("options")) or {},
+            }
+            for row in field_rows
+        ]
+    }
+    defaults, _ = _apply_property_overrides(working, overrides, entity_key=entity_key)
+    changed = {str(item["name"]): item for item in working["fields"]}
+    return [
+        {
+            **row,
+            **{key: changed[name][key] for key in ("label", "required", "read_only", "options")},
+            # As the catalog stores it.
+            "default_val": (
+                json.dumps(defaults[name]) if name in defaults else row.get("default_val")
+            ),
+        }
+        for row in field_rows
+        for name in (str(row["fieldname"]),)
+    ]
 
 
 def _apply_view_patch_entries(
@@ -1017,7 +1065,9 @@ def compile_entity_document(
             personal_data=bool(item.get("personal_data", False)),
             server_default=bool(item.get("server_default", False)),
             needs_value=_needs_value(
-                optional=not (item.get("required") or item.get("read_only")),
+                optional=not (
+                    item.get("required") or item.get("read_only") or item.get("server_default")
+                ),
                 not_null=str(item["name"]) in not_null,
                 default=defaults[str(item["name"])],
             ),
@@ -1095,6 +1145,15 @@ def compile_entity_document(
             entity_key=entity_key,
             layer="entity",
         )
+    if bool(entity.get("is_child", False)):
+        files = [field.name for field in compiled_fields if field.type in FILE_FIELD_TYPES]
+        if files:
+            raise MetadataCompileError(
+                f"child entity {entity_key!r} cannot have attachment or image fields"
+                f" ({', '.join(files)}): files belong to a document, not to one of its rows",
+                entity_key=entity_key,
+                layer="entity",
+            )
     field_names = {field.name for field in compiled_fields}
     ledger = _compile_ledger(
         definition.get("ledger") if isinstance(definition, Mapping) else None,
@@ -1590,8 +1649,11 @@ async def _fetch_child_columns(
     entity: Mapping[str, Any],
     entity_patches: Sequence[Mapping[str, Any]],
     customizations: Sequence[Mapping[str, Any]],
+    overrides: Sequence[Mapping[str, Any]] = (),
 ) -> dict[str, list[dict[str, JsonValue]]]:
     """Load simplified row columns for every ``table`` target of one entity.
+
+    ``overrides`` are the tenant's field overrides on those targets.
 
     Targets are collected from the base definition, module patches and
     tenant custom fields, then resolved in two catalog queries. Unknown or
@@ -1642,7 +1704,13 @@ async def _fetch_child_columns(
             if isinstance(item, Mapping) and isinstance(item.get("name"), str)
         }
         columns[key] = _child_column_defs(
-            rows_by_entity.get(key, []), definition_fields, not_null.get(tables[key], frozenset())
+            _override_child_rows(
+                rows_by_entity.get(key, []),
+                [row for row in overrides if row.get("target") == key],
+                entity_key=key,
+            ),
+            definition_fields,
+            not_null.get(tables[key], frozenset()),
         )
     return columns
 
@@ -1674,7 +1742,7 @@ async def _fetch_customization_rows(
     tenant_id: UUID,
     entity_key: str,
 ) -> list[dict[str, Any]]:
-    """Read one entity's customization rows."""
+    """Read one entity's customization rows, and the field overrides on its row types."""
     # View-targeted rows (``view_patch`` on ``"<entity>.<view>"``) belong to
     # this entity too (longest-prefix rule, like the ``meta_changed``
     # trigger in migration ``0021``); an exact match alone would silently
@@ -1682,11 +1750,19 @@ async def _fetch_customization_rows(
     records = await connection.fetch(
         "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
         " from meta.customization"
-        " where tenant_id = $2 and (target = $1 or target like $1 || '.%')"
+        " where tenant_id = $2 and (target = $1 or target like $1 || '.%'"
+        " or (kind = $3 and target in ("
+        "select f ->> 'target' from meta.entity e,"
+        " jsonb_path_query(e.definition, '$.fields[*]') f"
+        " where e.key = $1 and f ->> 'type' = 'table'"
+        " union select f ->> 'target' from meta.patch p,"
+        " jsonb_path_query(p.payload, '$.add_fields[*]') f"
+        " where p.target = $1 and f ->> 'type' = 'table')))"
         # Rows of one transaction, such as a config apply, have the same time.
         " order by created_at, id",
         entity_key,
         tenant_id,
+        _PROPERTY_OVERRIDE_KIND,
     )
     return [_row_dict(row) for row in records]
 
@@ -1806,8 +1882,12 @@ async def _compiled_with(
             )
             continue
         live_rows.append(row)
-    customization_rows = live_rows
-    fingerprint = customization_fingerprint(customization_rows)
+    fingerprint = customization_fingerprint(live_rows)
+    customization_rows = []
+    row_overrides: list[dict[str, Any]] = []
+    for row in live_rows:
+        own = str(row["target"]) == entity_key or str(row["target"]).startswith(f"{entity_key}.")
+        (customization_rows if own else row_overrides).append(row)
     cache_key: _CacheKey = (str(tenant_id), entity_key, version, fingerprint)
     with _cache_lock:
         if cache_key in _cache:
@@ -1880,6 +1960,7 @@ async def _compiled_with(
         entity=_row_dict(entity_row),
         entity_patches=patch_rows,
         customizations=customization_rows,
+        overrides=row_overrides,
     )
     workflow_row = await connection.fetchrow(
         "select entity_key, module, name, definition, is_active from meta.workflow"
