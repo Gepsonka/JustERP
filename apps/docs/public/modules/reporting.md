@@ -37,8 +37,9 @@ Pick an entity, then choose:
 - **Group by** plus **measures** — `count`, `sum`, `avg`, `min` and
   `max` over the visible rows (dates bucket by day, week, month or
   year).
-- **Sort** and **limit** — bounded server-side (at most 1000 rows and
-  50 groups per run, 10 seconds per statement).
+- **Sort** and **limit**. Without a limit the screen shows the first 200
+  records and a file has all of them, up to 25,000. With one, the screen
+  shows at most 1,000. A statement may take 10 seconds.
 
 Fields of a linked document can't be grouped by or measured: group by the
 link itself. A link that can point at different types of documents (a
@@ -54,8 +55,20 @@ The viewer shows the table plus a **table / chart toggle** (bar, line,
 pie) and a **number card** for single totals. Every chart ships with
 its data table, so screen readers and exports get the same numbers.
 The file of a grouped report has a row per group and a column per measure
-(`count`, `sum(total)`), as the table on the screen. When there are more than
-50 groups, both end with a row **Other** without numbers.
+(`count`, `sum(total)`), as the table on the screen.
+
+- **Many groups.** The file has all of them, up to 25,000. The screen shows 50
+  and adds up the others in a last row **Other**: the older ones of a report by
+  date, else the ones with the smallest first measure. A line chart leaves
+  **Other** out, because it is no point in time.
+- **Long tables.** A table that ends at its limit says so ("200 of 260 records"),
+  on the screen, after the export and in the completion notice.
+- **Amounts** are exact on the screen and in a file. A spreadsheet keeps 15
+  digits of a number, so an amount with more of them is a text in an XLSX file
+  and isn't added up there. Averages are rounded to 15 digits, but never to less than cents.
+- A group without any amount has an empty average, minimum and maximum, and a sum of 0.
+- **Not set**, **Other**, weeks and months are in your language.
+
 For query reports a parameter form renders from the declared types
 before the run.
 
@@ -67,7 +80,7 @@ while the worker renders the file into storage, then downloads it
 from a short-lived link. Only the requester (or a Tenant Admin) can
 download a finished run; everyone else reads the id as not found.
 The file is deleted after 7 days. It also stops being available when the person
-loses a right to something it shows, or to linked records and fields it was filtered or sorted by, when the saved report is deleted or closed
+loses a right to something it shows (a report grouped by a link shows the names of the linked records), or to linked records and fields it was filtered or sorted by, when the saved report is deleted or closed
 to them, and when a person is anonymized (every report file of the tenant goes
 then). More access doesn't close it, and neither does a record that changed so
 that a rule now hides it from the person: the file keeps no list of its records. Run the export again to get what you may see now. PDF export is rejected when

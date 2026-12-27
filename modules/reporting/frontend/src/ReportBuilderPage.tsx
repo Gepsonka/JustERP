@@ -57,7 +57,7 @@ export function ReportBuilderPage(): JSX.Element {
   const [groupBy, setGroupBy] = useState("");
   const [measure, setMeasure] = useState<(typeof MEASURES)[number]>("count");
   const [measureField, setMeasureField] = useState("");
-  const [limit, setLimit] = useState("100");
+  const [limit, setLimit] = useState("");
   const [title, setTitle] = useState("");
   const [payload, setPayload] = useState<ReportPayload | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -71,7 +71,8 @@ export function ReportBuilderPage(): JSX.Element {
     const parsedLimit = Number.parseInt(limit, 10);
     const body: Record<string, unknown> = {
       fields: selected,
-      limit: Number.isFinite(parsedLimit) && parsedLimit > 0 ? parsedLimit : 100,
+      // Without one the screen shows the first rows, and a file has them all.
+      ...(Number.isFinite(parsedLimit) && parsedLimit > 0 ? { limit: parsedLimit } : {}),
     };
     const conditions = rows
       .filter((row) => row.field.trim() !== "")
@@ -251,6 +252,7 @@ export function ReportBuilderPage(): JSX.Element {
             value={limit}
             onChange={(event) => setLimit(event.target.value)}
             inputMode="numeric"
+            placeholder={t("reporting.builder.limit_hint")}
           />
         </div>
         <div className="space-y-2">
