@@ -138,6 +138,22 @@ class NoIds:
 
 
 @dataclass(frozen=True)
+class SharedNames:
+    """A route whose path holds names every company shares, and no id.
+
+    The name of a record type or of a report a module ships; the walk checks
+    that every value the call puts in the path is one of those, and that the
+    route takes no ``uuid``. It is still called, as company A, and the answer
+    must show nothing of company B.
+    """
+
+    route: str
+    why: str
+    prepare: Prepare
+    status: frozenset[int] = SUCCESS
+
+
+@dataclass(frozen=True)
 class Submittable:
     """A record type that is submitted, cancelled and amended.
 

@@ -42,9 +42,12 @@ from isolation_kit import (
     SUCCESS,
     Attack,
     Call,
+    Company,
     NoIds,
+    Prepare,
     Prepared,
     Rows,
+    SharedNames,
     Submittable,
     World,
     app_as,
@@ -57,6 +60,9 @@ from pydantic import BaseModel
 
 #: The modules that keep attacks, by name.
 ATTACKED = sorted(path.parent.parent.name for path in MODULES.glob("*/tests/*_attacks.py"))
+
+
+Entry = Attack | NoIds | SharedNames
 
 
 def _attacks(module: str) -> Any:
@@ -108,7 +114,7 @@ def _routes() -> tuple[Route, ...]:
     return tuple(routes)
 
 
-def _specs(module: str) -> list[tuple[Attack | NoIds, Route]]:
+def _specs(module: str) -> list[tuple[Entry, Route]]:
     """The module's entries with the route each one is for."""
     by_key = {key: route for route in _routes() for key in route.keys}
     return [(spec, by_key[spec.route]) for spec in _attacks(module).ROUTES if spec.route in by_key]
@@ -132,15 +138,26 @@ def _parameters(dependant: Any) -> Iterator[Any]:
         yield from _parameters(sub)
 
 
-def _takes_an_id(route: Route) -> bool:
-    return "{" in route.paths[0] or any(
-        _uuids_in(parameter.field_info.annotation, set())
-        for parameter in _parameters(route.route.dependant)
-    )
+def _takes_a_uuid(route: Route) -> bool:
+    """In the path, the query or the body, as far as the endpoint declares them."""
+    dependant = route.route.dependant
+    declared = [*dependant.path_params, *_parameters(dependant)]
+    return any(_uuids_in(parameter.field_info.annotation, set()) for parameter in declared)
+
+
+def _shipped_names() -> set[str]:
+    """Record types and module reports: the names every company shares."""
+    names = set()
+    for path in MODULES.glob("*/metadata/entities/*.yaml"):
+        document = yaml.safe_load(path.read_text())
+        names.add(f"{document['module']}.{document['entity']}")
+    for path in MODULES.glob("*/metadata/reports/*.yaml"):
+        names.add(f"{path.parts[-4]}.{yaml.safe_load(path.read_text())['name']}")
+    return names
 
 
 def test_every_module_route_is_attacked() -> None:
-    entries: dict[str, list[Attack | NoIds]] = {}
+    entries: dict[str, list[Entry]] = {}
     for module in ATTACKED:
         for spec in _attacks(module).ROUTES:
             entries.setdefault(spec.route, []).append(spec)
@@ -158,8 +175,10 @@ def test_every_module_route_is_attacked() -> None:
             )
             continue
         excused = [spec for spec in specs if isinstance(spec, NoIds)]
-        if excused and _takes_an_id(route):
+        if excused and ("{" in route.paths[0] or _takes_a_uuid(route)):
             problems.append(f"{name}: NoIds, but the route takes an id: it needs an Attack")
+        if any(isinstance(spec, SharedNames) for spec in specs) and _takes_a_uuid(route):
+            problems.append(f"{name}: SharedNames, but the route takes an id: it needs an Attack")
         if service_accounts_allowed(route.endpoint) and not any(
             isinstance(spec, Attack) and spec.account for spec in specs
         ):
@@ -228,12 +247,24 @@ def _forget_caches() -> None:
     invalidate_feature_cache()
 
 
-def _as_service_account(world: World, scopes: dict[str, frozenset[str]]) -> World:
+async def _as_service_account(world: World, scopes: dict[str, frozenset[str]]) -> World:
     """The same attacker as a service account of company A with ``scopes``."""
+    account_id, user_id = uuid.uuid4(), uuid.uuid4()
+    name = f"Attacker {account_id}"
+    # Each request checks that the account exists and is enabled; its scopes
+    # come with the signed-in context below.
+    await world.admin.execute(
+        "INSERT INTO core.service_account (id, tenant_id, auth_user_id, name)"
+        " VALUES ($1, $2, $3, $4)",
+        account_id,
+        world.a.tenant_id,
+        user_id,
+        name,
+    )
     account = AccountAccess(
-        account_id=uuid.uuid4(),
-        user_id=uuid.uuid4(),
-        name="Attacker",
+        account_id=account_id,
+        user_id=user_id,
+        name=name,
         scopes=tuple(Scope(entity, actions) for entity, actions in scopes.items()),
         guarantors=(Guarantor(world.a.user_id, ROLES),),
     )
@@ -247,6 +278,18 @@ def _as_service_account(world: World, scopes: dict[str, frozenset[str]]) -> Worl
         account=account,
     )
     return replace(world, a=world.a.acting(app_as(context)))
+
+
+def _only_shared_names(spec: SharedNames) -> Prepare:
+    """``spec.prepare``, refusing a path value that could be one company's own."""
+
+    async def prepare(company: Company) -> Prepared:
+        made = await spec.prepare(company)
+        values = set(made.call(made.ids).path.values())
+        assert not made.ids and values <= _shipped_names(), f"not shared names: {values}"
+        return made
+
+    return prepare
 
 
 def _failure(route: str) -> str:
@@ -263,9 +306,11 @@ async def test_the_routes_of_a_module_hold_against_another_company(
     for spec, route in _specs(module):
         aliases = [key for key in route.keys if key != spec.route]
         prepare = spec.prepare
+        if isinstance(spec, SharedNames):
+            prepare = _only_shared_names(spec)
         attackers = [world]
         if isinstance(spec, Attack) and spec.account:
-            attackers.append(_as_service_account(world, dict(spec.account)))
+            attackers.append(await _as_service_account(world, dict(spec.account)))
         for attacker in attackers:
             try:
                 problems += await run_attack(
@@ -289,7 +334,7 @@ async def test_submit_cancel_and_amend_hold_against_another_company(
         before = document.steps[:number]
         route = f"POST /api/v1/resource/{entity}/{{id}}/actions/{action}"
 
-        async def prepare(company: Any, before: tuple[str, ...] = before) -> Prepared:
+        async def prepare(company: Company, before: tuple[str, ...] = before) -> Prepared:
             doc = await document.draft(company)
             for step in before:
                 doc = await company.act(entity, doc, step)
