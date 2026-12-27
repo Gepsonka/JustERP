@@ -1,4 +1,4 @@
-"""Print orchestration: formats, snapshots, HTML and the wake-up event.
+"""Print orchestration: formats, snapshots and HTML.
 
 The API and the worker share this module so both sides pin the same
 semantics:
@@ -9,10 +9,6 @@ semantics:
   sees: the permission-filtered ``doc`` snapshot, ``format`` facts,
   ``tenant`` facts, the ``theme`` brand tokens (issue #109), and nothing
   else.
-- :func:`emit_render_requested` writes the transactional outbox row that
-  wakes the worker (``ARCHITECTURE.md`` §13.1): the handoff goes through
-  ``events.outbox`` in the same transaction as the job row — a rollback
-  discards both, and the dispatcher redelivers at least once.
 
 How a print waits and ends is in :mod:`erp_printing.prints`, how formats keep
 their versions in :mod:`erp_printing.formats`, where files are stored in
@@ -41,11 +37,9 @@ from erp_printing.sandbox import RENDER_TIMEOUT_SECONDS, render_parts_async
 __all__ = [
     "MAX_REQUEST_BYTES",
     "MAX_SNAPSHOT_BYTES",
-    "RENDER_EVENT_TYPE",
     "TEMPLATE_PARTS",
     "build_template_context",
     "check_size",
-    "emit_render_requested",
     "load_format_for_render",
     "load_theme_for_print",
     "page_options_from_format",
@@ -60,11 +54,6 @@ __all__ = [
     "wrap_document_html",
     "wrap_list_html",
 ]
-
-#: Custom outbox event that wakes the worker for a queued print job.
-#: Custom events route to the ``default`` queue (§13.3); the runner
-#: dedupes redeliveries by the outbox row id (``event_id``).
-RENDER_EVENT_TYPE: Final[str] = "printing.render_requested"
 
 PRINT_FORMAT: Final = Table(
     "printing.print_format",
@@ -599,25 +588,6 @@ async def render_job_html(
     return await render_format_page(format_row, context, caller=caller, timeout=timeout)
 
 
-async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUID) -> UUID:
-    """Emit the wake-up event for a queued print job (same transaction).
-
-    The row lands in ``events.outbox`` next to the job row: commit makes
-    both visible, rollback discards both. Returns the outbox row id (the
-    runner's ``event_id`` for idempotent redelivery).
-    """
-    from erp_core.outbox import emit_event
-
-    return await emit_event(
-        connection,
-        tenant_id=tenant_id,
-        event_type=RENDER_EVENT_TYPE,
-        payload={"job_id": str(job_id)},
-        entity_key="printing.PrintJob",
-        document_id=job_id,
-    )
-
-
 def check_size(document: Mapping[str, Any], *, before: int = 0) -> int:
     """Refuse what is too large to print, before anything waits for the worker.
 
@@ -640,6 +610,6 @@ def check_size(document: Mapping[str, Any], *, before: int = 0) -> int:
 def too_large_together() -> errors.ValidationError:
     """The answer to a request for more than ``MAX_REQUEST_BYTES`` of documents."""
     return errors.ValidationError(
-        "These documents are too large to print together. Select fewer.",
+        "These documents are too large to print together. Print them in parts.",
         code="printing.error.request_too_large",
     )

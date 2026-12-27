@@ -18,15 +18,13 @@ import pytest
 from erp_core.child_process import ChildCaller
 from erp_core.db import get_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
-from erp_core.jobs import RetryPolicy
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.storage import get_s3_client, s3_settings_from_env
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
 from erp_printing import rendering
 from erp_printing.jobs import render_batch, render_pdf
 from erp_printing.pdf import pdf_backend_available
-from erp_worker.runner import run_event_handler
+from erp_worker.runner import run_job_handler
 from fastapi import FastAPI
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -218,21 +216,16 @@ def app_for(person: Person) -> FastAPI:
 async def attempt(tenant_id: UUID, print_id: str, *, attempts: int = 0, batch: bool = False) -> str:
     """One attempt of the real worker runner at a queued print; what it decides."""
     handler = render_batch if batch else render_pdf
-    spec = getattr(handler, HANDLER_SPEC_ATTRIBUTE)
-    outcome = await run_event_handler(
+    spec = handler.__job_spec__  # type: ignore[attr-defined]
+    outcome = await run_job_handler(
         await get_pool(),
-        handler_name=handler.__qualname__,
+        handler_name=spec.name,
         fn=handler,
-        event=WorkerEvent(
-            event_id=uuid.uuid4(),
-            tenant_id=tenant_id,
-            event_type=spec.event_type,
-            entity_key=None,
-            document_id=UUID(print_id),
-            payload={"batch_id" if batch else "job_id": print_id},
-            attempts=attempts,
-        ),
-        policy=RetryPolicy(max_attempts=spec.max_attempts),
+        tenant_id=tenant_id,
+        event_id=None,
+        payload={"args": [print_id]},
+        attempts_made=attempts,
+        policy=spec.retry_policy,
         timeout_seconds=spec.timeout_seconds,
     )
     return outcome.disposition
@@ -331,6 +324,10 @@ async def close_shop(shop: Shop) -> None:
     """Remove the tenant and all its rows."""
     for table in _TABLES:
         await shop.db.execute(f"DELETE FROM {table} WHERE tenant_id = $1", shop.tenant_id)  # noqa: S608
+    await shop.db.execute(
+        "DELETE FROM queue.q_long WHERE message->>'tenant_id' = $1", str(shop.tenant_id)
+    )
+    await shop.db.execute("DELETE FROM queue.turns WHERE tenant_id = $1", shop.tenant_id)
     for person in (shop.admin, shop.seller, shop.other_seller):
         await shop.db.execute('DELETE FROM core."user" WHERE id = $1', person.user_id)
         await delete_identity_user(shop.db, person.user_id)

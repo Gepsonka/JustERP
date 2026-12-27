@@ -1852,6 +1852,7 @@ services:
       ENGINE_INTERNAL_HOST: 0.0.0.0
       ENGINE_INTERNAL_PORT: "8003"
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
+      CHILD_PROCESSES: ${{CHILD_PROCESSES:-3}}
       JUSTERP_MODULE_STORE: {store_default}
     ports:
       - "8000:8000"
@@ -1874,6 +1875,8 @@ services:
       JUSTERP_MODULE_STORE: {store_default}
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
+      CHILD_PROCESSES: ${{CHILD_PROCESSES:-3}}
+      PRINTING_PDF_MEMORY_MB: ${{PRINTING_PDF_MEMORY_MB:-2048}}
     # Longer than the grace period above plus 3 s of cleanup: raise the two together.
     stop_grace_period: ${{WORKER_STOP_GRACE_PERIOD:-30s}}
     depends_on:
