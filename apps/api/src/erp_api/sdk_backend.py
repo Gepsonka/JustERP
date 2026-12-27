@@ -22,6 +22,7 @@ from erp_core.db import EngineTransaction
 from erp_core.deps import RequestContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import FilterField
+from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_field, resolve_label
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionBundle, forbidden_document
@@ -29,7 +30,7 @@ from erp_core.sdk.backend import EngineBackend, ReadSpec, SortPlan, WriteSpec
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from erp_api import models, problem, ratelimit
+from erp_api import i18n, models, problem, ratelimit
 from erp_api.resource import lifecycle, read, write
 from erp_api.resource.aggregate import (
     _aggregate_sql,
@@ -65,7 +66,7 @@ from erp_api.resource.filters import (
     _resolve_link_column,
     _resolve_sort,
 )
-from erp_api.resource.row_access import sees_every_row
+from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
 
@@ -287,6 +288,33 @@ class ApiEngineBackend(EngineBackend):
         )
 
     @override
+    async def list_at_once(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        *,
+        filters: str | None,
+        fields: str,
+        order_by: str | None,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        page = await read.list_documents(
+            engine,
+            entity_key,
+            filters=filters,
+            fields=fields,
+            order_by=order_by,
+            limit=limit,
+            cursor=None,
+            max_limit=limit,
+        )
+        return page["items"], page["next_cursor"] is not None
+
+    @override
+    async def access_rule(self, engine: EngineHandle, entity_key: str) -> dict[str, Any]:
+        return await access_rule(engine, entity_key)
+
+    @override
     async def sees_every_row(self, engine: EngineHandle, entity_key: str) -> bool:
         return await sees_every_row(engine, entity_key)
 
@@ -422,6 +450,37 @@ class ApiEngineBackend(EngineBackend):
         self, request: Request, ctx: RequestContext, response: Response
     ) -> None:
         await ratelimit.require_rate_limit(request, ctx, response)
+
+    @override
+    async def field_labels(
+        self, request: Request, engine: EngineHandle, entity_key: str
+    ) -> dict[str, str]:
+        compiled, _ = await get_compiled_entity(
+            engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+        )
+        language = await i18n.resolve_request_language(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            user_id=engine.user_id,
+            accept_language=request.headers.get("accept-language"),
+        )
+        overrides = await i18n.fetch_string_overrides(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            entity_key=entity_key,
+            language=language,
+        )
+        catalogs = label_catalogs(entity_key, language)
+        return {
+            field.name: resolve_label(
+                label_path_for_field(entity_key, field.name),
+                field.label,
+                language=language,
+                catalogs=catalogs,
+                overrides=overrides,
+            )
+            for field in compiled.fields
+        }
 
 
 class ApiIntegrationHost:

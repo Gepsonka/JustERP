@@ -14,12 +14,16 @@ import json
 from collections.abc import AsyncIterator
 from fnmatch import fnmatch
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
+import scratch
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.sdk.files import read_at_once
+from erp_import_export import service
 from fastapi import FastAPI
 from test_import_export_transfer import (
     ADMIN_DSN,
@@ -90,11 +94,13 @@ async def _set_right(
     invalidate_all_cached()
 
 
-async def _add_rule(catalog: asyncpg.Connection, role: str, rights: list[str], rule: Any) -> None:
+async def _add_rule(
+    catalog: asyncpg.Connection, role: str, rights: list[str], rule: Any, *, entity: str = WIDGET
+) -> None:
     await catalog.execute(
         "INSERT INTO meta.record_rule (entity_key, module, roles, apply_to, filter, is_active)"
         " VALUES ($1, 't99', $2, $3, $4::jsonb, TRUE)",
-        WIDGET,
+        entity,
         [role],
         rights,
         json.dumps(rule),
@@ -278,13 +284,283 @@ async def test_a_file_is_gone_with_a_field_or_record_it_shows(
     open_name = await _export(manager, columns=["widget_name"])
     assert _cells(await _download(manager, open_name)) == [{"widget_name": "Open"}]
 
-    # An administrator still reads everything in it, until a record is deleted.
+    # An administrator still reads everything in it, a deleted record included.
     assert (await _download(admin, names)).status_code == 200
     deleted = await _request(
         admin, "DELETE", f"{DOCS}/{secret['id']}", json={"version": secret["version"]}
     )
     assert deleted.status_code in (200, 204), deleted.text
-    assert (await _download(admin, names)).status_code == 404
+    assert _cells(await _download(admin, names)) == [
+        {"widget_name": "Open"},
+        {"widget_name": "Secret"},
+    ]
+    # Deleting it doesn't open it to somebody it was hidden from.
+    assert (await _download(manager, names)).status_code == 404
+
+
+@pytest.mark.parametrize(
+    "search",
+    [
+        {"filters": json.dumps({"field": "node.title", "op": "=", "value": "North"})},
+        {"order_by": "-node.title"},
+    ],
+    ids=["filter", "sort"],
+)
+async def test_a_file_is_gone_with_what_the_list_was_searched_by(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+    search: dict[str, str],
+) -> None:
+    """Which records are in the file tells about the linked ones and their fields."""
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    admin = _app_for(seed["tenant_a"])
+    await scratch.ensure_node(catalog)
+    try:
+        await scratch.link_widgets(catalog, tenant_id)
+        invalidate_all_cached()
+        node = await scratch.make_node(catalog, tenant_id, "North")
+        await _add_widget(admin, "Acme", node=node)
+        job_id = await _export(admin, columns=["widget_name"], **search)
+        plain = await _export(admin, columns=["widget_name"])
+        assert _cells(await _download(admin, job_id)) == [{"widget_name": "Acme"}]
+
+        for level, status in ((1, 404), (0, 200)):
+            await catalog.execute(
+                "UPDATE meta.field SET permlevel = $2 WHERE entity_key = $1"
+                " AND fieldname = 'title'",
+                scratch.NODE,
+                level,
+            )
+            invalidate_all_cached()
+            assert (await _download(admin, job_id)).status_code == status
+        await _add_rule(
+            catalog,
+            "Tenant Admin",
+            ["read"],
+            {"field": "title", "op": "!=", "value": "North"},
+            entity=scratch.NODE,
+        )
+        assert (await _download(admin, job_id)).status_code == 404
+        assert (await _download(admin, plain)).status_code == 200
+        # Exported under the rule, the file tells nothing the rule hides.
+        again = await _export(admin, columns=["widget_name"], **search)
+        assert (await _download(admin, again)).status_code == 200
+    finally:
+        await catalog.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        await scratch.unlink_widgets(catalog, tenant_id)
+        await scratch.drop_node(catalog)
+        invalidate_all_cached()
+
+
+async def test_a_file_is_gone_when_the_list_filtered_by_a_field_now_hidden(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    await _add_widget(admin, "Acme", phone="1")
+    job_id = await _export(
+        admin,
+        columns=["widget_name"],
+        filters=json.dumps({"field": "phone", "op": "=", "value": "1"}),
+    )
+    assert (await _download(admin, job_id)).status_code == 200
+    await catalog.execute(
+        "UPDATE meta.field SET permlevel = 1 WHERE entity_key = $1 AND fieldname = 'phone'", WIDGET
+    )
+    invalidate_all_cached()
+    assert (await _download(admin, job_id)).status_code == 404
+
+
+async def test_a_file_is_gone_when_a_record_moves_out_of_sight(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    """The rule stays the same here, the record no longer matches it."""
+    admin = _app_for(seed["tenant_a"])
+    widget = await _add_widget(admin, "Handed over", email="mine@example.com")
+    await _add_rule(
+        catalog,
+        "Sales Manager",
+        ["read"],
+        {"field": "email", "op": "=", "value": "mine@example.com"},
+    )
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _export(manager)
+    assert (await _download(manager, job_id)).status_code == 200
+    moved = await _request(
+        admin,
+        "PATCH",
+        f"{DOCS}/{widget['id']}",
+        json={"version": widget["version"], "email": "theirs@example.com"},
+    )
+    assert moved.status_code == 200, moved.text
+    assert (await _download(manager, job_id)).status_code == 404
+
+
+async def test_a_file_is_gone_when_the_right_shrinks_to_own_records(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    admin = _app_for(seed["tenant_a"])
+    theirs = await _add_widget(admin, "Theirs")
+    both = _app_for(seed["viewer"], roles=("Visitor", "Sales Manager"))
+    await _add_widget(both, "Mine")
+    everything = await _export(both)
+    mine = await _export(
+        both, filters=json.dumps({"field": "widget_name", "op": "=", "value": "Mine"})
+    )
+    await _set_right(catalog, "Sales Manager", "export", True, own=True)
+    assert (await _download(both, everything)).status_code == 404
+    assert (await _download(both, mine)).status_code == 200
+    # The file still shows the record of somebody else after it was deleted.
+    deleted = await _request(
+        admin, "DELETE", f"{DOCS}/{theirs['id']}", json={"version": theirs["version"]}
+    )
+    assert deleted.status_code in (200, 204), deleted.text
+    assert (await _download(both, everything)).status_code == 404
+
+
+async def test_the_status_says_whether_the_file_is_available(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    manager = _app_for(seed["viewer"], roles=("Sales Manager",))
+    job_id = await _export(manager)
+
+    async def _available() -> bool:
+        status = await _request(manager, "GET", f"{EXPORT}/{job_id}")
+        assert (status.status_code, status.json()["status"]) == (200, "done"), status.text
+        available = status.json()["available"]
+        assert ((await _download(manager, job_id)).status_code == 200) is available
+        return bool(available)
+
+    assert await _available()
+    await _set_right(catalog, "Sales Manager", "export", False)
+    assert not await _available()
+    await _set_right(catalog, "Sales Manager", "export", True)
+    assert await _available()
+    await catalog.execute(
+        "UPDATE import_export.transfer_job SET expires_at = now() - interval '1 minute'"
+        " WHERE id = $1",
+        UUID(job_id),
+    )
+    assert not await _available()
+
+
+async def test_a_file_shows_the_whole_list_at_one_moment(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """In pages, a record that is edited in between would move to a page already read."""
+    admin = _app_for(seed["tenant_a"])
+    await catalog.execute(
+        "INSERT INTO t99.widget (tenant_id, name, widget_name)"
+        " SELECT $1, 'WDG-' || gen_random_uuid(), 'Widget ' || n FROM generate_series(1, 250) n",
+        seed["tenant_a"]["tenant_id"],
+    )
+    reads = 0
+
+    async def _read_and_edit(*args: Any, **kwargs: Any) -> Any:
+        nonlocal reads
+        reads += 1
+        found = await read_at_once(*args, **kwargs)
+        await catalog.execute(
+            "UPDATE t99.widget SET modified_at = now() WHERE tenant_id = $1 AND widget_name = $2",
+            seed["tenant_a"]["tenant_id"],
+            "Widget 250",
+        )
+        return found
+
+    monkeypatch.setattr(service, "read_at_once", _read_and_edit)
+    job_id = await _export(admin, columns=["widget_name"])
+    names = [row["widget_name"] for row in _cells(await _download(admin, job_id))]
+    assert sorted(names) == sorted(f"Widget {n}" for n in range(1, 251))
+    assert reads == 1
+    summary = (await _request(admin, "GET", f"{EXPORT}/{job_id}")).json()["summary"]
+    assert (summary["rows"], summary["truncated"]) == (250, False)
+    some = await _export(admin, columns=["widget_name"], limit=249)
+    summary = (await _request(admin, "GET", f"{EXPORT}/{some}")).json()["summary"]
+    assert (summary["rows"], summary["truncated"]) == (249, True)
+
+
+async def _share(
+    catalog: asyncpg.Connection, member: dict[str, Any], entity: str, document_id: str
+) -> None:
+    await catalog.execute(
+        "INSERT INTO core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+        " VALUES ($1, $2, $3, $4)",
+        member["tenant_id"],
+        entity,
+        UUID(document_id),
+        member["user_id"],
+    )
+
+
+async def test_more_access_does_not_close_a_file(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    """One more share, or a wider rule, on the listed type and on the one it was filtered by."""
+    member = seed["viewer"]
+    tenant_id = member["tenant_id"]
+    admin = _app_for(seed["tenant_a"])
+    manager = _app_for(member, roles=("Sales Manager", "Node Viewer"))
+    await scratch.ensure_node(catalog)
+    try:
+        await scratch.link_widgets(catalog, tenant_id)
+        await _add_rule(
+            catalog,
+            "Sales Manager",
+            ["read"],
+            {"field": "title", "op": "in", "value": ["North"]},
+            entity=scratch.NODE,
+        )
+        await _add_rule(
+            catalog,
+            "Sales Manager",
+            ["read"],
+            {"field": "email", "op": "=", "value": "a@b.example"},
+        )
+        north = await scratch.make_node(catalog, tenant_id, "North")
+        south = await scratch.make_node(catalog, tenant_id, "South")
+        gone = await _add_widget(admin, "Acme", node=north, email="a@b.example")
+        hidden = await _add_widget(admin, "Hidden", node=south, email="c@d.example")
+        job_id = await _export(
+            manager,
+            columns=["widget_name"],
+            filters=json.dumps({"field": "node.title", "op": "=", "value": "North"}),
+        )
+        # Of a deleted record, only the rules tell whether it was open.
+        await _request(admin, "DELETE", f"{DOCS}/{gone['id']}", json={"version": gone["version"]})
+        await catalog.execute("DELETE FROM t99.widget WHERE id = $1", UUID(gone["id"]))
+        assert (await _download(manager, job_id)).status_code == 200
+
+        await _share(catalog, member, scratch.NODE, south)
+        await _share(catalog, member, WIDGET, hidden["id"])
+        assert (await _download(manager, job_id)).status_code == 200
+        shared_too = await _export(
+            manager,
+            columns=["widget_name"],
+            filters=json.dumps({"field": "node.title", "op": "=", "value": "North"}),
+        )
+        for value, status in ((["North", "South"], 200), (["South"], 404), (["North"], 200)):
+            await catalog.execute(
+                "UPDATE meta.record_rule SET filter = $2::jsonb WHERE entity_key = $1",
+                scratch.NODE,
+                json.dumps({"field": "title", "op": "in", "value": value}),
+            )
+            invalidate_all_cached()
+            assert (await _download(manager, job_id)).status_code == status
+        await catalog.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+        assert (await _download(manager, job_id)).status_code == 200
+        assert (await _download(manager, shared_too)).status_code == 404
+    finally:
+        await catalog.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+        await catalog.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        await scratch.unlink_widgets(catalog, tenant_id)
+        await scratch.drop_node(catalog)
+        invalidate_all_cached()
 
 
 async def test_an_import_runs_with_the_rights_of_the_moment(

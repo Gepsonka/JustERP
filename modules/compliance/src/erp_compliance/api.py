@@ -47,6 +47,7 @@ from erp_compliance.anonymize import (
     build_preview,
     describe_record,
     execute_run,
+    files_left,
     sanitize_scope,
 )
 from erp_compliance.service import (
@@ -563,7 +564,11 @@ async def preview_anonymization(
         tx.connection, tenant_id=UUID(ctx.tenant_id), run_id=UUID(str(run["id"]))
     )
     # The record's name is personal data: in the answer only, never stored.
-    return {**stored, "record": await describe_record(engine, scope)}
+    return {
+        **stored,
+        "record": await describe_record(engine, scope),
+        "files_left": await files_left(engine),
+    }
 
 
 @router.post(

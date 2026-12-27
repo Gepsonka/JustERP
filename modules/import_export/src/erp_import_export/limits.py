@@ -51,8 +51,8 @@ DRY_RUN_ROWS: int = _int_env("TRANSFER_DRY_RUN_ROWS", 25)
 #: transaction). Larger atomic imports are rejected with a message.
 ATOMIC_MAX_ROWS: int = _int_env("TRANSFER_ATOMIC_MAX_ROWS", 1_000)
 
-#: Default/max rows for one export. The list endpoint pages at 200, so an
-#: export is a bounded page loop, never one giant query.
+#: Default/max rows for one export. One statement reads them all, so the
+#: maximum has to fit into memory.
 EXPORT_DEFAULT_ROWS: int = _int_env("TRANSFER_EXPORT_DEFAULT_ROWS", 5_000)
 EXPORT_MAX_ROWS: int = _int_env("TRANSFER_EXPORT_MAX_ROWS", 20_000)
 

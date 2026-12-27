@@ -325,6 +325,23 @@ class EngineBackend(DocumentBackend, Protocol):
         """Record-rule ``WHERE`` fragment and its values (``None`` when unrestricted)."""
         ...
 
+    async def list_at_once(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        *,
+        filters: str | None,
+        fields: str,
+        order_by: str | None,
+        limit: int,
+    ) -> tuple[list[dict[str, Any]], bool]:
+        """Visible documents as they are at one moment, and whether there are more."""
+        ...
+
+    async def access_rule(self, engine: EngineHandle, entity_key: str) -> dict[str, Any]:
+        """By which rules and shares the caller reads documents of the entity."""
+        ...
+
     async def sees_every_row(self, engine: EngineHandle, entity_key: str) -> bool:
         """Whether no access rule can hide a document of the entity from the caller."""
         ...
@@ -440,6 +457,12 @@ class EngineBackend(DocumentBackend, Protocol):
         self, request: Request, ctx: RequestContext, response: Response
     ) -> None:
         """The per-user request rate limit (429 problem when exceeded)."""
+        ...
+
+    async def field_labels(
+        self, request: Request, engine: EngineHandle, entity_key: str
+    ) -> dict[str, str]:
+        """Field labels by name in the caller's language, the tenant's own names included."""
         ...
 
 

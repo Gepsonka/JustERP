@@ -342,12 +342,18 @@ async def list_documents(
     order_by: str | None,
     limit: int,
     cursor: str | None,
+    max_limit: int = _LIST_LIMIT_MAX,
 ) -> dict[str, Any]:
-    """List documents with filter DSL and keyset pagination (§12)."""
-    if not 1 <= limit <= _LIST_LIMIT_MAX:
+    """List documents with filter DSL and keyset pagination (§12).
+
+    Pages are read one after the other: a document that is edited in between
+    can change its place and be missed. Who needs all of them as they are at
+    one moment raises ``max_limit`` and reads them in one statement.
+    """
+    if not 1 <= limit <= max_limit:
         raise errors.ValidationError(
-            f"Invalid limit {limit}: must be between 1 and {_LIST_LIMIT_MAX}",
-            field_errors=[{"field": "limit", "message": "must be between 1 and 200"}],
+            f"Invalid limit {limit}: must be between 1 and {max_limit}",
+            field_errors=[{"field": "limit", "message": f"must be between 1 and {max_limit}"}],
         )
     bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     spec = bundle.spec

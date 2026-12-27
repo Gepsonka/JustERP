@@ -2,6 +2,7 @@ import { X } from "lucide-react";
 import { Dialog as DialogPrimitive } from "radix-ui";
 import * as React from "react";
 import { cn } from "../../cn.js";
+import { CloseLabel } from "../close-label.js";
 
 // Deviation from stock shadcn: `bg-overlay opacity-80` instead of
 // `bg-black/80`. Opacity modifiers (`/80`) do not apply to var-based token
@@ -47,7 +48,9 @@ const DialogContent = React.forwardRef<
       {children}
       <DialogPrimitive.Close className="absolute right-4 top-4 rounded-sm opacity-70 max-md:after:absolute max-md:after:-inset-3.5 ring-offset-background transition-opacity hover:opacity-100 focus:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none data-[state=open]:bg-accent data-[state=open]:text-muted-foreground">
         <X className="size-4" aria-hidden />
-        <span className="sr-only">Close</span>
+        <span className="sr-only">
+          <CloseLabel />
+        </span>
       </DialogPrimitive.Close>
     </DialogPrimitive.Content>
   </DialogPortal>
