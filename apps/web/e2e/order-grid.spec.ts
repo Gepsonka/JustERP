@@ -3,7 +3,7 @@
  * (issue #414): items by name, five rows, one corrected, one removed, saved.
  */
 import type { Page } from "@playwright/test";
-import { ITEM, ORDER, orderFormView } from "../src/test/orderFixtures.js";
+import { ITEM, ORDER, orderFormView, orderMeta } from "../src/test/orderFixtures.js";
 import { expect, test } from "./hermetic.js";
 import { expectAccessible, expectNoSideScroll, installOrders } from "./order-backend.js";
 
@@ -125,6 +125,50 @@ test("a refused row says so once, at the cell", async ({ page }) => {
   await expect(page.getByRole("alert")).toHaveText("Row 2, Quantity: must not be negative.");
   await expect(page.locator("main")).not.toContainText("lines[1]");
   await expectAccessible(page, FORM);
+});
+
+test("a column's help text widens nothing and is a click away", async ({ page }) => {
+  await installOrders(page, "light", { signedIn: true });
+  await page.goto(`/app/${ORDER}/order-1`);
+  const grid = page.getByRole("grid", { name: "Lines" });
+  const widths = async (): Promise<number[]> =>
+    grid
+      .getByRole("columnheader")
+      .evaluateAll((heads) => heads.map((head) => head.getBoundingClientRect().width));
+  await expect(grid.getByLabel("Item row 1", { exact: true })).toHaveText("Bolt M8");
+  const without = await widths();
+
+  const help = `Count the boxes, not the pieces inside. ${"x".repeat(120)}`;
+  await page.route(`**/api/v1/meta/${ORDER}`, (route) =>
+    route.fulfill({
+      json: {
+        ...orderMeta,
+        fields: orderMeta.fields.map((field) =>
+          field.name !== "lines"
+            ? field
+            : {
+                ...field,
+                options: {
+                  fields: field.options?.fields?.map((column) =>
+                    column.name === "qty" ? { ...column, options: { help } } : column,
+                  ),
+                },
+              },
+        ),
+      },
+    }),
+  );
+  await page.reload();
+  await expect(grid.getByLabel("Item row 1", { exact: true })).toHaveText("Bolt M8");
+  expect(await widths()).toEqual(without);
+  await expect(grid.getByLabel("Quantity row 1", { exact: true })).toHaveAccessibleDescription(
+    help,
+  );
+
+  await grid.getByRole("button", { name: "Quantity" }).click();
+  await expect(page.getByRole("dialog", { name: "Quantity" })).toHaveText(help);
+  await expectAccessible(page, FORM);
+  await expectNoSideScroll(page);
 });
 
 test("rows take the whole width of a section with two columns", async ({ page }) => {

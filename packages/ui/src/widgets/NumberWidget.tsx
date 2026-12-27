@@ -28,9 +28,20 @@ function currencyOf(def: WidgetProps["def"]): string | undefined {
   return typeof raw === "string" && raw.length > 0 ? raw : undefined;
 }
 
+/** How the metadata of a row names a field of the document that holds the row. */
+const PARENT = "parent.";
+
+/** Name of the document field with the currency of the amounts of `def`. */
+function currencyField(options: WidgetProps["def"]["options"]): string {
+  if (options?.company_currency === true) return "base_currency";
+  const named = options?.currency_field ?? "currency_code";
+  return named.startsWith(PARENT) ? named.slice(PARENT.length) : named;
+}
+
 /**
  * Currency of an amount in `document`: the field's own, else the one in the
- * document field that `options.currency_field` names (`currency_code`).
+ * document field that the metadata names (`currency_code`). For an amount of a
+ * row, `document` is the one that holds the row.
  */
 export function amountCurrency(
   def: WidgetProps["def"],
@@ -38,7 +49,7 @@ export function amountCurrency(
 ): string | undefined {
   const own = currencyOf(def);
   if (own !== undefined || def.type !== "currency") return own;
-  const currency = document?.[def.options?.currency_field ?? "currency_code"];
+  const currency = document?.[currencyField(def.options)];
   return typeof currency === "string" && currency !== "" ? currency : undefined;
 }
 

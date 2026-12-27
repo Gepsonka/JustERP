@@ -69,8 +69,11 @@ def test_sdk_version_announces_the_write_api() -> None:
     # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``, 1.15.0
     # the ``lock_sources`` hook and ``lock_new_documents``,
     # 1.16.0 the spec for ``query.row_to_document``, ``live_custom_fields`` and
-    # ``lock_records``, 1.19.0 ``sent_fields`` on the hook context.
-    assert sdk.SDK_VERSION == "1.19.0"
+    # ``lock_records``, 1.19.0 ``sent_fields`` on the hook context, 1.20.0
+    # ``query.amount_currency`` and ``query.places_sql``.
+    assert sdk.SDK_VERSION == "1.20.0"
+    assert callable(sdk.query.amount_currency)
+    assert callable(sdk.query.places_sql)
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
     assert callable(sdk.live_custom_fields)
     assert callable(sdk.lock_records)

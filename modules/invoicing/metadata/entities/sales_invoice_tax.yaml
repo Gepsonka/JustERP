@@ -28,12 +28,14 @@ fields:
   - name: taxable_base
     type: currency
     label: Taxable base
+    options: { currency_field: parent.currency_code }
     read_only: true
     column: { default: 0 }
 
   - name: tax_amount
     type: currency
     label: Tax amount
+    options: { currency_field: parent.currency_code }
     read_only: true
     column: { default: 0 }
 
@@ -41,7 +43,7 @@ fields:
     type: currency
     label: Tax in base currency
     description: Tax as posted to the ledger; only when the invoice is in another currency
-    options: { currency_field: base_currency }
+    options: { currency_field: parent.base_currency }
     read_only: true
 
   - name: tax_account

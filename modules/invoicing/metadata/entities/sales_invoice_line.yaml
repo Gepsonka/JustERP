@@ -37,7 +37,7 @@ fields:
   - name: rate
     type: currency
     label: Rate
-    options: { unit_price: true }
+    options: { unit_price: true, currency_field: parent.currency_code }
     column: { default: 0 }
 
   - name: discount_percent
@@ -48,6 +48,7 @@ fields:
   - name: discount_amount
     type: currency
     label: Discount
+    options: { currency_field: parent.currency_code }
     description: What the discount takes off quantity x rate, computed by the server
     read_only: true
     column: { default: 0 }
@@ -55,6 +56,7 @@ fields:
   - name: amount
     type: currency
     label: Amount
+    options: { currency_field: parent.currency_code }
     description: Quantity x rate less the discount, before tax
     read_only: true
     column: { default: 0 }
@@ -62,6 +64,7 @@ fields:
   - name: tax_amount
     type: currency
     label: Tax
+    options: { currency_field: parent.currency_code }
     description: Line tax as in the tax breakdown, computed by the server
     read_only: true
 

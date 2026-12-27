@@ -50,12 +50,14 @@ fields:
   - name: debit
     type: decimal
     label: Debit
+    options: { company_currency: true }
     required: true
     in_list_view: true
 
   - name: credit
     type: decimal
     label: Credit
+    options: { company_currency: true }
     required: true
     in_list_view: true
 
@@ -68,6 +70,7 @@ fields:
   - name: transaction_amount
     type: decimal
     label: Transaction amount
+    options: { currency_field: transaction_currency }
 
   - name: exchange_rate
     type: decimal

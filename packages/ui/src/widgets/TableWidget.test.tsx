@@ -119,17 +119,33 @@ describe("TableWidget", () => {
 
   it("shows amounts in the currency their column and total name", () => {
     const inBase = { read_only: true, options: { currency_field: "base_currency" } };
+    const ofParent = (field: string) => ({
+      read_only: true,
+      options: { currency_field: `parent.${field}` },
+    });
     render(
       <TableWidget
         def={def({
           options: {
             fields: [
-              { name: "tax", type: "currency", label: "Tax", read_only: true },
-              { name: "base_tax", type: "currency", label: "Base tax", ...inBase },
+              { name: "tax", type: "currency", label: "Tax", ...ofParent("currency_code") },
+              {
+                name: "base_tax",
+                type: "currency",
+                label: "Base tax",
+                ...ofParent("base_currency"),
+              },
+              {
+                name: "settled",
+                type: "currency",
+                label: "Settled",
+                read_only: true,
+                options: { company_currency: true },
+              },
             ],
           },
         })}
-        value={[{ tax: "10", base_tax: "12" }]}
+        value={[{ tax: "10", base_tax: "12", settled: "11" }]}
         onChange={vi.fn()}
         totals={[{ name: "base_total", type: "currency", label: "Base total", ...inBase }]}
         formValues={{ currency_code: "EUR", base_currency: "USD", base_total: "13" }}
@@ -138,6 +154,7 @@ describe("TableWidget", () => {
     );
     expect(screen.getByText("€10.00")).toBeInTheDocument();
     expect(screen.getByText("$12.00")).toBeInTheDocument();
+    expect(screen.getByText("$11.00")).toBeInTheDocument();
     expect(screen.getByText("$13.00")).toBeInTheDocument();
   });
 
