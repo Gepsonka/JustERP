@@ -20,7 +20,7 @@ listed here.
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import entry_points
@@ -193,6 +193,17 @@ class DocumentBackend(Protocol):
         fields: str | None = None,
     ) -> dict[str, Any]:
         """Read one visible document (``NotFound`` when absent or hidden)."""
+        ...
+
+    def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Read visible documents together, page by page."""
         ...
 
     async def list_documents(

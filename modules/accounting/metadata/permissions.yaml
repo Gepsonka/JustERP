@@ -62,6 +62,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: accounting.JournalEntry
     role: Accounts User
     permlevel: 0

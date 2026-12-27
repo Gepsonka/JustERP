@@ -62,10 +62,14 @@ async def test_an_order_names_what_its_reader_may_read(
     line = {"item": item["id"], "qty": "2", "rate": "10", "tax_rate": "27"}
     values = {"supplier": supplier["id"], "order_date": "2026-03-01", "lines": [line]}
     order = await _create(admin, ORDER, values)
-    [shipped] = (await api_request(admin, "GET", FORMATS, params={"entity": ORDER})).json()
 
     async def printed(*roles: str) -> str:
-        reader = app_for(purchasing_tenants["users"]["manager"], (*roles, "All"))
+        reader = app_for(purchasing_tenants["users"]["manager"], roles)
+        about = {"entity": ORDER, "document_id": order["id"]}
+        offered = await api_request(reader, "GET", f"{FORMATS}/choices", params=about)
+        [shipped] = offered.json()
+        # Printing opens no format: that stays with who keeps them.
+        assert (await api_request(reader, "GET", FORMATS)).status_code == 403
         answer = await api_request(
             reader,
             "POST",

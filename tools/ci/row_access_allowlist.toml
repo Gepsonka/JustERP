@@ -35,6 +35,12 @@ findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/children.py"
+scope = "_count_child_rows"
+reason = "Counts the rows that the read path is about to embed into documents it already loaded for the caller, skipping table fields the caller cannot see."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/children.py"
 scope = "_load_child_rows"
 reason = "Embeds or compares the rows of a parent its callers already loaded through the read path, skipping table fields the caller cannot see."
 findings = 1
