@@ -29,8 +29,10 @@ web app's own nginx forwards them only under Compose. The sidecar's internal lis
 (token claims for the sidecar, Service `<release>-api-internal`) stay inside
 the cluster. Because the api's internal listener runs in each api process,
 api pods run one worker process each: scale with replicas, not workers.
-With a read-only file system, mount a writable `/run` and `/var/cache/nginx`
-into the web pods. See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
+The chart mounts a writable `/run` and `/var/cache/nginx` into the web pods, so
+they also run with a read-only file system. Their nginx looks for the Compose
+names `api` and `auth` and logs every few seconds that it can't find them; on
+Kubernetes that means nothing. See the [chart README](https://github.com/Gepsonka/JustERP/tree/master/deploy/helm/justerp#readme)
 for the full values reference.
 
 ## Database

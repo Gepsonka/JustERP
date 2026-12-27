@@ -3,7 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FakeAuthSidecar, fakeJwt } from "../test/msw/auth.js";
 import { server } from "../test/msw/server.js";
 import { getAuthClient, tokenExpiry, tokenPayload, tokenTenant } from "./authClient.js";
-import { isSignOutPending, setSignOutPending } from "./pendingSignOut.js";
+import { isSignOutPending, PENDING_SIGN_OUT_KEY, setSignOutPending } from "./pendingSignOut.js";
 import { isUnanswered } from "./session.js";
 
 describe("access token helpers", () => {
@@ -32,6 +32,7 @@ describe("a sign-out that the service has not confirmed", () => {
     server.use(...sidecar.handlers());
   });
   afterEach(() => {
+    vi.restoreAllMocks();
     setSignOutPending(false);
     vi.useRealTimers();
   });
@@ -55,6 +56,43 @@ describe("a sign-out that the service has not confirmed", () => {
     await vi.advanceTimersByTimeAsync(10_000);
     expect(isUnanswered(await failure)).toBe(true);
     expect(isSignOutPending()).toBe(true);
+  });
+
+  it("is dropped here when another tab got the confirmation, with its late answer", async () => {
+    let asked: Request | undefined;
+    server.use(
+      http.post("*/auth/sign-out", ({ request }) => {
+        asked = request;
+        return new Promise<never>(() => undefined);
+      }),
+    );
+    const ending = getAuthClient().signOut();
+    await vi.waitFor(() => expect(asked).toBeDefined());
+    expect(asked?.signal.aborted).toBe(false);
+    window.localStorage.removeItem(PENDING_SIGN_OUT_KEY);
+    window.dispatchEvent(new StorageEvent("storage", { key: PENDING_SIGN_OUT_KEY }));
+    await ending;
+    expect(asked?.signal.aborted).toBe(true);
+    expect(isSignOutPending()).toBe(false);
+  });
+
+  it.each([
+    ["full", ["setItem"]],
+    ["blocked", ["setItem", "getItem", "removeItem"]],
+  ] as const)("is sent, and stays pending, with a %s storage", async (_, broken) => {
+    for (const method of broken) {
+      vi.spyOn(Storage.prototype, method).mockImplementation(() => {
+        throw new DOMException("no", "QuotaExceededError");
+      });
+    }
+    server.use(http.post("*/auth/sign-out", () => new HttpResponse("", { status: 502 })));
+    await expect(getAuthClient().signOut()).rejects.toMatchObject({ status: 502 });
+    expect(isSignOutPending()).toBe(true);
+    expect(await getAuthClient().getUser()).toBeNull();
+    server.use(...sidecar.handlers());
+    await getAuthClient().signOut();
+    expect(paths()).toEqual(["sign-out"]);
+    expect(isSignOutPending()).toBe(false);
   });
 
   it("means that nobody is signed in, without asking", async () => {

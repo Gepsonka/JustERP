@@ -11,24 +11,26 @@ export const PENDING_SIGN_OUT_KEY = "justerp-sign-out-pending";
 type Listener = (elsewhere: boolean) => void;
 
 const listeners = new Set<Listener>();
-/** Stands in for the storage where that is blocked. */
+/** Stands in for the storage where that is blocked or full. */
 let pendingHere = false;
 
 export function isSignOutPending(): boolean {
+  if (pendingHere) return true;
   try {
     return window.localStorage.getItem(PENDING_SIGN_OUT_KEY) !== null;
   } catch {
-    return pendingHere;
+    return false;
   }
 }
 
 export function setSignOutPending(pending: boolean): void {
-  pendingHere = pending;
+  pendingHere = false;
   try {
     if (pending) window.localStorage.setItem(PENDING_SIGN_OUT_KEY, "1");
     else window.localStorage.removeItem(PENDING_SIGN_OUT_KEY);
   } catch {
-    // Storage blocked: this tab still knows.
+    // This tab still knows.
+    pendingHere = pending;
   }
   for (const listener of listeners) listener(false);
 }

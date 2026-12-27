@@ -1,5 +1,5 @@
 import { createAuthClient } from "better-auth/react";
-import { isSignOutPending, setSignOutPending } from "./pendingSignOut.js";
+import { isSignOutPending, onPendingSignOut, setSignOutPending } from "./pendingSignOut.js";
 
 /**
  * Path of the auth sidecar's public endpoints. The web origin forwards it
@@ -10,6 +10,8 @@ export const AUTH_BASE_PATH = "/auth";
 
 /** A sign-out without an answer is repeated, and a sign-in waits for it: no hanging for minutes. */
 const SIGN_OUT_TIMEOUT_MS = 10_000;
+/** Why a sign-out is broken off: another tab got the confirmation. */
+const CONFIRMED_ELSEWHERE = "confirmed elsewhere";
 
 /** The signed-in identity as the sidecar reports it. */
 export interface AuthUser {
@@ -106,8 +108,23 @@ function createClient(): AuthClient {
 
   async function endSession(): Promise<void> {
     setSignOutPending(true);
-    const { error } = await client.signOut({ fetchOptions: { timeout: SIGN_OUT_TIMEOUT_MS } });
-    if (error !== null) raise(error, "Sign-out failed");
+    const request = new AbortController();
+    const timer = setTimeout(() => request.abort(), SIGN_OUT_TIMEOUT_MS);
+    // Confirmed in another tab: a late answer here would delete the cookie of
+    // whoever has signed in since.
+    const stopListening = onPendingSignOut(() => {
+      if (!isSignOutPending()) request.abort(CONFIRMED_ELSEWHERE);
+    });
+    try {
+      const { error } = await client.signOut({ fetchOptions: { signal: request.signal } });
+      if (error !== null) raise(error, "Sign-out failed");
+    } catch (caught) {
+      if (request.signal.reason === CONFIRMED_ELSEWHERE) return;
+      throw caught;
+    } finally {
+      clearTimeout(timer);
+      stopListening();
+    }
     setSignOutPending(false);
   }
 
