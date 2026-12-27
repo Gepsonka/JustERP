@@ -229,10 +229,10 @@ async def test_groups_and_totals_count_the_rows_a_linked_condition_leaves(
     big_place = {"field": "place.size", "op": "<", "value": 9}
     measures = [{"measure": "count"}, {"measure": "sum", "field": "amount"}]
     for group_by, expected in (
-        ("other_place", {"Dock": [1, 10.0], "Mill": [1, 20.0], "Not set": [1, 50.0]}),
-        ("custom_place", {"North": [1, 10.0], "Not set": [2, 70.0]}),
-        ("previous", {"v1": [2, 70.0], "Not set": [1, 10.0]}),
-        ("day", {"Jan 2026": [1, 10.0], "Feb 2026": [1, 20.0], "May 2026": [1, 50.0]}),
+        ("other_place", {"Dock": [1, "10"], "Mill": [1, "20"], "Not set": [1, "50"]}),
+        ("custom_place", {"North": [1, "10"], "Not set": [2, "70"]}),
+        ("previous", {"v1": [2, "70"], "Not set": [1, "10"]}),
+        ("day", {"Jan 2026": [1, "10"], "Feb 2026": [1, "20"], "May 2026": [1, "50"]}),
     ):
         got = await report(app, VISIT, filters=big_place, group_by=group_by, measures=measures)
         assert got.status_code == 200, got.text

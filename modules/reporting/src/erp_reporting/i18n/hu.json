@@ -107,5 +107,16 @@
   "reporting.ReportRun.fields.result_size.label": "Eredmény mérete",
   "reporting.ReportRun.fields.total_rows.label": "Összes sor",
   "reporting.ReportRun.fields.error.label": "Hiba",
-  "reporting.nav.section.reporting": "Jelentések"
+  "reporting.nav.section.reporting": "Jelentések",
+  "reporting.groups.not_set": "Nincs megadva",
+  "reporting.groups.other": "Egyéb",
+  "reporting.groups.week": "{start} hete",
+  "reporting.groups.yes": "Igen",
+  "reporting.groups.no": "Nem",
+  "reporting.runs.no_table": "Ennek a jelentésnek nincs táblázata, amelyet fájlba lehetne írni.",
+  "reporting.runs.notice.cut_off": "A fájlban {total} rekordból {shown} van.",
+  "reporting.table.cut_off": "{total, number} rekordból {shown, number}",
+  "reporting.viewer.export_cut_off": "A fájlban {total, number} rekordból {shown, number} van.",
+  "reporting.builder.limit_hint": "A képernyőn 200, a fájlban mind",
+  "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz."
 }
