@@ -7,7 +7,7 @@
  * reads (bank accounts, chart accounts) use the resource API so grants
  * and field permissions apply exactly like every other screen.
  */
-import { callModuleRoute } from "@justerp/engine";
+import { callModuleRoute, postOnce } from "@justerp/engine";
 import type { LinkOption } from "@justerp/ui";
 
 /** Stable module mount (manifest `api_prefix`). */
@@ -235,9 +235,9 @@ export async function createPaymentFromLine(
   lineId: string,
   input: { party?: string } = {},
 ): Promise<CreatedPayment> {
-  return callModuleRoute<CreatedPayment>(
+  return postOnce<CreatedPayment>(
     `${BASE}/statement-lines/${encodeURIComponent(lineId)}/create-payment`,
-    { method: "POST", body: JSON.stringify(input) },
+    input,
   );
 }
 
@@ -255,8 +255,8 @@ export async function registerPayment(
   invoiceId: string,
   input: RegisterPaymentInput,
 ): Promise<RegisterPaymentResult> {
-  return callModuleRoute<RegisterPaymentResult>(
+  return postOnce<RegisterPaymentResult>(
     `${BASE}/invoices/${encodeURIComponent(invoiceEntity)}/${encodeURIComponent(invoiceId)}/register-payment`,
-    { method: "POST", body: JSON.stringify(input) },
+    input,
   );
 }

@@ -54,7 +54,8 @@ export async function repeatMyFile(file: MyFile): Promise<void> {
 export async function downloadMyFile(file: MyFile): Promise<void> {
   const response = await fetchModuleRoute(`${pathOf(file)}/download`);
   if (!response.headers.has("content-disposition")) {
-    const { url } = (await response.json()) as { url: string };
+    const { url } = (await response.json()) as { url?: string };
+    if (url === undefined) throw new Error("The answer has neither a file nor a link");
     saveLink(url);
     return;
   }

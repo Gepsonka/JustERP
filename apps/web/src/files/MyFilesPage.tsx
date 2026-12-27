@@ -1,4 +1,4 @@
-import { ApiError, formatDateTime, MY_FILES_KEY, useI18n } from "@justerp/engine";
+import { ApiError, formatDateTime, isAnswerMissing, MY_FILES_KEY, useI18n } from "@justerp/engine";
 import { Button, buttonVariants, Skeleton, StatusBadge, toast, type StatusTone } from "@justerp/ui";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, FolderDown, RotateCw } from "lucide-react";
@@ -165,6 +165,8 @@ function FileRow({
       toast.success(t("files.repeated"));
       await refresh();
     },
+    // Only the answer may be lost, and the new file be on its way.
+    onError: () => void refresh(),
   });
   const when = (moment: string): string => formatDateTime(moment, language, "medium", TIME_ZONE);
   const title = titleOf(file);
@@ -179,6 +181,14 @@ function FileRow({
     file.format?.toUpperCase() ?? null,
   ].filter((fact) => fact !== null && fact !== title);
   const failure = download.error ?? repeat.error;
+  const told = (caught: Error): string => {
+    if (!(caught instanceof ApiError) || isAnswerMissing(caught)) {
+      return t(caught === repeat.error ? "files.repeat_unanswered" : "files.request_failed");
+    }
+    const { status, details, message } = caught;
+    // With a reason, the message says what became of the file.
+    return status === 404 && details?.reason === undefined ? t("files.gone") : message;
+  };
   return (
     <li
       ref={row}
@@ -203,13 +213,7 @@ function FileRow({
         ) : null}
         {failure !== null ? (
           <span role="alert" className="break-words text-destructive">
-            {failure instanceof ApiError &&
-            failure.status === 404 &&
-            failure.details?.reason === undefined
-              ? t("files.gone")
-              : failure instanceof ApiError
-                ? failure.message
-                : t("files.request_failed")}
+            {told(failure)}
           </span>
         ) : null}
       </div>

@@ -1,3 +1,4 @@
+export { bringIntoView } from "./bring-into-view.js";
 export { cn } from "./cn.js";
 export { COMPACT_QUERY, useIsCompact, useMediaQuery } from "./use-media-query.js";
 export { Button, buttonVariants } from "./components/ui/button.js";

@@ -35,13 +35,11 @@ function stubFetch(handler: (url: string, init?: RequestInit) => unknown): void 
     "fetch",
     vi.fn().mockImplementation((url: string, init?: RequestInit) => {
       const payload = handler(url, init);
+      if (payload instanceof Error) return Promise.reject(payload);
+      if (payload instanceof Response) return Promise.resolve(payload);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
 }
@@ -328,6 +326,198 @@ describe("DashboardPage", () => {
     ]);
   });
 
+  /** A dashboard behind the API's rules for keys and versions; `cuts` says which answers get lost. */
+  function openStored(...cuts: ("lost" | "cut" | "fine")[]) {
+    const row = { id: "d1", title: "Ops", version: 1, layout: JSON.stringify({ widgets: [W1] }) };
+    const answers = new Map<string | null, { sent: unknown; answer: string }>();
+    stubFetch((url, init) => {
+      if (url.includes("/run")) return { dashboard_id: "d1", widgets: [] };
+      if (init?.method !== "PATCH") return { ...row };
+      const key = new Headers(init.headers).get("Idempotency-Key");
+      const before = answers.get(key);
+      if (before !== undefined && before.sent !== init.body) {
+        const errors = [{ field: "Idempotency-Key", message: "used" }];
+        return Response.json({ title: "used", errors }, { status: 422 });
+      }
+      if (before === undefined) {
+        const sent = JSON.parse(init.body as string) as { version: number; layout: unknown };
+        if (sent.version !== row.version) return 409;
+        Object.assign(row, { version: row.version + 1, layout: JSON.stringify(sent.layout) });
+        answers.set(key, { sent: init.body, answer: JSON.stringify(row) });
+      }
+      const answer = answers.get(key)?.answer ?? "";
+      const cut = cuts.shift() ?? "fine";
+      if (cut === "lost") return new TypeError("Failed to fetch");
+      return new Response(cut === "cut" ? answer.slice(0, 20) : answer);
+    });
+    renderAt(
+      "/reporting/dashboards/d1",
+      <Routes>
+        <Route path="/reporting/dashboards/:id" element={<DashboardPage />} />
+      </Routes>,
+    );
+    const stored = () => JSON.parse(row.layout) as { widgets: { title: string }[] };
+    return { row, titles: () => stored().widgets.map((widget) => widget.title) };
+  }
+
+  it.each(["lost", "cut"] as const)(
+    "adds a widget once when the answer is %s, and keeps it typed until then",
+    async (how) => {
+      const user = userEvent.setup();
+      const { titles } = openStored(how);
+      const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
+      await screen.findByText("Ops");
+      await addWidget(user, "New");
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(/not known whether this went/);
+      expect(scrolled.mock.contexts).toEqual([alert]);
+      expect(screen.getByLabelText("Widget title")).toHaveValue("New");
+      expect(screen.getByLabelText("Report id or query key")).toHaveValue("r1");
+      await user.click(screen.getByRole("button", { name: "Add widget" }));
+      await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+      expect(titles()).toEqual(["W", "New"]);
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
+
+  it("takes a widget that was changed after a lost answer in place of the first", async () => {
+    const user = userEvent.setup();
+    const { titles } = openStored("lost");
+    await screen.findByText("Ops");
+    await addWidget(user, "New");
+    await screen.findByRole("alert");
+    await user.type(screen.getByLabelText("Widget title"), "er");
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+    expect(titles()).toEqual(["W", "Newer"]);
+  });
+
+  it("loads the layout again when a colleague changed it, and keeps what is typed", async () => {
+    const user = userEvent.setup();
+    const { row, titles } = openStored();
+    await screen.findByText("Ops");
+    Object.assign(row, { version: 2, layout: JSON.stringify({ widgets: [W1, W2] }) });
+    await addWidget(user, "New");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/changed elsewhere/);
+    expect(screen.getByLabelText("Widget title")).toHaveValue("New");
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(titles()).toEqual(["W", "X", "New"]));
+  });
+
+  it("does not add a widget again that a colleague's layout has already", async () => {
+    const user = userEvent.setup();
+    const { row, titles } = openStored("lost");
+    await screen.findByText("Ops");
+    await addWidget(user, "New");
+    expect(await screen.findByRole("alert")).toHaveTextContent(/not known whether this went/);
+    // It went through, and a colleague has changed something else since.
+    const { widgets } = JSON.parse(row.layout) as { widgets: unknown[] };
+    Object.assign(row, { version: 3, layout: JSON.stringify({ widgets: [...widgets, W2] }) });
+    await user.type(screen.getByLabelText("Widget title"), "er");
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(screen.getByRole("alert")).toHaveTextContent(/changed elsewhere/));
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+    expect(titles()).toEqual(["W", "X", "Newer"]);
+  });
+
+  /** Two dashboards whose answers to saves and runs wait until the test lets them go. */
+  function openHeld() {
+    const layouts: Record<string, string> = {
+      d1: JSON.stringify({ widgets: [W1, W2] }),
+      d2: JSON.stringify({ widgets: [W3] }),
+    };
+    const saves: (() => void)[] = [];
+    const runs: (() => void)[] = [];
+    let holding = false;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = input instanceof Request ? input.url : String(input);
+        const id = /\/(d\d)(\/|$)/.exec(url)?.[1];
+        if (id === undefined) return new Response(null, { status: 404 });
+        const isSave = init?.method === "PATCH";
+        if (isSave) {
+          const { layout } = JSON.parse(init.body as string) as { layout: unknown };
+          layouts[id] = JSON.stringify(layout);
+        }
+        const layout = layouts[id] ?? "";
+        const { widgets } = JSON.parse(layout) as { widgets: object[] };
+        const isRun = url.endsWith("/run");
+        if (holding && (isSave || isRun)) {
+          await new Promise<void>((resolve) => (isSave ? saves : runs).push(resolve));
+        }
+        if (!isRun) return Response.json({ id, title: `Board ${id}`, version: 1, layout });
+        const results = widgets.map((widget) => ({ ...widget, result: null, error: null }));
+        return Response.json({ dashboard_id: id, widgets: results });
+      }),
+    );
+    renderAt(
+      "/reporting/dashboards/d1",
+      <>
+        <Link to="/reporting/dashboards/d2">Other</Link>
+        <Routes>
+          <Route path="/reporting/dashboards/:id" element={<DashboardPage />} />
+        </Routes>
+      </>,
+    );
+    return { saves, runs, hold: () => (holding = true) };
+  }
+
+  it("takes no second change while one is being saved, and keeps the focus", async () => {
+    const user = userEvent.setup();
+    const { saves, runs, hold } = openHeld();
+    await waitFor(() => expect(shown()).toEqual(["W", "X"]));
+    hold();
+    const [first] = screen.getAllByRole("button", { name: "Remove" });
+    await user.click(first!);
+    expect(first).toHaveFocus();
+    expect(first).toHaveAttribute("aria-disabled", "true");
+    await user.click(screen.getAllByRole("button", { name: "Move up" })[1]!);
+    expect(saves).toHaveLength(1);
+    saves[0]?.();
+    await waitFor(() => expect(first).toHaveAttribute("aria-disabled", "false"));
+    await waitFor(() => expect(runs).toHaveLength(1));
+    runs[0]?.();
+    await waitFor(() => expect(shown()).toEqual(["X"]));
+  });
+
+  it("shows the latest change, also when an older run answers last", async () => {
+    const user = userEvent.setup();
+    const { saves, runs, hold } = openHeld();
+    await waitFor(() => expect(shown()).toEqual(["W", "X"]));
+    hold();
+    await user.click(screen.getAllByRole("button", { name: "Move down" })[0]!);
+    saves[0]?.();
+    await waitFor(() => expect(runs).toHaveLength(1));
+    await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+    saves[1]?.();
+    await waitFor(() => expect(runs).toHaveLength(2));
+    runs[1]?.();
+    await waitFor(() => expect(shown()).toEqual(["X"]));
+    runs[0]?.();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shown()).toEqual(["X"]);
+  });
+
+  it("stays with the dashboard opened since, when a save is answered late", async () => {
+    const user = userEvent.setup();
+    const { saves, runs, hold } = openHeld();
+    await waitFor(() => expect(shown()).toEqual(["W", "X"]));
+    hold();
+    await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+    await user.click(screen.getByRole("link", { name: "Other" }));
+    expect(await screen.findByText("Board d2")).toBeInTheDocument();
+    expect(shown()).toEqual([]);
+    saves[0]?.();
+    await waitFor(() => expect(runs).toHaveLength(2));
+    for (const answer of runs.reverse()) answer();
+    await waitFor(() => expect(shown()).toEqual(["Theirs"]));
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(shown()).toEqual(["Theirs"]);
+    expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent("Board d2");
+  });
+
   it("moves and removes one widget and keeps the other", async () => {
     const user = userEvent.setup();
     const patches = openDashboard(JSON.stringify({ widgets: [W1, W2] }));
@@ -350,8 +540,8 @@ describe("DashboardPage", () => {
     await addWidget(user, "New");
     await waitFor(() => expect(shown()).toEqual(["W", "X", "Theirs"]));
 
-    await addWidget(user, "Again");
-    await waitFor(() => expect(shown()).toEqual(["W", "X", "Theirs", "Again"]));
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(shown()).toEqual(["W", "X", "Theirs", "New"]));
     expect(patches[1]?.version).toBe(2);
   });
 

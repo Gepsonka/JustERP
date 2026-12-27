@@ -48,7 +48,6 @@ from erp_core.data import (
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.filters import coerce_value
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
-from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
 from erp_core.permissions import ADMIN_ROLES, RIGHTS, _parse_tenant_permission_rule
@@ -58,6 +57,7 @@ from erp_core.tables import (
     ROLE,
     ROLE_PROFILE,
     USER_MODULE_PROFILE,
+    USER_PERMISSION,
     USER_ROLE_PROFILE,
 )
 from fastapi import Depends, Query
@@ -70,8 +70,6 @@ from erp_api.ratelimit import require_rate_limit
 router = APIRouter(
     prefix="/api/v1/access", tags=["access"], dependencies=[Depends(require_rate_limit)]
 )
-
-USER_PERMISSION = kernel_table("core.user_permission")
 
 #: Seeded/structural roles: marked in responses, never renamed or deleted
 #: through the API. ``Tenant Admin`` is the legacy seed name still

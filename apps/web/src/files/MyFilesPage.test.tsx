@@ -151,19 +151,66 @@ describe("MyFilesPage", () => {
       }),
       http.post(`${PATH}/sheets/f1/repeat`, () => {
         items.unshift(file({ id: "f2", state: "waiting", repeatable: false }));
-        return new HttpResponse(null, { status: 204 });
+        // As the API sends it: JSON by its type, and no body.
+        const headers = { "content-type": "application/json" };
+        return new HttpResponse(null, { status: 204, headers });
       }),
     );
     const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
     renderWithProviders(<MyFilesPage />);
     await user.click(await screen.findByRole("button", { name: /^Export again: Widget/ }));
     expect(await screen.findByText("In progress")).toBeVisible();
+    expect(screen.queryByRole("alert")).toBeNull();
     items[0] = file({ id: "f2" });
     await act(() => vi.advanceTimersByTimeAsync(5_000));
     await waitFor(() => expect(screen.queryByText("In progress")).toBeNull());
     const settled = asked;
     await act(() => vi.advanceTimersByTimeAsync(30_000));
     expect(asked).toBe(settled);
+  });
+
+  it.each([
+    ["a broken connection", () => HttpResponse.error()],
+    ["a gateway that gave up", () => new HttpResponse("<html>", { status: 504 })],
+  ])("does not say that nothing happened after %s", async (_what, lost) => {
+    const items = [file()];
+    server.use(
+      http.get(PATH, () => HttpResponse.json({ items, next_cursor: null, incomplete: false })),
+      http.post(`${PATH}/sheets/f1/repeat`, () => {
+        items.unshift(file({ id: "f2", state: "waiting", repeatable: false }));
+        return lost();
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<MyFilesPage />);
+    await user.click(await screen.findByRole("button", { name: /^Export again: Widget/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      /it is not known whether a new export has started/,
+    );
+    // It had started, and the list shows it.
+    expect(await screen.findByText("In progress")).toBeVisible();
+  });
+
+  it.each([
+    ["half an answer", '{"url": "https://fil'],
+    ["the page of a gateway", "<html>"],
+    ["an answer without a link", "{}"],
+  ])("saves nothing when %s comes for a download", async (_what, body) => {
+    const saved = watchSaves();
+    stubFiles([file()]);
+    server.use(
+      http.get(
+        `${PATH}/sheets/f1/download`,
+        () => new HttpResponse(body, { headers: { "content-type": "application/json" } }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<MyFilesPage />);
+    await user.click(await screen.findByRole("button", { name: /^Download: Widget/ }));
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "The server's answer did not arrive. Try again.",
+    );
+    expect(saved).toEqual([]);
   });
 
   it("shows why an export cannot be repeated", async () => {

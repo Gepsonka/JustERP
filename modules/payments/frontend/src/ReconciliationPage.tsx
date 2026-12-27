@@ -21,6 +21,7 @@ import {
   SelectTrigger,
   SelectValue,
   StatusBadge,
+  bringIntoView,
 } from "@justerp/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { FileSpreadsheet, GitCompareArrows, Link2, Link2Off, Plus } from "lucide-react";
@@ -262,18 +263,6 @@ export function ReconciliationPage(): JSX.Element {
       </div>
       {reconciliation.isPending && <p role="status">{t("payments.reconciliation.loading")}</p>}
       {reconciliation.isError && <p role="alert">{t("payments.reconciliation.load_error")}</p>}
-      {error !== null && (
-        <p role="alert" className="text-sm text-destructive">
-          {error}
-        </p>
-      )}
-      {waiting !== null && (
-        <p role="status" className="text-sm">
-          <Link className="underline" to={`/app/payments.PaymentEntry/${waiting.id}`}>
-            {t("payments.reconciliation.draft_created", { name: waiting.name })}
-          </Link>
-        </p>
-      )}
       {reconciliation.data !== undefined && (
         <>
           <div className="grid gap-3 md:grid-cols-4">
@@ -454,6 +443,18 @@ export function ReconciliationPage(): JSX.Element {
                     {t("payments.reconciliation.create_payment")}
                   </Button>
                 </div>
+              )}
+              {error !== null && (
+                <p ref={bringIntoView} role="alert" className="px-3 pb-3 text-sm text-destructive">
+                  {error}
+                </p>
+              )}
+              {waiting !== null && (
+                <p ref={bringIntoView} role="status" className="px-3 pb-3 text-sm">
+                  <Link className="underline" to={`/app/payments.PaymentEntry/${waiting.id}`}>
+                    {t("payments.reconciliation.draft_created", { name: waiting.name })}
+                  </Link>
+                </p>
               )}
             </div>
           </div>

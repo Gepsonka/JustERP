@@ -51,10 +51,10 @@ index on `tenant_id` alone.
 
 ## Endpoints
 
-| Method & path                     | Purpose                                       | Success | Notes                                                                            |
-| --------------------------------- | --------------------------------------------- | ------- | -------------------------------------------------------------------------------- |
-| `GET /api/v1/settings/{entity}`   | Read the tenant's document, creating it first | `200`   | `read` grant required; creation runs hooks, audit and outbox (`created` event)   |
-| `PATCH /api/v1/settings/{entity}` | Update; body carries `version`                | `200`   | `write` grant required; stale `version` returns `409`; emits the `updated` event |
+| Method & path                     | Purpose                                       | Success | Notes                                                                                                         |
+| --------------------------------- | --------------------------------------------- | ------- | ------------------------------------------------------------------------------------------------------------- |
+| `GET /api/v1/settings/{entity}`   | Read the tenant's document, creating it first | `200`   | `read` grant required; creation runs hooks, audit and outbox (`created` event)                                |
+| `PATCH /api/v1/settings/{entity}` | Update; body carries `version`                | `200`   | `write` grant required; stale `version` returns `409`; emits the `updated` event; `Idempotency-Key` supported |
 
 Everything the resource API enforces applies: permissions and permlevels,
 record rules, validation against the compiled fields (custom fields

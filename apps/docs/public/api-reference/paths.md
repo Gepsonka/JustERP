@@ -2854,6 +2854,7 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
 | `If-Match` | header | no | `string \| null` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -3205,6 +3206,7 @@ Tags: `settings`
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |

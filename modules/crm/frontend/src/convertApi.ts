@@ -1,4 +1,4 @@
-import { sendModuleRequest } from "@justerp/engine";
+import { postOnce, sendModuleRequest } from "@justerp/engine";
 
 /** A lead as the generic resource API returns it (flat document). */
 export interface LeadDocument {
@@ -26,16 +26,6 @@ export interface ConvertLeadResult {
   contact: ConvertedRef | null;
 }
 
-async function parseJson(response: Response): Promise<Record<string, unknown>> {
-  const body = (await response.json()) as unknown;
-  return typeof body === "object" && body !== null ? (body as Record<string, unknown>) : {};
-}
-
-function problemMessage(body: Record<string, unknown>, fallback: string): string {
-  const title = body.title;
-  return typeof title === "string" && title.length > 0 ? title : fallback;
-}
-
 export async function fetchLead(leadId: string, signal?: AbortSignal): Promise<LeadDocument> {
   const response = await sendModuleRequest(
     `/api/v1/resource/crm.Lead/${encodeURIComponent(leadId)}`,
@@ -47,19 +37,10 @@ export async function fetchLead(leadId: string, signal?: AbortSignal): Promise<L
   return (await response.json()) as LeadDocument;
 }
 
-export async function convertLead(leadId: string): Promise<ConvertLeadResult> {
-  const response = await sendModuleRequest(
+/** Convert the lead; a lead that is converted already is a 409 with the server's message. */
+export function convertLead(leadId: string): Promise<ConvertLeadResult> {
+  return postOnce<ConvertLeadResult>(
     `/api/v1/m/crm/leads/${encodeURIComponent(leadId)}/convert`,
-    {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({}),
-    },
+    {},
   );
-  const body = await parseJson(response);
-  if (response.status === 409) {
-    throw new Error(problemMessage(body, "This lead is already converted."));
-  }
-  if (!response.ok) throw new Error(problemMessage(body, `convert: HTTP ${response.status}`));
-  return body as unknown as ConvertLeadResult;
 }
