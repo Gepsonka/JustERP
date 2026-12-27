@@ -212,8 +212,16 @@ test("a date is as tall as its neighbours in large text, and the page not too wi
     reference.height,
     0,
   );
-  await page.setViewportSize({ width: 768, height: 900 });
-  await expectNoSideScroll(page);
+  for (const width of [320, 375, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+  }
+  // With some reserve: fonts differ by more than the check above allows for.
+  await page.addStyleTag({ content: "* { letter-spacing: 0.2em !important }" });
+  for (const width of [320, 375, 768]) {
+    await page.setViewportSize({ width, height: 900 });
+    await expectNoSideScroll(page);
+  }
 });
 
 test("a very long link title keeps its clear button beside it", async ({ page }) => {

@@ -100,7 +100,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
             {text.length > 0 ? formatDate(text, props.locale) : "—"}
           </output>
         ) : (
-          <div className="flex w-full items-center gap-1">
+          <div className="flex w-full flex-wrap items-center gap-1">
             <Popover open={open && !locked} onOpenChange={setOpen}>
               <PopoverTrigger asChild>
                 <Button
@@ -118,7 +118,7 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                     onChange(null);
                   }}
                   className={cn(
-                    "h-auto min-h-9 min-w-0 flex-1 justify-start px-3 py-1 font-normal",
+                    "h-auto min-h-9 min-w-[min(100%,7rem)] flex-1 justify-start px-3 py-1 font-normal",
                     // As tall as the inputs beside it, also with large text.
                     "max-md:min-h-[max(2.25rem,44px)]",
                     // Large text in a narrow column: another line, not a wider page.
@@ -128,7 +128,9 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                   )}
                 >
                   <CalendarIcon className="size-4 shrink-0 opacity-50" aria-hidden="true" />
-                  {text.length > 0 ? formatDate(text, props.locale) : fieldLabel(def)}
+                  <span className="min-w-0">
+                    {text.length > 0 ? formatDate(text, props.locale) : fieldLabel(def)}
+                  </span>
                 </Button>
               </PopoverTrigger>
               <PopoverContent className="w-auto p-0" align="start">
