@@ -74,14 +74,21 @@ async def forget_answers(
     connection: Any, *, tenant_id: UUID, entity_key: str, record_id: UUID
 ) -> int:
     """Empty the stored answers that hold one record, whose content the caller has replaced."""
-    return await empty_answers(
-        connection, tenant_id=tenant_id, names=[record_name(entity_key, record_id)]
-    )
+    name = record_name(entity_key, record_id)
+    return await _empty(connection, tenant_id, "records @> ARRAY[$2::text]", name)
 
 
 async def empty_answers(connection: Any, *, tenant_id: UUID, names: list[str]) -> int:
     """Empty the stored answers that hold a record of ``names``; their number."""
-    return await _empty(connection, tenant_id, "records && $2::text[]", names)
+    # A join: looking up thousands of names in the index takes half a minute.
+    return await _empty(
+        connection,
+        tenant_id,
+        "(user_id, key) IN (SELECT answer.user_id, answer.key FROM core.idempotency_key AS answer"
+        " CROSS JOIN LATERAL unnest(answer.records) AS held"
+        " JOIN unnest($2::text[]) AS name ON name = held WHERE answer.tenant_id = $1)",
+        names,
+    )
 
 
 async def empty_answers_with_field(

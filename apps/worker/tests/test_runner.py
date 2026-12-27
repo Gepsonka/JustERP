@@ -452,6 +452,10 @@ async def test_a_handler_does_not_wait_for_an_anonymization_to_finish(
     async def keep(event: WorkerEvent, ctx: HandlerContext) -> None:
         await _leave_a_trace(ctx)
 
+    # As every tenant that was not made with plain SQL.
+    await admin.execute(
+        "INSERT INTO core.tenant_erasures (tenant_id) VALUES ($1)", stored.tenant_id
+    )
     async with admin.transaction():
         await stored.anonymize()
         async with asyncio.timeout(20):

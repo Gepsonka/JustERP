@@ -1,0 +1,131 @@
+"""Which copies of records an anonymization and a cleared field empty (issue #568)."""
+
+from __future__ import annotations
+
+import os
+import uuid
+from collections.abc import AsyncIterator
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from erp_core.data import Table
+from erp_core.kernel import record_copies
+from erp_core.kernel.erasures import ANY_RECORD, erasures_so_far, record_name
+from erp_core.kernel.record_copies import (
+    copies,
+    forget_copies,
+    forget_field_copies,
+    keeps_copies,
+)
+from erp_core.outbox import emit_event
+
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+LEAD = "crm.Lead"
+
+
+@pytest_asyncio.fixture
+async def db() -> AsyncIterator[asyncpg.Connection]:
+    """A connection whose work is rolled back."""
+    connection = await asyncpg.connect(ADMIN_DSN)
+    transaction = connection.transaction()
+    await transaction.start()
+    yield connection
+    await transaction.rollback()
+    await connection.close()
+
+
+async def make_tenant(db: asyncpg.Connection) -> UUID:
+    tenant_id = uuid.uuid4()
+    await db.execute(
+        "INSERT INTO core.tenant (id, name, slug) VALUES ($1, 'Copies', $2)",
+        tenant_id,
+        f"copies-{tenant_id.hex}",
+    )
+    return tenant_id
+
+
+async def emit(db: asyncpg.Connection, tenant_id: UUID, **more: Any) -> UUID:
+    values = {"payload": {"values": {"email": "a@b.example"}}, "entity_key": LEAD, **more}
+    return await emit_event(db, tenant_id=tenant_id, event_type=f"{LEAD}.updated", **values)
+
+
+async def emptied(db: asyncpg.Connection, *events: UUID) -> list[bool]:
+    rows = await db.fetch("SELECT id, payload, emptied_at FROM events.outbox")
+    by_id = {row["id"]: row for row in rows}
+    found = []
+    for event in events:
+        row = by_id[event]
+        assert (row["payload"] == "{}") == (row["emptied_at"] is not None)
+        found.append(row["emptied_at"] is not None)
+    return found
+
+
+def test_a_table_must_be_able_to_keep_copies() -> None:
+    columns = ("id", "text", "records", "emptied_at")
+    lacking = Table("x.notes", columns=("id", "text"), register=False)
+    with pytest.raises(ValueError, match="records"):
+        keeps_copies(lacking, instead={"text": ""})
+    with pytest.raises(ValueError, match="other"):
+        keeps_copies(Table("x.notes", columns=columns, register=False), instead={"other": ""})
+    known = copies()[0]
+    keeps_copies(known.table, instead=known.instead)
+    with pytest.raises(ValueError, match="says already"):
+        keeps_copies(known.table, instead={"payload": "[]"})
+
+
+@pytest.mark.db
+async def test_only_the_copies_of_the_records_go(db: asyncpg.Connection) -> None:
+    ours, theirs = await make_tenant(db), await make_tenant(db)
+    person, other = uuid.uuid4(), uuid.uuid4()
+    events = [
+        await emit(db, ours, document_id=person),
+        await emit(db, ours, document_id=other),
+        # The text may quote anybody.
+        await emit(db, ours, document_id=other, records=[ANY_RECORD]),
+        await emit(db, ours),
+        await emit(db, ours, document_id=other, records=[record_name(LEAD, person)]),
+        await emit(db, ours, document_id=person, records=()),
+        await emit(db, theirs, document_id=person),
+    ]
+    count = await erasures_so_far(db, tenant_id=ours)
+    assert await forget_copies(db, tenant_id=ours, records={LEAD: [person]}) == 4
+    assert await emptied(db, *events) == [True, False, True, True, True, False, False]
+    assert await erasures_so_far(db, tenant_id=ours) == count + 1
+    assert await erasures_so_far(db, tenant_id=theirs) == 0
+    # What is empty already is left alone.
+    assert await forget_copies(db, tenant_id=ours, records={LEAD: [person]}) == 0
+
+
+@pytest.mark.db
+async def test_a_module_that_is_not_installed_is_no_problem(
+    db: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(record_copies, "_copies", dict(record_copies._copies))
+    table = Table("nowhere.notes", columns=("id", "text", "records", "emptied_at"), register=False)
+    keeps_copies(table, instead={"text": ""})
+    tenant_id, person = await make_tenant(db), uuid.uuid4()
+    event = await emit(db, tenant_id, document_id=person)
+    await forget_copies(db, tenant_id=tenant_id, records={LEAD: [person]})
+    assert await emptied(db, event) == [True]
+
+
+@pytest.mark.db
+async def test_a_cleared_field_takes_the_copies_that_have_a_value_in_it(
+    db: asyncpg.Connection,
+) -> None:
+    tenant_id = await make_tenant(db)
+    with_field = {"values": {"custom": {"shoe_size": 43}}}
+    events = [
+        await emit(db, tenant_id, document_id=uuid.uuid4(), payload=with_field),
+        await emit(db, tenant_id, document_id=uuid.uuid4()),
+        await emit(db, tenant_id, document_id=uuid.uuid4(), payload={"note": "shoe_size"}),
+        await emit(
+            db, tenant_id, document_id=uuid.uuid4(), entity_key="crm.Contact", payload=with_field
+        ),
+    ]
+    cleared = await forget_field_copies(db, tenant_id=tenant_id, entities=[LEAD], field="shoe_size")
+    assert cleared == 1
+    assert await emptied(db, *events) == [True, False, False, False]

@@ -81,6 +81,9 @@ USER_PERMISSION: Final = kernel_table("core.user_permission")
 #: profile (unique through ``uq_user_role_via_profile``). No primary key.
 USER_ROLE: Final = kernel_table("core.user_role")
 
+#: How many anonymizations a tenant has had.
+TENANT_ERASURES: Final = kernel_table("core.tenant_erasures")
+
 #: Answers kept for repeated requests, per person or service account.
 IDEMPOTENCY_KEY: Final = kernel_table("core.idempotency_key")
 

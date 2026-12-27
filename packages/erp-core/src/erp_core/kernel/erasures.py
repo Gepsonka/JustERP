@@ -5,7 +5,7 @@ Each names the records it holds (:func:`record_name`), so that an anonymization
 finds it (:mod:`erp_core.kernel.record_copies`).
 
 **Work under way.** A request or an event handler may read a record before an
-anonymization and store its copy after it. ``core.tenant.erasures`` counts the
+anonymization and store its copy after it. ``core.tenant_erasures`` counts the
 anonymizations of a tenant. Whoever makes a copy notes the count first
 (:func:`erasures_so_far`) and asks at the end whether it still holds
 (:func:`no_erasure_since`). Nobody waits for an anonymization this way, and an
@@ -17,7 +17,10 @@ from __future__ import annotations
 from typing import Any, Final
 from uuid import UUID
 
-__all__ = ["ANY_RECORD", "erasures_so_far", "no_erasure_since", "record_name"]
+from erp_core.data.writes import Increment, upsert
+from erp_core.tables import TENANT_ERASURES
+
+__all__ = ["ANY_RECORD", "count_erasure", "erasures_so_far", "no_erasure_since", "record_name"]
 
 #: Names every record, for a copy with texts that may quote any of them.
 ANY_RECORD: Final = "*"
@@ -30,9 +33,10 @@ def record_name(entity_key: str, record_id: UUID | str) -> str:
 
 async def erasures_so_far(connection: Any, *, tenant_id: UUID) -> int:
     """How many anonymizations the tenant has had; read it before any record."""
-    return int(
-        await connection.fetchval("SELECT erasures FROM core.tenant WHERE id = $1", tenant_id)
+    count = await connection.fetchval(
+        "SELECT erasures FROM core.tenant_erasures WHERE tenant_id = $1", tenant_id
     )
+    return int(count or 0)
 
 
 async def no_erasure_since(connection: Any, *, tenant_id: UUID, before: int) -> bool:
@@ -41,7 +45,30 @@ async def no_erasure_since(connection: Any, *, tenant_id: UUID, before: int) -> 
     Ask as late as possible: from here to the end of the transaction, the next
     anonymization waits for it.
     """
-    now = await connection.fetchval(
-        "SELECT erasures FROM core.tenant WHERE id = $1 FOR SHARE SKIP LOCKED", tenant_id
-    )
+    sql = "SELECT erasures FROM core.tenant_erasures WHERE tenant_id = $1 FOR SHARE SKIP LOCKED"
+    now = await connection.fetchval(sql, tenant_id)
+    if now is None and await _has_no_row(connection, tenant_id):
+        # A new tenant gets its row with the tenant. Without one, a first anonymization
+        # under way cannot be seen; writing the row waits for it.
+        await upsert(connection, TENANT_ERASURES, {}, conflict=["tenant_id"], tenant_id=tenant_id)
+        now = await connection.fetchval(sql, tenant_id)
     return now is not None and now == before
+
+
+async def count_erasure(connection: Any, *, tenant_id: UUID) -> None:
+    """Raise the count: from here to the commit, nobody stores a copy made before."""
+    await upsert(
+        connection,
+        TENANT_ERASURES,
+        {"erasures": 1},
+        conflict=["tenant_id"],
+        update={"erasures": Increment(1)},
+        tenant_id=tenant_id,
+    )
+
+
+async def _has_no_row(connection: Any, tenant_id: UUID) -> bool:
+    found = await connection.fetchval(
+        "SELECT 1 FROM core.tenant_erasures WHERE tenant_id = $1", tenant_id
+    )
+    return found is None

@@ -386,8 +386,10 @@ async def _with_payload(
     Read together: whatever came first, the handler gets no old values under a new count.
     """
     row = await connection.fetchrow(
-        "SELECT t.erasures, o.id, o.payload, o.records, o.emptied_at"
-        " FROM core.tenant AS t LEFT JOIN events.outbox AS o ON o.tenant_id = t.id AND o.id = $2"
+        "SELECT coalesce(e.erasures, 0) AS erasures, o.id, o.payload, o.records, o.emptied_at"
+        " FROM core.tenant AS t"
+        " LEFT JOIN core.tenant_erasures AS e ON e.tenant_id = t.id"
+        " LEFT JOIN events.outbox AS o ON o.tenant_id = t.id AND o.id = $2"
         " WHERE t.id = $1",
         event.tenant_id,
         event.event_id,

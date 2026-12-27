@@ -27,12 +27,12 @@ from dataclasses import dataclass
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.data import NOW, In, Increment, Table, update, update_where
+from erp_core.data import NOW, In, Table, update_where
 from erp_core.kernel import stored_answers
-from erp_core.kernel.erasures import ANY_RECORD, record_name
+from erp_core.kernel.erasures import ANY_RECORD, count_erasure, record_name
 from erp_core.kernel.record_locks import documents_of
 from erp_core.kernel.schema.writes import kernel_table
-from erp_core.tables import OUTBOX, TENANT
+from erp_core.tables import OUTBOX
 
 __all__ = [
     "ERROR_REMOVED",
@@ -98,7 +98,7 @@ async def forget_copies(
     hold other records too. Rows are named through their document. Returns the
     number of emptied copies.
     """
-    await _count_erasure(connection, tenant_id)
+    await count_erasure(connection, tenant_id=tenant_id)
     documents = await documents_of(connection, tenant_id=tenant_id, records=records)
     names = [record_name(entity, item) for entity, ids in documents.items() for item in ids]
     names.append(ANY_RECORD)
@@ -108,8 +108,10 @@ async def forget_copies(
             connection,
             table,
             tenant_id,
-            "EXISTS (SELECT 1 FROM unnest(records) AS held"
-            " WHERE held IN (SELECT unnest($2::text[])))",
+            # A join: asking row by row takes minutes for a run of many records.
+            f"id IN (SELECT copy.id FROM {table.table.name} AS copy"  # noqa: S608 a declared table
+            " CROSS JOIN LATERAL unnest(copy.records) AS held"
+            " JOIN unnest($2::text[]) AS name ON name = held WHERE copy.tenant_id = $1)",
             names,
         )
     return emptied
@@ -123,7 +125,7 @@ async def forget_field_copies(
     For a custom field whose values are cleared: nobody can tell any more which
     records had one. Returns the number of emptied copies.
     """
-    await _count_erasure(connection, tenant_id)
+    await count_erasure(connection, tenant_id=tenant_id)
     emptied = await stored_answers.empty_answers_with_field(
         connection, tenant_id=tenant_id, entities=entities, field=field
     )
@@ -138,11 +140,6 @@ async def forget_field_copies(
             stored_answers.as_json_key(field),
         )
     return emptied
-
-
-async def _count_erasure(connection: Any, tenant_id: UUID) -> None:
-    """First of all, so that nobody stores a copy behind the back of what follows."""
-    await update(connection, TENANT, tenant_id, {"erasures": Increment(1)})
 
 
 async def _installed(connection: Any) -> list[RecordCopies]:
