@@ -163,6 +163,10 @@
     "singleton": {
       "type": "boolean"
     },
+    "people_only": {
+      "type": "boolean",
+      "description": "Closed to service accounts (ADR 0014): records that configure the system or belong to one person. No scope can open them. Settings entities (singleton) are closed without it."
+    },
     "ledger": {
       "type": "object",
       "description": "Append-only ledger declaration (ARCHITECTURE.md §20): the table holds entries, never balances; corrections append reversals",

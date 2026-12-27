@@ -356,7 +356,15 @@ export function TableGrid(props: TableGridProps): JSX.Element {
       ) : null}
       {locked ? null : (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <Button type="button" variant="outline" size="sm" ref={addButton} onClick={startRow}>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            ref={addButton}
+            onClick={startRow}
+            // In large text the label takes two lines instead of widening the page.
+            className="h-auto min-h-8 max-w-full whitespace-normal"
+          >
             <Plus className="size-4" aria-hidden="true" />
             {t("ui.table.add")}
           </Button>

@@ -6,7 +6,7 @@
 import { useI18n } from "@justerp/engine";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@justerp/ui";
 import type { JSX } from "react";
-import type { ReportPayload } from "./reportingApi.js";
+import { cutOff, type ReportPayload } from "./reportingApi.js";
 
 export function ReportResultTable({
   payload,
@@ -47,29 +47,37 @@ export function ReportResultTable({
       </Table>
     );
   }
+  const cut = cutOff(payload);
   return (
-    <Table aria-label={title}>
-      <TableHeader>
-        <TableRow>
-          {payload.columns.map((column) => (
-            <TableHead key={column.name}>{column.label}</TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {payload.rows.map((row, index) => (
-          // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
-          <TableRow key={index}>
+    <>
+      {cut !== null && (
+        <p className="text-sm text-muted-foreground">
+          {t("reporting.table.cut_off", { shown: cut[0], total: cut[1] })}
+        </p>
+      )}
+      <Table aria-label={title}>
+        <TableHeader>
+          <TableRow>
             {payload.columns.map((column) => (
-              <TableCell key={column.name}>
-                {row[column.name] === null || row[column.name] === undefined
-                  ? "—"
-                  : String(row[column.name])}
-              </TableCell>
+              <TableHead key={column.name}>{column.label}</TableHead>
             ))}
           </TableRow>
-        ))}
-      </TableBody>
-    </Table>
+        </TableHeader>
+        <TableBody>
+          {payload.rows.map((row, index) => (
+            // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
+            <TableRow key={index}>
+              {payload.columns.map((column) => (
+                <TableCell key={column.name}>
+                  {row[column.name] === null || row[column.name] === undefined
+                    ? "—"
+                    : String(row[column.name])}
+                </TableCell>
+              ))}
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </>
   );
 }

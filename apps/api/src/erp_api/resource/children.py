@@ -243,6 +243,7 @@ async def _prepare_child_rows(
         child_bundle = await _child_request(engine, child_key)
         child_grants = await _bundle_for(engine, child_key)
         child_levels = _field_levels(child_bundle.entity)
+        # Where an account may create a document, it may write the rows that come with it.
         child_writable = set(
             writable_fields(
                 child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels

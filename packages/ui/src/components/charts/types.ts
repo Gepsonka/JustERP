@@ -11,6 +11,8 @@ export interface ChartDatum {
   key: string | null;
   label: string;
   value: number;
+  /** The exact value as text, for the data table: `value` rounds large amounts. */
+  text?: string;
   /** True only for the folded tail group (`key` `"__other__"`). */
   other?: boolean;
 }

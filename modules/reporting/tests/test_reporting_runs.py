@@ -10,15 +10,21 @@ reads the id as 404. Formula-injection cells stay inert in CSV.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
-from uuid import UUID
+from types import SimpleNamespace
+from typing import Any, NamedTuple
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
 import pytest
+from erp_core import errors
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_reporting import exports as reporting_exports
 from erp_reporting import service as reporting_service
 from reporting_helpers import (
@@ -49,8 +55,8 @@ async def _request(
         return await client.request(method, path, json=payload or {})
 
 
-def _definition() -> dict[str, Any]:
-    return {"fields": ["widget_name", "status"], "limit": 50}
+def _definition(**more: Any) -> dict[str, Any]:
+    return {"fields": ["widget_name", "status"], "limit": 50, **more}
 
 
 async def test_create_run_and_status_flow(seed: dict[str, Any]) -> None:
@@ -182,16 +188,6 @@ class _SkippedFeatures:
         self.calls.append((feature, args, dict(kwargs)))
 
 
-class _Speaking:
-    """A connection that only knows the language of the person."""
-
-    def __init__(self, language: str | None) -> None:
-        self.language = language
-
-    async def fetchval(self, *_args: Any) -> str | None:
-        return self.language
-
-
 async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
     """Invoke the worker handler inside a transaction (like the runner)."""
     from erp_reporting import jobs as reporting_jobs
@@ -206,6 +202,142 @@ async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[s
         outcome = await reporting_jobs.render_export(_event(tenant_id, run_id), ctx)  # type: ignore[arg-type]
     assert isinstance(outcome, dict)
     return outcome, ctx.features
+
+
+class FinishedFile(NamedTuple):
+    """The cells of a written file, and what the run says about it."""
+
+    cells: list[list[Any]]
+    total: int
+    found: int
+
+
+async def _file_of(
+    monkeypatch: pytest.MonkeyPatch, member: dict[str, Any], definition: dict[str, Any], kind: str
+) -> FinishedFile:
+    """Order the report, let the worker write the file, and read its cells."""
+    from erp_reporting import jobs as reporting_jobs
+    from openpyxl import load_workbook
+
+    written: list[bytes] = []
+    monkeypatch.setattr(
+        reporting_jobs, "upload_result_bytes", lambda _s, _k, data, **_: written.append(data)
+    )
+    app = app_for(member)
+    order = {"kind": "export", "format": kind, "entity_key": WIDGET, "definition": definition}
+    created = await _request(app, "POST", RUNS, order)
+    assert created.status_code == 202, created.text
+    admin = await _admin()
+    try:
+        outcome, _ = await _run_handler(admin, member["tenant_id"], UUID(created.json()["run_id"]))
+    finally:
+        await admin.close()
+    assert outcome["status"] == "done", outcome
+    if kind == "csv":
+        cells = list(csv.reader(io.StringIO(written[0].decode("utf-8-sig"))))
+    else:
+        sheet = load_workbook(io.BytesIO(written[0])).active
+        assert sheet is not None
+        cells = [list(row) for row in sheet.iter_rows(values_only=True)]
+    status = (await _request(app, "GET", f"{RUNS}/{created.json()['run_id']}")).json()
+    return FinishedFile(cells, status["total_rows"], status["found_rows"])
+
+
+@pytest.fixture
+async def scored(seed: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """Widgets of tenant A with a status, a custom number and a custom date."""
+    member: dict[str, Any] = seed["tenant_a"]
+    admin = await _admin()
+    try:
+        for name, fieldtype in (("score", "decimal"), ("due", "date")):
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field',"
+                " jsonb_build_object('name', $3::text, 'type', $4::text, 'label', $3::text))",
+                member["tenant_id"],
+                WIDGET,
+                name,
+                fieldtype,
+            )
+        for name, status, custom in (
+            ("A", "Active", {"score": "1.50", "due": "2026-01-10"}),
+            ("B", "Active", {"score": "2.50", "due": "2026-01-20"}),
+            ("C", "Lead", {"due": "2026-03-01"}),
+            ("D", "Lead", {}),
+            ("E", "Inactive", {"score": "7.25"}),
+        ):
+            widget_id = await make_widget(admin, member["tenant_id"], name, status=status)
+            await admin.execute(
+                "UPDATE t99.widget SET custom = $2::jsonb WHERE id = $1",
+                widget_id,
+                json.dumps(custom),
+            )
+        invalidate_all_cached()
+        yield member
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", member["tenant_id"]
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def _screen(member: dict[str, Any], definition: dict[str, Any]) -> dict[str, Any]:
+    order = {"entity": WIDGET, "definition": definition}
+    answer = await _request(app_for(member), "POST", "/api/v1/reporting/run/builder", order)
+    assert answer.status_code == 200, answer.text
+    payload: dict[str, Any] = answer.json()
+    return payload
+
+
+async def test_a_grouped_report_has_its_groups_in_the_file(
+    scored: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #524: the file had neither columns nor rows. It shows what the screen shows."""
+    definition = _definition(
+        group_by="status",
+        measures=[{"measure": "count"}, {"measure": "sum", "field": "score"}],
+    )
+    header = ["status", "count", "sum(score)"]
+    cells, total, _ = await _file_of(monkeypatch, scored, definition, "csv")
+    assert cells == [header, ["Active", "2", "4"], ["Inactive", "1", "7.25"], ["Lead", "2", "0"]]
+    assert total == 3
+    cells = (await _file_of(monkeypatch, scored, definition, "xlsx")).cells
+    assert cells == [header, ["Active", 2, 4], ["Inactive", 1, 7.25], ["Lead", 2, 0]]
+
+    # No group: the columns are there, in the file and on the screen.
+    nothing = {**definition, "filters": {"field": "widget_name", "op": "=", "value": "None"}}
+    assert await _file_of(monkeypatch, scored, nothing, "csv") == ([header], 0, 0)
+    screen = await _screen(scored, nothing)
+    assert screen["groups"] == screen["rows"] == []
+    assert [column["name"] for column in screen["columns"]] == header
+
+
+async def test_a_report_grouped_by_date_has_the_periods_in_the_file(
+    scored: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two measures of the same name keep a column each."""
+    definition = _definition(group_by="due", bucket="month", measures=[{"measure": "count"}] * 2)
+    labels = [group["label"] for group in (await _screen(scored, definition))["groups"]]
+    assert len(labels) == 3
+    assert labels[-1] == "Not set"
+    cells = (await _file_of(monkeypatch, scored, definition, "csv")).cells
+    counts = ["2", "1", "2"]
+    assert cells == [
+        ["due", "count", "count_"],
+        *([label, count, count] for label, count in zip(labels, counts, strict=True)),
+    ]
+
+
+async def test_a_report_without_columns_gets_no_empty_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _another_shape(*_args: Any, **_kwargs: Any) -> dict[str, Any]:
+        return {"series": [1, 2, 3]}
+
+    monkeypatch.setattr(reporting_service, "_payload_for", _another_shape)
+    claimed = SimpleNamespace(params={}, language="hu")
+    with pytest.raises(errors.ValidationError, match="nincs táblázata") as refused:
+        await reporting_service.execute_run_payload(None, claimed, None)  # type: ignore[arg-type]
+    assert "Error" not in str(refused.value)
 
 
 async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
@@ -352,6 +484,7 @@ async def test_export_applies_record_rules(seed: dict[str, Any]) -> None:
                 params={},
                 definition={"fields": ["widget_name"], "limit": 50},
                 requested_by=seed["seller"]["user_id"],
+                language="en",
             )
             source = await reporting_service.source_of(engine, claimed)
             rendered = await reporting_service.execute_run(engine, claimed, source)
@@ -375,7 +508,7 @@ async def test_notify_run_done_uses_notifications_send() -> None:
     from erp_reporting import service as _service
 
     features = _SkippedFeatures()
-    holder = SimpleNamespace(connection=_Speaking("hu"), features=features)
+    holder = SimpleNamespace(connection=None, features=features)
     claimed = _service.RunState(
         id=UUID(int=1),
         tenant_id=UUID(int=2),
@@ -387,14 +520,16 @@ async def test_notify_run_done_uses_notifications_send() -> None:
         params={},
         definition={"fields": ["widget_name"], "limit": 5},
         requested_by=UUID(int=3),
+        language="hu",
     )
-    await _service.notify_run_done(holder, claimed)
+    await _service.notify_run_done(holder, claimed, _service.RenderedRun(b"", "report.csv", 5, 12))
     assert len(features.calls) == 1
     name, _args, kwargs = features.calls[0]
     assert name == "notifications.send"
     assert kwargs.get("template") == "file_ready"
     assert kwargs["context"]["title"] == "Elkészült a jelentés"
     assert "CSV" in kwargs["context"]["message"]
+    assert "12 rekordból 5" in kwargs["context"]["message"]
     assert kwargs.get("recipients") == [str(claimed.requested_by)]
     assert kwargs.get("fallback") == "skip"
 
@@ -403,18 +538,22 @@ async def test_a_refused_notification_leaves_a_finished_run_alone() -> None:
     """The report is done; nobody may see it as failed because of the message."""
     from types import SimpleNamespace
 
-    from erp_core import errors
     from erp_reporting import service as _service
 
     class Refusing:
         async def call(self, *_args: Any, **_kwargs: Any) -> None:
             raise errors.ValidationError("Unknown notification template")
 
-    holder = SimpleNamespace(connection=_Speaking(None), features=Refusing())
+    holder = SimpleNamespace(connection=None, features=Refusing())
     claimed = SimpleNamespace(
-        id=UUID(int=1), tenant_id=UUID(int=2), requested_by=UUID(int=3), format="csv"
+        id=UUID(int=1),
+        tenant_id=UUID(int=2),
+        requested_by=UUID(int=3),
+        format="csv",
+        language="en",
     )
-    await _service.notify_run_done(holder, claimed)  # type: ignore[arg-type]
+    whole = _service.RenderedRun(b"", "report.csv", 5, 5)
+    await _service.notify_run_done(holder, claimed, whole)  # type: ignore[arg-type]
 
 
 def test_export_key_is_tenant_namespaced(seed: dict[str, Any]) -> None:
@@ -649,6 +788,52 @@ async def test_a_file_of_linked_records_needs_the_right_on_them_too(seed: dict[s
                 "exchange_rates.FetchedRate", definition={"fields": ["name", "from_currency.name"]}
             )
             assert not await access.may_export(engine, linked)
+    finally:
+        await admin.close()
+
+
+async def test_the_export_right_of_a_service_account_is_its_scope(seed: dict[str, Any]) -> None:
+    """The check behind a report file knows scopes, though accounts can't order one yet."""
+    from erp_core.controllers import ControllerRegistry
+    from erp_core.db import EngineTransaction
+    from erp_core.errors import PermissionDenied
+    from erp_core.hooks import HookRegistry
+    from erp_core.permissions import PermissionStore
+    from erp_core.sdk import EngineHandle, EngineRegistries
+    from erp_core.service_accounts import AccountAccess, Guarantor, Scope
+    from erp_reporting import access
+    from erp_reporting.sources import ReportSource
+
+    rate, currency = "exchange_rates.FetchedRate", "masterdata.Currency"
+    linked = ReportSource(rate, definition={"fields": ["name", "from_currency.name"]})
+    person = Guarantor(seed["tenant_a"]["user_id"], ("Tenant Admin",))
+    admin = await _admin()
+
+    def engine_with(**actions: set[str]) -> EngineHandle:
+        account = AccountAccess(
+            account_id=uuid4(),
+            user_id=uuid4(),
+            name="Reports",
+            scopes=(
+                Scope(rate, frozenset({"read", *actions["rate"]})),
+                Scope(currency, frozenset({"read", *actions["currency"]})),
+            ),
+            guarantors=(person,),
+        )
+        return EngineHandle(
+            tx=EngineTransaction(admin, tenant_id=seed["tenant_a"]["tenant_id"]),
+            registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
+            tenant_id=seed["tenant_a"]["tenant_id"],
+            user_id=account.user_id,
+            permissions=PermissionStore(account=account),
+        )
+
+    try:
+        both = engine_with(rate={"export"}, currency={"export"})
+        await access.require_export(both, linked)
+        assert not await access.may_export(both, linked)  # nobody writes the file for it
+        with pytest.raises(PermissionDenied, match=currency):
+            await access.require_export(engine_with(rate={"export"}, currency=set()), linked)
     finally:
         await admin.close()
 

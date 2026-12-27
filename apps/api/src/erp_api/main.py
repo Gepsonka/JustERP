@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager, suppress
 
 import asyncpg
 from erp_core import db, errors
-from erp_core.deps import CurrentContext
+from erp_core.deps import CurrentContext, allow_service_accounts
 from erp_core.identity import close_sidecar_client
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
@@ -63,6 +63,7 @@ from erp_api.realtime import hub as realtime_hub
 from erp_api.realtime import router as realtime_router
 from erp_api.request_id import RequestIdMiddleware
 from erp_api.resource import router as resource_router
+from erp_api.service_accounts import router as service_accounts_router
 from erp_api.session import router as session_router
 from erp_api.settings import ApiSettings
 from erp_api.settings_api import router as settings_router
@@ -271,6 +272,7 @@ def create_app(
     app.include_router(frontend_modules_router)
     app.include_router(customization_router)
     app.include_router(access_router)
+    app.include_router(service_accounts_router)
     app.include_router(inspector_router)
     app.include_router(preferences_router)
     app.include_router(theme_router)
@@ -300,6 +302,7 @@ def create_app(
         return {"status": "ok"}
 
     @app.get("/api/v1/me", dependencies=[Depends(require_rate_limit)])
+    @allow_service_accounts
     async def me(ctx: CurrentContext) -> dict[str, object]:
         return {
             "user_id": ctx.user_id,

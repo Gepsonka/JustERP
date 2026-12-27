@@ -34,7 +34,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.data import delete, update, upsert
 from erp_core.deps import RequestContext
-from erp_core.kernel.schema.writes import kernel_table
+from erp_core.tables import IDEMPOTENCY_KEY
 from fastapi import Request
 from fastapi.responses import JSONResponse
 
@@ -49,8 +49,6 @@ RETENTION_DAYS = 7
 
 #: Longest accepted key; longer keys are a 400 (never silently truncated).
 MAX_KEY_LENGTH = 128
-
-IDEMPOTENCY_KEY = kernel_table("core.idempotency_key")
 
 
 @dataclass(frozen=True, slots=True)

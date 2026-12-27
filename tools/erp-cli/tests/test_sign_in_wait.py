@@ -104,6 +104,15 @@ def test_a_lost_answer_is_asked_for_again(sign_in: _SignIn, losses: list[str]) -
     assert sign_in.calls == attempts
 
 
+def test_an_identity_without_a_password_is_asked_for_again(sign_in: _SignIn) -> None:
+    """The one of a service account (issue #412)."""
+    sign_in.losses = ["after"]
+    url = f"http://127.0.0.1:{sign_in.server_port}"
+    user_id = tenant._create_auth_user(url, "key", "shop@example.com", None)
+    assert sign_in.users == {user_id: "shop@example.com"}
+    assert sign_in.calls == 2
+
+
 def test_it_says_what_it_waits_for_once(
     sign_in: _SignIn, capsys: pytest.CaptureFixture[str]
 ) -> None:

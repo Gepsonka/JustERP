@@ -8,6 +8,7 @@ entity: ReportRun
 module: reporting
 table: reporting.report_run
 label: Report run
+people_only: true
 submittable: false
 naming:
   series: "RPTR-.#####"
@@ -75,8 +76,11 @@ internal_columns:
   - { name: report_id, type: link, target: reporting.Report, on_delete: set_null }
   - { name: query_name, type: data }
   - { name: requested_by, type: uuid }
+  - { name: language, type: data, required: true, default: en } # of the file and the notice
   # The report as it was written, and the rule its rows were chosen by.
   - { name: shown, type: json, default: {} }
+  # More than `total_rows` when the report was longer than a file may be.
+  - { name: found_rows, type: int }
   - { name: expires_at, type: datetime, required: true }
   - { name: finished_at, type: datetime }
   # Set once the storage holds nothing of an expired run any more.

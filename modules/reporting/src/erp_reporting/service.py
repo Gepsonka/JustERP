@@ -20,11 +20,12 @@ import logging
 from collections.abc import Collection
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
-from typing import Any
+from decimal import Decimal
+from typing import Any, cast
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import module_translate
+from erp_core.i18n import format_integer
 from erp_core.sdk import NOW, In, Lt, Ne, Table, insert, update, update_where
 from erp_core.sdk.files import wait_for_files
 
@@ -33,11 +34,12 @@ from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
 from erp_reporting.exports import (
     EXPORT_EVENT_TYPE,
-    EXPORT_MAX_ROWS,
     ExportFile,
+    decimal_text,
     render_csv,
     render_xlsx,
 )
+from erp_reporting.groups import report_text
 from erp_reporting.sources import ReportSource, check_allowed_roles, resolve_source
 
 __all__ = [
@@ -81,12 +83,14 @@ RUN_TABLE = Table(
         "entity_key",
         "status",
         "requested_by",
+        "language",
         "params",
         "definition",
         "shown",
         "result_key",
         "result_size",
         "total_rows",
+        "found_rows",
         "error",
         "expires_at",
         "finished_at",
@@ -112,15 +116,19 @@ class RunState:
     params: dict[str, Any]
     definition: dict[str, Any]
     requested_by: UUID | None
+    #: What the file is written in.
+    language: str
 
 
 @dataclass(frozen=True, slots=True)
 class RenderedRun:
-    """Rendered export bytes plus row count."""
+    """Rendered export bytes, and how much of the report is in them."""
 
     data: bytes
     filename: str
     total_rows: int
+    #: More than ``total_rows`` when the report was cut off.
+    found_rows: int
 
 
 def _row_to_run(row: Any) -> RunState:
@@ -143,6 +151,7 @@ def _row_to_run(row: Any) -> RunState:
         params=dict(params or {}),
         definition=dict(definition or {}),
         requested_by=UUID(str(row["requested_by"])) if row["requested_by"] else None,
+        language=str(row["language"]),
     )
 
 
@@ -251,7 +260,9 @@ def _parse_report_id(raw: Any) -> UUID:
         ) from exc
 
 
-async def run_dashboard_widgets(engine: Any, dashboard: dict[str, Any]) -> list[dict[str, Any]]:
+async def run_dashboard_widgets(
+    engine: Any, dashboard: dict[str, Any], *, language: str = "en"
+) -> list[dict[str, Any]]:
     """Render every widget with the VIEWER's permissions (live runs).
 
     Each widget executes through the same run path as the report viewer,
@@ -276,12 +287,14 @@ async def run_dashboard_widgets(engine: Any, dashboard: dict[str, Any]) -> list[
                         engine,
                         report_id=_parse_report_id(widget["report_id"]),
                         params=dict(widget["params"]),
+                        language=language,
                     )
                 elif widget["query_name"] is not None:
                     payload = await run_now(
                         engine,
                         query_name=str(widget["query_name"]),
                         params=dict(widget["params"]),
+                        language=language,
                     )
                 else:
                     payload = await run_now(
@@ -289,6 +302,7 @@ async def run_dashboard_widgets(engine: Any, dashboard: dict[str, Any]) -> list[
                         entity_key=str(widget["entity_key"]),
                         definition=dict(widget["definition"] or {}),
                         params=dict(widget["params"]),
+                        language=language,
                     )
         except (errors.NotFound, errors.PermissionDenied, errors.ValidationError) as exc:
             rendered.append(
@@ -323,6 +337,7 @@ async def create_run(
     entity_key: str = "",
     params: dict[str, Any] | None = None,
     definition: dict[str, Any] | None = None,
+    language: str = "en",
 ) -> RunState:
     """Insert a ``pending`` run row and emit the worker wake-up (same tx)."""
     from erp_core.outbox import emit_event
@@ -379,6 +394,7 @@ async def create_run(
             "requested_by": engine.user_id,
             # The record API shows a run to its owner.
             "owner_id": engine.user_id,
+            "language": language,
             "params": _json.dumps(params or {}),
             "definition": _json.dumps(definition or {}),
             "expires_at": datetime.now(UTC) + RUN_RETENTION,
@@ -419,6 +435,7 @@ async def finish_run(
     result_key: str,
     result_size: int,
     total_rows: int,
+    found_rows: int,
     shown: dict[str, Any],
 ) -> None:
     """Mark a run ``done`` with its S3 key (visible to the status poll).
@@ -437,6 +454,7 @@ async def finish_run(
             "result_key": result_key,
             "result_size": result_size,
             "total_rows": total_rows,
+            "found_rows": found_rows,
             "shown": _json.dumps(shown),
             "finished_at": NOW,
             "modified_at": NOW,
@@ -538,12 +556,19 @@ async def mark_files_gone(connection: Any, run_ids: Collection[UUID], *, tenant_
 
 
 async def _payload_for(
-    engine: Any, source: ReportSource, params: dict[str, Any] | None
+    engine: Any,
+    source: ReportSource,
+    params: dict[str, Any] | None,
+    *,
+    language: str,
+    bounds: _builder.Bounds = _builder.SCREEN,
 ) -> dict[str, Any]:
     """Execute a report with the caller's engine (rules apply)."""
     if source.query is not None:
         return await _queries.run_query_report(engine, source.query, params)
-    return await _builder.run_builder(engine, source.entity_key, source.definition)
+    return await _builder.run_builder(
+        engine, source.entity_key, source.definition, language=language, bounds=bounds
+    )
 
 
 async def source_of(engine: Any, claimed: RunState) -> ReportSource:
@@ -559,14 +584,18 @@ async def source_of(engine: Any, claimed: RunState) -> ReportSource:
 
 async def execute_run_payload(
     engine: Any, claimed: RunState, source: ReportSource
-) -> tuple[list[str], list[dict[str, Any]]]:
-    """Run the payload and return ``(columns, rows)`` capped for export."""
-    payload = await _payload_for(engine, source, claimed.params)
-    columns = [str(column.get("name", "")) for column in payload.get("columns", [])]
-    rows = list(payload.get("rows", []))
-    if len(rows) > EXPORT_MAX_ROWS:
-        rows = rows[:EXPORT_MAX_ROWS]
-    return columns, rows
+) -> tuple[list[str], list[dict[str, Any]], int]:
+    """``(columns, rows, found)`` for the file; ``found`` counts the rows cut off too."""
+    payload = await _payload_for(
+        engine, source, claimed.params, language=claimed.language, bounds=_builder.FILE
+    )
+    if not payload.get("columns") or "rows" not in payload:  # Never an empty file.
+        raise errors.ValidationError(report_text("reporting.runs.no_table", claimed.language))
+    columns = [str(column["name"]) for column in payload["columns"]]
+    rows = list(payload["rows"])
+    # The records left out of a grouped report are in its line "Other".
+    cut_off = payload.get("truncated") and "groups" not in payload
+    return columns, rows, int(payload["total_rows"]) if cut_off else len(rows)
 
 
 async def execute_run(engine: Any, claimed: RunState, source: ReportSource) -> RenderedRun:
@@ -587,11 +616,13 @@ async def execute_run(engine: Any, claimed: RunState, source: ReportSource) -> R
             " feature renders documents, not report tables (see the"
             " authoring guide for the follow-up)."
         )
-    columns, rows = await execute_run_payload(engine, claimed, source)
+    columns, rows, found = await execute_run_payload(engine, claimed, source)
     rendered: ExportFile = (
         render_xlsx(columns, rows) if claimed.format == "xlsx" else render_csv(columns, rows)
     )
-    return RenderedRun(data=rendered.data, filename=rendered.filename, total_rows=len(rows))
+    return RenderedRun(
+        data=rendered.data, filename=rendered.filename, total_rows=len(rows), found_rows=found
+    )
 
 
 async def run_now(
@@ -602,6 +633,7 @@ async def run_now(
     entity_key: str = "",
     params: dict[str, Any] | None = None,
     definition: dict[str, Any] | None = None,
+    language: str = "en",
 ) -> dict[str, Any]:
     """Execute a small report inline (below the job threshold).
 
@@ -614,11 +646,21 @@ async def run_now(
         entity_key=entity_key,
         definition=definition,
     )
-    payload = await _payload_for(engine, source, params)
-    return {**payload, "can_export": await _access.may_export(engine, source)}
+    payload = await _payload_for(engine, source, params, language=language)
+    answer = {**payload, "can_export": await _access.may_export(engine, source)}
+    return cast("dict[str, Any]", _json_ready(answer))
 
 
-async def notify_run_done(features_holder: Any, claimed: RunState) -> None:
+def _json_ready(value: Any) -> Any:
+    """Amounts as text, like everywhere in the API: a JSON number would lose digits."""
+    if isinstance(value, Decimal):
+        return decimal_text(value)
+    if isinstance(value, dict):
+        return {key: _json_ready(item) for key, item in value.items()}
+    return [_json_ready(item) for item in value] if isinstance(value, list) else value
+
+
+async def notify_run_done(features_holder: Any, claimed: RunState, rendered: RenderedRun) -> None:
     """Notify the requester through ``notifications.send`` (skip when absent).
 
     The message links to the run, not to the file: the download checks the
@@ -628,27 +670,25 @@ async def notify_run_done(features_holder: Any, claimed: RunState) -> None:
     recipients = [str(claimed.requested_by)] if claimed.requested_by is not None else []
     if not recipients:
         return
-    connection = features_holder.connection
-    language = await connection.fetchval(
-        "SELECT coalesce(m.language, t.default_language) FROM core.tenant t"
-        " LEFT JOIN core.tenant_member m ON m.tenant_id = t.id AND m.user_id = $2"
-        " WHERE t.id = $1",
-        claimed.tenant_id,
-        claimed.requested_by,
-    )
-
-    def text(key: str, **values: str) -> str:
-        return module_translate("reporting", key, language=language or "en", args=values)
-
+    language = claimed.language
+    message = report_text("reporting.runs.notice.message", language, format=claimed.format.upper())
+    if rendered.found_rows > rendered.total_rows:
+        cut = report_text(
+            "reporting.runs.notice.cut_off",
+            language,
+            shown=format_integer(rendered.total_rows, locale=language),
+            total=format_integer(rendered.found_rows, locale=language),
+        )
+        message = f"{message} {cut}"
     try:
         await features.call(
             "notifications.send",
-            connection,
+            features_holder.connection,
             tenant_id=claimed.tenant_id,
             template="file_ready",
             context={
-                "title": text("reporting.runs.notice.title"),
-                "message": text("reporting.runs.notice.message", format=claimed.format.upper()),
+                "title": report_text("reporting.runs.notice.title", language),
+                "message": message,
                 "run_id": str(claimed.id),
             },
             recipients=recipients,

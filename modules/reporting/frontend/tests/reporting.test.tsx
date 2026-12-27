@@ -4,7 +4,8 @@
  * shared ui cards, jsdom-safe) and the result table.
  */
 import { I18nProvider } from "@justerp/engine";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 // Side-effect import: registers the module catalog loaders, so these
@@ -53,6 +54,18 @@ describe("toChartData", () => {
   it("is empty for table payloads", () => {
     expect(toChartData(TABLE)).toEqual([]);
   });
+
+  it("keeps the text of an amount, and draws nothing for a group without one", () => {
+    const groups = [
+      { key: "a", label: "A", value: "99999999999999.99" },
+      { key: "b", label: "B", value: null },
+      { key: "__other__", label: "Other", value: "7.25", other: true },
+    ];
+    expect(toChartData({ ...GROUPED, groups })).toEqual([
+      { key: "a", label: "A", value: Number("99999999999999.99"), text: "99999999999999.99" },
+      { key: "__other__", label: "Other", value: 7.25, text: "7.25", other: true },
+    ]);
+  });
 });
 
 describe("toNumberFigure", () => {
@@ -97,6 +110,29 @@ describe("ReportResultTable", () => {
     );
     expect(screen.getByText("Acme")).toBeInTheDocument();
     expect(screen.getByText("Beta")).toBeInTheDocument();
+    expect(screen.queryByText(/records/)).toBeNull();
+  });
+
+  it("says that a table ends before the report does", async () => {
+    render(
+      <I18nProvider initialLanguage="en">
+        <ReportResultTable payload={{ ...TABLE, truncated: true, total_rows: 1260 }} title="W" />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText("2 of 1,260 records")).toBeInTheDocument();
+  });
+
+  it("shows every digit of a group's amount and no note about records", () => {
+    const groups = [
+      { key: "a", label: "A", value: "99999999999999.99", values: ["99999999999999.99"] },
+    ];
+    render(
+      <I18nProvider initialLanguage="en">
+        <ReportResultTable payload={{ ...GROUPED, groups, truncated: true }} title="By status" />
+      </I18nProvider>,
+    );
+    expect(screen.getByText("99999999999999.99")).toBeInTheDocument();
+    expect(screen.queryByText(/records/)).toBeNull();
   });
 });
 
@@ -104,6 +140,23 @@ describe("ReportChart", () => {
   it("returns null without groups", () => {
     const { container } = render(<ReportChart payload={TABLE} kind="bar" title="Widgets" />);
     expect(container).toBeEmptyDOMElement();
+  });
+
+  const LONG: ReportPayload = {
+    ...GROUPED,
+    groups: [
+      { key: "2026-01-01", label: "Jan 2026", value: "99999999999999.99" },
+      { key: "__other__", label: "Other", value: "5", other: true },
+    ],
+  };
+
+  it.each(["bar", "line"] as const)("lists exact amounts beside a %s chart", async (kind) => {
+    render(<ReportChart payload={LONG} kind={kind} title="By month" />);
+    await userEvent.click(await screen.findByRole("button", { name: "Show data" }));
+    const table = screen.getByRole("table");
+    expect(within(table).getByText("99999999999999.99")).toBeInTheDocument();
+    // The sum of all older months is no point on a line.
+    expect(within(table).queryAllByText("5")).toHaveLength(kind === "line" ? 0 : 1);
   });
 });
 

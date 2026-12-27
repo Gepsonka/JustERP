@@ -17,6 +17,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.outbox import emit_event
 from erp_core.sdk import (
     NOW,
     EngineHandle,
@@ -104,6 +105,43 @@ class ConvertLeadResponse(BaseModel):
     )
     contact: ConvertedRef | None = Field(
         default=None, description="The created contact (unless opted out)"
+    )
+
+
+async def _link_created(
+    engine: EngineHandle, lead: dict[str, Any], made: dict[str, str | None]
+) -> None:
+    """Store on the converted lead which records it became.
+
+    The fields are read-only for people and the API, so they do not go through
+    the document, and its event does not name them: receivers get one for this
+    write too, with the final version.
+    """
+    lead_id = UUID(str(lead["id"]))
+    linked = await update(
+        engine.tx.connection,
+        LEAD_TABLE,
+        lead_id,
+        {
+            **{name: None if value is None else UUID(value) for name, value in made.items()},
+            "modified_at": NOW,
+        },
+        tenant_id=engine.tenant_id,
+    )
+    if linked is None:
+        raise errors.NotFound(f"Unknown {LEAD} document {lead_id}")
+    await emit_event(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        event_type=f"{LEAD}.updated",
+        entity_key=LEAD,
+        document_id=lead_id,
+        payload={
+            "values": {"status": lead["status"], **made},
+            "docstatus": lead["docstatus"],
+            "actor": str(engine.user_id),
+            "version": linked["version"],
+        },
     )
 
 
@@ -228,18 +266,14 @@ async def convert_lead_documents(
     stamped = await patch_document(
         engine, LEAD, lead_id, {"version": lead["version"], "status": "Qualified"}
     )
-    # Read-only for people and the API, so they do not go through the document.
-    await update(
-        engine.tx.connection,
-        LEAD_TABLE,
-        lead_id,
+    await _link_created(
+        engine,
+        stamped,
         {
-            "converted_customer": UUID(customer["id"]) if customer is not None else None,
-            "converted_contact": UUID(contact["id"]) if contact is not None else None,
-            "converted_opportunity": UUID(opportunity["id"]),
-            "modified_at": NOW,
+            "converted_customer": customer["id"] if customer is not None else None,
+            "converted_contact": contact["id"] if contact is not None else None,
+            "converted_opportunity": opportunity["id"],
         },
-        tenant_id=engine.tenant_id,
     )
     return ConvertLeadResponse(
         lead=ConvertedRef(id=stamped["id"], name=stamped["name"]),

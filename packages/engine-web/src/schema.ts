@@ -150,12 +150,18 @@ export function needsValue(def: FieldDef): boolean {
   return def.required === true || (def.needs_value === true && def.type !== "check");
 }
 
+/** `locked` fields may hold what is refused today: nobody can correct it, and it is not sent. */
 export function buildZodSchema(
   meta: EntityMeta,
   text: SchemaMessages = ENGLISH,
+  locked: ReadonlySet<string> = new Set(),
 ): z.ZodObject<Record<string, z.ZodType>> {
   const shape: Record<string, z.ZodType> = {};
   for (const f of meta.fields) {
+    if (locked.has(f.name)) {
+      shape[f.name] = z.unknown();
+      continue;
+    }
     const field = buildFieldSchema(f, text);
     if (isRequiredField(f)) {
       shape[f.name] = field;

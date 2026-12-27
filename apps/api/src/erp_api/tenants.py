@@ -16,12 +16,12 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.data import NOW, update
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.permissions import ADMIN_ROLES
 from erp_core.tables import TENANT
 from fastapi import Depends
 from fastapi.routing import APIRouter
 from pydantic import BaseModel, ConfigDict
 
-from erp_api.access import ADMIN_ROLES
 from erp_api.i18n import fetch_tenant_language, validate_tenant_languages
 from erp_api.ratelimit import require_rate_limit
 

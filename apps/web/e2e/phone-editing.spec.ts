@@ -5,6 +5,7 @@
  */
 import type { Locator, Page } from "@playwright/test";
 import { ITEM, ORDER, orderFormView } from "../src/test/orderFixtures.js";
+import { KERNEL_FEATURES_ON, stubFeatureVerdicts } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 import { expectAccessible, expectNoSideScroll, installOrders, signInTo } from "./order-backend.js";
 
@@ -17,6 +18,24 @@ async function boxOf(target: Locator) {
   const box = await target.boundingBox();
   if (box === null) throw new Error("not on the page");
   return box;
+}
+
+/** The shell in `language`; the records' own labels stay English. */
+async function speak(page: Page, language: string): Promise<void> {
+  const languages = [
+    { code: "en", name: "English", english_name: "English", direction: "ltr" },
+    { code: "hu", name: "Magyar", english_name: "Hungarian", direction: "ltr" },
+  ];
+  await page.route("**/api/v1/meta/languages", (route) =>
+    route.fulfill({
+      json: {
+        languages,
+        default_language: language,
+        allowed_languages: ["en", "hu"],
+        current: language,
+      },
+    }),
+  );
 }
 
 async function openFirstRow(page: Page) {
@@ -201,28 +220,52 @@ test("the Saved message leaves the form's actions free", async ({ page }) => {
     .toBeLessThanOrEqual(bar.y);
 });
 
-test("a date is as tall as its neighbours in large text, and the page not too wide", async ({
-  page,
-}) => {
-  await installOrders(page);
-  await signInTo(page, RECORD);
-  await page.addStyleTag({ content: "html { font-size: 200% }" });
-  const reference = await boxOf(page.getByRole("textbox", { name: "Reference" }));
-  expect((await boxOf(page.getByLabel("Order date").first())).height).toBeCloseTo(
-    reference.height,
-    0,
-  );
-  for (const width of [320, 375, 768]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expectNoSideScroll(page);
-  }
-  // With some reserve: fonts differ by more than the check above allows for.
-  await page.addStyleTag({ content: "* { letter-spacing: 0.2em !important }" });
-  for (const width of [320, 375, 768]) {
-    await page.setViewportSize({ width, height: 900 });
-    await expectNoSideScroll(page);
-  }
-});
+for (const language of ["en", "hu"]) {
+  test(`a date is as tall as its neighbours in large text, and the page not too wide (${language})`, async ({
+    page,
+  }) => {
+    await installOrders(page);
+    await stubFeatureVerdicts(page, [
+      ...KERNEL_FEATURES_ON,
+      // One more tab in the bottom bar.
+      { id: "notifications.inbox", available: true, provider: "notifications" },
+    ]);
+    await page.route("**/api/v1/notifications**", (route) =>
+      route.fulfill({ json: { items: [], next_cursor: null } }),
+    );
+    await page.route("**/api/v1/notifications/unread-count", (route) =>
+      route.fulfill({ json: { count: 0 } }),
+    );
+    await speak(page, language);
+    await signInTo(page, RECORD);
+    const home = language === "hu" ? "Kezdőlap" : "Home";
+    const alerts = language === "hu" ? "Riasztások" : "Alerts";
+    const bar = page.getByRole("navigation").filter({ hasText: home });
+    await expect(bar.getByRole("button", { name: alerts })).toBeVisible();
+    await page.addStyleTag({ content: "html { font-size: 200% }" });
+    const reference = await boxOf(page.getByRole("textbox", { name: "Reference" }));
+    expect((await boxOf(page.getByLabel("Order date").first())).height).toBeCloseTo(
+      reference.height,
+      0,
+    );
+    // Every system brings its own font: Verdana, and DejaVu Sans on Linux, are the wide ones.
+    const wide = 'font-family: Verdana, "DejaVu Sans" !important;';
+    const spaced = "letter-spacing: 0.2em !important;";
+    for (const style of ["", wide, spaced, wide + spaced]) {
+      const added = await page.addStyleTag({ content: `* { ${style} }` });
+      for (const width of [320, 375, 768]) {
+        await page.setViewportSize({ width, height: 900 });
+        await expectNoSideScroll(page);
+        if (width === 768) continue; // no bottom bar there
+        for (const tab of await bar.locator("a, button").all()) {
+          const box = await boxOf(tab);
+          expect(box.x + box.width, (await tab.textContent()) ?? "").toBeLessThan(width + 0.5);
+        }
+      }
+      await added.evaluate((node) => (node as HTMLStyleElement).remove());
+    }
+  });
+}
 
 test("a very long link title keeps its clear button beside it", async ({ page }) => {
   const backend = await installOrders(page);

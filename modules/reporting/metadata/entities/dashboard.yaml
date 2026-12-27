@@ -8,6 +8,7 @@ entity: Dashboard
 module: reporting
 table: reporting.dashboard
 label: Dashboard
+people_only: true
 submittable: false
 naming:
   series: "DSH-.#####"

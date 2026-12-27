@@ -458,6 +458,8 @@ async def test_kernel_and_entity_tables_are_audited(
         "core.doc_share",
         "core.tenant_member",
         "core.invitation",
+        "core.service_account",
+        "core.service_account_secret",
         "core.tenant_asset",
         "meta.customization",
         "meta.permission",

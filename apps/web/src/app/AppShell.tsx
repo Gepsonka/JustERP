@@ -605,32 +605,32 @@ export function AppShell(): JSX.Element {
       >
         <Link
           to="/"
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+          className="flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <House className="size-5" aria-hidden="true" />
-          {t("shell.nav.mobile_home")}
+          <span className="max-w-full truncate">{t("shell.nav.mobile_home")}</span>
         </Link>
         <button
           type="button"
           onClick={() => setMenuOpen(true)}
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+          className="flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <LayoutGrid className="size-5" aria-hidden="true" />
-          {t("shell.nav.mobile_apps")}
+          <span className="max-w-full truncate">{t("shell.nav.mobile_apps")}</span>
         </button>
         <button
           type="button"
           onClick={() => setPaletteOpen(true)}
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+          className="flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <Search className="size-5" aria-hidden="true" />
-          {t("shell.nav.mobile_search")}
+          <span className="max-w-full truncate">{t("shell.nav.mobile_search")}</span>
         </button>
         <Slot name="app.mobile.tabs" />
         <button
           type="button"
           onClick={() => setMenuOpen(true)}
-          className="flex min-h-[44px] flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
+          className="flex min-h-[44px] min-w-0 flex-1 flex-col items-center justify-center gap-0.5 text-xs text-muted-foreground"
         >
           <span
             aria-hidden="true"
@@ -638,7 +638,7 @@ export function AppShell(): JSX.Element {
           >
             {initials(email)}
           </span>
-          {t("shell.nav.mobile_me")}
+          <span className="max-w-full truncate">{t("shell.nav.mobile_me")}</span>
         </button>
       </nav>
 

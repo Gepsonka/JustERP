@@ -40,6 +40,7 @@ from erp_core.config_kinds import (
 )
 from erp_core.data.connection import TenantConnection
 from erp_core.db import EngineConnection, EngineTransaction
+from erp_core.errors import ValidationError
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import ensure_catalog_hooks
 
@@ -361,6 +362,18 @@ async def plan_for_apply(
             if secret_error is not None:
                 errors.append(secret_error)
                 will_apply = False
+            if will_apply and kind.check_item is not None:
+                try:
+                    async with connection.transaction():
+                        await kind.check_item(
+                            ApplyContext(
+                                connection=_scope(connection, tenant_id), tenant_id=tenant_id
+                            ),
+                            item.data,
+                        )
+                except ValidationError as exc:
+                    errors.append(f"{kind_name}: {exc}")
+                    will_apply = False
             actions.append(
                 ConfigPlanAction(
                     kind=kind_name,
