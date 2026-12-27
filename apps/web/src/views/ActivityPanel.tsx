@@ -11,6 +11,9 @@ import {
   type MentionableItem,
   type TimelineChange,
   type TimelineItem,
+  formatDate,
+  formatDateTime,
+  parseMoment,
 } from "@justerp/engine";
 import {
   Button,
@@ -235,14 +238,12 @@ export function formatRelativeTime(
   if (hours < 24) return t("activity.time.hours", { count: hours });
   const days = Math.floor(hours / 24);
   if (days < 30) return t("activity.time.days", { count: days });
-  return new Date(at).toLocaleDateString(language);
+  return formatDate(new Date(at), language);
 }
 
 /** Absolute timestamp for the `title` tooltip. */
-export function formatAbsoluteTime(at: string, language?: string): string {
-  const date = new Date(at);
-  if (Number.isNaN(date.getTime())) return at;
-  return date.toLocaleString(language);
+export function formatAbsoluteTime(at: string, language: string): string {
+  return parseMoment(at) === null ? at : formatDateTime(at, language);
 }
 
 const KIND_ICON: Record<TimelineItem["kind"], string> = {

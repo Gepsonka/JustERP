@@ -3,10 +3,20 @@
  * chart needs. Grouped payloads render one row per group with all
  * measures; table payloads render the selected columns.
  */
-import { useI18n } from "@justerp/engine";
+import { formatDateTime, useI18n } from "@justerp/engine";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@justerp/ui";
 import type { JSX } from "react";
 import { cutOff, type ReportPayload } from "./reportingApi.js";
+
+/** A moment as the API writes it: with a time and an offset. */
+const MOMENT = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(:\d{2}(\.\d+)?)?(Z|[+-]\d{2}:\d{2})$/;
+
+function cellText(value: unknown, language: string): string {
+  if (value === null || value === undefined) return "—";
+  if (typeof value === "string" && MOMENT.test(value)) return formatDateTime(value, language);
+  // eslint-disable-next-line @typescript-eslint/no-base-to-string -- a cell holds JSON scalars
+  return String(value);
+}
 
 export function ReportResultTable({
   payload,
@@ -17,7 +27,7 @@ export function ReportResultTable({
   title: string;
   measureLabels?: string[];
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   if ((payload.groups ?? []).length > 0) {
     const measureCount = Math.max(1, payload.groups?.[0]?.values?.length ?? 1);
     return (
@@ -68,11 +78,7 @@ export function ReportResultTable({
             // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
             <TableRow key={index}>
               {payload.columns.map((column) => (
-                <TableCell key={column.name}>
-                  {row[column.name] === null || row[column.name] === undefined
-                    ? "—"
-                    : String(row[column.name])}
-                </TableCell>
+                <TableCell key={column.name}>{cellText(row[column.name], language)}</TableCell>
               ))}
             </TableRow>
           ))}

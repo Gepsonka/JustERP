@@ -21,6 +21,7 @@ import {
   type JSX,
   type ReactNode,
 } from "react";
+import { useTimeZone } from "../moments.js";
 import { englishCatalog, loadMessages, type Catalog } from "./catalog.js";
 import { formatMessage } from "./format.js";
 import { DEFAULT_LANGUAGE, findLanguage, SUPPORTED_LANGUAGES, type Language } from "./registry.js";
@@ -164,10 +165,13 @@ export function I18nProvider({
     onLanguageChangeRef.current?.(next);
   }, []);
 
+  const zone = useTimeZone();
   const t = useCallback(
     (key: string, args?: Record<string, unknown>) =>
       translateSync(messages, englishMessages, extra, key, args, language),
-    [messages, englishMessages, extra, language],
+    // Texts hold times, and what is made with them is made anew in another zone.
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `formatMessage` reads the zone itself
+    [messages, englishMessages, extra, language, zone],
   );
 
   const roleLabel = useCallback(

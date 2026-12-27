@@ -429,6 +429,8 @@ export interface WorkflowPreview {
   current: boolean;
   /** The caller's default company in this tenant (issue #109); null or absent when unset. */
   default_company_id?: string | null;
+  /** From the caller's profile, else from their company; null: the device's. */
+  time_zone?: string | null;
 }
 
 /** One supported language from `GET /api/v1/meta/languages` (issue 254). */

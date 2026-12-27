@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, createApiClient } from "../src/api-client.js";
+import { setTimeZone } from "../src/moments.js";
 import { isRetryableConflict } from "../src/repeat-safe.js";
 
 function jsonResponse(body: unknown, init?: { status?: number; etag?: string }): Response {
@@ -99,6 +100,21 @@ describe("createApiClient", () => {
 
     const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
     expect((init.headers as Record<string, string>)["accept-language"]).toBe("hu");
+  });
+
+  it("says in which time zone the device is, whatever the person has set", async () => {
+    vi.stubEnv("TZ", "Australia/Adelaide");
+    setTimeZone("Europe/Budapest");
+    try {
+      const fetchMock = vi.fn(async () => jsonResponse({ languages: [], current: "hu" }));
+      vi.stubGlobal("fetch", fetchMock);
+      await createApiClient({ baseUrl: "", getToken: () => "token" }).getLanguages();
+      const [, init] = fetchMock.mock.calls[0] as unknown as [string, RequestInit];
+      expect((init.headers as Record<string, string>)["time-zone"]).toBe("Australia/Adelaide");
+    } finally {
+      setTimeZone(null);
+      vi.unstubAllEnvs();
+    }
   });
 
   it("omits Accept-Language when the shell has no language yet", async () => {

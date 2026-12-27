@@ -1,5 +1,6 @@
 import {
   startOfLocalDay,
+  useTimeZone,
   type CalendarConfig,
   type Document,
   type EntityMeta,
@@ -12,6 +13,7 @@ import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import {
+  currentDay,
   dayKeyOfDate,
   eventTitle,
   groupEventsByDay,
@@ -62,10 +64,12 @@ export function CalendarView({ entity }: CalendarViewProps): JSX.Element {
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "calendar");
   useRealtimeInvalidation({ entities: [entity] });
-  const [anchor, setAnchor] = useState(() => {
-    const now = new Date();
-    return new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  });
+  const [opened, setAnchor] = useState<Date | null>(null);
+  const zone = useTimeZone();
+  // Until the person goes elsewhere it is today, which the zone decides.
+  // eslint-disable-next-line react-hooks/exhaustive-deps -- `currentDay` reads the zone itself
+  const today = useMemo(() => currentDay(), [zone]);
+  const anchor = opened ?? today;
   const [mode, setMode] = useState<CalendarMode>("month");
 
   const meta = metaQuery.data?.data;
@@ -105,7 +109,8 @@ export function CalendarView({ entity }: CalendarViewProps): JSX.Element {
         { field: config.date_field, op: "<", value: bound(range.end) },
       ],
     };
-  }, [config, range, isMoment]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `startOfLocalDay` reads the zone itself
+  }, [config, range, isMoment, zone]);
   const listQuery = useDocumentList(entity, { filters, limit: PAGE_LIMIT });
 
   if (metaQuery.isError || viewQuery.isError) {
@@ -193,7 +198,6 @@ function CalendarHeader({
   onMode: (mode: CalendarMode) => void;
 }): JSX.Element {
   const navigate = useNavigate();
-  const today = new Date();
   return (
     <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
       <div className="min-w-0">
@@ -232,14 +236,7 @@ function CalendarHeader({
           >
             <ChevronLeft className="size-4" aria-hidden="true" />
           </Button>
-          <Button
-            type="button"
-            variant="outline"
-            size="sm"
-            onClick={() =>
-              onAnchor(new Date(today.getFullYear(), today.getMonth(), today.getDate()))
-            }
-          >
+          <Button type="button" variant="outline" size="sm" onClick={() => onAnchor(currentDay())}>
             Today
           </Button>
           <Button
@@ -397,7 +394,7 @@ function DayCell({
   events: Document[];
   onCreate: (day: Date) => void;
 }): JSX.Element {
-  const todayKey = dayKeyOfDate(new Date());
+  const todayKey = dayKeyOfDate(currentDay());
   const isToday = dayKeyOfDate(date) === todayKey;
   return (
     <div

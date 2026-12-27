@@ -43,6 +43,7 @@ import {
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { sessionTenantsKey } from "../app/useTenantMemberships.js";
 import { useMayWrite } from "../engine/metadata.js";
 import { failureToRepeat } from "../engine/writeFailure.js";
 
@@ -736,6 +737,12 @@ export function useDocumentActions({
     (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
 
+  /** The person's time zone can come from a company, by way of the memberships. */
+  function refreshMemberships(): void {
+    if (entity !== "core.Company") return;
+    void queryClient.invalidateQueries({ queryKey: sessionTenantsKey });
+  }
+
   async function invalidateAfterAction(): Promise<void> {
     // Every resource list/detail (linked documents included) plus this
     // document's timeline and comments: the status badge never goes stale.
@@ -930,6 +937,7 @@ export function useDocumentActions({
     try {
       if (!settingsMode && documentId === null) {
         const created = await createOnce(payload, values);
+        refreshMemberships();
         pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
         return created;
       }
@@ -944,6 +952,7 @@ export function useDocumentActions({
       const isEdit = editsFromNowOn();
       const saved = await updates.run(payload, currentVersion);
       adoptSaved(saved, currentVersion, isEdit);
+      refreshMemberships();
       // Only now: a save that fails leaves a held-back update to warn about.
       setConflict(false);
       if (settingsMode) {

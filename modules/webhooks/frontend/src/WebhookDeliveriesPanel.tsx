@@ -1,4 +1,4 @@
-import type { SlotProps } from "@justerp/engine";
+import { formatDateTime, parseMoment, useI18n, type SlotProps } from "@justerp/engine";
 import {
   Button,
   Card,
@@ -25,9 +25,8 @@ const STATUS_TONE: Record<DeliveryEntry["status"], StatusTone> = {
   dead: "danger",
 };
 
-function formatWhen(iso: string): string {
-  const date = new Date(iso);
-  return Number.isNaN(date.getTime()) ? iso : date.toLocaleString();
+function formatWhen(iso: string, language: string): string {
+  return parseMoment(iso) === null ? iso : formatDateTime(iso, language);
 }
 
 /**
@@ -49,6 +48,7 @@ export function WebhookDeliveriesPanel(props: SlotProps): JSX.Element | null {
 }
 
 function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }): JSX.Element {
+  const { language } = useI18n();
   const [deliveries, setDeliveries] = useState<DeliveryEntry[] | null>(null);
   const [secretConfigured, setSecretConfigured] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -200,7 +200,7 @@ function SubscriptionDeliveries({ subscriptionId }: { subscriptionId: string }):
                   {delivery.attempts} attempt{delivery.attempts === 1 ? "" : "s"}
                   {delivery.last_status_code !== null && ` · HTTP ${delivery.last_status_code}`}
                   {" · "}
-                  {formatWhen(delivery.created_at)}
+                  {formatWhen(delivery.created_at, language)}
                 </span>
                 {delivery.last_error !== null && delivery.last_error.length > 0 && (
                   <span

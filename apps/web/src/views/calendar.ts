@@ -1,5 +1,7 @@
 import {
+  dayOf,
   parseMoment,
+  today,
   type CalendarConfig,
   type Document,
   type EntityMeta,
@@ -11,9 +13,10 @@ import {
  *
  * Timezone assumption: `date` fields are plain `YYYY-MM-DD` calendar days
  * and never shift — the event belongs to that day for every viewer.
- * `datetime` fields are UTC instants rendered in the viewer's local
- * timezone; grouping uses the local day. Tests pin both edges (month
- * boundaries, UTC midnight ± timezone offset).
+ * `datetime` fields are UTC instants shown in the viewer's time zone;
+ * grouping uses the day they fall on there. Tests pin both edges (month
+ * boundaries, UTC midnight ± timezone offset). The `Date` of a calendar day is
+ * midnight on the device and stands for the day alone.
  */
 
 function findCalendar(nodes: LayoutNode[]): CalendarConfig | null {
@@ -39,7 +42,7 @@ export function dayKeyOf(year: number, month: number, day: number): string {
   return `${year}-${pad(month + 1)}-${pad(day)}`;
 }
 
-/** Local day key for a `Date` instance. */
+/** Day key of a calendar day. */
 export function dayKeyOfDate(date: Date): string {
   return dayKeyOf(date.getFullYear(), date.getMonth(), date.getDate());
 }
@@ -59,7 +62,13 @@ export function eventDayKey(value: unknown): string | null {
     return `${plain[1]}-${plain[2]}-${plain[3]}`;
   }
   const moment = parseMoment(trimmed);
-  return moment === null ? null : dayKeyOfDate(moment);
+  return moment === null ? null : dayOf(moment);
+}
+
+/** Today where the viewer is, as a calendar day. */
+export function currentDay(): Date {
+  const [year = 0, month = 1, day = 1] = today().split("-").map(Number);
+  return new Date(year, month - 1, day);
 }
 
 export interface MonthCell {

@@ -83,6 +83,37 @@ describe("ProfilePage", () => {
     });
   });
 
+  it("leaves the time zone alone until it is changed", async () => {
+    const seen: { body: Record<string, unknown> | null } = { body: null };
+    stubBackend(seen);
+    renderPage();
+    expect(await screen.findByRole("combobox", { name: /Time zone/ })).toHaveTextContent(
+      "Europe/Vienna",
+    );
+    await userEvent.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(seen.body).not.toBeNull());
+    expect(seen.body).not.toHaveProperty("time_zone");
+  });
+
+  it("finds a time zone by its name, and can go back to the company's", async () => {
+    const seen: { body: Record<string, unknown> | null } = { body: null };
+    stubBackend(seen);
+    const user = userEvent.setup();
+    renderPage();
+    const picker = await screen.findByRole("combobox", { name: /Time zone/ });
+    await user.click(picker);
+    await user.keyboard("new york");
+    await user.click(await screen.findByRole("option", { name: /America\/New York/ }));
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(seen.body?.time_zone).toBe("America/New_York"));
+
+    stubBackend(seen);
+    await user.click(screen.getByRole("button", { name: /Clear/ }));
+    await user.click(screen.getByRole("button", { name: "Save profile" }));
+    await waitFor(() => expect(seen.body).not.toBeNull());
+    expect(seen.body?.time_zone).toBeNull();
+  });
+
   it("changes the password with the current one through the auth sidecar", async () => {
     const seen: { body: Record<string, unknown> | null } = { body: null };
     stubBackend(seen);

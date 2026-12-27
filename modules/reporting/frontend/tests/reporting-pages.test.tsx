@@ -4,8 +4,8 @@
  * uses findBy; the module index is imported for its catalog side
  * effect, like the real shell.
  */
-import { I18nProvider } from "@justerp/engine";
-import { render, screen, waitFor } from "@testing-library/react";
+import { I18nProvider, setTimeZone } from "@justerp/engine";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
@@ -127,6 +127,40 @@ describe("ReportBuilderPage", () => {
 });
 
 describe("ReportViewerPage", () => {
+  it("sends the moment a time means where the person is, and shows moments there", async () => {
+    const sent: unknown[] = [];
+    stubFetch((url, init) => {
+      if (url.includes("/run/query/")) {
+        sent.push((JSON.parse(init?.body as string) as { params: unknown }).params);
+        return {
+          ...PAYLOAD,
+          rows: [{ widget_name: "2026-07-01T10:00:00+00:00", status: "2026-07-01" }],
+        };
+      }
+      const parameters = [{ name: "since", type: "datetime", required: true }];
+      return { reports: [{ key: "t99.widgets", title: "Widgets", parameters }] };
+    });
+    setTimeZone("Australia/Adelaide");
+    try {
+      renderAt(
+        "/reporting/query/t99.widgets",
+        <Routes>
+          <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+        </Routes>,
+      );
+      fireEvent.change(await screen.findByLabelText(/since/), {
+        target: { value: "2026-07-01T10:00" },
+      });
+      await userEvent.click(screen.getByRole("button", { name: "Run" }));
+      await waitFor(() => expect(sent.at(-1)).toEqual({ since: "2026-07-01T00:30:00+00:00" }));
+      expect(await screen.findByText(/7:30/)).toBeInTheDocument();
+      // A day is a day everywhere.
+      expect(screen.getByText("2026-07-01")).toBeInTheDocument();
+    } finally {
+      act(() => setTimeZone(null));
+    }
+  });
+
   it("says that a file is gone instead of waiting for it", async () => {
     stubFetch((url) => {
       if (url.includes("/run/query/")) return { ...PAYLOAD, can_export: true };

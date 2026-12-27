@@ -6,7 +6,7 @@
  * (never per keystroke) with the previous run aborted.
  */
 import { useI18n } from "@justerp/engine";
-import { Button, Input, Label } from "@justerp/ui";
+import { DateTimeWidget, Button, Input, Label } from "@justerp/ui";
 import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useParams } from "react-router-dom";
@@ -104,10 +104,17 @@ function ParamInput({
   }
   if (parameter.type === "datetime") {
     return (
-      <div className="space-y-1">
-        <Label htmlFor={id}>{parameter.name}</Label>
-        <Input {...shared} type="datetime-local" />
-      </div>
+      // Its value names the moment, whatever the zone of the server.
+      <DateTimeWidget
+        def={{
+          name: parameter.name,
+          type: "datetime",
+          label: parameter.name,
+          required: parameter.required,
+        }}
+        value={value}
+        onChange={(moment) => onChange(typeof moment === "string" ? moment : "")}
+      />
     );
   }
   return (

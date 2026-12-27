@@ -1,6 +1,6 @@
-import { frontendRegistry } from "@justerp/engine";
+import { deviceTimeZone, frontendRegistry, timeZone } from "@justerp/engine";
 import { clearLinkLabelCache } from "@justerp/ui";
-import { fireEvent, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
@@ -14,8 +14,9 @@ import {
 import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
-import { renderWithProviders } from "../test/render.js";
+import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { AuthProvider } from "./auth.js";
+import { sessionTenantsKey } from "./useTenantMemberships.js";
 
 const ENTITY = "test.Customer";
 let sidecar = new FakeAuthSidecar({ signedIn: true });
@@ -45,12 +46,12 @@ beforeEach(() => {
   vi.mocked(clearLinkLabelCache).mockClear();
 });
 
-function renderShell(route: string): void {
+function renderShell(route: string, queryClient = testQueryClient()): void {
   renderWithProviders(
     <AuthProvider>
       <AppRoutes />
     </AuthProvider>,
-    { route },
+    { route, queryClient },
   );
 }
 
@@ -100,6 +101,24 @@ describe("AppShell", () => {
       ),
     );
     expect(document.documentElement.dataset.brand).toBe("acme");
+  });
+
+  it("shows times in the zone of the membership, and in the device's without one", async () => {
+    useShellBackend();
+    let zone: string | null = "Asia/Kolkata";
+    server.use(
+      http.get("/api/v1/session/tenants", () =>
+        HttpResponse.json([
+          { id: "tenant-1", name: "Acme", slug: "acme", current: true, time_zone: zone },
+        ]),
+      ),
+    );
+    const queryClient = testQueryClient();
+    renderShell("/app/test.Customer", queryClient);
+    await waitFor(() => expect(timeZone()).toBe("Asia/Kolkata"));
+    zone = null;
+    await act(() => queryClient.invalidateQueries({ queryKey: sessionTenantsKey }));
+    await waitFor(() => expect(timeZone()).toBe(deviceTimeZone()));
   });
 
   it("opens the command palette with Cmd+K", async () => {

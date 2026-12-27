@@ -1484,9 +1484,8 @@ function FieldControlInner({
   const Widget = useWidget(entity, def.name, def.type);
   const linkExtras = useLinkExtras();
   const values = watch();
-  const today = useMemo(() => new Date().toISOString().slice(0, 10), []);
   const applies = (field: FieldDef): boolean =>
-    shouldShowField(field.depends_on ?? null, values, { user: null, today });
+    shouldShowField(field.depends_on ?? null, values, { user: null });
   if (!applies(def)) return null;
   const shownTotals = totals.filter(applies);
   if (Widget === undefined) {

@@ -8,6 +8,7 @@ import type {
   PlatformJob,
   UninstallPreview,
 } from "./modules.js";
+import { deviceTimeZone } from "./moments.js";
 import { parseNavigationResponse, type NavigationResponse } from "./navigation.js";
 import { parseFrontendModulesResponse, type FrontendModulesResponse } from "./runtime-modules.js";
 import type {
@@ -676,11 +677,15 @@ async function attemptAgainAfterCollision(attempt: () => Promise<Response>): Pro
  * "changed by someone else" banner for version conflicts only.
  */
 export function createApiClient(opts: ApiClientOptions) {
-  function languageHeaders(): Record<string, string> {
+  /** The reader's language, and the device's time zone for whoever has set none. */
+  function readerHeaders(): Record<string, string> {
     const language = opts.getLanguage?.();
-    return language !== undefined && language !== null && language.trim() !== ""
-      ? { "accept-language": language }
-      : {};
+    return {
+      "time-zone": deviceTimeZone(),
+      ...(language !== undefined && language !== null && language.trim() !== ""
+        ? { "accept-language": language }
+        : {}),
+    };
   }
 
   async function send(
@@ -719,7 +724,7 @@ export function createApiClient(opts: ApiClientOptions) {
     const res = await send(path, {
       ...init,
       headers: {
-        ...languageHeaders(),
+        ...readerHeaders(),
         ...(hasBody && !isForm ? { "content-type": "application/json" } : {}),
         ...init?.headers,
       },
@@ -811,7 +816,7 @@ export function createApiClient(opts: ApiClientOptions) {
     const res = await send(path, {
       signal: options?.signal,
       headers: {
-        ...languageHeaders(),
+        ...readerHeaders(),
         ...(options?.etag !== undefined && options.etag !== null
           ? { "if-none-match": options.etag }
           : {}),
@@ -854,7 +859,7 @@ export function createApiClient(opts: ApiClientOptions) {
       }
       const headers = Object.fromEntries(new Headers(init.headers));
       if (typeof init.body === "string") headers["content-type"] ??= "application/json";
-      const res = await send(path, { ...init, headers: { ...languageHeaders(), ...headers } });
+      const res = await send(path, { ...init, headers: { ...readerHeaders(), ...headers } });
       if (res.status === 401) opts.onUnauthorized?.();
       return res;
     },
@@ -1148,7 +1153,7 @@ export function createApiClient(opts: ApiClientOptions) {
       return send(url, {
         signal: options?.signal,
         headers: {
-          ...languageHeaders(),
+          ...readerHeaders(),
         },
       }).then(async (res) => {
         if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
@@ -1262,7 +1267,7 @@ export function createApiClient(opts: ApiClientOptions) {
       const res = await send(`/api/v1/meta/${entity}`, {
         signal: options?.signal,
         headers: {
-          ...languageHeaders(),
+          ...readerHeaders(),
           ...(options?.etag !== undefined && options.etag !== null
             ? { "if-none-match": options.etag }
             : {}),
@@ -1296,7 +1301,7 @@ export function createApiClient(opts: ApiClientOptions) {
       const res = await send(`/api/v1/meta/${entity}/views/${viewType}`, {
         signal: options?.signal,
         headers: {
-          ...languageHeaders(),
+          ...readerHeaders(),
           ...(options?.etag !== undefined && options.etag !== null
             ? { "if-none-match": options.etag }
             : {}),

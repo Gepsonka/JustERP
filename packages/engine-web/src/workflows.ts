@@ -9,6 +9,7 @@
  * breaking the form.
  */
 import { evaluateExpression, isTruthy } from "./expressions/index.js";
+import { today } from "./moments.js";
 import type {
   Document,
   FieldDef,
@@ -107,7 +108,7 @@ export function satisfiesCondition(
       evaluateExpression(condition, {
         doc,
         user: { roles: [...roles] },
-        today: new Date().toISOString().slice(0, 10),
+        today: today(),
       }),
     );
   } catch {

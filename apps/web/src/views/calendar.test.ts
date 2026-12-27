@@ -1,6 +1,7 @@
-import type { CalendarConfig, EntityMeta } from "@justerp/engine";
-import { describe, expect, it } from "vitest";
+import { setTimeZone, type CalendarConfig, type EntityMeta } from "@justerp/engine";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  currentDay,
   dayKeyOf,
   dayKeyOfDate,
   eventDayKey,
@@ -35,6 +36,11 @@ describe("parseCalendarConfig", () => {
 });
 
 describe("day keys", () => {
+  afterEach(() => {
+    setTimeZone(null);
+    vi.useRealTimers();
+  });
+
   it("formats local day keys with zero padding", () => {
     expect(dayKeyOf(2026, 4, 1)).toBe("2026-05-01");
     expect(dayKeyOfDate(new Date(2026, 4, 1, 23, 59))).toBe("2026-05-01");
@@ -47,9 +53,22 @@ describe("day keys", () => {
     expect(eventDayKey("2026-05-01")).toBe("2026-05-01");
   });
 
-  it("maps timestamps to the viewer's local day", () => {
-    const local = dayKeyOfDate(new Date("2026-05-01T12:00:00Z"));
-    expect(eventDayKey("2026-05-01T12:00:00Z")).toBe(local);
+  it.each([
+    ["Europe/Budapest", "2026-05-02"],
+    ["America/New_York", "2026-05-01"],
+    ["Asia/Kolkata", "2026-05-02"],
+  ])("maps timestamps to the day where the viewer is: %s", (zone, day) => {
+    setTimeZone(zone);
+    expect(eventDayKey("2026-05-01T22:30:00Z")).toBe(day);
+    expect(eventDayKey("2026-05-01")).toBe("2026-05-01");
+  });
+
+  it("opens on the day it is where the viewer is", () => {
+    vi.useFakeTimers({ now: new Date("2026-12-31T23:30:00Z") });
+    setTimeZone("Europe/Budapest");
+    expect(dayKeyOfDate(currentDay())).toBe("2027-01-01");
+    setTimeZone("America/New_York");
+    expect(dayKeyOfDate(currentDay())).toBe("2026-12-31");
   });
 
   it("rejects non-date values", () => {
