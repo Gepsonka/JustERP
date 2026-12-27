@@ -16,6 +16,7 @@ exactly as in the list view.
 
 from __future__ import annotations
 
+import json
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass
@@ -40,7 +41,12 @@ from erp_reporting.exports import (
     render_xlsx,
 )
 from erp_reporting.groups import report_text
-from erp_reporting.sources import ReportSource, check_allowed_roles, resolve_source
+from erp_reporting.sources import (
+    ReportSource,
+    check_allowed_roles,
+    open_saved_report,
+    resolve_source,
+)
 
 __all__ = [
     "RenderedRun",
@@ -258,6 +264,41 @@ def _parse_report_id(raw: Any) -> UUID:
             f"Invalid report_id {raw!r}: must be a UUID",
             field_errors=[{"field": "layout", "message": "report_id must be a UUID"}],
         ) from exc
+
+
+def _widget_reports(layout: Any) -> set[UUID]:
+    """The saved reports that the widgets of a layout name."""
+    if isinstance(layout, str):
+        layout = json.loads(layout)
+    widgets = layout.get("widgets") if isinstance(layout, dict) else None
+    if not isinstance(widgets, list):
+        return set()  # A run says what is wrong with the layout.
+    return {
+        _parse_report_id(widget["report_id"])
+        for widget in widgets
+        if isinstance(widget, dict) and widget.get("report_id")
+    }
+
+
+async def check_widget_reports(doc: Any, ctx: Any) -> None:
+    """``validate`` hook: a widget names a report that its author may open.
+
+    Judged like a link of a form: only what the save changes, so a dashboard with
+    a report that was deleted or closed since can still be edited.
+    """
+    named = _widget_reports(doc.get("layout"))
+    if named and ctx.document_id is not None:
+        stored = await ctx.get(DASHBOARD, ctx.document_id)
+        named -= _widget_reports(stored.get("layout"))
+    for report_id in sorted(named):
+        try:
+            await open_saved_report(ctx.engine, report_id)
+        except (errors.NotFound, errors.PermissionDenied) as exc:
+            message = f"a widget names the report {report_id}, which you cannot open"
+            raise errors.ValidationError(
+                f"Invalid {DASHBOARD} document: {message}",
+                field_errors=[{"field": "layout", "message": message}],
+            ) from exc
 
 
 async def run_dashboard_widgets(

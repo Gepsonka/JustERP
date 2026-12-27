@@ -81,10 +81,16 @@ def test_module_provides_reporting_features_and_routes() -> None:
             def load(module: object) -> None:
                 registrations.append(("jobs", module))
 
+        class hooks:
+            @staticmethod
+            def register(entity: str, event: str, fn: object) -> None:
+                registrations.append((f"hook {entity} {event}", fn))
+
     module.register(Ctx())  # type: ignore[arg-type]
     kinds = [kind for kind, _ in registrations]
     assert "router" in kinds
     assert "jobs" in kinds
+    assert "hook reporting.Dashboard validate" in kinds
     assert {
         "reporting.builder",
         "reporting.query",

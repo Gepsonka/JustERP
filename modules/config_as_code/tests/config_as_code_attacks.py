@@ -13,12 +13,10 @@ from typing import Any
 
 from accounting_attacks import chart
 from crm_attacks import customer
-from isolation_kit import Attack, Call, Company, Ids, Known, NoIds, Prepared
+from isolation_kit import Attack, Call, Company, Ids, NoIds, Prepared
 
 API = "/api/v1/config"
 SETTINGS = "invoicing.InvoiceSettings"
-#: Ticket #571: links in settings are taken without a look at the record.
-NOT_CHECKED = 571
 
 
 def _document(c: Company) -> str:
@@ -147,10 +145,6 @@ _HOLDS = (
     "content.kinds.customizations[].payload.default",
     "content.kinds.customizations[].target",
 )
-#: What the walk finds until #571 is done.
-_STORED_SETTING = Known(NOT_CHECKED, r"A's row in invoicing\.invoice_settings names B's")
-_STORED_DEFAULT = Known(NOT_CHECKED, r"A's row in meta\.\w+ names B's")
-_NO_CHECK = Known(NOT_CHECKED, r"apply with B's account: 500 ")
 
 ROUTES = [
     NoIds(f"GET {API}/export", "everything the company configured", _export),
@@ -158,8 +152,8 @@ ROUTES = [
     Attack(f"POST {API}/plan", _custom_setting),
     Attack(f"POST {API}/plan", _default_of_a_link),
     Attack(f"POST {API}/plan", _company_theme),
-    Attack(f"POST {API}/apply", _income_account, done=_applied, holds=_HOLDS, known=_NO_CHECK),
-    Attack(f"POST {API}/apply", _custom_setting, done=_applied, known=_STORED_SETTING),
-    Attack(f"POST {API}/apply", _default_of_a_link, done=_applied, known=_STORED_DEFAULT),
+    Attack(f"POST {API}/apply", _income_account, done=_applied, holds=_HOLDS),
+    Attack(f"POST {API}/apply", _custom_setting, done=_applied),
+    Attack(f"POST {API}/apply", _default_of_a_link, done=_applied),
     Attack(f"POST {API}/apply", _company_theme, done=_applied),
 ]

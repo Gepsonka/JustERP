@@ -46,6 +46,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.config_kinds.canonical import hash_canonical
+from erp_core.config_kinds.links import changed_values, check_links, new_link_field
 from erp_core.config_kinds.model import ApplyContext, ConfigKind
 from erp_core.config_kinds.registry import identify, register_config_kind
 from erp_core.data.writes import (
@@ -307,19 +308,76 @@ def _refuse_file_on_row(
         )
 
 
-async def _check_customization(ctx: ApplyContext, data: Mapping[str, Any]) -> None:
-    """Refuse in the dry run what depends on the module's entity alone."""
-    target, payload = str(data.get("target")), data.get("payload")
-    if data.get("kind") != "custom_field" or not isinstance(payload, Mapping):
+async def _check_link_default(
+    ctx: ApplyContext,
+    catalog: _Catalog,
+    *,
+    entity_key: str,
+    target: str,
+    kind: str,
+    payload: Mapping[str, Any],
+) -> None:
+    """Hold a default that the item sets on a link field to the rule of a link.
+
+    That is the ``default`` of a custom link field, and a ``default`` override
+    of a module's link field. One that is stored already is not looked at again.
+    """
+    name = str(payload.get("name" if kind == "custom_field" else "field"))
+    if kind == "custom_field":
+        if payload.get("type") != "link":
+            return
+        link, value = new_link_field(payload), payload.get("default")
+    elif kind == "property_override" and payload.get("property") == "default":
+        document = await _base_document(ctx, catalog, entity_key)
+        found = next((item for item in document.fields if item.name == name), None)
+        if found is None or found.type != "link":
+            return
+        link, value = found, payload.get("value")
+    else:
         return
-    if payload.get("type") not in FILE_FIELD_TYPES:
+    if value is None:
+        return
+    rows = await ctx.connection.fetch(
+        "select payload from meta.customization where tenant_id = $1 and target = $2 and kind = $3",
+        ctx.tenant_id,
+        target,
+        kind,
+    )
+    for row in rows:
+        old = _coerce_json(row["payload"])
+        if kind == "custom_field":
+            same = old.get("name") == name and old.get("target") == payload.get("target")
+            stored = old.get("default") if same else None
+        else:
+            same = old.get("field") == name and old.get("property") == "default"
+            stored = old.get("value") if same else None
+        if same and not changed_values({name: value}, {name: stored}):
+            return
+    document = await _base_document(ctx, catalog, entity_key)
+    await check_links(
+        ctx,
+        document.model_copy(update={"fields": [link]}),
+        {name: value},
+        source=f"config apply ({kind} on {target!r})",
+    )
+
+
+async def _check_customization(ctx: ApplyContext, data: Mapping[str, Any]) -> None:
+    """Refuse in the dry run what depends on what no earlier layer changes."""
+    target, kind = str(data.get("target")), str(data.get("kind"))
+    payload = data.get("payload")
+    if kind not in ("custom_field", "property_override") or not isinstance(payload, Mapping):
         return
     catalog = await _load_catalog(ctx.connection, ctx.tenant_id)
     entity_key = _resolve_entity(target, catalog.entities)
     if entity_key is None:
         return  # apply skips an item whose entity is gone
-    document = await _base_document(ctx, catalog, entity_key)
-    _refuse_file_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
+    if kind == "custom_field" and payload.get("type") in FILE_FIELD_TYPES:
+        document = await _base_document(ctx, catalog, entity_key)
+        _refuse_file_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
+    await _check_link_default(
+        ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=payload
+    )
 
 
 async def _validate_customization(
@@ -366,6 +424,9 @@ async def _validate_customization(
                 field_errors=[{"field": "name", "message": "field already exists"}],
             )
         _refuse_file_on_row(document, normalized, source=source)
+        await _check_link_default(
+            ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=normalized
+        )
     elif kind == "property_override":
         assert isinstance(normalized, Mapping)
         assert entity_key is not None  # entity-bound kinds always resolve above
@@ -400,6 +461,9 @@ async def _validate_customization(
             ) from exc
         except Exception as exc:
             raise _wrap_patch_error(exc, field_name="value") from exc
+        await _check_link_default(
+            ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=normalized
+        )
     elif kind == "view_patch":
         from erp_core.metadata.patches import apply_view_patch
 
@@ -1265,6 +1329,77 @@ def _column_for_value(
     return value
 
 
+def _flat_settings(values: Mapping[str, Any]) -> dict[str, Any]:
+    """Settings values by field name: those under ``custom`` beside the others."""
+    custom = values.get("custom")
+    flat = {str(name): value for name, value in values.items() if str(name) != "custom"}
+    if isinstance(custom, Mapping):
+        flat |= {str(name): value for name, value in custom.items()}
+    return flat
+
+
+async def _check_setting_links(
+    ctx: ApplyContext,
+    document: CompiledEntity,
+    *,
+    table: str,
+    values: Mapping[str, Any],
+    source: str,
+) -> None:
+    """Hold the links that a settings item changes to the rule of a saved form."""
+    schema, name = _split_table(table)
+    row = await ctx.connection.fetchrow(
+        f'select * from "{schema}"."{name}" where tenant_id = $1', ctx.tenant_id
+    )
+    stored = dict(row) if row is not None else {}
+    stored_custom = _coerce_json(stored.pop("custom", None)) or {}
+    stored |= stored_custom
+    sent = _flat_settings(values)
+    if isinstance(values.get("custom"), Mapping):
+        # An apply writes ``custom`` as a whole: what the file leaves out is emptied.
+        sent = dict.fromkeys(stored_custom) | sent
+    changed = changed_values(sent, stored)
+    if changed:
+        await check_links(ctx, document, changed, source=source, existing=stored)
+
+
+async def _check_settings(ctx: ApplyContext, data: Mapping[str, Any]) -> None:
+    """Refuse in the dry run a link that the apply would refuse.
+
+    A custom field that the same file adds is not there yet, but it is there when
+    the settings are applied, so it is taken from the file.
+    """
+    entity_key, values = data.get("entity"), data.get("values")
+    if not isinstance(entity_key, str) or not isinstance(values, Mapping):
+        return  # apply says what is wrong with the item
+    row = await ctx.connection.fetchrow(
+        "select table_name, is_singleton from meta.entity where key = $1 and is_active",
+        entity_key,
+    )
+    if row is None or not row["is_singleton"]:
+        return
+    document, _etag = await get_compiled_entity(
+        EngineTransaction(ctx.connection), tenant_id=ctx.tenant_id, entity_key=entity_key
+    )
+    known = {item.name for item in document.fields}
+    added = [
+        new_link_field(item["payload"])
+        for item in ctx.file.get("customizations", ())
+        if item.get("kind") == "custom_field"
+        and item.get("target") == entity_key
+        and isinstance(item.get("payload"), Mapping)
+        and item["payload"].get("type") in ("link", "dynamic_link")
+        and item["payload"].get("name") not in known
+    ]
+    await _check_setting_links(
+        ctx,
+        document.model_copy(update={"fields": [*document.fields, *added]}),
+        table=str(row["table_name"]),
+        values=values,
+        source=f"config apply (settings {entity_key!r})",
+    )
+
+
 async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
     if action == "delete":
         # Singleton documents are never deleted: a prune that names one is
@@ -1354,6 +1489,9 @@ async def _apply_settings(ctx: ApplyContext, data: Mapping[str, Any], action: st
             value=value,
             source=source,
         )
+    await _check_setting_links(
+        ctx, document, table=str(row["table_name"]), values=values, source=source
+    )
     columns = await ctx.connection.fetch(
         "select column_name, data_type from information_schema.columns"
         " where table_schema = $1 and table_name = $2",
@@ -1551,6 +1689,7 @@ KERNEL_KINDS: Final[tuple[ConfigKind, ...]] = (
             {"entity": data.get("entity"), "values": data.get("values")}
         ),
         apply_item=_apply_settings,
+        check_item=_check_settings,
     ),
 )
 

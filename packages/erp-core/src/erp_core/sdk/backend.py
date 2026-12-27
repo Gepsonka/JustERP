@@ -310,6 +310,23 @@ class EngineBackend(DocumentBackend, Protocol):
         """``(field, permlevel)`` pairs for the field-permission helpers."""
         ...
 
+    async def check_links(
+        self,
+        engine: EngineHandle,
+        compiled: CompiledEntity,
+        values: Mapping[str, Any],
+        *,
+        existing: Mapping[str, Any] | None = None,
+        emptied: frozenset[str] = frozenset(),
+        person: bool = True,
+    ) -> None:
+        """Hold the links in ``values`` to the rule a saved form holds them to.
+
+        For what is not written as a document: the kernel's own callers, not
+        part of the module surface.
+        """
+        ...
+
     async def reject_singleton_resource(self, engine: EngineHandle, entity_key: str) -> None:
         """Refuse generic document access to a singleton (settings) entity."""
         ...
