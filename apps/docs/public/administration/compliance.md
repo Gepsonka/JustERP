@@ -156,7 +156,9 @@ personal data, review them by hand when a data subject asks:
 - rendered PDFs in the file storage: a finished print shows the person as
   they were. What a print shows is kept nowhere else, and prints that wait are
   ended by the run,
-- outbox event payloads and pending uploads,
+- label print jobs that still wait, and rendered label files,
+- outbox event payloads, the worker's queue messages (also archived ones and
+  dead letters), and pending uploads,
 - soft-deleted rows: the scope only sees live documents, so personal
   data in soft-deleted rows is out of scope — hard-delete (or restore
   and re-run) when a request covers them.
