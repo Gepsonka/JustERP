@@ -7,7 +7,7 @@ whichever route it was sent to. Routes and modules need no check of their own.
 
 Bytes that are not text, such as an uploaded file, are none of its business.
 Text packed inside another text (the ``filters`` of a list, a page cursor) is
-checked where it is unpacked.
+checked for the same characters where it is unpacked (:mod:`erp_core.filters`).
 """
 
 from __future__ import annotations
@@ -18,12 +18,11 @@ from collections.abc import Iterator
 from typing import Any, Final
 
 from erp_core import errors
+from erp_core.filters import UNSTORABLE_TEXT
 from fastapi import Request
 from starlette.datastructures import FormData
 
 __all__ = ["refuse_unstorable_text"]
-
-_UNSTORABLE: Final = re.compile("[\x00\ud800-\udfff]")
 
 #: What a JSON body with such a character contains: its escape, or a NUL byte (as
 #: in UTF-16). Escapes of whole pairs match as well, so a hit is only a reason to look.
@@ -33,7 +32,7 @@ _SUSPECT: Final = re.compile(rb"\\u(?:0000|[dD][89a-fA-F])|\x00")
 async def refuse_unstorable_text(request: Request) -> None:
     """400 at the first text of the request that contains such a character."""
     for name, value in _texts_around_the_body(request):
-        if _UNSTORABLE.search(value):
+        if UNSTORABLE_TEXT.search(value):
             raise _refused(name)
     form = getattr(request, "_form", None)  # set when the route takes a form
     if isinstance(form, FormData):
@@ -43,12 +42,12 @@ async def refuse_unstorable_text(request: Request) -> None:
     else:
         texts = _json_texts(await request.body())
     for name, value in texts:
-        if _UNSTORABLE.search(value):
+        if UNSTORABLE_TEXT.search(value):
             raise _refused(name)
 
 
 def _refused(name: str) -> errors.ValidationError:
-    field = name if name and not _UNSTORABLE.search(name) else "body"
+    field = name if name and not UNSTORABLE_TEXT.search(name) else "body"
     message = "contains a character that can't be stored"
     return errors.ValidationError(
         f"Invalid request: {field} {message}",
