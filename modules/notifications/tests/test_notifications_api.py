@@ -17,6 +17,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any, Self
 from uuid import UUID
 
@@ -29,7 +30,7 @@ from erp_core import queue as job_queue
 from erp_core.data import TenantConnection
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
-from erp_core.identity import set_identity_directory
+from erp_core.identity import IdentityUser, set_identity_directory
 from erp_core.testing import (
     clear_module_enabled_cache,
     create_app,
@@ -1202,6 +1203,38 @@ async def test_an_email_to_somebody_without_an_address_goes_dead(
         )
     assert row is not None
     assert tuple(row) == ("dead", "no email address for this user")
+
+
+class _Smuggler(DatabaseIdentityDirectory):
+    """Knows an address that would add a header of its own."""
+
+    async def users(self, user_ids: Any) -> dict[UUID, IdentityUser]:
+        known = await super().users(user_ids)
+        return {
+            user_id: replace(user, email="a@test.example\r\nBcc: b@test.example")
+            for user_id, user in known.items()
+        }
+
+
+async def test_an_address_with_a_line_break_gets_nothing(
+    notify_seed: dict[str, Any], smtp_env: None
+) -> None:
+    tenant_id, seller_id = notify_seed["member"]["tenant_id"], notify_seed["seller_id"]
+    email_id = await _queued_email_id(tenant_id, seller_id)
+    set_identity_directory(_Smuggler())
+    try:
+        async with _EngineScope(tenant_id) as conn:
+            await send_email(_handler_ctx(tenant_id, conn), str(email_id))
+            row = await conn.fetchrow(
+                "SELECT status, to_email, last_error FROM notifications.notification_email"
+                " WHERE id = $1 AND tenant_id = $2",
+                email_id,
+                tenant_id,
+            )
+    finally:
+        set_identity_directory(DatabaseIdentityDirectory())
+    assert row is not None
+    assert tuple(row) == ("dead", "", "no email address for this user")
 
 
 async def test_send_email_permanent_refusal_goes_dead(

@@ -36,9 +36,12 @@ def test_worker_handler_is_discoverable() -> None:
     ]
     spec = handlers[0][0]
     assert spec.timeout_seconds == 300.0
-    # Rendering is handed to the worker through the outbox. The one job is the
-    # scheduled clean-up of prints that nothing ends.
-    assert [spec.name for spec, _fn in discover_jobs(jobs)] == ["printing.end_overdue_prints"]
+    # Rendering is handed to the worker through the outbox. The jobs are the
+    # scheduled clean-up of prints that nothing ends and of what failed ones left.
+    assert {spec.name for spec, _fn in discover_jobs(jobs)} == {
+        "printing.delete_leftovers",
+        "printing.end_overdue_prints",
+    }
 
 
 def test_router_paths_are_relative() -> None:

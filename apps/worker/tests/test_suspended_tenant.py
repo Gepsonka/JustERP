@@ -218,6 +218,13 @@ async def test_a_running_job_finishes_and_the_next_does_not_start(world: World) 
     assert left["tenant_id"] == str(world.shut)
 
 
+async def _dispatch_all(world: World) -> None:
+    """Dispatch as the worker does, for all tenants, until nothing more goes out."""
+    async with asyncio.timeout(PATIENCE):
+        while await dispatch_batch(world.admin):
+            pass
+
+
 async def test_events_wait_in_the_outbox(world: World) -> None:
     both = [world.open, world.shut]
     for tenant_id in both:
@@ -225,11 +232,11 @@ async def test_events_wait_in_the_outbox(world: World) -> None:
             "INSERT INTO events.outbox (tenant_id, event_type) VALUES ($1, 'crm.Customer.created')",
             tenant_id,
         )
-    await dispatch_batch(world.admin, tenant_ids=both)
+    await _dispatch_all(world)
     assert [body["tenant_id"] for body in await world.waiting("events")] == [str(world.open)]
 
     await world.set_status(world.shut, "active")
-    await dispatch_batch(world.admin, tenant_ids=both)
+    await _dispatch_all(world)
     assert {body["tenant_id"] for body in await world.waiting("events")} == {
         str(tenant_id) for tenant_id in both
     }
@@ -298,9 +305,28 @@ async def test_only_what_deletes_expired_things_runs_while_suspended() -> None:
         "compliance.purge_expired",
         "import_export.delete_expired_files",
         "notifications.prune",
+        "printing.delete_leftovers",
         "reporting.delete_expired_files",
         "webhooks.prune",
     }
+
+
+async def test_nothing_is_made_up_for_when_every_tenant_was_suspended(
+    world: World, schedules: ScheduleRegistry
+) -> None:
+    """Then nobody else's run says which minutes are over: the missed ones are written down."""
+    now = datetime(2026, 12, 27, 12, 0, tzinfo=UTC)
+
+    async def work_sent(minute: int) -> int:
+        at = now + timedelta(minutes=minute)
+        await run_tick(world.admin, schedules, now=at, tenant_ids=[world.shut])
+        sent = await world.waiting("default")
+        return len([body for body in sent if body["handler"] == "t397.work"])
+
+    assert [await work_sent(minute) for minute in range(3)] == [0, 0, 0]
+    await world.set_status(world.shut, "active")
+    assert await work_sent(2) == 0
+    assert await work_sent(3) == 1
 
 
 # --- ending the sessions of people who were put out -------------------------------------
@@ -311,10 +337,14 @@ class _Directory(DatabaseIdentityDirectory):
         super().__init__()
         self.ended: list[UUID] = []
         self.away = False
+        self.made = datetime.now(UTC)
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
+    async def revoke_sessions(self, user_id: UUID, *, before: datetime | None = None) -> int:
         if self.away:
             raise errors.IntegrationError("the sign-in service does not answer")
+        # Only what the person had when they were put out.
+        assert before is not None
+        assert self.made <= before <= datetime.now(UTC)
         self.ended.append(user_id)
         return 1
 
@@ -385,6 +415,18 @@ async def test_sessions_go_on_while_another_tenant_is_left(
     user_id = uuid.uuid4()
     await _member(world, world.shut, user_id, active=False)
     await _member(world, world.open, user_id, active=True)
+    async with _asked_to_end(world, user_id):
+        await _left(world, 0)
+    assert directory.ended == []
+
+
+async def test_sessions_go_on_while_a_suspended_tenant_is_left(
+    world: World, directory: _Directory
+) -> None:
+    """It may be reopened, and its page is where they are told so."""
+    user_id = uuid.uuid4()
+    await _member(world, world.open, user_id, active=False)
+    await _member(world, world.shut, user_id, active=True)
     async with _asked_to_end(world, user_id):
         await _left(world, 0)
     assert directory.ended == []
