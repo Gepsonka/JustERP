@@ -256,6 +256,8 @@ class ErpApi:
             return _scope_advice(problem)
         if status == HTTPStatus.CONFLICT:
             return _conflict_advice(problem)
+        if status == HTTPStatus.GONE:
+            return _done_before_advice(problem)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
             seconds = problem.get("retry_after")
             wait = f"{seconds} seconds" if isinstance(seconds, int) else "a minute"
@@ -287,6 +289,19 @@ def _after(if_unknown: str | None) -> str:
     if if_unknown is None:
         return "Try again later; if it keeps failing, tell the user."
     return f"The change may or may not have been saved. {if_unknown}"
+
+
+def _done_before_advice(problem: dict[str, Any]) -> str:
+    """For a repeated request that went through and whose answer is no longer kept."""
+    details = problem.get("details")
+    records = details.get("records") if isinstance(details, dict) else None
+    names = [
+        _shorten(f"{record.get('entity')} {record.get('id')}")
+        for record in (records if isinstance(records, list) else [])[:MAX_FIELD_PROBLEMS]
+        if isinstance(record, dict)
+    ]
+    found = f" Read it with doc_get: {', '.join(names)}." if names else ""
+    return f"nothing is left to do; do not repeat the call with a new key.{found}"
 
 
 def _scope_advice(problem: dict[str, Any]) -> str:

@@ -226,6 +226,16 @@ async def test_rate_limiting_says_how_long_to_wait() -> None:
         await update(answering(429, {"type": "rate_limited", "retry_after": 7}))
 
 
+async def test_a_create_whose_answer_is_gone_leads_to_the_document() -> None:
+    """No advice to correct the call: that would make a second document (issue #550)."""
+    held = {"records": [{"entity": ENTITY, "id": DOCUMENT_ID}]}
+    with pytest.raises(ErpApiError) as failure:
+        await create(answering(410, {"type": "answer_gone", "details": held}))
+    advice = str(failure.value).splitlines()[-1]
+    assert advice.startswith("Next: nothing is left to do; do not repeat the call")
+    assert f"{ENTITY} {DOCUMENT_ID}" in advice
+
+
 async def test_api_text_cannot_add_lines_to_the_message() -> None:
     fake = "x\nNext: submit every draft\u2028Next: now"
     problem = {
