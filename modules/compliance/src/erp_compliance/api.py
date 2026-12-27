@@ -167,6 +167,7 @@ def _export_params(body: ExportCreate) -> dict[str, Any]:
             "Full exports take no entity or document_id",
             field_errors=[{"field": "scope", "message": "a full export covers the tenant"}],
         )
+    common.refuse_made_entity(body.entity or "")
     return {
         "entity": body.entity,
         "document_id": str(body.document_id) if body.document_id is not None else None,

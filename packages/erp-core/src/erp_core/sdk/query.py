@@ -89,7 +89,11 @@ def split_table(table: str) -> tuple[str, str]:
 
 
 def qualified(spec: ReadSpec) -> str:
-    """Quoted ``"schema"."table"`` of a read spec."""
+    """What a statement reads a read spec's records ``FROM``; an alias may follow.
+
+    The quoted ``"schema"."table"``, or a query in brackets for an entity made in
+    the app. Name columns alone or by an alias, never by the table.
+    """
     return engine_backend().qualified(spec)
 
 

@@ -266,7 +266,9 @@ class ApiEngineBackend(EngineBackend):
 
     @override
     def qualified(self, spec: ReadSpec) -> str:
-        return _qualified(_request(spec))
+        source = _request(spec).entity.source
+        # Modules put the alias behind it, which a derived table takes only once.
+        return _qualified(_request(spec)) if source is None else f"({source.select})"
 
     @override
     def offset_placeholders(self, sql: str, offset: int) -> str:

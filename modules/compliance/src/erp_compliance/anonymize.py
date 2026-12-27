@@ -341,6 +341,7 @@ async def _resolve_ids(
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
     kind = scope.get("kind")
+    common.refuse_made_entity(str(scope.get("entity", "")))
     if kind == "document":
         entity_key = str(scope.get("entity", ""))
         try:

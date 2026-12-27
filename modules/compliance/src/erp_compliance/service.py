@@ -91,6 +91,8 @@ EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
         "webhook_subscription",
         "may carry signing secrets in its custom payload",
     ),
+    ("core", "record", "records of entities made in the app: not covered yet"),
+    ("core", "record_row", "rows of entities made in the app: not covered yet"),
     ("events", "outbox", "transient queue, not tenant data at rest"),
     ("events", "schedule_state", "transient worker state"),
     ("core", "platform_job", "platform-global operator surface, not tenant data"),
