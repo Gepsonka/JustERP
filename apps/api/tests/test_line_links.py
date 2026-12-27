@@ -14,7 +14,12 @@ from typing import Any
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_api.sdk_backend import ApiEngineBackend
+from erp_core import errors
+from erp_core.db import engine_transaction_for_job
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.registries import build_engine_registries
+from erp_core.sdk import EngineHandle
 from erp_core.testing import ID_SPELLINGS
 from test_child_tables import (
     ADMIN_DSN,
@@ -124,6 +129,21 @@ async def test_every_wrong_row_is_named(order_seed: dict[str, Any], link: Link) 
         "lines[0].source_line",
         "lines[3].source_line",
     ]
+
+
+async def test_the_check_without_a_write_names_a_wrong_row(
+    order_seed: dict[str, Any], link: Link
+) -> None:
+    await link(CHILD)
+    member = order_seed["member"]
+    registries = await build_engine_registries()
+    async with engine_transaction_for_job(tenant_id=member["tenant_id"]) as tx:
+        engine = EngineHandle(
+            tx, registries, member["tenant_id"], member["user_id"], ("Tenant Admin",)
+        )
+        with pytest.raises(errors.ValidationError) as raised:
+            await ApiEngineBackend().validate_document(engine, PARENT, _copy(str(uuid.uuid4())))
+    assert [problem["field"] for problem in raised.value.field_errors] == [COPIED[0]["field"]]
 
 
 @pytest.mark.parametrize("deleted", ["line", "document", "marked line"])
