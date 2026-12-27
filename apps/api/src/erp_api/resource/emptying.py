@@ -9,6 +9,10 @@ things stand against that:
   empty value of its type (0, off, no text), that is what empty means there;
   any other default says something nobody chose, so the field is refused too.
   The compiled metadata calls such a field ``needs_value``, for the form.
+
+A text that holds nothing but spaces is no value for a required field, nor for
+one whose default is a text: it counts as ``null`` there (issue #514). In any
+other field an empty text is a text.
 """
 
 from __future__ import annotations
@@ -37,8 +41,15 @@ NEEDS_VALUE_RESPONSE: Final[dict[str, Any]] = {
 def emptied_fields(spec: WriteSpec, body: Mapping[str, Any]) -> frozenset[str]:
     """The fields ``body`` empties."""
     return frozenset(
-        name for name, value in body.items() if value is None and name in spec.writable
+        name
+        for name, value in body.items()
+        if name in spec.writable
+        and (value is None or (name in spec.no_blank and isinstance(value, str) and _blank(value)))
     )
+
+
+def _blank(text: str) -> bool:
+    return not text.strip()
 
 
 def empty_values(spec: WriteSpec, emptied: Iterable[str]) -> dict[str, Any]:
@@ -51,9 +62,13 @@ def empty_values(spec: WriteSpec, emptied: Iterable[str]) -> dict[str, Any]:
     return values
 
 
-def still_empty(spec: WriteSpec, values: Mapping[str, Any], emptied: Iterable[str]) -> list[str]:
-    """The emptied fields that have no value, though their column needs one."""
-    return [name for name in emptied if name in spec.not_null and values.get(name) is None]
+def still_empty(spec: WriteSpec, values: Mapping[str, Any], names: Iterable[str]) -> list[str]:
+    """Those of ``names`` that have no value, though their column needs one.
+
+    An update asks for the fields it empties. A new document or row asks for
+    all of them, because one that was left out may have no default either.
+    """
+    return [name for name in names if name in spec.not_null and values.get(name) is None]
 
 
 def refuse_empty(spec: WriteSpec, names: Iterable[str]) -> None:

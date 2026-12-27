@@ -16,6 +16,7 @@ from erp_core.filters import (
     TREE_OPERATORS,
     FieldType,
     FilterError,
+    coerce_value,
     compile_filter,
     compile_to_sql,
 )
@@ -681,6 +682,7 @@ async def _compile_tree_leaf(
             f"{path}.value: {op!r} needs a document id or name, got {value!r}",
             path=path,
         )
+    coerce_value(value, "text", name=field_name)
     root_id = await _resolve_tree_anchor(
         engine, bundle=bundle, field_name=field_name, value=value, path=path
     )

@@ -133,6 +133,11 @@ def _parse_json_object(raw: str, *, what: str) -> dict[str, Any]:
             f"Invalid {what}: not valid JSON ({exc.msg})",
             field_errors=[{"field": what, "message": f"not valid JSON: {exc.msg}"}],
         ) from exc
+    except (ValueError, RecursionError) as exc:  # thousands of digits or levels
+        raise errors.ValidationError(
+            f"Invalid {what}: not readable",
+            field_errors=[{"field": what, "message": "a number or the nesting is too large"}],
+        ) from exc
     if not isinstance(parsed, dict):
         raise errors.ValidationError(
             f"Invalid {what}: must be a JSON object",

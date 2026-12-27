@@ -8,7 +8,7 @@ import {
   type LayoutNode,
   type WorkflowDefinition,
 } from "@justerp/engine";
-import type { StatusTone } from "@justerp/ui";
+import { formatFieldValue, type StatusTone } from "@justerp/ui";
 
 export interface ColumnSpec {
   field: string;
@@ -79,10 +79,16 @@ export function formatCellValue(value: unknown): string {
   return String(value);
 }
 
-/** Cell text of a field: the labels of its choices, any other value as it is. */
-export function displayValue(field: FieldDef | undefined, value: unknown): string {
-  if (typeof value === "string") return choiceLabel(field, value);
-  if (Array.isArray(value)) return value.map((item) => displayValue(field, item)).join(", ");
+/** Cell text of a field: choices by their label, moments in local time, the rest as it is. */
+export function displayValue(field: FieldDef | undefined, value: unknown, locale?: string): string {
+  if (typeof value === "string") {
+    return field?.type === "datetime"
+      ? formatFieldValue(field, value, { locale, yes: "", no: "" })
+      : choiceLabel(field, value);
+  }
+  if (Array.isArray(value)) {
+    return value.map((item) => displayValue(field, item, locale)).join(", ");
+  }
   return formatCellValue(value);
 }
 

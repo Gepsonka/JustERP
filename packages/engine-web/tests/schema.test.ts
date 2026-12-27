@@ -21,7 +21,20 @@ describe("buildZodSchema", () => {
     );
     expect(schema.safeParse({}).success).toBe(false);
     expect(schema.safeParse({ customer_name: "" }).success).toBe(false);
-    expect(schema.safeParse({ customer_name: "Acme" }).success).toBe(true);
+    expect(schema.safeParse({ customer_name: " \t\n" }).success).toBe(false);
+    expect(schema.safeParse({ customer_name: " Acme" }).data).toEqual({ customer_name: " Acme" });
+  });
+
+  it("leaves a blank required cell with a default to the server", () => {
+    const fields = [
+      { name: "kind", type: "data", required: true, default: "Sale" },
+      { name: "item", type: "data", required: true },
+    ];
+    const schema = buildZodSchema(
+      metaWith([{ name: "lines", type: "table", options: { fields } }]),
+    );
+    expect(schema.safeParse({ lines: [{ item: "x" }] }).success).toBe(true);
+    expect(schema.safeParse({ lines: [{ kind: "Sale", item: " " }] }).success).toBe(false);
   });
 
   it("accepts the deprecated entity alias", () => {

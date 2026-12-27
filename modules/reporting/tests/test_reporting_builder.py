@@ -431,6 +431,21 @@ async def test_builder_validation_rejects_shapes(seed: dict[str, Any]) -> None:
         {"fields": []},
         {"fields": ["widget_name"], "measures": [{"measure": "count"}]},
         {"fields": ["widget_name"], "group_by": "status", "measures": [{"measure": "nope"}]},
+        *(
+            {"fields": ["widget_name"], "group_by": "status", "measures": [measure]}
+            for measure in (
+                {"measure": ["count"]},
+                {"measure": {"a": 1}},
+                {"measure": None},
+                {"measure": "sum", "field": ["score"]},
+                {"measure": "sum", "field": {"a": 1}},
+                {"measure": "sum", "field": 7},
+            )
+        ),
+        *(
+            {"fields": ["widget_name"], "filters": {"field": "widget_name", "op": op, "value": v}}
+            for op, v in (("=", "a\x00b"), ("like", "a\\"))
+        ),
         {"fields": ["widget_name"], "limit": 0},
         {"fields": ["a.b.c"]},
     ]:

@@ -85,7 +85,8 @@ fields:
     type: data
     label: Fingerprint
     description: Stable hash of the statement row (import idempotency)
-    column: { nullable: false } # not `required`: a hook computes it for a manual line
+    server_default: true # a hook computes it for a manual line
+    column: { nullable: false }
 
 checks:
   - name: ck_bank_statement_line_amount

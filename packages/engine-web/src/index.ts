@@ -55,6 +55,7 @@ export {
   availableTransitions,
   cancelsByTransition,
   canEditInState,
+  editRolesOfState,
   lockedFieldsForState,
   placeInWorkflow,
   satisfiesCondition,
@@ -213,6 +214,7 @@ export { parseRealtimeHint } from "./realtime.js";
 export type { RealtimeHint } from "./realtime.js";
 export { choiceLabel, choiceList } from "./choices.js";
 export { buildZodSchema, needsValue } from "./schema.js";
+export { fromLocalInput, parseMoment, startOfLocalDay, toLocalInput } from "./moments.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, createApiClient, newIdempotencyKey } from "./api-client.js";
 export type {

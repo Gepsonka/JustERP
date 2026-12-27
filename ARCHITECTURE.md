@@ -1061,7 +1061,7 @@ Hooks let a module react to **another module's** entity without touching its con
 **Events (in order for a create + submit):**
 
 ```
-before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+before_validate -> validate -> lock_sources -> before_insert -> [INSERT] -> after_insert
 before_transition (every workflow step, before its condition)
 before_submit -> on_submit
 before_cancel -> on_cancel
@@ -1233,7 +1233,7 @@ See Section 14.
  7. Defaults       Apply field defaults and customization defaults
  8. Controller     before_validate -> validate (owner + mixins), plus registered hooks
  9. Links          Verify link targets exist and are visible to the user
-10. Controller     before_insert
+10. Controller     lock_sources (hooks only: locks what the rows refer to), before_insert
 11. Naming         Allocate name from naming series (row-locked counter), after every lock a hook takes
 12. Write          INSERT parent + child rows (tenant_id from the request; composite keys apply)
 13. Controller     after_insert

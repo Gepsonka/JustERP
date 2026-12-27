@@ -11,6 +11,8 @@ transaction; ``?atomic=false`` isolates each item in a savepoint and
 returns per-item results, with failures reported in the same
 ``{type, title, errors}`` shape the single endpoints use, plus the item
 index. Optimistic locking (``version``) applies to updates item by item.
+Creates take the locks of all items before the first one
+(:mod:`erp_api.resource.batch_locks`).
 """
 
 from __future__ import annotations
@@ -22,6 +24,7 @@ from erp_core import errors
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
 
+from erp_api.resource.batch_locks import lock_new_documents
 from erp_api.resource.common import _check_entity_key
 from erp_api.resource.write import create_document, patch_document
 
@@ -108,6 +111,10 @@ async def bulk_write(
                     ),
                 }
             ],
+        )
+    if mode == "create":
+        await lock_new_documents(
+            engine, entity_key, [item for item in items if isinstance(item, dict)]
         )
     if atomic:
         documents = [

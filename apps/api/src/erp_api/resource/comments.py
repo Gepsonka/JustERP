@@ -31,8 +31,6 @@ and mentions still work and no notification row is created (``ARCHITECTURE.md``
 
 from __future__ import annotations
 
-import base64
-import binascii
 import json
 from collections.abc import Mapping, Sequence
 from dataclasses import replace
@@ -41,8 +39,10 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors, naming
+from erp_core.cursors import decode_time_cursor, encode_time_cursor
 from erp_core.data import NOW, Increment, insert, update
 from erp_core.engine import EngineHandle
+from erp_core.filters import coerce_value
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import emit_event
 from erp_core.permissions import PermissionStore, forbidden
@@ -74,27 +74,6 @@ _MENTIONABLE_LIMIT_MAX = 20
 # itself never exceeds _MENTIONABLE_LIMIT_MAX.
 
 _ADMIN_ROLE = "Tenant Admin"
-
-
-# ---------------------------------------------------------------------------
-# Keyset cursor (wire-compatible with the timeline cursor)
-# ---------------------------------------------------------------------------
-def _encode_comment_cursor(at: datetime, row_id: UUID) -> str:
-    """Encode a ``(created_at, id)`` page position (same shape as timeline)."""
-    payload = json.dumps({"at": at.isoformat(), "id": str(row_id)}).encode()
-    return base64.urlsafe_b64encode(payload).decode()
-
-
-def _decode_comment_cursor(cursor: str) -> tuple[datetime, UUID]:
-    """Decode a page cursor; 400 when it is not decodable."""
-    try:
-        payload = json.loads(base64.urlsafe_b64decode(cursor.encode()).decode())
-        return datetime.fromisoformat(payload["at"]), UUID(str(payload["id"]))
-    except (ValueError, KeyError, TypeError, binascii.Error) as exc:
-        raise errors.ValidationError(
-            "Invalid cursor: not decodable",
-            field_errors=[{"field": "cursor", "message": "cursor is not decodable"}],
-        ) from exc
 
 
 # ---------------------------------------------------------------------------
@@ -340,6 +319,7 @@ async def list_mentionable(
             "Invalid q: must be at most 200 characters",
             field_errors=[{"field": "q", "message": "must be at most 200 characters"}],
         )
+    coerce_value(needle, "text", name="q")
     bundle = await _assert_comment_target(engine, entity_key, document_id)
     pattern = f"%{needle}%" if needle != "" else None
     rows = await engine.tx.connection.fetch(
@@ -503,7 +483,7 @@ async def list_comments(
         )
     since: tuple[datetime, UUID] | None = None
     if cursor is not None:
-        since = _decode_comment_cursor(cursor)
+        since = decode_time_cursor(cursor)
     await _assert_comment_target(engine, entity_key, document_id)
 
     rows = await engine.tx.connection.fetch(
@@ -523,7 +503,7 @@ async def list_comments(
     labels = await _actor_labels(engine, author_ids)
     items = [_comment_item(row, author_label=_clean_label(labels, row)) for row in rows[:limit]]
     next_cursor = (
-        _encode_comment_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["id"])
+        encode_time_cursor(rows[limit - 1]["created_at"], rows[limit - 1]["id"])
         if len(rows) > limit
         else None
     )

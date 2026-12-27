@@ -75,6 +75,8 @@ Surface:
 - **files of records** (since 1.14.0) — :mod:`erp_core.sdk.files`: what the
   caller may take away as a file, cells that are safe in a spreadsheet, and
   how an anonymization finds the files;
+- **several documents in one request** (since 1.15.0) — the hook
+  ``lock_sources`` (:mod:`erp_core.hooks`) and :func:`lock_new_documents`;
 - **stored custom values** (since 1.16.0) —
   :func:`erp_core.sdk.query.row_to_document` takes the entity's spec as its
   second argument, because a value that does not fit its field's type is
@@ -93,7 +95,7 @@ unit tests swap the documents half for the in-memory double in
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from erp_core import errors
@@ -222,6 +224,7 @@ __all__ = [
     "insert_many",
     "list_documents",
     "live_custom_fields",
+    "lock_new_documents",
     "lock_records",
     "member_emails",
     "patch_document",
@@ -292,6 +295,19 @@ async def create_document(
 ) -> dict[str, Any]:
     """Create one document through the full write lifecycle; return it as stored."""
     return await document_backend().create_document(engine, entity_key, values)
+
+
+async def lock_new_documents(
+    engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+) -> None:
+    """Take the locks that creating ``documents`` will need, before the first one.
+
+    For a request that creates several documents of one entity: otherwise it
+    can deadlock with other requests over the rows they bill or deliver and a
+    gap-free number. Call it with the same values as :func:`create_document`.
+    A document that cannot be created is refused by its create, not here.
+    """
+    await document_backend().lock_new_documents(engine, entity_key, documents)
 
 
 async def patch_document(
