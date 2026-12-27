@@ -1,7 +1,7 @@
 # ADR-0016: records of entities made in the app share one partitioned table
 
 - Date: 2026-12-27
-- Status: proposed
+- Status: accepted
 - Deciders: maintainer (epic #567: users create entities in the app); storage, implementation (issue #564)
 - Supersedes: none
 - Superseded by: none
@@ -31,8 +31,18 @@ daily may take over a second with 200,000 records in one entity.
    fields: `text_1`…, `number_1`…, `date_1`…, `moment_1`…, `link_1`…. The applied
    definition says which field has which column. Each column has one index
    `(tenant_id, entity_id, <column>, id)` without empty values, so the number
-   of indexes is fixed, whatever companies create. `custom` stays the truth; the
-   write layer fills the copies in the same statement.
+   of indexes is fixed, whatever companies create.
+   - **`custom` stays the truth.** One place in the write layer fills the copies, in the
+     same statement, for every write: forms, imports, anonymization, the clearing
+     of removed fields and undo. Only filters, sorts and the unique check use copies;
+     a record is always shown from `custom`. A nightly job, and
+     `erp records check`, compare the two, report differences and repair them from `custom`.
+   - **The engine chooses the fields** that get a copy, by what they are used for:
+     unique, link, list, filter, title and search, in this order. Administrators do not see
+     columns. When the columns of a kind are used up, the check of a draft says that
+     filtering by the further fields is slower.
+   - **A filter uses a copy only when it is complete.** Until the background fill has
+     ended, the field is read from `custom`, so no list shows wrong records meanwhile.
    - A field gets a free column of its kind when it is first applied. It has no
      values then, so there is nothing to copy. Only a field that gets its column
      later is filled in the background, 1,000 records at a time, and is read
@@ -154,6 +164,34 @@ Medians of nine runs after a first one, planning included.
   compiler does not know them, and `erp db check` has to.
 - Links from entities made in the app have no foreign key; the engine checks them, as it
   does for modules that are only used (`uses`).
+
+## When to decide again
+
+- **One entity grows past about five million records**, or a company fills most of its
+  partition: measure whether its lists and reports still answer in a second.
+- **Companies often run out of copies.** More columns are a migration; if most entities
+  need more than twice as many, copies as rows of a second table are the next step.
+- **The hosted service has fewer than about a hundred companies per database.** Then
+  tables of their own cost little.
+- **Writes become the bottleneck:** a change writes about three times as much
+  to the write-ahead log as with `custom` alone.
+
+### Moving one very large entity to a table of its own
+
+Code reads an entity through the source in its compiled definition (decision 4), so
+only that source changes. An operator would:
+
+1. write the entity as a module with
+   [`python_source`](0015-definitions-in-python.md) and create its table with
+   `erp db revision`;
+2. copy the records in batches, with their ids, while people go on working, and copy again
+   what has changed since;
+3. stop writes to the entity for a moment, copy the rest, and switch the definition
+   to the new table in the same transaction.
+
+Ids stay, so links, comments, files and the history stay valid. The key of the
+entity changes from `custom.<Name>` to the module's, and the places that store keys
+have to follow. None of this is built.
 
 ## Open questions
 
