@@ -324,7 +324,7 @@ async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContex
     # Admin rights stop at blocked modules too (issue #92).
     await require_module_allowed(
         tx,
-        PermissionStore(),
+        PermissionStore.for_context(ctx),
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         entity_key=entity,
@@ -347,7 +347,7 @@ async def _compiled_for_customization(
 
 
 async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
-    store = PermissionStore()
+    store = PermissionStore.for_context(ctx)
     await require_module_allowed(
         tx,
         store,
