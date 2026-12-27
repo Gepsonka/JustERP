@@ -702,7 +702,6 @@
   "custom.fields.name_min": "Legalább 2 karaktert használjon.",
   "custom.fields.name_pattern": "Kisbetűk, számjegyek és aláhúzásjelek; betűvel kell kezdődnie.",
   "custom.fields.name_placeholder": "loyalty_tier",
-  "custom.fields.name_taken": "Rejtve: egy modulnak már van ilyen nevű mezője. Az értékek megmaradnak.",
   "custom.fields.options": "Lehetőségek (soronként egy)",
   "custom.fields.options_placeholder": "Bronz\nEzüst\nArany",
   "custom.fields.orphaned": "Árva – {reason} – lásd a Felülbírálások lapot",

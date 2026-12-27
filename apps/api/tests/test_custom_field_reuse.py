@@ -10,7 +10,6 @@ import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
-from uuid import UUID
 
 import httpx
 import pytest
@@ -328,12 +327,10 @@ async def test_two_people_create_the_same_field_at_once(
     assert (await _request(app, "GET", RESOURCE)).status_code == 200
 
 
-async def test_a_module_that_brings_the_name_takes_it_over(
-    app: FastAPI, seed: dict[str, Any]
-) -> None:
-    """The record type stays usable; the tenant's field is hidden and can be deleted."""
+async def test_a_modules_new_column_does_not_show_the_deleted_fields_value(app: FastAPI) -> None:
     await _field(app, "int")
     document = await _widget(app, "Older", grade=5)
+    await _delete(app)
     admin = await _admin()
     try:
         await admin.execute("ALTER TABLE t99.widget ADD COLUMN grade text")
@@ -347,14 +344,6 @@ async def test_a_module_that_brings_the_name_takes_it_over(
         shown = await _request(app, "GET", f"{RESOURCE}/{document['id']}")
         assert shown.status_code == 200, shown.text
         assert shown.json()["grade"] is None
-        assert (await _request(app, "GET", FIELDS)).json()[0]["orphaned"] is True
-        owned = await custom_fields.live_custom_fields(
-            admin, tenant_id=UUID(str(seed["tenant_a"]["tenant_id"])), entity_key=ENTITY
-        )
-        assert owned == {}  # nothing shows the value, so an anonymization removes it
-        assert (await _create(app, "int")).status_code == 400
-        await _delete(app)
-        assert (await _request(app, "GET", FIELDS)).json() == []
     finally:
         await admin.execute(
             "DELETE FROM meta.field WHERE entity_key = $1 AND fieldname = 'grade'", ENTITY

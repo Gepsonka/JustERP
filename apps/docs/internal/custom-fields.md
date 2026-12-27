@@ -67,9 +67,8 @@ the routes below, _Discard_ for a customization, and the configuration apply.
   document and may want the same rows next, which would be a deadlock.
 - The unique index `uq_customization_custom_field_name` allows one field of a name
   per tenant and entity. `one_field_per_name` turns its violation into the usual 400.
-- A module's field wins over a tenant's field of the same name: the compiler
-  leaves the tenant's out, and the list of fields marks it `orphaned`. A column also
-  wins over a value of its name in `custom`.
+- A column wins over a value of its name in `custom`: the value is from a deleted
+  field, before a module brought the column.
 - An entity with a `ledger` block takes no custom fields: `post_entries` knows none,
   and entries are never updated, so values could be neither set nor cleared.
 

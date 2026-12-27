@@ -344,9 +344,8 @@ async def list_custom_fields(
     entity: str, ctx: CurrentContext, tx: TransactionContext
 ) -> list[CustomFieldResponse]:
     """Return this tenant's custom fields for ``entity`` (§6.5, §8)."""
-    document = await _compiled_for_customization(entity, ctx, tx)
+    await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
-    taken = {field.name for field in document.fields if field.module != "tenant"}
     rows = await tx.connection.fetch(
         "select payload, is_orphaned from meta.customization"
         " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at, id",
@@ -358,9 +357,7 @@ async def list_custom_fields(
     for row in rows:
         payload = _coerce_payload(row["payload"])
         if payload is not None:
-            # A module that brings a field of this name has taken its place.
-            orphaned = bool(row["is_orphaned"]) or payload.get("name") in taken
-            fields.append(_payload_to_response(payload, orphaned=orphaned))
+            fields.append(_payload_to_response(payload, orphaned=bool(row["is_orphaned"])))
     return fields
 
 

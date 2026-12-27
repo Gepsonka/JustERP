@@ -46,7 +46,7 @@ from erp_core.data.writes import (
     update_where,
     upsert,
 )
-from erp_core.db import EngineConnection, EngineTransaction
+from erp_core.db import EngineConnection
 from erp_core.store import _qualified, _split_table
 from erp_core.tables import DELETED_CUSTOM_FIELD
 
@@ -196,26 +196,17 @@ async def live_custom_fields(
 
     A stored value under any other name belongs to a deleted field, and so does
     one in the history that is older than the field of its name. ``None`` is a
-    field of a module, which was there from the start. A tenant's field whose
-    name a module took is not among them: nothing shows its values.
+    field of a module, which was there from the start.
     """
-    from erp_core.metadata.compiler import get_compiled_entity
-
-    document, _etag = await get_compiled_entity(
-        EngineTransaction(connection), tenant_id=tenant_id, entity_key=entity_key
-    )
     rows = await connection.fetch(
-        "SELECT payload ->> 'name' AS name, created_at FROM meta.customization"
+        "SELECT fieldname AS name, NULL::timestamptz AS since FROM meta.field"
+        " WHERE entity_key = $2 AND storage = 'custom' AND is_active"
+        " UNION ALL SELECT payload ->> 'name', created_at FROM meta.customization"
         " WHERE target = $2 AND kind = 'custom_field' AND tenant_id = $1",
         tenant_id,
         entity_key,
     )
-    since = {str(row["name"]): row["created_at"] for row in rows}
-    return {
-        field.name: since.get(field.name) if field.module == "tenant" else None
-        for field in document.fields
-        if field.storage == "custom"
-    }
+    return {str(row["name"]): row["since"] for row in rows}
 
 
 async def old_values(

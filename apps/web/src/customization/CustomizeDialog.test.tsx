@@ -340,14 +340,6 @@ describe("old values of a deactivated field", () => {
     await waitFor(() => expect(deactivate).toHaveFocus());
   });
 
-  it("says that a module's field has taken the name", async () => {
-    const user = userEvent.setup();
-    useFieldBackend([{ ...tierField, orphaned: true }]);
-    renderDialog();
-    await user.click(await screen.findByRole("tab", { name: /Fields \(1\)/ }));
-    expect(screen.getByText(/a module now has a field with this name/)).toBeVisible();
-  });
-
   it("is quiet about the name of a field that exists", async () => {
     const user = userEvent.setup();
     useFieldBackend([tierField], { records: 3, deleted_type: null, clearing: false });

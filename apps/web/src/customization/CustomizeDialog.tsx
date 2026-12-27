@@ -175,11 +175,6 @@ export function CustomizeDialog({
                           {field.name} · {field.type}
                           {field.required ? t("custom.dialog.required_suffix") : ""}
                         </p>
-                        {field.orphaned === true && (
-                          <p className="text-xs text-destructive">
-                            {t("custom.fields.name_taken")}
-                          </p>
-                        )}
                       </div>
                       <Button
                         type="button"

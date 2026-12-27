@@ -72,12 +72,6 @@ Clearing gives each record a new version. If somebody has such a record open at
 that moment, saving it says that the record has changed: they reload it and
 save again.
 
-## When a module brings the same name
-
-A module that you enable or upgrade can have a field with the name of one of
-yours. The module's field is shown then. Yours is hidden, the **Fields** tab says
-so, and its values are kept: deactivate it, and add a field with another name.
-
 ## Limits
 
 - Ledgers, such as G/L entries and stock ledger entries, cannot have custom
