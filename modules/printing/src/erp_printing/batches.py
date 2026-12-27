@@ -52,6 +52,7 @@ async def emit_batch_requested(connection: Any, *, tenant_id: UUID, batch_id: UU
         tenant_id=tenant_id,
         event_type=BATCH_EVENT_TYPE,
         payload={"batch_id": str(batch_id)},
+        records=(),
         entity_key="printing.PrintBatch",
         document_id=batch_id,
     )

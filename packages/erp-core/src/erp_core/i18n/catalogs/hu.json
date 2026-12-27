@@ -139,6 +139,8 @@
   "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right} jogosultsága ({entity}).",
   "error.code.conflict": "A módosítás ütközik a jelenlegi adatokkal.",
   "error.code.answer_gone": "Ez már elsőre sikerült, ezért nem történt meg újra. A válaszát már nem őrizzük.",
+  "error.code.content_gone": "A küldemény tartalmát eltávolítottuk, mert a rekordját anonimizálták vagy kiürítették, ezért nem küldhető el újra.",
+  "copies.removed": "A tartalmat eltávolítottuk, mert egy benne szereplő rekordot anonimizáltak vagy kiürítettek.",
   "error.code.sign_in_unavailable": "A bejelentkezési szolgáltatás most nem érhető el, ezért semmi sem történt. Próbálja újra kis idő múlva.",
   "error.code.duplicate": "Ez a(z) {field} már használatban van.",
   "error.code.stale_version": "A rekord megváltozott a megnyitás óta. Töltse újra, majd próbálja újra.",

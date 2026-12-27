@@ -19,7 +19,8 @@ from erp_api import idempotency
 from erp_api.idempotency import StoredReplay, claim_idempotency_key, complete_idempotency_key
 from erp_api.resource.replays import records_in
 from erp_core import data
-from erp_core.kernel.stored_answers import ANY_RECORD, forget_erased_answers, record_name
+from erp_core.kernel.erasures import ANY_RECORD, record_name
+from erp_core.kernel.record_copies import forget_copies
 from pilot_fixture import ADMIN_DSN, api_request, create
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
@@ -65,9 +66,7 @@ async def connections() -> AsyncIterator[tuple[asyncpg.Connection, asyncpg.Conne
 
 
 async def erase(world: AccountWorld, connection: asyncpg.Connection) -> int:
-    return await forget_erased_answers(
-        connection, tenant_id=world.tenant_id, records={ORDER: [SUBJECT]}
-    )
+    return await forget_copies(connection, tenant_id=world.tenant_id, records={ORDER: [SUBJECT]})
 
 
 async def test_an_anonymization_waits_for_an_answer_that_is_being_stored(

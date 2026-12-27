@@ -731,6 +731,7 @@ async def announce_new_steps(
             tenant_id=row["tenant_id"],
             event_type=WORKFLOW_STEPS_EVENT,
             payload={"entity": entity, "steps": steps},
+            records=(),
         )
         announced.append({"tenant_id": str(row["tenant_id"]), "target": entity, "steps": steps})
     return announced
@@ -839,6 +840,7 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
                     tenant_id=row["tenant_id"],
                     event_type=WORKFLOW_INVALID_EVENT,
                     payload={"entity": entity_key, "reason": reason, "problem": asdict(problem)},
+                    records=(),
                 )
         elif reason is None and flagged:
             await update(

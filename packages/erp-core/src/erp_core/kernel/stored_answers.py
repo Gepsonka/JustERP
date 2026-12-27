@@ -4,60 +4,53 @@ The API keeps the answer to a request with an ``Idempotency-Key`` in
 ``core.idempotency_key``, to give it again when the request is repeated. Such an
 answer is a copy of records, so it must not outlive an anonymization of them:
 
-- every answer names the records it holds when it is stored (:func:`record_name`).
-  Rows are named through their document. :data:`ANY_RECORD` stands for texts that
-  may quote any record, such as the messages of failed bulk items;
-- :func:`forget_answers` empties the answers that hold given records. The body
+- every answer names the records it holds when it is stored
+  (:func:`~erp_core.kernel.erasures.record_name`). Rows are named through their
+  document. :data:`~erp_core.kernel.erasures.ANY_RECORD` stands for texts that may
+  quote any record, such as the messages of failed bulk items;
+- :func:`~erp_core.kernel.record_copies.forget_copies` empties the answers that hold
+  anonymized records, and :func:`forget_answers` those of one record. The body
   goes, and so does the fingerprint: it is a hash of the request, and whoever has
   it could try out names. The key stays used, so a repeated request is never
   carried out a second time.
 
-**Requests under way.** A request may read a record before an anonymization and
-store its answer after it. :func:`forget_erased_answers` therefore counts the
-tenant's anonymizations in ``core.tenant.erasures``. A request notes the count
-when it claims its key (:func:`erasures_so_far`) and compares it when it stores
-the answer (:func:`may_keep_answer`). If there was an anonymization in between,
-or one is at this point right now, only the fact that the request went through is
-stored. Nobody waits for the anonymization: the request skips a locked count, and
-the anonymization waits only for requests that are about to commit.
+A request notes the number of anonymizations when it claims its key, and stores only
+the fact that it went through if there was one since (:func:`may_keep_answer`).
 """
 
 from __future__ import annotations
 
-from collections.abc import Collection, Mapping
+import json
+from collections.abc import Collection
 from typing import Any, Final
 from uuid import UUID
 
-from erp_core.data import Increment, InRows, raw_write, update, update_where
-from erp_core.kernel.record_locks import documents_of
-from erp_core.tables import IDEMPOTENCY_KEY, TENANT
+from erp_core.data import InRows, raw_write, update_where
+from erp_core.kernel.erasures import no_erasure_since, record_name
+from erp_core.tables import IDEMPOTENCY_KEY
 
 __all__ = [
-    "ANY_RECORD",
+    "OF_ENTITIES",
+    "as_json_key",
     "delete_expired_answers",
-    "erasures_so_far",
+    "empty_answers",
+    "empty_answers_with_field",
     "forget_answers",
-    "forget_erased_answers",
     "may_keep_answer",
-    "record_name",
 ]
 
-#: Names every record, for an answer with texts that may quote any of them.
-ANY_RECORD: Final = "*"
+#: SQL: the copy names a record of the entities ``$2``, or any record.
+OF_ENTITIES: Final = (
+    "EXISTS (SELECT 1 FROM unnest(records) AS held"
+    " WHERE split_part(held, ':', 1) = ANY($2::text[] || '*'::text))"
+)
 
 _KEYS_PER_UPDATE: Final = 1000
 
 
-def record_name(entity_key: str, record_id: UUID | str) -> str:
-    """How a stored answer names a record."""
-    return f"{entity_key}:{record_id}"
-
-
-async def erasures_so_far(connection: Any, *, tenant_id: UUID) -> int:
-    """How many anonymizations the tenant has had; read it before any record."""
-    return int(
-        await connection.fetchval("SELECT erasures FROM core.tenant WHERE id = $1", tenant_id)
-    )
+def as_json_key(field: str) -> str:
+    """How a value of ``field`` shows in the text of a ``jsonb`` column."""
+    return f"{json.dumps(field)}:"
 
 
 async def may_keep_answer(connection: Any, *, tenant_id: UUID, user_id: UUID, key: str) -> bool:
@@ -72,43 +65,46 @@ async def may_keep_answer(connection: Any, *, tenant_id: UUID, user_id: UUID, ke
         user_id,
         key,
     )
-    now = await connection.fetchval(
-        "SELECT erasures FROM core.tenant WHERE id = $1 FOR SHARE SKIP LOCKED", tenant_id
+    return before is not None and await no_erasure_since(
+        connection, tenant_id=tenant_id, before=before
     )
-    return now is not None and now == before
-
-
-async def forget_erased_answers(
-    connection: Any, *, tenant_id: UUID, records: Mapping[str, Collection[UUID]]
-) -> int:
-    """Empty the stored answers that hold ``records`` (ids by entity), which were anonymized.
-
-    Call it in the transaction of the anonymization, after its last change to a
-    record and as late as possible: requests that store an answer from here to
-    the commit keep none. Everybody's answers go, also those that hold other
-    records too. Returns their number.
-    """
-    await update(connection, TENANT, tenant_id, {"erasures": Increment(1)})
-    documents = await documents_of(connection, tenant_id=tenant_id, records=records)
-    names = [record_name(entity, item) for entity, ids in documents.items() for item in ids]
-    return await _forget(connection, tenant_id, [*names, ANY_RECORD])
 
 
 async def forget_answers(
     connection: Any, *, tenant_id: UUID, entity_key: str, record_id: UUID
 ) -> int:
     """Empty the stored answers that hold one record, whose content the caller has replaced."""
-    return await _forget(connection, tenant_id, [record_name(entity_key, record_id)])
+    return await empty_answers(
+        connection, tenant_id=tenant_id, names=[record_name(entity_key, record_id)]
+    )
 
 
-async def _forget(connection: Any, tenant_id: UUID, names: list[str]) -> int:
+async def empty_answers(connection: Any, *, tenant_id: UUID, names: list[str]) -> int:
+    """Empty the stored answers that hold a record of ``names``; their number."""
+    return await _empty(connection, tenant_id, "records && $2::text[]", names)
+
+
+async def empty_answers_with_field(
+    connection: Any, *, tenant_id: UUID, entities: Collection[str], field: str
+) -> int:
+    """Empty the stored answers of ``entities`` that have a value under ``field``."""
+    return await _empty(
+        connection,
+        tenant_id,
+        f"{OF_ENTITIES} AND strpos(response_body::text, $3) > 0",
+        list(entities),
+        as_json_key(field),
+    )
+
+
+async def _empty(connection: Any, tenant_id: UUID, condition: str, *arguments: Any) -> int:
     # One order for everybody who empties several: two of them could wait for each other.
     held = await connection.fetch(
-        "SELECT user_id, key FROM core.idempotency_key"
-        " WHERE tenant_id = $1 AND records && $2::text[] AND response_body IS NOT NULL"
+        "SELECT user_id, key FROM core.idempotency_key"  # noqa: S608 fixed conditions
+        f" WHERE tenant_id = $1 AND response_body IS NOT NULL AND {condition}"
         " ORDER BY user_id, key FOR UPDATE",
         tenant_id,
-        names,
+        *arguments,
     )
     keys = [(row["user_id"], row["key"]) for row in held]
     for start in range(0, len(keys), _KEYS_PER_UPDATE):

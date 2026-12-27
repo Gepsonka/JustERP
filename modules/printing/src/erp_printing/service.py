@@ -599,6 +599,7 @@ async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUI
         tenant_id=tenant_id,
         event_type=RENDER_EVENT_TYPE,
         payload={"job_id": str(job_id)},
+        records=(),
         entity_key="printing.PrintJob",
         document_id=job_id,
     )

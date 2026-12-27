@@ -8,7 +8,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.engine import EngineHandle
-from erp_core.kernel.stored_answers import record_name
+from erp_core.kernel.erasures import record_name
 from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse, Response

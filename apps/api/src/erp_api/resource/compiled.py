@@ -14,6 +14,7 @@ from erp_core.data import Table, insert, insert_many
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import compile_filter, compile_to_sql
+from erp_core.kernel.erasures import record_name
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.outbox import publish_outbox
 from erp_core.permissions import (
@@ -678,6 +679,7 @@ async def _insert_outbox(
             "entity_key": entity_key,
             "document_id": document_id,
             "payload": json.dumps(payload, default=_json_default),
+            "records": [record_name(entity_key, document_id)],
         },
         tenant_id=tenant_id,
     )

@@ -21,7 +21,7 @@ import inspect
 import logging
 import os
 import threading
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable, Collection, Mapping
 from contextlib import asynccontextmanager, suppress
 from typing import TYPE_CHECKING, Any, Final, Literal
 from uuid import UUID
@@ -294,11 +294,13 @@ class EngineTransaction:
         *,
         entity_key: str | None = None,
         document_id: UUID | None = None,
+        records: Collection[str] | None = None,
     ) -> UUID:
         """Write one outbox row in this transaction (ARCHITECTURE.md §13.1).
 
         The row is dispatched only if the transaction commits; a rollback
         discards it. Returns the row id (the ``event_id`` for idempotency).
+        ``records`` as in :func:`~erp_core.outbox.emit_event`.
         """
         tenant_id = self._tenant_id
         if tenant_id is None:
@@ -310,6 +312,7 @@ class EngineTransaction:
             payload=payload,
             entity_key=entity_key,
             document_id=document_id,
+            records=records,
         )
 
     async def _run_after_commit(self) -> None:

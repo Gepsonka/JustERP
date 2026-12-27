@@ -496,6 +496,7 @@ async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, ok: bool, message: 
                     "batch_id": str(claimed.id),
                 },
                 recipients=[str(claimed.row["requested_by"])],
+                records=(),
                 channels=["in_app"],
                 fallback="skip",
             )

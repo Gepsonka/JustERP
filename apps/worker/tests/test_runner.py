@@ -19,6 +19,7 @@ import logging
 import os
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 from uuid import UUID
@@ -42,7 +43,10 @@ from erp_core.events import (
     WorkerEvent,
 )
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
+from erp_core.kernel.record_copies import ERROR_REMOVED, forget_copies
+from erp_core.outbox import emit_event
 from erp_worker import runner
+from erp_worker.dispatcher import dispatch_batch
 from erp_worker.runner import (
     DetachedContext,
     HandlerContext,
@@ -250,7 +254,6 @@ def _event_body(tenant_id: UUID, event_id: UUID, event_type: str) -> dict[str, A
         "event_id": str(event_id),
         "tenant_id": str(tenant_id),
         "event_type": event_type,
-        "payload": {"order": "1"},
     }
 
 
@@ -339,6 +342,171 @@ async def test_retry_then_succeed_runs_side_effect_once(
     await _process_msg(worker, engine_pool, "events", redeliver_id, redeliver_body, handlers, jobs)
     assert [c for c in calls if c.startswith("ran:")] == [f"ran:{event_id}"]
     assert await seed.table_bodies("events") == []
+
+
+@dataclass
+class StoredEvent:
+    """An event about a record, with its payload in the outbox and a message in the queue."""
+
+    seed: RunnerSeed
+    admin: asyncpg.Connection
+    tenant_id: UUID
+    record_id: UUID
+    event_id: UUID
+    values: dict[str, Any]
+    handlers: EventHandlerRegistry = field(default_factory=EventHandlerRegistry)
+    jobs: JobRegistry = field(default_factory=JobRegistry)
+
+    def on_event(self, fn: Callable[..., Awaitable[object]]) -> None:
+        """Have ``fn`` handle the event, with a single attempt."""
+        self.handlers.register(EventHandlerSpec("t568.Person.updated", max_attempts=1), fn)
+
+    async def anonymize(self) -> int:
+        async with self.admin.transaction():
+            return await forget_copies(
+                self.admin, tenant_id=self.tenant_id, records={"t568.Person": [self.record_id]}
+            )
+
+    async def deliver(self, worker: asyncpg.Connection, pool: asyncpg.Pool) -> None:
+        """Process the only message there is, whatever brought it there."""
+        msg_id, body = await _only_msg(self.seed, "events")
+        await _process_msg(worker, pool, "events", msg_id, body, self.handlers, self.jobs)
+
+
+@pytest_asyncio.fixture
+async def stored(seed: RunnerSeed, admin: asyncpg.Connection) -> AsyncIterator[StoredEvent]:
+    tenant_id = await seed.make_real_tenant()
+    record_id, values = uuid.uuid4(), {"values": {"email": "old-568@example.com"}}
+    event_id = await emit_event(
+        admin,
+        tenant_id=tenant_id,
+        event_type="t568.Person.updated",
+        payload=values,
+        entity_key="t568.Person",
+        document_id=record_id,
+    )
+    await dispatch_batch(admin, tenant_ids=[tenant_id])
+    yield StoredEvent(seed, admin, tenant_id, record_id, event_id, values)
+    await admin.execute("DELETE FROM events.outbox WHERE tenant_id = $1", tenant_id)
+
+
+async def test_the_handler_gets_the_payload_from_the_outbox(
+    worker: asyncpg.Connection, engine_pool: asyncpg.Pool, stored: StoredEvent
+) -> None:
+    seen: list[WorkerEvent] = []
+
+    @stored.on_event
+    async def look(event: WorkerEvent, ctx: HandlerContext) -> None:
+        seen.append(event)
+
+    [body] = await stored.seed.table_bodies("events")
+    assert "payload" not in body
+    await stored.deliver(worker, engine_pool)
+    assert (seen[0].payload, seen[0].emptied) == (stored.values, False)
+    assert seen[0].records == (f"t568.Person:{stored.record_id}",)
+
+
+async def test_after_an_anonymization_the_handler_runs_without_the_old_values(
+    worker: asyncpg.Connection, engine_pool: asyncpg.Pool, stored: StoredEvent
+) -> None:
+    seen: list[WorkerEvent] = []
+
+    @stored.on_event
+    async def look(event: WorkerEvent, ctx: HandlerContext) -> None:
+        seen.append(event)
+
+    assert await stored.anonymize() == 1
+    await stored.deliver(worker, engine_pool)
+    assert (seen[0].payload, seen[0].emptied) == ({}, True)
+    assert (seen[0].event_type, seen[0].document_id) == ("t568.Person.updated", stored.record_id)
+
+
+async def test_a_handler_that_overlaps_an_anonymization_starts_again(
+    worker: asyncpg.Connection, engine_pool: asyncpg.Pool, stored: StoredEvent
+) -> None:
+    """What it did with the old values is undone, and that is no failed attempt."""
+    seen: list[bool] = []
+
+    @stored.on_event
+    async def keep(event: WorkerEvent, ctx: HandlerContext) -> None:
+        await _leave_a_trace(ctx)
+        seen.append(event.emptied)
+        if len(seen) == 1:
+            await stored.anonymize()
+
+    await stored.deliver(worker, engine_pool)
+    assert await stored.seed.traces(stored.tenant_id) == 0
+    await stored.deliver(worker, engine_pool)
+    assert seen == [False, True]
+    assert await stored.seed.traces(stored.tenant_id) == 1
+    assert await stored.seed.dead_letters(stored.tenant_id) == []
+
+
+async def test_a_handler_does_not_wait_for_an_anonymization_to_finish(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    stored: StoredEvent,
+) -> None:
+    @stored.on_event
+    async def keep(event: WorkerEvent, ctx: HandlerContext) -> None:
+        await _leave_a_trace(ctx)
+
+    async with admin.transaction():
+        await stored.anonymize()
+        async with asyncio.timeout(20):
+            await stored.deliver(worker, engine_pool)
+    assert await stored.seed.traces(stored.tenant_id) == 0
+    await stored.deliver(worker, engine_pool)
+    assert await stored.seed.traces(stored.tenant_id) == 1
+
+
+@pytest.mark.parametrize("when", ["before", "during", "after"])
+async def test_a_dead_letter_does_not_keep_what_an_error_quotes(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    stored: StoredEvent,
+    when: str,
+) -> None:
+    @stored.on_event
+    async def refuse(event: WorkerEvent, ctx: HandlerContext) -> None:
+        raise RuntimeError(f"cannot use {stored.values['values']['email']}")
+
+    if when == "before":
+        await stored.anonymize()
+    if when == "during":
+        async with admin.transaction():
+            await stored.anonymize()
+            await stored.deliver(worker, engine_pool)
+    else:
+        await stored.deliver(worker, engine_pool)
+    if when == "after":
+        [letter] = await stored.seed.dead_letters(stored.tenant_id)
+        assert "old-568@example.com" in letter["last_error"]
+        assert await stored.anonymize() == 2
+    [letter] = await stored.seed.dead_letters(stored.tenant_id)
+    assert letter["last_error"] == ERROR_REMOVED
+    assert letter["event_id"] == stored.event_id
+
+
+async def test_the_error_of_a_job_goes_with_every_anonymization(
+    worker: asyncpg.Connection, engine_pool: asyncpg.Pool, stored: StoredEvent
+) -> None:
+    """Nobody can tell which records it quotes."""
+
+    @job(name="t568.quotes", retries=0, registry=stored.jobs)
+    async def quotes(ctx: HandlerContext) -> None:
+        raise RuntimeError("somebody@example.com is not reachable")
+
+    await enqueue_job(
+        worker, queue="default", handler="t568.quotes", tenant_id=stored.tenant_id, payload={}
+    )
+    msg_id, body = await _only_msg(stored.seed, "default")
+    await _process_msg(worker, engine_pool, "default", msg_id, body, stored.handlers, stored.jobs)
+    await stored.anonymize()
+    [letter] = await stored.seed.dead_letters(stored.tenant_id)
+    assert letter["last_error"] == ERROR_REMOVED
 
 
 @pytest.mark.parametrize("kind", ["event", "job"])

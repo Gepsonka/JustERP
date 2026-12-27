@@ -139,6 +139,8 @@
   "error.code.forbidden_document": "You do not have {right} access to this document ({entity}).",
   "error.code.conflict": "This change conflicts with the current data.",
   "error.code.answer_gone": "This went through the first time and was not done again. Its answer is no longer kept.",
+  "error.code.content_gone": "The content of this delivery was removed because its record was anonymized or cleared, so it cannot be sent again.",
+  "copies.removed": "The content was removed because a record it showed was anonymized or cleared.",
   "error.code.sign_in_unavailable": "The sign-in service cannot be reached right now, so nothing was carried out. Please try again in a moment.",
   "error.code.duplicate": "This {field} is already in use.",
   "error.code.stale_version": "This record changed since you opened it. Reload and try again.",

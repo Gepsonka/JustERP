@@ -406,6 +406,7 @@ async def create_run(
         tenant_id=engine.tenant_id,
         event_type=EXPORT_EVENT_TYPE,
         payload={"run_id": str(row["id"])},
+        records=(),
         entity_key=RUN,
         document_id=UUID(str(row["id"])),
     )
@@ -695,6 +696,7 @@ async def notify_run_done(features_holder: Any, claimed: RunState, rendered: Ren
             channels=["in_app"],
             link_entity=RUN,
             link_id=claimed.id,
+            records=(),
             fallback="skip",
         )
     except errors.DomainError as exc:
