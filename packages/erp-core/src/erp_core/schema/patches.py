@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from erp_core.kernel.schema.field_types import is_stored
+from erp_core.metadata.line_fields import line_field_problems
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.compiler import SchemaCatalog, compile_added_column
 from erp_core.schema.errors import SchemaError
@@ -52,7 +53,27 @@ def load_patch_columns(
             if column.key in columns:
                 raise SchemaError(f"{file}: {column.key} is added twice")
             columns[column.key] = column
+    known = set(line_field_problems(_entities(catalog)))
+    for problem in line_field_problems(_patched(module_dir, catalog)):
+        if problem not in known:
+            raise SchemaError(f"modules/{manifest.name}/metadata/patches: {problem}")
     return [columns[key] for key in sorted(columns)]
+
+
+def _entities(catalog: SchemaCatalog) -> dict[str, Mapping[str, Any]]:
+    return {key: value for key, value in catalog.items() if "entity" in value}
+
+
+def _patched(module_dir: Path, catalog: SchemaCatalog) -> dict[str, Mapping[str, Any]]:
+    """The entities of ``catalog`` with the fields that the module's patches add."""
+    definitions = _entities(catalog)
+    for path in sorted((module_dir / "metadata" / "patches").glob("*.yaml")):
+        patch = _read_patch(path, str(path))
+        target = str(patch.get("target"))
+        if (definition := definitions.get(target)) is not None:
+            fields = [*definition.get("fields", []), *(patch.get("add_fields") or [])]
+            definitions[target] = {**definition, "fields": fields}
+    return definitions
 
 
 def check_modules(

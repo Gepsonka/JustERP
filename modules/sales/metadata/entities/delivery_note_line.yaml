@@ -35,7 +35,8 @@ fields:
     type: data
     label: Sales order line
     description: UUID of the sales order line this shipment delivers
-    column: { type: uuid } # no link: links may not target child tables
+    column: { type: uuid }
+    line_of: { document: sales_order, entity: sales.SalesOrderLine }
 
   - name: discount_percent
     type: percent

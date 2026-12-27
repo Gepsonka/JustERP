@@ -62,11 +62,15 @@ fields:
     type: data
     label: Purchase order line
     description: UUID of the source purchase order line this row bills
+    column: { type: uuid }
+    line_of: { document: purchase_order, entity: purchasing.PurchaseOrderLine }
 
   - name: purchase_receipt_line
     type: data
     label: Purchase receipt line
     description: UUID of the source purchase receipt line this row bills
+    column: { type: uuid }
+    line_of: { document: purchase_receipt, entity: purchasing.PurchaseReceiptLine }
 
 # The upper bounds also refuse NaN and Infinity: Postgres sorts both above
 # every finite number.

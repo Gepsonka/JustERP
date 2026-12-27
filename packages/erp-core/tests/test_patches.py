@@ -211,6 +211,18 @@ def field_by_name(entity: dict[str, Any], name: str) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
+def test_an_added_uuid_column_holds_an_id() -> None:
+    """Filters and the web form then treat it like the owner's own id fields (issue #501)."""
+    fields = [
+        {"name": "source", "type": "data", "column": {"type": "uuid"}},
+        {"name": "note", "type": "data"},
+    ]
+    patch = check_entity_patch({"target": "test.Widget", "add_fields": fields})
+    patched = apply_entity_patch(make_customer_entity(), patch, source="module:other")
+    added = {field["name"]: field.get("holds_id", False) for field in patched["fields"][-2:]}
+    assert added == {"source": True, "note": False}
+
+
 def test_arch_loyalty_entity_patch() -> None:
     """Acceptance: §10.1 adds a column field and tightens email to required."""
     patch = check_entity_patch(

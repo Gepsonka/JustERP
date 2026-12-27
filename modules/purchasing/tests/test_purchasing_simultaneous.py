@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import asyncio
-from decimal import Decimal
 from typing import Any
 from uuid import UUID
 
@@ -142,8 +141,8 @@ async def test_receiving_next_to_submit_cancel_and_amend(
     ]
 
 
-async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str, *links: str) -> None:
-    """A draft receipt written by hand, ``qty`` for each link."""
+async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str) -> None:
+    """A draft receipt written by hand."""
     typed = await api_request(
         app,
         "POST",
@@ -154,37 +153,21 @@ async def _typed(app: Any, order: dict[str, Any], warehouse: str, qty: str, *lin
             "posting_date": "2026-03-06",
             "warehouse": warehouse,
             "lines": [
-                {"item": order["lines"][0]["item"], "qty": qty, "purchase_order_line": link}
-                for link in links
+                {
+                    "item": order["lines"][0]["item"],
+                    "qty": qty,
+                    "purchase_order_line": order["lines"][0]["id"],
+                }
             ],
         },
     )
     assert typed.status_code == 201, typed.text
 
 
-async def test_a_draft_with_a_broken_link_is_passed_over(
-    purchasing_tenants: dict[str, Any],
-) -> None:
-    """The link is free text until the receipt is submitted."""
-    app = app_for(purchasing_tenants["users"]["manager"], ROLES)
-    order, warehouse = await _order(app)
-    await _typed(app, order, warehouse, "3", "abc")
-    line = order["lines"][0]["id"]
-    await _typed(app, order, warehouse, "1", line, line.upper())
-
-    made = await _receive(app, order, warehouse)
-
-    assert made.status_code == 201, made.text
-    receipt = await api_request(
-        app, "GET", f"/api/v1/resource/{RECEIPT}/{made.json()['receipt']['id']}"
-    )
-    assert [Decimal(line["qty"]) for line in receipt.json()["lines"]] == [8]
-
-
 async def test_the_rest_is_never_negative(purchasing_tenants: dict[str, Any]) -> None:
     app = app_for(purchasing_tenants["users"]["manager"], ROLES)
     order, warehouse = await _order(app)
-    await _typed(app, order, warehouse, "15", order["lines"][0]["id"])
+    await _typed(app, order, warehouse, "15")
 
     refused = await _receive(app, order, warehouse, "1")
 
