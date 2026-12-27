@@ -171,6 +171,7 @@ export function CustomizeDialog({
               <CustomFieldForm
                 key={`${target}:${editing?.name ?? "new"}`}
                 entity={target}
+                ofRows={ofRows}
                 editing={editing}
                 pending={pending}
                 onSubmit={submit}

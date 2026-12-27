@@ -537,7 +537,8 @@ describe("fields of rows", () => {
     expect(screen.queryByRole("option", { name: /Taxes/ })).toBeNull();
     await user.click(await screen.findByRole("option", { name: "Rows of Lines, Extras" }));
 
-    // Rows have no layout or overrides of their own.
+    // Rows have no list, layout or overrides of their own.
+    expect(screen.queryByRole("switch", { name: "Show in list" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Layout" })).toBeNull();
     expect(screen.queryByRole("tab", { name: "Overrides" })).toBeNull();
     await user.type(screen.getByLabelText("Label"), "Zone");

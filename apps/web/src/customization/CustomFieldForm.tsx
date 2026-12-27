@@ -123,6 +123,8 @@ function optionsFromText(text: string): string[] {
 
 export interface CustomFieldFormProps {
   entity: string;
+  /** A field of rows: it has no list to be shown in. */
+  ofRows?: boolean;
   /** Field being edited, or null when adding. Type and name are immutable. */
   editing: CustomField | null;
   pending: boolean;
@@ -138,6 +140,7 @@ export interface CustomFieldFormProps {
  */
 export function CustomFieldForm({
   entity,
+  ofRows = false,
   editing,
   pending,
   onSubmit,
@@ -385,14 +388,16 @@ export function CustomFieldForm({
             onCheckedChange={(checked) => setValue("required", checked)}
           />
         </div>
-        <div className="flex items-center justify-between gap-2">
-          <Label htmlFor="custom-list">{t("custom.fields.in_list")}</Label>
-          <Switch
-            id="custom-list"
-            checked={watch("inListView")}
-            onCheckedChange={(checked) => setValue("inListView", checked)}
-          />
-        </div>
+        {!ofRows && (
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="custom-list">{t("custom.fields.in_list")}</Label>
+            <Switch
+              id="custom-list"
+              checked={watch("inListView")}
+              onCheckedChange={(checked) => setValue("inListView", checked)}
+            />
+          </div>
+        )}
         <div className="grid gap-1.5">
           <div className="flex items-center justify-between gap-2">
             <Label htmlFor="custom-personal">{t("custom.fields.personal_data")}</Label>
