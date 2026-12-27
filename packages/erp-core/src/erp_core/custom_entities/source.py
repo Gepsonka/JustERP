@@ -9,9 +9,10 @@ read from ``custom``. So no statement has to know which is the case.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import cache
-from typing import Final
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core.custom_entities.applied import CustomEntity
@@ -36,23 +37,36 @@ class RecordSource:
     table: str
     #: What each field is, in SQL: a copy, or its value in ``custom``.
     fields: tuple[tuple[str, str], ...]
-    #: The column with the parent of a tree.
-    tree_column: str | None = None
+    #: The field whose values each unique column keeps apart.
+    unique: tuple[tuple[str, str], ...] = ()
 
     @property
     def field_names(self) -> frozenset[str]:
         """The fields that are columns of the derived table."""
         return frozenset(name for name, _ in self.fields)
 
-    def sql(self, alias: str | None = None) -> str:
-        """The derived table, called ``alias`` or like the shared table."""
+    @property
+    def select(self) -> str:
+        """The statement behind the derived table."""
         schema, _, table = self.table.partition(".")
         columns = [f'"{column}"' for column in _standard_columns(self.table)]
         columns += [f'{expression} AS "{name}"' for name, expression in self.fields]
         return (
-            f'(SELECT {", ".join(columns)} FROM "{schema}"."{table}"'  # noqa: S608 names from the schema and checked fields
-            f" WHERE \"entity_id\" = '{self.entity_id}') AS \"{alias or table}\""
+            f'SELECT {", ".join(columns)} FROM "{schema}"."{table}"'  # noqa: S608 names from the schema and checked fields
+            f" WHERE \"entity_id\" = '{self.entity_id}'"
         )
+
+    def sql(self, alias: str | None = None) -> str:
+        """The derived table, called ``alias`` or like the shared table."""
+        return f'({self.select}) AS "{alias or self.table.partition(".")[2]}"'
+
+    def own_columns(self, row: Mapping[str, Any]) -> dict[str, Any]:
+        """A row without the copies: a value is shown from ``custom`` and nowhere else."""
+        return {
+            name: value
+            for name, value in row.items()
+            if name not in HIDDEN_COLUMNS and name not in self.field_names
+        }
 
 
 @cache
@@ -66,19 +80,18 @@ def record_source(entity: CustomEntity) -> RecordSource:
     copies: dict[str, str] = {}
     for copy in entity.copies:
         # The unique column of a text holds the text; other types are texts there.
-        if copy.is_complete and (not copy.for_unique or copy.value_type == "text"):
-            if copy.field not in copies or not copy.for_unique:
-                copies[copy.field] = copy.column
+        holds_value = not copy.for_unique or copy.value_type == "text"
+        if copy.is_complete and holds_value and not (copy.for_unique and copy.field in copies):
+            copies[copy.field] = copy.column
     fields = {
         wish.field: f'"{copies[wish.field]}"'
         if wish.field in copies
         else custom_value_sql(wish.field, wish.value_type, tenant=entity.tenant_id)
         for wish in wanted_copies(entity.definition)
     }
-    parent = (entity.definition.get("tree") or {}).get("parent")
     return RecordSource(
         entity_id=entity.id,
         table=entity.table,
         fields=tuple(fields.items()),
-        tree_column=copies.get(str(parent)),
+        unique=tuple((copy.column, copy.field) for copy in entity.copies if copy.for_unique),
     )

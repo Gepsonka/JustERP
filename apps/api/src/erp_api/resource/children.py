@@ -405,7 +405,7 @@ async def _insert_child_rows(
     """Insert validated child rows with dense ``idx`` ordering (§6.2)."""
     spec = bundle.spec
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     column_types = await _column_types(
         engine.tx.connection, bundle.schema, bundle.table, etag=bundle.etag
     )
@@ -496,9 +496,7 @@ async def _save_child_diff(
                 ],
             )
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(
-        engine.tx.connection, child_bundle.schema, child_bundle.table
-    )
+    unique_columns = await _unique_index_columns(engine.tx.connection, child_bundle)
     child_column_types = await _column_types(
         engine.tx.connection, child_bundle.schema, child_bundle.table, etag=child_bundle.etag
     )
@@ -589,6 +587,21 @@ async def _copy_child_rows(
     under the new parent id with the same field, order, values and custom
     payload, so editing the amendment never touches the cancelled original.
     """
+    if child_bundle.entity.source is not None:
+        rows = await _load_child_rows(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            bundle=child_bundle,
+            parent_ids=[source_parent_id],
+            parent_field=parent_field,
+        )
+        kept = ("parent_field", "idx", "owner_id", "created_by", "modified_by", "custom")
+        await insert_many(
+            engine.tx.connection,
+            entity_table(child_bundle),
+            [{"parent_id": target_parent_id, **{name: row[name] for name in kept}} for row in rows],
+        )
+        return
     spec = child_bundle.spec
     stored = [f'"{_check_identifier("column", name)}"' for name in spec.column_fields]
     extra = f", {', '.join(stored)}" if stored else ""

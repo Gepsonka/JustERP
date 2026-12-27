@@ -105,10 +105,10 @@ def _dot_not_readable(entity_key: str, field_path: str, name: str) -> errors.Val
 
 def _link_storage(spec: WriteSpec, *, entity_key: str, field_name: str) -> str:
     """Where a link field's UUID lives: a real column or the custom JSONB."""
+    if field_name in spec.selectable:
+        return "column"
     if field_name in spec.custom_fields:
         return "custom"
-    if field_name in spec.column_fields:
-        return "column"
     raise errors.IntegrationError(
         f"Entity {entity_key!r} field {field_name!r}: link has no column or custom storage"
     )
@@ -301,7 +301,7 @@ def indexed_sort_fields(spec: WriteSpec) -> list[str]:
     for name in list(spec.in_list_view) + list(spec.search_fields):
         if (
             name not in ordered
-            and name in spec.column_fields
+            and name in spec.selectable
             and filterable_type(spec, name) is not None
         ):
             ordered.append(name)
@@ -317,7 +317,7 @@ def _require_dot_sortable(
     """
     if final_name in _SORTABLE_STANDARD:
         return
-    if final_name in spec.custom_fields:
+    if final_name in spec.custom_fields and final_name not in spec.selectable:
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
             " (no per-tenant index covers custom-field sorts)."
@@ -325,7 +325,7 @@ def _require_dot_sortable(
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = filterable_type(spec, final_name)
-    if final_name and final_name in spec.column_fields and mapped is not None:
+    if final_name and final_name in spec.selectable and mapped is not None:
         return
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {field_path!r}."
@@ -406,7 +406,7 @@ async def _dot_exists_sql(
         table_alias=final_alias,
     )
     final_alias_quoted = f'"{final_alias}".'
-    final_qualified = _qualified(final_bundle)
+    final_table = _qualified(final_bundle, final_alias)
     if len(dot.hops) == 1:
         parent_ref = _link_ref_sql(
             parent=base_bundle.table_name,
@@ -424,11 +424,11 @@ async def _dot_exists_sql(
             params.extend(final_rec_params)
         body += f" AND ({_offset_placeholders(leaf_sql_raw, len(params))})"
         params.extend(leaf_params)
-        return f'EXISTS(SELECT 1 FROM {final_qualified} AS "{final_alias}" WHERE {body})', params
+        return f"EXISTS(SELECT 1 FROM {final_table} WHERE {body})", params
     outer_alias = aliases[0]
     outer = dot.hops[0]
     outer_bundle = outer.target
-    outer_qualified = _qualified(outer_bundle)
+    outer_table = _qualified(outer_bundle, outer_alias)
     outer_alias_quoted = f'"{outer_alias}".'
     outer_rec_sql, outer_rec_params = await _record_clause(
         engine,
@@ -468,11 +468,11 @@ async def _dot_exists_sql(
     if outer_rec_sql is not None:
         outer_body += f" AND {outer_rec_sql}"
         params.extend(outer_rec_params)
-    inner_exists = f'EXISTS(SELECT 1 FROM {final_qualified} AS "{final_alias}" WHERE {inner_body})'
+    inner_exists = f"EXISTS(SELECT 1 FROM {final_table} WHERE {inner_body})"
     outer_body += f" AND ({_offset_placeholders(inner_exists, len(params))})"
     params.extend(inner_params)
     return (
-        f'EXISTS(SELECT 1 FROM {outer_qualified} AS "{outer_alias}" WHERE {outer_body})',
+        f"EXISTS(SELECT 1 FROM {outer_table} WHERE {outer_body})",
         params,
     )
 
@@ -719,9 +719,7 @@ async def _resolve_tree_anchor(
     Several live rows under one name cannot happen (names are unique per
     tenant) but stay a 422 instead of an arbitrary pick.
     """
-    schema = _check_identifier("schema", bundle.schema)
-    table = _check_identifier("table", bundle.table)
-    qualified = f'"{schema}"."{table}"'
+    qualified = _qualified(bundle)
     try:
         candidate = UUID(value)
     except (ValueError, AttributeError, TypeError):
@@ -915,9 +913,7 @@ async def _dot_value_sql(
     target is hidden has the value ``NULL`` instead of disappearing.
     """
     aliases = [_dot_alias(index) for index in range(len(hops))]
-    froms = [
-        f'{_qualified(hop.target)} AS "{alias}"' for hop, alias in zip(hops, aliases, strict=True)
-    ]
+    froms = [_qualified(hop.target, alias) for hop, alias in zip(hops, aliases, strict=True)]
     parent_refs = [
         _link_ref_sql(
             parent=base_bundle.table_name,
@@ -989,9 +985,8 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
         return _check_identifier("column", name), direction, _SORTABLE_STANDARD[name]
     if spec.is_child and name in _CHILD_SORTABLE:
         return _check_identifier("column", name), direction, _CHILD_SORTABLE[name]
-    if name in spec.custom_fields or (
-        name.startswith("custom.") and name[len("custom.") :] in spec.custom_fields
-    ):
+    bare = name.removeprefix("custom.")
+    if bare in spec.custom_fields and bare not in spec.selectable:
         raise errors.ValidationError(
             f"Invalid order_by {order_by!r}: custom fields cannot sort in v0"
             " (no per-tenant index covers custom-field sorts)."
@@ -999,7 +994,7 @@ def _parse_order_by(spec: WriteSpec, order_by: str | None) -> tuple[str, str, Fi
             field_errors=[{"field": "order_by", "message": "custom fields cannot sort in v0"}],
         )
     mapped = filterable_type(spec, name)
-    if name and name in spec.column_fields and mapped is not None:
+    if name and name in spec.selectable and mapped is not None:
         return _check_identifier("column", name), direction, mapped
     raise errors.ValidationError(
         f"Invalid order_by {order_by!r}: unknown or unsortable field {name!r}."

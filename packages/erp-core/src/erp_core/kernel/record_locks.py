@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
 from erp_core.kernel.document_guards import parent_tables
 
 __all__ = ["lock_records"]
@@ -28,21 +29,23 @@ async def lock_records(
     then the child rows, each table in the order of the ids. Nobody can save a
     locked document or its rows, but others can still link to it.
     """
-    tables = {
-        str(row["key"]): row
+    tables: dict[str, tuple[str, bool]] = {
+        str(row["key"]): (str(row["table_name"]), bool(row["is_child"]))
         for row in await connection.fetch(
             "SELECT key, table_name, is_child FROM meta.entity WHERE key = ANY($1::text[])",
             sorted(records),
         )
     }
+    made = await applied_entities(connection, tenant_id=tenant_id, keys=records)
+    tables |= {key: (entity.table, entity.is_child) for key, entity in made.items()}
     unknown = sorted(records.keys() - tables.keys())
     if unknown:
         raise errors.NotFound(f"Unknown entity {unknown[0]!r}")
     documents: dict[str, set[UUID]] = {}
     rows: dict[str, set[UUID]] = {}
     for entity_key, ids in records.items():
-        table = str(tables[entity_key]["table_name"])
-        kind = rows if tables[entity_key]["is_child"] else documents
+        table, is_child = tables[entity_key]
+        kind = rows if is_child else documents
         kind.setdefault(table, set()).update(ids)
         if kind is rows:
             for parent, found in (
@@ -68,7 +71,8 @@ async def _parents(
         tenant_id,
         list(ids),
     )
-    tables = await parent_tables(connection, child, sorted({str(r["parent_field"]) for r in found}))
+    fields = sorted({str(row["parent_field"]) for row in found})
+    tables = await parent_tables(connection, child, fields, tenant_id=tenant_id)
     parents: dict[str, set[UUID]] = {}
     for row in found:
         if str(row["parent_field"]) in tables:

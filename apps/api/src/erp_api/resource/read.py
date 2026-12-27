@@ -18,7 +18,6 @@ from erp_core.filters import (
     coerce_value,
     compile_to_sql,
     tree_member_select,
-    tree_scope_for_table,
 )
 from erp_core.permissions import PermissionBundle
 
@@ -304,7 +303,7 @@ async def search_documents(
     for candidate in wanted:
         params.append(escaped)
         placeholder = f"${len(params)}"
-        if candidate in spec.custom_fields:
+        if candidate not in READABLE_STANDARD_FIELDS and candidate not in spec.selectable:
             key = _check_identifier("custom_key", candidate)
             matchers.append(f"(custom ->> '{key}') ILIKE '%' || {placeholder} || '%' ESCAPE '\\'")
         else:
@@ -665,10 +664,9 @@ async def list_ancestor_documents(
     visibility, shares and record rules match ``GET`` exactly.
     """
     bundle, grants = await _require_tree_bundle(engine, entity_key)
-    tree = bundle.entity.tree
-    assert tree is not None
     await _require_visible_document(engine, bundle, grants, entity_key, document_id)
-    scope = tree_scope_for_table(bundle.entity.table, parent=tree.parent, max_depth=tree.max_depth)
+    scope = bundle.entity.tree_scope
+    assert scope is not None
     members = tree_member_select(
         scope,
         direction="ancestors",

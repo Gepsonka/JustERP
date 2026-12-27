@@ -118,6 +118,7 @@ CREATE TABLE meta.custom_entity (
     tenant_id UUID NOT NULL,
     key TEXT NOT NULL,
     draft JSONB,
+    draft_permissions JSONB DEFAULT '[]' NOT NULL,
     draft_version INTEGER DEFAULT 1 NOT NULL,
     draft_modified_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     draft_modified_by UUID,
@@ -141,10 +142,12 @@ CREATE TABLE meta.custom_entity_copy (
 );
 
 CREATE TABLE meta.custom_entity_version (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
     tenant_id UUID NOT NULL,
     entity_id UUID NOT NULL,
     version INTEGER NOT NULL,
     definition JSONB NOT NULL,
+    permissions JSONB DEFAULT '[]' NOT NULL,
     applied_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
     applied_by UUID,
     CONSTRAINT pk_custom_entity_version PRIMARY KEY (tenant_id, entity_id, version)

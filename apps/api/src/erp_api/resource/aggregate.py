@@ -141,10 +141,10 @@ def _resolve_group_field(
                 }
             ],
         )
-    if group_by in spec.custom_fields:
-        storage = "custom"
-    elif group_by in spec.column_fields:
+    if group_by in spec.selectable:
         storage = "column"
+    elif group_by in spec.custom_fields:
+        storage = "custom"
     else:  # pragma: no cover - metadata the write spec cannot store
         raise errors.ValidationError(
             f"Invalid group_by {group_by!r}: must be a readable select, check, link,"
@@ -212,10 +212,10 @@ def _resolve_measure_field(
             f"Invalid field {field!r}: must be a readable numeric field",
             field_errors=[{"field": "field", "message": "must be a readable numeric field"}],
         )
-    if field in spec.custom_fields:
-        storage = "custom"
-    elif field in spec.column_fields:
+    if field in spec.selectable:
         storage = "column"
+    elif field in spec.custom_fields:
+        storage = "custom"
     else:  # pragma: no cover - metadata the write spec cannot store
         raise errors.ValidationError(
             f"Invalid field {field!r}: must be a readable numeric field",

@@ -71,6 +71,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.data import RowChange, Table, WriteEvent, insert_many, write_hooks
 from erp_core.kernel.audit_render import audit_row, json_columns
+from erp_core.kernel.schema.records import COPY_COLUMNS, RECORD_TABLE, ROW_TABLE
 from erp_core.tables import CHANGE_LOG
 
 __all__ = [
@@ -93,11 +94,17 @@ __all__ = [
 #: The audit trail itself (§19); never audited, append-only.
 AUDIT_TABLE: Final = "audit.change_log"
 
+#: What the tables of the entities made in the app have besides a record's own columns.
+_SHARED_COLUMNS: Final = frozenset(
+    {"entity_id", *(column for columns in COPY_COLUMNS.values() for column in columns)}
+)
+
 #: Kernel tables audited outside the entity catalogue, with the keys their
 #: diffs leave out (``core.tenant_asset`` stores up to 256 KiB of bytes; the
 #: hash of a secret is nobody's business).
 #: ``meta.permission`` and ``meta.record_rule`` hold global rows too: only
-#: their tenant rows are audited.
+#: their tenant rows are audited. A definition is kept whole in its own table, and
+#: the copies of a record's values (ADR 0016) say nothing that ``custom`` does not.
 KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
     "core.role": frozenset(),
     "core.user_role": frozenset(),
@@ -118,6 +125,10 @@ KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
     "meta.deleted_custom_field": frozenset(),
     "meta.permission": frozenset(),
     "meta.record_rule": frozenset(),
+    "meta.custom_entity": frozenset({"draft", "draft_permissions"}),
+    "meta.custom_entity_version": frozenset({"definition"}),
+    RECORD_TABLE: _SHARED_COLUMNS,
+    ROW_TABLE: _SHARED_COLUMNS,
 }
 
 # ---------------------------------------------------------------------------
@@ -256,17 +267,24 @@ def redaction_of(table: str) -> frozenset[str]:
 # ---------------------------------------------------------------------------
 async def _write_audit(event: WriteEvent) -> None:
     """Write one audit row per changed row of ``event`` (one INSERT per tenant)."""
-    await log_changes(event.connection, event.table, event.changes)
+    entity = event.entity.key if event.entity is not None else None
+    await log_changes(event.connection, event.table, event.changes, entity=entity)
 
 
-async def log_changes(connection: Any, table: str, changes: Sequence[RowChange]) -> None:
-    """Write the audit rows of ``changes`` to ``table``: one INSERT per tenant."""
+async def log_changes(
+    connection: Any, table: str, changes: Sequence[RowChange], *, entity: str | None = None
+) -> None:
+    """Write the audit rows of ``changes`` to ``table``: one INSERT per tenant.
+
+    ``entity`` is what they are called in the log when the table says too little,
+    because many entities made in the app share it.
+    """
     redact = _audited.get(table, frozenset())
     json_names = await json_columns(connection, table, changes)
     by_tenant: dict[UUID, list[dict[str, Any]]] = {}
     actor = _actor.get()
     for change in changes:
-        audit = audit_row(table, change, json_names, redact)
+        audit = audit_row(entity or table, change, json_names, redact)
         if audit is None:
             continue
         tenant, row = audit

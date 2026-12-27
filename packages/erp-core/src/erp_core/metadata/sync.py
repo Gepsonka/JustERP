@@ -272,7 +272,7 @@ def _validate_with_schema(data: dict[str, Any], schema: dict[str, Any], source: 
         raise MetadataValidationError(f"{source}: {location}: {first.message}")
 
 
-def _validate_entity(data: dict[str, Any], source: str) -> None:
+def validate_entity(data: dict[str, Any], source: str) -> None:
     """The rules between the parts of an entity; the model has checked each part."""
     singleton = bool(data.get("singleton", False))
     if singleton and bool(data.get("is_child", False)):
@@ -717,13 +717,17 @@ def load_entity_rows(folders: DefinitionFolders) -> tuple[list[EntityRow], list[
     fields: list[FieldRow] = []
     for item in shipped:
         data = item.definition.to_json()
-        _validate_entity(data, item.source)
-        entity = _normalize_entity(folders.module, data)
+        validate_entity(data, item.source)
+        entity, own_fields = entity_rows(folders.module, data)
         entities.append(entity)
-        fields += [
-            _normalize_field(entity.key, folders.module, field) for field in data.get("fields", [])
-        ]
+        fields += own_fields
     return entities, fields
+
+
+def entity_rows(module: str, data: dict[str, Any]) -> tuple[EntityRow, list[FieldRow]]:
+    """The rows that ``meta.entity`` and ``meta.field`` have, or would have, of a definition."""
+    entity = _normalize_entity(module, data)
+    return entity, [_normalize_field(entity.key, module, field) for field in data.get("fields", [])]
 
 
 def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMetadata:

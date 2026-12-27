@@ -114,7 +114,7 @@ async def _of_document(
         ):
             raise _unreadable(name, f"{PARENT}{named}")
         found.append(
-            f'(SELECT {_value(_DOCUMENT, declared)} FROM {_qualified(parent)} AS "{_DOCUMENT}"'  # noqa: S608 identifiers from metadata, values bound
+            f"(SELECT {_value(_DOCUMENT, declared)} FROM {_qualified(parent, _DOCUMENT)}"  # noqa: S608 identifiers from metadata, values bound
             f' WHERE "{_DOCUMENT}"."tenant_id" = $1'
             f' AND "{_DOCUMENT}"."id" = "{bundle.table_name}"."parent_id")'
         )

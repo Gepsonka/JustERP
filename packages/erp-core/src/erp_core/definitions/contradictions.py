@@ -8,11 +8,16 @@ from datetime import date, datetime, time
 from typing import Any, Final
 
 from erp_core.definitions.model import Problem
+from erp_core.definitions.plain import readable
 
 __all__ = ["repeated_names", "unfit_defaults", "unknown_fields"]
 
 #: Python also reads 20261231 and 2026-W53-4, which no form shows.
 _DAY: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+#: The most choices that a message lists.
+_SHOWN_CHOICES: Final = 20
 
 
 def _day(text: str) -> date:
@@ -45,7 +50,7 @@ def unfit_defaults(data: Mapping[str, Any], *keys: str) -> Iterator[Problem]:
             if (default := part.get("default")) is None:
                 continue
             if message := _unfit(part["type"], default, part.get("options", {})):
-                yield Problem((key, index, "default"), f"{message}, got {default!r}")
+                yield Problem((key, index, "default"), f"{message}, got {readable(default)}")
 
 
 def _unfit(kind: str, default: Any, options: Mapping[str, Any]) -> str | None:
@@ -58,8 +63,10 @@ def _unfit(kind: str, default: Any, options: Mapping[str, Any]) -> str | None:
         return None
     chosen = default if isinstance(default, list) else [default]
     choices = options.get("choices")
-    if choices is not None and not all(value in choices for value in chosen):
-        return f"must be one of the choices {', '.join(map(repr, choices))}"
+    if choices is not None and not set(choices).issuperset(chosen):
+        more = ", ..." if len(choices) > _SHOWN_CHOICES else ""
+        shown = ", ".join(map(readable, choices[:_SHOWN_CHOICES]))
+        return f"must be one of the choices {shown}{more}"
     longest = options.get("max_length")
     if longest is not None and len(default) > longest:
         return f"must have at most {longest} characters"
@@ -75,4 +82,4 @@ def unknown_fields(data: Mapping[str, Any]) -> Iterator[Problem]:
     ]
     for path, name in [*named, *searched]:
         if name not in known:
-            yield Problem(path, f"there is no field {name!r}")
+            yield Problem(path, f"there is no field {readable(name)}")

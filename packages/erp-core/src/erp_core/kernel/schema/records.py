@@ -8,7 +8,7 @@ tables :data:`ROW_TABLE`.
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final
 
 import sqlalchemy as sa
 from sqlalchemy.dialects import postgresql
@@ -41,7 +41,7 @@ SHARED_TABLES: Final = frozenset({RECORD_TABLE, ROW_TABLE})
 #: The columns that hold typed copies of values in ``custom``, by kind. A field
 #: that lists filter or sort by gets one; ``meta.custom_entity_copy`` says which.
 #: More of them are a migration that adds empty columns.
-_COPY_KINDS: Final[dict[str, tuple[type[sa.types.TypeEngine[object]], int]]] = {
+_COPY_KINDS: Final[dict[str, tuple[type[sa.types.TypeEngine[Any]], int]]] = {
     "text": (sa.Text, 8),
     "number": (sa.Numeric, 6),
     "date": (sa.Date, 4),
@@ -150,9 +150,7 @@ def _shared_table(name: str, *, is_child: bool) -> sa.Table:
     index with the company and the entity.
     """
     standard = [
-        item
-        for item in standard_columns(name, is_child=is_child)
-        if isinstance(item, sa.Column)
+        item for item in standard_columns(name, is_child=is_child) if isinstance(item, sa.Column)
     ]
     copies = [
         sa.Column(column, sa.DateTime(timezone=True) if type_ is sa.DateTime else type_())

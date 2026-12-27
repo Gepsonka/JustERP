@@ -35,7 +35,6 @@ from erp_core.filters import (
     FieldType,
     FilterField,
     compile_filter,
-    tree_scope_for_table,
 )
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.tables import USER_VIEW_SETTINGS
@@ -182,21 +181,13 @@ def _check_columns(columns: list[str] | None, document: CompiledEntity) -> list[
 
 def _filter_fields(document: CompiledEntity) -> dict[str, FilterField]:
     """Filterable fields of one entity as ``compile_filter`` specs."""
-    scope = (
-        tree_scope_for_table(
-            document.table,
-            parent=document.tree.parent,
-            max_depth=document.tree.max_depth,
-        )
-        if document.tree is not None
-        else None
-    )
+    scope = document.tree_scope
     specs: dict[str, FilterField] = {}
     for field in document.fields:
         if field.type in _NON_FILTERABLE_TYPES:
             continue
         tree = scope if scope is not None and field.name == scope.parent_column else None
-        if field.storage == "custom":
+        if field.storage == "custom" and not document.is_selectable(field):
             specs[field.name] = FilterField(name=field.name, column="custom", custom_key=field.name)
         else:
             specs[field.name] = FilterField(
@@ -255,11 +246,8 @@ async def _resolve_saved_tree_anchors(
             pass
         else:
             return node
-        schema, dot, table = document.table.partition(".")
-        if not dot or _IDENTIFIER.match(schema) is None or _IDENTIFIER.match(table) is None:
-            return node  # the compiler rejects malformed tables below.
         rows = await tx.connection.fetch(
-            f'SELECT id FROM "{schema}"."{table}"'
+            f"SELECT id FROM {document.from_sql()}"
             " WHERE tenant_id = $1 AND name = $2 AND deleted_at IS NULL",
             tenant_id,
             value,

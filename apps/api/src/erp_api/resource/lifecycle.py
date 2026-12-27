@@ -274,7 +274,7 @@ async def _move_document(
     if guarded is None:
         raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
     field_names = set(bundle.spec.writable) | set(bundle.spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     move = WorkflowMove(engine.tenant_id, entity_key, document_id, docstatus, state)
     try:
         with workflow_move(move) if bundle.entity.workflow else nullcontext():
@@ -344,7 +344,7 @@ async def _run_plain_action(
             engine.tx.connection,
             CHANGE_LOG,
             {
-                "entity": bundle.entity.table,
+                "entity": bundle.entity.audit_name,
                 "document_id": document_id,
                 "action": "workflow_skip",
                 "diff": json.dumps(
@@ -627,7 +627,7 @@ async def amend_document(
             row_values[name] = _bind_value(stored_columns[name])
     row_values["custom"] = json.dumps(stored_custom, default=_json_default)
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, bundle.schema, bundle.table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     try:
         row = await insert(engine.tx.connection, entity_table(bundle), row_values)
     except asyncpg.PostgresError as exc:

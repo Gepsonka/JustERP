@@ -19,7 +19,9 @@ from threading import Lock
 from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
-from erp_core.filters import TreeScope, tree_scope_for_table
+from erp_core.custom_entities.source import RecordSource
+from erp_core.filters import TreeScope
+from erp_core.kernel.schema.field_types import UNSTORED_TYPES
 from erp_core.metadata.compiler import CompiledEntity, CompiledField
 from pydantic import BeforeValidator, ConfigDict, Field, create_model
 
@@ -157,6 +159,15 @@ class WriteSpec:
         self.read_only: set[str] = set(STANDARD_COLUMNS)
         self.column_fields: list[str] = []
         self.custom_fields: list[str] = []
+        #: Where the records of an entity made in the app are read from (ADR 0016).
+        self.source: RecordSource | None = entity.source
+        #: Stored fields that conditions and sorting find as a column of what the
+        #: statement reads from. The value itself may still be in ``custom``.
+        self.selectable: frozenset[str] = frozenset(
+            item.name
+            for item in entity.fields
+            if item.type not in UNSTORED_TYPES and entity.is_selectable(item)
+        )
         self.allow_on_submit: set[str] = set()
         self.required: set[str] = set()
         #: ``table`` field name -> child entity key. Read-only tables stay
@@ -232,12 +243,7 @@ class WriteSpec:
                 # storage like a writable field so reads select it; skip the
                 # write model so creates and patches keep rejecting it.
                 self.read_only.add(item.name)
-                if item.storage == "custom":
-                    self.custom_fields.append(item.name)
-                else:
-                    self.column_fields.append(item.name)
-                    if item.in_list_view:
-                        self.in_list_view.add(item.name)
+                self._store(item)
                 continue
             if item.allow_on_submit:
                 self.allow_on_submit.add(item.name)
@@ -249,12 +255,7 @@ class WriteSpec:
                 definitions[item.name] = (annotation, Field())
             else:
                 definitions[item.name] = (annotation, Field(default=default))
-            if item.storage == "custom":
-                self.custom_fields.append(item.name)
-            else:
-                self.column_fields.append(item.name)
-                if item.in_list_view:
-                    self.in_list_view.add(item.name)
+            self._store(item)
         self.model = create_model(
             f"{entity.key.replace('.', '_')}Write",
             __config__=ConfigDict(extra="forbid"),
@@ -294,15 +295,13 @@ class WriteSpec:
         #: Tree walk scope for ``descendant_of``/``ancestor_of`` (issue
         #: #263): set when the compiled entity declares ``tree``, so the
         #: parent link field filters through the recursive CTE.
-        self.tree_scope: TreeScope | None = (
-            tree_scope_for_table(
-                entity.table,
-                parent=entity.tree.parent,
-                max_depth=entity.tree.max_depth,
-            )
-            if entity.tree is not None
-            else None
-        )
+        self.tree_scope: TreeScope | None = entity.tree_scope
+
+    def _store(self, item: CompiledField) -> None:
+        """Note where a stored field's value is."""
+        (self.custom_fields if item.storage == "custom" else self.column_fields).append(item.name)
+        if item.in_list_view and item.name in self.selectable:
+            self.in_list_view.add(item.name)
 
     def split_storage(self, values: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
         """Split validated values into ``(column_values, custom_values)``.

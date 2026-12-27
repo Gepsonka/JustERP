@@ -313,7 +313,7 @@ def _rows_of_visible_parents(
     for item in reached:
         access = item.access
         source = (
-            f'FROM {_qualified(access.parent)} AS "{alias}"'
+            f"FROM {_qualified(access.parent, alias)}"
             f' WHERE "{alias}"."tenant_id" = {binds.add(tenant_id)}'
             f' AND "{alias}"."deleted_at" IS NULL'
         )

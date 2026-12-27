@@ -90,7 +90,7 @@ from erp_core.data.writes.operations import (
     upsert_many,
 )
 from erp_core.data.writes.rowstore import RowStore, Upsert
-from erp_core.data.writes.table import TENANT_TABLE, ColumnDefault, Table
+from erp_core.data.writes.table import TENANT_TABLE, ColumnDefault, SharedEntity, Table
 
 __all__ = [
     "NOW",
@@ -117,6 +117,7 @@ __all__ = [
     "NowPlus",
     "Predicate",
     "RowStore",
+    "SharedEntity",
     "Table",
     "Upsert",
     "Where",

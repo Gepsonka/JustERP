@@ -40,6 +40,8 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.applied import CustomEntity, applied_entities, parents_of
+from erp_core.custom_entities.names import BUILDER, NAMESPACE
 from erp_core.db import EngineConnection
 from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.service_accounts import AccountAccess, Guarantor, Scope
@@ -644,6 +646,80 @@ def _parse_tenant_record_rule(payload: Mapping[str, Any], *, source: str) -> Ten
     )
 
 
+async def _made_access(
+    connection: EngineConnection, entity: CustomEntity
+) -> tuple[Mapping[str, Any], list[PermissionRow]]:
+    """What :data:`_ENTITY_ACCESS_SQL` and ``meta.permission`` say of an entity made in the app.
+
+    Rows have no roles of their own: whoever may do something with a document
+    may do it with its rows.
+    """
+    owners: dict[str, CustomEntity] = {entity.key: entity}
+    if entity.is_child:
+        parents = await parents_of(connection, tenant_id=entity.tenant_id, child=entity.key)
+        owners = {parent.key: parent for parent in parents.values()}
+    access = {
+        "is_child": entity.is_child,
+        "module": NAMESPACE,
+        "people_only": bool(entity.definition.get("people_only", False)),
+        "rules": [],
+        "parents": sorted(owners) if entity.is_child else [],
+    }
+    return access, [
+        replace(row, entity_key=entity.key)
+        for owner in owners.values()
+        for row in _granted(owner, levels={0, *(int(f.get("permlevel", 0)) for f in entity.fields)})
+    ]
+
+
+def _builder_access(rules: Sequence[Any]) -> tuple[Mapping[str, Any], list[PermissionRow]]:
+    """Who may make entities in the app: administrators, and the roles the company names.
+
+    There is no entity behind it. ``read`` shows the definitions, ``write`` also
+    makes, changes and applies them.
+    """
+    access = {
+        "is_child": False,
+        "module": NAMESPACE,
+        "people_only": False,
+        "rules": [],
+        "parents": [],
+    }
+    named = [
+        _parse_tenant_permission_rule(_coerce_json(rule["payload"]), source=f"rule {rule['id']}")
+        for rule in rules
+        if rule["kind"] == "permission_rule"
+    ]
+    everything = frozenset({"read", "write"})
+    return access, [
+        *(PermissionRow(BUILDER, role, 0, everything) for role in sorted(ADMIN_ROLES)),
+        *(PermissionRow(BUILDER, rule.role, 0, rule.rights & everything) for rule in named),
+    ]
+
+
+def _granted(entity: CustomEntity, *, levels: Collection[int]) -> list[PermissionRow]:
+    """The roles of an entity made in the app.
+
+    Administrators have it without being named: they decide who else does.
+    """
+    named = {str(row["role"]) for row in entity.permissions}
+    administrators = [
+        PermissionRow(entity.key, role, level, frozenset(RIGHTS))
+        for role in sorted(ADMIN_ROLES - named)
+        for level in sorted(levels)
+    ]
+    return administrators + [
+        PermissionRow(
+            entity_key=entity.key,
+            role=str(row["role"]),
+            permlevel=int(row.get("permlevel", 0)),
+            rights=frozenset(row["rights"]),
+            if_owner=bool(row.get("if_owner", False)),
+        )
+        for row in entity.permissions
+    ]
+
+
 def _bundle_from_rows(
     entity_key: str,
     module_rows: Sequence[PermissionRow],
@@ -841,6 +917,9 @@ class PermissionStore:
             record["key"]: record
             for record in await connection.fetch(_ENTITY_ACCESS_SQL, wanted, tenant_id)
         }
+        made = await applied_entities(connection, tenant_id=tenant_id, keys=wanted)
+        for key, entity in made.items():
+            entities[key], module_rows[key] = await _made_access(connection, entity)
         customizations: dict[str, list[Any]] = {key: [] for key in wanted}
         for item in await connection.fetch(
             "SELECT id, target, kind, payload FROM meta.customization"
@@ -850,6 +929,8 @@ class PermissionStore:
             wanted,
         ):
             customizations[item["target"]].append(item)
+        if BUILDER in wanted:
+            entities[BUILDER], module_rows[BUILDER] = _builder_access(customizations[BUILDER])
         for key in wanted:
             self._role_bundles[tenant, key] = _bundle_from_rows(
                 key, module_rows[key], entities.get(key), customizations[key]

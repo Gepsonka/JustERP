@@ -5,9 +5,10 @@ filter or sort by also has its value in a typed column with an index, a *copy*.
 Copies are never read as the value: a record is shown from ``custom``, and a
 copy that is not complete is not used at all.
 
-They are filled in one place, :func:`fill_copies`, a write hook on the two
-shared tables. So every write fills them, in its own statement, whoever makes
-it, and nobody can write a copy by hand.
+They are filled in one place, :func:`fill_copies`, the last hook before a write
+to the two shared tables (:mod:`erp_core.kernel.document_guards` puts it there).
+So every write fills them, in its own statement, whoever makes it, and nobody can
+write a copy by hand.
 """
 
 from __future__ import annotations
@@ -21,12 +22,12 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.custom_values import custom_value_sql, json_value_sql
-from erp_core.data.write_hooks import WriteEvent, write_hooks
+from erp_core.data.write_hooks import WriteEvent
 from erp_core.data.writes import Expr, JsonbMerge, JsonbWithout, WriteError
 from erp_core.data.writes.expressions import Binder
 from erp_core.data.writes.rowstore import SqlStore, store_for
 from erp_core.filters import FieldType
-from erp_core.kernel.schema.records import COPY_COLUMNS, SHARED_TABLES, copy_kind
+from erp_core.kernel.schema.records import COPY_COLUMNS, copy_kind
 
 __all__ = [
     "MAX_TEXT",
@@ -34,8 +35,8 @@ __all__ = [
     "Wanted",
     "choose_copies",
     "copy_sql",
+    "fill_copies",
     "lock_layout",
-    "register_copies",
     "wanted_copies",
 ]
 
@@ -278,7 +279,10 @@ def _copies(layout: Iterable[Copy], values: Mapping[str, Any]) -> dict[str, Any]
 def _copied(copy: Copy, value: Any) -> _CopyOf | None:
     if value is None:
         return None
-    if copy.value_type == "text" and isinstance(value, str) and len(value) > MAX_TEXT:
+    is_long = copy.value_type == "text" and isinstance(value, str) and len(value) > MAX_TEXT
+    # A copy in use has every value. One that is still being filled can stay behind:
+    # its field is read from ``custom`` until it has them all.
+    if is_long and (copy.is_complete or copy.for_unique):
         raise errors.ValidationError(
             f"Invalid value for {copy.field!r}: at most {MAX_TEXT} characters",
             field_errors=[{"field": copy.field, "message": f"at most {MAX_TEXT} characters"}],
@@ -291,14 +295,3 @@ def _json_object(value: Any) -> Mapping[str, Any]:
     if not isinstance(parsed, Mapping):
         raise WriteError("'custom' holds a JSON object")
     return parsed
-
-
-def register_copies() -> None:
-    """Hook :func:`fill_copies` on the shared tables (idempotent)."""
-    for table in SHARED_TABLES:
-        known = write_hooks.registrations(table, "before")
-        if not any(entry.hook is fill_copies for entry in known):
-            write_hooks.register(table, fill_copies, when="before")
-
-
-register_copies()

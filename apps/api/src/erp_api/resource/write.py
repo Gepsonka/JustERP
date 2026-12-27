@@ -383,7 +383,7 @@ async def ensure_settings_document(
             row_values[field_name] = _bind_value(stored_columns[field_name])
     row_values["custom"] = json.dumps(stored_custom, default=_json_default)
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     try:
         created = await upsert(
             engine.tx.connection, entity_table(bundle), row_values, conflict=["tenant_id"]
@@ -631,7 +631,7 @@ async def create_document(
     if initial_state is not None:
         insert_values["workflow_state"] = initial_state
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     try:
         row = await insert(engine.tx.connection, entity_table(bundle), insert_values)
     except asyncpg.PostgresError as exc:
@@ -902,7 +902,7 @@ async def patch_document(
         version=Increment(1),
     )
     field_names = set(spec.writable) | set(spec.read_only)
-    unique_columns = await _unique_index_columns(engine.tx.connection, schema, table)
+    unique_columns = await _unique_index_columns(engine.tx.connection, bundle)
     try:
         updated = await update(
             engine.tx.connection,

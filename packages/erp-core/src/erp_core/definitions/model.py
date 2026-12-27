@@ -11,9 +11,10 @@ from __future__ import annotations
 import difflib
 import json
 from abc import ABC, abstractmethod
-from collections.abc import Callable, Collection, Iterable, Mapping
+from collections.abc import Callable, Collection, Iterable, Iterator, Mapping
 from dataclasses import dataclass
 from functools import cache
+from itertools import islice
 from typing import Any, ClassVar, Final, Self, TypedDict
 
 from pydantic import ConfigDict, TypeAdapter, ValidationError
@@ -23,7 +24,7 @@ from erp_core.definitions import options
 from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.plain import implausible, readable
 
-__all__ = ["STRICT", "Definition", "Problem", "closed", "suggestion"]
+__all__ = ["MAX_PROBLEMS", "STRICT", "Definition", "Problem", "closed", "limited", "suggestion"]
 
 #: Unknown keys are mistakes, and nothing is converted: ``"yes"`` is no boolean.
 STRICT: Final = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
@@ -33,6 +34,8 @@ type Path = tuple[str | int, ...]
 _NOTHING: Final = object()
 #: Postgres cuts longer names.
 _LONGEST_NAME: Final = 63
+#: The most problems that are listed. Whoever has more of them fixes these first.
+MAX_PROBLEMS: Final = 50
 
 
 @dataclass(frozen=True, slots=True)
@@ -95,7 +98,11 @@ class Definition(ABC):
 
     @classmethod
     def problems(cls, data: object) -> list[Problem]:
-        """Every rule that ``data`` breaks."""
+        """The rules that ``data`` breaks, at most :data:`MAX_PROBLEMS` of them."""
+        return limited(cls._problems(data))
+
+    @classmethod
+    def _problems(cls, data: object) -> Iterable[Problem]:
         if found := implausible(data):
             return [Problem(path, message) for path, message in found]
         try:
@@ -107,7 +114,7 @@ class Definition(ABC):
 
     @classmethod
     @abstractmethod
-    def contradictions(cls, data: Mapping[str, Any]) -> list[Problem]:
+    def contradictions(cls, data: Mapping[str, Any]) -> Iterable[Problem]:
         """What does not fit together, in ``data`` whose parts are all well-formed."""
 
     @classmethod
@@ -122,10 +129,21 @@ def _adapter(kind: type[Definition]) -> TypeAdapter[Any]:
 
 
 # -- Messages ------------------------------------------------------------------
+def limited(problems: Iterable[Problem]) -> list[Problem]:
+    """The first :data:`MAX_PROBLEMS`, with a last line when there are more."""
+    found = list(islice(problems, MAX_PROBLEMS + 1))
+    if len(found) <= MAX_PROBLEMS:
+        return found
+    return [
+        *found[:MAX_PROBLEMS],
+        Problem((), f"only the first {MAX_PROBLEMS} problems are listed"),
+    ]
+
+
 def _problems_of(
     errors: Iterable[ErrorDetails], data: object, known: Collection[str]
-) -> list[Problem]:
-    return [Problem(_path(error, data), _message(error, known)) for error in errors]
+) -> Iterator[Problem]:
+    return (Problem(_path(error, data), _message(error, known)) for error in errors)
 
 
 def _path(error: ErrorDetails, data: object) -> Path:
@@ -152,7 +170,7 @@ def _message(error: ErrorDetails, known: Collection[str]) -> str:
     if kind == "extra_forbidden":
         return _refused_option(error, known)
     if kind == "union_tag_invalid":
-        return f"unknown type {context['tag']!r}, must be one of {context['expected_tags']}"
+        return f"unknown type {readable(context['tag'])}, must be one of {context['expected_tags']}"
     if kind == "too_short":
         return f"needs at least {context['min_length']}"
     if kind == "too_long":
