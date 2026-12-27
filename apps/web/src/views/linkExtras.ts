@@ -27,7 +27,8 @@ function toLinkOption(meta: EntityMeta, item: Record<string, unknown>): LinkOpti
   };
 }
 
-async function searchTarget(
+/** What a search finds, called as it is everywhere else and as far as the user may read it. */
+export async function searchTarget(
   target: string,
   source: MetaSource,
   query: string,

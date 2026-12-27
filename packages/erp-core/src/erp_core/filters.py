@@ -110,6 +110,8 @@ SUPPORTED_OPERATORS: Final = (
 CoercedValue = str | int | Decimal | bool | date | datetime | time | UUID
 """Python values the compiler binds as parameters (``Decimal``, never ``float``)."""
 
+#: NUL and half of a surrogate pair: no ``text`` or ``jsonb`` of Postgres holds them.
+UNSTORABLE_TEXT: Final = re.compile("[\x00\ud800-\udfff]")
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _INT_LITERAL: Final = re.compile(r"^[+-]?[0-9]+$")
 
@@ -674,12 +676,12 @@ def coerce_value(value: Any, fieldtype: FieldType, *, name: str) -> CoercedValue
 
 def _check_text(value: str, label: str, path: str) -> None:
     """Refuse what no text in the database can contain."""
-    if "\x00" in value:
+    found = UNSTORABLE_TEXT.search(value)
+    if found is None:
+        return
+    if found.group() == "\x00":
         raise FilterError(f"{label}: must not contain a NUL character", path=path)
-    try:
-        value.encode()
-    except UnicodeEncodeError:
-        raise FilterError(f"{label}: contains a broken Unicode character", path=path) from None
+    raise FilterError(f"{label}: contains a broken Unicode character", path=path)
 
 
 def _coerce_int(value: Any, label: str, path: str) -> int:

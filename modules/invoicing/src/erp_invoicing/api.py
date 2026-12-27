@@ -93,13 +93,7 @@ def _engine(
     ctx: RequestContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
     """Engine handle for module routes (same shape as the generic routes)."""
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 async def _require_feature(engine: EngineHandle, *, spec: SourceSpec) -> None:
