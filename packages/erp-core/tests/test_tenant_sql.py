@@ -836,6 +836,14 @@ ENTITY_NAMED = [
     ),
 ]
 
+#: The source of an entity with fields: copies, and values from ``custom``.
+_FIELDS = (
+    '(SELECT "id", "tenant_id", "text_1" AS "title", (CASE WHEN (tenant_id = \'T\') THEN'
+    ' JSON_VALUE(custom, \'$."seats"\' RETURNING BIGINT NULL ON ERROR) END) AS "seats"'
+    ' FROM "core"."record" WHERE "entity_id" = \'ID\') AS record'
+).replace("ID", _ID)
+ENTITY_NAMED.append(f"SELECT seats FROM {_FIELDS} WHERE record.tenant_id = $1 AND title = $2")  # noqa: S608
+
 ENTITY_MISSING = [
     "SELECT * FROM core.record WHERE tenant_id = $1 AND id = $2",
     "SELECT * FROM core.record_row WHERE tenant_id = $1 AND parent_id = $2",
@@ -878,6 +886,18 @@ NO_ENTITY_SOURCE = [
     (
         "SELECT * FROM (SELECT $1::uuid AS tenant_id, id FROM core.record WHERE entity_id = $2)"
         " AS record WHERE record.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM (SELECT id, link_1 AS tenant_id FROM core.record WHERE entity_id = $2)"
+        " AS record WHERE record.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM (SELECT tenant_id, count(*) AS n FROM core.record WHERE entity_id = $2)"
+        " AS record WHERE record.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM (SELECT tenant_id, (SELECT name FROM core.role LIMIT 1) AS title"
+        " FROM core.record WHERE entity_id = $2) AS record WHERE record.tenant_id = $1"
     ),
     # Only the shared tables have such a source.
     "SELECT * FROM (SELECT * FROM crm.customer WHERE entity_id = $2) AS c WHERE c.tenant_id = $1",

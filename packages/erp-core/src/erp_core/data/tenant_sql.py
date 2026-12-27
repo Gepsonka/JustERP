@@ -92,7 +92,7 @@ every SQL literal in the Python sources.
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import Any, cast
@@ -1139,17 +1139,41 @@ def _entity_source(item: exp.Subquery) -> tuple[exp.Table, int | None] | None:
 
 
 def _whole_table(select: exp.Expression) -> exp.Table | None:
-    """The table that ``SELECT * FROM <shared table> WHERE ...`` reads, and nothing else."""
+    """The table that a plain ``SELECT ... FROM <shared table> WHERE ...`` reads.
+
+    Every row is one of the table's, with its own ``tenant_id``: so whoever
+    compares that column outside confines the table itself.
+    """
     if not isinstance(select, exp.Select):
         return None
     if {name for name, value in select.args.items() if value} != _SOURCE_CLAUSES:
         return None
     items = _from_expressions(select.args["from_"])
-    everything = len(select.expressions) == 1 and isinstance(select.expressions[0], exp.Star)
-    if everything and len(items) == 1 and isinstance(items[0], exp.Table):
+    if (
+        _keeps_the_tenant(select.expressions)
+        and len(items) == 1
+        and isinstance(items[0], exp.Table)
+    ):
         table = items[0]
         return table if table_key(table) in ENTITY_COLUMNS and not table.args.get("joins") else None
     return None
+
+
+#: What makes a row out of something else than one row of the table.
+_NOT_FROM_ONE_ROW = (exp.Query, exp.AggFunc, exp.Window, exp.UDTF, exp.Unnest, exp.Anonymous)
+
+
+def _keeps_the_tenant(selected: Sequence[exp.Expression]) -> bool:
+    """Whether a select list gives each row's own ``tenant_id``, and one row per row."""
+    if len(selected) == 1 and isinstance(selected[0], exp.Star):
+        return True
+    names = [item.alias_or_name.lower() for item in selected if not isinstance(item, exp.Star)]
+    own = [item for item in selected if isinstance(item, exp.Column) and item.name == _DEFAULT_KEY]
+    return (
+        len(own) == names.count(_DEFAULT_KEY) == 1
+        and len(names) == len(selected)
+        and not any(item.find(*_NOT_FROM_ONE_ROW) for item in selected)
+    )
 
 
 def _insert_target(insert: exp.Insert) -> exp.Expression:

@@ -248,6 +248,8 @@ def _row_to_document(row: Any, spec: WriteSpec) -> dict[str, Any]:
     """
     values = dict(row) if spec.source is None else spec.source.own_columns(row)
     custom = {name: value for name, value in _stored_custom(row).items() if name not in values}
+    if spec.source is not None:  # every field is one of the entity's own, so all are shown
+        custom = {**dict.fromkeys(spec.custom_fields), **custom}
     return serialize_document(values, fitting_values(custom, spec.field_types))
 
 

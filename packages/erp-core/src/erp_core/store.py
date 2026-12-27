@@ -75,6 +75,7 @@ from erp_core.filters import (
 )
 from erp_core.kernel.document_guards import DocumentTable, register_document_table
 from erp_core.kernel.schema.field_types import UNSTORED_TYPES
+from erp_core.kernel.schema.records import COPY_COLUMNS
 
 if TYPE_CHECKING:
     from erp_core.metadata.compiler import CompiledEntity
@@ -143,6 +144,10 @@ _ENTITY_WRITE_COLUMNS: Final = (
 )
 
 
+#: The write layer fills these itself and refuses them from anybody else (ADR 0016).
+_COPY_COLUMNS: Final = tuple(column for columns in COPY_COLUMNS.values() for column in columns)
+
+
 def entity_write_table(entity: CompiledEntity) -> Table:
     """The write-layer :class:`Table` of an entity table (§6.2, issue #356).
 
@@ -156,7 +161,7 @@ def entity_write_table(entity: CompiledEntity) -> Table:
     """
     if entity.source is not None:
         return _entity_write_table(
-            entity.table, (), SharedEntity(entity.source.entity_id, entity.key)
+            entity.table, _COPY_COLUMNS, SharedEntity(entity.source.entity_id, entity.key)
         )
     columns = tuple(
         field.name

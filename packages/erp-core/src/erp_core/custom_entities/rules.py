@@ -71,9 +71,15 @@ class Change:
 
 
 def completed(draft: Mapping[str, Any]) -> dict[str, Any]:
-    """A draft with what the engine decides: the namespace and the shared table."""
-    table = ROW_TABLE if draft.get("is_child") is True else RECORD_TABLE
-    return {**draft, "module": NAMESPACE, "table": table}
+    """A draft with what the engine decides.
+
+    That is the namespace, the shared table, and the numbers of documents that
+    have no series (``VEHICLE-00001``).
+    """
+    if draft.get("is_child") is True:
+        return {**draft, "module": NAMESPACE, "table": ROW_TABLE}
+    series = {"series": f"{str(draft.get('entity')).upper()}-.#####"}
+    return {"naming": series, **draft, "module": NAMESPACE, "table": RECORD_TABLE}
 
 
 # ---------------------------------------------------------------------------
@@ -106,6 +112,8 @@ def _misfits(
     if around.applied is not None:
         impossible = _impossible_changes(data, around.applied, around)
         yield from (_under("definition", problem) for problem in impossible)
+        if not around.by_admin and list(permissions) != list(around.applied_permissions):
+            yield Problem(("permissions",), "only an administrator can change who sees the records")
     yield from (_under("permissions", problem) for problem in _roles(data, permissions, around))
 
 

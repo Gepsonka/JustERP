@@ -10,6 +10,7 @@ from uuid import UUID
 
 import asyncpg
 from erp_core import errors
+from erp_core.custom_entities.links import linking_entity
 from erp_core.data import NOW, Increment, delete, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookEvent
@@ -665,6 +666,12 @@ async def amend_document(
     return await read_document(engine, entity_key, amended_id)
 
 
+def _still_linked(entity_key: str, current: Mapping[str, Any]) -> errors.ConflictError:
+    return errors.ConflictError(
+        f"{entity_key} {current['name']} cannot be deleted: other records still link to it"
+    )
+
+
 async def delete_document(
     engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
 ) -> dict[str, Any] | None:
@@ -692,6 +699,14 @@ async def delete_document(
         await _lock_version_for_action(
             engine, bundle, entity_key, document_id, expected=expected, for_delete=True
         )
+        # Links without a foreign key; the others are refused by the database below.
+        if await linking_entity(
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            entity_key=entity_key,
+            record_id=document_id,
+        ):
+            raise _still_linked(entity_key, current)
         try:
             for child_key in bundle.spec.child_targets.values():
                 child_bundle = await _child_request(engine, child_key)
@@ -705,9 +720,7 @@ async def delete_document(
         except (asyncpg.ForeignKeyViolationError, asyncpg.RestrictViolationError) as exc:
             # A link with `on_delete: restrict` (the default) still points here,
             # or a hand-written key at one of the child rows.
-            raise errors.ConflictError(
-                f"{entity_key} {current['name']} cannot be deleted: other records still link to it"
-            ) from exc
+            raise _still_linked(entity_key, current) from exc
         except asyncpg.PostgresError as exc:
             reraise_db_error(entity_key, exc, unique_columns={}, field_names=set())
         if deleted is None:

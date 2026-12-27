@@ -455,13 +455,14 @@ class _free_key:  # noqa: N801 reads as a statement
 
 
 def _draft(row: Any) -> Draft:
+    definition = _json(row["definition"])
     return Draft(
         id=row["id"],
         key=str(row["key"]),
         version=int(row["draft_version"]),
         is_open=bool(row["is_open"]),
         applied_version=row["applied_version"],
-        definition=_shown(_json(row["definition"])),
+        definition=definition if row["is_open"] else _shown(definition),
         permissions=_json(row["permissions"]),
         modified_at=row["draft_modified_at"],
         modified_by=row["draft_modified_by"],
