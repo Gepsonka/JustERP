@@ -257,8 +257,8 @@ class Different:
     """A setting company B has set otherwise than company A.
 
     Where the two agree, reading the other company's row gives the same answer.
-    ``give_b`` stores B's before A has any record at all, so that a query which
-    forgets the company meets B's row first. ``read_a`` is what A is then
+    ``give_b`` stores B's before A has any record of its own, so that a query
+    which forgets the company and takes the first row takes B's. ``read_a`` is what A is then
     answered with; it has to be ``expected``, A's own.
     """
 

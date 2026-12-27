@@ -366,18 +366,18 @@ async def world() -> AsyncIterator[World]:
         made = None
         try:
             modules = sorted(load_repo_manifests(MODULES))
-            # B first, with its own settings: a query that forgets the company
-            # meets B's rows before A's.
-            b = await make_company(admin, "B", modules)
+            a = await make_company(admin, "A", modules)
+            companies.append(a)
+            # The same administrator: a check of the user hides nothing.
+            b = await make_company(admin, "B", modules, a.user_id)
             companies.append(b)
             _forget_caches()
+            # B's own settings, stored before A has any: a query that forgets
+            # the company meets B's row first, and, for what both got when they
+            # were made, B's after A's.
             for module in ATTACKED:
                 for setting in _different(module):
                     await setting.give_b(b)
-            # The same administrator: a check of the user hides nothing.
-            a = await make_company(admin, "A", modules, b.user_id)
-            companies.append(a)
-            _forget_caches()
             made = World(a, b, await Rows.of(admin), admin)
             yield made
         finally:
