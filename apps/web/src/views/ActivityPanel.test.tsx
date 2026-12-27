@@ -328,6 +328,44 @@ describe("<ActivityPanel>", () => {
     ]);
   });
 
+  it.each([
+    ["the same text", "", ["Call"]],
+    ["another text", " back", ["Call", "Call back"]],
+  ])(
+    "posts a comment once when its answer is no longer kept, and then %s",
+    async (_name, more, expected) => {
+      useActivityStubs();
+      const posted: string[] = [];
+      const keys: (string | null)[] = [];
+      server.use(
+        http.post(`/api/v1/resource/${ENTITY}/${DOC}/comments`, async ({ request }) => {
+          const key = request.headers.get("Idempotency-Key");
+          if (keys.includes(key)) {
+            const details = { records: [{ entity: ENTITY, id: DOC }] };
+            return HttpResponse.json({ title: "Already done", details }, { status: 410 });
+          }
+          keys.push(key);
+          const { body } = (await request.json()) as { body: string };
+          posted.push(body);
+          if (posted.length === 1) return HttpResponse.error();
+          const times = { at: AT, edited: false, edited_at: null };
+          const author = { id: "user-1" };
+          return HttpResponse.json({ id: "c-2", author, ...times, body, mentions: [] });
+        }),
+      );
+      const user = userEvent.setup();
+      renderPanel();
+      const box = await screen.findByRole("textbox", { name: "Write a comment" });
+      await user.type(box, "Call");
+      await user.click(screen.getByRole("button", { name: "Comment" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).toBeEnabled());
+      if (more !== "") await user.type(box, more);
+      await user.click(screen.getByRole("button", { name: "Comment" }));
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(posted).toEqual(expected);
+    },
+  );
+
   it("keeps what is typed while a comment is on its way", async () => {
     useActivityStubs();
     const user = userEvent.setup();

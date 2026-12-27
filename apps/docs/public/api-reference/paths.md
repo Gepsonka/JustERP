@@ -2656,6 +2656,7 @@ Tags: `resource`
 | `201` | Successful Response |
 | `400` | Validation failed |
 | `404` | Unknown entity |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/aggregate`
@@ -2790,6 +2791,7 @@ Tags: `resource`
 | `400` | Bad mode, too many items, or an item failed (atomic) |
 | `404` | Unknown entity |
 | `409` | An item is stale or conflicts (atomic) |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/search`
@@ -2860,6 +2862,7 @@ Tags: `resource`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity or document |
 | `409` | Stale version or non-editable document |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | A field that needs a value was sent as null |
 
 ### `DELETE /api/v1/resource/{entity}/{document_id}`
@@ -2906,6 +2909,7 @@ Tags: `resource`
 | `400` | Wrong state, non-submittable entity or bad version |
 | `404` | Unknown entity, document or action |
 | `409` | Stale version or name clash on amend |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/{document_id}/ancestors`
@@ -3045,6 +3049,7 @@ Tags: `resource`
 | `201` | Successful Response |
 | `400` | Validation failed |
 | `404` | Unknown entity or document |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/{document_id}/comments/{comment_id}`
@@ -3212,6 +3217,7 @@ Tags: `settings`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity |
 | `409` | Stale version |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | A field that needs a value was sent as null |
 
 ## `/api/v1/shares`

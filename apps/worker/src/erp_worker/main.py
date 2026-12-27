@@ -31,6 +31,7 @@ from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.shutdown import Shutdown, ShutdownSettings
+from erp_worker.stored_answers import run_forever_cleanup
 
 
 async def _run_meta_listener() -> None:
@@ -56,8 +57,8 @@ async def run(shutdown: Shutdown | None = None) -> None:
     """Discover modules, freeze registries, and run every worker loop.
 
     The dispatcher moves outbox rows to the queue transport, the runner executes jobs
-    and event handlers with retries, and the scheduler fans out
-    ``@scheduled`` ticks — all until SIGTERM/SIGINT, then the work in hand
+    and event handlers with retries, the scheduler fans out ``@scheduled``
+    ticks, and expired stored answers are deleted — all until SIGTERM/SIGINT, then the work in hand
     finishes within the grace period (:mod:`erp_worker.shutdown`).
 
     Without a ``shutdown`` of its own, the caller's process is never ended by
@@ -111,6 +112,9 @@ async def run(shutdown: Shutdown | None = None) -> None:
                         scheduler_settings, schedules=result.schedules, stop_event=shutdown.stop
                     ),
                     name="scheduler",
+                ),
+                group.create_task(
+                    run_forever_cleanup(stop_event=shutdown.stop), name="stored-answers-cleanup"
                 ),
             ]
             await shutdown.drain(loops, listener=listener)

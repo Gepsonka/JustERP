@@ -1,6 +1,7 @@
 import {
   ApiError,
   activityKeys,
+  isAnswerGone,
   RepeatSafeWrite,
   useSessionStore,
   type CommentItem,
@@ -143,26 +144,37 @@ export interface CreateCommentInput {
 
 /**
  * Posts comments, each once. `onPosted` gets every one the API confirms: after
- * a lost answer that may be the earlier text too. It is there for everybody to
+ * a lost answer that may be the earlier text too, or `null` for one whose text
+ * the API no longer keeps. It is there for everybody to
  * read, so a text written since is a comment of its own.
  */
 function commentPoster(
   entity: string,
   documentId: string,
-  onPosted: (saved: CommentItem) => void,
+  onPosted: (saved: CommentItem | null) => void,
 ): (input: CreateCommentInput) => Promise<void> {
-  const write = new RepeatSafeWrite((input: CreateCommentInput, idempotencyKey) =>
-    getApi().createComment(
-      entity,
-      documentId,
-      { body: input.body, mentions: input.mentions.map((entry) => entry.id) },
-      { idempotencyKey },
-    ),
+  const write = new RepeatSafeWrite<CreateCommentInput, CommentItem | null>(
+    (input, idempotencyKey) =>
+      getApi().createComment(
+        entity,
+        documentId,
+        { body: input.body, mentions: input.mentions.map((entry) => entry.id) },
+        { idempotencyKey },
+      ),
+    // It may have been changed or deleted since: the timeline shows what there is.
+    () => Promise.resolve(null),
   );
   return async function post(input) {
-    const { answer, earlier } = await write.run(input);
-    onPosted(answer);
-    if (earlier !== null) await post(input);
+    try {
+      const { answer, earlier } = await write.run(input);
+      onPosted(answer);
+      if (earlier === null) return;
+    } catch (caught) {
+      if (!isAnswerGone(caught)) throw caught;
+      onPosted(null);
+      write.forget();
+    }
+    await post(input);
   };
 }
 
@@ -175,12 +187,15 @@ export function useCreateComment(entity: string, documentId: string) {
   const queryClient = useQueryClient();
   const post = useMemo(
     () =>
-      commentPoster(entity, documentId, (saved) =>
-        queryClient.setQueryData<TimelineCache | undefined>(
-          activityKeys.timeline(entity, documentId),
-          (previous) => appendTimelineComment(previous, saved),
-        ),
-      ),
+      commentPoster(entity, documentId, (saved) => {
+        const queryKey = activityKeys.timeline(entity, documentId);
+        if (saved === null) void queryClient.invalidateQueries({ queryKey });
+        else {
+          queryClient.setQueryData<TimelineCache | undefined>(queryKey, (previous) =>
+            appendTimelineComment(previous, saved),
+          );
+        }
+      }),
     [entity, documentId, queryClient],
   );
   return useMutation({ mutationFn: post });

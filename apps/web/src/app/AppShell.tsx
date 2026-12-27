@@ -1,5 +1,7 @@
 import {
+  connectRecordPages,
   recordTitle,
+  resourceKeys,
   Slot,
   useI18n,
   useIsTenantAdmin,
@@ -24,6 +26,7 @@ import {
   Toaster,
   toast,
 } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
   CircleHelp,
@@ -57,6 +60,7 @@ import { getApi } from "./api.js";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { NavigationGuard } from "./NavigationGuard.js";
+import { recordPath } from "./recordPath.js";
 import { SessionNotice } from "./SessionNotice.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
@@ -271,6 +275,16 @@ export function AppShell(): JSX.Element {
   const [menuOpen, setMenuOpen] = useState(false);
   const [tenantOpen, setTenantOpen] = useState(false);
   const shownToastIds = useRef(new Set<string>());
+
+  // A module's page made something and cannot tell what: lead to it.
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    connectRecordPages(({ entity, id }) => {
+      void queryClient.invalidateQueries({ queryKey: resourceKeys.all });
+      void navigate(recordPath(entity, id));
+    });
+    return () => connectRecordPages(null);
+  }, [navigate, queryClient]);
 
   // Bridge the engine toast store into Sonner: Sonner owns display and
   // auto-dismiss; the store stays the single push API (widgets, switcher).

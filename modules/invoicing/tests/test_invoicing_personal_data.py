@@ -10,7 +10,7 @@ from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from types import SimpleNamespace
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
@@ -366,6 +366,93 @@ async def test_the_daily_job_erases_them_when_the_time_is_over(world: dict[str, 
     version = erased["version"]
     assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
     assert (await _get(app, SALES, old["id"]))["version"] == version
+
+
+async def _repeatable(app: Any, path: str, body: dict[str, Any]) -> tuple[Any, ...]:
+    """Send a request whose answer the API keeps; what it takes to send it again."""
+    request = (
+        (app, "POST", f"/api/v1/resource/{SALES}{path}"),
+        {
+            "json": body,
+            "headers": {"Idempotency-Key": uuid4().hex},
+        },
+    )
+    return *request, await _send(request)
+
+
+async def _send(request: Any) -> Any:
+    args, kwargs = request
+    return await api_request(*args, **kwargs)
+
+
+async def _stored_answers(tenant_id: UUID, value: str) -> int:
+    admin = await connect_admin()
+    try:
+        return await admin.fetchval(
+            "SELECT count(*) FROM core.idempotency_key"
+            " WHERE tenant_id = $1 AND strpos(response_body::text, $2) > 0",
+            tenant_id,
+            value,
+        )
+    finally:
+        await admin.close()
+
+
+async def _issued_with_answers(world: dict[str, Any], posting_date: str) -> tuple[Any, list[Any]]:
+    """An issued invoice whose creation and submission can both be repeated."""
+    app, customer = world["app"], world["customer"]
+    values = {
+        "customer": customer["customer_name"],
+        "customer_id": customer["id"],
+        "posting_date": posting_date,
+        "lines": [{"item": "Widget", "qty": "1", "rate": "10", "tax_rate": "0"}],
+        **COPY,
+    }
+    *create, made = await _repeatable(app, "", values)
+    assert made.status_code == 201, made.text
+    draft = made.json()
+    *submit, issued = await _repeatable(
+        app, f"/{draft['id']}/actions/submit", {"version": draft["version"]}
+    )
+    assert issued.status_code == 200, issued.text
+    return issued.json(), [create, submit]
+
+
+async def test_the_stored_answers_of_a_kept_invoice_are_emptied(world: dict[str, Any]) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    issued, requests = await _issued_with_answers(world, f"{THIS_YEAR}-01-10")
+    assert await _stored_answers(tenant_id, "Garden Street 1") == 2
+
+    run = await _anonymize(app, CUSTOMER, customer["id"])
+
+    assert run["result"]["kept_rows"] == 1
+    assert await _stored_answers(tenant_id, "Garden Street 1") == 0
+    assert await _stored_answers(tenant_id, "Eva Example") == 0
+    for request in requests:
+        again = await _send(request)
+        assert again.status_code == 410, again.text
+        assert "Eva Example" not in again.text
+    # The invoice itself is as it was issued, and was not made twice.
+    assert _copy(await _get(app, SALES, issued["id"])) == COPY
+    listed = await api_request(app, "GET", f"/api/v1/resource/{SALES}")
+    assert len(listed.json()["items"]) == 1
+
+
+async def test_the_daily_job_empties_the_answers_given_since(world: dict[str, Any]) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    issued = await _issued(app, customer, posting_date=f"{THIS_YEAR - 2}-05-05")
+    await _anonymize(app, CUSTOMER, customer["id"])
+    # The kept invoice still shows its copy, so a new answer has it again.
+    *_, cancelled = await _repeatable(
+        app, f"/{issued['id']}/actions/cancel", {"version": issued["version"]}
+    )
+    assert cancelled.status_code == 200, cancelled.text
+    assert await _stored_answers(tenant_id, "Garden Street 1") == 1
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+
+    assert await _stored_answers(tenant_id, "Garden Street 1") == 0
 
 
 async def test_an_invoice_amended_after_the_run_is_erased_too(world: dict[str, Any]) -> None:

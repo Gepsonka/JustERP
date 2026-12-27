@@ -545,6 +545,9 @@
           "409": {
             "description": "Delivery note already fully invoiced"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -634,6 +637,9 @@
           "409": {
             "description": "Order already fully invoiced"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -722,6 +728,9 @@
           },
           "409": {
             "description": "Receipt already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -866,6 +875,9 @@
           },
           "409": {
             "description": "Order already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

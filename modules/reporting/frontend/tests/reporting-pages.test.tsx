@@ -330,11 +330,16 @@ describe("DashboardPage", () => {
   function openStored(...cuts: ("lost" | "cut" | "fine")[]) {
     const row = { id: "d1", title: "Ops", version: 1, layout: JSON.stringify({ widgets: [W1] }) };
     const answers = new Map<string | null, { sent: unknown; answer: string }>();
+    const kept = { answers: true };
     stubFetch((url, init) => {
       if (url.includes("/run")) return { dashboard_id: "d1", widgets: [] };
       if (init?.method !== "PATCH") return { ...row };
       const key = new Headers(init.headers).get("Idempotency-Key");
       const before = answers.get(key);
+      if (before !== undefined && !kept.answers) {
+        const details = { records: [{ entity: "reporting.Dashboard", id: "d1" }] };
+        return Response.json({ title: "Already done", details }, { status: 410 });
+      }
       if (before !== undefined && before.sent !== init.body) {
         const errors = [{ field: "Idempotency-Key", message: "used" }];
         return Response.json({ title: "used", errors }, { status: 422 });
@@ -357,7 +362,7 @@ describe("DashboardPage", () => {
       </Routes>,
     );
     const stored = () => JSON.parse(row.layout) as { widgets: { title: string }[] };
-    return { row, titles: () => stored().widgets.map((widget) => widget.title) };
+    return { row, kept, titles: () => stored().widgets.map((widget) => widget.title) };
   }
 
   it.each(["lost", "cut"] as const)(
@@ -379,6 +384,19 @@ describe("DashboardPage", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     },
   );
+
+  it("adds a widget once when the lost answer is no longer kept", async () => {
+    const user = userEvent.setup();
+    const { kept, titles } = openStored("lost");
+    await screen.findByText("Ops");
+    await addWidget(user, "New");
+    await screen.findByRole("alert");
+    kept.answers = false;
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+    expect(titles()).toEqual(["W", "New"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
   it("takes a widget that was changed after a lost answer in place of the first", async () => {
     const user = userEvent.setup();

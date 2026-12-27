@@ -44,6 +44,7 @@ from erp_core.data import NOW, Increment, insert, update
 from erp_core.engine import EngineHandle
 from erp_core.filters import coerce_value
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.kernel.stored_answers import forget_answers
 from erp_core.outbox import emit_event
 from erp_core.permissions import PermissionStore, forbidden
 
@@ -56,7 +57,7 @@ from erp_api.resource.compiled import (
     _qualified,
     _record_clause,
 )
-from erp_api.resource.replays import require_readable_documents
+from erp_api.resource.replays import COMMENT_ENTITY, require_readable_documents
 
 _COMMENT_LIMIT_DEFAULT = 50
 _COMMENT_LIMIT_MAX = 200
@@ -640,6 +641,7 @@ async def patch_comment(
         where={"deleted_at": None},
     )
     assert row is not None
+    await _forget_answers(engine, comment_id)
     await emit_event(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
@@ -656,6 +658,16 @@ async def patch_comment(
     )
     labels = await _actor_labels(engine, [row["created_by"]])
     return _comment_item(row, author_label=_clean_label(labels, row))
+
+
+async def _forget_answers(engine: EngineHandle, comment_id: UUID) -> None:
+    """A repeated request must not answer the text that the author took back."""
+    await forget_answers(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        entity_key=COMMENT_ENTITY,
+        record_id=comment_id,
+    )
 
 
 async def delete_comment(
@@ -685,6 +697,7 @@ async def delete_comment(
         # the same snapshot), but a disappearing row must read as 404,
         # never as a 500 or a TypeError under `python -O`.
         raise errors.NotFound(f"Unknown comment {comment_id} on {entity_key} {document_id}")
+    await _forget_answers(engine, comment_id)
     await emit_event(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
