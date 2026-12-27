@@ -23,6 +23,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: crm.Customer
     role: Sales User
     permlevel: 0
@@ -53,6 +54,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: crm.Contact
     role: Sales User
     permlevel: 0
@@ -83,6 +85,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: crm.Address
     role: Sales User
     permlevel: 0
@@ -113,6 +116,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: crm.Lead
     role: Sales User
     permlevel: 0
@@ -143,6 +147,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: crm.Opportunity
     role: Sales User
     permlevel: 0
