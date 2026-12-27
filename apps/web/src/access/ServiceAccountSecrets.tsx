@@ -18,9 +18,10 @@ import {
   Label,
 } from "@justerp/ui";
 import { Copy, KeyRound } from "lucide-react";
-import { useState, type JSX } from "react";
+import { useState, type JSX, type RefObject } from "react";
 import { ErrorAlert } from "./ErrorAlert.js";
 import { isHeldBack, NotInEffect } from "./NotInEffect.js";
+import { useReturnFocus } from "./useReturnFocus.js";
 import {
   useIssueServiceAccountSecret,
   useRevokeServiceAccountSecret,
@@ -76,15 +77,17 @@ function CopyField({
 function IssuedSecretDialog({
   issued,
   onClose,
+  onCloseAutoFocus,
 }: {
   issued: IssuedServiceAccountSecret;
   onClose: () => void;
+  onCloseAutoFocus: (event: Event) => void;
 }): JSX.Element {
   const { t } = useI18n();
   return (
     // Escape and a click beside the dialog must not lose the secret.
     <Dialog open>
-      <DialogContent closeButton={false}>
+      <DialogContent closeButton={false} onCloseAutoFocus={onCloseAutoFocus}>
         <DialogHeader>
           <DialogTitle>{t("access.service_accounts.issued_title")}</DialogTitle>
           <DialogDescription>{t("access.service_accounts.issued_hint")}</DialogDescription>
@@ -113,15 +116,19 @@ function IssuedSecretDialog({
 export function ServiceAccountSecrets({
   account,
   labelOf,
+  nextFocus,
 }: {
   account: ServiceAccount;
   labelOf: (entity: string) => string;
+  /** Gets the focus when a button here is gone or can't be used any more. */
+  nextFocus: RefObject<HTMLElement | null>;
 }): JSX.Element {
   const { t, language } = useI18n();
   const issue = useIssueServiceAccountSecret(account.id);
   const revoke = useRevokeServiceAccountSecret(account.id);
   const [overlap, setOverlap] = useState<number>(24);
   const [revoking, setRevoking] = useState<ServiceAccountSecret | null>(null);
+  const focus = useReturnFocus(nextFocus);
   const error = issue.error ?? revoke.error;
   const overlapId = `overlap-${account.id}`;
 
@@ -189,7 +196,10 @@ export function ServiceAccountSecrets({
                 variant="outline"
                 size="sm"
                 aria-label={t("access.service_accounts.revoke_label", { hint: secret.hint })}
-                onClick={() => setRevoking(secret)}
+                onClick={(event) => {
+                  focus.openedBy(event.currentTarget);
+                  setRevoking(secret);
+                }}
               >
                 {t("access.service_accounts.revoke")}
               </Button>
@@ -229,8 +239,14 @@ export function ServiceAccountSecrets({
         <Button
           type="button"
           size="sm"
-          disabled={issue.isPending || full}
-          onClick={() => issue.mutate(overlap)}
+          disabled={full}
+          // Not `disabled`: the button has the focus while the secret is made.
+          aria-disabled={issue.isPending}
+          onClick={(event) => {
+            if (issue.isPending) return;
+            focus.openedBy(event.currentTarget);
+            issue.mutate(overlap);
+          }}
         >
           <KeyRound className="size-4" aria-hidden="true" />
           {t("access.service_accounts.issue")}
@@ -242,7 +258,11 @@ export function ServiceAccountSecrets({
       <ErrorAlert error={error} />
       {/* `reset` drops the secret from memory when the dialog closes. */}
       {issue.data !== undefined && (
-        <IssuedSecretDialog issued={issue.data} onClose={() => issue.reset()} />
+        <IssuedSecretDialog
+          issued={issue.data}
+          onClose={() => issue.reset()}
+          onCloseAutoFocus={focus.onCloseAutoFocus}
+        />
       )}
       <ConfirmDialog
         open={revoking !== null}
@@ -251,7 +271,10 @@ export function ServiceAccountSecrets({
         description={t("access.service_accounts.revoke_description")}
         confirmLabel={t("access.service_accounts.revoke")}
         cancelLabel={t("access.common.cancel")}
-        onConfirm={() => revoking !== null && revoke.mutate(revoking.id)}
+        onConfirm={() =>
+          revoking !== null && revoke.mutate(revoking.id, { onSuccess: focus.afterwards })
+        }
+        onCloseAutoFocus={focus.onCloseAutoFocus}
       />
     </div>
   );

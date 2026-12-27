@@ -21,7 +21,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.identity import get_identity_directory
 from erp_core.kernel import account_admin
-from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.compiler import get_compiled_entities
 from erp_core.permissions import ADMIN_ROLES, PermissionStore, granted_permlevels
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.service_accounts import (
@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_api.auth_admin import get_admin_client
 from erp_api.i18n import caller_language
-from erp_api.navigation import _nav_label
+from erp_api.navigation import _nav_label, module_label
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.read import list_documents
 
@@ -189,6 +189,7 @@ class RecordTypeOut(BaseModel):
 
     entity: str
     module: str
+    module_label: str = Field(default="", description="The module's name in the caller's language.")
     label: str
     actions: list[str]
     field_levels: list[int]
@@ -330,10 +331,7 @@ async def list_record_types(
     """The record types a scope can name, each with the actions you hold yourself."""
     tenant_id, person = _administer(ctx)
     entities = await account_admin.open_record_types(tx.connection, tenant_id)
-    compiled = {
-        key: (await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key))[0]
-        for key in entities
-    }
+    compiled = await get_compiled_entities(tx, tenant_id=tenant_id, entity_keys=entities)
     levels = {
         key: frozenset(item.permlevel for item in entity.fields) - {0}
         for key, entity in compiled.items()
@@ -346,6 +344,7 @@ async def list_record_types(
         guarantors=(await load_guarantor(tx.connection, tenant_id=tenant_id, user_id=person),),
     )
     store = PermissionStore(account=everything)
+    await store.read_ahead(tx.connection, tenant_id=tenant_id, entity_keys=entities)
     items = []
     for key, row in entities.items():
         bundle = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
@@ -365,6 +364,7 @@ async def list_record_types(
             RecordTypeOut(
                 entity=key,
                 module=row["module"],
+                module_label=module_label(language, row["module"]),
                 label=_nav_label(language, row["module"], row["label"], entity_key=key),
                 actions=actions,
                 field_levels=sorted(set(readable) - {0}),

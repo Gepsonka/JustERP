@@ -1,9 +1,10 @@
 """JustERP MCP server (stdio): structured ERP tools for AI agents.
 
 Two groups of tools. The ``doc_*`` tools work with a tenant's business
-documents and only ever call the HTTP API with the caller's own token (the
-single write path, ``ARCHITECTURE.md`` §13.6). The others are read-only
-developer tools over the checkout's metadata and the install status.
+documents and only ever call the HTTP API as the user or service account that
+the server is set up for (the single write path, ``ARCHITECTURE.md`` §13.6).
+The others are read-only developer tools over the checkout's metadata and the
+install status.
 """
 
 from __future__ import annotations
@@ -11,6 +12,7 @@ from __future__ import annotations
 import inspect
 import logging
 import os
+import sys
 from collections.abc import Callable
 from pathlib import Path
 from typing import Annotated, Any, TypeVar
@@ -23,7 +25,10 @@ from pydantic import Field
 
 from erp_mcp import db, documents
 from erp_mcp import metadata as md
-from erp_mcp.api import ErpApi, load_settings
+from erp_mcp.api import ErpApi
+from erp_mcp.errors import ErpApiError
+from erp_mcp.settings import check_start, load_settings
+from erp_mcp.sign_in import SignIns
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -62,7 +67,7 @@ def _tool(annotations: ToolAnnotations) -> Callable[[F], F]:
 TenantId = Annotated[
     UUID,
     Field(
-        description="The tenant to work in. Must be the access token's own tenant;"
+        description="The tenant to work in. Must be the one the server is signed in to;"
         " any other is refused before anything is sent."
     ),
 ]
@@ -148,8 +153,12 @@ async def api_health() -> dict[str, Any]:
         return {"reachable": False, "error": str(exc)}
 
 
+_sign_ins = SignIns()
+
+
 def _api(tenant_id: UUID) -> ErpApi:
-    return ErpApi(load_settings(), tenant_id)
+    settings = load_settings()
+    return ErpApi(settings, _sign_ins.tokens(settings), tenant_id)
 
 
 @_tool(_READ_ONLY)
@@ -367,6 +376,10 @@ async def doc_workflow_action(
 
 def main() -> None:
     """Run the server over stdio (used by the erp-mcp console script)."""
+    try:
+        check_start()
+    except ErpApiError as problem:
+        sys.exit(f"erp-mcp cannot start: {problem}")
     # httpx logs every address it calls, and filters in it can hold business data.
     logging.getLogger("httpx").setLevel(logging.WARNING)
     mcp.run()

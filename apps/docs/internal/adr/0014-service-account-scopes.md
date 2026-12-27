@@ -150,10 +150,12 @@ take away.
   **15 minutes**. The sign-in service hashes the secret and asks the engine
   (`POST /internal/v1/service-account-claims`), so the secret itself never
   reaches the engine. Every failure gives the same `401 invalid_client`. The
-  endpoint has a rate limit per client address
-  (`AUTH_SERVICE_TOKEN_RATE_LIMIT`, 30 a minute). It is separate from the one for
-  passwords, since several programs often share an address. One faulty program can
-  use up the limit for the others behind the same address.
+  endpoint has a rate limit (`AUTH_SERVICE_TOKEN_RATE_LIMIT`, 30 a minute). Tokens
+  count per account, so a busy program doesn't slow down the others behind the
+  same address. Refused requests count per client address, since nobody knows
+  whose they are: a program with a wrong secret can still use up the attempts of
+  its neighbours. A request that fails because the engine is away counts for
+  nobody.
 - The token carries `tenant_id`, `principal_type: "service"` and `secret_id`. It
   carries no scopes: they would be out of date after a change.
 - **Everything works at once.** For every request the API reads the account and

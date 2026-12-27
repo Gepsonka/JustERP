@@ -71,7 +71,8 @@ Every error response is `application/problem+json` with the same shape:
   the HTTP status; `title` is the human-readable summary.
 - Optional members: `detail` (one-line extra), `errors` (per-field
   problems on `400`/`422`), `details` (conflict extras such as
-  `current_version` on `409`), `retry_after` (seconds on `429` and
+  `current_version` on `409`, the missing `right` and its `entity` on a
+  `403`), `retry_after` (seconds on `429` and
   `503`).
 - No endpoint returns a different body shape: request-shape failures
   (`422`), unknown routes (`404`), wrong methods (`405`), auth failures
@@ -91,6 +92,12 @@ Every error response is `application/problem+json` with the same shape:
 | `500`  | `internal_error`      | Server failure; report it, then retry without changing the request                                                                                              |
 | `503`  | `service_unavailable` | A service the API needs does not answer, such as the sign-in service; nothing is wrong with the token. Retry after `retry_after` seconds (`Retry-After` header) |
 
+A NUL character (`\u0000`) or half of a Unicode surrogate pair can't be stored.
+Every endpoint answers `400` with the code `unstorable_text` for the field that
+contains one, wherever it was sent: body, query, path, header or file name. For a
+body of more than 64 KB the field is just `body`. In a bulk request with
+`atomic=false` it is the error of that one item.
+
 ## Idempotency
 
 `POST` endpoints under `/api/v1/resource/...` (single create, bulk,
@@ -102,6 +109,10 @@ client-chosen unique value per operation (a UUID is a good default).
 - Same key + same body: the stored status/body returns with an
   `Idempotent-Replay: true` header and no side effects — safe to retry
   after a timeout.
+- The stored answer passes the checks of a read first. If you may no longer
+  read the record type, the answer is `403`; if you can no longer see one of
+  the records, or it was deleted, `404`. Fields you may no longer read are left
+  out. The key stays used, so the retry never makes a second record.
 - Same key + different body: `422` (the key already ran a different
   operation; generate a new key).
 - Concurrent duplicates: the second request waits for the first to commit

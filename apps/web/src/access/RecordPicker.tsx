@@ -1,7 +1,22 @@
 import { useI18n } from "@justerp/engine";
-import { Button, Input, Label } from "@justerp/ui";
+import { Button, Input, Label, linkTitleText, type LinkOption } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useRef, useState, type JSX, type KeyboardEvent } from "react";
-import { getApi } from "../app/api.js";
+import { searchTarget } from "../views/linkExtras.js";
+
+/** Results on the screen at once; more text finds the others. */
+const MAX_OPTIONS = 8;
+
+interface Picked {
+  id: string;
+  title: string;
+  /** The number, where the title is something else: two customers can have one name. */
+  number: string | null;
+}
+
+function called({ title, number }: Picked): string {
+  return number === null ? title : `${title} (${number})`;
+}
 
 /**
  * Record-value picker over the link search endpoint (permission-filtered).
@@ -19,20 +34,29 @@ export function RecordPicker({
   id: string;
   entity: string;
   value: string | null;
-  onPick: (id: string, label: string) => void;
+  onPick: (id: string) => void;
   onSearchText?: (text: string) => void;
   problem?: string;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const queryClient = useQueryClient();
   const [query, setQuery] = useState("");
-  const [label, setLabel] = useState<string | null>(value);
-  const [options, setOptions] = useState<{ id: string; name: string }[]>([]);
+  const [picked, setPicked] = useState<Picked | null>(null);
+  const [options, setOptions] = useState<Picked[]>([]);
   const [searching, setSearching] = useState(false);
   const [nothingFound, setNothingFound] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const input = useRef<HTMLInputElement>(null);
-  // Counts the searches: the answer to an earlier one must not offer its records.
-  const latest = useRef(0);
+  // The search that runs: the answer to an earlier one must not offer its records.
+  const running = useRef<AbortController | null>(null);
+
+  function toPicked({ id: recordId, label, name }: LinkOption): Picked {
+    return {
+      id: recordId,
+      title: linkTitleText(t, { title: label }),
+      number: name === undefined || name === label ? null : name,
+    };
+  }
 
   function changeQuery(text: string): void {
     setQuery(text);
@@ -40,7 +64,9 @@ export function RecordPicker({
   }
 
   async function onSearch(text: string): Promise<void> {
-    const search = ++latest.current;
+    running.current?.abort();
+    const search = new AbortController();
+    running.current = search;
     changeQuery(text);
     setNothingFound(false);
     if (text.trim() === "" || entity === "") {
@@ -51,28 +77,23 @@ export function RecordPicker({
     setSearching(true);
     setError(null);
     try {
-      const result = await getApi().searchLinks(entity, text, { limit: 8 });
-      if (search !== latest.current) return;
-      setOptions(
-        result.items.map((item) => ({
-          id: item.id,
-          name: item.name ?? item.id,
-        })),
-      );
-      setNothingFound(result.items.length === 0);
+      const found = await searchTarget(entity, { queryClient, language }, text, search.signal);
+      setOptions(found.slice(0, MAX_OPTIONS).map(toPicked));
+      setNothingFound(found.length === 0);
     } catch {
-      if (search !== latest.current) return;
+      if (search.signal.aborted) return;
       setError(t("access.user_permissions.search_failed"));
       setOptions([]);
     } finally {
-      if (search === latest.current) setSearching(false);
+      if (!search.signal.aborted) setSearching(false);
     }
   }
 
-  function pick(option: { id: string; name: string }): void {
-    latest.current += 1;
-    onPick(option.id, option.name);
-    setLabel(option.name);
+  function pick(option: Picked): void {
+    running.current?.abort();
+    setSearching(false);
+    onPick(option.id);
+    setPicked(option);
     changeQuery("");
     setOptions([]);
     // The button that was pressed is gone.
@@ -141,18 +162,22 @@ export function RecordPicker({
                 size="sm"
                 className="h-auto w-full justify-start whitespace-normal"
                 onClick={() => pick(option)}
-                aria-label={t("access.user_permissions.pick_record", { name: option.name })}
+                aria-label={t("access.user_permissions.pick_record", { name: called(option) })}
               >
-                <span className="min-w-0 flex-1 break-words text-start">{option.name}</span>
+                <span className="min-w-0 flex-1 break-words text-start">
+                  {option.title}
+                  {option.number !== null && (
+                    <span className="block text-xs text-muted-foreground">{option.number}</span>
+                  )}
+                </span>
               </Button>
             </li>
           ))}
         </ul>
       )}
-      {label !== null && value !== null && (
+      {picked !== null && picked.id === value && (
         <p className="text-xs text-muted-foreground">
-          {t("access.user_permissions.selected_record", { label })}{" "}
-          <span className="font-mono">({value.slice(0, 8)}…)</span>
+          {t("access.user_permissions.selected_record", { label: called(picked) })}
         </p>
       )}
     </div>

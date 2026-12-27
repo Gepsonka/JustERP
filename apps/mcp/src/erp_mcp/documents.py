@@ -14,7 +14,8 @@ from collections.abc import Mapping, Sequence
 from typing import Any, Final
 from uuid import UUID
 
-from erp_mcp.api import ApiReply, ErpApi, ErpApiError, api_path
+from erp_mcp.api import ApiReply, ErpApi, api_path
+from erp_mcp.errors import ErpApiError
 
 #: Largest result, in characters of JSON as the MCP library prints it.
 MAX_RESULT_CHARS: Final = 40_000
@@ -239,10 +240,13 @@ async def update_document(
     api: ErpApi, entity: str, document_id: UUID, *, version: int, values: Mapping[str, Any]
 ) -> dict[str, Any]:
     """Change the given fields of the document at ``version``."""
+    path = api_path("resource", entity, str(document_id))
+    body = {**values, "version": version}
     reply = await api.write(
         "PATCH",
-        api_path("resource", entity, str(document_id)),
-        {**values, "version": version},
+        path,
+        body,
+        idempotency_key=_key_of(path, body),
         if_unknown="Read the document with doc_get to see whether your change is there before"
         " you repeat it.",
     )
@@ -314,17 +318,24 @@ async def run_action(
     body: dict[str, Any] = {"version": version}
     if comment is not None:
         body["comment"] = comment
-    # An action moves the version, so it can succeed only once per version:
-    # a key made from the request is right for every repeat of it.
-    request = f"{path}\n{json.dumps(body, sort_keys=True)}"
     reply = await api.write(
         "POST",
         path,
         body,
-        idempotency_key=f"mcp-{hashlib.sha256(request.encode()).hexdigest()}",
+        idempotency_key=_key_of(path, body),
         if_unknown="Repeat exactly the same call: the action cannot run twice.",
     )
     return _written(reply)
+
+
+def _key_of(path: str, body: Mapping[str, Any]) -> str:
+    """The ``Idempotency-Key`` of a change to a document at the version in ``body``.
+
+    A change moves the version, so it can succeed only once per version: a key
+    made from the request is right for every repeat of it.
+    """
+    request = f"{path}\n{json.dumps(body, sort_keys=True)}"
+    return f"mcp-{hashlib.sha256(request.encode()).hexdigest()}"
 
 
 async def _metadata(api: ErpApi, entity: str) -> dict[str, Any]:
