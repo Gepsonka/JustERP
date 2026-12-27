@@ -12,7 +12,7 @@ import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { getApi } from "./api.js";
 import { AuthProvider } from "./auth.js";
-import { endSession, refreshAccessToken } from "./session.js";
+import { endSession, refreshAccessToken, refreshSessionAfterSwitch } from "./session.js";
 
 const ENTITY = "test.Customer";
 const RECORD = `/api/v1/resource/${ENTITY}/rec-1`;
@@ -187,6 +187,38 @@ describe("a suspended tenant", () => {
         .catch(() => undefined);
     });
     expect(await screen.findByRole("heading", { name: SUSPENDED })).toBeVisible();
+  });
+
+  it("does not take over the next tenant with an answer that comes late", async () => {
+    open();
+    await nameField();
+    let answer = (): void => undefined;
+    const answered = new Promise<void>((resolve) => (answer = resolve));
+    server.use(
+      http.get("/api/v1/resource/test.Slow/1", async () => {
+        await answered;
+        return refusal();
+      }),
+    );
+    const asked = getApi()
+      .getDocument("test.Slow", "1")
+      .catch((caught: unknown) => caught);
+    sidecar.account.tenantId = BETA.id;
+    await act(() => refreshSessionAfterSwitch());
+    answer();
+    expect(await act(() => asked)).toMatchObject({ type: "tenant_suspended" });
+    expect(screen.queryByText(SUSPENDED)).not.toBeInTheDocument();
+  });
+
+  it("stays where it is when the tenant to switch to was suspended just now", async () => {
+    server.use(http.post("/api/v1/session/switch-tenant", refusal));
+    const user = open();
+    await nameField();
+    await user.click(await screen.findByRole("button", { name: /Switch tenant Acme/ }));
+    await user.click(await screen.findByRole("radio", { name: /Beta/ }));
+    await user.click(screen.getByRole("button", { name: "Switch" }));
+    expect(await screen.findByText("Company suspended")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: SUSPENDED })).not.toBeInTheDocument();
   });
 
   it("keeps unsaved input on the page until it is discarded", async () => {

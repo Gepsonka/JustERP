@@ -129,6 +129,7 @@ export {
   formatRelativeTime,
   formatTime,
   I18nProvider,
+  kernelText,
   loadMessages,
   negotiateLanguage,
   parseAcceptLanguage,
@@ -217,6 +218,16 @@ export { buildZodSchema, needsValue } from "./schema.js";
 export { fromLocalInput, parseMoment, startOfLocalDay, toLocalInput } from "./moments.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, TENANT_SUSPENDED, createApiClient, newIdempotencyKey } from "./api-client.js";
+export {
+  isAnswerMissing,
+  isOutcomeUnknown,
+  isRetryableConflict,
+  isVersionConflict,
+  RepeatSafeUpdate,
+  RepeatSafeWrite,
+  StillUnanswered,
+} from "./repeat-safe.js";
+export type { RepeatSafeAnswer } from "./repeat-safe.js";
 export type {
   AggregateGroup,
   AggregateParams,
@@ -267,6 +278,7 @@ export {
   callModuleRoute,
   connectModuleRequests,
   fetchModuleRoute,
+  postOnce,
   readModuleFile,
   sendModuleRequest,
   useMayCreate,

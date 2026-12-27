@@ -22,11 +22,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): {
       const payload = handler(url, init);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return { calls, bodies };
@@ -109,6 +105,8 @@ describe("MakeInvoiceButton", () => {
     await waitFor(() =>
       expect(calls).toContain("POST /api/v1/invoicing/sales-orders/o1/make-invoice"),
     );
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    expect(new Headers(post?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
     const body = JSON.parse(String(bodies[bodies.length - 1])) as Record<string, string>;
     expect(body).toMatchObject({ due_date: "2026-03-10", exchange_rate: "0.9" });
     expect(body.posting_date).toMatch(/^\d{4}-\d{2}-\d{2}$/);
@@ -151,11 +149,11 @@ describe("MakeInvoiceButton", () => {
       "fetch",
       vi.fn().mockImplementation((_url: string, init?: RequestInit) => {
         const refused = init?.method === "POST";
-        return Promise.resolve({
-          ok: !refused,
-          status: refused ? 409 : 200,
-          json: () => Promise.resolve(refused ? { title: "nothing left to invoice" } : {}),
-        });
+        return Promise.resolve(
+          Response.json(refused ? { title: "nothing left to invoice" } : {}, {
+            status: refused ? 409 : 200,
+          }),
+        );
       }),
     );
     renderButton(

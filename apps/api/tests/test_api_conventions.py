@@ -438,6 +438,75 @@ async def test_idempotency_key_reuse_with_different_body_is_422(seed: dict[str, 
     assert body["status"] == 422
 
 
+async def _change(
+    app: FastAPI, path: str, values: dict[str, Any], **headers: str
+) -> httpx.Response:
+    named = {name.replace("_", "-"): value for name, value in headers.items()}
+    return await _request(app, "PATCH", path, json=values, headers=named)
+
+
+@pytest_asyncio.fixture
+async def company(seed: dict[str, Any]) -> tuple[FastAPI, str]:
+    """The app and the path of a stored record in version 1."""
+    app = _app_for(seed["member"])
+    path = f"/api/v1/resource/{ENTITY}"
+    created = await _request(app, "POST", path, json={"company_name": "Acme"})
+    assert created.status_code == 201, created.text
+    return app, f"{path}/{created.json()['id']}"
+
+
+@pytestmark_db
+async def test_a_repeated_change_gets_the_first_answer(company: tuple[FastAPI, str]) -> None:
+    app, path = company
+    change = {"company_name": "Acme Ltd", "version": 1}
+
+    first = await _change(app, path, change, Idempotency_Key="save-1")
+    # Somebody else changes the record before the repeat arrives.
+    assert (await _change(app, path, {"company_name": "Globex", "version": 2})).status_code == 200
+    again = await _change(app, path, change, Idempotency_Key="save-1")
+
+    assert first.status_code == 200, first.text
+    assert IDEMPOTENT_REPLAY_HEADER not in first.headers
+    assert again.status_code == 200, again.text
+    assert again.headers[IDEMPOTENT_REPLAY_HEADER] == "true"
+    assert again.json() == first.json()
+    assert again.headers["etag"] == first.headers["etag"] == '"2"'
+    assert (await _request(app, "GET", path)).json()["company_name"] == "Globex"
+
+
+@pytestmark_db
+async def test_a_key_is_for_one_change(company: tuple[FastAPI, str]) -> None:
+    app, path = company
+    one = {"company_name": "Acme Ltd"}
+    first = await _change(app, path, one, Idempotency_Key="save-1", If_Match='"1"')
+    assert first.status_code == 200, first.text
+
+    other_content = await _change(
+        app, path, {"company_name": "Acme Inc", "version": 1}, Idempotency_Key="save-1"
+    )
+    other_version = await _change(app, path, one, Idempotency_Key="save-1", If_Match='"2"')
+
+    for refused in (other_content, other_version):
+        assert refused.status_code == 422, refused.text
+        assert [item["field"] for item in refused.json()["errors"]] == ["Idempotency-Key"]
+    assert (await _request(app, "GET", path)).json()["version"] == 2
+
+
+@pytestmark_db
+async def test_a_refused_change_does_not_use_the_key_up(company: tuple[FastAPI, str]) -> None:
+    app, path = company
+    stale = await _change(
+        app, path, {"company_name": "Acme Ltd", "version": 7}, Idempotency_Key="save-1"
+    )
+    assert stale.status_code == 409, stale.text
+
+    right = await _change(
+        app, path, {"company_name": "Acme Ltd", "version": 1}, Idempotency_Key="save-1"
+    )
+
+    assert right.status_code == 200, right.text
+
+
 @pytestmark_db
 async def test_get_one_fields_selection_and_etag(seed: dict[str, Any]) -> None:
     app = _app_for(seed["member"])

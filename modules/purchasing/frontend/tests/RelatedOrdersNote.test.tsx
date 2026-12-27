@@ -18,7 +18,7 @@ const FOUND = { count: 1, more: false, total: "5", currency: "HUF", days: 30 };
 function answer(body: unknown, ok = true): ReturnType<typeof vi.fn> {
   const fetcher = vi
     .fn()
-    .mockResolvedValue({ ok, status: ok ? 200 : 403, json: () => Promise.resolve(body) });
+    .mockImplementation(() => Promise.resolve(Response.json(body, { status: ok ? 200 : 403 })));
   vi.stubGlobal("fetch", fetcher);
   return fetcher;
 }

@@ -6,7 +6,7 @@
  * through the generic list/aggregate path, so previews show exactly
  * what the caller may read.
  */
-import { useI18n } from "@justerp/engine";
+import { postOnce, useI18n } from "@justerp/engine";
 import {
   Button,
   Input,
@@ -21,7 +21,7 @@ import { Play, Plus, Save, Trash2 } from "lucide-react";
 import { useState, type JSX } from "react";
 import { useNavigate } from "react-router-dom";
 import { MeasureFieldInput } from "./MeasureFieldInput.js";
-import { apiFetch, measureLabelsOf, runBuilder, type ReportPayload } from "./reportingApi.js";
+import { measureLabelsOf, runBuilder, type ReportPayload } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
 const MEASURES = ["count", "sum", "avg", "min", "max"] as const;
@@ -110,19 +110,13 @@ export function ReportBuilderPage(): JSX.Element {
     try {
       const body = definition();
       if (title.trim() === "") throw new Error(t("reporting.builder.title_required"));
-      const response = await apiFetch("/api/v1/resource/reporting.Report", {
-        method: "POST",
-        body: JSON.stringify({
-          title: title.trim(),
-          kind: "builder",
-          entity_key: entity.trim(),
-          definition: body,
-          allowed_roles: [],
-        }),
+      const created = await postOnce<{ id?: string }>("/api/v1/resource/reporting.Report", {
+        title: title.trim(),
+        kind: "builder",
+        entity_key: entity.trim(),
+        definition: body,
+        allowed_roles: [],
       });
-      if (!response.ok)
-        throw new Error(`${t("reporting.builder.save_failed")}: HTTP ${response.status}`);
-      const created = (await response.json()) as { id?: string };
       if (typeof created.id === "string")
         void navigate(`/reporting/view/${encodeURIComponent(created.id)}`);
     } catch (err) {

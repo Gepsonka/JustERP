@@ -12,6 +12,8 @@
   ``erp_api``;
 - :func:`hold_rows` — holds row locks so that simultaneous requests really
   overlap (issue #456);
+- :func:`check_repeated_post` — a route with ``repeat_safe`` gives its answer again,
+  for as long as the caller may read the records in it (issue #421);
 - :data:`ID_SPELLINGS` — the other ways to write one id (issue #501);
 - :func:`create_identity_user` / :func:`delete_identity_user` — identity
   users in the sign-in service's own identity database (issues #327, #362);
@@ -35,6 +37,7 @@ from erp_core.testing.memory import (
 )
 from erp_core.testing.notifications import PublishedMessages, record_published
 from erp_core.testing.queries import LoggedQuery, index_plan, logged_queries
+from erp_core.testing.repeats import check_repeated_post
 from erp_core.testing.tables import InMemoryTables, MemoryTransaction, NoDatabaseError
 
 if TYPE_CHECKING:
@@ -52,6 +55,7 @@ __all__ = [
     "NoDatabaseError",
     "PublishedMessages",
     "RowQueue",
+    "check_repeated_post",
     "clear_module_enabled_cache",
     "create_app",
     "create_identity_user",

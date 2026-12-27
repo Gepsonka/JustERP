@@ -82,6 +82,9 @@ grid](./child-tables.md#choose-the-columns).
   inside its own box. The page itself must never scroll sideways.
 - Something you pin to the bottom of the screen must stay above the tab
   bar: use `bottom-[var(--shell-bottom,0px)]`.
+- A message must be on the screen when it appears. Put it next to the button
+  that was pressed, and give it `ref={bringIntoView}` from `@justerp/ui` if it
+  can be outside the screen all the same.
 - In tests, stub `window.matchMedia` so that it matches `COMPACT_QUERY`
   from `@justerp/ui`.
 

@@ -44,7 +44,7 @@
   "purchasing.PurchaseOrder.fields.status.options.Draft": "Piszkozat",
   "purchasing.PurchaseOrder.fields.status.options.To Receive": "Átvételre vár",
   "purchasing.PurchaseOrder.fields.status.options.Completed": "Befejezve",
-  "purchasing.PurchaseOrder.fields.status.options.Cancelled": "Törölve",
+  "purchasing.PurchaseOrder.fields.status.options.Cancelled": "Érvénytelenítve",
   "purchasing.PurchaseOrder.fields.subtotal.label": "Részösszeg",
   "purchasing.PurchaseOrder.fields.tax_total.label": "Adó összesen",
   "purchasing.PurchaseOrder.fields.grand_total.label": "Végösszeg",

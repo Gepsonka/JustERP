@@ -5,6 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { MemoryRouter } from "react-router-dom";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { testI18nMessages } from "../test/render.js";
 import { ThemeEditorPage } from "./ThemeEditorPage.js";
@@ -62,12 +63,9 @@ function stubThemeBackend(handlers?: {
     }),
     http.delete("/api/v1/meta/branding/logo", () => {
       storedLogo = null;
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
-    http.delete(
-      "/api/v1/meta/branding/companies/:id/logo",
-      () => new HttpResponse(null, { status: 204 }),
-    ),
+    http.delete("/api/v1/meta/branding/companies/:id/logo", () => noContent()),
     http.put("/api/v1/meta/theme", async ({ request }) => {
       seen = (await request.json()) as Record<string, unknown>;
       if (handlers?.onPut) return HttpResponse.json(handlers.onPut(seen));
@@ -79,7 +77,7 @@ function stubThemeBackend(handlers?: {
         etag: '"editor-v2"',
       });
     }),
-    http.delete("/api/v1/meta/theme", () => new HttpResponse(null, { status: 204 })),
+    http.delete("/api/v1/meta/theme", () => noContent()),
   );
   return { seenPut: () => seen };
 }
@@ -317,10 +315,7 @@ describe("ThemeEditorPage", () => {
           etag: '"company-v2"',
         });
       }),
-      http.delete(
-        "/api/v1/meta/theme/companies/:id",
-        () => new HttpResponse(null, { status: 204 }),
-      ),
+      http.delete("/api/v1/meta/theme/companies/:id", () => noContent()),
     );
     const user = userEvent.setup();
     renderEditor();
