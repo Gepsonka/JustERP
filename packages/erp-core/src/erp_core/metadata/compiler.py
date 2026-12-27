@@ -1736,15 +1736,6 @@ async def enabled_patch_modules(connection: EngineConnection, *, tenant_id: UUID
     return (enabled - {KERNEL_NAME}) | {KERNEL_NAME}
 
 
-#: ``(entity, row_type)`` for every table field, of the shipped entity or added by a module.
-_ROW_TYPES_SQL: Final = (
-    "select e.key as entity, f ->> 'target' as row_type from meta.entity e,"
-    " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
-    " union select p.target, f ->> 'target' from meta.patch p,"
-    " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
-)
-
-
 async def _fetch_customization_rows(
     connection: EngineConnection,
     *,
@@ -1757,11 +1748,16 @@ async def _fetch_customization_rows(
     # trigger in migration ``0021``); an exact match alone would silently
     # drop every view patch stored against its view key.
     records = await connection.fetch(
-        "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"  # noqa: S608 a constant
+        "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
         " from meta.customization"
         " where tenant_id = $2 and (target = $1 or target like $1 || '.%'"
-        " or (kind = $3 and target in"
-        f" (select row_type from ({_ROW_TYPES_SQL}) r where r.entity = $1)))"
+        " or (kind = $3 and target in ("
+        "select f ->> 'target' from meta.entity e,"
+        " jsonb_path_query(e.definition, '$.fields[*]') f"
+        " where e.key = $1 and f ->> 'type' = 'table'"
+        " union select f ->> 'target' from meta.patch p,"
+        " jsonb_path_query(p.payload, '$.add_fields[*]') f"
+        " where p.target = $1 and f ->> 'type' = 'table')))"
         # Rows of one transaction, such as a config apply, have the same time.
         " order by created_at, id",
         entity_key,
@@ -1782,7 +1778,13 @@ async def _fetch_tenant_customization_rows(
     )
     with_table: dict[str, set[str]] = {}
     if any(record["kind"] == _PROPERTY_OVERRIDE_KIND for record in records):
-        for entity, row_type in await connection.fetch(_ROW_TYPES_SQL):
+        # The row types of every entity, as the single lookup asks for those of one.
+        for entity, row_type in await connection.fetch(
+            "select e.key, f ->> 'target' from meta.entity e,"
+            " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
+            " union select p.target, f ->> 'target' from meta.patch p,"
+            " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
+        ):
             with_table.setdefault(row_type, set()).add(entity)
     found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
     for record in records:
