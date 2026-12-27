@@ -40,7 +40,7 @@ function asDashboard(body: unknown): Dashboard {
   if (typeof read !== "object" || read === null || !Array.isArray(widgets)) {
     throw new Error("Dashboard layout can't be read");
   }
-  return { ...rest, layout: { widgets: widgets as DashboardWidget[] } };
+  return { ...rest, layout: { ...read, widgets: widgets as DashboardWidget[] } };
 }
 
 interface RenderedWidget {
@@ -146,6 +146,17 @@ export function DashboardsPage(): JSX.Element {
   );
 }
 
+/** Every widget of the stored dashboard, run with the viewer's rights. */
+async function runWidgets(id: string): Promise<RenderedWidget[]> {
+  const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
+  const payload = (await run.json()) as { widgets?: RenderedWidget[] };
+  return Array.isArray(payload.widgets) ? payload.widgets : [];
+}
+
 const WIDGET_KINDS: ReportChartKind[] = ["bar", "line", "pie"];
 
 export function DashboardPage(): JSX.Element {
@@ -160,19 +171,17 @@ export function DashboardPage(): JSX.Element {
   const [newSource, setNewSource] = useState<"report_id" | "query_name">("report_id");
   const [newRef, setNewRef] = useState("");
 
-  async function load(id: string): Promise<void> {
+  /** Loads and renders the dashboard, unless another one was opened meanwhile. */
+  async function load(id: string, left: () => boolean = () => false): Promise<void> {
     const response = await apiFetch(
       `/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`,
     );
     if (!response.ok) throw new Error(`dashboard: HTTP ${response.status}`);
-    setDashboard(asDashboard(await response.json()));
-    const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
-    const payload = (await run.json()) as { widgets?: RenderedWidget[] };
-    setRendered(Array.isArray(payload.widgets) ? payload.widgets : []);
+    const body = asDashboard(await response.json());
+    if (left()) return;
+    setDashboard(body);
+    const widgets = await runWidgets(id);
+    if (!left()) setRendered(widgets);
   }
 
   useEffect(() => {
@@ -180,7 +189,9 @@ export function DashboardPage(): JSX.Element {
     void (async () => {
       try {
         setError(null);
-        await load(params.id ?? "");
+        setDashboard(null);
+        setRendered([]);
+        await load(params.id ?? "", () => cancelled);
       } catch (err) {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (!cancelled) setError(err instanceof Error ? err.message : "Load failed");
@@ -199,7 +210,10 @@ export function DashboardPage(): JSX.Element {
     try {
       const response = await apiFetch(`/api/v1/resource/reporting.Dashboard/${dashboard.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
+        body: JSON.stringify({
+          layout: { ...dashboard.layout, widgets },
+          version: dashboard.version,
+        }),
       });
       if (response.status === 409) {
         setError("Dashboard changed elsewhere — reloading.");
@@ -208,6 +222,7 @@ export function DashboardPage(): JSX.Element {
       }
       if (!response.ok) throw new Error(`save: HTTP ${response.status}`);
       setDashboard(asDashboard(await response.json()));
+      setRendered(await runWidgets(dashboard.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
     } finally {
