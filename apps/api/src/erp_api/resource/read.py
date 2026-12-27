@@ -138,7 +138,8 @@ async def _read_together(
     engine: EngineHandle, entity_key: str, document_ids: Sequence[UUID], *, max_rows: int | None
 ) -> tuple[CompiledRequest, list[dict[str, Any]]]:
     """:func:`read_documents`, with the compiled entity they were read by."""
-    wanted = list(dict.fromkeys(document_ids))
+    # Documents carry their ids as text, and modules pass them on like that.
+    wanted = list(dict.fromkeys(UUID(str(item)) for item in document_ids))
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")

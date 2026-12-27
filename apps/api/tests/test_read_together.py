@@ -183,6 +183,10 @@ async def test_the_order_asked_for_and_no_document_twice(world: World) -> None:
         read = await read_documents(session.engine, DOC, [*ids, ids[0]])
         assert [document["id"] for document in read] == [str(item) for item in ids]
         assert await read_documents(session.engine, DOC, []) == []
+        # Modules also pass an id as a document has it, which is text.
+        as_text: list[Any] = [document["id"] for document in read]
+        assert await read_documents(session.engine, DOC, as_text) == read
+        assert await read_document(session.engine, DOC, as_text[0]) == read[0]
 
 
 async def test_too_many_rows_are_refused_before_they_are_read(world: World) -> None:
