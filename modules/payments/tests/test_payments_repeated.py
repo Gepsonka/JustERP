@@ -6,7 +6,16 @@ import asyncio
 from typing import Any
 
 import pytest
-from payments_helpers import api_request, app_for, submitted_invoice
+from erp_core.testing import check_repeated_post
+from payments_helpers import (
+    admin_dsn,
+    api_request,
+    app_for,
+    configure_advance,
+    create_bank_account,
+    submitted_invoice,
+)
+from test_payments_statements import LINE, _import
 
 pytestmark = pytest.mark.db
 
@@ -97,3 +106,42 @@ async def test_a_repeat_needs_the_right_to_pay_as_well(payments_tenants: dict[st
     without = _app(payments_tenants, "admin", "Visitor")
 
     assert (await _pay(without, invoice, payments_tenants, "30")).status_code == 403
+
+
+async def test_a_repeated_payment_shows_only_what_may_be_read(
+    payments_tenants: dict[str, Any],
+) -> None:
+    app = _app(payments_tenants, "admin", "Tenant Admin")
+    invoice = await submitted_invoice(app, SALES, amount="100")
+    answer = await check_repeated_post(
+        app,
+        f"/api/v1/payments/invoices/{SALES}/{invoice['id']}/register-payment",
+        {
+            "amount": "30",
+            "posting_date": "2026-02-15",
+            "payment_account": str(payments_tenants["accounts"]["6700"]),
+        },
+        dsn=admin_dsn(),
+        member=payments_tenants["users"]["admin"],
+        entities=("payments.PaymentEntry", SALES),
+    )
+    assert answer["invoice"]["outstanding_amount"] == "70.00"
+    assert await _outstanding(app, invoice) == "70.00"
+
+
+async def test_one_payment_from_a_statement_line(payments_tenants: dict[str, Any]) -> None:
+    app = _app(payments_tenants, "admin", "Tenant Admin")
+    bank = await create_bank_account(app, account=payments_tenants["accounts"]["6700"])
+    await configure_advance(app, payments_tenants["accounts"]["6800"])
+    await _import(app, bank["id"])
+    lines = await api_request(app, "GET", f"/api/v1/resource/{LINE}?limit=100")
+    incoming = next(line for line in lines.json()["items"] if float(line["amount"]) > 0)
+    answer = await check_repeated_post(
+        app,
+        f"/api/v1/payments/statement-lines/{incoming['id']}/create-payment",
+        {"party": "ACME"},
+        dsn=admin_dsn(),
+        member=payments_tenants["users"]["admin"],
+        entities=("payments.PaymentEntry", LINE),
+    )
+    assert answer["line"]["payment_entry"] == answer["payment"]["id"]

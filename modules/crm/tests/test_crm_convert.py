@@ -12,7 +12,8 @@ import uuid
 from typing import Any
 
 import pytest
-from crm_helpers import api_request, app_for
+from crm_helpers import ADMIN_DSN, api_request, app_for
+from erp_core.testing import check_repeated_post
 
 pytestmark = pytest.mark.db
 
@@ -276,13 +277,12 @@ async def test_a_conversion_whose_answer_got_lost_can_be_sent_again(
 ) -> None:
     app = app_for(crm_tenants["users"]["admin"], ("Tenant Admin",))
     lead = await _seed_lead(app)
-    path = CONVERT.format(id=lead["id"])
-
-    first, again = [
-        await api_request(app, "POST", path, json={}, headers={"Idempotency-Key": "convert-once"})
-        for _ in range(2)
-    ]
-
-    assert first.status_code == again.status_code == 201, again.text
-    assert again.json() == first.json()
+    await check_repeated_post(
+        app,
+        CONVERT.format(id=lead["id"]),
+        {},
+        dsn=ADMIN_DSN,
+        member=crm_tenants["users"]["admin"],
+        entities=("crm.Lead", "crm.Opportunity", "crm.Customer", "crm.Contact"),
+    )
     assert (await _convert(app, lead["id"])).status_code == 409

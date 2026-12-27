@@ -174,7 +174,7 @@ async def _submit_payment(engine: EngineHandle, created: dict[str, Any]) -> dict
         404: {"description": "Unknown invoice in this tenant"},
     },
 )
-@repeat_safe
+@repeat_safe({"payment": PAYMENT_ENTRY, "invoice": "{invoice_entity}"})
 async def register_payment(
     invoice_entity: str,
     invoice_id: UUID,
@@ -391,7 +391,7 @@ async def unmatch_statement_line(
         404: {"description": "Unknown line in this tenant"},
     },
 )
-@repeat_safe
+@repeat_safe({"payment": PAYMENT_ENTRY, "line": BANK_STATEMENT_LINE})
 async def create_payment_from_line(
     line_id: UUID,
     body: CreatePaymentFromLineRequest,
@@ -452,12 +452,14 @@ async def create_payment_from_line(
     )
     created = await read_document(engine, PAYMENT_ENTRY, payment_id)
     payment = await _submit_payment(engine, created)
-    if payment["docstatus"] != 1:
-        return {"payment": payment, "line": dict(line)}
-    matched = await matching.match_statement_line(
-        tx.connection,
-        tenant_id=engine.tenant_id,
-        line_id=line_id,
-        payment_entry_id=UUID(str(payment["id"])),
-    )
-    return {"payment": payment, "line": matched}
+    if payment["docstatus"] == 1:
+        await matching.match_statement_line(
+            tx.connection,
+            tenant_id=engine.tenant_id,
+            line_id=line_id,
+            payment_entry_id=UUID(str(payment["id"])),
+        )
+    return {
+        "payment": payment,
+        "line": await read_document(engine, BANK_STATEMENT_LINE, line_id),
+    }

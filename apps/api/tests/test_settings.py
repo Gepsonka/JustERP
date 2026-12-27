@@ -328,6 +328,10 @@ async def test_a_repeated_change_gets_the_first_answer(seed: dict[str, Any]) -> 
     assert other.status_code == 422, other.text
     assert (await _settings(app)).json()["version"] == 2
 
+    without = _app_for(seed["tenant_a"], ("Nobody",))
+    refused = await _request(without, "PATCH", path, json=change, headers=key)
+    assert refused.status_code == 403, refused.text
+
 
 async def test_patch_settings_int_limits_are_400(seed: dict[str, Any]) -> None:
     """Settings PATCH shares the typed write path (issue #277, item 2)."""

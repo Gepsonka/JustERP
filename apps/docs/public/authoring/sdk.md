@@ -319,11 +319,17 @@ API](../api/conventions.md#idempotency):
 
 ```python
 @router.post("/orders/{order_id}/make-invoice", status_code=201)
-@repeat_safe
+@repeat_safe({"invoice": SALES_INVOICE, "order": SALES_ORDER})
 async def make_invoice(
     order_id: UUID, body: MakeInvoice, tx: TransactionContext
 ) -> MadeInvoice: ...
 ```
+
+The argument names the entity of every record in the answer, by its name there
+(or only the entity, if the answer is itself a record). `"{kind}"` stands for the
+entity in the path parameter `kind`. A repeated request checks them as a read
+does: the caller may have lost a right since. An answer with a record that is not
+named is an error. `erp_core.testing.check_repeated_post` tests all of this.
 
 The route must do its writes in the request's transaction. Its answer is what
 the return type says, or a `JSONResponse`. On the web side call it with

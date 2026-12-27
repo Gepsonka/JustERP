@@ -95,9 +95,11 @@ def idempotency_key_from(request: Request) -> str | None:
 
 
 def _in_progress(key: str) -> errors.ConflictError:
-    return errors.ConflictError(
+    busy = errors.ConflictError(
         f"Idempotency-Key {key!r} is already being processed; retry shortly"
     )
+    busy.details = {"retryable": True}
+    return busy
 
 
 async def claim_idempotency_key(

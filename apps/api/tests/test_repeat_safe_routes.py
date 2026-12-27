@@ -12,7 +12,17 @@ import json
 from pathlib import Path
 from typing import Any, Final
 
+import yaml
+from erp_core.testing import create_app
+from pydantic import BaseModel
+from test_service_account_routes import _routes
+
 SNAPSHOTS = Path(__file__).resolve().parents[1] / "openapi" / "modules"
+
+ENTITIES = {
+    "{module}.{entity}".format_map(yaml.safe_load(path.read_text()))
+    for path in SNAPSHOTS.parents[3].glob("modules/*/metadata/entities/*.yaml")
+}
 
 #: Repeating these makes no second document, by the reason they stand under.
 WITHOUT_A_KEY: Final = {
@@ -86,3 +96,28 @@ def test_every_module_route_that_creates_something_is_repeat_safe() -> None:
     undecided = sorted(path for path, keyed in routes.items() if not keyed and path not in listed)
     assert undecided == [], "declare @repeat_safe, or say here why a second one does no harm"
     assert sorted(path for path in listed if routes.get(path) is not False) == []
+
+
+def test_every_repeat_safe_route_names_the_records_in_its_answer() -> None:
+    """A repeated request checks these for the caller's rights, so none may be left out."""
+    named = {
+        route.path: (route.endpoint.records, route.response_model)
+        for route in _routes(create_app().routes)
+        if hasattr(route.endpoint, "records")
+    }
+    keyed = {
+        path
+        for snapshot in SNAPSHOTS.glob("*.json")
+        for path, methods in json.loads(snapshot.read_text())["paths"].items()
+        if _takes_a_key(methods.get("post", {}))
+    }
+    # A module's routes are served under two prefixes; the reference has one.
+    assert keyed <= named.keys()
+
+    for path, (records, model) in named.items():
+        entities = [records] if isinstance(records, str) else records.values()
+        for entity in entities:
+            in_path = entity.startswith("{") and entity in path
+            assert in_path or entity in ENTITIES, f"{path}: {entity}"
+        if isinstance(model, type) and issubclass(model, BaseModel):
+            assert records.keys() == model.model_fields.keys(), path

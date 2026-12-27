@@ -671,11 +671,13 @@ async def patch_resource(
     # A version in the header is as much of the change as one in the body.
     raw = await request.body() + (if_match or "").encode()
     key, replay = await claim_for_request(request, ctx, tx, raw)
+    engine = _engine(ctx, tx, registries)
     if replay is not None:
-        return _changed(replay.body, replay_response(replay))
+        shown = await readable_replay(engine, entity, replay)
+        return _changed(shown.body, replay_response(shown))
     body = await _json_body(request)
     body = apply_if_match(body, parse_if_match(if_match))
-    document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
+    document = await patch_document(engine, entity, wanted, body)
     if key is not None:
         await complete_for_request(tx, ctx, key, status_code=200, body=document)
     return _changed(document, JSONResponse(content=document))

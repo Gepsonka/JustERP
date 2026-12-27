@@ -18,6 +18,7 @@ and comments routes keep working on the singleton's document id.
 
 from __future__ import annotations
 
+from dataclasses import replace
 from typing import Annotated
 
 from erp_core.deps import CurrentContext, TransactionContext
@@ -38,6 +39,7 @@ from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.common import _json_body
 from erp_api.resource.emptying import NEEDS_VALUE_RESPONSE
 from erp_api.resource.read import read_document
+from erp_api.resource.replays import readable_replay
 from erp_api.resource.write import ensure_settings_document, patch_document
 
 router = APIRouter(
@@ -114,6 +116,7 @@ async def read_settings(
 async def patch_settings(
     entity: str,
     request: Request,
+    *,
     ctx: CurrentContext,
     tx: TransactionContext,
     registries: RegistriesContext,
@@ -126,12 +129,16 @@ async def patch_settings(
     """
     del idempotency_key  # documented via OpenAPI; read from headers in claim
     key, replay = await claim_for_request(request, ctx, tx, await request.body())
-    if replay is not None:
-        return replay_response(replay)
-    body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
-    document_id = await ensure_settings_document(engine, entity, right="write")
-    document = await patch_document(engine, entity, document_id, body)
+    if replay is None:
+        body = await _json_body(request)
+        document_id = await ensure_settings_document(engine, entity, right="write")
+        document = await patch_document(engine, entity, document_id, body)
+        if key is not None:
+            await complete_for_request(tx, ctx, key, status_code=200, body=document)
+    else:
+        replay = await readable_replay(engine, entity, replay)
+        document = replay.body
     answer = await _with_effective_provider(
         document,
         entity=entity,
@@ -139,6 +146,6 @@ async def patch_settings(
         registries=registries,
         features=tx.features,
     )
-    if key is not None:
-        await complete_for_request(tx, ctx, key, status_code=200, body=answer)
+    if replay is not None:
+        return replay_response(replace(replay, body=answer))
     return JSONResponse(content=answer)
