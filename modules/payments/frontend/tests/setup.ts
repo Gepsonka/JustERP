@@ -25,5 +25,4 @@ Object.assign(window.HTMLElement.prototype, {
   hasPointerCapture: () => false,
   setPointerCapture: () => undefined,
   releasePointerCapture: () => undefined,
-  scrollIntoView: () => undefined,
 });
