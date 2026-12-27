@@ -7,6 +7,7 @@ suspended or its holder deactivated.
 
 from __future__ import annotations
 
+import re
 import uuid
 from collections.abc import AsyncIterator
 from typing import Any
@@ -17,11 +18,13 @@ import httpx
 import pytest
 import pytest_asyncio
 from account_world import ORDER, Account, AccountWorld, account_world
+from erp_api.module_routers import iter_served_routes
 from erp_core import errors
 from erp_core.identity import set_identity_directory
 from erp_core.kernel.session_end import END_SESSIONS_JOB
 from erp_core.kernel.tenant_status import TENANT_ACTIVE, TENANT_SUSPENDED, set_tenant_status
 from erp_core.testing.identity import DatabaseIdentityDirectory
+from fastapi import FastAPI
 from pilot_fixture import api_request
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
@@ -150,6 +153,57 @@ async def test_it_works_again_once_it_is_reopened(world: AccountWorld) -> None:
     _assert_suspended(await world.call(token, "GET", ORDERS))
     await _set(world, world.tenant_id, TENANT_ACTIVE)
     assert (await world.call(token, "GET", ORDERS)).status_code == 200
+
+
+#: Routes that are no tenant's. Every other one says that the tenant is suspended.
+NOT_THE_TENANTS = {
+    # The person's own: their tenants, and invitations to others.
+    "GET /api/v1/session/tenants",
+    "POST /api/v1/session/switch-tenant",
+    "GET /api/v1/invitations/pending",
+    "POST /api/v1/invitations/accept",
+    # The same for everybody, signed in or not.
+    "GET /api/v1/frontend-modules/{module}/{version}/{path:path}",
+    "GET /docs",
+    "GET /docs/docs-tenant.js",
+    "GET /docs/redoc.standalone.js",
+    "GET /docs/tenant",
+    "GET /health",
+    "GET /openapi.json",
+    "GET /redoc",
+}
+#: The operator's, who may well work with a suspended tenant.
+OPERATORS = "/api/v1/platform/"
+
+
+def _every_route(app: FastAPI) -> list[str]:
+    return sorted(
+        f"{method} {path}"
+        for path, methods in iter_served_routes(app.routes)
+        for method in methods - {"HEAD", "OPTIONS"}
+    )
+
+
+@pytest.mark.parametrize("who", ["a person", "a service account"])
+async def test_every_route_says_the_same_in_a_suspended_tenant(
+    world: AccountWorld, who: str
+) -> None:
+    """The modules' routes included, and before anything is said about the request."""
+    token = _token(world, "Tenant Admin") if who == "a person" else (await world.account()).token
+    routes = [route for route in _every_route(world.app) if OPERATORS not in route]
+    assert any("/api/v1/m/" in route for route in routes)
+    others = set()
+    await _set(world, world.tenant_id, TENANT_SUSPENDED)
+    try:
+        for route in routes:
+            method, path = route.split(" ", 1)
+            url = re.sub(r"\{[^}]+\}", str(uuid.uuid4()), path)
+            answer = await world.call(token, method, url)
+            if answer.status_code != 403 or answer.json()["type"] != "tenant_suspended":
+                others.add(route)
+    finally:
+        await _set(world, world.tenant_id, TENANT_ACTIVE)
+    assert others == NOT_THE_TENANTS
 
 
 async def test_service_accounts_are_out_too_and_get_no_token(world: AccountWorld) -> None:
