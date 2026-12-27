@@ -106,6 +106,7 @@ __all__ = [
     "compute_etag",
     "customization_fingerprint",
     "enabled_patch_modules",
+    "get_compiled_entities",
     "get_compiled_entity",
     "invalidate_all_cached",
     "invalidate_cached_entity",
@@ -1766,6 +1767,25 @@ async def _fetch_customization_rows(
     return [_row_dict(row) for row in records]
 
 
+async def _fetch_tenant_customization_rows(
+    connection: EngineConnection, *, tenant_id: UUID, entity_keys: Collection[str]
+) -> dict[str, list[dict[str, Any]]]:
+    """The rows of :func:`_fetch_customization_rows` for many entities at once."""
+    found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
+    for record in await connection.fetch(
+        "select id, target, kind, payload, updated_at, is_orphaned, orphan_reason"
+        " from meta.customization where tenant_id = $1 order by created_at, id",
+        tenant_id,
+    ):
+        row = _row_dict(record)
+        parts = str(row["target"]).split(".")
+        for length in range(1, len(parts) + 1):
+            key = ".".join(parts[:length])
+            if key in found:
+                found[key].append(row)
+    return found
+
+
 async def get_compiled_entity(
     tx: EngineTransaction,
     *,
@@ -1791,10 +1811,55 @@ async def get_compiled_entity(
     :class:`MetadataCompileError` for any other layer failure.
     """
     connection = tx.connection
-    version = await _fetch_version(connection)
-    customization_rows = await _fetch_customization_rows(
-        connection, tenant_id=tenant_id, entity_key=entity_key
+    return await _compiled_with(
+        connection,
+        tenant_id=tenant_id,
+        entity_key=entity_key,
+        version=await _fetch_version(connection),
+        customization_rows=await _fetch_customization_rows(
+            connection, tenant_id=tenant_id, entity_key=entity_key
+        ),
+        module_order=module_order,
+        skip_customization_ids=skip_customization_ids,
     )
+
+
+async def get_compiled_entities(
+    tx: EngineTransaction, *, tenant_id: UUID, entity_keys: Collection[str]
+) -> dict[str, CompiledEntity]:
+    """The compiled documents of many entities, with two queries for all cached ones.
+
+    Only an entity that changed since it was last asked for is compiled anew,
+    with the queries that takes.
+    """
+    connection = tx.connection
+    version = await _fetch_version(connection)
+    rows = await _fetch_tenant_customization_rows(
+        connection, tenant_id=tenant_id, entity_keys=entity_keys
+    )
+    compiled: dict[str, CompiledEntity] = {}
+    for key in entity_keys:
+        compiled[key], _ = await _compiled_with(
+            connection,
+            tenant_id=tenant_id,
+            entity_key=key,
+            version=version,
+            customization_rows=rows[key],
+        )
+    return compiled
+
+
+async def _compiled_with(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    entity_key: str,
+    version: int,
+    customization_rows: list[dict[str, Any]],
+    module_order: Sequence[str] | None = None,
+    skip_customization_ids: Sequence[Any] | None = None,
+) -> tuple[CompiledEntity, str]:
+    """:func:`get_compiled_entity` from the version and rows the cache depends on."""
     skipped = {str(item) for item in (skip_customization_ids or ())}
     live_rows: list[dict[str, Any]] = []
     for row in customization_rows:
