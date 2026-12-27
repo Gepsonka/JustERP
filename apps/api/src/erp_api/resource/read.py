@@ -177,7 +177,7 @@ async def _read_together(
         row = rows[item]
         names = by_share if str(row[_shared_by(bundle.spec)]) in shared_ids else by_role
         readable[str(item)] = names
-        documents.append(_strip_unreadable(_row_to_document(row), readable=names))
+        documents.append(_strip_unreadable(_row_to_document(row, bundle.spec), readable=names))
     await _attach_child_tables(engine, bundle, documents, readable=readable, max_rows=max_rows)
     # Virtual attachment/image values (§20): id lists and single ids.
     await attach_attachment_fields(engine, bundle, documents, readable=readable)
@@ -299,7 +299,7 @@ async def search_documents(
     )
     items = []
     for row in rows:
-        document = _row_to_document(row)
+        document = _row_to_document(row, spec)
         item = {"id": document["id"], "name": document.get("name")}
         for name in wanted:
             if name not in ("id", "name") and name in document:
@@ -495,7 +495,7 @@ async def list_documents(
     shared_names = level0_field_names(bundle.entity) if shared_ids else set()
     items = [
         _strip_unreadable(
-            _row_to_document(row),
+            _row_to_document(row, spec),
             readable=(
                 readable_names | shared_names
                 if str(row[_shared_by(spec)]) in shared_ids

@@ -65,9 +65,11 @@ kernel and module code reach tenant rows.
 
 Read a custom field that is not text through `erp_core.custom_values`
 (`custom_value` for a SQLAlchemy expression, `custom_value_sql` for text). It
-casts the value inside `CASE WHEN tenant_id = $n THEN … END`, so the cast never
-meets another tenant's value: the same field can be a number for one tenant and
-a text for another, and a `tenant_id` condition beside the cast does not keep
+reads the value inside `CASE WHEN tenant_id = $n THEN … END`, so it never meets
+another tenant's value, and with `JSON_VALUE`, so a value that does not fit the
+type is NULL and no error (`fitting_values` does the same for a row that was
+read): the same field can be a number for one tenant and
+a text for another, and a `tenant_id` condition beside a cast does not keep
 Postgres from evaluating it for the other tenant's row (issue #474,
 [ADR 0006](./adr/0006-index-management.md)). `analyze()` finds the usual casts
 made any other way: `::` and `CAST` of `custom ->> 'x'`, `custom['x']` or a JSON

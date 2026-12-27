@@ -235,6 +235,20 @@ export interface CustomField {
   in_list_view: boolean;
   in_filter: boolean;
   help_text: string | null;
+  /** Anonymizing a record removes the field's value. */
+  personal_data: boolean;
+}
+
+/** The values stored under a custom field name, whether the field exists or not (#482). */
+export interface CustomFieldValues {
+  /** Records with a value, cancelled documents included. */
+  records: number;
+  /** The type of the deleted field they come from; null while the field exists or if unknown. */
+  deleted_type: string | null;
+  /** They are being cleared in the background; `records` are left. */
+  clearing: boolean;
+  /** The deleted field held personal data. A new field that brings the values back does too. */
+  personal_data: boolean;
 }
 
 /** Payload for `POST /api/v1/meta/{entity}/custom-fields` (#13). */
@@ -247,9 +261,11 @@ export interface CustomFieldCreate {
   in_list_view?: boolean;
   in_filter?: boolean | null;
   help_text?: string | null;
+  /** Left out, it is on if the field brings back values of one that had it on. */
+  personal_data?: boolean;
 }
 
-/** Payload for `PATCH /api/v1/meta/{entity}/custom-fields/{name}` (#13). */
+/** Payload for `PATCH /api/v1/meta/{entity}/custom-fields/{name}` (#13). What it leaves out stays. */
 export interface CustomFieldPatch {
   label?: string;
   options?: string[] | null;
@@ -257,6 +273,7 @@ export interface CustomFieldPatch {
   in_list_view?: boolean;
   in_filter?: boolean | null;
   help_text?: string | null;
+  personal_data?: boolean;
 }
 
 /** One view operation in a `view_patch` (`ARCHITECTURE.md` §8, issue #41). */

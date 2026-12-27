@@ -157,6 +157,13 @@ async def test_the_totals_stay_with_their_taxes_wherever_the_page_ends(
         assert re.search(r"Taxable amount.*1,234\.56.*333\.33.*1,567\.89", last), len(pages)
 
 
+def _untimed(pages: list[str]) -> list[str]:
+    """The pages without their print time: a minute may pass between two prints."""
+    timed = [re.subn(r"Printed: .*? UTC", "Printed", page) for page in pages]
+    assert all(count == 1 for _, count in timed)
+    return [page for page, _ in timed]
+
+
 async def test_a_joined_pdf_has_the_pages_of_the_single_ones(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -168,7 +175,7 @@ async def test_a_joined_pdf_has_the_pages_of_the_single_ones(
     alone = await _printed(monkeypatch, SALES_INVOICE, None, *documents)
     [joined] = await _printed(monkeypatch, SALES_INVOICE, None, *documents, joined=True)
     draft, valid, cancelled = alone
-    assert joined == [*draft, *valid, *cancelled]
+    assert _untimed(joined) == _untimed([*draft, *valid, *cancelled])
     assert len(draft) == len(valid) == len(cancelled) > 1
     for pages, mark in ((draft, "DRAFT"), (cancelled, "CANCELLED")):
         for number, page in enumerate(pages, start=1):

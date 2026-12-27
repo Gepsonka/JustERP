@@ -211,7 +211,7 @@ decimals and dates as strings).
 | Function                                                                                             | What it does                                                                                                                                 |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read_document(engine, entity, id, *, fields=None)`                                                  | One visible document; `NotFound` when absent, another tenant's or hidden by a record rule                                                    |
-| `read_documents(engine, entity, ids, *, max_rows=None)`                                              | The same for many at once, in the order of `ids` and in a few queries; the first one that cannot be read raises its error (since SDK 1.16.0) |
+| `read_documents(engine, entity, ids, *, max_rows=None)`                                              | The same for many at once, in the order of `ids` and in a few queries; the first one that cannot be read raises its error (since SDK 1.17.0) |
 | `list_documents(engine, entity, *, filters=None, fields=None, order_by=None, limit=20, cursor=None)` | One keyset page `{"items": [...], "next_cursor": ...}`; `filters` is the JSON filter DSL                                                     |
 | `create_document(engine, entity, values)`                                                            | Create through the full write lifecycle; returns the stored document                                                                         |
 | `lock_new_documents(engine, entity, documents)`                                                      | Before several creates in one request: take all their locks at once (since SDK 1.15.0)                                                       |
@@ -312,6 +312,20 @@ the engine's own), `require_rate_limit` (the per-user rate limit, as
 `APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.14.0,
 `field_labels(request, engine, entity)` (the field labels by name as the
 caller's screens show them: their language, the tenant's own names).
+
+`row_to_document(row, spec)` needs the spec since SDK 1.16.0: a stored custom
+value that does not fit its field's type is `None`. A deleted custom field
+leaves its values in the `custom` column. A module that works on stored rows asks
+`await sdk.live_custom_fields(connection, tenant_id=..., entity_key=...)`
+(since SDK 1.16.0), which returns the custom fields there are, each with the time
+the tenant added it (`None` for a module's own). A value under another name
+belongs to a deleted field, and so does one in the history from before that time.
+
+`await sdk.lock_records(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.16.0) holds records until your transaction ends. Call it before you
+read values that you write back later, or you overwrite what somebody saves in
+between. It locks documents before child rows, as a save does, so the two do not
+wait for each other. Lock everything with one call.
 
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 

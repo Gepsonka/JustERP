@@ -95,6 +95,39 @@ describe("AnonymizationWizard", () => {
     expect(result).toHaveTextContent(stay);
   });
 
+  it.each([
+    ["en", /also removes 4 values of deleted custom fields \(grade, hobby\)/],
+    ["hu", /törölt egyéni mezők 4 értékét is eltávolítja .*\(grade, hobby\)/],
+  ])("says in %s how many values of deleted custom fields go", async (language, text) => {
+    const entities = {
+      "t71.Person": { rows: 1, fields: { email: 1 }, deleted_fields: { grade: 1 } },
+      "t71.Line": { rows: 2, fields: {}, deleted_fields: { grade: 2, hobby: 1 } },
+    };
+    mockApi(() => ({ ...PREVIEW, preview: { total_rows: 3, entities } }));
+    render(
+      <I18nProvider initialLanguage={language}>
+        <AnonymizationWizard />
+      </I18nProvider>,
+    );
+    fireEvent.click(await screen.findByRole("button", { name: /^(Preview|Előnézet)$/ }));
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText(/ANONYMIZE 1 ROW/), {
+      target: { value: "ANONYMIZE 1 ROW" },
+    });
+    fireEvent.click(
+      screen.getByRole("button", { name: /^(Execute anonymization|Anonimizálás végrehajtása)$/ }),
+    );
+    expect(await screen.findByRole("alertdialog")).toHaveTextContent(text);
+  });
+
+  it("says nothing about deleted custom fields when they left no values", async () => {
+    mockApi(() => PREVIEW);
+    renderWizard(<AnonymizationWizard />);
+    fireEvent.click(await screen.findByRole("button", { name: "Preview" }));
+    await screen.findByLabelText(/ANONYMIZE 1 ROW/);
+    expect(screen.queryByText(/deleted custom field/)).not.toBeInTheDocument();
+  });
+
   it("surfaces preview errors without executing", async () => {
     mockApi(() => 400);
     renderWizard(<AnonymizationWizard />);
