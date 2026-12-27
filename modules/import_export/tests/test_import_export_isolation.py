@@ -46,6 +46,9 @@ WIDGET = "t99.Widget"
 #: "covered" by a deleted test.
 ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "POST /api/v1/import_export/import/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
+    "POST /api/v1/import_export/import/{entity}/{job_id}/preview": (
+        "test_transfer_jobs_are_tenant_scoped",
+    ),
     "POST /api/v1/import_export/import/{entity}/{job_id}/run": (
         "test_transfer_jobs_are_tenant_scoped",
     ),
@@ -59,6 +62,9 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
         "test_transfer_jobs_are_tenant_scoped",
     ),
     "POST /api/v1/m/import_export/import/{entity}": ("test_transfer_jobs_are_tenant_scoped",),
+    "POST /api/v1/m/import_export/import/{entity}/{job_id}/preview": (
+        "test_transfer_jobs_are_tenant_scoped",
+    ),
     "POST /api/v1/m/import_export/import/{entity}/{job_id}/run": (
         "test_transfer_jobs_are_tenant_scoped",
     ),
@@ -264,13 +270,14 @@ async def test_transfer_jobs_are_tenant_scoped(seed: dict[str, Any], prefix: str
     assert denied.status_code == 404, denied.text
     denied = await _request(app_b, "GET", f"{prefix}/import/{entity}/{job_a}/errors")
     assert denied.status_code == 404, denied.text
-    denied = await _request(
-        app_b,
-        "POST",
-        f"{prefix}/import/{entity}/{job_a}/run",
-        json={"column_mapping": {marker: marker}},
-    )
-    assert denied.status_code == 404, denied.text
+    for step in ("preview", "run"):
+        denied = await _request(
+            app_b,
+            "POST",
+            f"{prefix}/import/{entity}/{job_a}/{step}",
+            json={"column_mapping": {marker: marker}},
+        )
+        assert denied.status_code == 404, denied.text
     own_status = await _request(app_b, "GET", f"{prefix}/import/{entity}/{job_b}")
     assert own_status.status_code == 200
 

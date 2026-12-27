@@ -9,9 +9,9 @@ MT940, CAMT.053 and OFX: a future parser returns the same
 Manual line entry through the generic API always works, so a build with
 no import module still reconciles.
 
-Money is parsed with explicit decimal and thousands separators; any
-ambiguous, malformed or over-precise cell is refused with its row number
-instead of being silently reinterpreted. The file hash normalizes line
+Money and dates are read the way the caller says the file writes them
+(:mod:`erp_core.sdk.written`); any other, malformed or over-precise cell is
+refused with its row number instead of being silently reinterpreted. The file hash normalizes line
 endings, and line fingerprints exclude the statement so a re-export with
 overlapping dates skips the transactions already imported for that bank
 account.
@@ -23,14 +23,21 @@ import csv
 import hashlib
 import io
 from dataclasses import dataclass
-from datetime import date, datetime
-from decimal import Decimal, InvalidOperation
+from datetime import date
+from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.naming import allocate_name
 from erp_core.sdk import create_document, read_document, upsert_many
+from erp_core.sdk.written import (
+    DateOrder,
+    DecimalSign,
+    csv_delimiter,
+    read_date,
+    read_number,
+)
 
 from erp_payments.documents import (
     BANK_ACCOUNT,
@@ -91,108 +98,58 @@ def normalize_csv_text(csv_text: str) -> str:
     return csv_text.lstrip("\ufeff").replace("\r\n", "\n").replace("\r", "\n")
 
 
-def _validate_separators(decimal_separator: str, thousands_separator: str) -> None:
-    """Validate the per-file separator configuration exactly once."""
-    for separator in (decimal_separator, thousands_separator):
-        if len(separator) != 1 or separator.isdigit() or separator in "-+()":
-            raise errors.ValidationError(
-                "Invalid statement import: bad separator",
-                field_errors=[{"field": "separators", "message": "use one non-digit character"}],
-            )
-    if decimal_separator == thousands_separator:
-        raise errors.ValidationError(
-            "Invalid statement import: decimal and thousands separators match",
-            field_errors=[{"field": "separators", "message": "choose two different characters"}],
-        )
-
-
-def _parse_amount(
-    raw: str,
-    *,
-    row: int,
-    decimal_separator: str,
-    thousands_separator: str,
-    max_places: int,
-) -> Decimal:
-    """Parse a signed money cell with explicit separators."""
-    text = raw.strip()
-    negative = text.startswith("(") and text.endswith(")")
-    if negative:
-        text = text[1:-1].strip()
-    if text in ("", "+", "-"):
-        raise _row_error(row, "amount", f"amount {raw!r} is empty")
-    allowed = set("0123456789+-()")
-    allowed.update({decimal_separator, thousands_separator})
-    if thousands_separator == " ":
-        allowed.add(" ")
-    if any(character not in allowed for character in text):
-        raise _row_error(row, "amount", f"amount {raw!r} contains non-numeric characters")
-    if text.count(decimal_separator) > 1:
-        raise _row_error(row, "amount", f"amount {raw!r} has more than one decimal separator")
-    integer_part, _, fraction_part = text.partition(decimal_separator)
-    if thousands_separator in fraction_part:
-        raise _row_error(
-            row, "amount", f"amount {raw!r} has a thousands separator after the decimal"
-        )
-    integer_part = text.split(decimal_separator, 1)[0]
-    if thousands_separator in integer_part:
-        groups = integer_part.split(thousands_separator)
-        first = groups[0].lstrip("+-")
-        if (
-            not first.isdigit()
-            or not 1 <= len(first) <= 3
-            or any(len(group) != 3 or not group.isdigit() for group in groups[1:])
-        ):
-            raise _row_error(row, "amount", f"amount {raw!r} has malformed thousands groups")
-    text = text.replace(thousands_separator, "")
-    text = text.replace(" ", "")
-    text = text.replace(decimal_separator, ".")
-    text = text.removeprefix("+")
+def _parse_amount(raw: str, *, row: int, sign: DecimalSign | None, max_places: int) -> Decimal:
+    """Parse a signed money cell; ``sign`` is what the file puts before the decimals."""
     try:
-        amount = Decimal(text)
-    except (InvalidOperation, ValueError) as exc:
-        raise _row_error(row, "amount", f"amount {raw!r} is not numeric") from exc
-    if not amount.is_finite() or amount == 0 or abs(amount) >= MAX_AMOUNT:
-        raise _row_error(row, "amount", "amount must be finite and non-zero")
+        amount = read_number(raw, sign)
+    except ValueError as exc:
+        raise _row_error(row, "amount", raw, "is not written as chosen") from exc
+    if amount == 0 or abs(amount) >= MAX_AMOUNT:
+        raise _row_error(row, "amount", raw, "must be finite and non-zero", reason="size")
     exponent = amount.as_tuple().exponent
     if not isinstance(exponent, int) or -exponent > max_places:
-        raise _row_error(row, "amount", f"amount has more than {max_places} decimal places")
-    if negative:
-        amount = -abs(amount)
+        raise _row_error(
+            row, "amount", raw, f"has more than {max_places} decimal places", reason="places"
+        )
     return amount
 
 
-def _row_error(row: int, field: str, message: str) -> errors.ValidationError:
-    """A row-numbered statement import error."""
+def _row_error(
+    row: int, field: str, raw: str, problem: str, *, reason: str = "unreadable"
+) -> errors.ValidationError:
+    """A row-numbered statement import error; ``raw`` is what the file has there."""
+    message = f"{field} {raw!r} {problem}"
     return errors.ValidationError(
         f"Invalid statement row {row}: {message}",
+        code=f"payments.import.{field}_{reason}",
+        params={"row": str(row), "value": raw.strip()},
         field_errors=[{"field": f"rows[{row}].{field}", "message": message}],
     )
 
 
-def _parse_date(raw: str, *, row: int, fmt: str) -> date:
-    """Parse a statement date with the requested format."""
-    text = raw.strip()
+def _parse_date(raw: str, *, row: int, order: DateOrder | None) -> date:
+    """Parse a statement date; ``order`` is which part of it comes first."""
     try:
-        return datetime.strptime(text, fmt).date()
+        return read_date(raw, order)
     except ValueError as exc:
-        raise _row_error(row, "date", f"date {raw!r} does not match {fmt}") from exc
+        raise _row_error(row, "date", raw, "is not written as chosen") from exc
 
 
 def parse_statement_csv(
     *,
     csv_text: str,
     mapping: dict[str, str],
-    delimiter: str = ",",
-    date_format: str = "%Y-%m-%d",
-    decimal_separator: str = ".",
-    thousands_separator: str = ",",
+    delimiter: str | None = None,
+    date_order: DateOrder | None = None,
+    decimal_sign: DecimalSign | None = None,
     max_places: int = DEFAULT_PLACES,
 ) -> ParsedStatement:
     """Parse a mapped CSV into signed statement lines.
 
     ``mapping`` maps canonical names (``date``, ``description``,
     ``amount``, optional ``reference``) to the file's column headers.
+    Without a ``delimiter`` the file shows it. Without a ``date_order`` or a
+    ``decimal_sign`` only ISO dates and numbers like ``1234.56`` are read.
     The source hash covers the normalized file text, so importing the same
     file twice is idempotent. Lines are returned in file order; identical
     rows stay distinct through the per-file occurrence counter used when
@@ -203,7 +160,6 @@ def parse_statement_csv(
             f"Invalid statement import: the file is larger than {MAX_IMPORT_BYTES} bytes",
             field_errors=[{"field": "csv", "message": "file is too large"}],
         )
-    _validate_separators(decimal_separator, thousands_separator)
     missing = [name for name in REQUIRED_COLUMNS if not mapping.get(name)]
     if missing:
         raise errors.ValidationError(
@@ -211,7 +167,9 @@ def parse_statement_csv(
             field_errors=[{"field": "mapping", "message": f"map {', '.join(missing)}"}],
         )
     normalized = normalize_csv_text(csv_text)
-    reader = csv.DictReader(io.StringIO(normalized), delimiter=delimiter)
+    reader = csv.DictReader(
+        io.StringIO(normalized), delimiter=delimiter or csv_delimiter(normalized)
+    )
     if reader.fieldnames is None:
         raise errors.ValidationError(
             "Invalid statement import: the file has no header row",
@@ -228,6 +186,13 @@ def parse_statement_csv(
             )
     lines: list[ParsedLine] = []
     for row_number, row in enumerate(reader, start=2):
+        if None in row:  # An unquoted 1234,56 in a file with commas is two cells.
+            raise errors.ValidationError(
+                f"Invalid statement row {row_number}: it has more cells than the header",
+                code="payments.import.too_many_cells",
+                params={"row": str(row_number)},
+                field_errors=[{"field": f"rows[{row_number}]", "message": "too many cells"}],
+            )
         if not any((value or "").strip() for value in row.values()):
             continue
         if len(lines) >= MAX_IMPORT_ROWS:
@@ -239,7 +204,7 @@ def parse_statement_csv(
         raw_description = row.get(mapping["description"]) or ""
         raw_amount = row.get(mapping["amount"]) or ""
         if not raw_description.strip():
-            raise _row_error(row_number, "description", "description is empty")
+            raise _row_error(row_number, "description", raw_description, "is empty", reason="empty")
         reference = None
         column = mapping.get("reference")
         if column is not None:
@@ -247,14 +212,10 @@ def parse_statement_csv(
             reference = value or None
         lines.append(
             ParsedLine(
-                line_date=_parse_date(raw_date, row=row_number, fmt=date_format),
+                line_date=_parse_date(raw_date, row=row_number, order=date_order),
                 description=" ".join(raw_description.split()),
                 amount=_parse_amount(
-                    raw_amount,
-                    row=row_number,
-                    decimal_separator=decimal_separator,
-                    thousands_separator=thousands_separator,
-                    max_places=max_places,
+                    raw_amount, row=row_number, sign=decimal_sign, max_places=max_places
                 ),
                 reference=reference,
             )
@@ -279,10 +240,9 @@ async def import_statement(
     closing_balance: Decimal,
     csv_text: str,
     mapping: dict[str, str],
-    delimiter: str = ",",
-    date_format: str = "%Y-%m-%d",
-    decimal_separator: str = ".",
-    thousands_separator: str = ",",
+    delimiter: str | None = None,
+    date_order: DateOrder | None = None,
+    decimal_sign: DecimalSign | None = None,
     max_places: int = DEFAULT_PLACES,
     source_file_name: str | None = None,
     period_start: date | None = None,
@@ -307,9 +267,8 @@ async def import_statement(
         csv_text=csv_text,
         mapping=mapping,
         delimiter=delimiter,
-        date_format=date_format,
-        decimal_separator=decimal_separator,
-        thousands_separator=thousands_separator,
+        date_order=date_order,
+        decimal_sign=decimal_sign,
         max_places=max_places,
     )
     tenant_id = engine.tenant_id

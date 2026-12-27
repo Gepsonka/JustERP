@@ -1,4 +1,10 @@
-import { formatCurrencyDecimal, formatDate, useI18n } from "@justerp/engine";
+import {
+  formatCurrencyDecimal,
+  formatDate,
+  getDecimalSeparators,
+  parseDecimalInput,
+  useI18n,
+} from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -35,6 +41,8 @@ import {
   listBankAccounts,
   matchLine,
   unmatchLine,
+  type DateOrder,
+  type DecimalSign,
   type ReconciliationResponse,
   type PaymentRef,
 } from "./paymentsApi.js";
@@ -482,14 +490,14 @@ function ImportDialog({
   onClose: () => void;
   onImported: () => void;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [fileName, setFileName] = useState("");
   const [csv, setCsv] = useState("");
   const [statementDate, setStatementDate] = useState("");
   const [opening, setOpening] = useState("");
   const [closing, setClosing] = useState("0");
-  const [decimalSeparator, setDecimalSeparator] = useState(".");
-  const [thousandsSeparator, setThousandsSeparator] = useState(",");
+  const [decimalSign, setDecimalSign] = useState<DecimalSign>(() => usualDecimalSign(language));
+  const [dateOrder, setDateOrder] = useState<DateOrder>(() => usualDateOrder(language));
   const [dateColumn, setDateColumn] = useState("Date");
   const [descriptionColumn, setDescriptionColumn] = useState("Description");
   const [amountColumn, setAmountColumn] = useState("Amount");
@@ -518,17 +526,23 @@ function ImportDialog({
       setError(t("payments.reconciliation.import_failed"));
       return;
     }
+    const openingBalance = opening.trim() === "" ? "0" : parseDecimalInput(opening, language);
+    const closingBalance = parseDecimalInput(closing, language);
+    if (openingBalance === null || closingBalance === null) {
+      setError(t("payments.reconciliation.import_balance_unreadable"));
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
       const result = await importStatement({
         bank_account: bankAccountId,
         statement_date: statementDate,
-        opening_balance: opening === "" ? "0" : opening,
-        closing_balance: closing,
+        opening_balance: openingBalance,
+        closing_balance: closingBalance,
         csv_text: csv,
-        decimal_separator: decimalSeparator,
-        thousands_separator: thousandsSeparator,
+        decimal_sign: decimalSign,
+        date_order: dateOrder,
         source_file_name: fileName === "" ? undefined : fileName,
         mapping: {
           date: dateColumn,
@@ -610,18 +624,20 @@ function ImportDialog({
             </div>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
-            <ColumnInput
-              id="payments-decimal-separator"
-              label={t("payments.reconciliation.import_decimal_separator")}
-              value={decimalSeparator}
-              onChange={setDecimalSeparator}
+            <WaySelect
+              id="payments-decimal-sign"
+              label={t("payments.reconciliation.import_numbers")}
+              value={decimalSign}
+              ways={NUMBER_WAYS}
+              onChange={setDecimalSign}
               disabled={busy}
             />
-            <ColumnInput
-              id="payments-thousands-separator"
-              label={t("payments.reconciliation.import_thousands_separator")}
-              value={thousandsSeparator}
-              onChange={setThousandsSeparator}
+            <WaySelect
+              id="payments-date-order"
+              label={t("payments.reconciliation.import_dates")}
+              value={dateOrder}
+              ways={DATE_WAYS}
+              onChange={setDateOrder}
               disabled={busy}
             />
           </div>
@@ -676,6 +692,65 @@ function ImportDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const NUMBER_WAYS: Record<DecimalSign, string> = {
+  ",": "payments.reconciliation.import_numbers_comma",
+  ".": "payments.reconciliation.import_numbers_point",
+};
+const DATE_WAYS: Record<DateOrder, string> = {
+  ymd: "payments.reconciliation.import_dates_ymd",
+  dmy: "payments.reconciliation.import_dates_dmy",
+  mdy: "payments.reconciliation.import_dates_mdy",
+};
+
+function usualDecimalSign(language: string): DecimalSign {
+  return getDecimalSeparators(language).decimal === "," ? "," : ".";
+}
+
+function usualDateOrder(language: string): DateOrder {
+  const order = new Intl.DateTimeFormat(language)
+    .formatToParts()
+    .map(({ type }) => type.charAt(0))
+    .filter((part) => "ymd".includes(part))
+    .join("");
+  return order === "dmy" || order === "mdy" ? order : "ymd";
+}
+
+/** How the file writes something. What does not fit is refused, never guessed. */
+function WaySelect<Way extends string>({
+  id,
+  label,
+  value,
+  ways,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  value: Way;
+  ways: Record<Way, string>;
+  onChange: (way: Way) => void;
+  disabled: boolean;
+}): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Select value={value} disabled={disabled} onValueChange={(way) => onChange(way as Way)}>
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          {(Object.keys(ways) as Way[]).map((way) => (
+            <SelectItem key={way} value={way}>
+              {t(ways[way])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 

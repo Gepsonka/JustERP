@@ -4,6 +4,7 @@ import {
   cleanup,
   render,
   screen,
+  waitFor,
   within,
   type BoundFunctions,
   type queries,
@@ -20,6 +21,12 @@ const COLUMNS = [
   { name: "email", label: "Email" },
 ];
 const PREVIEW = {
+  reading: {
+    decimal_sign: { value: ".", source: "language", matters: false },
+    date_order: { value: "mdy", source: "language", matters: false },
+    contradictions: [] as string[],
+    columns: [],
+  },
   job: { id: "job-1" },
   columns: ["Customer name"],
   suggested_mapping: { "Customer name": "customer_name" },
@@ -212,6 +219,125 @@ describe("importing", () => {
     await userEvent.click(dialog.getByRole("button", { name: "Run import" }));
     expect(await dialog.findByText("1 created, 0 failed, of 1 rows.")).toBeVisible();
     expect(client.getQueryState(list)?.isInvalidated).toBe(true);
+  });
+});
+
+describe("how the file writes numbers and dates", () => {
+  /** An upload with one amount, as the server reads it with each decimal sign. */
+  function amount(value: "," | "." | null, source: string, read: string | null): object {
+    return {
+      ...PREVIEW,
+      reading: {
+        ...PREVIEW.reading,
+        decimal_sign: { value, source, matters: true },
+        contradictions: [] as string[],
+        columns: [
+          { column: "Credit", field: "credit", values: [{ row: 2, written: "1,234", read }] },
+        ],
+      },
+    };
+  }
+
+  /** Answers like `serve`, and collects the bodies that were sent. */
+  function serveReading(first: object, again: [number, unknown]): Record<string, unknown>[] {
+    const bodies: Record<string, unknown>[] = [];
+    vi.stubGlobal(
+      "fetch",
+      vi.fn((url: string, init?: RequestInit) => {
+        if (typeof init?.body === "string") {
+          bodies.push(JSON.parse(init.body) as Record<string, unknown>);
+        }
+        const [status, body] = url.endsWith("/preview")
+          ? again
+          : url.endsWith("/run")
+            ? [200, RUN]
+            : [201, first];
+        return Promise.resolve(new Response(JSON.stringify(body), { status }));
+      }),
+    );
+    return bodies;
+  }
+
+  async function upload(): Promise<BoundFunctions<typeof queries>> {
+    const dialog = await openDialog("Import");
+    await userEvent.upload(dialog.getByLabelText("Spreadsheet file"), new File(["a"], "a.csv"));
+    await userEvent.click(dialog.getByRole("button", { name: "Upload and preview" }));
+    await dialog.findByRole("heading", { name: "Numbers and dates" });
+    return dialog;
+  }
+
+  async function choose(dialog: BoundFunctions<typeof queries>, option: string): Promise<void> {
+    await userEvent.click(dialog.getByRole("combobox", { name: "Numbers are written" }));
+    await userEvent.click(await screen.findByRole("option", { name: option }));
+  }
+
+  it("shows what the values become, and reads them again in the chosen way", async () => {
+    const bodies = serveReading(amount(".", "language", "1,234"), [
+      200,
+      amount(",", "chosen", "1.234"),
+    ]);
+    show();
+    const dialog = await upload();
+    const numbers = dialog.getByRole("combobox", { name: "Numbers are written" });
+    expect(numbers).toHaveTextContent("With a decimal point (1234.56)");
+    expect(numbers).toHaveAccessibleDescription(/The file does not show it/);
+    // Nothing in the file is a date, so there is nothing to choose.
+    expect(dialog.queryByRole("combobox", { name: "Dates are written" })).not.toBeInTheDocument();
+    expect(dialog.getAllByRole("cell").map((cell) => cell.textContent)).toEqual(["1,234", "1,234"]);
+
+    await choose(dialog, "With a decimal comma (1234,56)");
+    expect(await dialog.findByRole("cell", { name: "1.234" })).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Run import" }));
+    expect(await dialog.findByText("1 created, 0 failed, of 1 rows.")).toBeVisible();
+    expect(bodies).toEqual([
+      { column_mapping: PREVIEW.suggested_mapping, decimal_sign: ",", date_order: null },
+      expect.objectContaining({ decimal_sign: ",", date_order: "mdy" }),
+    ]);
+  });
+
+  it("sends the suggested way when the person changes nothing", async () => {
+    const bodies = serveReading(amount(",", "file", "1.234"), [500, {}]);
+    show();
+    const dialog = await upload();
+    expect(dialog.getByText("Suggested from the file.")).toBeVisible();
+    await userEvent.click(dialog.getByRole("button", { name: "Continue" }));
+    await userEvent.click(dialog.getByRole("button", { name: "Run import" }));
+    await dialog.findByText("1 created, 0 failed, of 1 rows.");
+    expect(bodies).toEqual([expect.objectContaining({ decimal_sign: ",", date_order: "mdy" })]);
+  });
+
+  it("does not go on before the person decided", async () => {
+    serveReading(amount(null, "undecided", null), [200, amount(",", "chosen", "1.234")]);
+    show();
+    const dialog = await upload();
+    expect(dialog.getByRole("combobox", { name: "Numbers are written" })).toBeInvalid();
+    expect(dialog.getByRole("cell", { name: "Can't be read" })).toBeVisible();
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+    await choose(dialog, "With a decimal comma (1234,56)");
+    await waitFor(() => expect(dialog.getByRole("button", { name: "Continue" })).toBeEnabled());
+  });
+
+  it("says that the file contradicts itself, and does not go on", async () => {
+    const preview = amount(",", "language", "1.234") as typeof PREVIEW;
+    const contradiction = "The numbers in this file are written in two ways.";
+    serveReading({ ...preview, reading: { ...preview.reading, contradictions: [contradiction] } }, [
+      500,
+      {},
+    ]);
+    show();
+    const dialog = await upload();
+    expect(dialog.getByRole("alert")).toHaveTextContent(contradiction);
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
+  });
+
+  it("does not go on with an old answer when reading again failed", async () => {
+    serveReading(amount(".", "language", "1,234"), [404, {}]);
+    show();
+    const dialog = await upload();
+    await choose(dialog, "With a decimal comma (1234,56)");
+    expect(await dialog.findByRole("alert")).toHaveTextContent("Upload the file again.");
+    expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
   });
 });
 

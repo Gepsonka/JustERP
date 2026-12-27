@@ -104,6 +104,11 @@ export interface StatementImportResult {
   line_count: number;
 }
 
+/** What stands before the decimals. */
+export type DecimalSign = "," | ".";
+/** Which part of a date comes first, second and third. */
+export type DateOrder = "ymd" | "dmy" | "mdy";
+
 /** Input for one CSV statement import. */
 export interface StatementImportInput {
   bank_account: string;
@@ -114,9 +119,10 @@ export interface StatementImportInput {
   csv_text: string;
   mapping: Record<string, string>;
   delimiter?: string;
-  date_format?: string;
-  decimal_separator?: string;
-  thousands_separator?: string;
+  /** How the file writes dates; without it the server takes ISO dates only. */
+  date_order?: DateOrder;
+  /** What the file has before the decimals; without it only `1234.56` counts. */
+  decimal_sign?: DecimalSign;
   source_file_name?: string;
 }
 

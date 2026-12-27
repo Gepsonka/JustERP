@@ -70,8 +70,9 @@ def test_sdk_version_announces_the_write_api() -> None:
     # the ``lock_sources`` hook and ``lock_new_documents``,
     # 1.16.0 the spec for ``query.row_to_document``, ``live_custom_fields`` and
     # ``lock_records``, 1.17.0 the finished files of a module and
-    # ``erp_core.sdk.language``.
-    assert sdk.SDK_VERSION == "1.17.0"
+    # ``erp_core.sdk.language``, 1.24.0 ``erp_core.sdk.written`` and
+    # ``files.plain_cell``.
+    assert sdk.SDK_VERSION == "1.24.0"
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
     assert callable(sdk.live_custom_fields)
     assert callable(sdk.lock_records)

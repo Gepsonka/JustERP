@@ -47,6 +47,9 @@ PREVIEW_ROWS: int = _int_env("TRANSFER_PREVIEW_ROWS", 10)
 #: Rows dry-run validated in the preview (no writes, validation only).
 DRY_RUN_ROWS: int = _int_env("TRANSFER_DRY_RUN_ROWS", 25)
 
+#: Values of each number and date column that the preview shows as written and as read.
+SAMPLE_VALUES: int = _int_env("TRANSFER_SAMPLE_VALUES", 4)
+
 #: Row ceiling for ``atomic=true`` imports (all-or-nothing in one
 #: transaction). Larger atomic imports are rejected with a message.
 ATOMIC_MAX_ROWS: int = _int_env("TRANSFER_ATOMIC_MAX_ROWS", 1_000)

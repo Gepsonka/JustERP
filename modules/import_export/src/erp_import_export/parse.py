@@ -21,30 +21,30 @@ from __future__ import annotations
 
 import csv
 import io
+import re
 import zipfile
-from dataclasses import dataclass, field
-from typing import Any, Final, Literal
+from dataclasses import dataclass
+from typing import Any, Literal
 
 from erp_core import errors
-from erp_core.sdk.files import safe_cell
+from erp_core.sdk.files import plain_cell, safe_cell
+from erp_core.sdk.written import csv_delimiter
 
 from erp_import_export import limits
+from erp_import_export.cells import Cell, as_text, shows_percent, workbook_cell
 
 TransferFormat = Literal["csv", "xlsx"]
-
-_CSV_DELIMITERS: Final[tuple[str, ...]] = (",", ";", "\t")
 
 
 @dataclass
 class ParsedFile:
-    """One uploaded file, parsed to text keyed by header."""
+    """One uploaded file: its headings, and the cells below them."""
 
     format: TransferFormat
     columns: list[str]
-    #: Row number (1-based, header is row 1) to raw cell list, in order.
-    rows: list[tuple[int, list[str | None]]]
-    #: Original string values per row, for the error report.
-    raw_by_row: dict[int, dict[str, str]] = field(default_factory=dict)
+    #: Row number as a spreadsheet shows it (the header is usually row 1), and its
+    #: cells: at least one for each column, and more where the file has more.
+    rows: list[tuple[int, list[Cell | None]]]
 
 
 def detect_format(file_name: str, data: bytes) -> TransferFormat:
@@ -90,7 +90,27 @@ def _check_dimensions(columns: list[str], row_count: int) -> None:
         )
 
 
+def _can_be_stored(text: str) -> bool:
+    """Postgres takes neither a NUL character nor half of a surrogate pair."""
+    return re.search("[\x00\ud800-\udfff]", text) is None
+
+
 def _check_headers(columns: list[str]) -> None:
+    for position, name in enumerate(columns, start=1):
+        if not _can_be_stored(name):
+            readable = "".join(filter(_can_be_stored, name)).strip()
+            raise errors.ValidationError(
+                f"Invalid file: the header of column {position} ({readable!r}) has a character"
+                " that cannot be stored",
+                code="import_export.error.heading",
+                params={"position": str(position), "column": readable},
+                field_errors=[
+                    {
+                        "field": f"column_{position}",
+                        "message": "column header has a character that cannot be stored",
+                    }
+                ],
+            )
     blanks = [str(index + 1) for index, name in enumerate(columns) if not name.strip()]
     if blanks:
         raise errors.ValidationError(
@@ -116,34 +136,34 @@ def _check_headers(columns: list[str]) -> None:
 def parse_csv(data: bytes) -> ParsedFile:
     """Parse CSV (UTF-8 with or without BOM; delimiter ``,`` / ``;`` / tab)."""
     text = data.decode("utf-8-sig")
-    sample = text[:8192]
+    lines = csv.reader(io.StringIO(text, newline=""), delimiter=csv_delimiter(text))
     try:
-        dialect = csv.Sniffer().sniff(sample, delimiters="".join(_CSV_DELIMITERS))
-    except csv.Error:
-        dialect = csv.excel
-    if dialect.delimiter not in _CSV_DELIMITERS:
-        dialect.delimiter = ","
-    reader = csv.reader(io.StringIO(text), dialect)
-    grid = [row for row in reader if row]
+        grid = [(number, row) for number, row in enumerate(lines, start=1) if row]
+    except csv.Error as exc:
+        raise errors.ValidationError(
+            f"Invalid file: {exc}", field_errors=[{"field": "file", "message": str(exc)}]
+        ) from exc
+    return _table(
+        "csv", [(number, [plain_cell(cell) or None for cell in row]) for number, row in grid]
+    )
+
+
+def _table(kind: TransferFormat, grid: list[tuple[int, list[Cell | None]]]) -> ParsedFile:
+    """The headings in the first row of ``grid`` and the rows below them."""
     if not grid:
         raise errors.ValidationError(
             "Invalid file: no header row found",
             field_errors=[{"field": "file", "message": "no header row found"}],
         )
-    columns = [cell.strip() for cell in grid[0]]
+    (_, header), *rows = grid
+    columns = ["" if cell is None else as_text(cell).strip() for cell in header]
     _check_headers(columns)
-    _check_dimensions(columns, len(grid) - 1)
-    rows: list[tuple[int, list[str | None]]] = []
-    raw_by_row: dict[int, dict[str, str]] = {}
-    for lineno, cells in enumerate(grid[1:], start=2):
-        padded = [*cells, *[None] * (len(columns) - len(cells))][: len(columns)]
-        values = [cell if cell != "" else None for cell in padded]
-        raw_by_row[lineno] = {
-            columns[index]: cells[index] if index < len(cells) else ""
-            for index in range(len(columns))
-        }
-        rows.append((lineno, values))
-    return ParsedFile(format="csv", columns=columns, rows=rows, raw_by_row=raw_by_row)
+    _check_dimensions(columns, len(rows))
+    return ParsedFile(
+        format=kind,
+        columns=columns,
+        rows=[(number, [*cells, *[None] * (len(columns) - len(cells))]) for number, cells in rows],
+    )
 
 
 def _guard_xlsx_archive(data: bytes) -> None:
@@ -193,12 +213,14 @@ def parse_xlsx(data: bytes) -> ParsedFile:
                 "Invalid file: workbook has no worksheets",
                 field_errors=[{"field": "file", "message": "workbook has no worksheets"}],
             )
-        grid: list[list[str | None]] = []
-        for record in sheet.iter_rows(values_only=True):
+        grid: list[tuple[int, list[Cell | None]]] = []
+        for number, record in enumerate(sheet.iter_rows(), start=1):
             cells = [_xlsx_cell(cell) for cell in record]
-            if all(cell is None for cell in cells):
+            while cells and cells[-1] is None:
+                cells.pop()
+            if not cells:
                 continue
-            grid.append(cells)
+            grid.append((number, cells))
             if len(grid) - 1 > limits.MAX_IMPORT_ROWS:
                 raise errors.ValidationError(
                     f"Invalid file: more than {limits.MAX_IMPORT_ROWS} rows",
@@ -208,36 +230,16 @@ def parse_xlsx(data: bytes) -> ParsedFile:
                 )
     finally:
         workbook.close()
-    if not grid:
-        raise errors.ValidationError(
-            "Invalid file: no header row found",
-            field_errors=[{"field": "file", "message": "no header row found"}],
-        )
-    width = max(len(row) for row in grid)
-    header_row = grid[0]
-    columns = [(cell.strip() if cell is not None else "") for cell in header_row]
-    _check_headers(columns)
-    _check_dimensions(columns, len(grid) - 1)
-    rows: list[tuple[int, list[str | None]]] = []
-    raw_by_row: dict[int, dict[str, str]] = {}
-    for lineno, cells in enumerate(grid[1:], start=2):
-        padded = [*cells, *[None] * (width - len(cells))][:width]
-        raw_by_row[lineno] = {
-            columns[index]: ("" if padded[index] is None else str(padded[index]))
-            for index in range(width)
-        }
-        rows.append((lineno, padded))
-    return ParsedFile(format="xlsx", columns=columns, rows=rows, raw_by_row=raw_by_row)
+    return _table("xlsx", grid)
 
 
-def _xlsx_cell(cell: Any) -> str | None:
-    """Render one workbook cell as text (formulas stay unevaluated data)."""
-    if cell is None:
-        return None
-    if isinstance(cell, bool):
-        return "true" if cell else "false"
-    text = str(cell).strip()
-    return text if text != "" else None
+def _xlsx_cell(cell: Any) -> Cell | None:
+    """What one workbook cell holds (formulas stay unevaluated data)."""
+    value = cell.value
+    if isinstance(value, str):
+        value = plain_cell(value)
+    is_number = isinstance(value, int | float) and not isinstance(value, bool)
+    return workbook_cell(value, percent=is_number and shows_percent(cell.number_format))
 
 
 def parse_file(file_name: str, data: bytes) -> ParsedFile:

@@ -19,3 +19,11 @@ if (typeof globalThis.ResizeObserver === "undefined") {
 if (!Element.prototype.scrollIntoView) {
   Element.prototype.scrollIntoView = function scrollIntoView(): void {};
 }
+
+// Radix selects use pointer APIs jsdom does not have.
+Object.assign(window.HTMLElement.prototype, {
+  hasPointerCapture: () => false,
+  setPointerCapture: () => undefined,
+  releasePointerCapture: () => undefined,
+  scrollIntoView: () => undefined,
+});

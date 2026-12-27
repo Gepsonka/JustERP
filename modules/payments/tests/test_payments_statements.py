@@ -54,8 +54,7 @@ async def _import(
     statement_date: str = "2026-02-28",
     closing: str = "47.50",
     opening: str = "0",
-    decimal_separator: str = ".",
-    thousands_separator: str = ",",
+    decimal_sign: str = ".",
     delimiter: str = ",",
 ) -> Any:
     return await api_request(
@@ -68,8 +67,7 @@ async def _import(
             "opening_balance": opening,
             "closing_balance": closing,
             "csv_text": csv_text,
-            "decimal_separator": decimal_separator,
-            "thousands_separator": thousands_separator,
+            "decimal_sign": decimal_sign,
             "delimiter": delimiter,
             "source_file_name": "statement.csv",
             "mapping": {
@@ -426,8 +424,7 @@ async def test_import_uses_explicit_money_separators_and_currency_places(
         app,
         bank["id"],
         csv_text=csv_text,
-        decimal_separator=",",
-        thousands_separator=".",
+        decimal_sign=",",
         delimiter=";",
     )
     assert response.status_code == 200, response.text

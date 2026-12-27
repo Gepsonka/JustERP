@@ -34,18 +34,56 @@ export interface ImportPreviewRow {
   errors: { field: string; message: string }[];
 }
 
-/** `POST .../import/{entity}` response: preview, no writes. */
-export interface ImportPreview {
-  job: TransferJob;
-  columns: string[];
-  suggested_mapping: Record<string, string | null>;
-  fields: ImportPreviewField[];
+/** What stands before the decimals. */
+export type DecimalSign = "," | ".";
+/** Which part of a date comes first, second and third. */
+export type DateOrder = "ymd" | "dmy" | "mdy";
+
+/** A way of writing: `value` is null when the person has to choose. */
+export interface WritingSetting<Way extends string> {
+  value: Way | null;
+  source: "chosen" | "file" | "language" | "undecided";
+  /** Whether anything in the file depends on it. */
+  matters: boolean;
+}
+
+/** How the file writes numbers and dates, with a few of its values. */
+export interface FileReading {
+  decimal_sign: WritingSetting<DecimalSign>;
+  date_order: WritingSetting<DateOrder>;
+  /** Sentences about values that no single way fits; the import is refused. */
+  contradictions: string[];
+  columns: {
+    column: string;
+    field: string;
+    /** `read` is in the person's own format, or null when the value can't be read. */
+    values: { row: number; written: string; read: string | null }[];
+  }[];
+}
+
+/** The part of a preview that depends on the mapping and on the way of writing. */
+export interface MappedPreview {
+  reading: FileReading;
   rows: ImportPreviewRow[];
   validation: { valid: number; invalid: number };
 }
 
+/** `POST .../import/{entity}` response: preview, no writes. */
+export interface ImportPreview extends MappedPreview {
+  job: TransferJob;
+  columns: string[];
+  suggested_mapping: Record<string, string | null>;
+  fields: ImportPreviewField[];
+}
+
+/** What the person chose; null leaves it to the server's suggestion. */
+export interface ChosenWriting {
+  decimalSign: DecimalSign | null;
+  dateOrder: DateOrder | null;
+}
+
 /** Options for `POST .../import/{entity}/{job}/run`. */
-export interface RunImportOptions {
+export interface RunImportOptions extends ChosenWriting {
   columnMapping: Record<string, string | null>;
   mode?: "create" | "update";
   keyField?: string;
@@ -206,8 +244,31 @@ export function previewImport(entity: string, file: File): Promise<ImportPreview
 }
 
 /**
+ * Read the stored upload again, with another mapping or way of writing (no
+ * writes). A way that is null is suggested, as in the first preview.
+ */
+export function previewImportAgain(
+  entity: string,
+  jobId: string,
+  columnMapping: Record<string, string | null>,
+  writing: ChosenWriting,
+  options?: { signal?: AbortSignal },
+): Promise<MappedPreview> {
+  return request<MappedPreview>(`/import/${entity}/${jobId}/preview`, {
+    method: "POST",
+    signal: options?.signal,
+    body: JSON.stringify({
+      column_mapping: columnMapping,
+      decimal_sign: writing.decimalSign,
+      date_order: writing.dateOrder,
+    }),
+  });
+}
+
+/**
  * Run a confirmed import through the single write path. `column_mapping`
  * maps file columns to writable field names (`null` skips the column).
+ * Without a way of writing the server only takes `1234.56` and ISO dates.
  */
 export function runImport(
   entity: string,
@@ -218,6 +279,8 @@ export function runImport(
     method: "POST",
     body: JSON.stringify({
       column_mapping: options.columnMapping,
+      decimal_sign: options.decimalSign,
+      date_order: options.dateOrder,
       mode: options.mode ?? "create",
       key_field: options.keyField ?? null,
       on_missing: options.onMissing ?? "error",

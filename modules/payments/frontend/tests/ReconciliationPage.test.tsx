@@ -392,7 +392,7 @@ describe("ReconciliationPage", () => {
     expect(second).toHaveAttribute("aria-selected", "true");
   });
 
-  it("submits the import dialog separators and opening balance", async () => {
+  it("submits how the file writes numbers and dates, and the opening balance", async () => {
     const user = userEvent.setup();
     const bodies: unknown[] = [];
     vi.stubGlobal(
@@ -428,7 +428,7 @@ describe("ReconciliationPage", () => {
     await screen.findByText("ACME transfer");
     await user.click(screen.getByRole("button", { name: "Import CSV" }));
     const file = new File(
-      ["Date,Description,Amount,Reference\n2026-02-15,One,1.234,56,REF\n"],
+      ["Date;Description;Amount;Reference\n15.02.2026;One;1.234,56;REF\n"],
       "statement.csv",
       {
         type: "text/csv",
@@ -438,18 +438,28 @@ describe("ReconciliationPage", () => {
     fireEvent.change(screen.getByLabelText("Statement date"), {
       target: { value: "2026-02-28" },
     });
-    fireEvent.change(screen.getByLabelText("Decimal separator"), {
-      target: { value: "," },
-    });
-    fireEvent.change(screen.getByLabelText("Thousands separator"), {
-      target: { value: "." },
-    });
+    await user.type(screen.getByLabelText("Opening balance (optional)"), "nothing");
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByRole("alert")).toHaveTextContent("Enter the opening and closing");
+    await user.clear(screen.getByLabelText("Opening balance (optional)"));
+    await user.clear(screen.getByLabelText("Closing balance"));
+    await user.type(screen.getByLabelText("Closing balance"), "1.234,50");
+    // What is usual in English is chosen, and this file is written in another way.
+    const numbers = screen.getByRole("combobox", { name: "Numbers are written" });
+    expect(numbers).toHaveTextContent("With a decimal point (1234.56)");
+    await user.click(numbers);
+    await user.click(screen.getByRole("option", { name: "With a decimal comma (1234,56)" }));
+    const dates = screen.getByRole("combobox", { name: "Dates are written" });
+    expect(dates).toHaveTextContent("Month first (01/31/2026)");
+    await user.click(dates);
+    await user.click(screen.getByRole("option", { name: "Day first (31.01.2026)" }));
     await user.click(screen.getByRole("button", { name: "Import" }));
     await waitFor(() => expect(bodies).toHaveLength(1));
     expect(bodies[0]).toMatchObject({
       opening_balance: "0",
-      decimal_separator: ",",
-      thousands_separator: ".",
+      closing_balance: "1234.50",
+      decimal_sign: ",",
+      date_order: "dmy",
       mapping: {
         date: "Date",
         description: "Description",

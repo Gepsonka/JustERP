@@ -136,6 +136,14 @@ async def exportable_columns(engine: EngineHandle, entity_key: str) -> tuple[lis
     return usual, list(dict.fromkeys([*usual, *EXPORTABLE_STANDARD]))
 
 
+async def columns_of_type(
+    engine: EngineHandle, entity_key: str, types: frozenset[str]
+) -> frozenset[str]:
+    """The fields of the record type that have one of the ``types``."""
+    read, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    return frozenset(field.name for field in read.entity.fields if field.type in types)
+
+
 # ---------------------------------------------------------------------------
 # Import
 # ---------------------------------------------------------------------------

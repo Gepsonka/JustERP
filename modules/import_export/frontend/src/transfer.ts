@@ -5,17 +5,20 @@
  * URL click so the browser keeps its own download UX (filename, folder).
  */
 import { ApiError, resourceKeys, useSessionStore } from "@justerp/engine";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   downloadExport,
   downloadImportErrors,
   exportJob,
   importJob,
   previewImport,
+  previewImportAgain,
   runImport,
   startExport,
   transferKeys,
+  type ChosenWriting,
   type ImportPreview,
+  type MappedPreview,
   type RunImportOptions,
   type RunImportResult,
   type StartExportOptions,
@@ -33,6 +36,41 @@ export function usePreviewImport(entity: string) {
   return useMutation({
     mutationFn: (file: File): Promise<ImportPreview> => previewImport(entity, file),
   });
+}
+
+/**
+ * How the upload is read with this mapping and way of writing. The first
+ * preview has the answer for the suggested ones. While a new answer is on its
+ * way the last one stays, with `isPlaceholderData`.
+ */
+export function useMappedPreview(
+  entity: string,
+  preview: ImportPreview | null,
+  mapping: Record<string, string | null>,
+  writing: ChosenWriting,
+) {
+  const suggested =
+    preview !== null &&
+    writing.decimalSign === null &&
+    writing.dateOrder === null &&
+    Object.entries(preview.suggested_mapping).every(([column, field]) => mapping[column] === field);
+  const query = useQuery({
+    queryKey: [...transferKeys.job("import", entity, preview?.job.id ?? "none"), mapping, writing],
+    enabled: preview !== null && !suggested,
+    placeholderData: keepPreviousData,
+    gcTime: 0,
+    retry: false,
+    queryFn: ({ signal }): Promise<MappedPreview> => {
+      if (preview === null) throw new Error("an upload is required");
+      return previewImportAgain(entity, preview.job.id, mapping, writing, { signal });
+    },
+  });
+  if (suggested) return { data: preview, error: null, settled: true };
+  return {
+    data: query.data ?? preview,
+    error: query.error,
+    settled: query.isSuccess && !query.isPlaceholderData,
+  };
 }
 
 export interface RunImportVariables extends RunImportOptions {
