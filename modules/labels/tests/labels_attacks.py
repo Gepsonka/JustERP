@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from erp_labels.jobs import print_labels
 from inventory_attacks import STOCK_ENTRY, receipt_entry
-from isolation_kit import Attack, Call, Company, NoIds, Prepared
+from isolation_kit import Attack, Call, Company, Job, NoIds, Prepared
 from labels_helpers import run_job
 
 API = "/api/v1/m/labels"
@@ -54,12 +55,23 @@ def _print(i: Any, **more: Any) -> dict[str, Any]:
     }
 
 
+async def _queued_job(c: Company) -> str:
+    """A print the worker has not taken up."""
+    job = await c.ok("POST", f"{API}/jobs", json=_print(await _what(c)))
+    return str(job["id"])
+
+
 async def _job(c: Company) -> str:
     """A finished print."""
-    ids = await _what(c)
-    job = await c.ok("POST", f"{API}/jobs", json=_print(ids))
-    await run_job(c.tenant_id, job["id"])
-    return str(job["id"])
+    job_id = await _queued_job(c)
+    await run_job(c.tenant_id, job_id)
+    return job_id
+
+
+async def _get_unfinished_job(c: Company) -> Prepared:
+    return Prepared(
+        ids={"job": await _queued_job(c)}, call=lambda i: Call(path={"job_id": i["job"]})
+    )
 
 
 async def _print_job(c: Company) -> Prepared:
@@ -153,15 +165,22 @@ ROUTES = [
     Attack(f"POST {API}/jobs", _print_job),
     Attack(f"GET {API}/jobs/{{job_id}}", _get_job),
     Attack(f"GET {API}/jobs/{{job_id}}/file", _get_job),
+    Attack(
+        f"GET {API}/jobs/{{job_id}}",
+        _get_unfinished_job,
+        done=lambda body: body["status"] == "queued",
+    ),
+    Attack(f"GET {API}/jobs/{{job_id}}/file", _get_unfinished_job, status=frozenset({404})),
     Attack(f"POST {API}/preview", _preview),
     Attack(f"POST {API}/rows", _rows, done=lambda body: len(body["rows"]) == 1),
     Attack(f"POST {API}/rows", _filtered_rows, done=lambda body: len(body["rows"]) == 1),
-    Attack(f"POST {API}/templates/preview", _editor_preview),
+    Attack(f"POST {API}/templates/preview", _editor_preview, holds=()),
     Attack(f"GET {API}/templates/{{key}}", _get_template),
-    Attack(f"PUT {API}/templates/{{key}}", _put_template),
+    Attack(f"PUT {API}/templates/{{key}}", _put_template, holds=()),
     NoIds(f"GET {API}/jobs", "the caller's print log", _printed),
     NoIds(f"GET {API}/templates", "the company's templates", _templates),
-    NoIds(f"POST {API}/templates", "makes a template from names", _new_template),
+    NoIds(f"POST {API}/templates", "makes a template from names", _new_template, holds=()),
     NoIds(f"GET {API}/entities", "record types, not records"),
     NoIds(f"GET {API}/fields", "fields of a record type", _fields),
 ]
+JOBS = [Job(print_labels, _queued_job, "job_id")]

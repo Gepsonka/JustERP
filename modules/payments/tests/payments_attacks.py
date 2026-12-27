@@ -162,7 +162,7 @@ async def _unmatch(c: Company) -> Prepared:
 ROUTES = [
     Attack(f"POST {API}/invoices/{{invoice_entity}}/{{invoice_id}}/register-payment", _register),
     Attack(f"GET {API}/reconciliation", _reconciliation),
-    Attack(f"POST {API}/statements/import", _import),
+    Attack(f"POST {API}/statements/import", _import, holds=()),
     Attack(f"POST {API}/statement-lines/{{line_id}}/create-payment", _create_payment),
     Attack(f"POST {API}/statement-lines/{{line_id}}/match", _match),
     Attack(f"POST {API}/statement-lines/{{line_id}}/unmatch", _unmatch),

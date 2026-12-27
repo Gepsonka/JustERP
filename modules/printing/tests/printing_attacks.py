@@ -5,8 +5,9 @@ from __future__ import annotations
 import json
 from typing import Any
 
+from erp_printing.jobs import render_batch, render_pdf
 from inventory_attacks import STOCK_ENTRY, receipt_entry
-from isolation_kit import Attack, Call, Company, NoIds, Prepared
+from isolation_kit import Attack, Call, Company, Job, NoIds, Prepared
 from printing_helpers import work
 
 API = "/api/v1/m/printing"
@@ -37,20 +38,32 @@ async def _format_and_document(c: Company) -> dict[str, str]:
     return {"format": made["id"], "document": await c.once(_document)}
 
 
-async def _job(c: Company) -> str:
-    """A finished print with a file to fetch."""
-    ids = await _format_and_document(c)
+async def _new_print(c: Company) -> dict[str, str]:
+    """A format and a document nothing has printed: the print is a new job."""
+    made = await c.once(new_format)
+    return {"format": made["id"], "document": await _document(c)}
+
+
+async def _queued_job(c: Company) -> str:
+    """A print the worker has not taken up."""
+    ids = await _new_print(c)
     job = await c.ok(
         "POST",
         f"{API}/formats/{ids['format']}/render",
         json={"entity": STOCK_ENTRY, "document_id": ids["document"]},
     )
-    await work(c.tenant_id, job["job_id"])
     return str(job["job_id"])
 
 
-async def _batch(c: Company) -> str:
-    ids = await _format_and_document(c)
+async def _job(c: Company) -> str:
+    """A finished print with a file to fetch."""
+    job_id = await _queued_job(c)
+    await work(c.tenant_id, job_id)
+    return job_id
+
+
+async def _queued_batch(c: Company) -> str:
+    ids = await _new_print(c)
     batch = await c.ok(
         "POST",
         f"{API}/batches/render",
@@ -60,8 +73,25 @@ async def _batch(c: Company) -> str:
             "format_id": ids["format"],
         },
     )
-    await work(c.tenant_id, batch["batch_id"], batch=True)
     return str(batch["batch_id"])
+
+
+async def _batch(c: Company) -> str:
+    batch_id = await _queued_batch(c)
+    await work(c.tenant_id, batch_id, batch=True)
+    return batch_id
+
+
+async def _get_unfinished_job(c: Company) -> Prepared:
+    return Prepared(
+        ids={"job": await _queued_job(c)}, call=lambda i: Call(path={"job_id": i["job"]})
+    )
+
+
+async def _get_unfinished_batch(c: Company) -> Prepared:
+    return Prepared(
+        ids={"batch": await _queued_batch(c)}, call=lambda i: Call(path={"batch_id": i["batch"]})
+    )
 
 
 async def _get_format(c: Company) -> Prepared:
@@ -94,6 +124,10 @@ async def _restore_format(c: Company) -> Prepared:
         ids={"format": made["id"]},
         call=lambda i: Call(path={"format_id": i["format"]}, json={"version": 1}),
     )
+
+
+def _queued(body: Any) -> bool:
+    return bool(body["status"] == "queued")
 
 
 def _with_a_document(extra: dict[str, Any]) -> Any:
@@ -177,8 +211,10 @@ ROUTES = [
     Attack(f"POST {API}/formats/{{format_id}}/preview", _with_a_document({"sample": False})),
     Attack(f"POST {API}/formats/{{format_id}}/render", _with_a_document({})),
     Attack(f"GET {API}/jobs/{{job_id}}", _get_job),
+    Attack(f"GET {API}/jobs/{{job_id}}", _get_unfinished_job, done=_queued),
     Attack(f"POST {API}/batches/render", _render_batch),
     Attack(f"GET {API}/batches/{{batch_id}}", _get_batch),
+    Attack(f"GET {API}/batches/{{batch_id}}", _get_unfinished_batch, done=_queued),
     Attack(f"POST {API}/lists/render", _render_list),
     Attack(f"GET {API}/formats/choices", _choices),
     NoIds(f"GET {API}/formats", "the company's formats", _formats),
@@ -186,3 +222,4 @@ ROUTES = [
     NoIds(f"GET {API}/formats/fields", "fields of a record type", _formats),
     NoIds(f"GET {API}/logs", "the company's print log", _printed),
 ]
+JOBS = [Job(render_pdf, _queued_job, "job_id"), Job(render_batch, _queued_batch, "batch_id")]

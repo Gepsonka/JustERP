@@ -2,11 +2,29 @@
 
 from __future__ import annotations
 
+from typing import Any
+
 from erp_core.db import engine_transaction_for_job, get_pool
-from erp_notifications import service
-from isolation_kit import Attack, Call, Company, NoIds, Prepared
+from erp_notifications import alerts, delivery, service
+from erp_notifications.config import get_smtp_settings
+from isolation_kit import Attack, Call, Company, IdlessJob, Job, NoIds, Prepared
 
 API = "/api/v1/notifications"
+ENVIRONMENT = {
+    "JUSTERP_SMTP_HOST": "smtp.invalid",
+    "JUSTERP_SMTP_FROM_ADDRESS": "erp@test.example",
+}
+#: Read once per process: dropped so the server above is seen.
+CACHES = (get_smtp_settings,)
+#: The mail the send job handed over, instead of a server.
+MAIL: list[Any] = []
+
+
+def _keep_mail(**message: Any) -> None:
+    MAIL.append(message["to_address"])
+
+
+PATCHES = ((delivery, "deliver_email_message", _keep_mail),)
 
 
 async def _inbox_entry(c: Company) -> str:
@@ -50,4 +68,37 @@ ROUTES = [
     NoIds(f"POST {API}/read-all", "the caller's inbox", _inbox),
     NoIds(f"GET {API}/email-preference", "the caller's own setting"),
     NoIds(f"PUT {API}/email-preference", "the caller's own setting", _preference),
+]
+
+
+async def _queued_email(c: Company) -> str:
+    """An email to the company's administrator that is not sent yet."""
+    # A route attack turns A's email off.
+    await c.ok("PUT", f"{API}/email-preference", json={"email_enabled": True})
+    async with engine_transaction_for_job(tenant_id=c.tenant_id, pool=await get_pool()) as tx:
+        await service.notify(
+            tx.connection,
+            tenant_id=c.tenant_id,
+            template="comment_mentioned",
+            context={
+                "commenter": c.unique("who-"),
+                "document_label": c.unique("doc-"),
+                "excerpt": c.marker,
+            },
+            recipients=[c.user_id],
+            channels=["email"],
+        )
+        return str(
+            await tx.connection.fetchval(
+                "SELECT id FROM notifications.notification_email"
+                " WHERE tenant_id = $1 AND status = 'queued' ORDER BY created_at DESC LIMIT 1",
+                c.tenant_id,
+            )
+        )
+
+
+JOBS = [
+    Job(delivery.send_email, _queued_email, outbox=MAIL),
+    IdlessJob(alerts.warn_invalid_workflow, "takes the name of a record type"),
+    IdlessJob(alerts.announce_workflow_steps, "takes the name of a record type"),
 ]

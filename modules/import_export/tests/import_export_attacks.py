@@ -114,13 +114,15 @@ ROUTES = [
         _export,
         account=_SCOPES,
         done=lambda body: body["summary"]["rows"] == 1,
+        holds=("json.filters.value[]",),
     ),
     Attack(f"GET {API}/export/{{entity}}/{{job_id}}", _export_status, account=_SCOPES),
     Attack(f"GET {API}/export/{{entity}}/{{job_id}}/download", _export_status, account=_SCOPES),
     SharedNames(f"POST {API}/import/{{entity}}", "a file of one record type", _new_import),
     Attack(f"GET {API}/import/{{entity}}/{{job_id}}", _import_job),
     Attack(f"GET {API}/import/{{entity}}/{{job_id}}/errors", _failed_rows),
-    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/run", _run_job, done=_one_created),
+    # The ids an import works on are in its file.
+    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/run", _run_job, done=_one_created, holds=()),
     Attack(
         f"POST {API}/import/{{entity}}/{{job_id}}/run", _run_rows_with_a_link, done=_one_created
     ),

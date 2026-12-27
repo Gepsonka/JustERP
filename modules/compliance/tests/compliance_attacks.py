@@ -37,6 +37,14 @@ async def _finished_export(c: Company) -> Prepared:
     return Prepared(ids={"job": job}, call=_job_call)
 
 
+async def _full_export(c: Company) -> Prepared:
+    """The whole company as one file, to be fetched and opened."""
+    await customer(c)
+    job = await c.ok("POST", f"{API}/exports", json={"kind": "full"})
+    await c.ok("POST", f"{API}/exports/{job['id']}/run")
+    return Prepared(ids={"job": job["id"]}, call=_job_call)
+
+
 async def _run_for_a_record(c: Company) -> Prepared:
     """The record's id is in the job, not in the request that runs it."""
     record = await customer(c)
@@ -138,6 +146,8 @@ ROUTES = [
     Attack(f"POST {API}/exports/{{job_id}}/run", _queued_export),
     Attack(f"POST {API}/exports/{{job_id}}/run", _run_for_a_record),
     Attack(f"GET {API}/exports/{{job_id}}/download", _finished_export),
+    # Every file in the ZIP is read: nothing of another company may be in one.
+    Attack(f"GET {API}/exports/{{job_id}}/download", _full_export),
     Attack(f"POST {API}/anonymizations/preview", _preview("document")),
     Attack(f"POST {API}/anonymizations/preview", _preview("subject")),
     Attack(f"POST {API}/anonymizations/preview", _preview_filtered),

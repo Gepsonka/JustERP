@@ -5,14 +5,25 @@ from __future__ import annotations
 from typing import Any
 
 from cryptography.fernet import Fernet
+from erp_webhooks import delivery
 from erp_webhooks.config import get_webhook_settings
-from isolation_kit import Attack, Call, Company, NoIds, Prepared
+from isolation_kit import Attack, Call, Company, IdlessJob, Job, NoIds, Prepared
 
 API = "/api/v1/webhooks"
 #: A subscription's secret is stored encrypted.
 ENVIRONMENT = {"JUSTERP_WEBHOOK_SECRET_KEY": Fernet.generate_key().decode()}
 #: Read once per process: dropped so the key is seen, and again when it is gone.
 CACHES = (get_webhook_settings,)
+#: What the delivery job sent, instead of a request to the target.
+POSTED: list[Any] = []
+
+
+def _keep_request(target: str, *_args: Any, **_kwargs: Any) -> tuple[int, bytes]:
+    POSTED.append(target)
+    return 200, b""
+
+
+PATCHES = ((delivery, "deliver_checked", _keep_request),)
 
 
 def _body(c: Company) -> dict[str, Any]:
@@ -73,4 +84,18 @@ ROUTES = [
     Attack(f"POST {API}/deliveries/{{delivery_id}}/redeliver", _redeliver),
     NoIds(f"GET {API}/event-types", "names of events", _event_types),
     NoIds(f"POST {API}/subscriptions", "makes a subscription from text", _new),
+]
+
+
+async def _queued_delivery(c: Company) -> str:
+    _hook, made = await _delivery(c)
+    return made
+
+
+JOBS = [
+    Job(delivery.deliver, _queued_delivery, outbox=POSTED),
+    IdlessJob(
+        delivery.fanout,
+        "copies the event into the company's own subscriptions; looks up nothing it names",
+    ),
 ]
