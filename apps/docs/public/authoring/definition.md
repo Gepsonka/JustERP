@@ -86,7 +86,7 @@ Field flags:
 | `required` / `read_only`     | boolean | `false`    | Validation / editability (`read_only` still reads: below)                                                   |
 | `unique`                     | boolean | `false`    | Unique constraint                                                                                           |
 | `default`                    | any     | —          | Default value for new documents                                                                             |
-| `depends_on`                 | string  | —          | Expression gating field visibility                                                                          |
+| `depends_on`                 | string  | —          | Expression gating field visibility; a form section without a visible field is hidden                        |
 | `permlevel`                  | integer | `0`        | Permission level                                                                                            |
 | `allow_on_submit`            | boolean | `false`    | Editable after submission                                                                                   |
 | `personal_data`              | boolean | `false`    | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71)                           |
@@ -116,8 +116,10 @@ only the roles that may see it — never use `read_only` for visibility.
 
 An amount says in its `options` which field holds its currency. Reports, charts and
 the aggregate endpoint then keep the currencies apart; without it they add up what
-they find and say that the currency is not known. It works for the types `currency`
-and `decimal`:
+they find and say that the currency is not known. It works
+for the types `currency` and `decimal`. Forms, lists and the history also show a
+`currency` amount with the currency it names; for the company's currency they need a
+field `base_currency` on the document:
 
 ```python
 grand_total = Currency(currency_field="currency_code")  # a field of the same document

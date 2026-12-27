@@ -498,8 +498,8 @@ async def test_the_stored_answers_go_with_a_deleted_person(world: World) -> None
             await insert(world.conn, TENANT_MEMBER, {"user_id": user}, tenant_id=tenant)
             await world.conn.execute(
                 "INSERT INTO core.idempotency_key"
-                " (tenant_id, user_id, key, fingerprint, status_code, response_body)"
-                " VALUES ($1, $2, 'order-1', 'x', 201, '{}')",
+                " (tenant_id, user_id, key, fingerprint, status_code, response_body, records)"
+                " VALUES ($1, $2, 'order-1', 'x', 201, '{}', '{}')",
                 tenant,
                 user,
             )

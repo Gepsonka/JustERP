@@ -328,6 +328,44 @@ describe("<ActivityPanel>", () => {
     ]);
   });
 
+  it.each([
+    ["the same text", "", ["Call"]],
+    ["another text", " back", ["Call", "Call back"]],
+  ])(
+    "posts a comment once when its answer is no longer kept, and then %s",
+    async (_name, more, expected) => {
+      useActivityStubs();
+      const posted: string[] = [];
+      const keys: (string | null)[] = [];
+      server.use(
+        http.post(`/api/v1/resource/${ENTITY}/${DOC}/comments`, async ({ request }) => {
+          const key = request.headers.get("Idempotency-Key");
+          if (keys.includes(key)) {
+            const details = { records: [{ entity: ENTITY, id: DOC }] };
+            return HttpResponse.json({ title: "Already done", details }, { status: 410 });
+          }
+          keys.push(key);
+          const { body } = (await request.json()) as { body: string };
+          posted.push(body);
+          if (posted.length === 1) return HttpResponse.error();
+          const times = { at: AT, edited: false, edited_at: null };
+          const author = { id: "user-1" };
+          return HttpResponse.json({ id: "c-2", author, ...times, body, mentions: [] });
+        }),
+      );
+      const user = userEvent.setup();
+      renderPanel();
+      const box = await screen.findByRole("textbox", { name: "Write a comment" });
+      await user.type(box, "Call");
+      await user.click(screen.getByRole("button", { name: "Comment" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).toBeEnabled());
+      if (more !== "") await user.type(box, more);
+      await user.click(screen.getByRole("button", { name: "Comment" }));
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(posted).toEqual(expected);
+    },
+  );
+
   it("keeps what is typed while a comment is on its way", async () => {
     useActivityStubs();
     const user = userEvent.setup();
@@ -596,6 +634,12 @@ describe("changed values", () => {
   const fields: FieldDef[] = [
     { name: "total", type: "currency", label: "Total" },
     {
+      name: "base_total",
+      type: "currency",
+      label: "Base total",
+      options: { currency_field: "base_currency" },
+    },
+    {
       name: "lines",
       type: "table",
       label: "Lines",
@@ -630,7 +674,10 @@ describe("changed values", () => {
             id: "t-1",
             kind: "updated",
             action: "update",
-            changes: [{ field: "total", label: "total", old: null, new: "1234.5" }],
+            changes: [
+              { field: "total", label: "total", old: null, new: "1234.5" },
+              { field: "base_total", label: "base_total", old: null, new: "9" },
+            ],
           }),
           lineChange("l-1", "created", "insert", "item", "item-bolt"),
           lineChange("l-2", "updated", "update", "unit", "pcs"),
@@ -639,10 +686,16 @@ describe("changed values", () => {
       ],
     });
     renderWithProviders(
-      <ActivityPanel entity={ENTITY} documentId={DOC} fields={fields} currency="USD" />,
+      <ActivityPanel
+        entity={ENTITY}
+        documentId={DOC}
+        fields={fields}
+        doc={{ currency_code: "USD", base_currency: "HUF" }}
+      />,
     );
 
     expect(await screen.findByText("$1,234.50")).toBeInTheDocument();
+    expect(screen.getByText(/^HUF\s9/)).toBeInTheDocument();
     expect(screen.getByText("added a row to Lines")).toBeInTheDocument();
     expect(screen.getAllByText("changed a row in Lines")).toHaveLength(2);
     expect(await screen.findByText("Bolt M8")).toBeInTheDocument();

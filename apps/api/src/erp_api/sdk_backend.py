@@ -74,7 +74,7 @@ from erp_api.resource.filters import (
     _resolve_link_column,
     _resolve_sort,
 )
-from erp_api.resource.replays import readable_answer
+from erp_api.resource.replays import readable_answer, records_in
 from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
@@ -209,6 +209,7 @@ class ApiEngineBackend(EngineBackend):
             engine=engine,
             provided_fields=write.provided_fields(values),
             emptied_fields=new.emptied,
+            sent_fields=frozenset(values),
             new_rows=new.new_rows(),
         )
         hooks = engine.registries.hooks
@@ -509,7 +510,14 @@ class ApiEngineBackend(EngineBackend):
         result = await run()
         if key is not None:
             status_code, body = stored(result)
-            await idempotency.complete_for_request(tx, ctx, key, status_code=status_code, body=body)
+            await idempotency.complete_for_request(
+                tx,
+                ctx,
+                key,
+                status_code=status_code,
+                body=body,
+                records=records_in(records, body),
+            )
         return result
 
     @override

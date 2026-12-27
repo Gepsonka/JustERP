@@ -506,3 +506,9 @@ path = "tools/erp-cli/src/erp_cli/records.py"
 scope = "_check"
 reason = "Operator command over every company, as the platform owner: each company is then checked in a transaction of its own."
 findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
+scope = "delete_expired_answers"
+reason = "The worker deletes expired answers of repeatable requests across every tenant by design, suspended ones too: it matches on the expiry time only and reads no content."
+findings = 2

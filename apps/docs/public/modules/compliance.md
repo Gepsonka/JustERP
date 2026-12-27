@@ -20,6 +20,8 @@ users. Deliberately NOT exported (listed in the manifest under
 - `identity.user` (the auth sidecar owns identities and credentials, in
   its own identity database),
 - `core.service_account_secret` (hashes of sign-in secrets),
+- `core.idempotency_key` (answers kept for 7 days for repeated requests: copies
+  of records that are in the export),
 - `webhooks.webhook_subscription` (may carry signing secrets),
 - `events.outbox` / `events.schedule_state` (transient queue state),
 - `core.record`, `core.record_row` (records of entities made in the app: not covered yet).

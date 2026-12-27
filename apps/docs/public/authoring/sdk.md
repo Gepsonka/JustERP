@@ -346,7 +346,10 @@ The argument names the entity of every record in the answer, by its name there
 (or only the entity, if the answer is itself a record). `"{kind}"` stands for the
 entity in the path parameter `kind`. A repeated request checks them as a read
 does: the caller may have lost a right since. An answer with a record that is not
-named is an error. `erp_core.testing.check_repeated_post` tests all of this.
+named is an error. The names also let an anonymization find the answer and empty
+it; a repeated request is then a `410` that names the records. Name the record
+that the route makes first: the web app opens it.
+`erp_core.testing.check_repeated_post` tests all of this.
 
 The route must do its writes in the request's transaction. Its answer is what
 the return type says, or a `JSONResponse`. On the web side call it with
@@ -368,6 +371,18 @@ belongs to a deleted field, and so does one in the history from before that time
 read values that you write back later, or you overwrite what somebody saves in
 between. It locks documents before child rows, as a save does, so the two do not
 wait for each other. Lock everything with one call.
+
+`await sdk.forget_erased_answers(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.22.0) is for a module that erases personal data from records. The API
+keeps the answers to requests with an `Idempotency-Key`, which are copies of
+records; this empties those that hold one of `records`. Call it in the same
+transaction, after your last change to a record.
+
+`await sdk.documents_of(connection, tenant_id=..., records={"sales.SalesOrderItem": ids})`
+(since SDK 1.22.0) returns the documents of child rows, by entity; documents among
+`records` stay in. If you change child rows directly, raise the `version` of their
+documents too. A form that was opened before saves all its rows, and only the
+version stops it from putting the old values back.
 
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 

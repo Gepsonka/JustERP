@@ -88,4 +88,9 @@ findings = 1
 path = "packages/erp-core/src/erp_core/custom_entities/upkeep.py"
 scope = "refill_portion"
 reason = "Fills the typed copies of records made in the app from their own custom values (ADR 0016): the record does not change, so no write hook may fire, and the write API sets no copy by hand."
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
+scope = "delete_expired_answers"
+reason = "Deleting expired keys in portions needs a LIMIT and FOR UPDATE SKIP LOCKED, so that a key in use is passed over; it runs for all tenants, suspended ones too."
 findings = 1

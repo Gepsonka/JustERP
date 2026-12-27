@@ -197,6 +197,27 @@ Required: `company_id`, `company`, `tenant`
 | `company_id` | `string` |
 | `tenant` | `BrandingResponse` |
 
+## `CompanyHintOut`
+
+Type: `object`
+
+Required: `code`
+
+| Property | Type |
+| --- | --- |
+| `code` | `string` |
+| `params` | `object` |
+
+## `CompanyHintsOut`
+
+Type: `object`
+
+Required: `hints`
+
+| Property | Type |
+| --- | --- |
+| `hints` | `array[CompanyHintOut]` |
+
 ## `CompiledEntity`
 
 Type: `object`

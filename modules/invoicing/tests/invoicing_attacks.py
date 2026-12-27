@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from accounting_attacks import chart
+from crm_attacks import customer
 from isolation_kit import Attack, Call, Company, NoIds, Prepare, Prepared, Submittable
 from purchasing_attacks import approved_order, receipt
 from sales_attacks import delivery, submitted_order
@@ -65,8 +66,43 @@ async def _base_currency(c: Company) -> Prepared:
     return Prepared(call=lambda _i: Call())
 
 
+async def _hints(c: Company) -> Prepared:
+    """A draft for a customer record: its hints read the customer and the address."""
+    made = await customer(c)
+    draft = await c.create(
+        SALES_INVOICE,
+        {
+            "customer": made["customer_name"],
+            "customer_id": made["id"],
+            "posting_date": "2026-03-10",
+            "lines": [{"item": "Service", "qty": "1", "rate": "100"}],
+        },
+    )
+    return Prepared(
+        ids={"invoice": draft["id"]}, call=lambda i: Call(path={"invoice_id": i["invoice"]})
+    )
+
+
+async def _billing_details(c: Company) -> Prepared:
+    made = await customer(c)
+    await c.create(
+        "crm.Address",
+        {
+            "customer": made["id"],
+            "kind": "Billing",
+            "address_line1": c.unique("street-"),
+            "city": c.unique("city-"),
+        },
+    )
+    return Prepared(
+        ids={"customer": made["id"]}, call=lambda i: Call(path={"customer_id": i["customer"]})
+    )
+
+
 ROUTES = [
     NoIds(f"GET {API}/base-currency", "the company's one setting", _base_currency),
+    Attack(f"GET {API}/sales-invoices/{{invoice_id}}/hints", _hints),
+    Attack(f"GET {API}/customers/{{customer_id}}/billing-details", _billing_details),
     Attack(
         f"POST {API}/sales-orders/{{order_id}}/make-invoice",
         _convert(submitted_order, "order_id"),

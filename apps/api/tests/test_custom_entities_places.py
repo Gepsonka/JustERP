@@ -26,7 +26,7 @@ from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.metadata.customizations import refresh_orphan_flags
 from erp_core.permissions import RIGHTS
 from erp_core.registries import EngineRegistries
-from erp_core.sdk import EngineHandle
+from erp_core.sdk import EngineHandle, forget_erased_answers, lock_records
 from erp_core.storage import S3Settings
 from erp_worker.attachments import _resolve_parent_table
 from isolation_kit import Company, drop_companies, make_company
@@ -128,7 +128,7 @@ async def test_it_is_changed_in_its_definition(
 ) -> None:
     answer = await company.send(method, f"/api/v1/meta/{KEY}/{path}", json=body)
     assert answer.status_code == 400, answer.text
-    assert "change its definition" in answer.json()["detail"]
+    assert "Change its definition" in answer.json()["detail"]
 
 
 async def test_a_shipped_entity_links_to_it(company: Company) -> None:
@@ -227,6 +227,36 @@ class _Storage:
 
     def get_object(self, **_: Any) -> dict[str, Any]:
         return {"Body": io.BytesIO(b"hello")}
+
+
+async def test_an_erased_record_goes_from_the_stored_answers(company: Company) -> None:
+    """Also when only a row was erased, and rows of the same kind are in two entities."""
+    lorry = changed(VEHICLE, entity="Lorry", label="Lorry", naming={"series": "LOR-.####"})
+    await apply(company, lorry)
+    trips = [{"place": "Győr"}]
+    answers = {}
+    for name, key in (("van", KEY), ("bus", KEY), ("lorry", "custom.Lorry")):
+        request = {
+            "headers": {"Idempotency-Key": uuid.uuid4().hex},
+            "json": {"title": name, "trips": trips},
+        }
+        made = await company.ok("POST", f"/api/v1/resource/{key}", **request)
+        answers[name] = (key, request, made)
+
+    async def erase(records: dict[str, list[UUID]]) -> None:
+        async with engine_transaction_for_job(tenant_id=company.tenant_id) as tx:
+            await lock_records(tx.connection, tenant_id=company.tenant_id, records=records)
+            await forget_erased_answers(tx.connection, tenant_id=company.tenant_id, records=records)
+
+    async def repeated(name: str) -> int:
+        key, request, _ = answers[name]
+        return (await company.send("POST", f"/api/v1/resource/{key}", **request)).status_code
+
+    assert [await repeated(name) for name in answers] == [201, 201, 201]
+    await erase({"custom.Trip": [UUID(answers["lorry"][2]["trips"][0]["id"])]})
+    assert [await repeated(name) for name in answers] == [201, 201, 410]
+    await erase({KEY: [UUID(answers["van"][2]["id"])]})
+    assert [await repeated(name) for name in answers] == [410, 201, 410]
 
 
 async def test_files_and_the_history_of_a_record(company: Company) -> None:

@@ -8,6 +8,8 @@ layout:
       - field: { id: f_bank_name, field: bank_name }
       - field: { id: f_account_number, field: account_number }
       - field: { id: f_iban, field: iban }
+      - field: { id: f_bic, field: bic }
       - field: { id: f_account, field: account }
       - field: { id: f_currency_code, field: currency_code }
       - field: { id: f_active, field: active }
+      - field: { id: f_invoice_default, field: invoice_default }

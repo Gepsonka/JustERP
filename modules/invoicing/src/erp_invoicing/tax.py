@@ -52,6 +52,7 @@ _TAX_COLUMNS: Final = (
     "reverse_charge",
     "exemption_reason",
     "tax_account",
+    "base_tax_amount",
     "version",
     "modified_at",
 )

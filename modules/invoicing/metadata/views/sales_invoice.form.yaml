@@ -7,10 +7,12 @@ layout:
     children:
       - section: { id: sec_main, columns: 2 }
         children:
+          - field: { id: f_customer_id, field: customer_id }
           - field: { id: f_customer, field: customer }
           - field: { id: f_source_reference, field: source_reference }
           - field: { id: f_posting_date, field: posting_date }
           - field: { id: f_due_date, field: due_date }
+          - field: { id: f_delivery_date, field: delivery_date }
           - field: { id: f_currency_code, field: currency_code }
           - field: { id: f_exchange_rate, field: exchange_rate }
           - field: { id: f_base_currency, field: base_currency }
@@ -20,12 +22,20 @@ layout:
           - field: { id: f_tax_status, field: tax_status }
           - field: { id: f_tax_account, field: tax_account }
           - field: { id: f_status, field: status }
+      - section: { id: sec_party, label: Customer address, columns: 2 }
+        children:
+          - field: { id: f_party_address_line1, field: party_address_line1 }
+          - field: { id: f_party_address_line2, field: party_address_line2 }
+          - field: { id: f_party_postal_code, field: party_postal_code }
+          - field: { id: f_party_city, field: party_city }
+          - field: { id: f_party_address_country, field: party_address_country }
       - section: { id: sec_lines, label: Lines }
         children:
           - field: { id: f_lines, field: lines }
             children:
               - column: { id: c_line_item, field: item }
               - column: { id: c_line_qty, field: qty }
+              - column: { id: c_line_uom, field: uom }
               - column: { id: c_line_rate, field: rate }
               - column: { id: c_line_discount_percent, field: discount_percent }
               - column: { id: c_line_tax_rate, field: tax_rate }
@@ -43,8 +53,27 @@ layout:
           - field: { id: f_subtotal, field: subtotal }
           - field: { id: f_discount_total, field: discount_total }
           - field: { id: f_tax_total, field: tax_total }
+          - field: { id: f_base_tax_total, field: base_tax_total }
           - field: { id: f_grand_total, field: grand_total }
           - field: { id: f_outstanding_amount, field: outstanding_amount }
+      - section: { id: sec_company, label: Our company on this invoice, columns: 2 }
+        children:
+          - field: { id: f_company_name, field: company_name }
+          - field: { id: f_company_address_line1, field: company_address_line1 }
+          - field: { id: f_company_address_line2, field: company_address_line2 }
+          - field: { id: f_company_postal_code, field: company_postal_code }
+          - field: { id: f_company_city, field: company_city }
+          - field: { id: f_company_country, field: company_country }
+          - field: { id: f_company_tax_id, field: company_tax_id }
+          - field: { id: f_company_vat_id, field: company_vat_id }
+          - field: { id: f_company_registration_number, field: company_registration_number }
+          - field: { id: f_company_email, field: company_email }
+          - field: { id: f_company_phone, field: company_phone }
+          - field: { id: f_company_website, field: company_website }
+          - field: { id: f_company_bank_name, field: company_bank_name }
+          - field: { id: f_company_bank_account_number, field: company_bank_account_number }
+          - field: { id: f_company_bank_iban, field: company_bank_iban }
+          - field: { id: f_company_bank_bic, field: company_bank_bic }
       - section: { id: sec_notes, label: Notes }
         children:
           - field: { id: f_remarks, field: remarks }

@@ -21,6 +21,10 @@ import_export, and report files of reporting. A module that is switched off
 is not reached. The preview and the result name it (``files_left``), and it
 deletes its files itself when it is switched on again.
 
+So do the answers that the API keeps for repeated requests
+(``core.idempotency_key``), if they hold a record in scope: a request that is
+repeated later is not carried out again, but its answer is gone (issue #550).
+
 Immutability (section 19): submitted documents and ledger entries are
 protected by the kernel's lifecycle write hooks; the anonymization path
 is the ONLY exception -- a transaction-local ``app.anonymize_entity``
@@ -65,6 +69,8 @@ from erp_core.sdk import (
     Increment,
     Table,
     audit_scrub,
+    documents_of,
+    forget_erased_answers,
     live_custom_fields,
     lock_records,
     update,
@@ -817,10 +823,14 @@ async def _erase(
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    await _touch_documents_of_rows(engine, affected)
     # Prints that wait would still show the old values.
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
     )
+    # Answers kept for repeated requests. After the last change to a record, so
+    # that a request that still reads old values cannot store them any more.
+    await forget_erased_answers(engine.tx.connection, tenant_id=engine.tenant_id, records=resolved)
     deleted: list[str] = []
     failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):
@@ -837,6 +847,26 @@ async def _erase(
         "attachments_failed": failed,
         "files_left": await files_left(engine),
     }
+
+
+async def _touch_documents_of_rows(
+    engine: common.EngineHandle, affected: Mapping[str, Mapping[UUID, Any]]
+) -> None:
+    """Raise the version of the documents of which only rows were rewritten.
+
+    A form holds the rows and saves them all with the document's version. One
+    that was opened before the run would put the old values back.
+    """
+    connection, tenant_id = engine.tx.connection, engine.tenant_id
+    documents = await documents_of(connection, tenant_id=tenant_id, records=affected)
+    for entity_key, ids in sorted(documents.items()):
+        untouched = sorted(ids - affected.get(entity_key, {}).keys())
+        if not untouched:
+            continue
+        changes = {"version": Increment(1), "modified_at": NOW, "modified_by": engine.user_id}
+        name = (await _compiled(engine, entity_key)).table
+        table = Table(name, columns=tuple(changes), register=False)
+        await update_where(connection, table, changes, {"id": In(untouched)}, tenant_id=tenant_id)
 
 
 async def _execute_resolved(
