@@ -19,6 +19,7 @@ users. Deliberately NOT exported (listed in the manifest under
 
 - `identity.user` (the auth sidecar owns identities and credentials, in
   its own identity database),
+- `core.service_account_secret` (hashes of sign-in secrets),
 - `webhooks.webhook_subscription` (may carry signing secrets),
 - `events.outbox` / `events.schedule_state` (transient queue state),
 - `core.platform_job`, `meta.installed_module` (platform-global, not tenant data).

@@ -58,7 +58,7 @@ from erp_core.metadata.indexes import (
 )
 from erp_core.metadata.line_fields import line_field_problems
 from erp_core.naming import is_fixed_series, validate_naming_rule
-from erp_core.permissions import RIGHTS, ROW_RIGHTS
+from erp_core.permissions import ADMIN_ROLES, RIGHTS, ROW_RIGHTS
 
 _VALID_MODULE = re.compile(r"^[a-z][a-z0-9_]*$")
 _VIEW_TYPES = frozenset({"form", "list", "kanban", "calendar", "report"})
@@ -779,6 +779,32 @@ def _load_permission_rows(
     return permissions, record_rules
 
 
+def check_open_to_accounts(
+    entities: Iterable[EntityRow], permissions: Iterable[PermissionRow]
+) -> None:
+    """Ask for ``people_only`` where only administrators may write (ADR 0014).
+
+    Such a type may configure the system, and a service account with a scope on
+    it would too. Nothing else tells them from plain master data, so whoever
+    writes the definition has to say it. Settings are closed anyway, and rows
+    follow their document.
+    """
+    writers: dict[str, set[str]] = {}
+    for row in permissions:
+        if row.can_write or row.can_create:
+            writers.setdefault(row.entity_key, set()).add(row.role)
+    for entity in entities:
+        roles = writers.get(entity.key)
+        if not roles or not roles <= ADMIN_ROLES or entity.is_singleton or entity.is_child:
+            continue
+        if "people_only" not in json.loads(entity.definition):
+            raise MetadataValidationError(
+                f"entity {entity.key!r}: only administrators may write it, so say whether"
+                " service accounts may use it: 'people_only: true' closes it to them (records"
+                " that configure the system), 'people_only: false' lets a scope open it"
+            )
+
+
 def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMetadata:
     """Load and validate a module's entities and views without touching the DB."""
     if not _VALID_MODULE.match(module):
@@ -842,6 +868,7 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
             ("record_rules.yaml", "record_rules.schema.json", "record_rules"),
         ),
     )
+    check_open_to_accounts(entities, permission_rows)
     return ModuleMetadata(
         module=module,
         version=version,

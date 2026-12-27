@@ -6,15 +6,16 @@
  * Identity only: tenancy, roles, memberships and invitations stay in the
  * kernel, so the organization plugin is not used. The token payload comes
  * from the engine (`GET {ENGINE_INTERNAL_URL}/internal/v1/token-claims/{id}`:
- * tenant, principal type, roles or scopes, platform admin), the one place
- * claims are decided; a token is never minted without them.
+ * tenant, principal type, roles, platform admin), the one place claims are
+ * decided; a token is never minted without them. Service accounts get theirs
+ * for a secret instead (`service-account.ts`).
  *
  * Later plugins (two-factor, passkey; issue #133) slot into `plugins`
  * below; their tables go into an identity-database migration
  * (`db/identity/migrations/`), and the schema-drift test keeps the two in step.
  */
 import { betterAuth, type BetterAuthOptions } from "better-auth";
-import { jwt } from "better-auth/plugins/jwt";
+import { jwt, type JwtOptions } from "better-auth/plugins/jwt";
 import type { AuthSettings } from "./config.ts";
 import {
   INVITATION_SET_PASSWORD_PATH,
@@ -33,6 +34,11 @@ import {
   userFields,
   verificationFields,
 } from "./schema.ts";
+import {
+  SERVICE_ACCOUNT_TOKEN_PATH,
+  serviceAccountPlugin,
+  type ServiceAccountResolver,
+} from "./service-account.ts";
 
 /** Access-token lifetime (the engine checks membership on every request). */
 export const ACCESS_TOKEN_LIFETIME = "1h";
@@ -66,54 +72,103 @@ function isStringArray(value: unknown): value is string[] {
   return Array.isArray(value) && value.every((item) => typeof item === "string");
 }
 
-/** The keys each principal type's claims carry (`erp_core.kernel.claims`). */
-const CLAIM_KEYS = {
-  user: { required: ["principal_type", "roles", "platform_admin"], list: "roles" },
-  service: {
-    required: ["tenant_id", "principal_type", "scopes", "platform_admin"],
-    list: "scopes",
-  },
-} as const;
+type PrincipalType = "user" | "service";
+
+/** The keys the claims of a person and of a service account must carry. */
+const CLAIM_KEYS: Record<PrincipalType, readonly string[]> = {
+  user: ["principal_type", "roles", "platform_admin"],
+  service: ["tenant_id", "principal_type", "secret_id", "platform_admin"],
+};
+
+function isUuid(value: unknown): value is string {
+  return typeof value === "string" && UUID_PATTERN.test(value);
+}
 
 /**
  * The engine's claims, checked against the exact shape it builds: a UUID
- * `tenant_id` or none (a person without a membership), `principal_type`
- * `user` with string `roles` or `service` with string `scopes`, a boolean
- * `platform_admin`, and no other key. Anything else throws, so a process
- * that is not the engine cannot get its own claims signed.
+ * `tenant_id` or none (a person without a membership), the expected
+ * `principal_type`, string `roles` for a person or a UUID `secret_id` for a
+ * service account, a boolean `platform_admin` (never true for an account), and
+ * no other key. Anything else throws, so a process that is not the engine
+ * cannot get its own claims signed.
  */
-export function parseClaims(body: unknown): Record<string, unknown> {
+export function parseClaims(
+  body: unknown,
+  expected: PrincipalType = "user",
+): Record<string, unknown> {
   if (typeof body !== "object" || body === null || Array.isArray(body)) {
     throw new ClaimsUnavailableError("engine answered with a body that is not an object");
   }
   const claims = body as Record<string, unknown>;
-  const type = claims.principal_type;
-  if (type !== "user" && type !== "service") {
-    throw new ClaimsUnavailableError("engine answered without a known principal_type");
+  if (claims.principal_type !== expected) {
+    throw new ClaimsUnavailableError(`engine answered without principal_type ${expected}`);
   }
-  const shape = CLAIM_KEYS[type];
-  const allowed = new Set<string>([...shape.required, "tenant_id"]);
+  const required = CLAIM_KEYS[expected];
+  const allowed = new Set<string>([...required, "tenant_id"]);
   const extra = Object.keys(claims).filter((key) => !allowed.has(key));
   if (extra.length > 0) {
     throw new ClaimsUnavailableError(`engine answered with unexpected claims: ${extra.join(", ")}`);
   }
-  const missing = shape.required.filter((key) => !(key in claims));
+  const missing = required.filter((key) => !(key in claims));
   if (missing.length > 0) {
     throw new ClaimsUnavailableError(`engine answered without ${missing.join(", ")}`);
   }
-  if (
-    "tenant_id" in claims &&
-    (typeof claims.tenant_id !== "string" || !UUID_PATTERN.test(claims.tenant_id))
-  ) {
+  if ("tenant_id" in claims && !isUuid(claims.tenant_id)) {
     throw new ClaimsUnavailableError("engine answered with a tenant_id that is not a UUID");
   }
-  if (!isStringArray(claims[shape.list])) {
-    throw new ClaimsUnavailableError(`engine answered with ${shape.list} that are not strings`);
+  if (expected === "user" && !isStringArray(claims.roles)) {
+    throw new ClaimsUnavailableError("engine answered with roles that are not strings");
+  }
+  if (expected === "service" && !isUuid(claims.secret_id)) {
+    throw new ClaimsUnavailableError("engine answered with a secret_id that is not a UUID");
   }
   if (typeof claims.platform_admin !== "boolean") {
     throw new ClaimsUnavailableError("engine answered with a platform_admin that is not a boolean");
   }
+  if (expected === "service" && claims.platform_admin) {
+    throw new ClaimsUnavailableError("engine answered with a service account as platform admin");
+  }
   return claims;
+}
+
+/**
+ * One authenticated question to the engine's internal API, asked again within
+ * `limits` while no answer comes. Throws when it stays unreachable.
+ */
+async function askEngine(
+  url: string,
+  secret: string,
+  init: RequestInit,
+  fetchImpl: typeof fetch,
+  limits: RetryLimits,
+): Promise<Response> {
+  try {
+    return await fetchWithRetry(
+      fetchImpl,
+      url,
+      {
+        ...init,
+        headers: {
+          ...(init.headers as Record<string, string> | undefined),
+          Authorization: `Bearer ${secret}`,
+          Accept: "application/json",
+        },
+      },
+      limits,
+    );
+  } catch (error) {
+    throw new ClaimsUnavailableError(
+      `engine unreachable (${error instanceof Error ? error.message : String(error)})`,
+    );
+  }
+}
+
+async function jsonBody(response: Response): Promise<unknown> {
+  try {
+    return await response.json();
+  } catch {
+    throw new ClaimsUnavailableError("engine answered with a body that is not JSON");
+  }
 }
 
 /**
@@ -132,32 +187,55 @@ export function engineClaims(
 ): ClaimsResolver {
   const base = url.replace(/\/+$/, "");
   return async (userId) => {
-    let response: Response;
-    try {
-      response = await fetchWithRetry(
-        fetchImpl,
-        `${base}/internal/v1/token-claims/${encodeURIComponent(userId)}`,
-        {
-          method: "GET",
-          headers: { Authorization: `Bearer ${secret}`, Accept: "application/json" },
-        },
-        limits,
-      );
-    } catch (error) {
-      throw new ClaimsUnavailableError(
-        `engine unreachable (${error instanceof Error ? error.message : String(error)})`,
-      );
-    }
+    const response = await askEngine(
+      `${base}/internal/v1/token-claims/${encodeURIComponent(userId)}`,
+      secret,
+      { method: "GET" },
+      fetchImpl,
+      limits,
+    );
     if (response.status !== 200) {
       throw new ClaimsUnavailableError(`engine answered ${response.status}`);
     }
-    let body: unknown;
-    try {
-      body = await response.json();
-    } catch {
-      throw new ClaimsUnavailableError("engine answered with a body that is not JSON");
+    return parseClaims(await jsonBody(response));
+  };
+}
+
+/**
+ * Asks the engine who a service account secret belongs to. `null` when the
+ * engine knows no such pair (404, or 422 for an id that is not a UUID); every
+ * other answer throws, so a broken engine never looks like a wrong secret.
+ */
+export function engineServiceAccounts(
+  url: string,
+  secret: string,
+  fetchImpl: typeof fetch = fetch,
+  limits: RetryLimits = CLAIMS_LIMITS,
+): ServiceAccountResolver {
+  const base = url.replace(/\/+$/, "");
+  return async (accountId, secretHash) => {
+    const response = await askEngine(
+      `${base}/internal/v1/service-account-claims`,
+      secret,
+      {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ account_id: accountId, secret_hash: secretHash }),
+      },
+      fetchImpl,
+      limits,
+    );
+    if (response.status === 404 || response.status === 422) return null;
+    if (response.status !== 200) {
+      throw new ClaimsUnavailableError(`engine answered ${response.status}`);
     }
-    return parseClaims(body);
+    const body = await jsonBody(response);
+    const { sub, claims } = (typeof body === "object" && body !== null ? body : {}) as Record<
+      string,
+      unknown
+    >;
+    if (!isUuid(sub)) throw new ClaimsUnavailableError("engine answered without a subject");
+    return { subject: sub, claims: parseClaims(claims, "service") };
   };
 }
 
@@ -165,6 +243,8 @@ export interface AuthDependencies {
   /** The identity database BetterAuth reads and writes: a pool with `identity` on the search path. */
   database: BetterAuthOptions["database"];
   claims: ClaimsResolver;
+  /** Resolves service account secrets; without it no account can sign in. */
+  serviceAccounts?: ServiceAccountResolver;
   mailer: Mailer | null;
   /** Called after a password reset; `createAuth` marks the address verified. */
   onPasswordReset?: (userId: string) => Promise<void>;
@@ -206,6 +286,19 @@ export function authOptions(
 ): BetterAuthOptions {
   const mailer = deps.mailer ?? null;
   const claims = deps.claims;
+  const jwtOptions = {
+    jwks: { keyPairConfig: { alg: "ES256" } },
+    jwt: {
+      issuer: settings.jwtIssuer,
+      audience: settings.jwtAudience,
+      expirationTime: ACCESS_TOKEN_LIFETIME,
+      definePayload: async ({ user }) => ({
+        email: user.email,
+        ...(claims === undefined ? {} : await claims(user.id)),
+      }),
+    },
+    schema: { jwks: { fields: jwksFields } },
+  } satisfies JwtOptions;
   return {
     appName: "JustERP",
     baseURL: settings.publicUrl,
@@ -253,6 +346,10 @@ export function authOptions(
         [INVITATION_SET_PASSWORD_PATH]: {
           window: SIGN_IN_RATE_LIMIT_WINDOW,
           max: settings.signInRateLimit,
+        },
+        [SERVICE_ACCOUNT_TOKEN_PATH]: {
+          window: SIGN_IN_RATE_LIMIT_WINDOW,
+          max: settings.serviceTokenRateLimit,
         },
       },
     },
@@ -315,19 +412,8 @@ export function authOptions(
     },
     plugins: [
       invitationPlugin(),
-      jwt({
-        jwks: { keyPairConfig: { alg: "ES256" } },
-        jwt: {
-          issuer: settings.jwtIssuer,
-          audience: settings.jwtAudience,
-          expirationTime: ACCESS_TOKEN_LIFETIME,
-          definePayload: async ({ user }) => ({
-            email: user.email,
-            ...(claims === undefined ? {} : await claims(user.id)),
-          }),
-        },
-        schema: { jwks: { fields: jwksFields } },
-      }),
+      serviceAccountPlugin(deps.serviceAccounts ?? (() => Promise.resolve(null)), jwtOptions),
+      jwt(jwtOptions),
     ],
   };
 }

@@ -24,6 +24,7 @@ from erp_core.metadata.workflows import (
     invalid_workflow_refusal,
     place_in_workflow,
     transitions_from,
+    workflow_needs_a_person,
     workflow_refusal,
 )
 from erp_core.outbox import workflow_event_type
@@ -525,7 +526,12 @@ async def amend_document(
     """
     expected = _require_action_version(body, entity_key=entity_key, action="amend")
     bundle, current = await _load_for_action(
-        engine, entity_key, document_id, rights=_ACTION_RIGHTS["amend"], action="amend"
+        engine,
+        entity_key,
+        document_id,
+        # A scope names ``amend`` besides ``create``; for people it is the same right.
+        rights=(*_ACTION_RIGHTS["amend"], *(("amend",) if engine.account else ())),
+        action="amend",
     )
     if not bundle.entity.is_submittable:
         raise errors.ValidationError(
@@ -853,9 +859,14 @@ async def run_workflow_transition(
     hooks as :func:`submit_document`/:func:`cancel_document` and every
     transition emits ``{entity}.workflow.{state}`` plus
     ``{entity}.workflow.transition`` through the outbox.
+
+    A step is taken by somebody who holds one of its roles. A service account
+    holds none, so it takes no step (ADR 0014). It learns so whatever its scopes
+    are, as far as it can read the document.
     """
+    rights = _WORKFLOW_RIGHTS if engine.account is None else ("read",)
     bundle, current = await _load_for_action(
-        engine, entity_key, document_id, rights=_WORKFLOW_RIGHTS, action=action
+        engine, entity_key, document_id, rights=rights, action=action
     )
     _refuse_invalid_workflow(bundle, entity_key)
     workflow = _workflow_of(bundle, entity_key=entity_key)
@@ -863,6 +874,8 @@ async def run_workflow_transition(
     named = [item for item in workflow.get("transitions", []) if item.get("name") == action]
     if not named:
         raise errors.NotFound(f"Unknown {entity_key} action {action!r}")
+    if engine.account is not None:
+        raise workflow_needs_a_person(entity_key)
     # Roles first: without one, neither the state nor the version shows.
     _require_transition_role(engine, entity_key, named)
     _reject_outdated_version(entity_key, current, body.get("version"))

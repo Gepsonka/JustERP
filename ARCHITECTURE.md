@@ -1404,10 +1404,8 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
   equal the token's `tenant_id` claim; a mismatch is refused before anything is sent.
 - **Token.** Read from `ERP_API_TOKEN` or the file named by `ERP_API_TOKEN_FILE` (read again for
   every call, so it can be renewed while the server runs), never a tool argument, never in
-  output, errors or logs. It is an access token of the auth sidecar (§15.1). Today that means a
-  user's token: a person's, or that of a separate user created for the agent.
-  Service accounts cannot be used yet (#412): nothing creates them, they have no client-secret sign-in,
-  and the API authorises documents by role while their tokens carry only scopes.
+  output, errors or logs. It is an access token of the auth sidecar (§15.1), of a user or of a
+  service account (§15.2). The API answers both the same way, so the server does not tell them apart.
 - **Connection.** `ERP_API_URL` (no default for these tools) and `ERP_API_TIMEOUT_SECONDS`
   (default 30). Plain `http` is refused for any host but the local machine unless
   `ERP_API_ALLOW_HTTP=true`. Redirects are never followed. Proxy variables are ignored for the
@@ -1415,8 +1413,9 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
 - **Workflows.** `doc_submit` refuses an entity with a workflow before changing anything and names
   its actions, and so does `doc_cancel` if the workflow has a cancelled state: the same rule as the
   API's (§16).
-- **What limits an agent.** Its user's rights and the client's confirmation per tool. A custom
-  role has no rights (tenant rules only tighten module grants, §15.2), so today no single user can
+- **What limits an agent.** Its rights and the client's confirmation per tool. A service account's
+  scopes name single actions, so it can create and not submit. A user is coarser: a custom
+  role has no rights (tenant rules only tighten module grants, §15.2), so no single user can
   be allowed to create but not submit an entity whose shipped roles grant both. Taking `submit`
   away in the permission matrix works, but for everyone with the role. Per user, the only limits are
   the choice among shipped roles, module profiles and User Permissions. A User Permission hides
@@ -1489,7 +1488,10 @@ GET https://loyalty.example.com/.well-known/erp-module
     }
   ],
   "routes_prefix": "/erp/api",
-  "scopes": ["crm.Customer:read", "loyalty.*:write"]
+  "scopes": [
+    { "entity": "crm.Customer", "actions": ["read"] },
+    { "entity": "loyalty.Member", "actions": ["create", "write"] }
+  ]
 }
 ```
 
@@ -1539,9 +1541,9 @@ The SDK handles signature verification, token refresh, retries, and idempotency.
 
 - **The auth sidecar** (`apps/auth`, BetterAuth on Node 22, default port 8001) owns identity: email and password sign-in, sessions (an httpOnly first-party cookie), email verification, password reset and sign-in rate limiting (database-backed, shared by replicas, `AUTH_SIGN_IN_RATE_LIMIT` per client address per minute). The web origin forwards `/auth/` to it (Vite dev proxy, nginx `location /auth/`), so the cookie stays first-party. Two-factor and passkeys are later BetterAuth plugins (#133).
 - **Identity data** lives in its own database on the same Postgres instance (ADR 0012): `<main database>_identity` by default, or `IDENTITY_DATABASE_URL`. Its schema `identity` (`user`, `session`, `account`, `verification`, `jwks`, `rate_limit`) comes from `db/identity/migrations`, which `erp db migrate` applies after the main migrations (creating the database when missing); the sidecar never migrates at runtime, and a schema-drift test compares BetterAuth's expected schema with the migration. Only the sidecar connects to it at run time, as login role `erp_auth` (`AUTH_DATABASE_URL`): `CONNECT` on the identity database and DML on its identity tables only, the one role and grant the project keeps. No backend component reads it (6.8): the engine asks the sidecar's internal API (`erp_core.identity`, below).
-- **`core."user"` and the identity user.** `core."user".id` (and `core.service_account.auth_user_id`) is the sidecar's user id. There is no foreign key across databases: a kernel write hook (`erp_core.kernel.access_guards.require_identity_user`) refuses a `core."user"` insert when the sidecar does not know the id. That is the only check: `core.service_account.auth_user_id` has no writer yet and gets the same hook when one is built. Nothing cascades across the databases either: deleting a user in the sidecar leaves its kernel rows, which are removed explicitly.
+- **`core."user"` and the identity user.** `core."user".id` (and `core.service_account.auth_user_id`) is the sidecar's user id. There is no foreign key across databases: a kernel write hook (`erp_core.kernel.access_guards.require_identity_user`) refuses a `core."user"` insert when the sidecar does not know the id. `require_account_identity` checks `core.service_account.auth_user_id` the same way, and an identity is a person or an account, never both. Nothing cascades across the databases either: deleting a user in the sidecar leaves its kernel rows, which are removed explicitly.
 - **Tenancy stays in the kernel.** The BetterAuth organization plugin is not used: tenants, roles, memberships and invitations are `core.*` data.
-- **Tokens:** the sidecar's JWT plugin issues short-lived ES256 access tokens (1 h), served by `GET /auth/token` and published at `/auth/jwks`. The payload comes from the engine: the sidecar calls `GET /internal/v1/token-claims/{user_id}` on the API's internal listener (`ENGINE_INTERNAL_HOST`/`ENGINE_INTERNAL_PORT`, a port of its own the public app does not serve and deployments never publish; `ENGINE_INTERNAL_URL`, bearer `AUTH_INTERNAL_SECRET`), answered by `erp_core.kernel.claims.token_claims`, the single place claims are built: `tenant_id`, `principal_type` (`user` or `service`), `roles` for people or `scopes` for service accounts, and `platform_admin`; the sidecar adds the user's `email`. The sidecar accepts only that exact shape (a UUID `tenant_id` or none, `principal_type` `user` or `service`, string arrays, a boolean `platform_admin`, no other keys); a failed call or any other answer fails the token, never an empty claim set.
+- **Tokens:** the sidecar's JWT plugin issues short-lived ES256 access tokens (1 h), served by `GET /auth/token` and published at `/auth/jwks`. The payload comes from the engine: the sidecar calls `GET /internal/v1/token-claims/{user_id}` on the API's internal listener (`ENGINE_INTERNAL_HOST`/`ENGINE_INTERNAL_PORT`, a port of its own the public app does not serve and deployments never publish; `ENGINE_INTERNAL_URL`, bearer `AUTH_INTERNAL_SECRET`), answered by `erp_core.kernel.claims.token_claims`: `tenant_id`, `principal_type: "user"`, `roles` and `platform_admin` (service accounts get theirs another way, below); the sidecar adds the user's `email`. The sidecar accepts only that exact shape (a UUID `tenant_id` or none, the `principal_type`, a string array, a boolean `platform_admin`, no other keys); a failed call or any other answer fails the token, never an empty claim set.
 - **FastAPI** verifies the JWT on every request against the sidecar's JWKS (`JWT_JWKS_URL`, `JWT_ISS`, `JWT_AUD`; asymmetric RS256/ES256 only, no shared secret).
 - **Multi-tenant users:** a user can belong to several tenants. The claims call only receives the user, so the active tenant is **stored**: `core.user.active_tenant_id`.
   - On first login it defaults to the user's only (or most recently used) tenant.
@@ -1550,8 +1552,8 @@ The SDK handles signature verification, token refresh, retries, and idempotency.
 - **Engine to sidecar:** user administration (invitations, create, read, update, delete, password recovery, revoking sessions) and every read of sign-in data go through the sidecar's internal admin API under `/internal/v1` (`AUTH_INTERNAL_URL`), authenticated with the bearer `AUTH_INTERNAL_SECRET`, refused while the secret is unset and never routed to browsers. The reads are `GET /users/{id}`, `POST /users/lookup` (by ids, or by email case-insensitively), `GET /users/{id}/sessions` (active sessions, newest first, never the token) and `POST /users/{id}/revoke-sessions`; the API, the worker and the `erp` CLI all use them. The other direction, the API's `/internal/v1/token-claims/{user_id}`, uses the same secret. Mail (invitations, verification, recovery) uses the same `JUSTERP_SMTP_*` relay as notifications. Invitations refuse to run while the sidecar allows public sign-up without email verification.
 - **One identity system: the auth sidecar.** Only the BetterAuth sidecar issues and signs JWTs and stores passwords; the engine itself never does. The one exception is the personal API key below, which the engine stores only as a hash. Every other caller, human or machine, is an identity user, and every request carries a sidecar-issued JWT verified the same way.
   - **People** sign in with email and password; further methods (two-factor, passkeys, SSO) are added as BetterAuth plugins, with their tables in a platform migration.
-  - **Service accounts** cover workers, integrations, remote modules (14.2), print agents and desktop/mobile devices, MCP clients, CI jobs and scripts using the public API. Each one is an ordinary identity user created by the core through the internal admin API, plus a row in `core.service_account`: tenant, owner, scopes, purpose, enabled, last used. The claims builder gives it `principal_type: "service"` and `scopes`.
-  - A service account signs in with its client secret through the sidecar and keeps a short-lived JWT. Rotating the secret, disabling the account or deleting it is an admin action; disabling also revokes its sessions.
+  - **Service accounts** cover workers, integrations, remote modules (14.2), print agents and desktop/mobile devices, MCP clients, CI jobs and scripts using the public API. Each one is a row in `core.service_account` (tenant, name, scopes, limits, who answers for it) with an identity user that has no password, created by the core through the internal admin API. What it may do is decided by scopes (15.2, ADR 0014).
+  - A service account signs in at `POST /auth/service-account/token` with its id and a secret, and gets a token of 15 minutes. The sidecar sends only the hash of the secret to the engine (`POST /internal/v1/service-account-claims`). The token names the secret (`secret_id`) and carries no scopes: the API reads the account, the secret and the scopes on every request, so disabling, revoking and changing scopes work at once. An account has at most two live secrets, stored as hashes, so one can replace the other without a stop.
   - **Public API authentication (decided for now, issue #104): personal API keys.** A user creates keys for themselves. A key belongs to one user, is scoped to that user's tenant and to no more than that user's permissions, can be revoked at any time, and is stored only as a hash (proposed: the secret is shown once, at creation). Like a JWT, a key is checked on every request: the user must still be a member of the tenant and the key must not be revoked. OAuth client credentials may be added later. Service accounts (above) are unchanged, and third-party apps acting for a user use a service account until an OAuth provider plugin is adopted in the sidecar. Proposed: personal API keys replace the earlier idea of personal access tokens as service accounts owned by a user. How a key is presented to the API, and whether it is exchanged for a JWT, is still open.
   - JWTs are short-lived. On every request the API also checks that the user is still a member of the tenant, or that the service account is still enabled, so revoking access takes effect before the token expires. Signing a member out or deactivating them revokes their sessions through the sidecar's `POST /internal/v1/users/{id}/revoke-sessions`.
   - Request signing is not identity: outbound webhooks and core → remote calls stay HMAC-signed (13.4, 14.3), and inbound webhooks verify their integration's secret, then run as that integration's service account.
@@ -1565,6 +1567,8 @@ The SDK handles signature verification, token refresh, retries, and idempotency.
 | **Field permissions** | Can this role see or edit fields at permlevel N?                               | `meta.field.permlevel` + `meta.permission` |
 | **Record rules**      | Which rows can this user see or change?                                        | `meta.record_rule`                         |
 | **Tenant isolation**  | Is this row in the user's tenant?                                              | Engine filter (`tx.connection`, stores)    |
+
+**Service accounts** (ADR 0014) have no roles. The same decision (`erp_core.permissions.PermissionStore`) answers for them from their **scopes**, a record type with actions (`read`, `create`, `write`, `delete`, `submit`, `cancel`, `amend`, `report`, `export`) and field levels, and from **limits** to certain records, which work like User Permissions. On every request the answer is also bounded by what the people who answer for the account may do at that moment: whoever set the scopes, and whoever issued the secret. Routes are closed to accounts unless their endpoint is marked with `@allow_service_accounts` (`erp_core.deps`), and a test lists the open ones. Singletons and record types with `people_only: true` can't be opened by any scope. Workflow steps and shares never count for an account.
 
 ### 15.3 Record rules
 

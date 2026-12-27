@@ -58,6 +58,8 @@ export const accessKeys = {
   moduleProfile: (id: string) => [...accessKeys.moduleProfiles(), id] as const,
   userPermissions: (userId: string | null) =>
     [...accessKeys.all, "user-permissions", userId ?? "all"] as const,
+  serviceAccounts: () => [...accessKeys.all, "service-accounts"] as const,
+  serviceAccountRecordTypes: () => [...accessKeys.all, "service-account-record-types"] as const,
   matrix: (entity: string) => [...accessKeys.all, "matrix", entity] as const,
   shares: (entity: string, documentId: string) =>
     [...accessKeys.all, "shares", entity, documentId] as const,
