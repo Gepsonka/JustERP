@@ -71,23 +71,25 @@ Every error response is `application/problem+json` with the same shape:
   the HTTP status; `title` is the human-readable summary.
 - Optional members: `detail` (one-line extra), `errors` (per-field
   problems on `400`/`422`), `details` (conflict extras such as
-  `current_version` on `409`), `retry_after` (seconds on `429`).
+  `current_version` on `409`), `retry_after` (seconds on `429` and
+  `503`).
 - No endpoint returns a different body shape: request-shape failures
   (`422`), unknown routes (`404`), wrong methods (`405`), auth failures
   (`401`) and server failures (`500`) all use this envelope. The `500`
   body never leaks internals — just `internal_error`.
 
-| Status | `type`               | Meaning                                                                                               |
-| ------ | -------------------- | ----------------------------------------------------------------------------------------------------- |
-| `400`  | `validation_error`   | Bad input; `errors` names the fields                                                                  |
-| `401`  | `unauthorized`       | Missing/invalid/expired token or revoked membership; `WWW-Authenticate: Bearer`                       |
-| `403`  | `forbidden`          | Authenticated but not allowed                                                                         |
-| `404`  | `not_found`          | Unknown entity, document or route                                                                     |
-| `405`  | `method_not_allowed` | Wrong HTTP method for the path                                                                        |
-| `409`  | `conflict`           | Stale version, name clash, or state violation; a stale version carries `current_version` in `details` |
-| `422`  | `validation_error`   | Request-shape or idempotency-key mismatch (same shape as `400`, distinct status)                      |
-| `429`  | `rate_limited`       | Slow down; `retry_after` seconds plus `Retry-After` and `RateLimit-*` headers                         |
-| `500`  | `internal_error`     | Server failure; report it, then retry without changing the request                                    |
+| Status | `type`                | Meaning                                                                                                                                                         |
+| ------ | --------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `400`  | `validation_error`    | Bad input; `errors` names the fields                                                                                                                            |
+| `401`  | `unauthorized`        | Missing/invalid/expired token or revoked membership; `WWW-Authenticate: Bearer`                                                                                 |
+| `403`  | `forbidden`           | Authenticated but not allowed                                                                                                                                   |
+| `404`  | `not_found`           | Unknown entity, document or route                                                                                                                               |
+| `405`  | `method_not_allowed`  | Wrong HTTP method for the path                                                                                                                                  |
+| `409`  | `conflict`            | Stale version, name clash, or state violation; a stale version carries `current_version` in `details`                                                           |
+| `422`  | `validation_error`    | Request-shape or idempotency-key mismatch (same shape as `400`, distinct status)                                                                                |
+| `429`  | `rate_limited`        | Slow down; `retry_after` seconds plus `Retry-After` and `RateLimit-*` headers                                                                                   |
+| `500`  | `internal_error`      | Server failure; report it, then retry without changing the request                                                                                              |
+| `503`  | `service_unavailable` | A service the API needs does not answer, such as the sign-in service; nothing is wrong with the token. Retry after `retry_after` seconds (`Retry-After` header) |
 
 ## Idempotency
 

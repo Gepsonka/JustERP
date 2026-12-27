@@ -717,6 +717,30 @@ def test_compose_repeats_a_lost_name_lookup_quickly() -> None:
     assert services["web"]["dns_opt"] == ["timeout:5", "attempts:5"]
 
 
+def test_the_web_proxy_looks_names_up_while_serving(tmp_path: Path) -> None:
+    """Issue #521: nginx keeps the address of a name written into proxy_pass for good.
+
+    It also does not start where the name is unknown, as in a cluster, whose
+    services are called differently.
+    """
+    run_demo_build(tmp_path)
+    setup = [
+        "ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$",
+        "nginx.conf /etc/nginx/templates/default.conf.template",
+    ]
+    generated = (tmp_path / "build" / "Dockerfile.web").read_text(encoding="utf-8")
+    # What the Helm job starts in a cluster is set up the same way.
+    stub = (repo_root() / "deploy/helm/justerp/ci/Dockerfile.web-stub").read_text(encoding="utf-8")
+    for line in setup:
+        assert line in generated
+        assert line in stub
+
+    conf = (repo_root() / "apps/web/nginx.conf").read_text(encoding="utf-8")
+    assert "resolver ${NGINX_LOCAL_RESOLVERS} valid=" in conf
+    targets = re.findall(r"^\s*proxy_pass (\S+);", conf, re.MULTILINE)
+    assert targets == ["$api", "$auth"]
+
+
 def test_migrate_role_applies_platform_then_module_migrations(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"

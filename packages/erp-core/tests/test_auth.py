@@ -5,6 +5,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import timedelta
+from pathlib import Path
 from typing import Any
 
 import httpx
@@ -268,6 +270,13 @@ async def test_known_keys_outlive_a_short_outage(service: KeyService) -> None:
         await verifier.verify_token(token)
 
 
+def test_known_keys_are_used_no_longer_than_a_token_lives() -> None:
+    """Longer would only help whoever holds a stolen key that was withdrawn."""
+    sidecar = Path(__file__).parents[3] / "apps/auth/src/auth.ts"
+    assert 'ACCESS_TOKEN_LIFETIME = "1h"' in sidecar.read_text(encoding="utf-8")
+    assert timedelta(seconds=JWKS_MAX_AGE_SECONDS) == timedelta(hours=1)
+
+
 async def test_an_unknown_key_is_never_accepted_in_an_outage(service: KeyService) -> None:
     verifier, _ = make_verifier(service)
     await verifier.verify_token(sign_token(make_claims(), RSA_PEM, *RSA_1))
@@ -339,7 +348,9 @@ async def test_a_slow_service_does_not_hold_up_known_keys(service: KeyService) -
     service.now += JWKS_CACHE_TTL_SECONDS
     asking = asyncio.create_task(verifier.verify_token(token))
     await _started(service, calls=2)
-    assert (await asyncio.wait_for(verifier.verify_token(token), 1))["sub"] == "user-123"
+    other = asyncio.create_task(verifier.verify_token(token))
+    await _started(service, calls=2)
+    assert other.done()
 
     service.answering.set()
     await asking

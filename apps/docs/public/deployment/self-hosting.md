@@ -286,7 +286,54 @@ stops, `compose run` included, for two reasons:
   (netavark before 1.9). The other containers keep asking the old address and
   find no names for about 8 seconds. The sign-in service waits longer than
   that for the engine, but other requests can fail in that time. Run them
-  again, or use a newer Podman.
+  again, or use a newer Podman. Fixed addresses for `db`, `api` and `auth`
+  would avoid the lookups. The Compose files don't set them: every address
+  has to be changed along with `JUSTERP_SUBNET`, and a service with a fixed
+  address can't run twice.
+
+The bundled nginx looks `api` and `auth` up while it serves, and again after
+5 seconds. If you recreate one of them, it is reached at its new address
+within that time, without a restart of `web`. nginx asks the name servers in
+the container's `/etc/resolv.conf`. If you replace `nginx.conf`, keep the
+`resolver` line and the variables in `proxy_pass`: nginx looks a name written
+there directly up only once, when it starts.
+
+## When the sign-in service is away
+
+The API checks access tokens with the public keys of the sign-in service
+(`auth`). It asks for them every 10 minutes, and at once when a token names a
+key it doesn't know.
+
+If `auth` doesn't answer, the API goes on with the keys it has for up to one
+hour after it last got them. That is as long as a token lives, so older keys
+would only fit tokens that have expired. After that, and for keys it doesn't
+know, it answers `503` with `Retry-After`. Nobody is signed out: the web app
+says that the service is briefly unavailable, keeps what was typed, and tries
+again.
+
+### Withdrawing a signing key
+
+A key that you delete is still accepted by a running API, for up to 10
+minutes while `auth` answers and up to one hour while it doesn't. If a key
+may have been stolen, withdraw it at once:
+
+1. Delete the keys from the identity database. The sign-in service makes a
+   new one for the next token.
+
+   ```bash
+   docker compose exec db psql -U postgres -d justerp_identity \
+     -c 'DELETE FROM identity.jwks;'
+   ```
+
+2. Restart every API process, so that none knows the old key any more:
+   `docker compose restart api`, or on Kubernetes
+   `kubectl rollout restart deployment/justerp-api`. The old key is refused
+   once the last old pod is gone.
+
+People stay signed in, and the web app fetches a new token by itself. The
+private keys are stored encrypted with `AUTH_SECRET`. If that may be known
+too, change it before step 1 and restart `auth`; everybody then has to sign
+in again.
 
 ## Upgrading
 

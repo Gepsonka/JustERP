@@ -1754,7 +1754,10 @@ RUN pnpm --filter @justerp/web build
 
 FROM nginx:alpine AS runtime
 COPY --from=builder /src/apps/web/dist /usr/share/nginx/html
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+# The image's start script writes conf.d/default.conf from this template with
+# the name servers of /etc/resolv.conf, and fills in nothing else.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$
+COPY apps/web/nginx.conf /etc/nginx/templates/default.conf.template
 EXPOSE 80
 """
 

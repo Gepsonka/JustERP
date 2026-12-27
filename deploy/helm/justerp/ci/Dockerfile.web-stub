@@ -1,5 +1,7 @@
-# Test fixture for kind acceptance (CI + local). nginx serving a static
-# page plus `/health` (the probe path the chart expects). NEVER published.
+# Test fixture for kind acceptance (CI + local): the real nginx configuration,
+# set up as in the generated Dockerfile.web, over nginx's own start page. The
+# cluster has no service named `api` or `auth`, so this also proves that nginx
+# starts without them. Context: apps/web. NEVER published.
 FROM nginx:alpine
-COPY web-stub.conf /etc/nginx/conf.d/default.conf
-COPY index-stub.html /usr/share/nginx/html/index.html
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$
+COPY nginx.conf /etc/nginx/templates/default.conf.template
