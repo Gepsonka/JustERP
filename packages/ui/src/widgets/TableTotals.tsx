@@ -44,7 +44,7 @@ export function TableTotals({
   return (
     <section
       aria-label={t("ui.table.totals")}
-      className="rounded-md bg-muted p-3 text-sm md:min-w-[min(18rem,100%)] md:self-end"
+      className="rounded-md bg-muted p-3 text-sm md:max-w-full md:min-w-[min(18rem,100%)] md:self-end"
     >
       <dl className="flex flex-col gap-1 [&_strong]:font-semibold">
         {totals.map((field) => {
