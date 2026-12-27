@@ -1244,7 +1244,10 @@ async def test_deleted_custom_field_values_are_tenant_scoped(seed: dict[str, Any
     app_b = _app_for(seed["tenant_b"])
     fields = f"/api/v1/meta/{WIDGET}/custom-fields"
     created = await _request(
-        app_a, "POST", fields, json={"name": "vip_code", "type": "data", "label": "VIP"}
+        app_a,
+        "POST",
+        fields,
+        json={"name": "vip_code", "type": "data", "label": "VIP", "personal_data": True},
     )
     assert created.status_code == 201, created.text
     stored = await _request(
@@ -1256,7 +1259,7 @@ async def test_deleted_custom_field_values_are_tenant_scoped(seed: dict[str, Any
     assert stored.status_code == 201, stored.text
     assert (await _request(app_a, "DELETE", f"{fields}/vip_code")).status_code == 204
 
-    nothing = {"records": 0, "deleted_type": None, "clearing": False}
+    nothing = {"records": 0, "deleted_type": None, "clearing": False, "personal_data": False}
     seen_b = await _request(app_b, "GET", f"{fields}/vip_code/values")
     assert seen_b.json() == nothing
     guessed = await _request(app_b, "POST", f"{fields}/vip_code/clear-values", json={"records": 1})
@@ -1265,7 +1268,12 @@ async def test_deleted_custom_field_values_are_tenant_scoped(seed: dict[str, Any
     assert cleared.status_code == 200, cleared.text
 
     seen_a = await _request(app_a, "GET", f"{fields}/vip_code/values")
-    assert seen_a.json() == {"records": 1, "deleted_type": "data", "clearing": False}
+    assert seen_a.json() == {
+        "records": 1,
+        "deleted_type": "data",
+        "clearing": False,
+        "personal_data": True,
+    }
 
 
 async def test_layout_routes_are_tenant_scoped(seed: dict[str, Any]) -> None:
