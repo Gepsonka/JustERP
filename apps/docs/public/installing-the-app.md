@@ -54,5 +54,6 @@ It does not keep records on the phone.
 Sign out when you hand the phone to somebody else. Signing out removes
 everything of yours that JustERP kept on the device, and it also signs
 out JustERP's other open tabs in the same browser. Only the language and
-the light or dark setting stay, for the sign-in page. Sign out while you
-have a connection: without one, your session on the server does not end.
+the light or dark setting stay, for the sign-in page. Without a
+connection, your session on the server can't end yet. The sign-in page then
+says so: keep it open until it says that the session has ended.

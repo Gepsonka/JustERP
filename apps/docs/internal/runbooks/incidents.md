@@ -28,6 +28,8 @@ API deployment in production) and check its logs for startup errors
 - 401/403 on every call: the caller's JWT or its tenant claim is
   wrong, not the data. Check the token hook and
   [§15](/root/ARCHITECTURE#15-authentication-and-permissions) first.
+- 503 with the code `sign_in_unavailable`: the API can't get the signing keys.
+  Check the sign-in service (`auth`) and `JWT_JWKS_URL`.
 - 500s mentioning `MigrationChecksumError`: a module migration file changed
   after applying — follow the [migrations runbook](migrations.md), do not
   restart-loop the API.
@@ -155,8 +157,10 @@ and platform jobs alike (`erp_core.error_text`, whose docstring lists what it
 cannot recognise). The SQLSTATE, the constraint or column, the type or argument
 number and the traceback are kept; Postgres's own server log has the rest.
 
-`cannot get the signing keys, sign-in tokens may be refused` is logged once a
-minute while the API cannot reach the sign-in service (`JWT_JWKS_URL`).
+`cannot get the signing keys, requests may be answered with 503` is logged once
+a minute while the API cannot reach the sign-in service (`JWT_JWKS_URL`). Known
+keys stay in use for up to an hour
+([when the sign-in service is away](/deployment/self-hosting#when-the-sign-in-service-is-away)).
 
 ## Is it the database?
 

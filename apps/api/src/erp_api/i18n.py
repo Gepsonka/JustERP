@@ -57,6 +57,7 @@ PROBLEM_TITLE_KEYS: dict[str, str] = {
     "rate_limited": "problem.rate_limited",
     "internal_error": "problem.internal_error",
     "feature_unavailable": "problem.feature_unavailable",
+    "service_unavailable": "problem.service_unavailable",
     "invitations_unsafe_auth_configuration": "problem.invitations_unsafe",
     "http_error": "problem.http_error",
 }

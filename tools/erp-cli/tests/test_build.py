@@ -717,6 +717,33 @@ def test_compose_repeats_a_lost_name_lookup_quickly() -> None:
     assert services["web"]["dns_opt"] == ["timeout:5", "attempts:5"]
 
 
+def test_the_web_proxy_looks_names_up_while_serving(tmp_path: Path) -> None:
+    """Issue #521: nginx keeps the address of a name written into proxy_pass for good.
+
+    It also does not start where the name is unknown, as in a cluster, whose
+    services are called differently.
+    """
+    run_demo_build(tmp_path)
+    generated = (tmp_path / "build" / "Dockerfile.web").read_text(encoding="utf-8")
+    setup = generated[generated.index("ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1") :]
+    # Only /run is written to at the start, so a read-only file system works too,
+    # and an nginx that does not know the configuration fails the build.
+    assert "NGINX_ENVSUBST_OUTPUT_DIR=/run\n" in setup
+    assert "echo 'include /run/justerp.conf;' > /etc/nginx/conf.d/default.conf" in setup
+    assert "/docker-entrypoint.sh nginx -t" in setup
+    # What the Helm job starts in a cluster is set up the same way.
+    stub = (repo_root() / "deploy/helm/justerp/ci/Dockerfile.web-stub").read_text(encoding="utf-8")
+    assert setup.replace("apps/web/nginx.conf", "nginx.conf").removesuffix("EXPOSE 80\n") in stub
+
+    conf = (repo_root() / "apps/web/nginx.conf").read_text(encoding="utf-8")
+    assert re.findall(r"^\s*proxy_pass (\S+);", conf, re.MULTILINE) == ["http://api", "http://auth"]
+    upstreams = dict(re.findall(r"^upstream (\w+) \{(.*?)^\}", conf, re.MULTILINE | re.DOTALL))
+    for name, address in (("api", "api:8000"), ("auth", "auth:8001")):
+        assert "resolver ${NGINX_LOCAL_RESOLVERS} valid=5s" in upstreams[name]
+        assert f"zone {name} " in upstreams[name]
+        assert re.findall(r"server (.*);", upstreams[name]) == [f"{address} resolve"]
+
+
 def test_migrate_role_applies_platform_then_module_migrations(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"

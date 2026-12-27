@@ -5,7 +5,8 @@
  * Tokens last an hour and are renewed before that, usually while somebody is
  * working. Renewing therefore swaps the token and nothing else, a renewal
  * that fails is repeated, and unsaved input outlives a session that ended by
- * itself: {@link useSessionProblem} tells the shell to say so.
+ * itself: {@link useSessionProblem} tells the shell to say so. Only a clear
+ * answer ends a session; a service that does not answer ends nothing (#521).
  */
 import {
   ApiError,
@@ -17,7 +18,14 @@ import {
 } from "@justerp/engine";
 import { useSyncExternalStore } from "react";
 import { connectSession, getApi } from "./api.js";
-import { getAuthClient, tokenTenant, tokenUser, type AuthUser } from "./authClient.js";
+import {
+  AuthServiceError,
+  getAuthClient,
+  tokenTenant,
+  tokenUser,
+  type AuthUser,
+} from "./authClient.js";
+import { isSignOutPending, onPendingSignOut } from "./pendingSignOut.js";
 import { announceSession, onSessionEvent } from "./sessionChannel.js";
 
 /** Refresh the access token this long before it expires. */
@@ -28,10 +36,18 @@ const MIN_REFRESH_DELAY_MS = 5_000;
 const MAX_RETRY_DELAY_MS = 60_000;
 
 /**
- * Why this tab can not save at the moment, while input keeps it from simply
- * signing out: the session is over, or it moved to another tenant.
+ * What stands between this tab and its session. While input keeps the tab from
+ * simply signing out: the session is over, or it moved to another tenant. Or
+ * nobody can say, because the sign-in service or the API does not answer.
  */
-export type SessionProblem = "ended" | "tenant";
+export type SessionProblem = "ended" | "tenant" | "unavailable";
+
+/** Whether nobody judged the request: no connection, or a server in trouble. */
+export function isUnanswered(caught: unknown): boolean {
+  if (caught instanceof ApiError || caught instanceof AuthServiceError) return caught.status >= 500;
+  // What `fetch` rejects with, and an own time limit that has passed.
+  return caught instanceof TypeError || (caught instanceof Error && caught.name === "AbortError");
+}
 
 /** Thrown when the account signs in but belongs to no tenant yet. */
 export class NoTenantError extends Error {
@@ -46,6 +62,14 @@ export class SessionMovedError extends ApiError {
   constructor(message: string) {
     super(401, message);
     this.name = "SessionMovedError";
+  }
+}
+
+/** A refused request whose token could not be renewed, because nobody answered. */
+export class SessionUnavailableError extends ApiError {
+  constructor(message: string) {
+    super(503, message);
+    this.name = "SessionUnavailableError";
   }
 }
 
@@ -66,6 +90,11 @@ export function useSessionProblem(): SessionProblem | null {
     },
     () => problem,
   );
+}
+
+/** Any clear answer ends the outage, also a refusal: "you stay signed in" must not outlive it. */
+function endOutage(): void {
+  if (problem === "unavailable") setProblem(null);
 }
 
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
@@ -99,7 +128,10 @@ function refreshIfDue(): void {
 }
 
 /** No answer from the server says nothing about the session: ask again soon. */
-function retryRefresh(): void {
+function retryRefresh(caught: unknown): void {
+  if (!isUnanswered(caught)) endOutage();
+  // What is known about the session is more useful than that it can't be renewed.
+  else if (problem === null) setProblem("unavailable");
   failedRefreshes += 1;
   scheduleRefresh(Math.min(MIN_REFRESH_DELAY_MS * 2 ** (failedRefreshes - 1), MAX_RETRY_DELAY_MS));
 }
@@ -137,6 +169,7 @@ function keepPage(reason: SessionProblem): void {
 async function syncSession(
   user: AuthUser | null,
   leavingTenant: boolean,
+  run: RefreshRun,
   askAgain = true,
 ): Promise<void> {
   if (user === null) {
@@ -148,14 +181,14 @@ async function syncSession(
   // screens go first, so none of their state carries over.
   const previous = useSessionStore.getState().userId;
   if (previous !== null && previous !== user.id) endSession();
-  const session = endedSessions;
+  run.session = endedSessions;
   const { token, expiresAt } = await getAuthClient().accessToken();
-  if (session !== endedSessions) return;
+  if (run.session !== endedSessions) return;
   if ((tokenUser(token) ?? user.id) !== user.id) {
     // Somebody else signed in between the two answers. Their token must not
     // work under this user's name.
     if (!askAgain) throw new Error("the session changed hands");
-    return syncSession(await getAuthClient().getUser(), leavingTenant, false);
+    return syncSession(await getAuthClient().getUser(), leavingTenant, run, false);
   }
 
   const current = useSessionStore.getState();
@@ -182,12 +215,14 @@ async function syncSession(
   const failedBefore = failedRefreshes;
   failedRefreshes = 0;
   scheduleRefresh(Math.max(expiresAt - Date.now() - REFRESH_MARGIN_MS, MIN_REFRESH_DELAY_MS));
-  setProblem(null);
+  // An outage is over when the API has answered too.
+  if (problem !== "unavailable" || tenant === null) setProblem(null);
   if (tenant === null) return;
   tokenOnTrial = token;
   try {
     const me = await getApi().getMe();
-    if (session !== endedSessions) return;
+    if (run.session !== endedSessions) return;
+    setProblem(null);
     useSessionStore.getState().setSession({
       tenantId: me.tenant_id,
       userId: me.user_id,
@@ -205,12 +240,20 @@ async function syncSession(
   }
 }
 
+interface RefreshRun {
+  /** The count of ended sessions that belongs to the session being renewed. */
+  session: number;
+}
+
 /** Run one refresh; a failure is repeated until it succeeds or the session ends. */
 async function refresh(user: AuthUser | null | undefined, leavingTenant: boolean): Promise<void> {
+  const run: RefreshRun = { session: endedSessions };
   try {
-    await syncSession(user === undefined ? await getAuthClient().getUser() : user, leavingTenant);
+    const current = user === undefined ? await getAuthClient().getUser() : user;
+    await syncSession(current, leavingTenant, run);
   } catch (caught) {
-    retryRefresh();
+    // Whoever signed out meanwhile has nothing left to renew.
+    if (run.session === endedSessions) retryRefresh(caught);
     throw caught;
   }
 }
@@ -279,7 +322,7 @@ export function watchSession(): () => void {
   });
   const stopUnsaved = subscribeToUnsavedChanges(() => {
     // Nothing left to protect: carry out what the unsaved input held back.
-    if (problem !== null && !hasUnsavedChanges()) {
+    if (problem !== null && problem !== "unavailable" && !hasUnsavedChanges()) {
       setProblem(null);
       void refreshAfterChange().catch(() => undefined);
     }
@@ -299,18 +342,64 @@ export function watchSession(): () => void {
   };
 }
 
+/** Another tab hears of a sign-out too, but leaves it to the first one for this long. */
+const OTHER_TAB_DELAY_MS = 5_000;
+
+/** Repeat a sign-out until the service has confirmed it. Returns the stop function. */
+export function watchSignOut(): () => void {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let asking = false;
+  let failed = 0;
+
+  function schedule(delay: number): void {
+    clearTimeout(timer);
+    timer = setTimeout(() => void ask(), delay);
+  }
+  async function ask(): Promise<void> {
+    clearTimeout(timer);
+    if (asking || !isSignOutPending()) return;
+    asking = true;
+    try {
+      await getAuthClient().signOut();
+      failed = 0;
+    } catch {
+      failed += 1;
+      schedule(Math.min(MIN_REFRESH_DELAY_MS * 2 ** (failed - 1), MAX_RETRY_DELAY_MS));
+    } finally {
+      asking = false;
+    }
+  }
+  const stopListening = onPendingSignOut((elsewhere) => {
+    if (elsewhere) schedule(OTHER_TAB_DELAY_MS);
+    else void ask();
+  });
+  const onOnline = (): void => void ask();
+  window.addEventListener("online", onOnline);
+  void ask();
+  return () => {
+    clearTimeout(timer);
+    stopListening();
+    window.removeEventListener("online", onOnline);
+  };
+}
+
 /** Whether two tokens are for the same user in the same tenant. */
 function isSameSession(token: string, other: string): boolean {
   return tokenUser(token) === tokenUser(other) && tokenTenant(token) === tokenTenant(other);
 }
 
+/** A kernel text in the user's language; a failed download must not hide the reason. */
+async function kernelText(key: string, fallback: string): Promise<string> {
+  const messages = await loadMessages(document.documentElement.lang, []).catch(() => ({}));
+  return (messages as Record<string, string>)[key] ?? fallback;
+}
+
 /** Says in the user's language that a refused request was not sent again. */
 async function sessionMoved(isWrite: boolean): Promise<SessionMovedError> {
-  // Only the kernel's texts are needed, and a failed download must not hide the reason.
-  const messages = await loadMessages(document.documentElement.lang, []).catch(() => ({}));
-  const text =
-    (messages as Record<string, string>)["auth.session.not_sent"] ??
-    "Not saved: another user signed in or the tenant changed.";
+  const text = await kernelText(
+    "auth.session.not_sent",
+    "Not saved: another user signed in or the tenant changed.",
+  );
   // The page that would show the error is gone, unless it was kept for its input.
   if (isWrite && problem !== "tenant") {
     useUiStore.getState().pushToast({ title: text, variant: "error" });
@@ -321,21 +410,34 @@ async function sessionMoved(isWrite: boolean): Promise<SessionMovedError> {
 connectSession({
   renewToken: async (refused, isWrite) => {
     if (refused === tokenOnTrial) return null;
+    let failure: unknown = null;
     // Unless another request had it renewed while this one was under way.
     if (useSessionStore.getState().accessToken === refused) {
       if (isWrite) refusedWrites += 1;
-      await refreshAccessToken().catch(() => undefined);
+      failure = await refreshAccessToken().then(
+        () => null,
+        (caught: unknown) => caught,
+      );
       if (isWrite) refusedWrites -= 1;
     }
     const { accessToken } = useSessionStore.getState();
     if (problem === "tenant" || (accessToken !== null && !isSameSession(accessToken, refused))) {
       throw await sessionMoved(isWrite);
     }
+    if (isUnanswered(failure) && accessToken === refused) {
+      throw new SessionUnavailableError(
+        await kernelText(
+          "auth.session.unavailable_request",
+          "The service is briefly unavailable. Please try again in a moment.",
+        ),
+      );
+    }
     return accessToken;
   },
   keepsPage: () => {
     // The sidecar could not be asked: that is no reason to sign out.
     if (failedRefreshes > 0) return true;
+    endOutage();
     if (problem === null && hasUnsavedChanges()) keepPage("ended");
     return problem !== null;
   },

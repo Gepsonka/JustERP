@@ -54,6 +54,13 @@ spec:
             periodSeconds: {{ .Values.web.readinessProbe.periodSeconds }}
             timeoutSeconds: {{ .Values.web.readinessProbe.timeoutSeconds }}
             failureThreshold: {{ .Values.web.readinessProbe.failureThreshold }}
+          # nginx writes its configuration and its buffers here, also with
+          # `readOnlyRootFilesystem` (issue #521).
+          volumeMounts:
+            - name: run
+              mountPath: /run
+            - name: cache
+              mountPath: /var/cache/nginx
           {{- with .Values.web.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
@@ -62,6 +69,11 @@ spec:
           securityContext:
             {{- toYaml . | nindent 12 }}
           {{- end }}
+      volumes:
+        - name: run
+          emptyDir: {}
+        - name: cache
+          emptyDir: {}
       {{- with .Values.web.nodeSelector }}
       nodeSelector:
         {{- toYaml . | nindent 8 }}
