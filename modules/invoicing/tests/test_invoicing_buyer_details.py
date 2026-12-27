@@ -271,6 +271,164 @@ async def test_a_new_name_alone_drops_the_record_and_its_details(world: dict[str
     assert _party(changed) == EMPTY | {"customer": "Typed Ltd"}
 
 
+@pytest.mark.parametrize("same_id", [None, "", "alfa"])
+@pytest.mark.parametrize("bulk", [False, True])
+async def test_a_new_name_with_an_empty_or_the_old_id_drops_the_details(
+    world: dict[str, Any], same_id: str | None, bulk: bool
+) -> None:
+    app = world["app"]
+    invoice = await _invoice(app, world["alfa"])
+    customer_id = world["alfa"]["id"] if same_id == "alfa" else same_id
+    values = {"customer_id": customer_id, "customer": "Beta"}
+
+    if bulk:
+        row = {"id": invoice["id"], "version": invoice["version"], **values}
+        response = await api_request(
+            app,
+            "POST",
+            f"/api/v1/resource/{SALES}/bulk",
+            json={"mode": "update", "items": [row]},
+        )
+        assert response.status_code == 200, response.text
+    else:
+        await _patched(app, invoice, values)
+
+    [changed] = await _stored(app)
+    assert _party(changed) == EMPTY | {"customer": "Beta", "customer_id": customer_id or None}
+
+
+async def test_the_record_added_to_the_same_name_keeps_what_was_typed(
+    world: dict[str, Any],
+) -> None:
+    app = world["app"]
+    typed = {"party_city": "Typed", "tax_number": "TYPED"}
+    sale = await create_doc(
+        app, SALES, {"customer": "Alfa", "posting_date": "2026-02-10", "lines": LINES, **typed}
+    )
+    bare = await create_doc(
+        app, SALES, {"customer": "Alfa", "posting_date": "2026-02-10", "lines": LINES}
+    )
+    purchase = await create_doc(
+        app, PURCHASE, {"supplier": "Sup", "posting_date": "2026-02-10", "lines": LINES, **typed}
+    )
+    supplier_id = "00000000-0000-4000-8000-000000000527"
+
+    linked = await _patched(app, sale, {"customer_id": world["alfa"]["id"], "customer": "Alfa"})
+    filled = await _patched(app, bare, {"customer_id": world["alfa"]["id"]})
+    bought = await patch_doc(
+        app, PURCHASE, purchase, {"supplier_id": supplier_id, "supplier": "Sup"}
+    )
+
+    assert _party(linked) == EMPTY | typed | {
+        "customer": "Alfa",
+        "customer_id": world["alfa"]["id"],
+    }
+    assert _party(filled) == _on_invoice(world["alfa"])
+    assert bought.status_code == 200, bought.text
+    assert {field: bought.json()[field] for field in typed} == typed
+
+
+async def test_the_record_of_another_name_replaces_what_was_typed(world: dict[str, Any]) -> None:
+    app = world["app"]
+    invoice = await create_doc(
+        app,
+        SALES,
+        {"customer": "Alfa", "posting_date": "2026-02-10", "lines": LINES, "party_city": "Typed"},
+    )
+
+    changed = await _patched(app, invoice, {"customer_id": world["beta"]["id"]})
+
+    assert _party(changed) == _on_invoice(world["beta"])
+
+
+async def test_what_is_too_long_in_the_record_is_left_out_and_named(world: dict[str, Any]) -> None:
+    app = world["app"]
+    customer = await create_doc(app, CUSTOMER, {"customer_name": "Long"})
+    await create_doc(
+        app,
+        ADDRESS,
+        {
+            "customer": customer["id"],
+            "address_line1": "a" * 201,
+            "address_line2": "b" * 201,
+            "city": "c" * 101,
+            "postal_code": "1" * 21,
+            "country_code": "HU",
+        },
+    )
+
+    invoice = await _invoice(app, customer)
+    details = await _billing_details(app, customer["id"])
+
+    assert _party(invoice) == EMPTY | {
+        "customer": "Long",
+        "customer_id": customer["id"],
+        "party_address_country": "HU",
+    }
+    assert {field: details.json()[field] for field in PARTY[3:]} == {
+        field: invoice[field] for field in PARTY[3:]
+    }
+    named = {f"invoicing.hint.too_long.{field}" for field in PARTY[3:7]}
+    assert named == {code for code in await _hints(app, invoice) if "too_long" in code}
+    shorter = await _patched(app, invoice, {"party_city": "Short"})
+    assert "invoicing.hint.too_long.party_city" not in await _hints(app, shorter)
+
+
+async def test_a_unit_that_is_too_long(world: dict[str, Any]) -> None:
+    app = world["app"]
+    order = await _order(app, world["alfa"], uom="u" * 51)
+
+    made = await api_request(
+        app, "POST", f"/api/v1/invoicing/sales-orders/{order['id']}/make-invoice", json={}
+    )
+    assert made.status_code == 201, made.text
+    [invoice] = await _stored(app)
+    typed = await patch_doc(
+        app, SALES, invoice, {"lines": [{**LINES[0], "uom": "pcs"}, {**LINES[0], "uom": "u" * 51}]}
+    )
+
+    assert invoice["lines"][0]["uom"] is None
+    assert "invoicing.hint.too_long.uom" in await _hints(app, invoice)
+    assert typed.status_code == 400
+    assert typed.json()["errors"][0]["field"] == "lines[1].uom"
+    assert typed.json()["errors"][0]["code"] == "too_long"
+
+
+async def test_a_line_with_an_item_that_is_no_record_has_no_unit_hint(
+    world: dict[str, Any],
+) -> None:
+    lines = [{**LINES[0], "item_id": "BOLT-1"}]
+
+    invoice = await _invoice(world["app"], world["alfa"], lines=lines)
+
+    assert "invoicing.hint.too_long.uom" not in await _hints(world["app"], invoice)
+
+
+async def test_addresses_that_hide_their_customer_are_left_out(world: dict[str, Any]) -> None:
+    app = world["app"]
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'property_override', $3::jsonb)",
+            world["tenant"]["tenant_id"],
+            ADDRESS,
+            json.dumps({"field": "customer", "property": "permlevel", "value": 5}),
+        )
+    finally:
+        await admin.close()
+    invalidate_all_cached()
+
+    invoice = await _invoice(app, world["alfa"])
+
+    assert _party(invoice) == EMPTY | {
+        "customer": "Alfa",
+        "customer_id": world["alfa"]["id"],
+        "tax_number": "TAX-Alfa",
+    }
+    assert "invoicing.hint.no_address" in await _hints(app, invoice)
+
+
 async def test_a_corrected_name_in_a_form_keeps_what_is_on_screen(world: dict[str, Any]) -> None:
     app = world["app"]
     invoice = await _invoice(app, world["alfa"])
@@ -514,9 +672,9 @@ async def test_a_submitted_invoice_has_no_hints(world: dict[str, Any]) -> None:
     assert await _hints(app, submitted.json()) == []
 
 
-async def _order(app: Any, customer: dict[str, Any]) -> dict[str, Any]:
+async def _order(app: Any, customer: dict[str, Any], *, uom: str = "pcs") -> dict[str, Any]:
     item = await create_doc(
-        app, "inventory.Item", {"item_code": "B-1", "item_name": "Bolt", "uom": "pcs"}
+        app, "inventory.Item", {"item_code": "B-1", "item_name": "Bolt", "uom": uom}
     )
     order = await create_doc(
         app,

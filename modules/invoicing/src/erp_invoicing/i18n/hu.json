@@ -254,5 +254,11 @@
   "invoicing.hint.tax_number": "Az ügyfél adószáma {number}, de a számlán nem szerepel. Az adót is megváltoztathatja, ezért kérjük, írja be kézzel.",
   "invoicing.hint.other_country": "A vevő címe szerinti ország {address}, az adó viszont {country} országbeli vevőre van kiszámítva. Ellenőrizze a fél országát.",
   "invoicing.hint.no_party_country": "A vevő címe szerinti ország {address}, az adó viszont belföldi vevőre van kiszámítva. Ha ez nem helyes, adja meg a fél országát.",
-  "invoicing.customer.record": "Ügyfél"
+  "invoicing.customer.record": "Ügyfélrekord",
+  "invoicing.hint.too_long.party_address_line1": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: cím 1. sora. Írjon be rövidebbet.",
+  "invoicing.hint.too_long.party_address_line2": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: cím 2. sora. Írjon be rövidebbet.",
+  "invoicing.hint.too_long.party_postal_code": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: irányítószám. Írjon be rövidebbet.",
+  "invoicing.hint.too_long.party_city": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: város. Írjon be rövidebbet.",
+  "invoicing.hint.too_long.party_address_country": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: ország. Írjon be rövidebbet.",
+  "invoicing.hint.too_long.uom": "Túl hosszú a számlához, ezért kimaradt a sorból ennek a tételnek a mértékegysége: „{item}”. Írjon be rövidebbet."
 }

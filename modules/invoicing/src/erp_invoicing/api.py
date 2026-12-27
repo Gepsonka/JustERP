@@ -62,7 +62,7 @@ from erp_core.sdk import (
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
-from erp_invoicing.buyer import ADDRESS_FIELDS, customer_record
+from erp_invoicing.buyer import UNIT_LIMIT, customer_record, invoice_address
 from erp_invoicing.currency import DEFAULT_CURRENCY, resolve_base_currency
 from erp_invoicing.hints import draft_hints
 from erp_invoicing.kinds import INVOICE_SETTINGS, SALES_INVOICE
@@ -203,7 +203,8 @@ def _line_payload(
         "qty": str(row["qty"]),
         "rate": str(row.get("rate") or 0),
     }
-    if info is not None and info.uom:
+    # A unit too long for an invoice stays off it; a hint says so.
+    if info is not None and info.uom and len(info.uom) <= UNIT_LIMIT:
         payload["uom"] = info.uom
     # Shown on the invoice line, so the customer sees what the order promised.
     if row["discount_percent"]:
@@ -489,11 +490,8 @@ async def get_billing_details(
     record = await customer_record(engine, engine.features, engine.services, customer_id)
     if record is None:
         raise errors.NotFound(f"Unknown customer {customer_id}")
-    address = record.address or {}
     return BillingDetailsResponse(
-        customer=record.name,
-        tax_number=record.tax_id,
-        **{field: address.get(source) for field, source in ADDRESS_FIELDS.items()},
+        customer=record.name, tax_number=record.tax_id, **invoice_address(record)[0]
     )
 
 

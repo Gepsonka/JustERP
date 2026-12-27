@@ -1,7 +1,7 @@
 // @vitest-environment justerp-jsdom
 import "@testing-library/jest-dom/vitest";
 import { I18nProvider, type FieldDef } from "@justerp/engine";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { useState, type JSX } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -47,6 +47,19 @@ const API = {
   "/customers/b1/billing-details": { ...ADDRESS, ...DETAILS.b1 },
 };
 
+/** Beta's details, which come when the test says so. */
+function slowBeta(): () => Promise<void> {
+  let answer: (value: unknown) => void = () => undefined;
+  const slow = new Promise((resolve) => {
+    answer = resolve;
+  });
+  stubApi({ ...API, "/customers/b1/billing-details": slow });
+  return async () => {
+    answer({ ...ADDRESS, ...DETAILS.b1, party_city: "Beta city" });
+    await act(async () => await new Promise((resolve) => setTimeout(resolve, 50)));
+  };
+}
+
 /** What the form around the field holds now. */
 function form(): Record<string, unknown> {
   return JSON.parse(screen.getByTestId("values").textContent) as Record<string, unknown>;
@@ -65,6 +78,17 @@ function Form({ initial }: { initial: Record<string, unknown> }): JSX.Element {
         setFormValue={write}
         formValues={values}
       />
+      <button type="button" onClick={() => setValues(initial)}>
+        Discard
+      </button>
+      {["party_city", "party_country"].map((field) => (
+        <input
+          key={field}
+          aria-label={field}
+          value={(values[field] as string | null | undefined) ?? ""}
+          onChange={(event) => write(field, event.target.value)}
+        />
+      ))}
       <output data-testid="values">{JSON.stringify(values)}</output>
     </I18nProvider>
   );
@@ -126,6 +150,41 @@ describe("CustomerField", () => {
     expect(form()).toMatchObject({ customer_id: "a1", ...DETAILS.a1 });
   });
 
+  it("fills nothing in after the choice was discarded", async () => {
+    const answer = slowBeta();
+    const initial = { customer_id: "a1", ...DETAILS.a1 };
+    render(<Form initial={initial} />);
+
+    await pick("Beta");
+    await waitFor(() => expect(form().customer_id).toBe("b1"));
+    await userEvent.click(screen.getByRole("button", { name: "Discard" }));
+    await answer();
+
+    expect(form()).toEqual(initial);
+  });
+
+  it("keeps what was typed in while the answer was on its way", async () => {
+    const answer = slowBeta();
+    render(<Form initial={{}} />);
+
+    await pick("Beta");
+    await userEvent.type(screen.getByRole("textbox", { name: "party_city" }), "Typed");
+    await answer();
+
+    expect(form()).toMatchObject({ party_city: "Typed", tax_number: "TAX-B", customer: "Beta" });
+  });
+
+  it("leaves the tax number out if a party country was typed in meanwhile", async () => {
+    const answer = slowBeta();
+    render(<Form initial={{}} />);
+
+    await pick("Beta");
+    await userEvent.type(screen.getByRole("textbox", { name: "party_country" }), "DE");
+    await answer();
+
+    expect(form()).toMatchObject({ party_city: "Beta city", tax_number: null });
+  });
+
   it("leaves the tax number out where it decides the tax", async () => {
     stubApi(API);
     render(<Form initial={{ party_country: "DE" }} />);
@@ -134,6 +193,17 @@ describe("CustomerField", () => {
 
     await waitFor(() => expect(form().party_city).toBe("Alfa city"));
     expect(form().tax_number).toBeNull();
+  });
+
+  it("is not called the same as the name field in Hungarian", async () => {
+    stubApi(API);
+    render(
+      <I18nProvider initialLanguage="hu">
+        <CustomerField def={def} value={null} onChange={vi.fn()} />
+      </I18nProvider>,
+    );
+
+    expect(await screen.findByText("Ügyfélrekord")).toBeInTheDocument();
   });
 
   it("is not there for somebody who may not read customers", async () => {

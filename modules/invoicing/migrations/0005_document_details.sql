@@ -116,8 +116,6 @@ ALTER TABLE invoicing.purchase_invoice ADD CONSTRAINT ck_purchase_invoice_party_
 
 ALTER TABLE invoicing.purchase_invoice ADD CONSTRAINT ck_purchase_invoice_party_postal_code_length CHECK (char_length(party_postal_code) <= 20);
 
-ALTER TABLE invoicing.purchase_invoice_line ADD CONSTRAINT ck_purchase_invoice_line_uom_length CHECK (char_length(uom) <= 50);
-
 ALTER TABLE invoicing.purchase_invoice_tax ADD CONSTRAINT ck_purchase_invoice_tax_base_amount CHECK (base_tax_amount >= 0 AND base_tax_amount < 10000000000000000);
 
 ALTER TABLE invoicing.purchase_invoice_tax ADD CONSTRAINT ck_purchase_invoice_tax_base_tax_amount_finite CHECK (base_tax_amount > '-Infinity' AND base_tax_amount < 'Infinity');
@@ -135,8 +133,6 @@ ALTER TABLE invoicing.sales_invoice ADD CONSTRAINT ck_sales_invoice_party_addres
 ALTER TABLE invoicing.sales_invoice ADD CONSTRAINT ck_sales_invoice_party_city_length CHECK (char_length(party_city) <= 100);
 
 ALTER TABLE invoicing.sales_invoice ADD CONSTRAINT ck_sales_invoice_party_postal_code_length CHECK (char_length(party_postal_code) <= 20);
-
-ALTER TABLE invoicing.sales_invoice_line ADD CONSTRAINT ck_sales_invoice_line_uom_length CHECK (char_length(uom) <= 50);
 
 ALTER TABLE invoicing.sales_invoice_tax ADD CONSTRAINT ck_sales_invoice_tax_base_amount CHECK (base_tax_amount >= 0 AND base_tax_amount < 10000000000000000);
 

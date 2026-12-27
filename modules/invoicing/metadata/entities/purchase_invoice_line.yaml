@@ -104,8 +104,6 @@ checks:
     expression: applied_tax_rate >= 0 AND applied_tax_rate <= 100
   - name: ck_purchase_invoice_line_tax_rate
     expression: tax_rate >= 0 AND tax_rate <= 100
-  - name: ck_purchase_invoice_line_uom_length
-    expression: char_length(uom) <= 50
 
 indexes:
   - name: ix_purchase_invoice_line_item

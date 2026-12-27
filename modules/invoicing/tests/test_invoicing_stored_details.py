@@ -175,6 +175,26 @@ async def test_without_a_company_the_invoice_still_submits(
     assert set(_copy(invoice).values()) == {None}
 
 
+async def test_a_deleted_company_is_not_the_one_on_the_invoice(
+    invoicing_tenants: dict[str, Any],
+) -> None:
+    app = app_for(invoicing_tenants["users"]["admin"], ("Tenant Admin",))
+    old = await create_doc(app, COMPANY, {"company_name": "Old Kft.", **DETAILS})
+    new = await create_doc(app, COMPANY, {"company_name": "New Kft."})
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE core.company SET deleted_at = now() WHERE id = $1", UUID(old["id"])
+        )
+    finally:
+        await admin.close()
+
+    invoice = await _submitted(app, SALES, await seed_invoice(app, SALES, lines=LINES))
+
+    assert (invoice["company_id"], invoice["company_name"]) == (new["id"], "New Kft.")
+    assert invoice["company_tax_id"] is None
+
+
 async def test_the_default_bank_account_of_the_currency_is_stored(
     invoicing_tenants: dict[str, Any],
 ) -> None:
@@ -236,6 +256,33 @@ async def test_the_tax_in_base_currency_is_the_one_in_the_ledger(
     assert Decimal(invoice["base_tax_total"]) == posted
     assert sum(rows, Decimal(0)) == posted
     assert draft["base_tax_total"] is None
+
+
+async def test_reverse_charge_is_no_part_of_the_tax_in_base_currency(
+    hu_tenant: dict[str, Any],
+) -> None:
+    """The supplier did not charge it: the total has the 27% of the other line only."""
+    from test_invoicing_tax import _hu_invoice, _use_hungary
+
+    app = app_for(hu_tenant["users"]["admin"], ("Tenant Admin",))
+    await _use_hungary(app)
+    draft = await _hu_invoice(
+        app,
+        PURCHASE,
+        currency_code="EUR",
+        exchange_rate="1.5",
+        lines=[
+            {"item": "Standard", "qty": "1", "rate": "100", "tax_category": "standard"},
+            {"item": "Reverse", "qty": "1", "rate": "1000", "tax_category": "reverse_charge"},
+        ],
+    )
+
+    invoice = await _submitted(app, PURCHASE, draft)
+
+    assert Decimal(invoice["tax_total"]) == Decimal(27)
+    assert Decimal(invoice["base_tax_total"]) == Decimal("40.50")
+    reverse = next(row for row in invoice["tax_breakdown"] if row["reverse_charge"])
+    assert Decimal(reverse["base_tax_amount"]) == Decimal(405)
 
 
 async def test_an_invoice_in_base_currency_does_not_repeat_the_tax(

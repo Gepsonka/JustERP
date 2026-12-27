@@ -674,6 +674,27 @@ Tags: `access`
 | `403` | Caller is not a tenant admin. |
 | `422` | Validation Error |
 
+## `/api/v1/companies/{company_id}/hints`
+
+### `GET /api/v1/companies/{company_id}/hints`
+
+What the documents of a company will lack
+
+Operation ID: `read_company_hints_api_v1_companies__company_id__hints_get`
+
+Tags: `companies`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | No read grant on companies. |
+| `404` | Unknown company in this tenant. |
+| `422` | Validation Error |
+
 ## `/api/v1/config/apply`
 
 ### `POST /api/v1/config/apply`

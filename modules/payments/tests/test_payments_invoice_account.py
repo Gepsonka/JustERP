@@ -86,3 +86,34 @@ async def test_an_account_one_may_not_see_stays_unnamed(
     assert refused.status_code == 400, refused.text
     assert refused.json()["errors"][0]["code"] == "payments.error.hidden_invoice_account"
     assert "Secret" not in refused.text
+
+
+async def test_a_hidden_bank_name_stays_unnamed(payments_tenants: dict[str, Any]) -> None:
+    app = app_for(payments_tenants["users"]["admin"], ("Tenant Admin",))
+    await create_doc(app, BANK_ACCOUNT, _values(payments_tenants, "Secret Bank"))
+    mine = await create_doc(
+        app, BANK_ACCOUNT, _values(payments_tenants, "Mine", invoice_default=False)
+    )
+    connection = await connect_admin()
+    try:
+        await connection.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'property_override', $3::jsonb)",
+            payments_tenants["tenant_id"],
+            BANK_ACCOUNT,
+            json.dumps({"field": "bank_name", "property": "permlevel", "value": 5}),
+        )
+    finally:
+        await connection.close()
+    invalidate_all_cached()
+
+    refused = await api_request(
+        app,
+        "PATCH",
+        f"/api/v1/resource/{BANK_ACCOUNT}/{mine['id']}",
+        json={"version": mine["version"], "invoice_default": True},
+    )
+
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "payments.error.hidden_invoice_account"
+    assert "Secret" not in refused.text

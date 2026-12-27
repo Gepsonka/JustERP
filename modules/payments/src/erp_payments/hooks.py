@@ -423,10 +423,13 @@ async def _refuse_second_default(
     if other is None:
         return
     try:
-        account = str((await read_document(engine, BANK_ACCOUNT, other))["bank_name"])
-        code = "payments.error.second_invoice_account"
+        name = (await read_document(engine, BANK_ACCOUNT, other)).get("bank_name")
     except (errors.NotFound, errors.PermissionDenied):
-        account = "another account"
+        name = None
+    account = str(name or "another account")
+    if name:
+        code = "payments.error.second_invoice_account"
+    else:
         code = "payments.error.hidden_invoice_account"
     message = f"invoices in {currency} already show {account}"
     raise errors.ValidationError(
