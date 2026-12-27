@@ -109,6 +109,8 @@
   "reporting.ReportRun.fields.error.label": "Error",
   "reporting.nav.section.reporting": "Reporting",
   "reporting.groups.not_set": "Not set",
+  "reporting.currency.company": "company currency",
+  "reporting.currency.unknown": "currency not known",
   "reporting.groups.other": "Other",
   "reporting.groups.week": "Week of {start}",
   "reporting.groups.yes": "Yes",
