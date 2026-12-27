@@ -82,6 +82,7 @@ def test_template_context_shape() -> None:
         "locale",
         "texts",
         "titles",
+        "time_zone",
     }
 
 

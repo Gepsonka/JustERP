@@ -124,14 +124,16 @@ def _in_zone(moment: datetime, time_zone: str | None) -> datetime:
     return moment.astimezone(ZoneInfo(time_zone) if time_zone else current_zone())
 
 
-def format_date(value: Any, *, locale: str, style: str = "medium") -> str:
+def format_date(
+    value: Any, *, locale: str, style: str = "medium", time_zone: str | None = None
+) -> str:
     """Format a date (``Intl.DateTimeFormat(locale, {dateStyle: style})``).
 
-    Of a point in time it is the day in the reader's zone.
+    Of a point in time it is the day in the reader's zone, or in ``time_zone``.
     """
     moment = _coerce_datetime(value)
     if isinstance(moment, datetime) and moment.tzinfo is not None:
-        moment = _in_zone(moment, None)
+        moment = _in_zone(moment, time_zone)
     return _babel_date(moment, format=style, locale=supported_locale(locale))
 
 
@@ -140,29 +142,24 @@ def format_month(value: Any, *, locale: str) -> str:
     return _babel_skeleton("yMMM", _coerce_datetime(value), locale=supported_locale(locale))
 
 
-def format_time(value: Any, *, locale: str, style: str = "short") -> str:
-    """Format a time of day (``Intl`` ``timeStyle``)."""
-    moment: datetime
-    if isinstance(value, time) and not isinstance(value, datetime):
-        moment = datetime.combine(date.today(), value)
-    elif isinstance(value, str) and ":" in value and "T" not in value and "-" not in value:
-        try:
-            moment = datetime.combine(date.today(), time.fromisoformat(value.strip()))
-        except ValueError:
-            coerced = _coerce_datetime(value)
-            moment = (
-                _in_zone(coerced, None)
-                if isinstance(coerced, datetime)
-                else datetime.combine(coerced, time.min)
-            )
-    else:
-        coerced = _coerce_datetime(value)
-        moment = (
-            _in_zone(coerced, None)
-            if isinstance(coerced, datetime)
-            else datetime.combine(coerced, time.min)
-        )
-    return _babel_time(moment, format=style, locale=supported_locale(locale))
+def format_time(
+    value: Any, *, locale: str, style: str = "short", time_zone: str | None = None
+) -> str:
+    """Format a time of day (``Intl`` ``timeStyle``).
+
+    Of a point in time it is the clock of the reader's zone, or of ``time_zone``.
+    """
+    return _babel_time(_time_of(value, time_zone), format=style, locale=supported_locale(locale))
+
+
+def _time_of(value: Any, time_zone: str | None) -> time | datetime:
+    if isinstance(value, time):
+        return value.replace(tzinfo=None)
+    if isinstance(value, str) and "T" not in value and "-" not in value:
+        with contextlib.suppress(ValueError):
+            return time.fromisoformat(value.strip())
+    moment = _coerce_datetime(value)
+    return _in_zone(moment, time_zone) if isinstance(moment, datetime) else time()
 
 
 def format_datetime(
