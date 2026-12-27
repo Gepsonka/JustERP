@@ -29,6 +29,10 @@ behind the dialog, and the limits.
 - The compiled ETag moves on every customization write (the fingerprint
   covers the tenant's rows), so the web app picks the field up without a
   reload once its metadata queries are invalidated.
+- A configuration file can set more on a field than the dialog shows
+  (`read_only`, `depends_on`, `target`, `ignore_user_permissions`, other keys in
+  `options`, and keys nobody knows). An edit changes the stored definition and
+  never writes it anew, so these stay, and a plan after it shows only the edit.
 - Deactivating a field deletes the customization row: the field disappears
   from metadata, forms, lists, and filters, but stored values stay in the
   JSONB. The next section says what happens when the name is used again.
@@ -81,7 +85,7 @@ entity's read grant; writes need the Tenant Admin role.
 | -------- | --------------------------------------------------------- | ------------------------------------------------------------------------------ |
 | `GET`    | `/api/v1/meta/{entity}/custom-fields`                     | The tenant's fields for the entity                                             |
 | `POST`   | `/api/v1/meta/{entity}/custom-fields`                     | Create; `name` and `type` are immutable afterwards                             |
-| `PATCH`  | `/api/v1/meta/{entity}/custom-fields/{name}`              | Label, options, required, list visibility, help text                           |
+| `PATCH`  | `/api/v1/meta/{entity}/custom-fields/{name}`              | Label, options, flags, help text; changes only what the body names             |
 | `DELETE` | `/api/v1/meta/{entity}/custom-fields/{name}`              | Deactivate (values are kept)                                                   |
 | `GET`    | `/api/v1/meta/{entity}/custom-fields/{name}/values`       | Records with a value, and the deleted field's type; Tenant Admin               |
 | `POST`   | `/api/v1/meta/{entity}/custom-fields/{name}/clear-values` | Clear a deleted field's values; `records` must be the current number, else 409 |

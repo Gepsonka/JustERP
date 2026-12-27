@@ -235,6 +235,8 @@ export interface CustomField {
   in_list_view: boolean;
   in_filter: boolean;
   help_text: string | null;
+  /** Anonymizing a record removes the field's value. */
+  personal_data: boolean;
 }
 
 /** The values stored under a custom field name, whether the field exists or not (#482). */
@@ -257,9 +259,10 @@ export interface CustomFieldCreate {
   in_list_view?: boolean;
   in_filter?: boolean | null;
   help_text?: string | null;
+  personal_data?: boolean;
 }
 
-/** Payload for `PATCH /api/v1/meta/{entity}/custom-fields/{name}` (#13). */
+/** Payload for `PATCH /api/v1/meta/{entity}/custom-fields/{name}` (#13). What it leaves out stays. */
 export interface CustomFieldPatch {
   label?: string;
   options?: string[] | null;
@@ -267,6 +270,7 @@ export interface CustomFieldPatch {
   in_list_view?: boolean;
   in_filter?: boolean | null;
   help_text?: string | null;
+  personal_data?: boolean;
 }
 
 /** One view operation in a `view_patch` (`ARCHITECTURE.md` §8, issue #41). */

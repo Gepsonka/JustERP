@@ -37,6 +37,9 @@ Fill in the form:
 - **Required** — when on, every record must have a value.
 - **Show in list** — when on (the default), the field becomes a list
   column.
+- **Contains personal data** — turn it on for names, phone numbers and the
+  like. [Anonymizing](compliance.md#anonymization) a record then removes the
+  value, or replaces it if the field is required.
 - **Help text** — up to 500 characters, shown under the field on the form.
 
 Choose save to create it. The list, form, and filters pick it up
@@ -45,7 +48,9 @@ immediately — no reload needed.
 ## Editing and deactivating
 
 From the **Fields** tab you can edit a field's label, options, required
-flag, list visibility, and help text. Deactivating makes the field
+flag, list visibility, personal data flag, and help text. Only what you change is
+saved: settings that came from a [configuration file](../modules/config-as-code.md)
+and are not on the form stay as they are. Deactivating makes the field
 disappear from forms, lists, and filters. The values on your records are
 kept, and the dialog tells you how many records have one.
 

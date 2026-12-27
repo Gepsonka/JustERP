@@ -94,6 +94,7 @@ class CustomFieldCreate(BaseModel):
     in_list_view: bool = False
     in_filter: bool | None = None
     help_text: str | None = None
+    personal_data: bool = False
 
 
 class CustomFieldPatch(BaseModel):
@@ -107,6 +108,7 @@ class CustomFieldPatch(BaseModel):
     in_list_view: bool | None = None
     in_filter: bool | None = None
     help_text: str | None = None
+    personal_data: bool | None = None
 
 
 class CustomFieldValuesResponse(BaseModel):
@@ -145,6 +147,8 @@ class CustomFieldResponse(BaseModel):
     in_list_view: bool = False
     in_filter: bool = False
     help_text: str | None = None
+    #: Anonymizing a record removes the field's value.
+    personal_data: bool = False
     orphaned: bool = False
 
 
@@ -239,23 +243,29 @@ def _check_type(field_type: Any) -> str:
     return field_type
 
 
+def _choices_key(options: dict[str, Any]) -> str:
+    """Where ``options`` has the choices; a file may call them ``options`` too."""
+    return "options" if "options" in options and "choices" not in options else "choices"
+
+
 def _payload_to_response(payload: dict[str, Any], *, orphaned: bool = False) -> CustomFieldResponse:
     options = payload.get("options")
     choices: list[str] | None = None
     if isinstance(options, dict):
-        raw_choices = options.get("choices", options.get("options"))
+        raw_choices = options.get(_choices_key(options))
         if isinstance(raw_choices, list) and all(isinstance(item, str) for item in raw_choices):
             choices = [str(item) for item in raw_choices]
     description = payload.get("description")
     return CustomFieldResponse(
         name=str(payload.get("name")),
         type=str(payload.get("type")),
-        label=str(payload.get("label")),
+        label=str(payload.get("label") or payload.get("name")),
         options=choices,
         required=bool(payload.get("required", False)),
         in_list_view=bool(payload.get("in_list_view", False)),
         in_filter=bool(payload.get("in_filter", False)),
         help_text=str(description) if isinstance(description, str) and description else None,
+        personal_data=bool(payload.get("personal_data", False)),
         orphaned=orphaned,
     )
 
@@ -271,10 +281,37 @@ def _response_to_payload(
         "required": response.required,
         "in_list_view": response.in_list_view,
         "in_filter": response.in_filter,
+        "personal_data": response.personal_data,
     }
     if response.help_text is not None:
         payload["description"] = response.help_text
     return payload
+
+
+def _edited(
+    payload: dict[str, Any], current: CustomFieldResponse, body: CustomFieldPatch
+) -> dict[str, Any]:
+    """``payload`` with the changes of ``body``; a value it already has is not checked."""
+    wanted = {
+        name: value
+        for name, value in body.model_dump(exclude_none=True).items()
+        if value != getattr(current, name)
+    }
+    if "in_list_view" in wanted and body.in_filter is None:
+        wanted["in_filter"] = wanted["in_list_view"]
+    stored = {**payload, **wanted}
+    if "label" in wanted:
+        stored["label"] = _clean_label(wanted["label"])
+    if "options" in wanted:
+        old = payload.get("options") or {}
+        choices = _clean_select_options(current.type, wanted["options"])
+        stored["options"] = {**old, _choices_key(old): choices}
+    if "help_text" in wanted:
+        text = _clean_help_text(stored.pop("help_text"))
+        stored["description"] = text
+        if text is None:
+            del stored["description"]
+    return stored
 
 
 async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
@@ -402,6 +439,7 @@ async def create_custom_field(
         in_list_view=in_list_view,
         in_filter=in_filter,
         help_text=_clean_help_text(body.help_text),
+        personal_data=body.personal_data,
     )
     stored = _response_to_payload(response)
     # Write-time validation through the shared kind registry (same function
@@ -450,12 +488,17 @@ async def update_custom_field(
     ctx: CurrentContext,
     tx: TransactionContext,
 ) -> CustomFieldResponse:
-    """Update label, options, required, list visibility, or help text."""
+    """Change what the body names; everything else stays as it is stored.
+
+    A configuration file can set more on a field than this API knows, so the
+    stored definition is edited, never written anew.
+    """
     await _require_admin(entity, ctx, tx)
     await _compiled_for_customization(entity, ctx, tx)
     row = await tx.connection.fetchrow(
         "select id, payload from meta.customization"
-        " where tenant_id = $4::uuid and target = $1 and kind = $2 and payload->>'name' = $3",
+        " where tenant_id = $4::uuid and target = $1 and kind = $2 and payload->>'name' = $3"
+        " for update",
         entity,
         _CUSTOMIZATION_KIND,
         field_name,
@@ -467,42 +510,15 @@ async def update_custom_field(
     if payload is None:
         raise errors.NotFound(f"Unknown custom field {field_name!r} on {entity!r}")
     current = _payload_to_response(payload)
-    label = _clean_label(body.label) if body.label is not None else current.label
-    if body.options is not None:
-        options = _clean_select_options(current.type, body.options)
-    else:
-        options = current.options
-        if current.type == "select" and not options:
-            raise _field_error("options", "select fields need a non-empty options list")
-    in_list_view = (
-        bool(body.in_list_view) if body.in_list_view is not None else current.in_list_view
-    )
-    if body.in_filter is not None:
-        in_filter = bool(body.in_filter)
-    elif body.in_list_view is not None:
-        in_filter = in_list_view
-    else:
-        in_filter = current.in_filter
-    updated = CustomFieldResponse(
-        name=current.name,
-        type=current.type,
-        label=label,
-        options=options,
-        required=bool(body.required) if body.required is not None else current.required,
-        in_list_view=in_list_view,
-        in_filter=in_filter,
-        help_text=_clean_help_text(body.help_text)
-        if body.help_text is not None
-        else current.help_text,
-    )
+    stored = _edited(payload, current, body)
     await update(
         tx.connection,
         CUSTOMIZATION,
         row["id"],
-        {"payload": json.dumps(_response_to_payload(updated)), "updated_at": NOW},
+        {"payload": json.dumps(stored), "updated_at": NOW},
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    return updated
+    return _payload_to_response(stored)
 
 
 @router.delete(

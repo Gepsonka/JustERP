@@ -759,6 +759,11 @@
             ],
             "title": "Options"
           },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
+          },
           "required": {
             "default": false,
             "title": "Required",
@@ -839,6 +844,17 @@
             ],
             "title": "Options"
           },
+          "personal_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Data"
+          },
           "required": {
             "anyOf": [
               {
@@ -904,6 +920,11 @@
           "orphaned": {
             "default": false,
             "title": "Orphaned",
+            "type": "boolean"
+          },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
             "type": "boolean"
           },
           "required": {
@@ -7799,7 +7820,7 @@
         ]
       },
       "patch": {
-        "description": "Update label, options, required, list visibility, or help text.",
+        "description": "Change what the body names; everything else stays as it is stored.\n\nA configuration file can set more on a field than this API knows, so the\nstored definition is edited, never written anew.",
         "operationId": "update_custom_field_api_v1_meta__entity__custom_fields__field_name__patch",
         "parameters": [
           {

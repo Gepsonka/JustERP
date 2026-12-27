@@ -1,4 +1,10 @@
-import { fieldLabel, useI18n, useIsTenantAdmin, type CustomField } from "@justerp/engine";
+import {
+  fieldLabel,
+  useI18n,
+  useIsTenantAdmin,
+  type CustomField,
+  type CustomFieldPatch,
+} from "@justerp/engine";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -67,36 +73,15 @@ export function CustomizeDialog({
   const stored = useCustomFieldValues(entity, deleting?.name ?? null);
   const fields = fieldsQuery.data ?? [];
 
-  function submit(values: CustomFieldSubmit): Promise<unknown> {
+  function submit(values: CustomFieldSubmit, patch: CustomFieldPatch): Promise<unknown> {
     if (editing === null) {
-      return createField
-        .mutateAsync({
-          name: values.name,
-          type: values.type,
-          label: values.label,
-          options: values.options,
-          required: values.required,
-          in_list_view: values.in_list_view,
-          help_text: values.help_text,
-        })
-        .then(() => setTab("fields"));
+      return createField.mutateAsync(values).then(() => setTab("fields"));
     }
     const name = editing.name;
-    return updateField
-      .mutateAsync({
-        name,
-        patch: {
-          label: values.label,
-          options: values.options,
-          required: values.required,
-          in_list_view: values.in_list_view,
-          help_text: values.help_text,
-        },
-      })
-      .then(() => {
-        setEditing(null);
-        setTab("fields");
-      });
+    return updateField.mutateAsync({ name, patch }).then(() => {
+      setEditing(null);
+      setTab("fields");
+    });
   }
 
   function startEdit(field: CustomField): void {

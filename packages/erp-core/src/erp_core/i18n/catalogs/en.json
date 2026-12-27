@@ -709,6 +709,8 @@
   "custom.fields.orphaned": "Orphaned — {reason} — see the Overrides tab",
   "custom.fields.overridden": "Overridden",
   "custom.fields.overridden_toast": "“{field}” {property} overridden.",
+  "custom.fields.personal_data": "Contains personal data",
+  "custom.fields.personal_data_hint": "Anonymizing a record removes the value, or replaces it if the field is required.",
   "custom.fields.prop_label": "{property} for {label}",
   "custom.fields.removed_toast": "Override on “{field}” removed.",
   "custom.fields.request_failed": "Request failed.",

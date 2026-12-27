@@ -262,6 +262,53 @@ async def test_plan_and_apply_round_trip_across_tenants(seed: dict[str, Any]) ->
         assert again.json()["has_changes"] is False
 
 
+async def test_an_edit_in_the_app_keeps_what_the_file_says(seed: dict[str, Any]) -> None:
+    """File, edit in the app, export, apply: only the edit is a change (#482)."""
+    document = _config_doc()
+    payload = {
+        "name": "x_note",
+        "type": "select",
+        "label": "Note",
+        "description": "Why?",
+        "options": {"choices": ["Yes", "No"], "max_length": 9},
+        "read_only": True,
+        "in_filter": True,
+        "personal_data": True,
+        "ignore_user_permissions": True,
+        "depends_on": "eval:doc.widget_name",
+        "of_the_future": 1,
+    }
+    document["kinds"]["customizations"][0]["payload"] = payload
+    transport = httpx.ASGITransport(app=_app_for(seed["tenant_a"]))
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+
+        async def edit(**patch: Any) -> dict[str, Any]:
+            field = f"/api/v1/meta/{WIDGET}/custom-fields/x_note"
+            edited = await client.patch(field, json=patch)
+            assert edited.status_code == 200, edited.text
+            export = (await client.get("/api/v1/config/export")).json()
+            plan = await client.post("/api/v1/config/plan", json=export)
+            assert plan.json()["has_changes"] is False, plan.text
+            [item] = export["kinds"]["customizations"]
+            stored: dict[str, Any] = item["data"]["payload"]
+            return stored
+
+        applied = await client.post("/api/v1/config/apply", json=document)
+        assert applied.json()["ok"] is True, applied.text
+        assert await edit(label="Remark", required=True) == {
+            **payload,
+            "label": "Remark",
+            "required": True,
+        }
+        meta = (await client.get(f"/api/v1/meta/{WIDGET}")).json()
+        [field] = [item for item in meta["fields"] if item["name"] == "x_note"]
+        assert (field["personal_data"], field["label"]) == (True, "Remark")
+
+        # The file takes the edit back; an edit that changes nothing changes nothing.
+        assert (await client.post("/api/v1/config/apply", json=document)).json()["ok"] is True
+        assert await edit(label="Note", required=False, personal_data=True) == payload
+
+
 async def test_non_admin_is_forbidden(seed: dict[str, Any]) -> None:
     """Employees get 403 on export, plan and apply alike."""
     transport = httpx.ASGITransport(app=_app_for(seed["tenant_plain"], roles=("Employee",)))

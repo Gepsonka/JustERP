@@ -1,5 +1,5 @@
 import { zodResolver } from "@hookform/resolvers/zod";
-import { ApiError, useI18n, type CustomField } from "@justerp/engine";
+import { ApiError, useI18n, type CustomField, type CustomFieldPatch } from "@justerp/engine";
 import {
   Button,
   Input,
@@ -35,21 +35,53 @@ const NAME_PATTERN = /^[a-z][a-z0-9_]{1,40}$/;
 interface FormValues {
   label: string;
   name: string;
-  type: CustomFieldType;
+  /** One of `CUSTOM_FIELD_TYPES`; a field from a configuration file may have another. */
+  type: string;
   optionsText: string;
   required: boolean;
   inListView: boolean;
   helpText: string;
+  personalData: boolean;
+}
+
+function initialValues(editing: CustomField | null): FormValues {
+  return {
+    label: editing?.label ?? "",
+    name: editing?.name ?? "",
+    type: editing?.type ?? "data",
+    optionsText: editing?.options?.join("\n") ?? "",
+    required: editing?.required ?? false,
+    inListView: editing?.in_list_view ?? true,
+    helpText: editing?.help_text ?? "",
+    personalData: editing?.personal_data ?? false,
+  };
 }
 
 export interface CustomFieldSubmit {
   label: string;
   name: string;
-  type: CustomFieldType;
+  type: string;
   options: string[] | null;
   required: boolean;
   in_list_view: boolean;
   help_text: string | null;
+  personal_data: boolean;
+}
+
+/**
+ * Only what the user changed. The API leaves everything else as it is stored,
+ * also what this form does not show.
+ */
+function changes(values: FormValues, before: FormValues, field: CustomFieldSubmit) {
+  const patch: CustomFieldPatch = {};
+  if (values.label !== before.label) patch.label = field.label;
+  if (values.optionsText !== before.optionsText) patch.options = field.options;
+  if (values.required !== before.required) patch.required = field.required;
+  if (values.inListView !== before.inListView) patch.in_list_view = field.in_list_view;
+  // Empty takes the text away; null would mean "not changed".
+  if (values.helpText !== before.helpText) patch.help_text = field.help_text ?? "";
+  if (values.personalData !== before.personalData) patch.personal_data = field.personal_data;
+  return patch;
 }
 
 /** `label` → `name`: lowercase, non-alphanumerics to `_`, trimmed. */
@@ -78,7 +110,7 @@ export interface CustomFieldFormProps {
   pending: boolean;
   // Sync and async submit handlers are both accepted; the form awaits neither.
   // eslint-disable-next-line @typescript-eslint/no-invalid-void-type -- `void` keeps `() => void` handlers assignable alongside promise-returning ones
-  onSubmit: (values: CustomFieldSubmit) => void | Promise<unknown>;
+  onSubmit: (values: CustomFieldSubmit, changed: CustomFieldPatch) => void | Promise<unknown>;
 }
 
 /**
@@ -93,35 +125,42 @@ export function CustomFieldForm({
   onSubmit,
 }: CustomFieldFormProps): JSX.Element {
   const { t } = useI18n();
+  const before = initialValues(editing);
+  // A configuration file allows more than this form. What it set may stay.
+  const kept = (value: string, stored: string): boolean => editing !== null && value === stored;
   const formSchema = z.object({
     label: z
       .string()
       .trim()
       .min(1, t("custom.fields.label_required"))
-      .max(120, t("custom.fields.label_max")),
-    name: z
-      .string()
-      .trim()
-      .min(2, t("custom.fields.name_min"))
-      .max(41, t("custom.fields.name_max"))
-      .regex(NAME_PATTERN, t("custom.fields.name_pattern")),
-    type: z.enum(CUSTOM_FIELD_TYPES),
+      .refine(
+        (value) => value.length <= 120 || kept(value, before.label.trim()),
+        t("custom.fields.label_max"),
+      ),
+    name:
+      editing !== null
+        ? z.string()
+        : z
+            .string()
+            .trim()
+            .min(2, t("custom.fields.name_min"))
+            .max(41, t("custom.fields.name_max"))
+            .regex(NAME_PATTERN, t("custom.fields.name_pattern")),
+    type: editing !== null ? z.string() : z.enum(CUSTOM_FIELD_TYPES),
     optionsText: z.string(),
     required: z.boolean(),
     inListView: z.boolean(),
-    helpText: z.string().max(500, t("custom.fields.help_max")),
+    helpText: z
+      .string()
+      .refine(
+        (value) => value.length <= 500 || kept(value, before.helpText),
+        t("custom.fields.help_max"),
+      ),
+    personalData: z.boolean(),
   });
   const form = useForm<FormValues>({
     resolver: zodResolver(formSchema),
-    defaultValues: {
-      label: editing?.label ?? "",
-      name: editing?.name ?? "",
-      type: (editing?.type as CustomFieldType | undefined) ?? "data",
-      optionsText: editing?.options?.join("\n") ?? "",
-      required: editing?.required ?? false,
-      inListView: editing?.in_list_view ?? true,
-      helpText: editing?.help_text ?? "",
-    },
+    defaultValues: before,
   });
   const {
     register,
@@ -145,15 +184,7 @@ export function CustomFieldForm({
 
   // Reset when switching between add and edit targets.
   useEffect(() => {
-    reset({
-      label: editing?.label ?? "",
-      name: editing?.name ?? "",
-      type: (editing?.type as CustomFieldType | undefined) ?? "data",
-      optionsText: editing?.options?.join("\n") ?? "",
-      required: editing?.required ?? false,
-      inListView: editing?.in_list_view ?? true,
-      helpText: editing?.help_text ?? "",
-    });
+    reset(initialValues(editing));
   }, [editing, reset]);
 
   const [serverError, setServerError] = useState<string | null>(null);
@@ -161,7 +192,7 @@ export function CustomFieldForm({
   async function submit(values: FormValues): Promise<void> {
     const options = values.type === "select" ? optionsFromText(values.optionsText) : null;
     setServerError(null);
-    await onSubmit({
+    const field: CustomFieldSubmit = {
       label: values.label.trim(),
       name: values.name.trim(),
       type: values.type,
@@ -169,7 +200,9 @@ export function CustomFieldForm({
       required: values.required,
       in_list_view: values.inListView,
       help_text: values.helpText.trim() === "" ? null : values.helpText.trim(),
-    });
+      personal_data: values.personalData,
+    };
+    await onSubmit(field, changes(values, before, field));
   }
 
   /** Map API `errors: [{ field, message }]` onto the matching control. */
@@ -253,7 +286,7 @@ export function CustomFieldForm({
           <Select
             value={type}
             disabled={editing !== null}
-            onValueChange={(value: CustomFieldType) => {
+            onValueChange={(value) => {
               setValue("type", value);
               clearErrors("type");
             }}
@@ -262,7 +295,7 @@ export function CustomFieldForm({
               <SelectValue placeholder={t("custom.fields.type_placeholder")} />
             </SelectTrigger>
             <SelectContent>
-              {CUSTOM_FIELD_TYPES.map((option) => (
+              {[...new Set<string>([...CUSTOM_FIELD_TYPES, before.type])].map((option) => (
                 <SelectItem key={option} value={option}>
                   {option}
                 </SelectItem>
@@ -310,6 +343,20 @@ export function CustomFieldForm({
             checked={watch("inListView")}
             onCheckedChange={(checked) => setValue("inListView", checked)}
           />
+        </div>
+        <div className="grid gap-1.5">
+          <div className="flex items-center justify-between gap-2">
+            <Label htmlFor="custom-personal">{t("custom.fields.personal_data")}</Label>
+            <Switch
+              id="custom-personal"
+              checked={watch("personalData")}
+              onCheckedChange={(checked) => setValue("personalData", checked)}
+              aria-describedby="custom-personal-hint"
+            />
+          </div>
+          <p id="custom-personal-hint" className="text-xs text-muted-foreground">
+            {t("custom.fields.personal_data_hint")}
+          </p>
         </div>
         <div className="grid gap-1.5">
           <Label htmlFor="custom-help">{t("custom.fields.help")}</Label>

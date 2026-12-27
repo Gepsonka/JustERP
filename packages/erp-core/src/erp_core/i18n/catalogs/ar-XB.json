@@ -709,6 +709,8 @@
   "custom.fields.orphaned": "‫Ór̂p̃h̄a̅n̆ėd̈ — {reason} — śêẽ t̄h̅ĕ Ȯv̈ẻr̊r̋ǐd̏e̽ś t̂ãb̄‬",
   "custom.fields.overridden": "‫Óv̂ẽr̄r̅ĭḋd̈ẻn̊‬",
   "custom.fields.overridden_toast": "‫“{field}” {property} óv̂ẽr̄r̅ĭḋd̈ẻn̊.‬",
+  "custom.fields.personal_data": "‫Ćôñt̄a̅ĭṅs̈ p̉e̊r̋šȍn̽ál̂ d̃āt̅ă‬",
+  "custom.fields.personal_data_hint": "‫Án̂õn̄y̅m̆i̇z̈ỉn̊g̋ ǎ ȑe̽ćôr̃d̄ r̅ĕṁöv̉e̊s̋ ťh̏e̽ v́âl̃ūe̅, ŏṙ r̈ẻp̊l̋ǎc̏e̽ś ît̃ īf̅ t̆ḣë f̉i̊e̋ľd̏ i̽ś r̂ẽq̄u̅ĭṙëd̉.‬",
   "custom.fields.prop_label": "‫{property} f́ôr̃ {label}‬",
   "custom.fields.removed_toast": "‫Óv̂ẽr̄r̅ĭḋë ỏn̊ “{field}” ŕêm̃ōv̅ĕḋ.‬",
   "custom.fields.request_failed": "‫Ŕêq̃ūe̅s̆ṫ f̈ải̊l̋ěd̏.‬",

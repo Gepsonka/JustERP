@@ -255,6 +255,7 @@ Required: `name`, `type`, `label`
 | `label` | `string` |
 | `name` | `string` |
 | `options` | `array[string] \| null` |
+| `personal_data` | `boolean` |
 | `required` | `boolean` |
 | `type` | `string` |
 
@@ -269,6 +270,7 @@ Type: `object`
 | `in_list_view` | `boolean \| null` |
 | `label` | `string \| null` |
 | `options` | `array[string] \| null` |
+| `personal_data` | `boolean \| null` |
 | `required` | `boolean \| null` |
 
 ## `CustomFieldResponse`
@@ -286,6 +288,7 @@ Required: `name`, `type`, `label`
 | `name` | `string` |
 | `options` | `array[string] \| null` |
 | `orphaned` | `boolean` |
+| `personal_data` | `boolean` |
 | `required` | `boolean` |
 | `type` | `string` |
 

@@ -709,6 +709,8 @@
   "custom.fields.orphaned": "Árva – {reason} – lásd a Felülbírálások lapot",
   "custom.fields.overridden": "Felülbírálva",
   "custom.fields.overridden_toast": "„{field}” – {property} felülbírálva.",
+  "custom.fields.personal_data": "Személyes adatot tartalmaz",
+  "custom.fields.personal_data_hint": "A rekord anonimizálása törli az értéket, vagy lecseréli, ha a mező kötelező.",
   "custom.fields.prop_label": "{property} – {label}",
   "custom.fields.removed_toast": "„{field}” felülbírálása eltávolítva.",
   "custom.fields.request_failed": "A kérés sikertelen.",

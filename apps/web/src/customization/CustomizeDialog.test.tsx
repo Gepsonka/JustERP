@@ -27,6 +27,7 @@ const tierField: CustomField = {
   in_list_view: true,
   in_filter: true,
   help_text: null,
+  personal_data: false,
 };
 
 /**
@@ -42,6 +43,7 @@ function useFieldBackend(
   let stored = values;
   const cleared: unknown[] = [];
   const posted: unknown[] = [];
+  const patched: unknown[] = [];
   const deleted: string[] = [];
   server.resetHandlers();
   server.use(
@@ -61,14 +63,17 @@ function useFieldBackend(
       fields = [...fields, tierField];
       return HttpResponse.json(tierField, { status: 201 });
     }),
-    http.patch("/api/v1/meta/:entity/custom-fields/:name", () => HttpResponse.json(tierField)),
+    http.patch("/api/v1/meta/:entity/custom-fields/:name", async ({ params, request }) => {
+      patched.push({ name: params.name, body: await request.json() });
+      return HttpResponse.json(tierField);
+    }),
     http.delete("/api/v1/meta/:entity/custom-fields/:name", ({ params }) => {
       deleted.push(params.name as string);
       fields = fields.filter((field) => field.name !== params.name);
       return new HttpResponse(null, { status: 204 });
     }),
   );
-  return { posted, deleted, cleared };
+  return { posted, patched, deleted, cleared };
 }
 
 /** renderWithProviders seeds a role-less session; grant admin after render. */
@@ -142,10 +147,12 @@ describe("CustomizeDialog", () => {
     await user.click(screen.getByRole("combobox", { name: "Type" }));
     await user.click(await screen.findByRole("option", { name: "select" }));
     await user.type(screen.getByLabelText("Options (one per line)"), "Bronze\nSilver\nGold");
+    await user.click(screen.getByRole("switch", { name: "Contains personal data" }));
     await user.click(screen.getByRole("button", { name: "Add field" }));
 
     await waitFor(() => expect(posted).toHaveLength(1));
     expect(posted[0]).toMatchObject({
+      personal_data: true,
       name: "loyalty_tier",
       type: "select",
       label: "Loyalty tier",
@@ -216,6 +223,71 @@ describe("CustomizeDialog", () => {
     const dialog = await screen.findByRole("alertdialog");
     expect(await within(dialog).findByText("3 records have a value in this field.")).toBeVisible();
     expect(within(dialog).getByText(/same name and type to get them back/)).toBeVisible();
+  });
+});
+
+describe("editing a field", () => {
+  /** What a configuration file can set and this form does not offer. */
+  const fromFile: CustomField = {
+    ...tierField,
+    name: "Tier",
+    type: "multi_select",
+    label: "Tier ".repeat(30).trim(),
+    in_list_view: false,
+    in_filter: true,
+    help_text: "Pick one. ".repeat(60).trim(),
+    personal_data: true,
+  };
+
+  async function open(field: CustomField, patched: unknown[]) {
+    const user = userEvent.setup();
+    renderDialog();
+    await user.click(screen.getByRole("tab", { name: /Fields/ }));
+    await user.click(await screen.findByRole("button", { name: `Edit ${field.name}` }));
+    const save = async () => {
+      await user.click(screen.getByRole("button", { name: "Save changes" }));
+      await waitFor(() => expect(patched).toHaveLength(1));
+      return patched[0];
+    };
+    return { user, save };
+  }
+
+  it("shows whether it holds personal data, and what that means", async () => {
+    const { patched } = useFieldBackend([tierField]);
+    const { user, save } = await open(tierField, patched);
+    const box = screen.getByRole("switch", { name: "Contains personal data" });
+    expect(box).not.toBeChecked();
+    expect(box).toHaveAccessibleDescription(/Anonymizing a record removes the value/);
+    await user.click(box);
+    expect(await save()).toEqual({ name: "loyalty_tier", body: { personal_data: true } });
+  });
+
+  it("sends only what was changed, also for a field this form could not create", async () => {
+    const { patched } = useFieldBackend([fromFile]);
+    const { user, save } = await open(fromFile, patched);
+    expect(screen.getByRole("switch", { name: "Contains personal data" })).toBeChecked();
+    expect(screen.getByRole("combobox", { name: "Type" })).toHaveTextContent("multi_select");
+    await user.click(screen.getByRole("switch", { name: "Required" }));
+    expect(await save()).toEqual({ name: "Tier", body: { required: true } });
+  });
+
+  it("sends every change", async () => {
+    const field = { ...tierField, help_text: "Pick one." };
+    const { patched } = useFieldBackend([field]);
+    const { user, save } = await open(field, patched);
+    await user.type(screen.getByLabelText("Label"), "s");
+    await user.type(screen.getByLabelText("Options (one per line)"), "\nTin");
+    await user.click(screen.getByRole("switch", { name: "Show in list" }));
+    await user.clear(screen.getByLabelText("Help text (optional)"));
+    expect(await save()).toEqual({
+      name: "loyalty_tier",
+      body: {
+        label: "Loyalty tiers",
+        options: ["Bronze", "Silver", "Gold", "Tin"],
+        in_list_view: false,
+        help_text: "",
+      },
+    });
   });
 });
 
