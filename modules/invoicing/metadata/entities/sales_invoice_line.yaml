@@ -29,6 +29,11 @@ fields:
     label: Quantity
     required: true
 
+  - name: uom
+    type: data
+    label: Unit
+    description: Unit of measure; a conversion takes it from the item
+
   - name: rate
     type: currency
     label: Rate
@@ -106,6 +111,8 @@ checks:
     expression: tax_amount >= 0 AND tax_amount < 10000000000000000
   - name: ck_sales_invoice_line_tax_rate
     expression: tax_rate >= 0 AND tax_rate <= 100
+  - name: ck_sales_invoice_line_uom_length
+    expression: char_length(uom) <= 50
 
 indexes:
   - name: ix_sales_invoice_line_item

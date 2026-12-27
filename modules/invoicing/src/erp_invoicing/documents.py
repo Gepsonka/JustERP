@@ -37,6 +37,7 @@ from erp_core.tax import (
     text_or_none,
 )
 
+from erp_invoicing.company_copy import BANK_COLUMNS, COMPANY_COLUMNS
 from erp_invoicing.currency import (
     RATE_PLACES,
     base_currency,
@@ -79,6 +80,9 @@ INVOICE_WRITE_TABLES: Final = {
                 "tax_total",
                 "grand_total",
                 "outstanding_amount",
+                "base_tax_total",
+                *COMPANY_COLUMNS,
+                *(BANK_COLUMNS if kind.receivable else ()),
                 "status",
                 "modified_at",
                 "version",

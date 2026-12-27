@@ -75,6 +75,8 @@ Surface:
 - **files of records** (since 1.14.0) — :mod:`erp_core.sdk.files`: what the
   caller may take away as a file, cells that are safe in a spreadsheet, and
   how an anonymization finds the files;
+- **what a write names** (since 1.18.0) — ``sent_fields`` on
+  :class:`HookContext`, for a hook that must know whether the caller saw a value;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -232,7 +234,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.14.0"
+SDK_VERSION = "1.18.0"
 
 
 # ---------------------------------------------------------------------------

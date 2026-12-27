@@ -177,6 +177,15 @@ class HookContext(Protocol):
         ...
 
     @property
+    def sent_fields(self) -> frozenset[str]:
+        """The document's own fields that this create or update names, emptied ones too.
+
+        A form sends back what it shows, so a field that is not here is one
+        the caller was not asked about. Always empty on other events.
+        """
+        ...
+
+    @property
     def amended_from(self) -> Mapping[str, Any] | None:
         """On an amendment, the header of the cancelled original; else ``None``."""
         ...

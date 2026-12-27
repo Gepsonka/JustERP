@@ -1065,6 +1065,29 @@ function FormBody({
             totalsTable === undefined ? "lg:basis-80" : "lg:basis-[52rem]",
           )}
         >
+          {/* What a module has to say about the saved record, such as an
+              address that is missing; empty without one. */}
+          {documentId !== null && (
+            <ErrorBoundary
+              name="form-notices"
+              fallback={() => null}
+              onError={(error) =>
+                reportError(error, {
+                  route: window.location.pathname,
+                  entity,
+                  boundary: "form-notices",
+                })
+              }
+            >
+              <Slot
+                name={`${entity}.form.notices`}
+                entity={entity}
+                documentId={documentId}
+                doc={doc}
+                docstatus={lifecycleStatus}
+              />
+            </ErrorBoundary>
+          )}
           <FormProvider {...form}>
             <form onSubmit={(event) => void save(event)} className="flex flex-col gap-4" noValidate>
               <WorkflowLockContext.Provider value={lock}>
@@ -1534,6 +1557,7 @@ function FieldControlInner({
               disabled={saving}
               error={fieldState.error?.message}
               formValues={values}
+              setFormValue={(name, next) => setValue(name, next, { shouldDirty: true })}
               locale={language}
               {...linkExtras(def)}
               {...attachmentExtras(def, entity, documentId)}

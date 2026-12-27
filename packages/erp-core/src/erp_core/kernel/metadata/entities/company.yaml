@@ -1,4 +1,8 @@
 # yaml-language-server: $schema=../../../../schemas/entity.schema.json
+# Company: the tenant's own business. What stands on its documents (address,
+# tax numbers, contact) is optional; an invoice keeps a copy of it from the day
+# it is submitted (issue #527). The logo is a brand asset, not a field.
+# The length limits stand in erp_core.countries.company too, which names the field.
 entity: Company
 module: core
 table: core.company
@@ -35,8 +39,74 @@ fields:
         Default currency of documents. Until the first posting it also decides the
         currency of the books. If you only bill in another currency, set the base
         currency in Invoice Settings first. Empty follows the country pack.
+
+  - name: address_line1
+    type: data
+    label: Address line 1
+
+  - name: address_line2
+    type: data
+    label: Address line 2
+
+  - name: city
+    type: data
+    label: City
+
+  - name: postal_code
+    type: data
+    label: Postal code
+
+  - name: tax_id
+    type: data
+    label: Tax number
+    description: The number the tax office of the country gave the company
+
+  - name: vat_id
+    type: data
+    label: VAT ID
+    description: A second number for trade with other countries, such as the EU VAT number
+    options:
+      help: A second tax number for trade with other countries, such as the EU VAT number.
+
+  - name: registration_number
+    type: data
+    label: Registration number
+    description: Number in the company register
+
+  - name: email
+    type: data
+    label: Email
+
+  - name: phone
+    type: data
+    label: Phone
+
+  - name: website
+    type: data
+    label: Website
+
 checks:
   - name: ck_company_language_shape
     expression: language IS NULL OR language ~ '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$'
   - name: ck_company_currency_shape
     expression: currency IS NULL OR currency ~ '^[A-Z]{3}$'
+  - name: ck_company_address_line1_length
+    expression: char_length(address_line1) <= 200
+  - name: ck_company_address_line2_length
+    expression: char_length(address_line2) <= 200
+  - name: ck_company_city_length
+    expression: char_length(city) <= 100
+  - name: ck_company_postal_code_length
+    expression: char_length(postal_code) <= 20
+  - name: ck_company_tax_id_length
+    expression: char_length(tax_id) <= 50
+  - name: ck_company_vat_id_length
+    expression: char_length(vat_id) <= 50
+  - name: ck_company_registration_number_length
+    expression: char_length(registration_number) <= 50
+  - name: ck_company_email_length
+    expression: char_length(email) <= 320
+  - name: ck_company_phone_length
+    expression: char_length(phone) <= 50
+  - name: ck_company_website_length
+    expression: char_length(website) <= 200

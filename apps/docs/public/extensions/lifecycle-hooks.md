@@ -128,6 +128,11 @@ async def latest_rate(doc, ctx):
   still fill the field. Required fields are refused before any hook runs.
 - Fields and cells of a child row are not listed; compare the rows.
 
+`ctx.sent_fields` (since SDK 1.18.0) has every field the request names, changed
+or not. A form sends back what it shows, while an API client may send one field
+only. Use it when your hook replaces values that belong together: an invoice that
+gets another customer drops the old address unless the request names it.
+
 Webhooks and [remote modules](../remote-modules/index.md) get the same
 distinction from the `updated` event: `values` holds an emptied field as `null`
 and leaves out a field that was not sent.

@@ -117,6 +117,30 @@ describe("TableWidget", () => {
     expect(screen.getByText(/108/)).toBeInTheDocument();
   });
 
+  it("shows amounts in the currency their column and total name", () => {
+    const inBase = { read_only: true, options: { currency_field: "base_currency" } };
+    render(
+      <TableWidget
+        def={def({
+          options: {
+            fields: [
+              { name: "tax", type: "currency", label: "Tax", read_only: true },
+              { name: "base_tax", type: "currency", label: "Base tax", ...inBase },
+            ],
+          },
+        })}
+        value={[{ tax: "10", base_tax: "12" }]}
+        onChange={vi.fn()}
+        totals={[{ name: "base_total", type: "currency", label: "Base total", ...inBase }]}
+        formValues={{ currency_code: "EUR", base_currency: "USD", base_total: "13" }}
+        locale="en-US"
+      />,
+    );
+    expect(screen.getByText("€10.00")).toBeInTheDocument();
+    expect(screen.getByText("$12.00")).toBeInTheDocument();
+    expect(screen.getByText("$13.00")).toBeInTheDocument();
+  });
+
   it("announces errors", () => {
     const onChange = vi.fn();
     render(<TableWidget def={def()} value={[]} onChange={onChange} error="Need one row" />);

@@ -17,7 +17,8 @@ Purchasing, CRM, Inventory and Master data stay optional `uses`
 features: the module falls back to two-decimal rounding and a
 document-supplied exchange rate without Master data, and the
 order/delivery conversions are simply unavailable without Sales or
-Purchasing.
+Purchasing. Payments is optional too: without it an invoice shows no bank
+account.
 
 ## The voucher
 
@@ -99,6 +100,27 @@ unchanged. A submitted invoice keeps its tax rows forever; rate or
 provider changes never rewrite history. See [Writing a tax country
 pack](./tax-engine.md) for the provider contract and [Hungary
 VAT](../modules/tax-hu.md) for the first pack.
+
+## Copied details
+
+The `party_*` fields and `tax_number` belong to the draft. A changed
+`customer_id` copies them from the `crm.customers` service
+(`billing_details`), which reads the customer and the address with the caller's
+rights. `erp_invoicing.buyer` has the rules, on
+[`ctx.sent_fields`](../extensions/lifecycle-hooks.md): what a request states
+wins, and details of another customer that it does not name are emptied.
+`party_address_country` is only printed. The tax uses `party_country`, which is
+never filled in.
+
+The `company_*` fields are read-only and written in the submit transaction by
+`erp_invoicing.company_copy`: the company from `erp_core.countries.company_details`, the
+bank account from the `payments.invoice_accounts` service (optional). The
+submit also stores `base_tax_total` and, per tax row, `base_tax_amount` when the
+currency is not the base currency. They come from the same cents as the ledger
+legs, so do not convert the tax again.
+
+`GET /api/v1/invoicing/sales-invoices/{id}/hints` lists what a draft lacks, and
+`GET /api/v1/invoicing/customers/{id}/billing-details` what a customer fills in.
 
 ## Billed quantities
 

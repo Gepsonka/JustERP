@@ -30,6 +30,12 @@ export interface WidgetProps {
   error?: string;
   /** Current form values (read-only) for widgets that need a sibling field. */
   formValues?: Record<string, unknown>;
+  /**
+   * Write another field of the form, for a value that brings others along,
+   * such as a customer and their address. Only the form passes it: a widget in
+   * a table row or outside a form has none.
+   */
+  setFormValue?: (field: string, value: unknown) => void;
   /** Active app language for locale-aware widgets (not the browser default). */
   locale?: string;
 }

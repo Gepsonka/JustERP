@@ -155,5 +155,11 @@
   "payments.error.amount_not_positive": "The payment amount must be greater than zero.",
   "payments.error.allocation_exceeds_payment": "Allocated more than the payment amount.",
   "payments.error.allocation_exceeds_outstanding": "Allocated more than the invoice outstanding amount.",
-  "payments.nav.section.payments": "Payments"
+  "payments.nav.section.payments": "Payments",
+  "payments.BankAccount.fields.bic.label": "BIC",
+  "payments.BankAccount.fields.bic.help": "Also called SWIFT code. Customers in other countries need it to pay.",
+  "payments.BankAccount.fields.invoice_default.label": "Shown on invoices",
+  "payments.BankAccount.fields.invoice_default.help": "Sales invoices in this currency show this account. Only one active account per currency can be the one.",
+  "payments.error.second_invoice_account": "Invoices in {currency} already show the account at {account}. Switch that off first.",
+  "payments.error.hidden_invoice_account": "Invoices in {currency} already show another account, one that you can't see."
 }

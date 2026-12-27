@@ -183,6 +183,7 @@ class ApiEngineBackend(EngineBackend):
             engine=engine,
             provided_fields=write.provided_fields(values),
             emptied_fields=emptied,
+            sent_fields=frozenset(values),
         )
         hooks = engine.registries.hooks
         await hooks.dispatch(entity_key, "before_validate", document, hook_ctx, controller=None)

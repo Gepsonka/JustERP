@@ -824,7 +824,7 @@ export default defineFrontendModule({
 
 Widget keys are `module.Entity.field`; slot names carry the full entity
 key (`quality.QualityCheck.form.footer`), following
-`{entity}.form.actions|footer`, `{entity}.list.toolbar|row_actions`,
+`{entity}.form.actions|notices|footer`, `{entity}.list.toolbar|row_actions`,
 `app.dashboard.widgets`, `app.header.actions` and `app.mobile.tabs`. The
 [frontend API](../frontend/index.md#slot-names) says where each one shows and
 what it receives. A name or key the app does not show is refused when the

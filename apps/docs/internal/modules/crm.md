@@ -15,6 +15,9 @@ changes must keep.
   navigation for the four record types. No `depends` at all (the kernel is implicit), no
   `uses`: the country code stays a plain text field until the optional
   masterdata module exists.
+- `src/erp_crm/service.py` — `crm.customers` for other modules: `names` is
+  internal and applies no rights, `billing_details` reads the customer and the
+  billing address as the caller.
 - `metadata/entities/` — `Customer`, `Contact`, `Address`, `Lead`,
   `Opportunity`. All tenant-scoped with the engine's standard fields;
   ownership is the standard `owner_id` column (no link field: there is

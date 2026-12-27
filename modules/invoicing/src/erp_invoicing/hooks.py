@@ -37,6 +37,7 @@ from erp_core.hooks import HookEvent
 from erp_core.sdk import NOW, Column, update
 
 from erp_invoicing import posting
+from erp_invoicing.buyer import ADDRESS_FIELDS, check_lengths, follow_party
 from erp_invoicing.currency import (
     base_currency,
     currency_info,
@@ -153,6 +154,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         gap-free number is a lock too (issue #456).
         """
         await reset_status(doc, ctx)
+        if isinstance(doc, dict):
+            await follow_party(doc, ctx, kind=kind, stored=None)
         engine, tenant_id, _ = _request_state(ctx, entity)
         await SourceShares.lock(
             engine.tx.connection,
@@ -180,7 +183,8 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             return
         engine, tenant_id, document_id = _request_state(ctx, entity)
         stored = await engine.tx.connection.fetchrow(
-            f"SELECT status, owner_id, docstatus, exchange_rate FROM {kind.parent_table}"
+            f"SELECT status, owner_id, docstatus, exchange_rate, tax_number, {kind.party_field},"
+            f" {kind.party_id_field}, {', '.join(ADDRESS_FIELDS)} FROM {kind.parent_table}"
             " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             document_id,
             tenant_id,
@@ -214,16 +218,21 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
                     }
                 ],
             )
+        if int(stored["docstatus"]) == 0:
+            await follow_party(doc, ctx, kind=kind, stored=stored)
 
-    async def validate_dates(doc: Any, ctx: Any) -> None:
-        """Refuse a due date before the posting date with a field error.
+    async def validate_details(doc: Any, ctx: Any) -> None:
+        """Refuse a due date before the posting date, and an address that is too long.
 
-        The database CHECK holds the same rule; this hook runs first so
+        The database CHECKs hold the same rules; this hook runs first so
         the API answers with the field named instead of a generic
         constraint message.
         """
         del ctx
-        if not isinstance(doc, dict) or doc.get("due_date") is None:
+        if not isinstance(doc, dict):
+            return
+        check_lengths(entity, doc)
+        if doc.get("due_date") is None:
             return
         posting = to_date(doc.get("posting_date"))
         due = to_date(doc.get("due_date"), field="due_date")
@@ -427,7 +436,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     for hook in (
         before_insert,
         guard_status,
-        validate_dates,
+        validate_details,
         after_insert,
         after_update,
         before_submit,
@@ -438,7 +447,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         hook.__name__ = f"{hook.__name__}_{kind.parent_table.replace('.', '_')}"
     return {
         "before_insert": before_insert,
-        "validate": validate_dates,
+        "validate": validate_details,
         "before_validate": validate_tax_number,
         "before_update": guard_status,
         "after_insert": after_insert,

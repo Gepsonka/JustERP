@@ -27,6 +27,7 @@ from erp_payments.documents import (
     PAYMENT_ENTRY,
     PAYMENT_SETTINGS,
 )
+from erp_payments.service import INVOICE_ACCOUNTS_SERVICE, InvoiceAccountsService
 
 __all__ = ["PaymentsModule", "module"]
 
@@ -40,6 +41,8 @@ class PaymentsModule(Module):
         """Wire the availability flags, lifecycle hooks and routes (§9.12, §10.3)."""
         ctx.features.provide("payments.entries")
         ctx.features.provide("payments.reconciliation")
+        ctx.features.provide(INVOICE_ACCOUNTS_SERVICE)
+        ctx.services.provide(INVOICE_ACCOUNTS_SERVICE, InvoiceAccountsService())
         # Table guards (issue #359): payments-owned after-write hooks.
         payments_guards.register_write_hooks()
         for event, hook in payments_hooks.payment_entry_hooks().items():

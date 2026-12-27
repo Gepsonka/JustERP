@@ -2,6 +2,7 @@ import { type FieldDef, fieldLabel } from "@justerp/engine";
 import type { JSX } from "react";
 import { useUiText } from "../text.js";
 import { formatFieldValue } from "./field-display.js";
+import { amountCurrency, inCurrency } from "./NumberWidget.js";
 
 export interface TableTotalsProps {
   /** Amount fields of the parent document, in form order. */
@@ -43,7 +44,11 @@ export function TableTotals({
     >
       <dl className="flex flex-col gap-1 [&_strong]:font-semibold">
         {totals.map((field) => {
-          const amount = formatFieldValue(field, values[field.name], options);
+          const amount = formatFieldValue(
+            inCurrency(field, amountCurrency(field, values)),
+            values[field.name],
+            options,
+          );
           const Text = field.name === headline ? "strong" : "span";
           return (
             <div key={field.name} className="flex flex-wrap justify-between gap-x-4">

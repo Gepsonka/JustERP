@@ -133,6 +133,9 @@ personal data, review them by hand when a data subject asks:
 - `webhooks.delivery_log` payloads already delivered,
 - audit rows outside the executed scope (only in-scope documents are
   scrubbed),
+- the customer's name, address and tax number on invoices: an invoice stores its
+  own copy, which the retention rules for accounting documents cover. Drafts
+  are included in this, so delete or edit them,
 - comment and free-text bodies (no field flag can mark prose),
 - notification deliveries,
 - rendered PDFs in the file storage: a finished print shows the person as

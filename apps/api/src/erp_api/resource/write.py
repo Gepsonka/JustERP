@@ -178,6 +178,8 @@ class RequestHookContext:
     provided_fields: frozenset[str] = frozenset()
     #: The fields this create or update empties: the client sent them as ``null``.
     emptied_fields: frozenset[str] = frozenset()
+    #: The fields this create or update names, with their values unchanged or not.
+    sent_fields: frozenset[str] = frozenset()
     #: On an amendment, the header of the cancelled original as stored.
     amended_from: Mapping[str, Any] | None = None
     #: On a create, the rows the new document gets, by table field.
@@ -551,6 +553,7 @@ async def create_document(
     # may fill it exactly as if the client had omitted the field.
     ctx.provided_fields = provided_fields(values)
     ctx.emptied_fields = emptied
+    ctx.sent_fields = frozenset(values)
     # Copies: the rows themselves are validated and stored as they are.
     ctx.new_rows = {
         name: tuple(MappingProxyType(copy.deepcopy(row_values)) for _, row_values in rows)
@@ -832,6 +835,7 @@ async def patch_document(
         engine=engine,
         document_id=document_id,
         emptied_fields=emptied,
+        sent_fields=frozenset(body) - {"version"},
     )
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services

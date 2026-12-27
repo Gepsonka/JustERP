@@ -29,6 +29,29 @@ function currencyOf(def: WidgetProps["def"]): string | undefined {
 }
 
 /**
+ * Currency of an amount in `document`: the field's own, else the one in the
+ * document field that `options.currency_field` names (`currency_code`).
+ */
+export function amountCurrency(
+  def: WidgetProps["def"],
+  document: Record<string, unknown> | undefined,
+): string | undefined {
+  const own = currencyOf(def);
+  if (own !== undefined || def.type !== "currency") return own;
+  const currency = document?.[def.options?.currency_field ?? "currency_code"];
+  return typeof currency === "string" && currency !== "" ? currency : undefined;
+}
+
+/** The field, showing its amounts in `currency`. */
+export function inCurrency(
+  def: WidgetProps["def"],
+  currency: string | undefined,
+): WidgetProps["def"] {
+  if (currency === undefined || currency === "" || currency === currencyOf(def)) return def;
+  return { ...def, options: { ...def.options, currency } };
+}
+
+/**
  * Locale-aware display formatting with tabular figures, without float64.
  * Values are exact decimal strings (the API wire form for `numeric`, §20);
  * numbers still format for backwards compatibility with older fixtures.
@@ -116,14 +139,8 @@ export function NumberWidget(
         ? null
         : value.trim()
       : decimalStringFromValue(value);
-  const documentCurrency =
-    typeof props.formValues?.currency_code === "string"
-      ? props.formValues.currency_code
-      : undefined;
   const displayDef =
-    kind === "currency" && currencyOf(def) === undefined && documentCurrency !== undefined
-      ? { ...def, options: { ...def.options, currency: documentCurrency } }
-      : def;
+    kind === "currency" ? inCurrency(def, amountCurrency(def, props.formValues)) : def;
   const input = useNumberDraft({
     value: current,
     plain: current === null ? "" : decimalEditText(current, props.locale),
