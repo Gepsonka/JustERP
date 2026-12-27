@@ -125,6 +125,9 @@ class Attack:
     #: scopes with which one of company A attacks it as well.
     account: Mapping[str, frozenset[str]] | None = None
     done: Callable[[Any], bool] | None = None
+    #: A table of A's in which the route writes down what it was asked, so B's
+    #: id may stand there. Say what keeps the id from reaching B's record.
+    keeps: str | None = None
 
 
 @dataclass(frozen=True)
@@ -141,6 +144,7 @@ class NoIds:
     why: str
     prepare: Prepare | None = None
     status: frozenset[int] = SUCCESS
+    done: Callable[[Any], bool] | None = None
 
 
 @dataclass(frozen=True)
@@ -331,19 +335,31 @@ class Rows:
         return Counter((str(row["t"]), str(row["row"])) for row in rows)
 
 
+def _values(value: Any) -> Iterator[str]:
+    """Every string in a row, however deep."""
+    if isinstance(value, str):
+        yield value
+    elif isinstance(value, dict):
+        for item in value.values():
+            yield from _values(item)
+    elif isinstance(value, list):
+        for item in value:
+            yield from _values(item)
+
+
 def _record_ids(rows: Counter[tuple[str, str]]) -> set[str]:
     """The ids of the records in ``rows``."""
-    found = set()
-    for _table, row in rows:
-        value = json.loads(row).get("id")
-        if isinstance(value, str) and _UUID.fullmatch(value):
-            found.add(value)
-    return found
+    found = (json.loads(row).get("id") for _table, row in rows)
+    return {value for value in found if isinstance(value, str) and _UUID.fullmatch(value)}
 
 
 async def ids_of_b_only(world: World) -> set[str]:
-    """Company B, its administrator and every record only B has."""
-    theirs = _record_ids(await world.rows.read(world.b))
+    """The ids that are company B's alone.
+
+    B and its administrator, every record B has, and what an attack was
+    prepared with (some routes name a record by another column than ``id``).
+    """
+    theirs = _record_ids(await world.rows.read(world.b)) | world.prepared
     theirs |= {str(world.b.tenant_id), str(world.b.user_id)}
     return theirs - _record_ids(await world.rows.read(world.a))
 
@@ -395,6 +411,10 @@ class World:
     b: Company
     rows: Rows
     admin: asyncpg.Connection
+    #: B's ids the attacks were prepared with.
+    prepared: set[str] = field(default_factory=set)
+    #: B's ids A has put in a request: A may be shown those again.
+    sent: set[str] = field(default_factory=set)
 
 
 def _made_up(own: str) -> str:
@@ -447,6 +467,7 @@ def _leaks(world: World, theirs: set[str], text: str, sent: Sequence[str]) -> st
     """Anything of company B in an answer to A that A did not put there."""
     for value in sent:
         text = text.replace(value, "")
+    theirs = theirs - world.sent
     if world.b.marker in text:
         start = text.index(world.b.marker)
         return f"the name {text[max(0, start - 100) : start + 60]!r}"
@@ -487,10 +508,12 @@ async def run_attack(
     if len(mine.ids) > 1:
         swaps.append(tuple(mine.ids))
     before = await world.rows.read(world.b)
-    b_only = await ids_of_b_only(world)
+    held = {value for _table, row in before for value in _values(json.loads(row))}
     for name, value in theirs.ids.items():
         # Otherwise the attack would not be on anything of B.
-        assert not _UUID.fullmatch(value) or value in b_only, f"{route}: {name!r} is no record of B"
+        assert not _UUID.fullmatch(value) or value in held, f"{route}: {name!r} is nothing of B's"
+    world.prepared.update(value for value in theirs.ids.values() if _UUID.fullmatch(value))
+    b_only = await ids_of_b_only(world)
     for swap in swaps:
         foreign = {**mine.ids, **{name: theirs.ids[name] for name in swap}}
         missing = {**mine.ids, **{name: _made_up(mine.ids[name]) for name in swap}}
@@ -499,6 +522,7 @@ async def run_attack(
             answers = []
             for ids in (missing, foreign):
                 call = await _build(mine, ids)
+                world.sent.update(set(theirs.ids.values()) & set(ids.values()))
                 method, url = _url(path, call)
                 response = await world.a.send(method, url, **_request_kwargs(call))
                 if response.status_code >= 500:
@@ -537,28 +561,16 @@ async def run_attack(
     return problems
 
 
-def _values(value: Any) -> Iterator[str]:
-    """Every string in a row, however deep."""
-    if isinstance(value, str):
-        yield value
-    elif isinstance(value, dict):
-        for item in value.values():
-            yield from _values(item)
-    elif isinstance(value, list):
-        for item in value:
-            yield from _values(item)
-
-
-async def held_by_a(world: World) -> list[str]:
+async def held_by_a(world: World, keeps: frozenset[str] = frozenset()) -> list[str]:
     """B's ids stored in A's rows: a link across companies that was accepted.
 
     Only a value that is the id counts. A filter A typed, kept as text, may
-    name it.
+    name it, and so may the ``keeps`` tables of the attacks.
     """
     theirs = await ids_of_b_only(world)
     problems = []
     for table, row in await world.rows.read(world.a):
         found = theirs.intersection(_values(json.loads(row)))
-        if found:
+        if found and table not in keeps:
             problems.append(f"A's row in {table} names B's {sorted(found)}: {row[:400]}")
     return problems

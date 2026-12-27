@@ -11,7 +11,6 @@ are and how an attack is judged. The generic routes are attacked in
 from __future__ import annotations
 
 import importlib
-import os
 import sys
 import traceback
 import typing
@@ -26,6 +25,7 @@ import asyncpg
 import pytest
 import pytest_asyncio
 import yaml
+from cryptography.fernet import Fernet
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, service_accounts_allowed
 from erp_core.metadata.compiler import invalidate_all_cached
@@ -222,8 +222,7 @@ async def world() -> AsyncIterator[World]:
     with pytest.MonkeyPatch.context() as patch:
         # The host needs no PDF library, and no queued file is rendered here.
         patch.setenv("PRINTING_PDF_BACKEND", "test-double")
-        if "CONFIG_ENCRYPTION_KEY" not in os.environ:
-            patch.setenv("CONFIG_ENCRYPTION_KEY", "0" * 64)
+        patch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
         settings = s3_settings_from_env()
         if settings.endpoint_url and settings.bucket:
             ensure_bucket(get_s3_client(settings), settings.bucket)
@@ -277,6 +276,7 @@ async def _as_service_account(world: World, scopes: dict[str, frozenset[str]]) -
         scopes=tuple(text for scope in account.scopes for text in scope.as_text()),
         account=account,
     )
+    # ``prepared`` and ``sent`` stay the sets of the test's world.
     return replace(world, a=world.a.acting(app_as(context)))
 
 
@@ -290,6 +290,16 @@ def _only_shared_names(spec: SharedNames) -> Prepare:
         return made
 
     return prepare
+
+
+def _kept() -> frozenset[str]:
+    """The tables any attack writes B's ids in: the tests share the companies."""
+    return frozenset(
+        spec.keeps
+        for module in ATTACKED
+        for spec, _route in _specs(module)
+        if isinstance(spec, Attack) and spec.keeps
+    )
 
 
 def _failure(route: str) -> str:
@@ -319,11 +329,11 @@ async def test_the_routes_of_a_module_hold_against_another_company(
                     prepare,
                     spec.status,
                     aliases=aliases,
-                    done=spec.done if isinstance(spec, Attack) else None,
+                    done=None if isinstance(spec, SharedNames) else spec.done,
                 )
             except Exception:  # one route that cannot be prepared hides no other
                 problems.append(_failure(spec.route))
-    problems += await held_by_a(world)
+    problems += await held_by_a(world, _kept())
     assert not problems, "\n\n".join(problems)
 
 
@@ -352,5 +362,5 @@ async def test_submit_cancel_and_amend_hold_against_another_company(
             problems += await run_attack(world, route, prepare, SUCCESS)
         except Exception:
             problems.append(_failure(route))
-    problems += await held_by_a(world)
+    problems += await held_by_a(world, _kept())
     assert not problems, "\n\n".join(problems)
