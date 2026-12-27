@@ -93,9 +93,9 @@ def test_load_rejects_unknown_module(tmp_path: Path) -> None:
 def test_load_rejects_mismatched_entity_module(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
-        "entity: Thing\nmodule: other\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: other\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
     )
-    with pytest.raises(MetadataValidationError, match="does not match"):
+    with pytest.raises(MetadataValidationError, match=r"must be 'testmod\.<name>'"):
         load_module_metadata("testmod", tmp_path)
 
 
@@ -117,7 +117,7 @@ def test_types_only_administrators_write_say_who_may_use_them(
     """Such a type may configure the system, so nobody forgets service accounts."""
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
-        f"entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n{line}"
+        f"entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n{line}"
     )
     grants = [{"entity": "testmod.Thing", "role": role, "write": True} for role in roles]
     # Whoever only reads changes nothing about the question.
@@ -134,7 +134,7 @@ def test_load_rejects_view_for_unknown_entity(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "views").mkdir(parents=True)
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
-        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
     )
     (module_dir / "metadata" / "views" / "thing.form.yaml").write_text(
         "view: Thing.form\nentity: testmod.Missing\ntype: form\nlayout: []\n"
@@ -199,7 +199,7 @@ async def test_sync_flags_removed_fields(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     entity_yaml = module_dir / "metadata" / "entities" / "thing.yaml"
     entity_yaml.write_text(
-        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
         "fields:\n  - name: keep_me\n    type: text\n  - name: drop_me\n    type: text\n"
     )
     conn = await _connect()
@@ -213,7 +213,7 @@ async def test_sync_flags_removed_fields(tmp_path: Path) -> None:
             assert len(await published.settle()) == 1
         assert first.changed is True
         entity_yaml.write_text(
-            "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+            "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
             "fields:\n  - name: keep_me\n    type: text\n"
         )
         second = await sync_module_metadata("testmod", conn=conn, repo_root=tmp_path)
@@ -250,7 +250,7 @@ def test_load_refuses_a_record_rule_for_a_right_no_rule_filters(tmp_path: Path) 
     """``apply_to: [export]`` would be stored and never applied (issue #512)."""
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
-        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
     )
     rules = module_dir / "metadata" / "record_rules.yaml"
     rule = (
@@ -440,7 +440,11 @@ LINE_OF = "line_of: { document: source, entity: other.Line }"
             None,
         ),
         (f"type: data, {LINE_OF}", "type: link, target: other.Doc", "needs a 'data' field with"),
-        (f"type: link, target: other.Line, {LINE_OF}", "type: data", "needs a 'data' field with"),
+        (
+            f"type: link, target: other.Line, {LINE_OF}",
+            "type: data",
+            "not possible for the type 'link'",
+        ),
         (f"{UUID_FIELD}, {LINE_OF}", "type: data", "names 'source'"),
     ],
 )
@@ -493,7 +497,11 @@ def test_load_rejects_the_line_of_another_document_outside_rows(tmp_path: Path) 
             "type: link, target: other.Doc",
             "names 'code', which is no text field of testmod",
         ),
-        ("type: int, options: { currency_field: code }", "type: data", "only a 'currency' or"),
+        (
+            "type: int, options: { currency_field: code }",
+            "type: data",
+            "not possible for the type 'int'",
+        ),
         ("type: currency, options: { currency_field: [code] }", "type: data", "currency_field"),
         (
             "type: currency, options: { currency_field: code, company_currency: true }",
@@ -544,7 +552,7 @@ def test_load_checks_the_currency_of_a_row_on_its_document(
 def test_load_rejects_table_field_without_target(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     _write_order_module(module_dir, "{ name: lines, type: table, storage: virtual }")
-    with pytest.raises(MetadataValidationError, match="needs a 'target'"):
+    with pytest.raises(MetadataValidationError, match=r"\(lines\)/target: is missing"):
         load_module_metadata("testmod", tmp_path)
 
 
@@ -560,7 +568,7 @@ def test_load_rejects_table_field_with_column_storage(tmp_path: Path) -> None:
 def test_load_rejects_singleton_child(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
-        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
         "singleton: true\nis_child: true\n"
     )
     with pytest.raises(MetadataValidationError, match="cannot be child"):
@@ -581,7 +589,7 @@ def test_load_rejects_files_in_rows(tmp_path: Path, field_type: str) -> None:
 def test_load_rejects_singleton_counter_series(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
-        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
         "singleton: true\nnaming:\n  series: THG-.#####\n"
     )
     with pytest.raises(MetadataValidationError, match="fixed naming series"):
@@ -676,7 +684,7 @@ async def test_sync_persists_personal_data_flag(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     entity_yaml = module_dir / "metadata" / "entities" / "thing.yaml"
     entity_yaml.write_text(
-        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
         "fields:\n  - { name: email, type: data, personal_data: true }\n"
         "  - { name: notes, type: text }\n"
     )
@@ -699,7 +707,7 @@ async def test_sync_persists_personal_data_flag(tmp_path: Path) -> None:
             is False
         )
         entity_yaml.write_text(
-            "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+            "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\nfields: []\n"
             "fields:\n  - { name: email, type: data, personal_data: false }\n"
             "  - { name: notes, type: text }\n"
         )

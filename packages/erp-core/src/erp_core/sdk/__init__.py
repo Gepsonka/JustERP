@@ -94,6 +94,8 @@ Surface:
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **many documents at once** (since 1.21.0) — :func:`read_documents`;
 - **the documents of child rows** (since 1.22.0) — :func:`documents_of`;
+- **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
+  files that describe a module's entities and tables may import (ADR 0015);
 - **copies of records** (since 1.27.0) — :func:`forget_copies` empties every copy
   of anonymized records (stored answers, events, deliveries, notifications);
   :func:`keeps_copies` declares a module's table that holds copies, and

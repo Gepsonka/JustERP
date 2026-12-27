@@ -50,12 +50,12 @@ packages/
   engine-web/     @justerp/engine: renderer libs, query keys, Zod builder, API client
   ui/             shared shadcn-style components and theme tokens
 modules/
-  crm/            example business module: manifest, entity YAML, migrations, frontend
+  crm/            example business module: manifest, entities, migrations, frontend
   masterdata/     shared reference data (currencies, UOM, countries)
   exchange_rates/ optional daily currency rates from central banks
   labels/         optional label printing (PDF, ZPL)
   webhooks/       optional outbound webhooks
-schemas/          JSON schemas for module and entity YAML
+schemas/          JSON schemas for the YAML files of modules
 db/               platform migrations, pgTAP tests, the dev Postgres image
 tools/
   erp-cli/        `erp` command (modules, tenants, metadata)
