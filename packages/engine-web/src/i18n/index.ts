@@ -33,6 +33,7 @@ export {
 export type { Catalog, CatalogLoader } from "./catalog.js";
 export {
   englishCatalog,
+  kernelText,
   loadMessages,
   registerKernelCatalogs,
   registerModuleCatalogs,

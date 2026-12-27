@@ -6,6 +6,7 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { axe } from "vitest-axe";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { testI18nMessages } from "../test/render.js";
 import { UserDetailPage } from "./UserDetailPage.js";
@@ -60,10 +61,7 @@ function stubBackend(seen: { signedOut: boolean; deactivated: boolean }): void {
       seen.signedOut = true;
       return HttpResponse.json({ revoked: 2 });
     }),
-    http.post(
-      "/api/v1/users/user-2/force-password-reset",
-      () => new HttpResponse(null, { status: 204 }),
-    ),
+    http.post("/api/v1/users/user-2/force-password-reset", () => noContent()),
   );
 }
 

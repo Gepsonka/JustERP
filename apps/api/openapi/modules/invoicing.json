@@ -303,6 +303,24 @@
               "title": "Note Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -373,6 +391,24 @@
               "format": "uuid",
               "title": "Order Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -445,6 +481,24 @@
               "title": "Receipt Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -515,6 +569,24 @@
               "format": "uuid",
               "title": "Order Id",
               "type": "string"
+            }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
             }
           }
         ],

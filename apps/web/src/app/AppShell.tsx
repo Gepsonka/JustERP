@@ -276,7 +276,10 @@ export function AppShell(): JSX.Element {
     for (const item of storeToasts) {
       if (shownToastIds.current.has(item.id)) continue;
       shownToastIds.current.add(item.id);
-      const options = item.description !== undefined ? { description: item.description } : {};
+      const options = {
+        ...(item.description !== undefined ? { description: item.description } : {}),
+        ...(item.stays === true ? { duration: Infinity, closeButton: true } : {}),
+      };
       if (item.variant === "success") toast.success(item.title, options);
       else if (item.variant === "error") toast.error(item.title, options);
       else toast(item.title, options);
@@ -644,6 +647,7 @@ export function AppShell(): JSX.Element {
       <NavigationGuard />
       <Toaster
         position="bottom-right"
+        closeLabel={t("shell.nav.close_message")}
         mobileOffset={{ bottom: "calc(var(--shell-bottom) + var(--form-action-bar, 0px) + 1rem)" }}
       />
     </div>

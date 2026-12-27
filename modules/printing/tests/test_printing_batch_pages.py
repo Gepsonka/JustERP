@@ -5,13 +5,12 @@ from __future__ import annotations
 import io
 import json
 import zipfile
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
 from typing import Any
 from uuid import UUID
 
 import pytest
-from erp_api.resource import read as engine_read
 from erp_printing import access, documents, jobs, service
 from erp_printing.files import batch_pdf_key, batch_zip_key, pdf_key
 from printing_helpers import API, CUSTOMER, Shop, work
@@ -126,22 +125,30 @@ async def test_a_combined_pdf_marks_only_the_documents_it_is_true_for(shop: Shop
     assert mixed.count(b"CANCELLED") == mixed.count(b"DRAFT") == 1
 
 
+def _pages_of(size: int, monkeypatch: pytest.MonkeyPatch) -> list[dict[str, Any]]:
+    """Have batches read ``size`` documents a page; returns what they read, as it grows."""
+    read: list[dict[str, Any]] = []
+    really_read = documents.read_documents
+
+    async def _in_pages(
+        engine: Any, entity: str, ids: Sequence[UUID], **more: Any
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        for start in range(0, len(ids), size):
+            async for page in really_read(engine, entity, ids[start : start + size], **more):
+                read.extend(page)
+                yield page
+
+    monkeypatch.setattr(documents, "read_documents", _in_pages)
+    return read
+
+
 async def test_a_batch_stops_reading_at_the_first_page_too_many(
     shop: Shop, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """Documents are read a page at a time, here one, so a refusal comes before the rest."""
     made = await shop.format(is_default=True)
     ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
-    read: list[dict[str, Any]] = []
-    really_read = documents.read_documents
-
-    async def _counted(*args: Any, **more: Any) -> AsyncIterator[list[dict[str, Any]]]:
-        async for page in really_read(*args, **more):
-            read.extend(page)
-            yield page
-
-    monkeypatch.setattr(engine_read, "DOCUMENTS_PER_PAGE", 1)
-    monkeypatch.setattr(documents, "read_documents", _counted)
+    read = _pages_of(1, monkeypatch)
     await shop.render_batch(shop.admin, ids[:1])
     size = len(json.dumps(read[0], default=str))
     batch = {"entity": CUSTOMER, "document_ids": ids}
@@ -168,7 +175,7 @@ async def test_a_batch_in_several_pages_keeps_the_order(
 ) -> None:
     await shop.format(is_default=True)
     ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
-    monkeypatch.setattr(engine_read, "DOCUMENTS_PER_PAGE", 2)
+    _pages_of(2, monkeypatch)
     monkeypatch.setattr(access, "PAGE", 2)
     batch = await shop.render_batch(shop.seller, ids[::-1])
     kept = await shop.db.fetchval(
