@@ -125,6 +125,7 @@
   "problem.rate_limited": "Túl sok kérés",
   "problem.internal_error": "Belső hiba",
   "problem.feature_unavailable": "A funkció nem érhető el",
+  "problem.service_unavailable": "A szolgáltatás rövid ideig nem érhető el",
   "problem.invitations_unsafe": "A meghívás nem engedélyezett",
   "problem.http_error": "A kérés sikertelen",
   "error.code.required": "Ez a mező kötelező.",
@@ -134,6 +135,7 @@
   "error.code.forbidden": "Nincs {right} jogosultsága ehhez: {entity}.",
   "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right} jogosultsága ({entity}).",
   "error.code.conflict": "A módosítás ütközik a jelenlegi adatokkal.",
+  "error.code.sign_in_unavailable": "A bejelentkezési szolgáltatás most nem érhető el, ezért semmi sem történt. Próbálja újra kis idő múlva.",
   "error.code.duplicate": "Ez a(z) {field} már használatban van.",
   "error.code.stale_version": "A rekord megváltozott a megnyitás óta. Töltse újra, majd próbálja újra.",
   "error.code.missing_field": "Hiányzó kötelező mező: {field}.",
@@ -1125,6 +1127,11 @@
   "auth.session.ended_title": "A munkamenete lejárt",
   "auth.session.ended_body": "A módosításai itt maradnak. Jelentkezzen be újra egy új lapon, majd térjen vissza, és mentsen.",
   "auth.session.sign_in": "Bejelentkezés új lapon",
+  "auth.session.unavailable_title": "A szolgáltatás rövid ideig nem érhető el",
+  "auth.session.unavailable_body": "Ön bejelentkezve marad, és a beírt adatok is megmaradnak ezen az oldalon. Az alkalmazás magától újrapróbálja.",
+  "auth.session.unavailable_start": "Az alkalmazás még nem tudja megállapítani, hogy be van-e jelentkezve. Magától újrapróbálja.",
+  "auth.session.unavailable_retry": "Újrapróbálás",
+  "auth.session.unavailable_request": "A szolgáltatás rövid ideig nem érhető el. Próbálja újra kis idő múlva.",
   "auth.session.tenant_title": "Ez az oldal egy másik bérlőhöz tartozik",
   "auth.session.tenant_body": "Már egy másik bérlőben dolgozik, ezért erről az oldalról semmi sem lett mentve. A mentéshez váltson vissza egy másik lapon, vagy folytassa az új bérlőben.",
   "form.lifecycle.cancel_confirm_dirty": "A nem mentett módosítások előbb mentésre kerülnek, majd a dokumentum törlésre kerül.",
@@ -1132,5 +1139,9 @@
   "ui.number.read_as_whole": "A(z) „{text}” értéket egész számként olvastuk be: {value}. Kérjük, ellenőrizze.",
   "ui.number.read_as_decimal": "A(z) „{text}” értéket tizedes törtként olvastuk be, nem ezres tagolással. Kérjük, ellenőrizze.",
   "auth.session.tenant_continue": "Folytatás az új bérlőben",
-  "auth.session.not_sent": "Nem lett mentve: más felhasználó jelentkezett be, vagy megváltozott a bérlő. Ellenőrizze, hol dolgozik most, majd próbálja újra."
+  "auth.session.not_sent": "Nem lett mentve: más felhasználó jelentkezett be, vagy megváltozott a bérlő. Ellenőrizze, hol dolgozik most, majd próbálja újra.",
+  "auth.session.unavailable_retrying": "Próbálkozás…",
+  "auth.sign_out.pending_title": "A munkamenete a kiszolgálón még nem ért véget",
+  "auth.sign_out.pending_body": "Itt már kijelentkezett, de a szolgáltatás nem érhető el. Az alkalmazás tovább próbálkozik. Közös számítógépen hagyja nyitva ezt az oldalt, amíg meg nem jelenik, hogy a munkamenet véget ért.",
+  "auth.sign_out.confirmed": "A munkamenete a kiszolgálón is véget ért."
 }

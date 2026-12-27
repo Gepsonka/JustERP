@@ -169,8 +169,10 @@ jobs:
         run: |
           for stub in backend web auth; do
             image="docker.io/library/justerp-$stub-stub:test"
+            context="$CHART_DIR/ci"
+            if [[ $stub == web ]]; then context=apps/web; fi
             podman build -f "$CHART_DIR/ci/Dockerfile.$stub-stub" \
-              -t "$image" "$CHART_DIR/ci"
+              -t "$image" "$context"
             podman save -o "/tmp/$stub-stub.tar" "$image"
             kind load image-archive "/tmp/$stub-stub.tar" --name justerp-helm
           done
