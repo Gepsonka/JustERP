@@ -458,8 +458,6 @@ async def _validate_customization(
             "cancel": "can_cancel",
             "amend": "can_amend",
             "email": "can_email",
-            "report": "can_report",
-            "import": "can_import",
             "export": "can_export",
             "print": "can_print",
             "share": "can_share",

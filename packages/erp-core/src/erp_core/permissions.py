@@ -72,8 +72,6 @@ RIGHTS: Final = (
     "cancel",
     "amend",
     "email",
-    "report",
-    "import",
     "export",
     "print",
     "share",
@@ -620,7 +618,7 @@ class PermissionStore:
                 "SELECT entity_key, role, permlevel, if_owner,"
                 " can_read, can_write, can_create, can_delete,"
                 " can_submit, can_cancel, can_amend, can_email,"
-                " can_report, can_import, can_export, can_print,"
+                " can_export, can_print,"
                 " can_share, can_set_user_permissions"
                 " FROM meta.permission WHERE entity_key = $1 AND is_active",
                 entity_key,
@@ -793,8 +791,6 @@ _RIGHT_COLUMNS: Final = (
     ("cancel", "can_cancel"),
     ("amend", "can_amend"),
     ("email", "can_email"),
-    ("report", "can_report"),
-    ("import", "can_import"),
     ("export", "can_export"),
     ("print", "can_print"),
     ("share", "can_share"),
