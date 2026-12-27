@@ -20,7 +20,6 @@ the fact that it went through if there was one since (:func:`may_keep_answer`).
 
 from __future__ import annotations
 
-import json
 from collections.abc import Collection
 from typing import Any, Final
 from uuid import UUID
@@ -31,12 +30,12 @@ from erp_core.tables import IDEMPOTENCY_KEY
 
 __all__ = [
     "OF_ENTITIES",
-    "as_json_key",
     "delete_expired_answers",
     "empty_answers",
     "empty_answers_with_field",
     "forget_answers",
     "may_keep_answer",
+    "value_of",
 ]
 
 #: SQL: the copy names a record of the entities ``$2``, or any record.
@@ -48,9 +47,14 @@ OF_ENTITIES: Final = (
 _KEYS_PER_UPDATE: Final = 1000
 
 
-def as_json_key(field: str) -> str:
-    """How a value of ``field`` shows in the text of a ``jsonb`` column."""
-    return f"{json.dumps(field)}:"
+def value_of(field: str) -> str:
+    """A Postgres pattern for a text with a value of ``field``, as JSON or as an error writes it.
+
+    An empty one does not count: every record of the entity has the key.
+    """
+    if not field.isidentifier():
+        raise ValueError(f"{field!r} is not the name of a field")
+    return rf"""\m{field}["'\\]*\s*[:=](?!\s*(null|None)\M)"""
 
 
 async def may_keep_answer(connection: Any, *, tenant_id: UUID, user_id: UUID, key: str) -> bool:
@@ -98,9 +102,9 @@ async def empty_answers_with_field(
     return await _empty(
         connection,
         tenant_id,
-        f"{OF_ENTITIES} AND strpos(response_body::text, $3) > 0",
+        f"{OF_ENTITIES} AND response_body::text ~ $3",
         list(entities),
-        as_json_key(field),
+        value_of(field),
     )
 
 

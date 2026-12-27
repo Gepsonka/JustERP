@@ -20,6 +20,7 @@ from erp_core.kernel.record_copies import (
     forget_field_copies,
     keeps_copies,
 )
+from erp_core.kernel.stored_answers import value_of
 from erp_core.outbox import emit_event
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
@@ -120,7 +121,7 @@ async def test_a_cleared_field_takes_the_copies_that_have_a_value_in_it(
     with_field = {"values": {"custom": {"shoe_size": 43}}}
     events = [
         await emit(db, tenant_id, document_id=uuid.uuid4(), payload=with_field),
-        await emit(db, tenant_id, document_id=uuid.uuid4()),
+        await emit(db, tenant_id, document_id=uuid.uuid4(), payload={"shoe_size": None}),
         await emit(db, tenant_id, document_id=uuid.uuid4(), payload={"note": "shoe_size"}),
         await emit(
             db, tenant_id, document_id=uuid.uuid4(), entity_key="crm.Contact", payload=with_field
@@ -129,3 +130,20 @@ async def test_a_cleared_field_takes_the_copies_that_have_a_value_in_it(
     cleared = await forget_field_copies(db, tenant_id=tenant_id, entities=[LEAD], field="shoe_size")
     assert cleared == 1
     assert await emptied(db, *events) == [True, False, False, False]
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("text", "has_value"),
+    [
+        ('{"shoe_size":43}', True),
+        ('{"shoe_size": "nullable"}', True),
+        ("cannot use {'shoe_size': 43}", True),
+        (r'{"message": "{\"shoe_size\": 43}"}', True),
+        ('{"shoe_size": null, "email": "a@b.example"}', False),
+        ("{'shoe_size': None}", False),
+        ('{"old_shoe_size": 43, "shoe_size_eu": 43}', False),
+    ],
+)
+async def test_what_counts_as_a_value(db: asyncpg.Connection, text: str, has_value: bool) -> None:
+    assert await db.fetchval("SELECT $1::text ~ $2", text, value_of("shoe_size")) == has_value

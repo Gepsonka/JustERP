@@ -122,8 +122,7 @@ async def forget_field_copies(
 ) -> int:
     """Empty every copy of a record of ``entities`` that has a value under ``field``.
 
-    For a custom field whose values are cleared: nobody can tell any more which
-    records had one. Returns the number of emptied copies.
+    For a custom field whose values are cleared. Returns the number of emptied copies.
     """
     await count_erasure(connection, tenant_id=tenant_id)
     emptied = await stored_answers.empty_answers_with_field(
@@ -135,9 +134,9 @@ async def forget_field_copies(
             connection,
             table,
             tenant_id,
-            f"{stored_answers.OF_ENTITIES} AND strpos({content}, $3) > 0",
+            f"{stored_answers.OF_ENTITIES} AND {content} ~ $3",
             list(entities),
-            stored_answers.as_json_key(field),
+            stored_answers.value_of(field),
         )
     return emptied
 
