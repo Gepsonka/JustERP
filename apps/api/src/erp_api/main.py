@@ -341,6 +341,12 @@ def create_app(
             "forbidden",
             problem_title("forbidden", language),
             detail=localize_detail(exc, language=language),
+            # Which right is missing on what, for a program that has to say so.
+            details=(
+                {name: exc.params[name] for name in ("entity", "right")}
+                if {"entity", "right"} <= exc.params.keys()
+                else None
+            ),
             language=language,
         )
 

@@ -38,7 +38,8 @@ be adapted:
 - A repeated request with an `Idempotency-Key` answers `410` (`answer_gone`,
   `details.records`) when its stored answer is no longer kept, for example
   after an anonymization (issue #550).
-
+- The record types of `GET /api/v1/access/service-accounts/record-types` have `module_label`,
+  the name of the module in the caller's language (issue #536).
 - The row columns in `options.fields` of a table field have `default`, and show
   what the tenant changed on the row's fields (issue #514).
 - Entity metadata has `needs_value` on a field: it is not `required`, and the

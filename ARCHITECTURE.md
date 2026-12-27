@@ -1383,7 +1383,7 @@ Modules expose routers (10.6) for inbound webhooks (payment providers, e-commerc
 (`erp-mcp` console script, FastMCP). Agents get structured tools instead of raw SQL or file reads.
 
 **Document tools** work with a tenant's business documents. They only call the generic API (§12)
-over HTTP with the caller's own token, never the database: there is no second write path, so
+over HTTP as the user or service account the server is set up for, never the database: there is no second write path, so
 permissions, record rules, workflows, versions and hooks apply exactly as for a person.
 
 | Tool                       | API call                                               | Annotation  |
@@ -1402,14 +1402,25 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
   `doc_workflow_action` refuses `submit`, `cancel` and `amend` for the same reason.
 - **Tenancy.** Every document tool takes an explicit `tenant_id` (no ambient tenant, §5). It must
   equal the token's `tenant_id` claim; a mismatch is refused before anything is sent.
-- **Token.** Read from `ERP_API_TOKEN` or the file named by `ERP_API_TOKEN_FILE` (read again for
-  every call, so it can be renewed while the server runs), never a tool argument, never in
-  output, errors or logs. It is an access token of the auth sidecar (§15.1), of a user or of a
-  service account (§15.2). The API answers both the same way, so the server does not tell them apart.
-- **Connection.** `ERP_API_URL` (no default for these tools) and `ERP_API_TIMEOUT_SECONDS`
-  (default 30). Plain `http` is refused for any host but the local machine unless
-  `ERP_API_ALLOW_HTTP=true`. Redirects are never followed. Proxy variables are ignored for the
-  local machine and followed otherwise; over `https` a proxy only sees the encrypted connection.
+- **Sign-in.** Either a service account (§15.2): `ERP_API_CLIENT_ID` with `ERP_API_CLIENT_SECRET_FILE`
+  or `ERP_API_CLIENT_SECRET`; or a finished access token of a user or account in `ERP_API_TOKEN_FILE`
+  or `ERP_API_TOKEN`. Contradictory settings stop the server at the start. Files are read again for
+  every call, so a new secret or token counts without a restart. Secret and token are never a tool
+  argument and never in output, errors or logs.
+- **Renewal.** With an account, the server renews its token when a call needs one, at a random point
+  between 75 and 90 % of its life; calls at once share one request. A `401` of the API renews the token
+  and repeats the call once, which is safe because the API refuses a token before it does anything.
+  If the account may not sign in, the tools say what can be wrong and what to do, and the server asks
+  again after 60 seconds at the earliest (after `X-Retry-After` for a `429`): refused attempts are
+  limited per address. While the sign-in service is away, the old token serves until it ends.
+- **Connection.** `ERP_API_URL` (no default for these tools), `ERP_AUTH_URL` for a sign-in service with
+  an address of its own, and `ERP_API_TIMEOUT_SECONDS` (default 30). Plain `http` is refused for any
+  host but the local machine unless `ERP_API_ALLOW_HTTP=true`. Redirects are never followed. Proxy
+  variables are ignored for the local machine and followed otherwise; over `https` a proxy only sees
+  the encrypted connection.
+- **Missing scopes.** The tools are the same for every account, since they are per kind of step and
+  scopes are per record type; `doc_describe` names the account's rights, always the present ones. A `403`
+  carries `entity` and `right` in its `details`, and the tool names the missing scope.
 - **Workflows.** `doc_submit` refuses an entity with a workflow before changing anything and names
   its actions, and so does `doc_cancel` if the workflow has a cancelled state: the same rule as the
   API's (§16).
@@ -1423,7 +1434,8 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
   to the restricted one.
 - **Retries.** `doc_create` requires an `idempotency_key` chosen by the agent, so a repeated call
   returns the first document. Actions send a key derived from the request, which is safe because
-  an action moves the version. An update is guarded by its `version` alone.
+  an action moves the version, and so does an update, which is guarded by its `version` as well. A call that
+  never reached the API is sent again after 0.5 and 1.5 seconds; after an unclear answer only reads are.
 - **Lists and documents** are bounded (50 documents a page, 40,000 characters), carry the `version` the next
   change needs, and name what was left out;
   engine columns of table rows are dropped. Errors name the fields and the next step.
