@@ -395,6 +395,52 @@ def test_load_checks_the_columns_a_form_chooses(
         load_module_metadata("testmod", tmp_path)
 
 
+UUID_FIELD = "type: data, column: { type: uuid }"
+LINE_OF = "line_of: { document: source, entity: other.Line }"
+
+
+@pytest.mark.parametrize(
+    ("line", "header", "message"),
+    [
+        (f"{UUID_FIELD}, {LINE_OF}", "type: link, target: other.Doc", None),
+        (
+            f"{UUID_FIELD}, {LINE_OF}",
+            "type: data, column: { type: uuid }",
+            None,
+        ),
+        (f"type: data, {LINE_OF}", "type: link, target: other.Doc", "needs a 'data' field with"),
+        (f"type: link, target: other.Line, {LINE_OF}", "type: data", "needs a 'data' field with"),
+        (f"{UUID_FIELD}, {LINE_OF}", "type: data", "names 'source'"),
+    ],
+)
+def test_load_checks_the_line_of_another_document(
+    tmp_path: Path, line: str, header: str, message: str | None
+) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "line.yaml").write_text(
+        "entity: Line\nmodule: testmod\ntable: testmod.line\nlabel: Line\n"
+        "is_child: true\nfields:\n"
+        f"    - {{ name: source_line, {line} }}\n"
+    )
+    _write_order_module(
+        module_dir,
+        f"{{ name: source, {header} }}",
+        "{ name: lines, type: table, target: testmod.Line, storage: virtual }",
+    )
+    if message is None:
+        assert len(load_module_metadata("testmod", tmp_path).entities) == 2
+        return
+    with pytest.raises(MetadataValidationError, match=message):
+        load_module_metadata("testmod", tmp_path)
+
+
+def test_load_rejects_the_line_of_another_document_outside_rows(tmp_path: Path) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    _write_order_module(module_dir, f"{{ name: source_line, {UUID_FIELD}, {LINE_OF} }}")
+    with pytest.raises(MetadataValidationError, match="'line_of' is for child entities"):
+        load_module_metadata("testmod", tmp_path)
+
+
 def test_load_rejects_table_field_without_target(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     _write_order_module(module_dir, "{ name: lines, type: table, storage: virtual }")

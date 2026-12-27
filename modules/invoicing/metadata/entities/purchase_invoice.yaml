@@ -102,12 +102,14 @@ fields:
     label: Purchase order
     description: UUID of the source Purchase Order, when invoiced from one
     in_filter: true
+    column: { type: uuid }
 
   - name: purchase_receipt
     type: data
     label: Purchase receipt
     description: UUID of the source Purchase Receipt, when invoiced from one
     in_filter: true
+    column: { type: uuid }
 
   - name: source_reference
     type: data

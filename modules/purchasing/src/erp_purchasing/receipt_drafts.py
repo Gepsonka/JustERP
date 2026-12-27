@@ -48,22 +48,13 @@ class ReceiptDrafts:
             " ON r.id = l.parent_id AND r.tenant_id = l.tenant_id"
             " WHERE l.tenant_id = $1 AND r.purchase_order = $2 AND r.docstatus = 0"
             " AND l.deleted_at IS NULL AND r.deleted_at IS NULL"
-            " AND l.purchase_order_line IS NOT NULL"
             " GROUP BY l.purchase_order_line, r.id",
             engine.tenant_id,
             order_id,
         )
         by_line: dict[UUID, dict[UUID, Decimal]] = {}
         for row in rows:
-            try:
-                line_id = UUID(str(row["order_line"]))
-            except ValueError:
-                # The link is free text until the receipt is submitted, which
-                # refuses this one. It holds no line of this order.
-                continue
-            held = by_line.setdefault(line_id, {})
-            # One id can be written in more than one way.
-            held[row["receipt"]] = held.get(row["receipt"], Decimal(0)) + to_decimal(row["qty"])
+            by_line.setdefault(row["order_line"], {})[row["receipt"]] = to_decimal(row["qty"])
         return cls(engine, by_line)
 
     def left(self, line_id: UUID, remaining: Decimal) -> Decimal:

@@ -96,20 +96,21 @@ async def _source_header(
     label: str,
     services: Any = None,
 ) -> Any:
-    """Load one submitted source document's header (400 when missing or not submitted)."""
+    """Load one submitted source document's header.
+
+    A missing document and one that is not submitted get the same answer, so
+    nobody learns that a document exists that they may not see.
+    """
     headers = await source_service(spec, services).headers(
         connection, tenant_id=tenant_id, level=level, ids=[source_id]
     )
     header = headers.get(source_id)
-    if header is None:
+    if header is None or int(header.docstatus) != 1:
         raise errors.ValidationError(
-            f"Invalid invoice: the source {label} is unknown in this tenant",
-            field_errors=[{"field": label, "message": "source document is unknown"}],
-        )
-    if int(header.docstatus) != 1:
-        raise errors.ValidationError(
-            f"Invalid invoice: the source {label} is not submitted",
-            field_errors=[{"field": label, "message": "submit the source document first"}],
+            f"Invalid invoice: the source {label} is unknown or not submitted",
+            field_errors=[
+                {"field": label, "message": "source document is unknown or not submitted"}
+            ],
         )
     return header
 
