@@ -252,8 +252,10 @@ class ErpApi:
     ) -> str:
         if status == HTTPStatus.UNAUTHORIZED:
             return self._tokens.give_up(token)
-        if status == HTTPStatus.FORBIDDEN and claims(token).get("principal_type") == "service":
-            return _scope_advice(problem)
+        if status == HTTPStatus.FORBIDDEN:
+            return _refusal_advice(
+                problem, is_account=claims(token).get("principal_type") == "service"
+            )
         if status == HTTPStatus.CONFLICT:
             return _conflict_advice(problem)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
@@ -269,10 +271,6 @@ _ADVICE: Final[Mapping[int, str]] = {
     HTTPStatus.BAD_REQUEST: (
         "correct the values named above (doc_describe lists the fields) and call again."
     ),
-    HTTPStatus.FORBIDDEN: (
-        "this user may not do this. Do not look for a way around it; tell the user which"
-        " permission is missing. An administrator can grant it through a role."
-    ),
     HTTPStatus.NOT_FOUND: (
         "check the entity and the id. The document may also exist but be hidden from this user."
     ),
@@ -287,6 +285,21 @@ def _after(if_unknown: str | None) -> str:
     if if_unknown is None:
         return "Try again later; if it keeps failing, tell the user."
     return f"The change may or may not have been saved. {if_unknown}"
+
+
+def _refusal_advice(problem: dict[str, Any], *, is_account: bool) -> str:
+    if problem.get("type") == "tenant_suspended":
+        return (
+            "nobody can work in this company until it is reopened, and no permission changes that."
+            " Nothing was changed. Do not repeat the call; tell the user to contact the people who"
+            " run this JustERP."
+        )
+    if is_account:
+        return _scope_advice(problem)
+    return (
+        "this user may not do this. Do not look for a way around it; tell the user which"
+        " permission is missing. An administrator can grant it through a role."
+    )
 
 
 def _scope_advice(problem: dict[str, Any]) -> str:
