@@ -106,6 +106,10 @@ If a secret may have leaked, **revoke** it at once.
 
 Revoking a secret, disabling or deleting the account and changing its scopes all
 work from the program's next request on. It doesn't matter that it is signed in.
+One thing ends later: a link to download a file, which the program asked for just
+before, works for **up to 15 minutes** after it was made. The link leads straight
+to the file storage and is not checked again.
+
 A deleted account can't be brought back; the history keeps its name.
 
 ## What an account can never do

@@ -68,7 +68,8 @@ echo "$ORDER" | jq '{name, status, version}'
 
 The `Idempotency-Key` makes a repeated call safe: it returns the first order and
 doesn't make a second one. Use a key of your own system, such as the number of
-the shop's order.
+the shop's order. If the account may no longer read that order, the repeated call
+answers `403` or `404` and still makes no second one.
 
 Submitting is refused, because no scope allows it:
 
@@ -113,6 +114,8 @@ didn't exist.
 The administrator issues a second secret, and both work until the first one
 ends. Put the new secret into your program within that time. A revoked secret
 also ends the tokens made with it: the next call answers `401`.
+Links to files that you got before still work until they expire, 15 minutes after
+they were made (`expires_in`).
 
 If your program holds the secret, keep it in a secret store or in a file that
 only the program's user can read. Secrets begin with `jerp_sa_`, so that
