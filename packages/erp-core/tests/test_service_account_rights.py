@@ -154,6 +154,6 @@ def test_a_default_must_fit_every_layer(first: int) -> None:
 def test_every_action_of_a_scope_can_be_asked_for(action: str) -> None:
     """``report`` too, although no role has it as a right (issue #524)."""
     bundle = _bundle(ORDER, ("scope", 0, {action}))
-    asked = {"user_id": str(uuid4()), "entity_key": ORDER, "right": action}
-    assert can(bundle, roles=["scope"], **asked)
-    assert not can(bundle, roles=["other"], **asked)
+    for role, allowed in (("scope", True), ("other", False)):
+        answer = can(bundle, roles=[role], user_id=str(uuid4()), entity_key=ORDER, right=action)
+        assert answer is allowed
