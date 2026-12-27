@@ -10,12 +10,16 @@ from uuid import UUID, uuid4
 import asyncpg
 import httpx
 
+from erp_core.data.writes import delete_where, insert
+from erp_core.kernel.schema.writes import kernel_table
+
 if TYPE_CHECKING:
     from fastapi import FastAPI
 
 __all__ = ["check_repeated_post"]
 
 
+USER_PERMISSION = kernel_table("core.user_permission")
 REPLAY = "Idempotent-Replay"
 
 
@@ -41,7 +45,7 @@ async def check_repeated_post(
     """
     headers = {"Idempotency-Key": uuid4().hex}
     transport = httpx.ASGITransport(app=app)
-    owner = (UUID(str(member["tenant_id"])), UUID(str(member["user_id"])))
+    tenant_id, user_id = UUID(str(member["tenant_id"])), UUID(str(member["user_id"]))
     admin = await asyncpg.connect(dsn)
     try:
         async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
@@ -52,20 +56,12 @@ async def check_repeated_post(
             first = await post()
             _expect(first, first.is_success and REPLAY not in first.headers)
             for entity in entities:
-                await admin.execute(
-                    "INSERT INTO core.user_permission (tenant_id, user_id, entity_key, value)"
-                    " VALUES ($1, $2, $3, $4)",
-                    *owner,
-                    entity,
-                    uuid4(),
-                )
+                limit = {"user_id": user_id, "entity_key": entity, "value": uuid4()}
+                await insert(admin, USER_PERMISSION, limit, tenant_id=tenant_id)
                 try:
                     hidden = await post()
                 finally:
-                    await admin.execute(
-                        "DELETE FROM core.user_permission WHERE tenant_id = $1 AND user_id = $2",
-                        *owner,
-                    )
+                    await delete_where(admin, USER_PERMISSION, limit, tenant_id=tenant_id)
                 _expect(hidden, hidden.status_code == HTTPStatus.NOT_FOUND, f"{entity}: ")
             again = await post()
     finally:
