@@ -2,10 +2,20 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from typing import Any
 
 from accounting_attacks import chart
-from isolation_kit import Attack, Call, Company, NoIds, Prepare, Prepared, Submittable
+from isolation_kit import (
+    Attack,
+    Call,
+    Company,
+    Different,
+    NoIds,
+    Prepare,
+    Prepared,
+    Submittable,
+)
 from purchasing_attacks import approved_order, receipt
 from sales_attacks import delivery, submitted_order
 
@@ -64,6 +74,50 @@ async def _base_currency(c: Company) -> Prepared:
     await c.act(SALES_INVOICE, await sales_invoice(c), "submit")
     return Prepared(call=lambda _i: Call())
 
+
+async def _rate(c: Company, source: str, target: str, day: str, rate: str) -> None:
+    listed = await c.ok("GET", "/api/v1/resource/masterdata.Currency", params={"limit": 200})
+    ids = {row["code"]: row["id"] for row in listed["items"]}
+    await c.create(
+        "masterdata.CurrencyRate",
+        {"from_currency": ids[source], "to_currency": ids[target], "rate_date": day, "rate": rate},
+    )
+
+
+async def _book_in_yen(c: Company) -> None:
+    await _rate(c, "USD", "JPY", "2020-01-01", "150")  # its documents are in dollars
+    await c.set_settings("invoicing.InvoiceSettings", {"base_currency": "JPY"})
+
+
+async def _booked_in(c: Company) -> str:
+    return str((await c.ok("GET", f"{API}/base-currency"))["currency"])
+
+
+async def _quote_the_euro(c: Company) -> None:
+    await _rate(c, "EUR", "USD", "2026-02-01", "100")
+
+
+async def _rate_of_a_euro_invoice(c: Company) -> Decimal:
+    """Its own quote is the older one: any company's newest would be another."""
+    await c.once(chart)
+    await _rate(c, "EUR", "USD", "2026-01-01", "2")
+    made = await c.create(
+        SALES_INVOICE,
+        {
+            "customer": c.unique("party-"),
+            "posting_date": "2026-03-10",
+            "currency_code": "EUR",
+            "lines": [{"item": "Service", "qty": "1", "rate": "100"}],
+        },
+    )
+    posted = await c.act(SALES_INVOICE, made, "submit")
+    return Decimal(str(posted["exchange_rate"]))
+
+
+DIFFERENT = [
+    Different("base currency", _book_in_yen, _booked_in, "USD"),
+    Different("exchange rate", _quote_the_euro, _rate_of_a_euro_invoice, Decimal(2)),
+]
 
 ROUTES = [
     NoIds(f"GET {API}/base-currency", "the company's one setting", _base_currency),

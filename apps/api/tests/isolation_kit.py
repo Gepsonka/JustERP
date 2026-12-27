@@ -9,6 +9,9 @@ Each module keeps its own requests in ``modules/<name>/tests/<name>_attacks.py``
     module mounts.
 ``DOCUMENTS``
     One :class:`Submittable` per record type that is submitted and cancelled.
+``DIFFERENT``
+    Optional: one :class:`Different` per setting that the two companies hold
+    other values of, so that reading the wrong company's row shows.
 ``JOBS``
     One :class:`Job` or :class:`IdlessJob` per worker job and event handler
     (``@scheduled`` ones aside: their messages name nothing).
@@ -249,6 +252,22 @@ class Submittable:
     steps: tuple[str, ...] = ("submit", "cancel", "amend")
 
 
+@dataclass(frozen=True)
+class Different:
+    """A setting company B has set otherwise than company A.
+
+    Where the two agree, reading the other company's row gives the same answer.
+    ``give_b`` stores B's before A has any record at all, so that a query which
+    forgets the company meets B's row first. ``read_a`` is what A is then
+    answered with; it has to be ``expected``, A's own.
+    """
+
+    what: str
+    give_b: Callable[[Company], Awaitable[None]]
+    read_a: Callable[[Company], Awaitable[object]]
+    expected: object
+
+
 # -- The companies ----------------------------------------------------------------
 
 
@@ -316,6 +335,12 @@ class Company:
                 json={"version": doc["version"]},
             ),
         )
+
+    async def set_settings(self, entity: str, values: Mapping[str, Any]) -> None:
+        """Change the company's settings document of one entity."""
+        url = f"/api/v1/settings/{entity}"
+        stored = await self.ok("GET", url)
+        await self.ok("PATCH", url, json={**values, "version": stored["version"]})
 
     async def once[T](self, make: Callable[[Company], Awaitable[T]]) -> T:
         """What ``make`` returns, made only the first time (master data)."""
@@ -728,7 +753,7 @@ async def _send_foreign(
         )
     # Here, not only at the end: the next request may write over it.
     new = (await world.rows.read(world.a)) - held
-    problems += [f"{label}: {found}" for found in _pointing_at_b(new, b_only, keeps)]
+    problems += [f"{label}: {found}" for found in _pointing_at_b(world, new, b_only, keeps)]
     return problems
 
 
@@ -821,18 +846,23 @@ def without_known(problems: list[str], known: Known | None, route: str) -> list[
 
 
 def _pointing_at_b(
-    rows: Counter[tuple[str, str]], theirs: set[str], keeps: frozenset[str]
+    world: World, rows: Counter[tuple[str, str]], theirs: set[str], keeps: frozenset[str]
 ) -> list[str]:
-    """The rows of A among ``rows`` that hold an id of B's.
+    """The rows of A among ``rows`` that hold something of B's.
 
     Only a value that is the id counts. A filter A typed, kept as text, may
-    name it, and so may the ``keeps`` tables. The journals are left out: what
-    they copy is a row that is looked at itself.
+    name it. The journals and the ``keeps`` tables write down what was asked, so
+    an id that A sent may stand there too, but nothing else of B's: not an id A
+    never had, and not B's name. An event carries what the code puts into it.
     """
     problems = []
     for table, row in rows:
         found = theirs.intersection(_values(json.loads(row)))
-        if found and table not in keeps and not table.startswith(_JOURNALS):
+        if table in keeps or table.startswith(_JOURNALS):
+            found -= world.sent
+            if world.b.marker in row:
+                problems.append(f"A's row in {table} has B's name: {row[:400]}")
+        if found:
             problems.append(f"A's row in {table} names B's {sorted(found)}: {row[:400]}")
     return problems
 
@@ -840,7 +870,7 @@ def _pointing_at_b(
 async def held_by_a(world: World, keeps: frozenset[str] = frozenset()) -> list[str]:
     """B's ids stored in A's rows: a link across companies that was accepted."""
     rows = await world.rows.read(world.a)
-    return _pointing_at_b(rows, await ids_of_b_only(world), keeps)
+    return _pointing_at_b(world, rows, await ids_of_b_only(world), keeps)
 
 
 # -- Another company's records ----------------------------------------------------
@@ -965,6 +995,7 @@ async def run_job_attack(world: World, job: Job) -> list[str]:
     before_b = await world.rows.read(world.b)
     outcomes = []
     for label, value in (("a made-up id", _made_up(mine)), ("B's id", theirs)):
+        world.sent.add(value)
         sent = len(outbox)
         outcomes.append(await _run_job(job, world.a, value))
         changed = _difference(before_b, await world.rows.read(world.b))
