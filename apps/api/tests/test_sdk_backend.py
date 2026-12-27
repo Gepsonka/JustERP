@@ -9,7 +9,7 @@ conversion, import dry runs, reporting builders) on a live database.
 from __future__ import annotations
 
 import json
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from importlib.metadata import entry_points
 from types import SimpleNamespace
 from typing import Any, cast
@@ -118,12 +118,6 @@ DOC_ID = UUID("00000000-0000-4000-8000-000000000347")
             lambda engine: ((engine, "t.W", DOC_ID), {"fields": "a"}),
         ),
         (
-            "read_documents",
-            (read, "read_documents"),
-            lambda engine: sdk.read_documents(engine, "t.W", [DOC_ID], max_rows=9),
-            lambda engine: ((engine, "t.W", [DOC_ID]), {"max_rows": 9}),
-        ),
-        (
             "list_documents",
             (read, "list_documents"),
             lambda engine: sdk.list_documents(engine, "t.W", filters="{}", limit=5, cursor="c"),
@@ -167,6 +161,20 @@ async def test_document_operations_forward_to_the_engine(
 
     assert await call(engine) == {"operation": operation}
     assert spy.calls == [expected(engine)]
+
+
+async def test_reading_many_forwards_to_the_engine(monkeypatch: pytest.MonkeyPatch) -> None:
+    calls: list[tuple[Any, ...]] = []
+
+    async def pages(*args: Any, **more: Any) -> AsyncIterator[list[dict[str, Any]]]:
+        calls.append((args, more))
+        yield [{"id": "a"}]
+
+    monkeypatch.setattr(read, "read_documents", pages)
+    engine = memory_engine()
+    found = [page async for page in sdk.read_documents(engine, "t.W", [DOC_ID], max_rows=9)]
+    assert found == [[{"id": "a"}]]
+    assert calls == [((engine, "t.W", [DOC_ID]), {"max_rows": 9})]
 
 
 async def test_ensure_document_right_judges_the_document(monkeypatch: pytest.MonkeyPatch) -> None:

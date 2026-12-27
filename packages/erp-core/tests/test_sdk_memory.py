@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 from erp_core import errors, sdk
-from erp_core.sdk import backend
+from erp_core.sdk import EngineHandle, backend
 from erp_core.testing import (
     InMemoryDocuments,
     NoDatabaseError,
@@ -57,15 +57,17 @@ async def test_documents_read_together(docs: InMemoryDocuments) -> None:
     engine = memory_engine()
     made = [await _widget(engine, lines=[{"n": 1}, {"n": 2}]) for _ in range(2)]
     first, second = [UUID(item["id"]) for item in made]
-    assert await sdk.read_documents(engine, ENTITY, [second, first, second], max_rows=4) == [
-        made[1],
-        made[0],
-    ]
+
+    async def together(*ids: UUID, by: EngineHandle = engine, rows: int = 4) -> list[Any]:
+        return [page async for page in sdk.read_documents(by, ENTITY, ids, max_rows=rows)]
+
+    assert await together(second, first, second) == [[made[1], made[0]]]
+    assert await together() == []
     with pytest.raises(errors.ValidationError) as refused:
-        await sdk.read_documents(engine, ENTITY, [first, second], max_rows=3)
+        await together(first, second, rows=3)
     assert refused.value.code == "too_many_rows"
     with pytest.raises(errors.NotFound):
-        await sdk.read_documents(memory_engine(), ENTITY, [first])
+        await together(first, by=memory_engine())
     assert docs.documents(engine.tenant_id, ENTITY) == made
 
 

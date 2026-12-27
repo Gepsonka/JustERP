@@ -370,12 +370,19 @@ export function CustomFieldForm({
           <Textarea
             id="custom-help"
             rows={2}
-            placeholder={t("custom.fields.help_placeholder")}
             {...register("helpText")}
             aria-invalid={errors.helpText !== undefined}
+            aria-describedby={
+              errors.helpText === undefined
+                ? "custom-help-hint"
+                : "custom-help-hint custom-help-error"
+            }
           />
+          <p id="custom-help-hint" className="text-xs text-muted-foreground">
+            {t("custom.fields.help_hint")}
+          </p>
           {errors.helpText !== undefined && (
-            <p role="alert" className="text-sm text-destructive">
+            <p id="custom-help-error" role="alert" className="text-sm text-destructive">
               {errors.helpText.message}
             </p>
           )}

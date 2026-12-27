@@ -27,6 +27,7 @@ from erp_core.metadata.compiler import get_compiled_entity
 from erp_api.resource.batch_locks import lock_new_documents
 from erp_api.resource.common import _check_entity_key
 from erp_api.resource.write import create_document, patch_document
+from erp_api.text_input import refuse_unstorable_value
 
 #: Hard cap per bulk request; larger sets belong to the import/export jobs.
 BULK_MAX_ITEMS = 200
@@ -150,6 +151,7 @@ async def _apply_item(
             f"Invalid {entity_key} bulk item {index}: expected an object",
             field_errors=[{"field": str(index), "message": "expected an object"}],
         )
+    refuse_unstorable_value(item)
     if mode == "create":
         if "id" in item:
             raise errors.ValidationError(

@@ -38,11 +38,13 @@ fields:
   - name: opening_balance
     type: currency
     label: Opening balance
+    options: { currency_field: currency_code }
     column: { default: 0 }
 
   - name: closing_balance
     type: currency
     label: Closing balance
+    options: { currency_field: currency_code }
     in_list_view: true
     column: { default: 0 }
 

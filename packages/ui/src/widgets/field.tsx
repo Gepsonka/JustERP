@@ -27,6 +27,15 @@ export function ShowFieldLabels({ children }: { children: ReactNode }): JSX.Elem
 
 export type { WidgetProps };
 
+/** Plain text: it keeps its line breaks, and a long word never widens the page. */
+export const HELP_CLASSES = "whitespace-pre-line [overflow-wrap:anywhere]";
+
+/** The help text of a field, a module's (`options.help`) or a tenant's own. */
+export function helpText(def: WidgetProps["def"]): string | undefined {
+  const help = def.options?.help;
+  return typeof help === "string" && help !== "" ? help : undefined;
+}
+
 /** 36px control shared by every widget (matches the Input contract). */
 export const CONTROL_CLASSES =
   "h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm text-foreground tabular-nums max-md:min-h-[44px] max-md:text-base";
@@ -50,7 +59,8 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
   const hideLabel = useContext(HiddenFieldLabelContext);
   const helpId = useId();
   const errorId = useId();
-  const describedBy = [def.options?.help !== undefined ? helpId : null, error ? errorId : null]
+  const help = helpText(def);
+  const describedBy = [help !== undefined ? helpId : null, error ? errorId : null]
     .filter((id): id is string => id !== null)
     .join(" ");
   const label = fieldLabel(def);
@@ -73,9 +83,9 @@ export function FieldShell({ def, error, children }: FieldShellProps): JSX.Eleme
         ) : null}
       </Label>
       {children(controlId, describedBy.length > 0 ? describedBy : undefined)}
-      {def.options?.help !== undefined && typeof def.options.help === "string" ? (
-        <p id={helpId} className="text-sm text-muted-foreground">
-          {def.options.help}
+      {help !== undefined ? (
+        <p id={helpId} className={cn("text-sm text-muted-foreground", HELP_CLASSES)}>
+          {help}
         </p>
       ) : null}
       {error !== undefined && error.length > 0 ? (

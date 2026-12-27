@@ -20,10 +20,11 @@ listed here.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from functools import cache
 from importlib.metadata import entry_points
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Literal, Protocol
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -41,6 +42,7 @@ if TYPE_CHECKING:
 __all__ = [
     "ENGINE_DISTRIBUTION",
     "ENTRY_POINT_GROUP",
+    "AmountCurrency",
     "DocumentBackend",
     "EngineBackend",
     "ReadSpec",
@@ -119,6 +121,23 @@ class ReadSpec(Protocol):
         ...
 
 
+@dataclass(frozen=True, slots=True)
+class AmountCurrency:
+    """In which currency the amounts of one field are (since SDK 1.20.0).
+
+    ``field``: each row says it; ``sql`` is the code in capitals, ``NULL``
+    where a row has none, with local ``$n`` placeholders for ``params``.
+    ``company``: all are in the company's currency. ``unknown``: the metadata
+    does not say, so amounts in several currencies may be among them.
+    """
+
+    kind: Literal["field", "company", "unknown"]
+    #: The field with the currency: of the entity, of its document for a row, or ``link.field``.
+    field: str | None = None
+    sql: str = ""
+    params: tuple[Any, ...] = ()
+
+
 class SortPlan(Protocol):
     """How one list query is ordered: a base column or a dot-path subquery."""
 
@@ -176,15 +195,15 @@ class DocumentBackend(Protocol):
         """Read one visible document (``NotFound`` when absent or hidden)."""
         ...
 
-    async def read_documents(
+    def read_documents(
         self,
         engine: EngineHandle,
         entity_key: str,
         document_ids: Sequence[UUID],
         *,
         max_rows: int | None = None,
-    ) -> list[dict[str, Any]]:
-        """Read visible documents together, all or none."""
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        """Read visible documents together, page by page."""
         ...
 
     async def list_documents(
@@ -405,6 +424,16 @@ class EngineBackend(DocumentBackend, Protocol):
         self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
     ) -> tuple[str, list[Any]]:
         """The value of ``link.field`` as SQL with local placeholders."""
+        ...
+
+    async def amount_currency(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> AmountCurrency | None:
+        """In which currency the amounts of a field are; ``None`` when it holds none."""
+        ...
+
+    def places_sql(self, lines: str, *, by_date: bool, measure: str, split: bool) -> str:
+        """``lines`` per group and currency with the ``place`` of their group."""
         ...
 
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:

@@ -38,12 +38,14 @@ fields:
   - name: allocated_amount
     type: currency
     label: Allocated amount
+    options: { currency_field: parent.currency_code }
     required: true
     in_list_view: true
 
   - name: invoice_base_amount
     type: currency
     label: Invoice base amount
+    options: { company_currency: true }
     description: Base-currency amount settled at the invoice's own rate (server-managed)
     read_only: true
     column: { default: 0 }

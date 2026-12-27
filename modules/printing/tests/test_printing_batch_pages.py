@@ -11,6 +11,7 @@ from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_api.resource import read as engine_read
 from erp_printing import access, documents, jobs, service
 from erp_printing.files import batch_pdf_key, batch_zip_key, pdf_key
 from printing_helpers import API, CUSTOMER, Shop, work
@@ -134,12 +135,12 @@ async def test_a_batch_stops_reading_at_the_first_page_too_many(
     read: list[dict[str, Any]] = []
     really_read = documents.read_documents
 
-    async def _counted(*args: Any, **more: Any) -> list[dict[str, Any]]:
-        page = await really_read(*args, **more)
-        read.extend(page)
-        return page
+    async def _counted(*args: Any, **more: Any) -> AsyncIterator[list[dict[str, Any]]]:
+        async for page in really_read(*args, **more):
+            read.extend(page)
+            yield page
 
-    monkeypatch.setattr(documents, "PAGE", 1)
+    monkeypatch.setattr(engine_read, "DOCUMENTS_PER_PAGE", 1)
     monkeypatch.setattr(documents, "read_documents", _counted)
     await shop.render_batch(shop.admin, ids[:1])
     size = len(json.dumps(read[0], default=str))
@@ -167,7 +168,7 @@ async def test_a_batch_in_several_pages_keeps_the_order(
 ) -> None:
     await shop.format(is_default=True)
     ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
-    monkeypatch.setattr(documents, "PAGE", 2)
+    monkeypatch.setattr(engine_read, "DOCUMENTS_PER_PAGE", 2)
     monkeypatch.setattr(access, "PAGE", 2)
     batch = await shop.render_batch(shop.seller, ids[::-1])
     kept = await shop.db.fetchval(

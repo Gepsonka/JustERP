@@ -32,6 +32,12 @@ can never be a real group key); identifiers never reach SQL unquoted.
 The response is ``{"groups": [{key, label, value}], total}`` where
 ``total`` is the overall measure across every filtered row.
 
+Amounts are never added up across currencies (issue #539). When ``field`` is an
+amount whose metadata names its currency, there is one group per key and
+currency, each with its ``currency``; ``limit`` still counts keys. ``totals`` has
+the measure per currency, the most used one first, and ``total`` is ``null`` as
+soon as there are two.
+
 Link groups resolve to the target's display label (its title field, else
 ``name``) only for rows the caller may read: without a read grant on
 the target there are no labels, and rows hidden by the target's record
@@ -49,7 +55,7 @@ from erp_core import errors
 from erp_core.custom_values import custom_value_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import FieldType
-from erp_core.sdk.query import OTHER_KEY
+from erp_core.sdk.query import OTHER_KEY, AmountCurrency
 
 from erp_api.resource.common import (
     _FILTERABLE_TYPES,
@@ -57,6 +63,7 @@ from erp_api.resource.common import (
     _offset_placeholders,
 )
 from erp_api.resource.compiled import (
+    CompiledRequest,
     _bundle_for,
     _ensure_any_grant,
     _qualified,
@@ -64,10 +71,13 @@ from erp_api.resource.compiled import (
     _readable_names,
     _record_clause,
 )
+from erp_api.resource.currencies import amount_currency, places_sql
 from erp_api.resource.filters import _compile_list_filter
 
 _AGGREGATE_LIMIT_DEFAULT = 10
 _AGGREGATE_LIMIT_MAX = 50
+#: More are a mistake in the data, and an answer without a bound.
+_MOST_CURRENCIES = 100
 
 _MEASURES: frozenset[str] = frozenset({"count", "sum", "avg", "min", "max"})
 
@@ -426,6 +436,22 @@ async def aggregate_documents(
     having = f" HAVING {having}" if having is not None else ""
     where = " AND ".join(clauses)
 
+    currency = None
+    if resolved is not None and field is not None:
+        currency = await amount_currency(engine, bundle=bundle, grants=grants, name=field)
+    if currency is not None and currency.kind == "field":
+        return await _by_currency(
+            engine,
+            bundle,
+            currency,
+            group_by=group_by,
+            group=(group_expr, group_type, is_date),
+            reduce=(measure, group_select, having),
+            where=where,
+            params=params,
+            limit=limit,
+        )
+
     if is_date:
         # Time axis: newest buckets first, keep the most recent ``limit``
         # (oldest-first for the cards), and never fold into an Other
@@ -478,19 +504,7 @@ async def aggregate_documents(
         if other_rows and other_rows[0]["gval"] is not None:
             other_value = _number(other_rows[0]["gval"])
 
-    link_names: dict[str, str] = {}
-    if group_type == "link":
-        target_key: str | None = None
-        for item in bundle.entity.fields:
-            if item.name == group_by:
-                target_key = item.target
-                break
-        if target_key is not None:
-            link_names = await _link_labels(
-                engine,
-                target_key=target_key,
-                keys=[str(row["gkey"]) for row in page if row["gkey"] is not None],
-            )
+    link_names = await _group_names(engine, bundle, group_by, group_type, page)
 
     groups: list[dict[str, Any]] = []
     for row in page:
@@ -506,3 +520,116 @@ async def aggregate_documents(
     if overflow and other_value is not None:
         groups.append({"key": OTHER_KEY, "label": "Other", "value": other_value, "other": True})
     return {"groups": groups, "total": total}
+
+
+async def _group_names(
+    engine: EngineHandle, bundle: CompiledRequest, group_by: str, group_type: str, rows: list[Any]
+) -> dict[str, str]:
+    """The names of the linked documents that ``rows`` are grouped by."""
+    target = next((item.target for item in bundle.entity.fields if item.name == group_by), None)
+    if group_type != "link" or target is None:
+        return {}
+    keys = [str(row["gkey"]) for row in rows if row["gkey"] is not None]
+    return await _link_labels(engine, target_key=target, keys=keys)
+
+
+async def _by_currency(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    currency: AmountCurrency,
+    *,
+    group_by: str,
+    group: tuple[str, str, bool],
+    reduce: tuple[str, str, str],
+    where: str,
+    params: list[Any],
+    limit: int,
+) -> dict[str, Any]:
+    """The groups of an amount, each with one value per currency."""
+    group_expr, group_type, is_date = group
+    measure, group_select, having = reduce
+    ccy = _offset_placeholders(currency.sql, len(params))
+    params = [*params, *currency.params]
+    mark = f"${len(params) + 1}"
+    table = _qualified(bundle)
+    fetch = engine.tx.connection.fetch
+
+    found = await fetch(
+        f"SELECT {ccy} AS ccy, COUNT(*) AS records, {group_select} AS gval FROM {table}"
+        f" WHERE {where} GROUP BY 1 LIMIT {mark}",
+        *params,
+        _MOST_CURRENCIES + 1,
+    )
+    if len(found) > _MOST_CURRENCIES:
+        raise errors.ValidationError(
+            f"More than {_MOST_CURRENCIES} currencies: filter the documents",
+            field_errors=[{"field": "field", "message": "amounts in too many currencies"}],
+        )
+    # Amounts in two currencies have no order, so the number of documents gives it.
+    found.sort(key=lambda row: (row["ccy"] is None, -row["records"], row["ccy"]))
+    order = {row["ccy"]: index for index, row in enumerate(found)}
+    totals = [
+        {"currency": row["ccy"], "value": _number(row["gval"])}
+        for row in found
+        if row["gval"] is not None
+    ]
+
+    lines = (
+        f"SELECT {group_expr} AS gkey, {ccy} AS ccy, {group_select} AS v0 FROM {table}"
+        f" WHERE {where} GROUP BY 1, 2{having}"
+    )
+    placed = places_sql(lines, by_date=is_date, measure=measure, split=True)
+    rows = await fetch(
+        f"SELECT gkey, ccy, v0 AS gval, place FROM ({placed}) AS placed"
+        f" WHERE place <= {mark} ORDER BY place",
+        *params,
+        limit + 1,
+    )
+    if is_date:
+        # The group without a date is first in the places; here it is the first to go.
+        dated = {row["place"] for row in rows if row["gkey"] is not None}
+        newest = set(sorted(dated)[:limit])
+        page = [
+            row
+            for row in rows
+            if (len(dated) < limit if row["gkey"] is None else row["place"] in newest)
+        ]
+        page.sort(key=lambda row: (row["gkey"] is None, row["gkey"], order.get(row["ccy"], 0)))
+    else:
+        page = [row for row in rows if row["place"] <= limit]
+        page.sort(key=lambda row: (row["place"], order.get(row["ccy"], 0)))
+
+    names = await _group_names(engine, bundle, group_by, group_type, page)
+    groups: list[dict[str, Any]] = []
+    for row in page:
+        key: str | None = None if row["gkey"] is None else str(row["gkey"])
+        if is_date and row["gkey"] is not None:
+            key, label = _date_label(row["gkey"], group_type)
+        else:
+            label = _text_label(field_type=group_type, key=key, link_names=names)
+        groups.append(
+            {"key": key, "label": label, "currency": row["ccy"], "value": _number(row["gval"])}
+        )
+    if not is_date and len(rows) > len(page):
+        known = {row["gkey"] for row in page}
+        unset = "" if None in known else f" OR {group_expr} IS NULL"
+        rest = await fetch(
+            f"SELECT {ccy} AS ccy, {group_select} AS gval FROM {table}"
+            f" WHERE {where} AND (NOT ({group_expr} = ANY({mark})){unset})"
+            f" GROUP BY 1{having}",
+            *params,
+            [key for key in known if key is not None],
+        )
+        rest.sort(key=lambda row: order.get(row["ccy"], 0))
+        groups.extend(
+            {
+                "key": OTHER_KEY,
+                "label": "Other",
+                "currency": row["ccy"],
+                "value": _number(row["gval"]),
+                "other": True,
+            }
+            for row in rest
+        )
+    total = totals[0]["value"] if len(totals) == 1 else (None if totals else 0)
+    return {"groups": groups, "total": total, "totals": totals}

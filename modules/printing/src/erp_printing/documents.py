@@ -1,7 +1,8 @@
 """Reading the documents of one print together (issue #535).
 
-One by one, 200 invoices took nine queries each. They are read a page at a
-time, so what does not fit is refused before all of it is in memory.
+One by one, 200 invoices took nine queries each. The engine reads them in
+pages cut by the number of their rows, so what does not fit is refused before
+all of it is in memory, and other requests get their turn in between.
 """
 
 from __future__ import annotations
@@ -13,16 +14,14 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.sdk import EngineHandle, read_documents
 
-from erp_printing.service import too_large_together
+from erp_printing.service import MAX_REQUEST_BYTES, too_large_together
 
-__all__ = ["PAGE", "read_in_pages"]
+__all__ = ["read_in_pages"]
 
-#: How many documents one query reads; also the most a list query returns.
-PAGE: Final = 200
-#: The most table rows of one page. What may be printed together
-#: (``MAX_REQUEST_BYTES``) has fewer: the ids and dates of a row alone take
-#: more than 400 bytes.
-MAX_ROWS: Final = 250_000
+#: The least a table row weighs in ``check_size``: its ids, dates and state.
+_ROW_BYTES: Final = 400
+#: More table rows than this cannot fit into a request, whatever they say.
+MAX_ROWS: Final = MAX_REQUEST_BYTES // _ROW_BYTES
 
 
 async def read_in_pages(
@@ -32,11 +31,10 @@ async def read_in_pages(
 
     Raises what reading the first one they may not read alone would.
     """
-    for start in range(0, len(document_ids), PAGE):
-        page = document_ids[start : start + PAGE]
-        try:
-            yield await read_documents(engine, entity_key, page, max_rows=MAX_ROWS)
-        except errors.ValidationError as exc:
-            if exc.code == "too_many_rows":
-                raise too_large_together() from exc
-            raise
+    try:
+        async for page in read_documents(engine, entity_key, document_ids, max_rows=MAX_ROWS):
+            yield page
+    except errors.ValidationError as exc:
+        if exc.code == "too_many_rows":
+            raise too_large_together() from exc
+        raise

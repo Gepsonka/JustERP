@@ -119,6 +119,20 @@ async def test_an_edit_changes_only_what_it_names(
     assert await _payload(seed) == expected
 
 
+async def test_a_help_text_written_as_a_modules_is_edited_like_any_other(
+    seed: dict[str, Any],
+) -> None:
+    await _put(seed, {"name": "tier", "type": "data", "options": {"help": "From a file."}})
+    app = _app_for(seed["tenant_a"])
+    listed = (await _request(app, "GET", FIELDS)).json()
+    assert listed[0]["help_text"] == "From a file."
+    await _edit(app, help_text="From a file.", label="Tier")
+    assert (await _payload(seed))["options"] == {"help": "From a file."}
+
+    assert (await _edit(app, help_text=""))["help_text"] is None
+    assert await _payload(seed) == {"name": "tier", "type": "data", "label": "Tier", "options": {}}
+
+
 async def test_an_edit_adds_no_defaults(seed: dict[str, Any]) -> None:
     """Else the next plan would report changes nobody made."""
     await _put(seed, {"name": "tier", "type": "data"})

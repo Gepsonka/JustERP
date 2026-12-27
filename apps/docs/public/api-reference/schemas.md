@@ -978,6 +978,7 @@ Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
 | `label` | `string` |
 | `links` | `array[string]` |
 | `module` | `string` |
+| `module_label` | `string` |
 
 ## `RepointRequest`
 

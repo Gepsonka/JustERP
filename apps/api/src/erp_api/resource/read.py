@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
-from collections.abc import Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
@@ -24,7 +24,7 @@ from erp_core.permissions import PermissionBundle
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec
 from erp_api.resource.attachments import attach_attachment_fields
-from erp_api.resource.children import _attach_child_tables
+from erp_api.resource.children import _attach_child_tables, _count_child_rows
 from erp_api.resource.common import (
     _IDENTIFIER,
     _LIST_LIMIT_MAX,
@@ -112,8 +112,15 @@ async def read_document(
     fields: str | None = None,
 ) -> dict[str, Any]:
     """Load one document; 403 without any read grant, 404 when hidden."""
-    bundle, [document] = await _read_together(engine, entity_key, [document_id], max_rows=None)
+    bundle, [document], readable = await _read_without_rows(engine, entity_key, [document_id])
+    await _attach_rows_and_files(engine, bundle, [document], readable)
     return _apply_get_field_selection(document, bundle.spec, fields=fields)
+
+
+#: How many documents, and about how many of their rows, are in memory at once
+#: while many are read. A document with more rows than that comes alone.
+DOCUMENTS_PER_PAGE = 200
+ROWS_PER_PAGE = 20_000
 
 
 async def read_documents(
@@ -122,24 +129,66 @@ async def read_documents(
     document_ids: Sequence[UUID],
     *,
     max_rows: int | None = None,
-) -> list[dict[str, Any]]:
-    """Load documents with their table rows, in the order asked for, in a few queries.
+) -> AsyncIterator[list[dict[str, Any]]]:
+    """Load documents with their table rows page by page, in the order asked for.
 
-    All or none: the first one the caller may not read is the error of reading
-    it alone (403 without any read grant, 404 when hidden). More than
-    ``max_rows`` table rows in all are a ``ValidationError`` with the code
-    ``too_many_rows``, raised without reading the rest of them.
+    A page takes a few queries, however many documents it has. The first one
+    the caller may not read raises what reading it alone would (403 without any
+    read grant, 404 when hidden). More than ``max_rows`` table rows in all are a
+    ``ValidationError`` with the code ``too_many_rows``. The rows of a page are
+    counted for that before any of them is read.
     """
-    _, documents = await _read_together(engine, entity_key, document_ids, max_rows=max_rows)
-    return documents
-
-
-async def _read_together(
-    engine: EngineHandle, entity_key: str, document_ids: Sequence[UUID], *, max_rows: int | None
-) -> tuple[CompiledRequest, list[dict[str, Any]]]:
-    """:func:`read_documents`, with the compiled entity they were read by."""
     # Documents carry their ids as text, and modules pass them on like that.
     wanted = list(dict.fromkeys(UUID(str(item)) for item in document_ids))
+    total = 0
+    for start in range(0, len(wanted), DOCUMENTS_PER_PAGE):
+        bundle, documents, readable = await _read_without_rows(
+            engine, entity_key, wanted[start : start + DOCUMENTS_PER_PAGE]
+        )
+        counts = await _count_child_rows(engine, bundle, list(readable), readable=readable)
+        total += counts.total()
+        if max_rows is not None and total > max_rows:
+            raise errors.ValidationError(
+                f"These {entity_key} documents have more than {max_rows} rows",
+                code="too_many_rows",
+            )
+        for page in _cut_by_rows(documents, counts):
+            await _attach_rows_and_files(engine, bundle, page, readable)
+            yield page
+
+
+def _cut_by_rows(
+    documents: Sequence[dict[str, Any]], counts: Mapping[str, int]
+) -> Iterator[list[dict[str, Any]]]:
+    page: list[dict[str, Any]] = []
+    rows = 0
+    for document in documents:
+        more = counts[str(document["id"])]
+        if page and rows + more > ROWS_PER_PAGE:
+            yield page
+            page, rows = [], 0
+        page.append(document)
+        rows += more
+    if page:
+        yield page
+
+
+async def _attach_rows_and_files(
+    engine: EngineHandle,
+    bundle: CompiledRequest,
+    documents: Sequence[dict[str, Any]],
+    readable: Mapping[str, set[str]],
+) -> None:
+    await _attach_child_tables(engine, bundle, documents, readable=readable)
+    # Virtual attachment/image values (§20): id lists and single ids.
+    await attach_attachment_fields(engine, bundle, documents, readable=readable)
+
+
+async def _read_without_rows(
+    engine: EngineHandle, entity_key: str, document_ids: Sequence[UUID]
+) -> tuple[CompiledRequest, list[dict[str, Any]], dict[str, set[str]]]:
+    """The documents without their tables and files, and what the caller reads of each by id."""
+    wanted = [UUID(str(item)) for item in document_ids]
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
     await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
@@ -179,10 +228,7 @@ async def _read_together(
         names = by_share if str(row[_shared_by(bundle.spec)]) in shared_ids else by_role
         readable[str(item)] = names
         documents.append(_strip_unreadable(_row_to_document(row, bundle.spec), readable=names))
-    await _attach_child_tables(engine, bundle, documents, readable=readable, max_rows=max_rows)
-    # Virtual attachment/image values (§20): id lists and single ids.
-    await attach_attachment_fields(engine, bundle, documents, readable=readable)
-    return bundle, documents
+    return bundle, documents, readable
 
 
 def _escape_like(value: str) -> str:

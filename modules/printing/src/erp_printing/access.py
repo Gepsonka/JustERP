@@ -22,11 +22,13 @@ from erp_core.sdk import (
 )
 from erp_core.sdk.query import readable_standard_fields
 
-from erp_printing.documents import PAGE, read_in_pages
+from erp_printing.documents import read_in_pages
 from erp_printing.links import MARK, readable_fields, titles_still_readable
 
 __all__ = ["may_still_see", "require_print", "shown_fields"]
 
+#: The most documents one list query may return.
+PAGE: Final = 200
 #: What every table row says besides its fields: whose it is, and its place.
 _ROW_PLACE: Final = ("parent_id", "parent_field", "idx")
 

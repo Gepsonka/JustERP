@@ -1018,7 +1018,8 @@ async def test_nul_byte_param_rejected(
             app, f"{QUERY_RUN}t99.widgets_by_status", {"params": {"status": "a\x00b"}}
         )
         assert nul.status_code == 400, nul.text
-        assert "NUL" in nul.text
+        [error] = nul.json()["errors"]
+        assert (error["field"], error["code"]) == ("params", "unstorable_text")
     finally:
         await admin.close()
 
