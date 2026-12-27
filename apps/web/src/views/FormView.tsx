@@ -917,7 +917,7 @@ function FormBody({
             {settingsMode
               ? meta.label
               : documentId === null
-                ? t("form.new_record", { entity: meta.label ?? entity })
+                ? t("form.new_record", { entity: meta.label })
                 : (title ?? meta.label)}
           </h1>
           {documentId !== null && !(compact && docName === title) && (
