@@ -31,7 +31,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
 from erp_api import i18n, models, problem, ratelimit
-from erp_api.resource import lifecycle, read, write
+from erp_api.resource import batch_locks, lifecycle, read, write
 from erp_api.resource.aggregate import (
     _aggregate_sql,
     _date_groups,
@@ -121,6 +121,12 @@ class ApiEngineBackend(EngineBackend):
         self, engine: EngineHandle, entity_key: str, values: dict[str, Any]
     ) -> dict[str, Any]:
         return await write.create_document(engine, entity_key, values)
+
+    @override
+    async def lock_new_documents(
+        self, engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+    ) -> None:
+        await batch_locks.lock_new_documents(engine, entity_key, documents)
 
     @override
     async def patch_document(

@@ -51,7 +51,6 @@ error that leaks existence in another tenant.
 
 from __future__ import annotations
 
-import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -113,6 +112,12 @@ CoercedValue = str | int | Decimal | bool | date | datetime | time | UUID
 
 _IDENTIFIER: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,62}$")
 _INT_LITERAL: Final = re.compile(r"^[+-]?[0-9]+$")
+
+_INT_RANGE: Final = range(-(2**63), 2**63)
+"""What a Postgres ``bigint`` holds."""
+
+_MAX_NUMBER_DIGITS: Final = 1000
+"""Digits a decimal value may have on each side of the point (far below Postgres)."""
 
 MAX_DEPTH: Final = 8
 """Maximum ``and``/``or`` nesting depth (the top-level filter is depth 0)."""
@@ -621,6 +626,13 @@ def _compile_like(
         )
     if not isinstance(value, str):
         raise FilterError(f"{path}.value: like needs a text pattern", path=path)
+    _check_text(value, f"{path}.value", path)
+    if (len(value) - len(value.rstrip("\\"))) % 2:
+        raise FilterError(
+            f"{path}.value: the pattern ends with a single backslash;"
+            " write two to look for a backslash",
+            path=path,
+        )
     return target.like(value)
 
 
@@ -646,12 +658,48 @@ def _coerce_between(value: Any, field: FilterField, path: str) -> tuple[CoercedV
     )
 
 
+def coerce_value(value: Any, fieldtype: FieldType, *, name: str) -> CoercedValue:
+    """``value`` as the type to bind for a field, checked like a filter's value.
+
+    For values that the client sends outside a condition, such as a search text
+    or a cursor's (:mod:`erp_core.cursors`). The 400 is for the field ``name``.
+    """
+    try:
+        return _coerce_scalar(value, FilterField(name, "value", fieldtype), name)
+    except FilterError as exc:
+        raise FilterError(
+            str(exc), path=exc.path, field_errors=[{"field": name, "message": str(exc)}]
+        ) from None
+
+
+def _check_text(value: str, label: str, path: str) -> None:
+    """Refuse what no text in the database can contain."""
+    if "\x00" in value:
+        raise FilterError(f"{label}: must not contain a NUL character", path=path)
+    try:
+        value.encode()
+    except UnicodeEncodeError:
+        raise FilterError(f"{label}: contains a broken Unicode character", path=path) from None
+
+
+def _coerce_int(value: Any, label: str, path: str) -> int:
+    if isinstance(value, str) and _INT_LITERAL.match(value):
+        # Python refuses to parse thousands of digits (ValueError).
+        value = int(value) if len(value) <= _MAX_NUMBER_DIGITS else _INT_RANGE.stop
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise FilterError(f"{label}: expected an integer, got {value!r}", path=path)
+    if value not in _INT_RANGE:
+        raise FilterError(f"{label}: the number is too large", path=path)
+    return value
+
+
 def _coerce_scalar(value: Any, field: FilterField, label: str) -> CoercedValue:
     """Coerce a JSON value to the field's bind type; anything else is a 400."""
     path = label.rsplit(".value", 1)[0]
     if field.fieldtype == "text":
         if not isinstance(value, str):
             raise FilterError(f"{label}: expected text for {field.name!r}", path=path)
+        _check_text(value, label, path)
         return value
     if field.fieldtype == "uuid":
         if not isinstance(value, str):
@@ -661,13 +709,7 @@ def _coerce_scalar(value: Any, field: FilterField, label: str) -> CoercedValue:
         except (ValueError, AttributeError, TypeError):
             raise FilterError(f"{label}: invalid UUID {value!r}", path=path) from None
     if field.fieldtype == "int":
-        if isinstance(value, bool):
-            raise FilterError(f"{label}: expected an integer", path=path)
-        if isinstance(value, int):
-            return value
-        if isinstance(value, str) and _INT_LITERAL.match(value):
-            return int(value)
-        raise FilterError(f"{label}: expected an integer, got {value!r}", path=path)
+        return _coerce_int(value, label, path)
     if field.fieldtype == "decimal":
         return _coerce_decimal(value, field, label, path)
     if field.fieldtype == "boolean":
@@ -694,20 +736,20 @@ def _coerce_decimal(value: Any, field: FilterField, label: str, path: str) -> De
     """Money/quantity values bind as ``Decimal``; floats convert via ``str``."""
     if isinstance(value, bool):
         raise FilterError(f"{label}: expected a number for {field.name!r}", path=path)
-    if isinstance(value, Decimal):
-        return value
-    if isinstance(value, int):
-        return Decimal(value)
-    if isinstance(value, float):
-        if not math.isfinite(value):
-            raise FilterError(f"{label}: non-finite numbers are rejected", path=path)
-        return Decimal(str(value))
-    if isinstance(value, str):
-        try:
-            return Decimal(value)
-        except InvalidOperation:
-            raise FilterError(f"{label}: invalid number {value!r}", path=path) from None
-    raise FilterError(f"{label}: expected a number, got {value!r}", path=path)
+    if not isinstance(value, Decimal | int | float | str):
+        raise FilterError(f"{label}: expected a number, got {value!r}", path=path)
+    try:
+        number = Decimal(str(value) if isinstance(value, float) else value)
+    except InvalidOperation:
+        raise FilterError(f"{label}: invalid number {value!r}", path=path) from None
+    if not number.is_finite():
+        raise FilterError(f"{label}: non-finite numbers are rejected", path=path)
+    if (
+        number.adjusted() >= _MAX_NUMBER_DIGITS
+        or -int(number.as_tuple().exponent) > _MAX_NUMBER_DIGITS
+    ):
+        raise FilterError(f"{label}: the number has too many digits", path=path)
+    return number
 
 
 def _coerce_datetime(value: Any, label: str, path: str) -> datetime:
@@ -725,7 +767,10 @@ def _coerce_datetime(value: Any, label: str, path: str) -> datetime:
         raise FilterError(f"{label}: expected an ISO datetime, got {value!r}", path=path)
     if parsed.tzinfo is None:
         return parsed.replace(tzinfo=UTC)
-    return parsed
+    try:
+        return parsed.astimezone(UTC)
+    except OverflowError:
+        raise FilterError(f"{label}: the time is out of range", path=path) from None
 
 
 def _coerce_time(value: Any, label: str, path: str) -> time:
