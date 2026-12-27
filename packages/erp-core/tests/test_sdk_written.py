@@ -101,6 +101,8 @@ NUMBERS: list[tuple[str, str | None, str | None, str | None]] = [
     ("-5-", None, None, None),
     ("--5", None, None, None),
     ("(5", None, None, None),
+    ("(55", None, None, None),
+    ("55)", None, None, None),
     ("5+", None, None, None),
     ("\u20135", None, None, None),
     ("-0", "0", "0", "0"),
@@ -204,6 +206,7 @@ def test_a_number_is_read_as_the_chosen_sign_says(
     for sign, meant in ((",", comma), (".", point), (None, unsaid)):
         read = _or_none(read_number, text, sign)
         assert read == (None if meant is None else Decimal(meant)), (text, sign)
+        assert read is None or read or not read.is_signed(), "no minus zero"
         # Blanks around it say nothing.
         assert _or_none(read_number, f" {text}{NBSP}", sign) == read
     assert signs_of(text) == {
@@ -277,6 +280,7 @@ def test_a_point_in_time_keeps_its_offset_and_has_none_otherwise() -> None:
         ("2026-04-03T10:00:00Z", datetime(2026, 4, 3, 10, tzinfo=UTC)),
         ("2026-04-03 10:00:00+02", datetime(2026, 4, 3, 10, tzinfo=east)),
         ("03.04.2026 10:00 +0200", datetime(2026, 4, 3, 10, tzinfo=east)),
+        ("2026-04-03T10:00:00-03:30", datetime(2026, 4, 3, 13, 30, tzinfo=UTC)),
         ("03.04.2026 10:00", datetime(2026, 4, 3, 10)),  # noqa: DTZ001 no offset in the text
         ("03.04.2026", datetime(2026, 4, 3)),  # noqa: DTZ001 no offset in the text
     ):
@@ -365,6 +369,7 @@ def test_what_is_usual_in_a_language() -> None:
         ("Price, net;Qty\n1,5;2\n", ";"),
         ('Name,Note\nA,"x; y"\nB,z\n', ","),
         ('"Name; first",Price\nA,1.5\n', ","),
+        ("Name, first, last;Price\nA;1.5\nB;2.5\n", ";"),
     ],
 )
 def test_decimal_commas_do_not_hide_the_delimiter(text: str, delimiter: str) -> None:

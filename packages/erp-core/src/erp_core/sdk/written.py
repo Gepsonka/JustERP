@@ -146,7 +146,7 @@ def _plain_number(text: str) -> Decimal:
     """A number that nobody can read as another one."""
     if _PLAIN.fullmatch(text) is None:
         raise ValueError("not a plain number")
-    value = Decimal(text)
+    value = Decimal(text) or Decimal(0)  # no minus zero
     try:
         other = _unsigned(text.removeprefix("-"), ",")
     except ValueError:
@@ -176,7 +176,7 @@ def read_amount(text: str, sign: DecimalSign | None) -> tuple[Decimal, str | Non
         if rest == before:
             break
     value = _unsigned(rest, sign)
-    return (-value if minus == "-" and value else value), currency
+    return (-value if minus == "-" else value), currency
 
 
 def read_number(text: str, sign: DecimalSign | None) -> Decimal:
