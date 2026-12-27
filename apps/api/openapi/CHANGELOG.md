@@ -60,6 +60,9 @@ be adapted:
   actions keep using the `name` (issue #538).
 - `GET /api/v1/meta/strings` also has `roles.<name>`: what the roles of the
   tenant's modules are called in that language (issue #538).
+- A repeated request with an `Idempotency-Key` answers `410` (`answer_gone`,
+  `details.records`) when its stored answer is no longer kept, for example
+  after an anonymization (issue #550).
 - `PATCH /api/v1/resource/{entity}/{id}` and `PATCH /api/v1/settings/{entity}`
   take an `Idempotency-Key`, as the creates do: a repeated change gets the
   answer to the first instead of a `409` (issue #421).

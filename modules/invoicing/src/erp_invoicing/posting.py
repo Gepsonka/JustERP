@@ -24,7 +24,7 @@ commit: a refusal rolls the whole submit/cancel back.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
@@ -34,7 +34,7 @@ from uuid import UUID
 import asyncpg
 from erp_core import errors
 from erp_core.ledger import reverse_entries
-from erp_core.sdk import update_where
+from erp_core.sdk import update, update_where
 from erp_core.services import ServiceRegistry
 from erp_core.tax import (
     TaxProvider,
@@ -51,10 +51,12 @@ from erp_invoicing.accounts import (
     resolve_tax_account,
     settings_accounts,
 )
+from erp_invoicing.company_copy import company_copy
 from erp_invoicing.currency import valid_currency_code
 from erp_invoicing.documents import (
     load_invoice,
     load_lines,
+    parent_write_table,
     recalculate,
     stored_rate,
     to_date,
@@ -67,6 +69,7 @@ from erp_invoicing.tax import TaxRow, load_tax_lines, tax_write_table
 
 __all__ = [
     "POSTING_SERVICE",
+    "BaseTax",
     "PostingLeg",
     "PostingPlan",
     "post_invoice",
@@ -93,6 +96,15 @@ class PostingLeg:
 
 
 @dataclass(frozen=True, slots=True)
+class BaseTax:
+    """The tax in smallest units of the base currency, as the ledger gets it."""
+
+    charged: int
+    #: Share of each stored tax row that posts something, reverse charge included.
+    rows: Mapping[UUID, int]
+
+
+@dataclass(frozen=True, slots=True)
 class PostingPlan:
     """Everything the submit path needs to post one invoice."""
 
@@ -106,6 +118,7 @@ class PostingPlan:
     exchange_rate: Decimal
     total: Decimal
     legs: tuple[PostingLeg, ...]
+    base_tax: BaseTax
 
 
 def _cents(amount: Decimal, *, rate: Decimal) -> int:
@@ -160,6 +173,7 @@ async def _groups(
 class TaxPostingLine:
     """One stored tax row as a ledger leg (base amounts stay in cents)."""
 
+    row: UUID
     account: UUID
     amount: Decimal
     self_assessed: bool = False
@@ -181,6 +195,23 @@ def _counter_legs(
     ]
 
 
+def _base_tax(tax_lines: Sequence[TaxPostingLine], *, tax_total: Decimal, rate: Decimal) -> BaseTax:
+    """Convert the tax once and share it out, so rows and ledger never differ by a cent.
+
+    The tax the party pays and the reverse charge are converted apart: only the
+    first is part of the invoice total.
+    """
+    charged = [line for line in tax_lines if not line.self_assessed and line.amount > 0]
+    self_assessed = [line for line in tax_lines if line.self_assessed and line.amount > 0]
+    charged_cents = _cents(tax_total, rate=rate) if tax_total > 0 else 0
+    self_cents = _cents(sum((line.amount for line in self_assessed), Decimal(0)), rate=rate)
+    rows: dict[UUID, int] = {}
+    for lines, cents in ((charged, charged_cents), (self_assessed, self_cents)):
+        shares = allocate_cents([line.amount for line in lines], cents)
+        rows |= {line.row: share for line, share in zip(lines, shares, strict=True)}
+    return BaseTax(charged=charged_cents, rows=rows)
+
+
 def _build_legs(
     *,
     kind: InvoiceKind,
@@ -190,7 +221,7 @@ def _build_legs(
     base_currency: str,
     rate: Decimal,
     total: Decimal,
-    tax_total: Decimal,
+    base_tax: BaseTax,
     groups: dict[UUID, Decimal],
     tax_lines: tuple[TaxPostingLine, ...],
     party_account: UUID,
@@ -209,8 +240,7 @@ def _build_legs(
     what the party owes.
     """
     total_cents = _cents(total, rate=rate)
-    tax_cents = _cents(tax_total, rate=rate) if tax_total > 0 else 0
-    net_cents = total_cents - tax_cents
+    net_cents = total_cents - base_tax.charged
     if total_cents >= int(MAX_AMOUNT * (10**BASE_PLACES)):
         raise errors.ValidationError(
             f"Invalid {kind.entity} {invoice_name}: the base total is too large",
@@ -249,17 +279,15 @@ def _build_legs(
         )
     legs.extend(_counter_legs(list(groups), shares, receivable=receivable))
     charged = [line for line in tax_lines if not line.self_assessed and line.amount > 0]
-    tax_shares = allocate_cents([line.amount for line in charged], tax_cents)
     legs.extend(
-        _counter_legs([line.account for line in charged], tax_shares, receivable=receivable)
+        _counter_legs(
+            [line.account for line in charged],
+            [base_tax.rows[line.row] for line in charged],
+            receivable=receivable,
+        )
     )
-    self_assessed = [line for line in tax_lines if line.self_assessed and line.amount > 0]
-    self_cents = _cents(sum((line.amount for line in self_assessed), Decimal(0)), rate=rate)
-    for line, cents in zip(
-        self_assessed,
-        allocate_cents([line.amount for line in self_assessed], self_cents),
-        strict=True,
-    ):
+    for line in (line for line in tax_lines if line.self_assessed and line.amount > 0):
+        cents = base_tax.rows[line.row]
         if cents <= 0:
             continue
         if line.counter_account is None:
@@ -426,6 +454,7 @@ def _tax_posting_entries(
             continue
         entries.append(
             TaxPostingLine(
+                row=UUID(str(row["id"])),
                 account=primary,
                 amount=amount,
                 self_assessed=bool(reverse and not kind.receivable),
@@ -568,6 +597,7 @@ async def _build_posting_plan(
             ],
             code="invoicing.error.total_not_positive",
         )
+    base_tax = _base_tax(tax_lines, tax_total=tax_total, rate=rate)
     legs = _build_legs(
         kind=kind,
         invoice_name=str(header["name"]),
@@ -576,7 +606,7 @@ async def _build_posting_plan(
         base_currency=base,
         rate=rate,
         total=total,
-        tax_total=tax_total,
+        base_tax=base_tax,
         groups=groups,
         tax_lines=tax_lines,
         party_account=party_account,
@@ -593,7 +623,51 @@ async def _build_posting_plan(
         exchange_rate=rate,
         total=total,
         legs=legs,
+        base_tax=base_tax,
     )
+
+
+async def _store_final_details(
+    connection: asyncpg.Connection,
+    *,
+    tenant_id: UUID,
+    plan: PostingPlan,
+    features: Any,
+    services: ServiceRegistry | None,
+) -> None:
+    """Write what the invoice keeps from now on: our details and the tax in base currency.
+
+    The base amounts only on an invoice in another currency; otherwise they
+    would repeat the tax.
+    """
+    foreign = plan.currency != plan.base_currency
+    unit = Decimal(1).scaleb(-BASE_PLACES)
+    await update(
+        connection,
+        parent_write_table(plan.kind),
+        plan.invoice_id,
+        {
+            **await company_copy(
+                connection,
+                tenant_id=tenant_id,
+                kind=plan.kind,
+                currency=plan.currency,
+                features=features,
+                services=services,
+            ),
+            "base_tax_total": plan.base_tax.charged * unit if foreign else None,
+        },
+        tenant_id=tenant_id,
+    )
+    if foreign:
+        for row, cents in plan.base_tax.rows.items():
+            await update(
+                connection,
+                tax_write_table(plan.kind),
+                row,
+                {"base_tax_amount": cents * unit},
+                tenant_id=tenant_id,
+            )
 
 
 async def prepare_invoice(
@@ -650,7 +724,7 @@ async def prepare_invoice(
         lines=lines,
         services=services,
     )
-    return await _build_posting_plan(
+    plan = await _build_posting_plan(
         connection,
         tenant_id=tenant_id,
         kind=kind,
@@ -660,6 +734,10 @@ async def prepare_invoice(
         features=features,
         zero_allowed=on_source_terms,
     )
+    await _store_final_details(
+        connection, tenant_id=tenant_id, plan=plan, features=features, services=services
+    )
+    return plan
 
 
 def _posting_service(services: Any, *, action: str) -> Any:

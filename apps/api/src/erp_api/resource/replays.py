@@ -11,6 +11,11 @@ may know that, and must not take it for undone (issue #538).
 
 The stored answer itself stays. Without it the same request would run again and
 make a second record.
+
+An answer also names the records it holds (:func:`records_in`), and an
+anonymization empties the answers that hold one of its records (issue #550,
+:mod:`erp_core.kernel.stored_answers`). A repeated request then gets a 410 that
+names the records (:func:`require_kept`).
 """
 
 from __future__ import annotations
@@ -18,11 +23,12 @@ from __future__ import annotations
 from collections.abc import Collection, Iterator, Mapping
 from contextlib import contextmanager
 from dataclasses import replace
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.engine import EngineHandle
+from erp_core.kernel.stored_answers import ANY_RECORD, record_name
 
 from erp_api.idempotency import StoredReplay
 from erp_api.resource.children import _child_request, _readable_row_names
@@ -38,6 +44,9 @@ from erp_api.resource.compiled import (
     level0_field_names,
     shared_document_ids,
 )
+
+#: Names a comment in a stored answer.
+COMMENT_ENTITY: Final = "core.Comment"
 
 
 @contextmanager
@@ -81,10 +90,48 @@ async def require_readable_documents(
     return bundle
 
 
+def records_in(entities: str | Mapping[str, str], body: dict[str, Any]) -> list[str]:
+    """The names of the records in an answer, to store beside it; what the request made is first.
+
+    ``entities`` is the type of the document or of the items of a bulk, or, for
+    an answer that holds one record under each of several names, their types. The
+    messages about failed items of a bulk may quote any record.
+    """
+    if not isinstance(entities, str):
+        parts = [(entity_key, body[name]) for name, entity_key in entities.items()]
+        return [name for entity_key, part in parts if part for name in records_in(entity_key, part)]
+    names = [record_name(entities, document["id"]) for document in _documents(body)]
+    if _is_bulk(body) and body.get("errors"):
+        names.append(ANY_RECORD)
+    return names
+
+
+async def require_kept(engine: EngineHandle, replay: StoredReplay) -> None:
+    """410 with the records it held, if the answer was emptied; the checks of a read come first."""
+    if replay.kept:
+        return
+    held: dict[str, list[str]] = {}
+    for name in replay.records:
+        if name != ANY_RECORD:
+            entity_key, _, record_id = name.partition(":")
+            held.setdefault(entity_key, []).append(record_id)
+    # A comment is no record to go to; its document is named beside it.
+    held.pop(COMMENT_ENTITY, None)
+    with saying_it_went_through():
+        for entity_key, ids in held.items():
+            await require_readable_documents(engine, entity_key, [UUID(item) for item in ids])
+    raise errors.AnswerGone(
+        "This request went through the first time and was not carried out again."
+        " Its answer is no longer kept.",
+        records=[{"entity": entity, "id": item} for entity, ids in held.items() for item in ids],
+    )
+
+
 async def readable_replay(
     engine: EngineHandle, entity_key: str, replay: StoredReplay
 ) -> StoredReplay:
     """The stored answer of a write to one entity, as far as a read would show it."""
+    await require_kept(engine, replay)
     documents = list(_documents(replay.body))
     with saying_it_went_through():
         bundle = await require_readable_documents(
@@ -104,6 +151,7 @@ async def readable_answer(
 
     ``records`` is what the route declared (``erp_core.sdk.http.repeat_safe``).
     """
+    await require_kept(engine, replay)
     if isinstance(records, str):
         return await readable_replay(engine, records, replay)
     body = dict(replay.body)

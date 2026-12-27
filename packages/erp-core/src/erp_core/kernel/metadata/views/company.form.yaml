@@ -1,0 +1,28 @@
+# Company form (issue #527): what every document needs first, then what the
+# documents show about the company. Nothing below the name is required.
+view: Company.form
+entity: core.Company
+type: form
+layout:
+  - section: { id: sec_main, columns: 2 }
+    children:
+      - field: { id: f_company_name, field: company_name }
+      - field: { id: f_country, field: country }
+      - field: { id: f_language, field: language }
+      - field: { id: f_currency, field: currency }
+  - section: { id: sec_address, label: Address, columns: 2 }
+    children:
+      - field: { id: f_address_line1, field: address_line1 }
+      - field: { id: f_address_line2, field: address_line2 }
+      - field: { id: f_postal_code, field: postal_code }
+      - field: { id: f_city, field: city }
+  - section: { id: sec_numbers, label: Tax and registration, columns: 2 }
+    children:
+      - field: { id: f_tax_id, field: tax_id }
+      - field: { id: f_vat_id, field: vat_id }
+      - field: { id: f_registration_number, field: registration_number }
+  - section: { id: sec_contact, label: Contact, columns: 2 }
+    children:
+      - field: { id: f_email, field: email }
+      - field: { id: f_phone, field: phone }
+      - field: { id: f_website, field: website }

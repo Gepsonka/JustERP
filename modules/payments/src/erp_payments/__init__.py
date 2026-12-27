@@ -28,6 +28,7 @@ from erp_payments.documents import (
     PAYMENT_SETTINGS,
 )
 from erp_payments.fixtures import DEFAULT_FORMATS, ensure_default_formats
+from erp_payments.service import INVOICE_ACCOUNTS_SERVICE, InvoiceAccountsService
 
 __all__ = ["PaymentsModule", "module"]
 
@@ -41,6 +42,8 @@ class PaymentsModule(Module):
         """Wire the availability flags, lifecycle hooks and routes (§9.12, §10.3)."""
         ctx.features.provide("payments.entries")
         ctx.features.provide("payments.reconciliation")
+        ctx.features.provide(INVOICE_ACCOUNTS_SERVICE)
+        ctx.services.provide(INVOICE_ACCOUNTS_SERVICE, InvoiceAccountsService())
         # Printing asks for them when a tenant enables it after this module.
         ctx.services.provide("print_formats.payments", DEFAULT_FORMATS)
         # Table guards (issue #359): payments-owned after-write hooks.

@@ -34,6 +34,8 @@ import {
   StatusBadge,
   Textarea,
   FieldText,
+  amountCurrency,
+  inCurrency,
 } from "@justerp/ui";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import {
@@ -94,8 +96,8 @@ export interface ActivityPanelProps {
   documentId: string;
   /** Fields of the document, to show changed values like the form does. */
   fields?: FieldDef[];
-  /** Currency of the document's amounts. */
-  currency?: string;
+  /** The document, which says what currency its amounts are in. */
+  doc?: Record<string, unknown>;
 }
 
 /**
@@ -108,7 +110,7 @@ export const ActivityPanel = memo(function ActivityPanel({
   entity,
   documentId,
   fields = NO_FIELDS,
-  currency,
+  doc,
 }: ActivityPanelProps): JSX.Element {
   const { t } = useI18n();
   const timeline = useTimeline(entity, documentId);
@@ -199,7 +201,7 @@ export const ActivityPanel = memo(function ActivityPanel({
                 item={item}
                 people={people}
                 fields={fields}
-                currency={currency}
+                doc={doc}
                 onSaveEdit={saveEdit}
                 onDelete={removeComment}
               />
@@ -259,7 +261,7 @@ const KIND_ICON: Record<TimelineItem["kind"], string> = {
 
 interface ChangeContext {
   fields: FieldDef[];
-  currency: string | undefined;
+  doc: Record<string, unknown> | undefined;
 }
 
 interface RowCallbacks {
@@ -271,7 +273,7 @@ function TimelineRow({
   item,
   people,
   fields,
-  currency,
+  doc,
   onSaveEdit,
   onDelete,
 }: { item: TimelineItem; people: MentionableItem[] } & ChangeContext & RowCallbacks): JSX.Element {
@@ -303,7 +305,7 @@ function TimelineRow({
           item={item}
           people={people}
           fields={fields}
-          currency={currency}
+          doc={doc}
           onSaveEdit={onSaveEdit}
           onDelete={onDelete}
         />
@@ -344,7 +346,7 @@ function ItemBody({
   item,
   people,
   fields,
-  currency,
+  doc,
   onSaveEdit,
   onDelete,
 }: {
@@ -376,7 +378,7 @@ function ItemBody({
             change={change}
             action={item.action}
             def={defs.find((field) => field.name === change.field)}
-            currency={currency}
+            doc={doc}
           />
         </li>
       ))}
@@ -396,18 +398,18 @@ function Change({
   change,
   action,
   def,
-  currency,
+  doc,
 }: {
   change: TimelineChange;
   action: string;
   def: FieldDef | undefined;
-  currency: string | undefined;
+  doc: Record<string, unknown> | undefined;
 }): JSX.Element {
   const { t } = useI18n();
   const label = def === undefined ? standardLabel(change, t) : fieldLabel(def);
   const isStatus = isStatusField(change.field, change.label);
   const show = (value: unknown, tone: "neutral" | "info"): JSX.Element => {
-    const text = <ChangeValue def={def} value={value} currency={currency} />;
+    const text = <ChangeValue def={def} value={value} doc={doc} />;
     if (isStatus) return <StatusBadge tone={tone}>{text}</StatusBadge>;
     return <span className={tone === "neutral" ? "text-muted-foreground" : undefined}>{text}</span>;
   };
@@ -429,11 +431,11 @@ function Change({
 function ChangeValue({
   def,
   value,
-  currency,
+  doc,
 }: {
   def: FieldDef | undefined;
   value: unknown;
-  currency: string | undefined;
+  doc: Record<string, unknown> | undefined;
 }): JSX.Element {
   const { t, language } = useI18n();
   const linkExtras = useLinkExtras();
@@ -441,11 +443,10 @@ function ChangeValue({
   if (def === undefined) return <>{formatChangeValue(value, empty)}</>;
   return (
     <FieldText
-      def={def}
+      def={inCurrency(def, amountCurrency(def, doc))}
       value={value}
       empty={empty}
       locale={language}
-      currency={currency}
       loadLabel={linkExtras(def).loadLabel}
     />
   );

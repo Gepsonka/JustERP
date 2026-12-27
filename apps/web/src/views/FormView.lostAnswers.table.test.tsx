@@ -520,6 +520,37 @@ describe("a save without an answer, of a record that can no longer be opened", (
     expect(row.version).toBe(arrived ? 3 : 1);
   });
 
+  // Its answer was emptied, too: the server cannot tell any more what it was.
+  const emptied = WAYS.flatMap((way) =>
+    ["nothing", "the same field"].flatMap((typed) =>
+      both.map((isNew) => ({ way, typed, isNew, record: isNew ? "a new" : "a stored" })),
+    ),
+  );
+  it.each(emptied)("$record one, $way, anonymized, $typed typed", async ({ way, typed, isNew }) => {
+    if (isNew) {
+      open(null);
+      await type(/^Customer name/, "Acme");
+      await type(/^Phone/, "1");
+      await addRow("Bolt", "5");
+    } else await openAndChange("none");
+    await save("lost");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.anonymize();
+    backend.outOfSight = way;
+    await press("Try again");
+    if (typed === "nothing") await expectSaved();
+    else {
+      expect(await screen.findByText(OUT_OF_SIGHT)).toBeInTheDocument();
+      expect(useUiStore.getState().toasts).toEqual([]);
+      const sent = isNew ? NEW : FIRST;
+      await expectForm({ ...sent, ...to(sent), total: isNew ? null : BEFORE.total });
+      await expectUnsaved(true);
+    }
+    expect(backend.rows).toHaveLength(1);
+    expect(backend.rows[0]).toMatchObject({ phone: null });
+  });
+
   const newCases = WAYS.flatMap((way) => SOME.map((typed) => ({ way, typed })));
   it.each(newCases)("a new one, $way, arrived, $typed typed", async ({ way, typed }) => {
     open(null);
@@ -558,5 +589,126 @@ describe("a save without an answer, of a record that can no longer be opened", (
     );
     expect(await screen.findByText("Could not load this record.")).toBeInTheDocument();
     expect(row.docstatus).toBe(1);
+  });
+});
+
+/**
+ * The first save is stored, and an anonymization has emptied its answer (#550):
+ * the server says that it was saved, and no longer what. The erased value may
+ * still stand in the form, so nothing goes on top of that save.
+ */
+describe("a save whose answer is no longer kept", () => {
+  const erased = (content: Content): Content => ({ ...content, phone: "" });
+
+  const cases = CAUSES.flatMap((cause) =>
+    SOME.flatMap((typed) =>
+      both.flatMap((heard) => {
+        const buttons: Button[] = cause === "none" ? ["Save", "Try again"] : ["Try again"];
+        // A form that has not heard of the lost right would send it on top.
+        const kept = cause === "none" || !heard ? "conflict" : "later";
+        const end: End | "conflict" = typed === "nothing" ? "saved" : kept;
+        return buttons.map((button) => {
+          const name = `${cause} lost, ${word(heard, "heard")}, ${typed} typed, ${button}: ${end}`;
+          return { name, cause, typed, heard, button, end };
+        });
+      }),
+    ),
+  );
+
+  it.each(cases)("a stored record, $name", async ({ cause, typed, heard, button, end }) => {
+    const row = await openAndChange(cause);
+    await save("lost");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.anonymize();
+    await takeAway(cause, heard);
+    await press(button);
+    const stored = erased(FIRST);
+    if (end === "conflict") {
+      const typedContent = { ...FIRST, ...to(FIRST), total: BEFORE.total };
+      expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+      await expectForm(typedContent);
+      const writes = backend.writes;
+      await press("Save");
+      await waitFor(() => expect(backend.writes).toBe(writes + 1));
+      if (cause !== "none") expect(await screen.findByText(REFUSED)).toBeInTheDocument();
+      expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+      await expectForm(typedContent);
+      expect(useUiStore.getState().toasts).toEqual([]);
+      expect(contentOf(row)).toEqual(stored);
+      await press("Reload");
+    } else {
+      await expectMessage(end);
+      // What was sent and is erased goes from the form; what was typed since stays.
+      await expectForm({ ...stored, ...to(FIRST) });
+      await expectUnsaved(end !== "saved");
+      if (end === "later") await press("Discard");
+    }
+    await expectForm(stored);
+    expect(backend.rows.map(contentOf)).toEqual([stored]);
+    expect(row.version).toBe(4);
+  });
+
+  it.each(CAUSES)("two of them, %s lost: nobody can tell which one it was", async (cause) => {
+    const row = await openAndChange(cause);
+    await save("lost");
+    await ROW.type();
+    backend.fates = ["unsent"];
+    const writes = backend.writes + 1;
+    await press("Save");
+    await waitFor(() => expect(backend.writes).toBe(writes));
+    await screen.findByText(UNANSWERED);
+    backend.anonymize();
+    await takeAway(cause, false);
+    await press("Try again");
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+    await expectForm({ ...FIRST, ...ROW.to(FIRST), total: BEFORE.total });
+    expect(contentOf(row)).toEqual(erased(FIRST));
+    await press("Reload");
+    await expectForm(erased(FIRST));
+  });
+
+  const newCases = (["none", "rule", "role", "create"] as const).flatMap((cause) =>
+    SOME.flatMap((typed) =>
+      // The form of a new record has nobody to hear of a rule from.
+      (cause === "rule" || cause === "none" ? [false] : both).map((heard) => {
+        const kept = heard ? "later" : "to be opened";
+        const end = typed === "nothing" ? "saved" : kept;
+        const name = `${cause} lost, ${word(heard, "heard")}, ${typed} typed: ${end}`;
+        return { name, cause, typed, heard, end };
+      }),
+    ),
+  );
+
+  it.each(newCases)("a new record, $name", async ({ cause, typed, heard, end }) => {
+    open(null);
+    await type(/^Customer name/, "Acme");
+    await type(/^Phone/, "1");
+    await addRow("Bolt", "5");
+    await save("lost");
+    const { type: typeMore, to } = TYPINGS[typed] ?? NOTHING;
+    await typeMore();
+    backend.anonymize();
+    backend.noWrite = cause === "rule" || cause === "role" ? cause : null;
+    backend.mayCreate = cause === "rule" || cause === "none";
+    if (heard) {
+      await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
+      await waitFor(async () => expect(await field(/^Phone/)).toHaveAttribute("readonly"));
+    }
+    await press("Try again");
+    if (end === "saved") await expectMessage(end);
+    else {
+      const message = end === "later" ? LATER : /had already created the record/;
+      expect(await screen.findByText(message)).toBeInTheDocument();
+      await expectForm({ ...NEW, ...to(NEW), total: null });
+      if (!heard) {
+        // Once more, and it still makes no second one.
+        await press("Save");
+        expect(await screen.findByText(message)).toBeInTheDocument();
+      }
+      await press("Open the record");
+    }
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+    expect(backend.rows.map(contentOf)).toEqual([erased(NEW)]);
   });
 });

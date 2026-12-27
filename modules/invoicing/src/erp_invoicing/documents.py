@@ -37,6 +37,8 @@ from erp_core.tax import (
     text_or_none,
 )
 
+from erp_invoicing.buyer import UNIT_LIMIT, check_length
+from erp_invoicing.company_copy import BANK_COLUMNS, COMPANY_COLUMNS
 from erp_invoicing.currency import (
     RATE_PLACES,
     base_currency,
@@ -79,6 +81,9 @@ INVOICE_WRITE_TABLES: Final = {
                 "tax_total",
                 "grand_total",
                 "outstanding_amount",
+                "base_tax_total",
+                *COMPANY_COLUMNS,
+                *(BANK_COLUMNS if kind.receivable else ()),
                 "status",
                 "modified_at",
                 "version",
@@ -210,6 +215,7 @@ def _price_lines(
         ):
             if not value.is_finite():
                 raise _line_error(where, field, "must be a finite number")
+        check_length(line.get("uom"), UNIT_LIMIT, field=f"{where}.uom")
         if qty <= 0:
             raise _line_error(where, "qty", "must be greater than zero")
         if qty >= MAX_AMOUNT:

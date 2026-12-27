@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
+from collections.abc import Collection, Mapping
 from http import HTTPStatus
 from typing import TYPE_CHECKING, Any
 from uuid import UUID, uuid4
@@ -11,6 +11,7 @@ import asyncpg
 import httpx
 
 from erp_core.data.writes import delete_where, insert
+from erp_core.kernel.stored_answers import forget_answers
 from erp_core.tables import USER_PERMISSION
 
 if TYPE_CHECKING:
@@ -34,9 +35,12 @@ async def check_repeated_post(
     *,
     dsn: str,
     member: Mapping[str, Any],
-    entities: Iterable[str],
+    entities: Collection[str],
 ) -> Any:
     """``POST`` twice with one key: one answer, for as long as its records may be read.
+
+    At last the first record in the answer counts as erased. The repeated
+    request must then be a 410 that names it.
 
     ``entities`` are those of the records in the answer. One after the other is
     limited to another record for ``member``, the caller; meanwhile the repeated
@@ -65,9 +69,24 @@ async def check_repeated_post(
                 _expect(hidden, hidden.status_code == HTTPStatus.NOT_FOUND, f"{entity}: ")
                 _expect(hidden, hidden.json().get("details") == {"went_through": True})
             again = await post()
+            named = await admin.fetchval(
+                "SELECT records FROM core.idempotency_key WHERE tenant_id = $1 AND key = $2",
+                tenant_id,
+                headers["Idempotency-Key"],
+            )
+            if {name.partition(":")[0] for name in named} != set(entities):
+                raise AssertionError(f"the stored answer names {named}, not all of {entities}")
+            entity, _, record_id = named[0].partition(":")
+            async with admin.transaction():
+                await forget_answers(
+                    admin, tenant_id=tenant_id, entity_key=entity, record_id=UUID(record_id)
+                )
+            gone = await post()
     finally:
         await admin.close()
     _expect(again, again.headers.get(REPLAY) == "true")
     _expect(again, again.status_code == first.status_code)
     _expect(again, again.json() == first.json(), f"not {first.text} but ")
+    _expect(gone, gone.status_code == HTTPStatus.GONE)
+    _expect(gone, gone.json()["details"]["records"][0] == {"entity": entity, "id": record_id})
     return first.json()

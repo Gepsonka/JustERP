@@ -84,6 +84,21 @@ it("a new record", async () => {
   }).toEqual(answers.new);
 });
 
+it.each(["none", "hidden", "closed"] as const)("one no longer kept, %s lost", async (cause) => {
+  const path = `${BASE}/rec-1`;
+  backend.add({ id: "rec-1", customer_name: "Acme" });
+  await ask("PATCH", path, { phone: "first", version: 1 }, "key-1");
+  backend.anonymize();
+  backend.outOfSight = cause === "none" ? null : cause;
+  const named = ({ told }: Answer): unknown =>
+    JSON.parse(JSON.stringify(told).replaceAll("rec-1", "{record}"));
+  expect({
+    same_again: named(await ask("PATCH", path, { phone: "first", version: 1 }, "key-1")),
+    other_with_the_key: named(await ask("PATCH", path, { phone: "second", version: 1 }, "key-1")),
+    change_of_the_version_it_made: named(await ask("PATCH", path, { phone: "x", version: 3 })),
+  }).toEqual(answers.gone[cause]);
+});
+
 it("rows keep their ids and the order in which they are sent", async () => {
   const { before, sent, after } = answers.rows;
   backend.add({ id: "rec-1", lines: before.map((id) => ({ id })) });

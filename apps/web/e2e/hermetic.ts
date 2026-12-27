@@ -43,6 +43,21 @@ async function noPrintFormats(page: Page): Promise<void> {
 }
 
 /**
+ * A company and a sales invoice draft ask what their documents still lack. By
+ * default nothing; a spec about these hints registers its own answer afterwards
+ * and wins.
+ */
+async function noDocumentHints(page: Page): Promise<void> {
+  await page.route(/\/api\/v1\/(companies|invoicing\/sales-invoices)\/[^/]+\/hints$/, (route) =>
+    route.fulfill({
+      status: 200,
+      contentType: "application/json",
+      body: JSON.stringify({ hints: [] }),
+    }),
+  );
+}
+
+/**
  * Reporting's card on the start page asks whether the user may read reports
  * and dashboards. By default they may not, so no card. A spec that ends on the
  * start page would otherwise fail whenever it stays long enough for the
@@ -99,6 +114,7 @@ export const test = base.extend<{ unmockedApi: string[] }>({
       await guardUnmockedApi(page, unmocked);
       await noPrintFormats(page);
       await stubRecordRights(page);
+      await noDocumentHints(page);
       await noReportingCard(page);
       await guardRealtime(page);
       await guardAuth(page);

@@ -17,6 +17,9 @@ Endpoints:
   ``POST /purchase-receipts/{id}/make-invoice``: the purchasing mirrors.
 - ``GET /base-currency``: the base currency in force and what decides it,
   for the settings page while the field is blank (issue #443).
+- ``GET /sales-invoices/{id}/hints`` and
+  ``GET /customers/{id}/billing-details``: what a draft lacks, and what
+  choosing a customer fills in (issue #527).
 
 The four conversion routes share one handler driven by :class:`SourceSpec`
 (``sources.py``). Sales and Purchasing stay optional (§9.12): each
@@ -60,7 +63,9 @@ from erp_core.sdk.http import repeat_safe
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
+from erp_invoicing.buyer import UNIT_LIMIT, customer_record, invoice_address
 from erp_invoicing.currency import DEFAULT_CURRENCY, resolve_base_currency
+from erp_invoicing.hints import draft_hints
 from erp_invoicing.kinds import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.ledger_currency import ledger_has_entries
 from erp_invoicing.sources import (
@@ -70,7 +75,7 @@ from erp_invoicing.sources import (
     SALES_ORDER,
     OverBilledError,
     SourceSpec,
-    item_names,
+    item_infos,
     lock_source,
     open_lines,
     party_name,
@@ -183,7 +188,7 @@ async def _readable(engine: EngineHandle, entity_key: str, ids: Collection[str])
 
 
 def _line_payload(
-    spec: SourceSpec, row: Mapping[str, Any], names: Mapping[str, str], order_lines: set[str]
+    spec: SourceSpec, row: Mapping[str, Any], items: Mapping[str, Any], order_lines: set[str]
 ) -> dict[str, Any]:
     """Turn one open source line into an invoice line payload.
 
@@ -192,12 +197,16 @@ def _line_payload(
     is one of ``order_lines``.
     """
     item_id = str(row["item"])
+    info = items.get(item_id)
     payload: dict[str, Any] = {
-        "item": names.get(item_id, item_id),
+        "item": info.item_name if info is not None else item_id,
         "item_id": item_id,
         "qty": str(row["qty"]),
         "rate": str(row.get("rate") or 0),
     }
+    # A unit too long for an invoice stays off it; a hint says so.
+    if info is not None and info.uom and len(info.uom) <= UNIT_LIMIT:
+        payload["uom"] = info.uom
     # Shown on the invoice line, so the customer sees what the order promised.
     if row["discount_percent"]:
         payload["discount_percent"] = str(row["discount_percent"])
@@ -315,7 +324,7 @@ async def _make_invoice(
         party_id=party_id,
         services=engine.services,
     )
-    names = await item_names(
+    items = await item_infos(
         tx.connection,
         tenant_id=engine.tenant_id,
         item_ids=[row["item"] for row in chosen],
@@ -332,6 +341,7 @@ async def _make_invoice(
         values[spec.order_header_field] = str(order_id)
     else:
         values[document.header_field] = str(source_id)
+        values["delivery_date"] = _source_date(source, spec.date_field)
         # Whoever may not read the order gets an invoice that does not name it.
         # The delivery or receipt line alone counts against the order as well.
         if await _readable(engine, spec.order_key, {str(order_id)}):
@@ -341,7 +351,7 @@ async def _make_invoice(
                 spec.order_line_key,
                 {str(row["linked_order"]) for row in chosen if row.get("linked_order")},
             )
-    values["lines"] = [_line_payload(spec, row, names, order_lines) for row in chosen]
+    values["lines"] = [_line_payload(spec, row, items, order_lines) for row in chosen]
     if party_id is not None:
         values[spec.party_id_field] = str(party_id)
     if body.due_date is not None:
@@ -397,6 +407,92 @@ async def get_base_currency(
         source=found.source,
         company=found.company,
         ledger_has_entries=await ledger_has_entries(tx.connection, tenant_id=engine.tenant_id),
+    )
+
+
+class HintOut(BaseModel):
+    """One hint about a draft: a catalog key and what its text names."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    code: str
+    params: dict[str, str] = Field(default_factory=dict)
+
+
+class DraftHintsResponse(BaseModel):
+    """What a draft invoice lacks; nothing of it stops the submit."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    hints: list[HintOut]
+
+
+@router.get(
+    "/sales-invoices/{invoice_id}/hints",
+    response_model=DraftHintsResponse,
+    summary="What a draft sales invoice still lacks",
+    operation_id="invoicing_sales_invoice_hints",
+    responses={
+        403: {"description": "No read grant on sales invoices"},
+        404: {"description": "Unknown invoice in this tenant"},
+    },
+)
+async def get_sales_invoice_hints(
+    invoice_id: UUID,
+    ctx: Annotated[RequestContext, Depends(require_permission(SALES_INVOICE, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> DraftHintsResponse:
+    """Hints on a draft (missing address, tax number); none once it is submitted."""
+    engine = _engine(ctx, tx, registries)
+    invoice = await read_document(engine, SALES_INVOICE, invoice_id)
+    if int(invoice["docstatus"]) != 0:
+        return DraftHintsResponse(hints=[])
+    return DraftHintsResponse(
+        hints=[
+            HintOut(code=hint.code, params=dict(hint.params))
+            for hint in await draft_hints(engine, invoice)
+        ]
+    )
+
+
+class BillingDetailsResponse(BaseModel):
+    """What a new sales invoice takes over from a customer record."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    customer: str | None
+    tax_number: str | None
+    party_address_line1: str | None
+    party_address_line2: str | None
+    party_postal_code: str | None
+    party_city: str | None
+    party_address_country: str | None
+
+
+@router.get(
+    "/customers/{customer_id}/billing-details",
+    response_model=BillingDetailsResponse,
+    summary="The details an invoice takes over from a customer",
+    operation_id="invoicing_customer_billing_details",
+    responses={
+        403: {"description": "No read grant on sales invoices"},
+        404: {"description": "Unknown customer, one you may not read, or CRM is not enabled"},
+    },
+)
+async def get_billing_details(
+    customer_id: UUID,
+    ctx: Annotated[RequestContext, Depends(require_permission(SALES_INVOICE, "read"))],
+    tx: TransactionContext,
+    registries: RegistriesContext,
+) -> BillingDetailsResponse:
+    """For the form: what choosing this customer fills in, before anything is saved."""
+    engine = _engine(ctx, tx, registries)
+    record = await customer_record(engine, engine.features, engine.services, customer_id)
+    if record is None:
+        raise errors.NotFound(f"Unknown customer {customer_id}")
+    return BillingDetailsResponse(
+        customer=record.name, tax_number=record.tax_id, **invoice_address(record)[0]
     )
 
 

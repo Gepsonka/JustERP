@@ -83,7 +83,9 @@ tenant-enabled country pack (for example Hungary). Consumed today:
 - the suggested tax provider while Tax Settings has no explicit choice
   (an auto-created row stores an empty provider; saving `simple` makes it
   explicit and wins);
-- the web Company country picker and invoice tax-number hint.
+- the web Company country picker and invoice tax-number hint;
+- the hint on the [Company](./company.md) form when its tax number is missing or
+  malformed.
 
 CLDR supplies date/number formats and the first weekday. Address and
 fiscal-year shapes remain module-local; they are not part of the kernel

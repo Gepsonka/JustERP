@@ -206,6 +206,14 @@ async function installBackend(page: Page, current: SourceCase): Promise<void> {
       }),
     );
   }
+  await page.route("**/api/v1/invoicing/sales-invoices/*/hints", async (route) =>
+    json(route, 200, {
+      hints: [
+        { code: "invoicing.hint.tax_number", params: { number: "12345676-2-41" } },
+        { code: "invoicing.hint.no_address", params: {} },
+      ],
+    }),
+  );
   await stubEmptyActivity(page);
   await stubFeatureVerdicts(page, [
     ...KERNEL_FEATURES_ON,
@@ -239,6 +247,9 @@ test.describe("invoice from a source document", () => {
 
       await page.waitForURL(new RegExp(`/app/${item.invoiceEntity}/${item.invoiceId}$`));
       await expect(page.getByRole("heading", { name: item.invoiceName })).toBeVisible();
+      // Only a sales invoice says what it still lacks about the customer.
+      const hint = page.getByText("The customer has the tax number 12345676-2-41");
+      await expect(hint).toHaveCount(item.invoiceEntity === SALES_INVOICE ? 1 : 0);
     });
   }
 });

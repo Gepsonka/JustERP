@@ -4,8 +4,13 @@
  * that carries an `Idempotency-Key`: sent again with the same key and content
  * it gets that answer, and with the same key and other content it is refused.
  * So one key per thing somebody wants done is enough to never do it twice.
+ *
+ * An answer is not kept once one of its records was anonymized (issue #550).
+ * The API then says only that the write went through, and which records it
+ * was about; those are read as they are now.
  */
 import { ApiError, newIdempotencyKey } from "./api-client.js";
+import type { RecordRef } from "./types.js";
 
 /** Whether an error leaves open if the write took effect: no answer that makes sense, or a server in trouble. */
 export function isOutcomeUnknown(caught: unknown): boolean {
@@ -50,6 +55,16 @@ function isKeyUsed(caught: unknown): boolean {
   );
 }
 
+/** The API's word that the write went through before, and that the answer to it is no longer kept. */
+export function isAnswerGone(caught: unknown): boolean {
+  return caught instanceof ApiError && caught.status === 410;
+}
+
+/** The record that a write was about, or that it made. */
+export function recordOf(gone: unknown): RecordRef | null {
+  return gone instanceof ApiError ? (gone.details?.records?.[0] ?? null) : null;
+}
+
 /**
  * A repeated write failed too, in a way that says nothing about the attempt
  * before it (a 503, say): that one may still have gone through.
@@ -76,6 +91,10 @@ export class WentThroughOutOfSight<Content> extends ApiError {
   }
 }
 
+function isSame(one: unknown, other: unknown): boolean {
+  return JSON.stringify(one) === JSON.stringify(other);
+}
+
 export interface RepeatSafeAnswer<Content, Answer> {
   answer: Answer;
   /** What the answer belongs to, if an earlier attempt with other content had gone through. */
@@ -89,8 +108,15 @@ export class RepeatSafeWrite<Content, Answer> {
   private unanswered: Content[] = [];
   private open = false;
 
-  /** `send` must make the same request of the same content and key every time. */
-  constructor(private readonly send: (content: Content, key: string) => Promise<Answer>) {}
+  /**
+   * `send` must make the same request of the same content and key every time.
+   * `read` gives what stands for an answer that is no longer kept, from the
+   * record that the write was about.
+   */
+  constructor(
+    private readonly send: (content: Content, key: string) => Promise<Answer>,
+    private readonly read: (record: RecordRef) => Promise<Answer>,
+  ) {}
 
   /** Something was sent, and nobody knows whether it took effect. */
   get isOpen(): boolean {
@@ -102,13 +128,22 @@ export class RepeatSafeWrite<Content, Answer> {
     return this.open ? (this.unanswered.at(-1) ?? null) : null;
   }
 
-  /** Every failure that leaves the outcome open is one that {@link isAnswerMissing} knows. */
+  /**
+   * Every failure that leaves the outcome open is one that {@link isAnswerMissing}
+   * knows. One that {@link isAnswerGone} knows says that an earlier attempt with
+   * other content went through; this content did not, and never will with this key.
+   */
   async run(content: Content): Promise<RepeatSafeAnswer<Content, Answer>> {
     try {
       return { answer: this.done(await this.attempt(content)), earlier: null };
     } catch (caught) {
+      if (isAnswerGone(caught)) {
+        return { answer: await this.readInstead(content, caught), earlier: null };
+      }
       if (!isKeyUsed(caught)) throw caught;
-      const { answer, sent } = await this.settle();
+      const { answer, sent } = await this.findSent((_sent, gone) => {
+        throw gone;
+      });
       return { answer, earlier: sent };
     }
   }
@@ -136,10 +171,40 @@ export class RepeatSafeWrite<Content, Answer> {
       this.open = false;
       if (caught instanceof ApiError && caught.details?.went_through === true) {
         // The key stays: whatever is sent next, this is not done a second time.
-        throw new WentThroughOutOfSight(caught, content);
+        throw new WentThroughOutOfSight(caught, await this.whatWentThrough(content));
       }
       // The key was free, so nothing had been done with it.
       throw caught;
+    }
+  }
+
+  /**
+   * The API compares the content with what went through only while it keeps the
+   * answer. If it does, it refuses the other content that was sent; if not, the
+   * earlier one counts, so that nobody hears of later text that it was saved.
+   */
+  private async whatWentThrough(content: Content): Promise<Content> {
+    const other = [...this.unanswered].reverse().find((sent) => !isSame(sent, content));
+    if (other === undefined) return content;
+    const isCompared = await this.send(other, this.key).then(() => false, isKeyUsed);
+    return isCompared ? content : other;
+  }
+
+  private async readInstead(content: Content, gone: unknown): Promise<Answer> {
+    const record = recordOf(gone);
+    // Nobody can tell any more which of several contents it was.
+    if (record === null || this.unanswered.some((sent) => !isSame(sent, content))) {
+      throw gone;
+    }
+    try {
+      return this.done(await this.read(record));
+    } catch (caught) {
+      // The next attempt is told the same and reads again.
+      if (isAnswerMissing(caught)) this.open = true;
+      if (!(caught instanceof ApiError && [403, 404].includes(caught.status))) throw caught;
+      // The right to read went just now.
+      const { message } = gone as ApiError;
+      throw new WentThroughOutOfSight(new ApiError(caught.status, message), content);
     }
   }
 
@@ -148,12 +213,20 @@ export class RepeatSafeWrite<Content, Answer> {
    * nothing new any more. If none had gone through, the last one is made now;
    * an error is the API's answer to that.
    */
-  async settle(): Promise<{ answer: Answer; sent: Content }> {
+  settle(): Promise<{ answer: Answer; sent: Content }> {
+    return this.findSent((sent, gone) => this.readInstead(sent, gone));
+  }
+
+  /** `instead` gives what stands for an answer that is no longer kept. */
+  private async findSent(
+    instead: (sent: Content, gone: unknown) => Promise<Answer>,
+  ): Promise<{ answer: Answer; sent: Content }> {
     let refused: unknown = new Error("Nothing was sent that waits for an answer");
     for (const sent of [...this.unanswered].reverse()) {
       try {
         return { answer: this.done(await this.attempt(sent)), sent };
       } catch (caught) {
+        if (isAnswerGone(caught)) return { answer: await instead(sent, caught), sent };
         if (!isKeyUsed(caught)) throw caught;
         refused = caught;
       }
@@ -173,12 +246,6 @@ interface Change<Content> {
   version: number;
 }
 
-/** The caller of an update knows its content only. */
-function withoutVersion(caught: unknown): never {
-  if (!(caught instanceof WentThroughOutOfSight)) throw caught;
-  throw new WentThroughOutOfSight(caught, (caught.sent as Change<unknown>).content);
-}
-
 /**
  * Changes to one record, each made to a version of it. After a lost answer the
  * API tells whether that change went through. If so, the next one goes on top
@@ -190,9 +257,18 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
   /** What this user's own change made of the record, when only the answer to it was found later. */
   private ownVersion = 0;
 
-  /** `send` must make the same request of the same content, version and key every time. */
-  constructor(send: (content: Content, version: number, key: string) => Promise<Stored>) {
-    this.write = new RepeatSafeWrite(({ content, version }, key) => send(content, version, key));
+  /**
+   * `send` must make the same request of the same content, version and key every
+   * time, and `read` gives the record as it is now.
+   */
+  constructor(
+    send: (content: Content, version: number, key: string) => Promise<Stored>,
+    read: () => Promise<Stored>,
+  ) {
+    this.write = new RepeatSafeWrite(
+      ({ content, version }, key) => send(content, version, key),
+      read,
+    );
   }
 
   /** A change was sent, and nobody knows whether it took effect. */
@@ -207,7 +283,7 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
 
   /** {@link RepeatSafeWrite.settle}: the stored record, and the change that made it. */
   async settle(): Promise<{ stored: Stored; sent: Content }> {
-    const { answer, sent } = await this.write.settle().catch(withoutVersion);
+    const { answer, sent } = await this.write.settle().catch(this.refused);
     this.ownVersion = Number(answer.version);
     return { stored: answer, sent: sent.content };
   }
@@ -227,12 +303,24 @@ export class RepeatSafeUpdate<Content, Stored extends { version?: unknown }> {
     const base = Math.max(version, this.ownVersion);
     const { answer, earlier } = await this.write
       .run({ content, version: base })
-      .catch(withoutVersion);
+      .catch(this.refused);
     if (earlier === null) return answer;
     this.ownVersion = Number(answer.version);
     const rest = onFound(answer, earlier.content);
     return rest === null ? answer : await this.run(rest, version, onFound);
   }
+
+  /** An error of a write, in the words of the caller. */
+  private readonly refused = (caught: unknown): never => {
+    if (caught instanceof WentThroughOutOfSight) {
+      throw new WentThroughOutOfSight(caught, (caught.sent as Change<Content>).content);
+    }
+    if (!isAnswerGone(caught)) throw caught;
+    // The record was anonymized after an earlier change. What was typed since
+    // may hold what was erased, so it must not go on top.
+    this.forget();
+    throw new ApiError(409, "The record was changed since");
+  };
 
   /** The caller has taken over the record as it is stored. */
   forget(): void {

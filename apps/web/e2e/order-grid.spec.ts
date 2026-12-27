@@ -2,6 +2,7 @@
  * Entering order lines on a desktop screen with the keyboard alone
  * (issue #414): items by name, five rows, one corrected, one removed, saved.
  */
+import { readFileSync } from "node:fs";
 import type { Locator, Page } from "@playwright/test";
 import { ITEM, ORDER, orderFormView, orderMeta } from "../src/test/orderFixtures.js";
 import { expect, test } from "./hermetic.js";
@@ -296,6 +297,35 @@ const FONTS = [
   "letter-spacing: -0.05em !important",
 ];
 
+/** The totals of a real sales order, under the names that it has in `language`. */
+async function installSalesTotals(page: Page, language: string): Promise<string[]> {
+  const catalog = new URL(
+    `../../../modules/sales/src/erp_sales/i18n/${language}.json`,
+    import.meta.url,
+  );
+  const texts = JSON.parse(readFileSync(catalog, "utf8")) as Record<string, string>;
+  const names = ["subtotal", "discount_total", "tax_total", "grand_total"];
+  const totals = names.map((name) => {
+    const label = texts[`sales.SalesOrder.fields.${name}.label`];
+    if (label === undefined) throw new Error(`no ${language} label for ${name}`);
+    return { name, type: "currency", label };
+  });
+  const fields = [...orderMeta.fields.filter(({ name }) => !names.includes(name)), ...totals];
+  const section = {
+    section: { id: "sec_totals", label: "Totals" },
+    children: names.map((name) => ({ field: { id: `f_${name}`, field: name } })),
+  };
+  await page.route(`**/api/v1/meta/${ORDER}`, (route) =>
+    route.fulfill({ json: { ...orderMeta, fields } }),
+  );
+  await page.route(`**/api/v1/meta/${ORDER}/views/form**`, (route) =>
+    route.fulfill({
+      json: { ...orderFormView, layout: [...orderFormView.layout.slice(0, -1), section] },
+    }),
+  );
+  return totals.map(({ label }) => label);
+}
+
 /**
  * What of the totals somebody does not see where it belongs: a box that sticks
  * out of its place, a text that leaves the card, or one that covers another.
@@ -358,13 +388,15 @@ test.describe("on a tablet", () => {
     test(`large text keeps the totals in their card and the year whole (${language})`, async ({
       page,
     }) => {
-      await installOrders(page, "light", { signedIn: true });
+      const backend = await installOrders(page, "light", { signedIn: true });
+      Object.assign(backend.orders[0] ?? {}, { subtotal: "1024.90", discount_total: "12.50" });
+      const labels = await installSalesTotals(page, language);
       await speak(page, language);
       await page.goto(`/app/${ORDER}/order-1`);
       const totals = page.getByRole("region", {
         name: language === "hu" ? "Összesítés" : "Totals",
       });
-      await expect(totals).toBeVisible();
+      await expect(totals.locator("dt")).toHaveText(labels);
       await page.addStyleTag({ content: "html { font-size: 200% }" });
       const date = page.getByRole("button", { name: "Order date" }).first();
       // Every system has its own fonts, wider or narrower than those here.

@@ -44,6 +44,11 @@ fields:
     in_list_view: true
     in_filter: true
 
+  - name: delivery_date
+    type: date
+    label: Receipt date
+    description: Date of supply; a conversion takes it from the purchase receipt
+
   - name: currency_code
     type: data
     label: Currency
@@ -78,6 +83,27 @@ fields:
     type: data
     label: Tax number
     description: Party VAT/tax registration number shown on the invoice
+
+  - name: party_address_line1
+    type: data
+    label: Address line 1
+
+  - name: party_address_line2
+    type: data
+    label: Address line 2
+
+  - name: party_postal_code
+    type: data
+    label: Postal code
+
+  - name: party_city
+    type: data
+    label: City
+
+  - name: party_address_country
+    type: data
+    label: Address country
+    description: Country of the supplier's address; the party country decides the tax
 
   - name: tax_status
     type: select
@@ -150,6 +176,14 @@ fields:
     read_only: true
     column: { default: 0 }
 
+  - name: base_tax_total
+    type: currency
+    label: Tax total in base currency
+    description: Tax as posted to the ledger; only when the invoice is in another currency
+    depends_on: doc.base_tax_total
+    options: { currency_field: base_currency }
+    read_only: true
+
   - name: grand_total
     type: currency
     label: Grand total
@@ -170,6 +204,87 @@ fields:
     in_list_view: true
     in_filter: true
     column: { default: 0 }
+
+  # The company as it was when the invoice was submitted (issue #527): written
+  # by the submit, never by a client, and frozen with the document.
+  - name: company_id
+    type: data
+    label: Company id
+    description: The company the details were copied from
+    read_only: true
+    column: { type: uuid }
+
+  - name: company_name
+    type: data
+    label: Company name
+    depends_on: doc.company_name
+    read_only: true
+
+  - name: company_address_line1
+    type: data
+    label: Company address line 1
+    depends_on: doc.company_address_line1
+    read_only: true
+
+  - name: company_address_line2
+    type: data
+    label: Company address line 2
+    depends_on: doc.company_address_line2
+    read_only: true
+
+  - name: company_postal_code
+    type: data
+    label: Company postal code
+    depends_on: doc.company_postal_code
+    read_only: true
+
+  - name: company_city
+    type: data
+    label: Company city
+    depends_on: doc.company_city
+    read_only: true
+
+  - name: company_country
+    type: data
+    label: Company country
+    depends_on: doc.company_country
+    read_only: true
+
+  - name: company_tax_id
+    type: data
+    label: Company tax number
+    depends_on: doc.company_tax_id
+    read_only: true
+
+  - name: company_vat_id
+    type: data
+    label: Company VAT ID
+    depends_on: doc.company_vat_id
+    read_only: true
+
+  - name: company_registration_number
+    type: data
+    label: Company registration number
+    depends_on: doc.company_registration_number
+    read_only: true
+
+  - name: company_email
+    type: data
+    label: Company email
+    depends_on: doc.company_email
+    read_only: true
+
+  - name: company_phone
+    type: data
+    label: Company phone
+    depends_on: doc.company_phone
+    read_only: true
+
+  - name: company_website
+    type: data
+    label: Company website
+    depends_on: doc.company_website
+    read_only: true
 
   - name: remarks
     type: text
@@ -193,6 +308,18 @@ checks:
     expression: >-
       outstanding_amount >= 0 AND outstanding_amount <= grand_total
       AND outstanding_amount < 10000000000000000
+  - name: ck_purchase_invoice_party_address_line1_length
+    expression: char_length(party_address_line1) <= 200
+  - name: ck_purchase_invoice_party_address_line2_length
+    expression: char_length(party_address_line2) <= 200
+  - name: ck_purchase_invoice_party_postal_code_length
+    expression: char_length(party_postal_code) <= 20
+  - name: ck_purchase_invoice_party_city_length
+    expression: char_length(party_city) <= 100
+  - name: ck_purchase_invoice_party_address_country_length
+    expression: char_length(party_address_country) <= 100
+  - name: ck_purchase_invoice_base_tax_total
+    expression: base_tax_total >= 0 AND base_tax_total < 10000000000000000
 
 indexes:
   - name: ix_purchase_invoice_posting_date

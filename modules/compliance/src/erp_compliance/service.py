@@ -91,6 +91,11 @@ EXCLUDED_TABLES: tuple[tuple[str, str, str], ...] = (
         "webhook_subscription",
         "may carry signing secrets in its custom payload",
     ),
+    (
+        "core",
+        "idempotency_key",
+        "answers kept 7 days for repeated requests: copies of records that are in the export",
+    ),
     ("events", "outbox", "transient queue, not tenant data at rest"),
     ("events", "schedule_state", "transient worker state"),
     ("core", "platform_job", "platform-global operator surface, not tenant data"),

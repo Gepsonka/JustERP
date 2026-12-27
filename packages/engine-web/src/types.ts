@@ -232,7 +232,14 @@ export interface ConflictDetails {
   field?: string;
   /** With the 403 or 404 for a repeated write: it took effect, and its record is out of reach now. */
   went_through?: boolean;
+  /** With a 410 to a repeated write: what the answer held that is no longer kept. */
+  records?: RecordRef[];
   [key: string]: unknown;
+}
+
+export interface RecordRef {
+  entity: string;
+  id: string;
 }
 
 /** One tenant custom field from `GET /api/v1/meta/{entity}/custom-fields` (#13). */

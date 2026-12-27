@@ -328,11 +328,11 @@
         }
       },
       "same_again": {
-        "status": 404,
+        "status": 403,
         "body": {
-          "type": "not_found",
-          "title": "Not found",
-          "status": 404,
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
           "detail": "This went through the first time and was not done again, but you can no longer open the record.",
           "details": {
             "went_through": true
@@ -411,6 +411,131 @@
         "details": {
           "entity": "{entity}",
           "right": "create"
+        }
+      }
+    }
+  },
+  "gone": {
+    "none": {
+      "same_again": {
+        "status": 410,
+        "body": {
+          "type": "answer_gone",
+          "title": "Already done",
+          "status": 410,
+          "detail": "This went through the first time and was not done again. Its answer is no longer kept.",
+          "details": {
+            "records": [
+              {
+                "entity": "{entity}",
+                "id": "{record}"
+              }
+            ]
+          }
+        }
+      },
+      "other_with_the_key": {
+        "status": 410,
+        "body": {
+          "type": "answer_gone",
+          "title": "Already done",
+          "status": 410,
+          "detail": "This went through the first time and was not done again. Its answer is no longer kept.",
+          "details": {
+            "records": [
+              {
+                "entity": "{entity}",
+                "id": "{record}"
+              }
+            ]
+          }
+        }
+      },
+      "change_of_the_version_it_made": {
+        "status": 409,
+        "body": {
+          "type": "conflict",
+          "title": "Conflict",
+          "status": 409,
+          "detail": "This record changed since you opened it. Reload and try again.",
+          "errors": [],
+          "details": {
+            "current_version": 4
+          }
+        }
+      }
+    },
+    "hidden": {
+      "same_again": {
+        "status": 404,
+        "body": {
+          "type": "not_found",
+          "title": "Not found",
+          "status": 404,
+          "detail": "This went through the first time and was not done again, but you can no longer open the record.",
+          "details": {
+            "went_through": true
+          }
+        }
+      },
+      "other_with_the_key": {
+        "status": 404,
+        "body": {
+          "type": "not_found",
+          "title": "Not found",
+          "status": 404,
+          "detail": "This went through the first time and was not done again, but you can no longer open the record.",
+          "details": {
+            "went_through": true
+          }
+        }
+      },
+      "change_of_the_version_it_made": {
+        "status": 404,
+        "body": {
+          "type": "not_found",
+          "title": "Not found",
+          "status": 404,
+          "detail": "Not found."
+        }
+      }
+    },
+    "closed": {
+      "same_again": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "This went through the first time and was not done again, but you can no longer open the record.",
+          "details": {
+            "went_through": true
+          }
+        }
+      },
+      "other_with_the_key": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "This went through the first time and was not done again, but you can no longer open the record.",
+          "details": {
+            "went_through": true
+          }
+        }
+      },
+      "change_of_the_version_it_made": {
+        "status": 403,
+        "body": {
+          "type": "forbidden",
+          "title": "Forbidden",
+          "status": 403,
+          "detail": "You do not have write access to {entity}.",
+          "details": {
+            "entity": "{entity}",
+            "right": "write"
+          }
         }
       }
     }

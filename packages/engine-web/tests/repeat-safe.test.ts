@@ -1,17 +1,26 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../src/api-client.js";
 import {
+  isAnswerGone,
   isAnswerMissing,
   isOutcomeUnknown,
+  isVersionConflict,
+  recordOf,
   RepeatSafeUpdate,
   RepeatSafeWrite,
   StillUnanswered,
   WentThroughOutOfSight,
 } from "../src/repeat-safe.js";
+import type { RecordRef } from "../src/types.js";
 
 const LOST = new TypeError("Failed to fetch");
 const REFUSED = new ApiError(400, "invalid");
 const TROUBLE = new ApiError(500, "trouble");
+
+/** The API's answer to a repeated write whose first answer it no longer keeps. */
+function gone(id: string): ApiError {
+  return new ApiError(410, "gone", { details: { records: [{ entity: "test.Order", id }] } });
+}
 
 /**
  * The API's rules for keys. `fate` says what happens to each attempt: an
@@ -22,11 +31,13 @@ function server(...fate: (Error | "lost" | "fine")[]) {
   const records: string[] = [];
   const keys: string[] = [];
   const stored = new Map<string, { content: string; record: number }>();
+  let anonymized = false;
   const send = (content: string, key: string): Promise<number> => {
     const next = fate.shift() ?? "fine";
     keys.push(key);
     if (next instanceof Error) return Promise.reject(next);
     const before = stored.get(key);
+    if (before !== undefined && anonymized) return Promise.reject(gone("rec-1"));
     if (before !== undefined && before.content !== content) {
       const fieldErrors = [{ field: "Idempotency-Key", message: "used" }];
       return Promise.reject(new ApiError(422, "used", { fieldErrors }));
@@ -35,7 +46,14 @@ function server(...fate: (Error | "lost" | "fine")[]) {
     stored.set(key, { content, record });
     return next === "lost" ? Promise.reject(LOST) : Promise.resolve(record);
   };
-  return { records, keys, write: new RepeatSafeWrite(send) };
+  /** Reads fail as writes do; a record is read as 100 plus its number. */
+  const read = ({ id }: RecordRef): Promise<number> => {
+    const next = fate.shift() ?? "fine";
+    if (next instanceof Error) return Promise.reject(next);
+    return Promise.resolve(100 + Number(id.slice(4)));
+  };
+  const write = new RepeatSafeWrite(send, read);
+  return { records, keys, write, anonymize: () => (anonymized = true) };
 }
 
 describe("RepeatSafeWrite", () => {
@@ -130,6 +148,46 @@ describe("settling what is open, without sending anything new", () => {
   });
 });
 
+describe("an answer that is no longer kept", () => {
+  it("is replaced by the record as it is now", async () => {
+    const { records, keys, write, anonymize } = server("lost");
+    await expect(write.run("a")).rejects.toBe(LOST);
+    anonymize();
+    expect(await write.run("a")).toEqual({ answer: 101, earlier: null });
+    expect(records).toEqual(["a"]);
+    // That was it: what comes next is another record.
+    await write.run("b");
+    expect(records).toEqual(["a", "b"]);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("is asked for again when the record could not be read", async () => {
+    const { records, write, anonymize } = server("lost", "fine", LOST);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    anonymize();
+    await expect(write.run("a")).rejects.toBe(LOST);
+    expect(write.isOpen).toBe(true);
+    expect(await write.run("a")).toEqual({ answer: 101, earlier: null });
+    expect(records).toEqual(["a"]);
+  });
+
+  it("does not stand for other content, and never makes a second record", async () => {
+    const { records, write, anonymize } = server("lost");
+    await expect(write.run("a")).rejects.toBe(LOST);
+    anonymize();
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      const caught = await write.run("b").catch((error: unknown) => error);
+      expect(isAnswerGone(caught) && recordOf(caught)).toEqual({
+        entity: "test.Order",
+        id: "rec-1",
+      });
+      expect(isAnswerMissing(caught)).toBe(false);
+    }
+    expect(write.isOpen).toBe(false);
+    expect(records).toEqual(["a"]);
+  });
+});
+
 describe("a question that is open", () => {
   const UNAVAILABLE = new ApiError(503, "x");
 
@@ -176,13 +234,62 @@ describe("a write that went through, with its record out of sight", () => {
   const used = () =>
     new ApiError(422, "used", { fieldErrors: [{ field: "Idempotency-Key", message: "used" }] });
 
+  const readNothing = (): Promise<number> => Promise.reject(TROUBLE);
+
+  /** After two attempts without an answer; `kept` is what went through, unless that was emptied. */
+  function twice(kept: string | null) {
+    let calls = 0;
+    return new RepeatSafeWrite<string, number>((content) => {
+      if ((calls += 1) <= 2) return Promise.reject(LOST);
+      return Promise.reject(kept === null || content === kept ? refusal() : used());
+    }, readNothing);
+  }
+
+  it.each([
+    { kept: "a", sent: "a" },
+    { kept: "b", sent: "b" },
+    // The API compares nothing any more: text typed later is never called saved.
+    { kept: null, sent: "a" },
+  ])("knows which of two attempts it was, with $kept kept", async ({ kept, sent }) => {
+    const write = twice(kept);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toMatchObject({ status: 404, sent });
+    await expect(write.settle()).rejects.toMatchObject({ status: 404, sent });
+  });
+
+  it("does not take new content for what went through when the answer is emptied", async () => {
+    let calls = 0;
+    const write = new RepeatSafeWrite<string, number>(
+      () => Promise.reject((calls += 1) === 1 ? LOST : refusal()),
+      readNothing,
+    );
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.run("b")).rejects.toMatchObject({ status: 404, sent: "a" });
+  });
+
+  it.each([403, 404])(
+    "also when the record is refused (%s) in place of the answer",
+    async (status) => {
+      let calls = 0;
+      const write = new RepeatSafeWrite<string, number>(
+        () => Promise.reject((calls += 1) === 1 ? LOST : gone("rec-1")),
+        () => Promise.reject(new ApiError(status, "no")),
+      );
+      await expect(write.run("a")).rejects.toBe(LOST);
+      const caught: unknown = await write.run("a").catch((error: unknown) => error);
+      expect(caught).toBeInstanceOf(WentThroughOutOfSight);
+      expect(caught).toMatchObject({ status, message: "gone", sent: "a" });
+    },
+  );
+
   it("says what went through, and stays the same write", async () => {
     const keys = new Set<string>();
     const write = new RepeatSafeWrite((content: string, key: string): Promise<number> => {
       const isFirst = keys.size === 0;
       keys.add(key);
       return Promise.reject(isFirst ? LOST : content === "a" ? refusal() : used());
-    });
+    }, readNothing);
     await expect(write.run("a")).rejects.toBe(LOST);
     for (const content of ["a", "b", "b"]) {
       const caught: unknown = await write.run(content).catch((error: unknown) => error);
@@ -194,8 +301,9 @@ describe("a write that went through, with its record out of sight", () => {
 
   it("names the content of a change, without its version", async () => {
     let calls = 0;
-    const update = new RepeatSafeUpdate<string, { version: number }>(() =>
-      Promise.reject((calls += 1) === 1 ? LOST : refusal()),
+    const update = new RepeatSafeUpdate<string, { version: number }>(
+      () => Promise.reject((calls += 1) === 1 ? LOST : refusal()),
+      () => Promise.reject(TROUBLE),
     );
     await expect(update.run("a", 1)).rejects.toBe(LOST);
     await expect(update.settle()).rejects.toMatchObject({ sent: "a" });
@@ -207,18 +315,22 @@ describe("RepeatSafeUpdate", () => {
   const CONFLICT = new ApiError(409, "changed");
 
   /** One record with its version, the API's rules for keys, and what happens to each change. */
-  function record(...fate: (Error | "lost" | "fine")[]) {
+  function record(...fate: (Error | "lost" | "fine" | "fine, then anonymized")[]) {
     const stored = { version: 1, content: "" };
     const answers = new Map<string, { sent: string; answer: typeof stored }>();
     const change = (content: string): void => {
       // Totals over rows move the version once more.
       Object.assign(stored, { version: stored.version + 2, content });
     };
-    const update = new RepeatSafeUpdate<string, typeof stored>((content, version, key) => {
+    let anonymized = false;
+    const send = (content: string, version: number, key: string): Promise<typeof stored> => {
       const next = fate.shift() ?? "fine";
       if (next instanceof Error) return Promise.reject(next);
       const sent = JSON.stringify([content, version]);
       const before = answers.get(key);
+      const isGone = anonymized;
+      if (next === "fine, then anonymized") anonymize();
+      if (before !== undefined && isGone) return Promise.reject(gone("rec-1"));
       if (before !== undefined && before.sent !== sent) {
         const fieldErrors = [{ field: "Idempotency-Key", message: "used" }];
         return Promise.reject(new ApiError(422, "used", { fieldErrors }));
@@ -229,8 +341,13 @@ describe("RepeatSafeUpdate", () => {
         answers.set(key, { sent, answer: { ...stored } });
       }
       return next === "lost" ? Promise.reject(LOST) : Promise.resolve(answers.get(key)!.answer);
-    });
-    return { stored, update, other: () => change("theirs") };
+    };
+    const update = new RepeatSafeUpdate(send, () => Promise.resolve({ ...stored }));
+    function anonymize(): void {
+      anonymized = true;
+      change("erased");
+    }
+    return { stored, update, other: () => change("theirs"), anonymize };
   }
 
   it("goes on from its own change, also when several answers in a row get lost", async () => {
@@ -292,6 +409,36 @@ describe("RepeatSafeUpdate", () => {
     expect(await update.run("b", 1)).toEqual({ version: 5, content: "b" });
   });
 
+  it("settles with the record as it is now when the answer is no longer kept", async () => {
+    const { update, anonymize } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    anonymize();
+    expect(await update.settle()).toEqual({ stored: { version: 5, content: "erased" }, sent: "a" });
+  });
+
+  it("does not settle for one of several changes when the answer is no longer kept", async () => {
+    const { stored, update, anonymize } = record("lost", LOST);
+    for (const content of ["a", "b"]) await expect(update.run(content, 1)).rejects.toBe(LOST);
+    anonymize();
+    const caught = await update.settle().catch((error: unknown) => error);
+    expect(isVersionConflict(caught)).toBe(true);
+    expect(stored.content).toBe("erased");
+  });
+
+  it("puts nothing on top when the answer goes while it is looked for", async () => {
+    // "b" is refused for its key; then "a" is asked for, and its answer is gone.
+    const { stored, update } = record("lost", "fine, then anonymized");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    const found: unknown[] = [];
+    const run = update.run("b", 1, (answer) => {
+      found.push(answer);
+      return "b";
+    });
+    expect(isVersionConflict(await run.catch((error: unknown) => error))).toBe(true);
+    expect(found).toEqual([]);
+    expect(stored).toEqual({ version: 5, content: "erased" });
+  });
+
   it("does not take somebody else's change for its own", async () => {
     const { stored, update, other } = record(LOST);
     await expect(update.run("a", 1)).rejects.toBe(LOST);
@@ -307,6 +454,23 @@ describe("RepeatSafeUpdate", () => {
     other();
     await expect(update.run("b", 1)).rejects.toBe(CONFLICT);
     expect(stored.content).toBe("theirs");
+  });
+
+  it("shows the record as it is once its answer is no longer kept", async () => {
+    const { update, anonymize } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    anonymize();
+    expect(await update.run("a", 1)).toEqual({ version: 5, content: "erased" });
+  });
+
+  it("never puts other content on top of a record that was anonymized", async () => {
+    const { stored, update, anonymize } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    anonymize();
+    const caught = await update.run("a and more", 1).catch((error: unknown) => error);
+    expect(isVersionConflict(caught)).toBe(true);
+    await expect(update.run("a and more", 1)).rejects.toBe(CONFLICT);
+    expect(stored.content).toBe("erased");
   });
 
   it("goes on from what the caller has seen since, if that is newer", async () => {

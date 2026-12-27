@@ -12,7 +12,12 @@ from __future__ import annotations
 from typing import Any
 
 from erp_core import errors
-from erp_core.countries import country_pack_feature, normalize_country_code, resolve_country_pack
+from erp_core.countries import (
+    COMPANY_DETAIL_LIMITS,
+    country_pack_feature,
+    normalize_country_code,
+    resolve_country_pack,
+)
 from erp_core.i18n.registry import canonical_tag, find_language
 from erp_core.tax import TaxProvider, provider_feature, provider_service_name
 from erp_core.tax.simple import SIMPLE_PROVIDER_CODE
@@ -99,6 +104,29 @@ def _time_zone(value: Any) -> str | None:
     return name or None
 
 
+def _normalize_details(doc: dict[str, Any]) -> None:
+    """Trim the optional details; a blank one is empty, a too long one refused."""
+    for field, limit in COMPANY_DETAIL_LIMITS.items():
+        if field not in doc:
+            continue
+        text = str(doc.get(field) or "").strip()
+        if len(text) > limit:
+            raise errors.ValidationError(
+                f"Invalid {COMPANY} document: {field} has more than {limit} characters",
+                field_errors=[
+                    {
+                        "field": field,
+                        "code": "too_long",
+                        "message": f"at most {limit} characters",
+                        "limit": str(limit),
+                    }
+                ],
+                code="too_long",
+                params={"limit": str(limit)},
+            )
+        doc[field] = text or None
+
+
 async def validate_company(doc: Any, *, services: Any, features: Any = None) -> None:
     """Normalize the kernel Company's country, language, currency and time zone (issue #64).
 
@@ -110,6 +138,7 @@ async def validate_company(doc: Any, *, services: Any, features: Any = None) -> 
     """
     if not isinstance(doc, dict):
         return
+    _normalize_details(doc)
     raw_country = doc.get("country")
     country: str | None = None
     if raw_country is not None and str(raw_country).strip():

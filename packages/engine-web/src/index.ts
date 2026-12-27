@@ -241,10 +241,12 @@ export {
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, createApiClient, newIdempotencyKey } from "./api-client.js";
 export {
+  isAnswerGone,
   isAnswerMissing,
   isOutcomeUnknown,
   isRetryableConflict,
   isVersionConflict,
+  recordOf,
   RepeatSafeUpdate,
   RepeatSafeWrite,
   StillUnanswered,
@@ -301,6 +303,7 @@ export type {
 export {
   callModuleRoute,
   connectModuleRequests,
+  connectRecordPages,
   fetchModuleRoute,
   MY_FILES_KEY,
   postOnce,

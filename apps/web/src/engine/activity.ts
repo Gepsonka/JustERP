@@ -1,6 +1,7 @@
 import {
   ApiError,
   activityKeys,
+  isAnswerGone,
   RepeatSafeWrite,
   useSessionStore,
   type CommentItem,
@@ -147,30 +148,40 @@ export interface CreateCommentInput {
 /**
  * Posts comments, each once. After a lost answer the earlier text may have been
  * posted too. It is there for everybody to read, so a text written since is a
- * comment of its own. The earlier one may have been edited or deleted by now:
- * then the answer to it is out of date, and `timeline.reload` gets the truth.
+ * comment of its own. The earlier one may have been edited or deleted by now, or
+ * the API no longer keeps the answer to it: `timeline.reload` gets the truth.
  */
 function commentPoster(
   entity: string,
   documentId: string,
   timeline: { add: (saved: CommentItem) => void; reload: () => void },
 ): (input: CreateCommentInput) => Promise<void> {
-  const write = new RepeatSafeWrite((input: CreateCommentInput, idempotencyKey) =>
-    getApi().createComment(
-      entity,
-      documentId,
-      { body: input.body, mentions: input.mentions.map((entry) => entry.id) },
-      { idempotencyKey },
-    ),
+  const write = new RepeatSafeWrite<CreateCommentInput, CommentItem | null>(
+    (input, idempotencyKey) =>
+      getApi().createComment(
+        entity,
+        documentId,
+        { body: input.body, mentions: input.mentions.map((entry) => entry.id) },
+        { idempotencyKey },
+      ),
+    // It may have been changed or deleted since: the timeline shows what there is.
+    () => Promise.resolve(null),
   );
-  const send = async (input: CreateCommentInput): Promise<CommentItem> => {
-    const { answer, earlier } = await write.run(input);
-    return earlier === null ? answer : await send(input);
+  const send = async (input: CreateCommentInput): Promise<CommentItem | null> => {
+    try {
+      const { answer, earlier } = await write.run(input);
+      if (earlier === null) return answer;
+    } catch (caught) {
+      if (!isAnswerGone(caught)) throw caught;
+      write.forget();
+    }
+    return await send(input);
   };
   return async function post(input) {
     const wasOpen = write.isOpen;
     try {
-      timeline.add(await send(input));
+      const saved = await send(input);
+      if (saved !== null) timeline.add(saved);
     } finally {
       if (wasOpen) timeline.reload();
     }

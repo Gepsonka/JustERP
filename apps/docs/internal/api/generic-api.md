@@ -55,6 +55,13 @@ a hidden document is a `404` like the document (`ARCHITECTURE.md` §15.3).
 | `GET /openapi.json`                                           | Global static document                 | `200`                             | Unchanged; not tenant scoped                                                                                                                                                                                                                        |
 | Reports / import / export                                     | `POST` reports/run, import/export jobs | Planned                           | Separate tickets; bulk above is not the large-set path                                                                                                                                                                                              |
 
+**A route that takes an `Idempotency-Key`** names the records in its answer when it
+stores it: `complete_for_request(..., records=records_in(entity, body))`. An
+anonymization finds the answer by these names and empties it
+(`erp_core.kernel.stored_answers`, issue #550). Pass none only if the answer can
+hold no personal data. An emptied answer is a `410` for whoever repeats the
+request; `readable_replay` and `require_kept` see to that.
+
 Filter DSL (`filters` query/body): operators `=`, `!=`, `<`, `<=`, `>`,
 `>=`, `in`, `not_in`, `like`, `is_null`, `between`, `descendant_of`,
 `ancestor_of`, with dot paths up to two joins (`customer.territory`, ...).
