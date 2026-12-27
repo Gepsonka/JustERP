@@ -39,6 +39,13 @@ fields:
     read_only: true
     column: { default: 0 }
 
+  - name: base_tax_amount
+    type: currency
+    label: Tax in base currency
+    description: Tax as posted to the ledger; only when the invoice is in another currency
+    options: { currency_field: parent.base_currency }
+    read_only: true
+
   - name: tax_account
     type: link
     target: accounting.Account
@@ -64,6 +71,8 @@ checks:
     expression: taxable_base >= 0 AND taxable_base < 10000000000000000
   - name: ck_purchase_invoice_tax_amount
     expression: tax_amount >= 0 AND tax_amount < 10000000000000000
+  - name: ck_purchase_invoice_tax_base_amount
+    expression: base_tax_amount >= 0 AND base_tax_amount < 10000000000000000
 
 indexes:
   - name: ix_purchase_invoice_tax_code

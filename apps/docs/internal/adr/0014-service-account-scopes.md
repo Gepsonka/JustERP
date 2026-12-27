@@ -28,8 +28,10 @@ A scope names one **record type** and the **actions** allowed on it:
 ```
 
 - Actions: `read`, `create`, `write`, `delete`, `submit`, `cancel`, `amend`,
-  `report`, `export`. The other rights people have (`share`, `import`, `print`,
-  `email`, `set_user_permissions`) can't be given to an account yet.
+  `report`, `export`. The other rights people have (`share`, `print`,
+  `email`, `set_user_permissions`) can't be given to an account yet, and imports
+  are closed to them. `report` is an action of scopes only: people build reports
+  with their right to read.
 - Every scope includes `read`: the API answers each write with the document.
 - `amend` makes a new document out of a cancelled one, so it needs `create` in
   the same scope.
@@ -43,7 +45,7 @@ A scope names one **record type** and the **actions** allowed on it:
   `people_only: true` in their definition: records that configure the system or
   run with other rights than the caller's (webhook subscriptions, saved reports
   and dashboards, print formats, label and mail templates, exchange rate
-  settings), what belongs to one person (saved list settings), and comments, which
+  settings, and the company, which says who issues the invoices), what belongs to one person (saved list settings), and comments, which
   an account reads and writes through their document. Without the
   mark, `write` on webhook subscriptions would send every document elsewhere.
 - There are no wildcards. `sales.*` would grow with every module upgrade
@@ -225,6 +227,6 @@ take away.
   on review.
 - Opening a route to accounts is one line plus an entry in the test. Its handler
   must take its rights from the engine and not from role names.
-- The rights that accounts can't have yet (`import`, `print`, `email`) and the
+- The rights that accounts can't have yet (`print`, `email`), imports and the
   closed module routes can be opened one by one.
 - Quotas per account and OAuth for third parties are not part of this decision.

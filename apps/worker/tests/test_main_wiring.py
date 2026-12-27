@@ -117,6 +117,7 @@ def test_worker_run_registers_store_module(tmp_path: Path) -> None:
         "main.run_forever_runner = no_loop\n"
         "main.run_forever_scheduler = no_loop\n"
         "main.run_forever_index_builder = no_loop\n"
+        "main.run_forever_cleanup = no_loop\n"
         "asyncio.run(main.run())\n"
         "assert 'workerrunnerprobe' in registered, registered\n"
         "print('WORKER_RUN_OK')\n"

@@ -17,7 +17,7 @@ masterdata.currency` and `printing.formats` (both `skip`), the stable `api_prefi
   (`/api/v1/sales`), navigation under **Sales**. No frontend package:
   the generic list/form/kanban views need none, so the web module
   index is untouched.
-- `metadata/entities/` — `Quotation` (+ `QuotationLine`),
+- Entities — `Quotation` (+ `QuotationLine`),
   `SalesOrder` (+ `SalesOrderLine`, submittable), `DeliveryNote` (+
   `DeliveryNoteLine`, submittable), `ItemPrice`. All tenant-scoped with
   the engine's standard fields; ownership is the standard `owner_id`

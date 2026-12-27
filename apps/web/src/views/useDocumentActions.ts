@@ -8,10 +8,12 @@ import {
   canEditInState,
   editRolesOfState,
   fieldLabel,
+  isAnswerGone,
   isAnswerMissing,
   isOutcomeUnknown,
   isVersionConflict,
   lockedFieldsForState,
+  recordOf,
   RepeatSafeUpdate,
   RepeatSafeWrite,
   resourceKeys,
@@ -20,6 +22,7 @@ import {
   useSessionStore,
   useUiStore,
   forgetUnsavedChanges,
+  type CommentItem,
   type Document,
   type EntityMeta,
   type FieldDef,
@@ -41,6 +44,7 @@ import {
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
+import { recordPath } from "../app/recordPath.js";
 import { failureToRepeat } from "../engine/writeFailure.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
@@ -332,15 +336,13 @@ function updatesOf(
   entity: string,
   id: string | null,
 ): RepeatSafeUpdate<Record<string, unknown>, Document> {
-  return new RepeatSafeUpdate((values, version, idempotencyKey) =>
-    id === null
-      ? getApi().patchSettings(entity, { ...values, version }, { idempotencyKey })
-      : getApi().updateDocument(entity, id, { ...values, version }, { idempotencyKey }),
+  return new RepeatSafeUpdate(
+    (values, version, idempotencyKey) =>
+      id === null
+        ? getApi().patchSettings(entity, { ...values, version }, { idempotencyKey })
+        : getApi().updateDocument(entity, id, { ...values, version }, { idempotencyKey }),
+    () => (id === null ? getApi().getSettings(entity) : getApi().getDocument(entity, id)),
   );
-}
-
-function recordPath(entity: string, id: unknown): string {
-  return `/app/${entity}/${encodeURIComponent(String(id))}`;
 }
 
 /** A new record, of which an earlier attempt without an answer had gone through after all. */
@@ -410,8 +412,9 @@ export function useDocumentActions({
   // answer, it takes effect once.
   const [creation] = useState(
     () =>
-      new RepeatSafeWrite<Record<string, unknown>, Document>((values, idempotencyKey) =>
-        getApi().createDocument(entity, values, { idempotencyKey }),
+      new RepeatSafeWrite<Record<string, unknown>, Document>(
+        (values, idempotencyKey) => getApi().createDocument(entity, values, { idempotencyKey }),
+        (record) => getApi().getDocument(record.entity, record.id),
       ),
   );
   const createdEarlier = useRef<CreatedEarlier | null>(null);
@@ -742,8 +745,10 @@ export function useDocumentActions({
   function actionWrite(action: string): RepeatSafeWrite<ActionContent, Document> {
     const write =
       actionWrites.current.get(action) ??
-      new RepeatSafeWrite<ActionContent, Document>((content, idempotencyKey) =>
-        getApi().runTransition(entity, documentId ?? "", action, content, { idempotencyKey }),
+      new RepeatSafeWrite<ActionContent, Document>(
+        (content, idempotencyKey) =>
+          getApi().runTransition(entity, documentId ?? "", action, content, { idempotencyKey }),
+        (record) => getApi().getDocument(record.entity, record.id),
       );
     actionWrites.current.set(action, write);
     return write;
@@ -772,6 +777,13 @@ export function useDocumentActions({
       return saved;
     } catch (caught) {
       noteFailure();
+      if (isAnswerGone(caught)) {
+        // Done, but with another version or comment: Reload shows what is stored.
+        actionWrites.current.delete(attempt.action);
+        setServerError(t("write.answer_gone"));
+        setConflict(true);
+        return null;
+      }
       if (isVersionConflict(caught)) {
         setConflict(true);
         return null;
@@ -952,6 +964,17 @@ export function useDocumentActions({
         return null;
       }
       const refused = caught as ApiError;
+      if (isAnswerGone(refused)) {
+        // The record is there without what was changed afterwards. Until the
+        // form is given up its key stays, so that nothing makes a second one.
+        const made = recordOf(refused);
+        if (made === null) setServerError(refused.message);
+        else {
+          const path = recordPath(made.entity, made.id);
+          setRetry({ what: "open", text: t("write.earlier_changed"), path });
+        }
+        return null;
+      }
       if (refused.status === 409 && refused.fieldErrors.length > 0) {
         const stray = applyFieldErrors(meta, refused.fieldErrors, setError, t);
         if (stray.length > 0) setServerError(stray.join(" "));
@@ -1081,8 +1104,9 @@ export function useDocumentActions({
 
   /** Why a document was cancelled, as a comment. The cancel itself is already through. */
   async function postReason(id: string, reason: string): Promise<void> {
-    const comment = new RepeatSafeWrite((body: string, idempotencyKey) =>
-      getApi().createComment(entity, id, { body }, { idempotencyKey }),
+    const comment = new RepeatSafeWrite<string, CommentItem | null>(
+      (body, idempotencyKey) => getApi().createComment(entity, id, { body }, { idempotencyKey }),
+      () => Promise.resolve(null),
     );
     try {
       await comment.run(reason).catch((caught: unknown) => {

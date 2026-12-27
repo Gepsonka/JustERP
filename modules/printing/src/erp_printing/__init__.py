@@ -21,9 +21,12 @@ from erp_printing import jobs as _jobs
 from erp_printing.api import router
 from erp_printing.fixtures import FORMATS_SERVICE, PrintFormatsService, ensure_default_formats
 from erp_printing.formats import PRINT_FORMAT_KEY, check_format_document
-from erp_printing.prints import end_waiting
+from erp_printing.my_files import PrintFiles
+from erp_printing.prints import end_waiting, refuse_changes
 
-__all__ = ["PrintingModule", "ensure_default_formats", "module"]
+PRINT_JOB_KEY = "printing.PrintJob"
+
+__all__ = ["PRINT_JOB_KEY", "PrintingModule", "ensure_default_formats", "module"]
 
 
 def _rendering_prerequisite(_tenant_id: str) -> bool | str:
@@ -57,7 +60,11 @@ class PrintingModule(Module):
         """Mount the API router, expose the jobs, provide the feature."""
         ctx.routers.add(router)
         ctx.jobs.load(_jobs)
+        ctx.files.provide(PrintFiles())
         ctx.hooks.register(PRINT_FORMAT_KEY, "validate", check_format_document)
+        ctx.hooks.register(PRINT_JOB_KEY, "before_insert", refuse_changes)
+        ctx.hooks.register(PRINT_JOB_KEY, "before_update", refuse_changes)
+        ctx.hooks.register(PRINT_JOB_KEY, "before_delete", refuse_changes)
         ctx.features.provide("printing.render", check=_rendering_prerequisite)
         # Compliance calls it when it anonymizes a person.
         ctx.features.provide("printing.end_waiting", end_waiting)

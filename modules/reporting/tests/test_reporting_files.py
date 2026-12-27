@@ -8,6 +8,8 @@ The storage is a set of keys here: what is in it still exists.
 from __future__ import annotations
 
 import asyncio
+import json
+import threading
 from collections.abc import AsyncIterator
 from types import SimpleNamespace
 from typing import Any
@@ -16,12 +18,15 @@ from uuid import UUID
 import asyncpg
 import pytest
 import pytest_asyncio
+from botocore.exceptions import ClientError, EndpointConnectionError
 from erp_core import errors
+from erp_core.i18n.catalog import LocalizedText
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.modules.activation import EnablePlan
 from erp_core.modules.lifecycle import apply_enable_plan
 from erp_core.sdk import TenantConnection
 from erp_core.storage import S3Settings
-from erp_reporting import exports, jobs, module
+from erp_reporting import exports, jobs, module, service
 from erp_reporting.service import forget_files
 from reporting_helpers import ADMIN_DSN, WIDGET, app_for, make_widget
 from test_reporting_runs import RUNS, _can_download, _definition, _request, _run_handler
@@ -36,6 +41,13 @@ class Storage:
         self.keys: set[str] = set()
         self.broken = False
         self.locked: set[str] = set()
+
+    def head_object(self, **request: Any) -> dict[str, Any]:
+        if self.broken:
+            raise EndpointConnectionError(endpoint_url="http://s3.example")
+        if request["Key"] not in self.keys:
+            raise ClientError({"Error": {"Code": "404"}}, "HeadObject")
+        return {"ContentLength": 1}
 
     def delete_objects(self, **request: Any) -> dict[str, Any]:
         keys = {item["Key"] for item in request["Delete"]["Objects"]}
@@ -56,6 +68,7 @@ def storage(monkeypatch: pytest.MonkeyPatch) -> Storage:
         jobs, "upload_result_bytes", lambda _s, key, *_a, **_k: bucket.keys.add(key)
     )
     monkeypatch.setattr(exports, "get_s3_client", lambda *_a, **_k: bucket)
+    monkeypatch.setattr("erp_core.storage.get_s3_client", lambda *_a, **_k: bucket)
     return bucket
 
 
@@ -68,12 +81,13 @@ async def db() -> AsyncIterator[asyncpg.Connection]:
         await connection.close()
 
 
-async def _order(app: Any) -> UUID:
+async def _order(app: Any, **more: Any) -> UUID:
+    definition = _definition(**more)
     ordered = await _request(
         app,
         "POST",
         RUNS,
-        {"kind": "export", "format": "csv", "entity_key": WIDGET, "definition": _definition()},
+        {"kind": "export", "format": "csv", "entity_key": WIDGET, "definition": definition},
     )
     assert ordered.status_code == 202, ordered.text
     return UUID(ordered.json()["run_id"])
@@ -94,14 +108,13 @@ async def _clean_up(db: asyncpg.Connection, tenant_id: UUID) -> None:
 
 
 async def _content(db: asyncpg.Connection, run_id: UUID) -> list[Any]:
-    """Everything on the row that came from the report."""
+    """Everything that is kept of the report itself."""
     row = await db.fetchrow(
-        "SELECT params::text, definition::text, shown::text, error"
-        " FROM reporting.report_run WHERE id = $1",
+        "SELECT params::text, definition::text, shown::text, failure::text"
+        " FROM reporting.run_content WHERE run_id = $1",
         run_id,
     )
-    assert row is not None
-    return [value for value in row.values() if value not in (None, "{}")]
+    return [value for value in row.values() if value not in (None, "{}")] if row else []
 
 
 async def test_expired_files_are_deleted_and_a_failed_deletion_is_repeated(
@@ -298,3 +311,237 @@ async def test_an_anonymization_waits_for_the_file_being_written(
     finally:
         await worker.close()
     assert not await _can_download(app_for(member), run_id)
+
+
+async def test_the_change_history_keeps_nothing_of_a_report(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    """It is never emptied, so what a run was asked for must not get there."""
+    member = seed["tenant_a"]
+    await make_widget(db, member["tenant_id"], "Acme")
+    app = app_for(member)
+    filters = {"field": "widget_name", "op": "=", "value": "Jane Doe"}
+    ran = await _order(app, filters=filters)
+    await _run_handler(db, member["tenant_id"], ran)
+    failed = await _order(app, filters=filters)
+    await db.execute("UPDATE meta.entity SET is_active = FALSE WHERE key = $1", WIDGET)
+    invalidate_all_cached()
+    try:
+        outcome, _features = await _run_handler(db, member["tenant_id"], failed)
+    finally:
+        await db.execute("UPDATE meta.entity SET is_active = TRUE WHERE key = $1", WIDGET)
+        invalidate_all_cached()
+    assert outcome["status"] == "failed"
+    assert "Jane Doe" in str(await _content(db, ran))
+    await db.execute(
+        "UPDATE reporting.report_run SET expires_at = now() WHERE id = ANY($1::uuid[])",
+        [ran, failed],
+    )
+    await _clean_up(db, member["tenant_id"])
+    assert await _content(db, ran) == await _content(db, failed) == []
+    history = await db.fetch(
+        "SELECT entity, diff::text FROM audit.change_log WHERE tenant_id = $1", member["tenant_id"]
+    )
+    assert "reporting.report_run" in {row["entity"] for row in history}
+    assert "reporting.run_content" not in {row["entity"] for row in history}
+    assert not [row["diff"] for row in history if "Jane Doe" in row["diff"]]
+
+
+async def test_files_are_deleted_while_the_module_is_off(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    """The scheduler asks for every active tenant, whatever it has switched on."""
+    member = seed["tenant_a"]
+    await make_widget(db, member["tenant_id"], "Acme")
+    run_id = await _finished(db, member)
+    await db.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+        " VALUES ($1, 'reporting', 'disabled')"
+        " ON CONFLICT (tenant_id, module) DO UPDATE SET state = 'disabled'",
+        member["tenant_id"],
+    )
+    await db.execute("UPDATE reporting.report_run SET expires_at = now() WHERE id = $1", run_id)
+    await _clean_up(db, member["tenant_id"])
+    assert not storage.keys
+    assert await _content(db, run_id) == []
+
+
+async def test_a_run_that_nobody_could_finish_is_told_as_failed(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = seed["tenant_a"]
+    tenant_id = member["tenant_id"]
+    app = app_for(member)
+    await db.execute("UPDATE core.tenant SET default_language = 'hu' WHERE id = $1", tenant_id)
+
+    async def _status(run_id: UUID) -> tuple[str, str | None]:
+        answer = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()
+        return answer["status"], answer["error"]
+
+    def _broken(*_args: Any, **_kwargs: Any) -> None:
+        raise OSError("connection refused by 10.0.0.7")
+
+    apology = "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul,"
+    monkeypatch.setattr(jobs, "upload_result_bytes", _broken)
+    tried = await _order(app)
+    for attempts in (0, 1):
+        with pytest.raises(OSError, match="refused"):
+            await _run_handler(db, tenant_id, tried, attempts=attempts)
+        assert await _status(tried) == ("pending", None)
+    outcome, _features = await _run_handler(db, tenant_id, tried, attempts=2)
+    assert outcome["status"] == "failed"
+    status, error = await _status(tried)
+    assert status == "failed"
+    assert error is not None
+    assert error.startswith(apology)
+
+    # The attempts were cut off, so nothing could be written down.
+    lost, fresh, foreign, busy = (
+        await _order(app),
+        await _order(app),
+        await _order(app_for(seed["tenant_b"])),
+        await _order(app),
+    )
+    await db.execute(
+        "UPDATE reporting.report_run SET created_at = now() - interval '31 minutes'"
+        " WHERE id = ANY($1::uuid[])",
+        [lost, foreign, busy],
+    )
+    worker = await asyncpg.connect(ADMIN_DSN)
+    try:
+        async with worker.transaction():
+            await worker.execute(
+                "UPDATE reporting.report_run SET status = 'running' WHERE id = $1", busy
+            )
+            await asyncio.wait_for(_clean_up(db, tenant_id), 30)
+    finally:
+        await worker.close()
+    status, error = await _status(lost)
+    assert status == "failed"
+    assert error is not None
+    assert error.startswith(apology)
+    assert (await _status(fresh))[0] == "pending"
+    assert (await _status(busy))[0] == "running"
+    other = await _request(app_for(seed["tenant_b"]), "GET", f"{RUNS}/{foreign}")
+    assert other.json()["status"] == "pending"
+
+
+_NO_EXPORT = {"right": "export", "entity": "t99.Widget"}
+
+
+@pytest.mark.parametrize(
+    ("problem", "told"),
+    [
+        (errors.ValidationError("Invalid field 'x': gone"), "olyasmit kér, ami már nem lehetséges"),
+        (errors.PermissionDenied("not for 10.0.0.7"), "nincs meg a jelentéshez szükséges"),
+        (
+            errors.PermissionDenied(
+                "Forbidden", code="forbidden", params={"right": "export", "entity": "t99.Widget"}
+            ),
+            # The key of a record type tells a person nothing.
+            "nincs meg a jelentéshez szükséges",
+        ),
+        (errors.NotFound("Unknown report 7"), "már nem érhető el"),
+        (errors.IntegrationError("no answer from 10.0.0.7"), "A jelentés nem készült el"),
+        (
+            errors.ServiceUnavailable("no answer from 10.0.0.7", retry_after=5),
+            "A jelentés nem készült el",
+        ),
+        (asyncpg.DataError("value 10.0.0.7 out of range"), "A jelentés nem készült el"),
+        (asyncpg.QueryCanceledError("statement 10.0.0.7 cancelled"), "túl sokáig tartott"),
+    ],
+)
+async def test_a_failed_report_says_why_in_the_persons_language(
+    seed: dict[str, Any],
+    db: asyncpg.Connection,
+    monkeypatch: pytest.MonkeyPatch,
+    problem: Exception,
+    told: str,
+) -> None:
+    """The first attempt already ends it: the next one would fail in the same way."""
+    member = seed["tenant_a"]
+    await db.execute(
+        "UPDATE core.tenant SET default_language = 'hu' WHERE id = $1", member["tenant_id"]
+    )
+
+    def _refuse(*_args: Any, **_kwargs: Any) -> None:
+        raise problem
+
+    monkeypatch.setattr(jobs, "upload_result_bytes", _refuse)
+    app = app_for(member)
+    run_id = await _order(app)
+    await _run_handler(db, member["tenant_id"], run_id)
+    answer = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()
+    assert answer["status"] == "failed"
+    assert told in answer["error"]
+    for internal in ("10.0.0.7", "Invalid", "Unknown", "access", "t99."):
+        assert internal not in answer["error"]
+
+
+async def test_a_report_the_database_gives_up_on_is_failed(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = seed["tenant_a"]
+    app = app_for(member)
+    run_id = await _order(app)
+
+    async def _slow(engine: Any, *_args: Any, **_kwargs: Any) -> None:
+        await engine.tx.connection.execute("SET LOCAL statement_timeout = '20ms'")
+        await engine.tx.connection.execute("SELECT pg_sleep(5)")
+
+    monkeypatch.setattr(service, "execute_run", _slow)
+    outcome, _features = await _run_handler(db, member["tenant_id"], run_id)
+    assert outcome["status"] == "failed"
+    answer = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()
+    assert answer["error"].startswith("The report took too long.")
+
+
+async def test_a_failure_is_told_in_the_language_of_whoever_reads_it(
+    seed: dict[str, Any], db: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The run keeps a code and its values, so nothing is written in one language."""
+    member = seed["tenant_a"]
+
+    def _refuse(*_args: Any, **_kwargs: Any) -> None:
+        params = {"count": 2, "name": LocalizedText("Widget")}
+        raise errors.ValidationError("x", code="reporting.error.no_fields", params=params)
+
+    monkeypatch.setattr(jobs, "upload_result_bytes", _refuse)
+    app = app_for(member)
+    run_id = await _order(app)
+    await _run_handler(db, member["tenant_id"], run_id)
+    kept = await db.fetchval(
+        "SELECT failure FROM reporting.run_content WHERE run_id = $1", UUID(str(run_id))
+    )
+    assert json.loads(kept) == {
+        "code": "reporting.error.no_fields",
+        "params": {"count": 2, "name": "Widget"},
+    }
+    told = {}
+    for language in ("en", "hu"):
+        await db.execute(
+            "UPDATE core.tenant SET default_language = $2 WHERE id = $1",
+            member["tenant_id"],
+            language,
+        )
+        told[language] = (await _request(app, "GET", f"{RUNS}/{run_id}")).json()["error"]
+    assert told["en"].startswith("This report has no fields.")
+    assert told["hu"].startswith("Ebben a jelentésben nincsenek mezők.")
+
+
+async def test_a_slow_storage_does_not_hold_up_the_worker(
+    seed: dict[str, Any], db: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    member = seed["tenant_a"]
+    run_id = await _order(app_for(member))
+    free = threading.Event()
+
+    def _waits(*_args: Any, **_kwargs: Any) -> None:
+        assert free.wait(20), "the event loop stood still"
+
+    monkeypatch.setattr(jobs, "upload_result_bytes", _waits)
+    working = asyncio.create_task(_run_handler(db, member["tenant_id"], run_id))
+    await asyncio.sleep(0.5)
+    free.set()  # Only another task can do this.
+    outcome, _features = await working
+    assert outcome["status"] == "done"

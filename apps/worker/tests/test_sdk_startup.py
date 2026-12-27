@@ -24,7 +24,7 @@ from erp_core.modules.registration import Module, RegistrationContext
 from erp_core.services import get_service_registry, set_service_registry
 from erp_worker import main, shutdown
 
-OTHER_LOOPS = ("run_forever_scheduler", "run_forever_index_builder")
+OTHER_LOOPS = ("run_forever_scheduler", "run_forever_index_builder", "run_forever_cleanup")
 
 
 @pytest.fixture(autouse=True)
@@ -130,7 +130,7 @@ async def test_the_sidecar_client_is_closed_when_the_loops_end(
 
     await main.run()
 
-    assert events == ["loop"] * 5 + ["closed"]
+    assert events == ["loop"] * 6 + ["closed"]
 
 
 async def test_run_never_arms_a_forced_exit_of_its_callers_process(

@@ -504,7 +504,9 @@ async def test_aggregate_multi_entity_read_gate(
     try:
         entities_dir = tmp_path / "modules" / "crm" / "metadata" / "entities"
         entities_dir.mkdir(parents=True, exist_ok=True)
-        (entities_dir / "customer.yaml").write_text("entity: Customer\ntable: crm.customer\n")
+        (entities_dir / "customer.yaml").write_text(
+            "entity: Customer\nmodule: crm\ntable: crm.customer\nlabel: Customer\nfields: []\n"
+        )
         write_query_repo(
             tmp_path,
             "SELECT COUNT(*) AS n FROM t99.widget WHERE tenant_id = :tenant_id",

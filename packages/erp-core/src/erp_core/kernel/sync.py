@@ -1,12 +1,13 @@
 """Kernel metadata sync (``ARCHITECTURE.md`` §9.11).
 
 The kernel's own entities (Company, Comment, UserViewSettings, ...) live
-in ``erp_core.kernel.metadata`` (package data), not in ``modules/``. This
-module loads and syncs them into ``meta.*`` exactly like module metadata,
-except it never touches ``meta.installed_module``: the kernel has no
-manifest and is never counted among installed modules.
+in ``erp_core.kernel.definitions`` and their views and permissions in
+``erp_core.kernel.metadata``, not in ``modules/``. This module loads and
+syncs them into ``meta.*`` exactly like module metadata, except it never
+touches ``meta.installed_module``: the kernel has no manifest and is never
+counted among installed modules.
 
-Idempotent: a repeat run with no YAML change applies nothing and reports
+Idempotent: a repeat run without a change applies nothing and reports
 the current version.
 """
 
@@ -20,22 +21,20 @@ import asyncpg
 
 from erp_core.data.checked import CheckedConnection
 from erp_core.data.publish import publishing_transaction
+from erp_core.definitions.loader import kernel_folders
 from erp_core.kernel import KERNEL_NAME
 from erp_core.metadata.sync import (
     MetadataError,
     ModuleMetadata,
     SyncResult,
-    _entity_schema,
     _load_permission_rows,
-    _normalize_entity,
-    _normalize_field,
     _normalize_view,
     _normalize_workflow,
     _read_yaml,
     _sync_in_transaction,
-    _validate_entity,
     _validate_views,
     check_open_to_accounts,
+    load_entity_rows,
 )
 
 __all__ = [
@@ -50,11 +49,8 @@ KERNEL_VERSION = "0.1.0"
 
 
 def kernel_metadata_dir() -> Path:
-    """Directory holding the kernel's YAML (package data, source fallback)."""
-    here = Path(__file__).resolve().parent / "metadata"
-    if here.is_dir():
-        return here
-    return here
+    """Directory of the kernel's views and permissions (package data)."""
+    return Path(__file__).resolve().parent / "metadata"
 
 
 def _kernel_version() -> str:
@@ -67,10 +63,7 @@ def _kernel_version() -> str:
 def _repo_root_for_schemas(explicit: Path | None = None) -> Path:
     if explicit is not None:
         return explicit
-    root = Path(__file__).resolve().parents[5]
-    if (root / "schemas" / "entity.schema.json").is_file():
-        return root
-    return root
+    return Path(__file__).resolve().parents[5]
 
 
 def load_kernel_metadata(
@@ -81,21 +74,7 @@ def load_kernel_metadata(
     if not kernel_dir.is_dir():
         raise MetadataError(f"no such kernel metadata dir: {kernel_dir}")
     root = _repo_root_for_schemas(repo_root)
-    schema = _entity_schema(root)
-    entities_dir = kernel_dir / "entities"
-    entities: list = []  # type: ignore[type-arg]
-    fields: list = []  # type: ignore[type-arg]
-    if entities_dir.is_dir():
-        for path in sorted(entities_dir.glob("*.yaml")):
-            data = _read_yaml(path)
-            _validate_entity(data, schema, str(path))
-            entity = _normalize_entity(KERNEL_NAME, data)
-            entities.append(entity)
-            raw_fields = data.get("fields", [])
-            assert isinstance(raw_fields, list)
-            for item in raw_fields:
-                assert isinstance(item, dict)
-                fields.append(_normalize_field(entity.key, KERNEL_NAME, item))
+    entities, fields = load_entity_rows(kernel_folders(kernel_dir))
     views: list = []  # type: ignore[type-arg]
     views_dir = kernel_dir / "views"
     if views_dir.is_dir():
@@ -149,7 +128,7 @@ async def sync_kernel_metadata(
     metadata_dir: Path | None = None,
     repo_root: Path | None = None,
 ) -> SyncResult:
-    """Upsert the kernel's YAML into ``meta.*`` in one transaction.
+    """Upsert the kernel's metadata into ``meta.*`` in one transaction.
 
     Takes either an open ``conn`` (used as-is) or a ``database_url`` /
     ``DATABASE_URL`` to connect with. Never writes

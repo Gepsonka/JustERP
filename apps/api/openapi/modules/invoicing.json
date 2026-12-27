@@ -47,6 +47,118 @@
         "title": "BaseCurrencyResponse",
         "type": "object"
       },
+      "BillingDetailsResponse": {
+        "additionalProperties": false,
+        "description": "What a new sales invoice takes over from a customer record.",
+        "properties": {
+          "customer": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Customer"
+          },
+          "party_address_country": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Address Country"
+          },
+          "party_address_line1": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Address Line1"
+          },
+          "party_address_line2": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Address Line2"
+          },
+          "party_city": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party City"
+          },
+          "party_postal_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Party Postal Code"
+          },
+          "tax_number": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Tax Number"
+          }
+        },
+        "required": [
+          "customer",
+          "tax_number",
+          "party_address_line1",
+          "party_address_line2",
+          "party_postal_code",
+          "party_city",
+          "party_address_country"
+        ],
+        "title": "BillingDetailsResponse",
+        "type": "object"
+      },
+      "DraftHintsResponse": {
+        "additionalProperties": false,
+        "description": "What a draft invoice lacks; nothing of it stops the submit.",
+        "properties": {
+          "hints": {
+            "items": {
+              "$ref": "#/components/schemas/HintOut"
+            },
+            "title": "Hints",
+            "type": "array"
+          }
+        },
+        "required": [
+          "hints"
+        ],
+        "title": "DraftHintsResponse",
+        "type": "object"
+      },
       "HTTPValidationError": {
         "properties": {
           "detail": {
@@ -58,6 +170,28 @@
           }
         },
         "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "HintOut": {
+        "additionalProperties": false,
+        "description": "One hint about a draft: a catalog key and what its text names.",
+        "properties": {
+          "code": {
+            "title": "Code",
+            "type": "string"
+          },
+          "params": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "title": "Params",
+            "type": "object"
+          }
+        },
+        "required": [
+          "code"
+        ],
+        "title": "HintOut",
         "type": "object"
       },
       "InvoiceLineSelection": {
@@ -289,6 +423,61 @@
         ]
       }
     },
+    "/api/v1/invoicing/customers/{customer_id}/billing-details": {
+      "get": {
+        "description": "For the form: what choosing this customer fills in, before anything is saved.",
+        "operationId": "invoicing_customer_billing_details",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "customer_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Customer Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BillingDetailsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on sales invoices"
+          },
+          "404": {
+            "description": "Unknown customer, one you may not read, or CRM is not enabled"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "The details an invoice takes over from a customer",
+        "tags": [
+          "invoicing"
+        ]
+      }
+    },
     "/api/v1/invoicing/delivery-notes/{note_id}/make-invoice": {
       "post": {
         "description": "Draft one sales invoice for the unbilled quantities of a delivery note.",
@@ -355,6 +544,9 @@
           },
           "409": {
             "description": "Delivery note already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -445,6 +637,9 @@
           "409": {
             "description": "Order already fully invoiced"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -534,6 +729,9 @@
           "409": {
             "description": "Receipt already fully invoiced"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -551,6 +749,61 @@
           }
         ],
         "summary": "Draft a purchase invoice for a submitted purchase receipt",
+        "tags": [
+          "invoicing"
+        ]
+      }
+    },
+    "/api/v1/invoicing/sales-invoices/{invoice_id}/hints": {
+      "get": {
+        "description": "Hints on a draft (missing address, tax number); none once it is submitted.",
+        "operationId": "invoicing_sales_invoice_hints",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "invoice_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Invoice Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DraftHintsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "No read grant on sales invoices"
+          },
+          "404": {
+            "description": "Unknown invoice in this tenant"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "What a draft sales invoice still lacks",
         "tags": [
           "invoicing"
         ]
@@ -622,6 +875,9 @@
           },
           "409": {
             "description": "Order already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

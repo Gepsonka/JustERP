@@ -8,20 +8,24 @@ until somebody has decided, and a decorator that gets lost is noticed.
 
 from __future__ import annotations
 
+import ast
 import json
 from pathlib import Path
 from typing import Any, Final
 
-import yaml
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.testing import create_app
 from pydantic import BaseModel
 from test_service_account_routes import _routes
 
 SNAPSHOTS = Path(__file__).resolve().parents[1] / "openapi" / "modules"
+API_SOURCE = SNAPSHOTS.parents[1] / "src"
+MODULES = SNAPSHOTS.parents[3] / "modules"
 
 ENTITIES = {
-    "{module}.{entity}".format_map(yaml.safe_load(path.read_text()))
-    for path in SNAPSHOTS.parents[3].glob("modules/*/metadata/entities/*.yaml")
+    shipped.definition.key
+    for manifest in SNAPSHOTS.parents[3].glob("modules/*/module.yaml")
+    for shipped in load_definitions(module_folders(manifest.parent.name, manifest.parent)).entities
 }
 
 #: Repeating these makes no second document, by the reason they stand under.
@@ -96,6 +100,38 @@ def test_every_module_route_that_creates_something_is_repeat_safe() -> None:
     undecided = sorted(path for path, keyed in routes.items() if not keyed and path not in listed)
     assert undecided == [], "declare @repeat_safe, or say here why a second one does no harm"
     assert sorted(path for path in listed if routes.get(path) is not False) == []
+
+
+def test_every_route_with_a_key_says_that_an_answer_may_be_gone() -> None:
+    """After an anonymization a repeated request is a 410 (issue #550)."""
+    silent = [
+        f"{method} {path}"
+        for snapshot in (*SNAPSHOTS.parent.glob("*.v1.json"), *SNAPSHOTS.glob("*.json"))
+        for path, methods in json.loads(snapshot.read_text())["paths"].items()
+        for method, route in methods.items()
+        if _takes_a_key(route) and "410" not in route["responses"]
+    ]
+    assert silent == []
+
+
+def test_every_place_that_stores_an_answer_names_its_records() -> None:
+    """Without the names no anonymization finds the answer (issue #550)."""
+    stores = {"complete_for_request", "complete_idempotency_key"}
+    calls = [
+        (f"{path.name}:{node.lineno}", {word.arg: word.value for word in node.keywords})
+        for folder in (API_SOURCE, *MODULES.glob("*/src"))
+        for path in folder.rglob("*.py")
+        for node in ast.walk(ast.parse(path.read_text()))
+        if isinstance(node, ast.Call) and ast.unparse(node.func).rpartition(".")[2] in stores
+    ]
+    assert len(calls) >= 7
+    empty = {"()", "[]", "set()", "frozenset()"}
+    unnamed = [
+        place
+        for place, words in calls
+        if "records" not in words or ast.unparse(words["records"]) in empty
+    ]
+    assert unnamed == [], "pass records=records_in(entity, body)"
 
 
 def test_every_repeat_safe_route_names_the_records_in_its_answer() -> None:

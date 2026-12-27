@@ -47,5 +47,10 @@ checks:
 indexes:
   - name: ix_transfer_job_recent
     columns: [{ column: created_at, descending: true }]
+  - name: ix_transfer_job_requester
+    columns:
+      - requested_by
+      - { column: created_at, descending: true }
+      - { column: id, descending: true }
   - name: ix_transfer_job_status
     columns: [status]

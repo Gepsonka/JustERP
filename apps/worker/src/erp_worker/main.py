@@ -31,6 +31,7 @@ from erp_worker.indexes import run_forever_index_builder  # and its custom-field
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.shutdown import Shutdown, ShutdownSettings
+from erp_worker.stored_answers import run_forever_cleanup
 
 
 async def _run_meta_listener() -> None:
@@ -57,9 +58,9 @@ async def run(shutdown: Shutdown | None = None) -> None:
 
     The dispatcher moves outbox rows to the queue transport, the runner executes jobs
     and event handlers with retries, the scheduler fans out ``@scheduled``
-    ticks, and the index builder makes the indexes of large tables — all until
-    SIGTERM/SIGINT, then the work in hand finishes within the grace period
-    (:mod:`erp_worker.shutdown`).
+    ticks, expired stored answers are deleted, and the index builder makes the
+    indexes of large tables — all until SIGTERM/SIGINT, then the work in hand
+    finishes within the grace period (:mod:`erp_worker.shutdown`).
 
     Without a ``shutdown`` of its own, the caller's process is never ended by
     force: only :func:`main` asks for that.
@@ -115,6 +116,9 @@ async def run(shutdown: Shutdown | None = None) -> None:
                 ),
                 group.create_task(
                     run_forever_index_builder(stop_event=shutdown.stop), name="index-builder"
+                ),
+                group.create_task(
+                    run_forever_cleanup(stop_event=shutdown.stop), name="stored-answers-cleanup"
                 ),
             ]
             await shutdown.drain(loops, listener=listener)

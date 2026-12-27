@@ -70,6 +70,18 @@ class NotFound(DomainError):
     """The document or resource does not exist for this tenant."""
 
 
+class AnswerGone(DomainError):
+    """A repeated request went through before, but its answer is no longer kept; HTTP 410.
+
+    Nothing was carried out this time. ``records`` in ``details`` names what
+    the answer held (``{"entity", "id"}``), so the caller can go there.
+    """
+
+    def __init__(self, message: str, *, records: list[dict[str, str]]) -> None:
+        super().__init__(message, code="answer_gone")
+        self.details["records"] = records
+
+
 class ConflictError(DomainError):
     """A request conflicts with current state; the API maps this to HTTP 409.
 

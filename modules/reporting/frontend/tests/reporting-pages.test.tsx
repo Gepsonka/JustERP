@@ -4,7 +4,8 @@
  * uses findBy; the module index is imported for its catalog side
  * effect, like the real shell.
  */
-import { I18nProvider } from "@justerp/engine";
+import { I18nProvider, MY_FILES_KEY } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -126,6 +127,23 @@ describe("ReportBuilderPage", () => {
   });
 });
 
+/** The page of one query report; returns the app's query client. */
+function showViewer(): QueryClient {
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
 describe("ReportViewerPage", () => {
   it("says that a file is gone instead of waiting for it", async () => {
     stubFetch((url) => {
@@ -134,16 +152,11 @@ describe("ReportViewerPage", () => {
       if (url.endsWith("/runs/run-1")) return { run_id: "run-1", status: "expired" };
       return { reports: [] };
     });
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    const client = showViewer();
+    client.setQueryData(MY_FILES_KEY, { pages: [] });
     await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
+    // The page "My files" has it from now on, as a file being made.
+    await waitFor(() => expect(client.getQueryState(MY_FILES_KEY)?.isInvalidated).toBe(true));
     expect(
       await screen.findByText(
         "This file is no longer available. Export again.",
@@ -163,15 +176,7 @@ describe("ReportViewerPage", () => {
       if (url.endsWith("/download")) return { download_url: "http://files.example/1" };
       return { reports: [] };
     });
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    showViewer();
     await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
     expect(
       await screen.findByText("The file has 200 of 260 records.", {}, { timeout: 3000 }),
@@ -199,15 +204,7 @@ describe("ReportViewerPage", () => {
       }
       return { items: [] };
     });
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    showViewer();
     expect(await screen.findByLabelText("status")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Run" }));
     await waitFor(() => expect(posts.length).toBeGreaterThan(0));
@@ -220,15 +217,7 @@ describe("a report as a file", () => {
     stubFetch((url) =>
       url.includes("/run/query/") ? { ...PAYLOAD, can_export: allowed } : { reports: [] },
     );
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    showViewer();
     expect(await screen.findByText("Acme")).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: /export/i })).toHaveLength(allowed ? 2 : 0);
   });
@@ -341,11 +330,16 @@ describe("DashboardPage", () => {
   function openStored(...cuts: ("lost" | "cut" | "fine")[]) {
     const row = { id: "d1", title: "Ops", version: 1, layout: JSON.stringify({ widgets: [W1] }) };
     const answers = new Map<string | null, { sent: unknown; answer: string }>();
+    const kept = { answers: true };
     stubFetch((url, init) => {
       if (url.includes("/run")) return { dashboard_id: "d1", widgets: [] };
       if (init?.method !== "PATCH") return { ...row };
       const key = new Headers(init.headers).get("Idempotency-Key");
       const before = answers.get(key);
+      if (before !== undefined && !kept.answers) {
+        const details = { records: [{ entity: "reporting.Dashboard", id: "d1" }] };
+        return Response.json({ title: "Already done", details }, { status: 410 });
+      }
       if (before !== undefined && before.sent !== init.body) {
         const errors = [{ field: "Idempotency-Key", message: "used" }];
         return Response.json({ title: "used", errors }, { status: 422 });
@@ -368,7 +362,7 @@ describe("DashboardPage", () => {
       </Routes>,
     );
     const stored = () => JSON.parse(row.layout) as { widgets: { title: string }[] };
-    return { row, titles: () => stored().widgets.map((widget) => widget.title) };
+    return { row, kept, titles: () => stored().widgets.map((widget) => widget.title) };
   }
 
   it.each(["lost", "cut"] as const)(
@@ -390,6 +384,19 @@ describe("DashboardPage", () => {
       expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     },
   );
+
+  it("adds a widget once when the lost answer is no longer kept", async () => {
+    const user = userEvent.setup();
+    const { kept, titles } = openStored("lost");
+    await screen.findByText("Ops");
+    await addWidget(user, "New");
+    await screen.findByRole("alert");
+    kept.answers = false;
+    await user.click(screen.getByRole("button", { name: "Add widget" }));
+    await waitFor(() => expect(screen.getByLabelText("Widget title")).toHaveValue(""));
+    expect(titles()).toEqual(["W", "New"]);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
 
   it("takes a widget that was changed after a lost answer in place of the first", async () => {
     const user = userEvent.setup();

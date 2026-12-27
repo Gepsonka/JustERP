@@ -1,6 +1,6 @@
 """Entity metadata to SQLAlchemy Core tables (issue #365, ADR 0013).
 
-The entity YAML is the single source of a module's schema: this module turns
+The entity definition is the single source of a module's schema: this module turns
 it into a :class:`sqlalchemy.MetaData` holding the module's tables, from
 which ``erp db revision`` generates the migrations. It is pure (no database)
 and deterministic: the same metadata gives the same tables, in the same
@@ -67,7 +67,7 @@ __all__ = [
     "load_schema_catalog",
 ]
 
-#: Entity key (``crm.Customer``) to its YAML definition, for every module of
+#: Entity key (``crm.Customer``) to its definition as data, for every module of
 #: the build and the kernel, and ``schema.table`` to the declaration of every
 #: module table without an entity.
 type SchemaCatalog = Mapping[str, Mapping[str, Any]]
@@ -86,7 +86,7 @@ def load_schema_catalog(repo_root: Path, modules: Sequence[str]) -> dict[str, di
     }
     for name in modules:
         module_dir = repo_root / "modules" / name
-        catalog.update(load_module_tables(name, module_dir, schemas_dir=repo_root / "schemas"))
+        catalog.update(load_module_tables(name, module_dir))
     return catalog
 
 

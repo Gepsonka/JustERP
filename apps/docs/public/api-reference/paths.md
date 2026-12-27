@@ -674,6 +674,27 @@ Tags: `access`
 | `403` | Caller is not a tenant admin. |
 | `422` | Validation Error |
 
+## `/api/v1/companies/{company_id}/hints`
+
+### `GET /api/v1/companies/{company_id}/hints`
+
+What the documents of a company will lack
+
+Operation ID: `read_company_hints_api_v1_companies__company_id__hints_get`
+
+Tags: `companies`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `company_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | No read grant on companies. |
+| `404` | Unknown company in this tenant. |
+| `422` | Validation Error |
+
 ## `/api/v1/config/apply`
 
 ### `POST /api/v1/config/apply`
@@ -940,7 +961,7 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `403` | The caller may no longer create or change these records |
 | `404` | Unknown import |
-| `409` | A row conflicts (atomic import), or data is being anonymized |
+| `409` | A row conflicts (atomic import), the import is running already, or data is being anonymized |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations`
@@ -2096,6 +2117,70 @@ Request body: `EnableRequest`
 | `200` | Successful Response |
 | `422` | Validation Error |
 
+## `/api/v1/my-files`
+
+### `GET /api/v1/my-files`
+
+My finished files
+
+Operation ID: `list_my_files`
+
+Tags: `my files`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `cursor` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/my-files/{module}/{file_id}/download`
+
+### `GET /api/v1/my-files/{module}/{file_id}/download`
+
+Download one of my files
+
+Operation ID: `download_my_file`
+
+Tags: `my files`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `module` | path | yes | `string` |
+| `file_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | A link to the file, or the file itself with a Content-Disposition |
+| `404` | Not theirs, not there any more, or rights lost since |
+| `422` | Validation Error |
+
+## `/api/v1/my-files/{module}/{file_id}/repeat`
+
+### `POST /api/v1/my-files/{module}/{file_id}/repeat`
+
+Make one of my files again
+
+Operation ID: `repeat_my_file`
+
+Tags: `my files`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `module` | path | yes | `string` |
+| `file_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | The caller may not export this any more |
+| `404` | Not theirs, or not there any more |
+| `409` | Personal data is being anonymized; try again |
+| `422` | Validation Error |
+
 ## `/api/v1/notifications`
 
 ### `GET /api/v1/notifications`
@@ -2571,6 +2656,7 @@ Tags: `resource`
 | `201` | Successful Response |
 | `400` | Validation failed |
 | `404` | Unknown entity |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/aggregate`
@@ -2705,6 +2791,7 @@ Tags: `resource`
 | `400` | Bad mode, too many items, or an item failed (atomic) |
 | `404` | Unknown entity |
 | `409` | An item is stale or conflicts (atomic) |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/search`
@@ -2775,6 +2862,7 @@ Tags: `resource`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity or document |
 | `409` | Stale version or non-editable document |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | A field that needs a value was sent as null |
 
 ### `DELETE /api/v1/resource/{entity}/{document_id}`
@@ -2821,6 +2909,7 @@ Tags: `resource`
 | `400` | Wrong state, non-submittable entity or bad version |
 | `404` | Unknown entity, document or action |
 | `409` | Stale version or name clash on amend |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/{document_id}/ancestors`
@@ -2960,6 +3049,7 @@ Tags: `resource`
 | `201` | Successful Response |
 | `400` | Validation failed |
 | `404` | Unknown entity or document |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | Idempotency key reused with a different body |
 
 ## `/api/v1/resource/{entity}/{document_id}/comments/{comment_id}`
@@ -3127,6 +3217,7 @@ Tags: `settings`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity |
 | `409` | Stale version |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | A field that needs a value was sent as null |
 
 ## `/api/v1/shares`

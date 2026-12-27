@@ -95,15 +95,15 @@ async def test_currency_lookups_degrade_without_the_masterdata_provider(
     )
 
 
-async def test_item_names_degrade_to_ids_without_the_inventory_provider(
+async def test_item_infos_degrade_to_ids_without_the_inventory_provider(
     empty_services: None,
 ) -> None:
     from uuid import uuid4
 
-    from erp_invoicing.sources import item_names
+    from erp_invoicing.sources import item_infos
 
     connection: Any = _NoQueries()
-    assert await item_names(connection, tenant_id=uuid4(), item_ids=[uuid4()]) == {}
+    assert await item_infos(connection, tenant_id=uuid4(), item_ids=[uuid4()]) == {}
 
 
 async def test_source_services_are_required_once_the_feature_is_on(
