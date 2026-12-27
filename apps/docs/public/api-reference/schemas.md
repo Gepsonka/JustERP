@@ -866,6 +866,7 @@ Required: `id`, `template`, `subject`, `body_text`, `created_at`
 | `body_html` | `string \| null` |
 | `body_text` | `string` |
 | `created_at` | `string` |
+| `emptied_at` | `string \| null` |
 | `id` | `string` |
 | `link_entity` | `string \| null` |
 | `link_id` | `string \| null` |
