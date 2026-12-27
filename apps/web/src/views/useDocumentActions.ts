@@ -597,10 +597,13 @@ export function useDocumentActions({
     handleSubmit,
     setError,
     reset: resetForm,
-    formState: { isDirty, isSubmitting, errors, defaultValues: startedFrom },
+    formState: { isDirty, isSubmitting, errors },
   } = form;
+  /** What the form started from, also for work that goes on after a save took over other values. */
+  const startedFrom = useRef(initial);
   const reset = useCallback(
     (values?: Record<string, unknown>): void => {
+      if (values !== undefined) startedFrom.current = values;
       // They were typed for the values that go away here, and so was a save
       // or an action that waits for them.
       links.cancelAll();
@@ -662,7 +665,7 @@ export function useDocumentActions({
         .map((field) => {
           const value: unknown = canSend(field)
             ? form.getValues(field.name)
-            : (startedFrom ?? initial)[field.name];
+            : startedFrom.current[field.name];
           return [field.name, { field, text: wireText(field, value) }];
         }),
     );
@@ -1004,7 +1007,7 @@ export function useDocumentActions({
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
     setRetry(null);
-    const payload = sendable(values, startedFrom ?? initial);
+    const payload = sendable(values, startedFrom.current);
     const earlierSave = { isStored: false };
     try {
       if (!settingsMode && documentId === null) return await saveNew(payload, values);
@@ -1017,16 +1020,24 @@ export function useDocumentActions({
         setServerError(cancelledReason);
         return null;
       }
-      const isEdit = noteSent(payload);
+      let isEdit = noteSent(payload);
       const closed = fieldsWith(isEdit);
-      let known = startedFrom ?? initial;
       const saved = await updates.run(payload, currentVersion, (stored, sent) => {
         earlierSave.isStored = true;
-        adoptSaved(stored, currentVersion, editsSince(sent).isEdit);
+        const later = new Set(fieldsWith(editsSince(sent).isEdit).map((field) => field.name));
+        adoptSaved(stored, currentVersion, (field) => later.has(field.name));
         setConflict(false);
-        known = { ...known, ...sent };
-        const rest = changesSince(values, known);
-        if (rest === null) return null;
+        // The other fields hold what the server made of that save, such as a
+        // new total: nobody typed it, and what was sent before is out of date.
+        const theirs = documentValues(meta, stored);
+        const typed = isEdit;
+        isEdit = (field, value) =>
+          later.has(field.name)
+            ? typed(field, value)
+            : wireText(field, value) !== wireText(field, theirs[field.name]);
+        const newer = Object.entries(values).filter(([name]) => later.has(name));
+        const rest = sendable({ ...theirs, ...Object.fromEntries(newer) }, theirs);
+        if (!meta.fields.some((field) => later.has(field.name) && canSend(field))) return null;
         editsAfter.current.set(rest, isEdit);
         setSendingRest(true);
         return rest;

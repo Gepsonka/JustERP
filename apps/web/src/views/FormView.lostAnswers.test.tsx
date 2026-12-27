@@ -1,221 +1,26 @@
 /** What a form does when an answer gets lost or two writes collide (#421). */
-import {
-  type EntityMeta,
-  type CompiledView,
-  metaKeys,
-  resourceKeys,
-  useUiStore,
-} from "@justerp/engine";
+import { metaKeys, useUiStore } from "@justerp/engine";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
-import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { useLocation } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
+import {
+  backend,
+  CONFLICT,
+  field,
+  loadAgain,
+  open,
+  openStored,
+  press,
+  queryClient,
+  start,
+  type,
+  UNANSWERED,
+  user,
+} from "../test/lostAnswers.js";
 import { server } from "../test/msw/server.js";
-import { renderWithProviders, testQueryClient } from "../test/render.js";
-import { allFields, type NoWrite, recordRights } from "../test/rights.js";
-import { FormView } from "./FormView.js";
+import { BASE, type Fate, type Row } from "../test/writeBackend.js";
 
-const ENTITY = "test.Order";
-const BASE = `/api/v1/resource/${ENTITY}`;
-
-const meta: EntityMeta = {
-  key: ENTITY,
-  module: "test",
-  table: "test.order",
-  label: "Order",
-  title_field: "customer_name",
-  search_fields: ["customer_name"],
-  metadata_version: 1,
-  is_submittable: true,
-  caller_rights: { create: true, write: true, delete: true, submit: true, cancel: true },
-  fields: [
-    { name: "customer_name", type: "data", label: "Customer name", required: true },
-    { name: "phone", type: "data", label: "Phone" },
-  ],
-  views: {},
-};
-const formView: CompiledView = {
-  key: `${ENTITY}.form`,
-  view_type: "form",
-  layout: [
-    {
-      section: { id: "sec", label: "Main", columns: 1 },
-      children: [
-        { field: { id: "f_name", field: "customer_name" } },
-        { field: { id: "f_phone", field: "phone" } },
-      ],
-    },
-  ],
-};
-
-type Row = Record<string, unknown> & { id: string; version: number };
-/**
- * `unsent`: the request never arrives. `lost`: it is carried out, but nobody
- * hears of it. `cut`: the answer breaks off after its headers.
- * `emptied`: it breaks off in them, or something in between empties it.
- */
-type Fate = "unsent" | "lost" | "cut" | "emptied" | "collision" | "trouble" | "busy";
-
-/** The API's rules for versions and idempotency keys, over a connection that fails on demand. */
-class Backend {
-  rows: Row[] = [];
-  comments: unknown[] = [];
-  fates: (Fate | undefined)[] = [];
-  writes = 0;
-  /** What the user may do with the stored records; taken away by a share or a rule. */
-  noWrite: NoWrite | null = null;
-  readOnlyFields: string[] = [];
-  mayCreate = true;
-  private answers = new Map<string, { body: string; answer: Row }>();
-
-  private async write(request: Request, carryOut: (body: Row) => Row | Response) {
-    this.writes += 1;
-    const fate = this.fates.shift();
-    const text = await request.text();
-    if (fate === "unsent") return HttpResponse.error();
-    if (fate === "trouble") return refuse(500, { title: "Something went wrong" });
-    if (fate === "busy") return refuse(503, { title: "Try later" });
-    if (fate === "collision") return refuse(409, { title: "x", details: { retryable: true } });
-    const key = request.headers.get("Idempotency-Key");
-    const stored = key === null ? undefined : this.answers.get(key);
-    if (stored !== undefined && stored.body !== text) {
-      return refuse(422, { title: "x", errors: [{ field: "Idempotency-Key", message: "used" }] });
-    }
-    const answer = stored?.answer ?? carryOut(JSON.parse(text) as Row);
-    if (answer instanceof Response) return answer;
-    if (key !== null) this.answers.set(key, { body: text, answer: { ...answer } });
-    if (fate === "cut") return cutShort(answer);
-    if (fate === "emptied") return new HttpResponse("", { status: 201 });
-    return fate === "lost" ? HttpResponse.error() : HttpResponse.json(answer);
-  }
-
-  private change(id: unknown, version: number, changes: Record<string, unknown>) {
-    if (this.noWrite !== null) {
-      return refuse(403, { title: "Forbidden", detail: "You do not have write access." });
-    }
-    const row = this.rows.find((item) => item.id === id);
-    if (row?.version !== version) return refuse(409, { title: "modified concurrently" });
-    // As with totals over rows: one change can move the version further than by one.
-    return Object.assign(row, changes, { version: version + 2, modified_by: "user-1" });
-  }
-
-  handlers() {
-    return [
-      http.get(`/api/v1/meta/${ENTITY}`, () =>
-        HttpResponse.json({
-          ...meta,
-          caller_rights: {
-            ...meta.caller_rights,
-            create: this.mayCreate,
-            write: this.noWrite !== "role",
-          },
-          caller_read_only_fields: this.noWrite === "role" ? allFields(meta) : this.readOnlyFields,
-        }),
-      ),
-      http.get(`/api/v1/meta/${ENTITY}/views/form`, () => HttpResponse.json(formView)),
-      http.get(`${BASE}/:id`, ({ params }) =>
-        HttpResponse.json(this.rows.find((row) => row.id === params.id)),
-      ),
-      http.get(`${BASE}/:id/rights`, () => {
-        const rights = recordRights(meta, this.noWrite);
-        const closed = [...rights.read_only_fields, ...this.readOnlyFields];
-        return HttpResponse.json({ ...rights, read_only_fields: closed });
-      }),
-      http.post(BASE, ({ request }) =>
-        this.write(request, (body) => {
-          if (!this.mayCreate) return refuse(403, { title: "Forbidden" });
-          const id = `rec-${this.rows.length + 1}`;
-          const row = { ...body, id, name: id, docstatus: 0, version: 1, modified_by: "user-1" };
-          this.rows.push(row);
-          return row;
-        }),
-      ),
-      http.patch(`${BASE}/:id`, ({ request, params }) =>
-        this.write(request, ({ version, ...changes }) => this.change(params.id, version, changes)),
-      ),
-      http.post(`${BASE}/:id/actions/:action`, ({ request, params }) =>
-        this.write(request, ({ version }) =>
-          this.change(params.id, version, { docstatus: params.action === "submit" ? 1 : 2 }),
-        ),
-      ),
-      http.post(`${BASE}/:id/comments`, ({ request }) =>
-        this.write(request, (body) => {
-          this.comments.push(body.body);
-          return { ...body, id: "comment-1", version: 1 };
-        }),
-      ),
-      http.get(`${BASE}/:id/timeline`, () => HttpResponse.json({ items: [], next_cursor: null })),
-      http.get(`${BASE}/:id/comments`, () => HttpResponse.json({ items: [], next_cursor: null })),
-      http.get(`${BASE}/:id/mentionable`, () => HttpResponse.json({ items: [] })),
-      http.get("/api/v1/shares", () => refuse(403, { title: "no" })),
-    ];
-  }
-}
-
-function refuse(status: number, body: Record<string, unknown>): Response {
-  return HttpResponse.json(body, { status });
-}
-
-function cutShort(answer: Row): Response {
-  const half = JSON.stringify(answer).slice(0, 10);
-  return new HttpResponse(half, { headers: { "content-type": "application/json" } });
-}
-
-function Place() {
-  return <p data-testid="place">{useLocation().pathname}</p>;
-}
-
-let backend: Backend;
-let user: ReturnType<typeof userEvent.setup>;
-let queryClient: ReturnType<typeof testQueryClient>;
-
-beforeEach(() => {
-  backend = new Backend();
-  server.use(...backend.handlers());
-  user = userEvent.setup();
-  queryClient = testQueryClient();
-  useUiStore.getState().clearToasts();
-});
-
-function open(documentId: string | null): void {
-  renderWithProviders(
-    <>
-      <FormView entity={ENTITY} documentId={documentId} />
-      <Place />
-    </>,
-    { queryClient },
-  );
-}
-
-function openStored(docstatus = 0): Row {
-  const row = { id: "rec-1", name: "rec-1", customer_name: "Acme", phone: "1", docstatus };
-  backend.rows.push({ ...row, version: 1, modified_by: "user-9" });
-  open("rec-1");
-  return backend.rows[0] as Row;
-}
-
-/** The stored record is loaded again, and the form has seen it. */
-async function loadAgain(): Promise<void> {
-  await act(async () => {
-    await queryClient.invalidateQueries({ queryKey: resourceKeys.all });
-    // The query tells its readers a moment later.
-    await new Promise((resolve) => setTimeout(resolve, 0));
-  });
-}
-
-const field = (label: RegExp) => screen.findByLabelText<HTMLInputElement>(label);
-const press = async (name: string) => user.click(await screen.findByRole("button", { name }));
-const UNANSWERED = /not known whether this went through/;
-const CONFLICT = /changed by someone else/;
-
-async function type(label: RegExp, text: string): Promise<void> {
-  // A stored record opens as soon as its rights are known.
-  await waitFor(async () => expect(await field(label)).not.toHaveAttribute("readonly"));
-  const input = await field(label);
-  await user.clear(input);
-  await user.type(input, text);
-}
+beforeEach(start);
 
 describe("a new record whose answer gets lost", () => {
   it.each(["lost", "cut", "emptied"] as const)(
@@ -467,162 +272,6 @@ describe("a change whose answer gets lost", () => {
   });
 });
 
-/**
- * Every way in which a save without an answer and a lost right can meet. Four
- * times the next fault was in a combination that nobody had written down.
- */
-describe("a save without an answer, and then the right is gone", () => {
-  const LATER = /What you changed afterwards is not saved, but it is still here/;
-  const REFUSED = /^Not saved: .* What you typed is still here, so you can copy it/;
-  type Typed = "nothing" | "the same field" | "another field";
-  type End = "saved" | "later" | "refused";
-
-  /** The first save has phone 1; this is what the form has after it. */
-  const AFTER: Record<Typed, Record<string, string>> = {
-    nothing: { customer_name: "Acme", phone: "1" },
-    "the same field": { customer_name: "Acme", phone: "2" },
-    "another field": { customer_name: "Acme Ltd", phone: "1" },
-  };
-  const FIRST = AFTER.nothing;
-
-  async function typeMore(typed: Typed): Promise<void> {
-    if (typed === "the same field") await type(/Phone/, "2");
-    if (typed === "another field") await type(/Customer name/, "Acme Ltd");
-  }
-  async function expectForm(values: Record<string, string | null>): Promise<void> {
-    await waitFor(async () => expect(await field(/Phone/)).toHaveValue(values.phone ?? ""));
-    expect(await field(/Customer name/)).toHaveValue(values.customer_name ?? "");
-  }
-  async function expectMessage(end: End): Promise<void> {
-    if (end === "saved") {
-      await waitFor(() => expect(useUiStore.getState().toasts).toHaveLength(1));
-      expect(useUiStore.getState().toasts[0]?.title).toBe("Saved");
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      return;
-    }
-    expect(await screen.findByText(end === "later" ? LATER : REFUSED)).toBeInTheDocument();
-    expect(screen.getAllByRole("alert")).toHaveLength(1);
-    expect(useUiStore.getState().toasts).toEqual([]);
-  }
-
-  const typings: Typed[] = ["nothing", "the same field", "another field"];
-  const both = [true, false];
-  const word = (yes: boolean, text: string) => (yes ? text : `not ${text}`);
-
-  describe("of a stored record", () => {
-    const causes: NoWrite[] = ["rule", "share", "role"];
-    const cases = causes.flatMap((cause) =>
-      both.flatMap((arrived) =>
-        typings.flatMap((typed) =>
-          both.map((heard) => {
-            const end: End = !arrived ? "refused" : typed === "nothing" ? "saved" : "later";
-            const name = `${cause}, ${word(arrived, "arrived")}, ${typed} typed, ${word(heard, "heard")}: ${end}`;
-            return { name, cause, arrived, typed, heard, end };
-          }),
-        ),
-      ),
-    );
-
-    it.each(cases)("$name", async ({ cause, arrived, typed, heard, end }) => {
-      const before = { customer_name: "Acme", phone: "0" };
-      const row = { id: "rec-1", name: "rec-1", ...before, docstatus: 0, version: 1 };
-      backend.rows.push(row);
-      open("rec-1");
-      await type(/Phone/, "1");
-      backend.fates = [arrived ? "lost" : "unsent"];
-      await press("Save");
-      await screen.findByText(UNANSWERED);
-      await typeMore(typed);
-      backend.noWrite = cause;
-      if (heard) {
-        await loadAgain();
-        await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
-      }
-      await press("Try again");
-      await expectMessage(end);
-
-      expect(backend.rows).toEqual([expect.objectContaining(arrived ? FIRST : before)]);
-      expect(row.version).toBe(arrived ? 3 : 1);
-      await expectForm(AFTER[typed]);
-      // The refusal has told the form, too.
-      expect(await screen.findByTestId("form-lock-reason")).toHaveTextContent("You can read this");
-      if (end === "saved") {
-        expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
-        expect(screen.getByRole("button", { name: "Discard" })).toBeDisabled();
-        return;
-      }
-      expect(screen.getByText("Unsaved changes")).toBeInTheDocument();
-      expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
-      await press("Discard");
-      await expectForm(arrived ? FIRST : before);
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-      expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
-    });
-  });
-
-  describe("of a new record", () => {
-    /** `create`: only that right goes, so what turns out to exist may still be changed. */
-    type Cause = "rule" | "role" | "create";
-    const causes: Cause[] = ["rule", "role", "create"];
-
-    function endOf(cause: Cause, arrived: boolean, typed: Typed, heard: boolean): End {
-      // A rule for records says nothing about making one.
-      if (!arrived) return cause === "rule" ? "saved" : "refused";
-      if (typed === "nothing") return "saved";
-      return cause === "create" && !heard ? "saved" : "later";
-    }
-    const cases = causes.flatMap((cause) =>
-      both.flatMap((arrived) =>
-        typings.flatMap((typed) =>
-          // The form of a new record has nobody to hear of a rule from.
-          (cause === "rule" ? [false] : both).map((heard) => {
-            const end = endOf(cause, arrived, typed, heard);
-            const name = `${cause}, ${word(arrived, "arrived")}, ${typed} typed, ${word(heard, "heard")}: ${end}`;
-            return { name, cause, arrived, typed, heard, end };
-          }),
-        ),
-      ),
-    );
-
-    it.each(cases)("$name", async ({ cause, arrived, typed, heard, end }) => {
-      open(null);
-      await type(/Customer name/, "Acme");
-      await type(/Phone/, "1");
-      backend.fates = [arrived ? "lost" : "unsent"];
-      await press("Save");
-      await screen.findByText(UNANSWERED);
-      await typeMore(typed);
-      backend.noWrite = cause === "create" ? null : cause;
-      backend.mayCreate = cause === "rule";
-      if (heard) {
-        await act(() => queryClient.invalidateQueries({ queryKey: metaKeys.all }));
-        await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
-      }
-      await press("Try again");
-      await expectMessage(end);
-
-      if (end === "refused") expect(backend.rows).toEqual([]);
-      else {
-        const stored = end === "later" ? FIRST : AFTER[typed];
-        expect(backend.rows).toEqual([expect.objectContaining(stored)]);
-      }
-      if (end === "saved") {
-        await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
-        return;
-      }
-      await expectForm(AFTER[typed]);
-      if (end === "later") {
-        await press("Open the record");
-        await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
-        return;
-      }
-      await press("Discard");
-      await expectForm({ customer_name: null, phone: null });
-      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
-    });
-  });
-});
-
 describe("a change whose answer gets lost on a form that closes since", () => {
   /** The save is on its way when the right to it goes, and the form hears of that. */
   async function saveAndClose(fate: Fate): Promise<void> {
@@ -800,6 +449,31 @@ describe("an action whose answer gets lost", () => {
     await press("Try again");
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+  });
+
+  it("takes no new total for something typed, when it saves the edits first", async () => {
+    const row = backend.add({
+      id: "rec-1",
+      customer_name: "Acme",
+      lines: [{ item: "Bolt", qty: 1 }],
+    });
+    open("rec-1");
+    await type(/^Quantity row 1$/, "2");
+    // Open until now, so it might hold text of the user.
+    backend.readOnlyFields = ["total"];
+    await loadAgain();
+    await waitFor(async () => expect(await field(/^Total/)).toHaveAttribute("readonly"));
+    // The save makes 85.00 of it, and submitting rounds it.
+    server.use(
+      http.post(`${BASE}/rec-1/actions/submit`, () => {
+        expect(row.total).toBe("85.00");
+        return HttpResponse.json(Object.assign(row, { docstatus: 1, total: "90.00", version: 4 }));
+      }),
+    );
+    await press("Submit");
+    await press("Submit");
+    await waitFor(async () => expect(await field(/^Total/)).toHaveValue("90.00"));
+    expect(screen.queryByText("Unsaved changes")).not.toBeInTheDocument();
   });
 
   it("starts over with the edits made since when nothing was done", async () => {
