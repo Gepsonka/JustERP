@@ -19,16 +19,20 @@ import pytest
 import pytest_asyncio
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs, get_schedules
-from erp_core.metadata.indexes import ensure_custom_field_index
+from erp_core.metadata import indexes
+from erp_core.metadata.indexes import ensure_custom_field_index, ensure_list_index
 from erp_core.testing.schema import create_entity_table
 from erp_worker.indexes import (
+    BUILD_CRON,
+    BUILD_NAME,
     SCHEDULE_CRON,
     SCHEDULE_NAME,
     THRESHOLD_ENV_VAR,
+    build_indexes,
     custom_field_index_maintenance,
     proposal_row_threshold,
 )
-from erp_worker.runner import HandlerContext
+from erp_worker.runner import DetachedContext, HandlerContext
 
 ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 WORKER_DSN = os.environ.get(
@@ -98,6 +102,34 @@ def test_index_maintenance_schedule_registered() -> None:
     assert spec.cron == SCHEDULE_CRON
     assert spec.queue == "default"
     assert SCHEDULE_NAME in get_jobs().names
+
+
+def test_the_nightly_build_runs_outside_a_transaction() -> None:
+    schedule, _ = get_schedules().get(BUILD_NAME)
+    job, _ = get_jobs().get(BUILD_NAME)
+    assert schedule.cron == BUILD_CRON
+    assert not job.transaction
+
+
+async def test_the_nightly_build_makes_what_an_upgrade_left_out(
+    admin: asyncpg.Connection, engine_pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upgrade only registers the index of a large table (issue #499)."""
+    await admin.execute("create schema if not exists tst")
+    await create_entity_table(admin, "tst", "wbuild")
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(indexes, "_BUILD_AT_ONCE_BYTES", -1)
+            name = await ensure_list_index(admin, "tst", "wbuild", "owner_id")
+        usable = "select indisvalid from pg_index where indexrelid = to_regclass($1)"
+        assert await admin.fetchval(usable, f"tst.{name}") is None
+        context = DetachedContext(tenant_id=uuid.uuid4(), event_id=None, engine_pool=engine_pool)
+        assert f"tst.{name}" in (await build_indexes(context))["built"]
+        assert await admin.fetchval(usable, f"tst.{name}") is True
+        assert f"tst.{name}" not in (await build_indexes(context))["built"]
+    finally:
+        await admin.execute("drop table tst.wbuild")
+        await admin.execute("delete from core.managed_index where table_name = 'wbuild'")
 
 
 async def test_maintenance_proposes_and_sweeps(

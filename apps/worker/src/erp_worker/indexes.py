@@ -1,9 +1,12 @@
-"""Per-tenant custom-field index maintenance (issue #173, ADR 0006).
+"""Index maintenance (issue #173, ADR 0006).
 
-A daily ``@scheduled`` job: proposes custom-field index candidates for big
-tables (rows in ``core.custom_field_index_proposal`` for an admin to approve)
-and drops engine-managed indexes whose tenant or field is gone. The job never
-creates an index: creation stays an explicit admin action through
+Two nightly jobs. :func:`build_waiting_indexes` builds the engine's own indexes
+that a module upgrade left out because the table is large (issue #499).
+
+The other is about per-tenant custom-field indexes: it proposes candidates for
+big tables (rows in ``core.custom_field_index_proposal`` for an admin to approve)
+and drops engine-managed indexes whose tenant or field is gone. It never creates
+one: that stays an explicit admin action through
 :func:`erp_core.metadata.indexes.ensure_custom_field_index`.
 
 The work is global, not per tenant — every scheduler fan-out converges on
@@ -26,18 +29,21 @@ from erp_core.db import CheckedConnection
 from erp_core.jobs import scheduled
 from erp_core.metadata.indexes import (
     PROPOSAL_ROW_THRESHOLD,
+    build_waiting_indexes,
     drop_custom_field_index_if_unused,
     drop_orphan_custom_field_indexes,
     propose_custom_field_indexes,
 )
 
-from erp_worker.runner import HandlerContext, RunnerSettings
+from erp_worker.runner import DetachedContext, HandlerContext, RunnerSettings
 
 logger = logging.getLogger(__name__)
 
 THRESHOLD_ENV_VAR = "CUSTOM_FIELD_INDEX_ROW_THRESHOLD"
 SCHEDULE_CRON = "0 4 * * *"
 SCHEDULE_NAME = "core.custom_field_index_maintenance"
+BUILD_CRON = "15 2 * * *"
+BUILD_NAME = "core.build_waiting_indexes"
 
 
 def proposal_row_threshold() -> int:
@@ -93,3 +99,22 @@ async def custom_field_index_maintenance(ctx: HandlerContext) -> dict[str, Any]:
         ctx.tenant_id,
     )
     return {"proposed": proposed, "dropped": dropped, "threshold": threshold}
+
+
+@scheduled(
+    BUILD_CRON, name=BUILD_NAME, queue="default", timeout=3600.0, retries=0, transaction=False
+)
+async def build_indexes(_ctx: DetachedContext) -> dict[str, Any]:
+    """Build the engine's indexes that are missing or broken, while people go on writing.
+
+    ``transaction=False``: a build waits for every open transaction, this job's own too.
+    """
+    with acting_as(Component.WORKER):
+        connection = await _worker_connection()
+        try:
+            built = await build_waiting_indexes(connection)
+        finally:
+            await connection.close()
+    if built:
+        logger.info("built %d index(es): %s", len(built), ", ".join(built))
+    return {"built": built}
