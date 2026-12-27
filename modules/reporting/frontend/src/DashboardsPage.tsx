@@ -10,13 +10,9 @@ import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "
 import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
-import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
-import {
-  apiFetch,
-  toNumberFigure,
-  type DashboardWidget,
-  type ReportPayload,
-} from "./reportingApi.js";
+import { FiguresCard, ReportCharts } from "./CurrencyViews.js";
+import type { ReportChartKind } from "./ReportChart.js";
+import { apiFetch, type DashboardWidget, type ReportPayload } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
 interface DashboardEntry {
@@ -373,11 +369,11 @@ function WidgetBody({ widget }: { widget: RenderedWidget }): JSX.Element | null 
   const payload = widget.result;
   if (payload === null) return null;
   if (widget.kind === "number") {
-    return <NumberCard title={widget.title} figure={toNumberFigure(payload)} />;
+    return <FiguresCard title={widget.title} payload={payload} />;
   }
   if ((payload.groups ?? []).length > 0) {
     return (
-      <ReportChart payload={payload} kind={widget.kind as ReportChartKind} title={widget.title} />
+      <ReportCharts payload={payload} kind={widget.kind as ReportChartKind} title={widget.title} />
     );
   }
   return <ReportResultTable payload={payload} title={widget.title} />;
