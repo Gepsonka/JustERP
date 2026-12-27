@@ -697,6 +697,16 @@ def _builder_access(rules: Sequence[Any]) -> tuple[Mapping[str, Any], list[Permi
     ]
 
 
+async def made_entity_grants(
+    connection: EngineConnection, *, tenant_id: UUID, entity_key: str
+) -> list[PermissionRow]:
+    """What the definition of an entity made in the app grants; nothing for a shipped one."""
+    entity = (await applied_entities(connection, tenant_id=tenant_id, keys=[entity_key])).get(
+        entity_key
+    )
+    return (await _made_access(connection, entity))[1] if entity is not None else []
+
+
 def _granted(entity: CustomEntity, *, levels: Collection[int]) -> list[PermissionRow]:
     """The roles of an entity made in the app.
 

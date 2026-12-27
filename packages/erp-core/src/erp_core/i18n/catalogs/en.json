@@ -1099,6 +1099,7 @@
   "core.UserViewSettings.fields.settings.label": "Settings",
   "nav.section.administration": "Administration",
   "nav.section.core": "Core",
+  "nav.section.own_records": "Own records",
   "error.code.invalid_company_country": "The country must be a two-letter ISO code (for example HU).",
   "error.code.invalid_company_language": "The language is not supported.",
   "error.code.invalid_company_currency": "The currency must be a three-letter ISO code (for example HUF).",

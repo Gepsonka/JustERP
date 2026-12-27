@@ -15,9 +15,12 @@ from __future__ import annotations
 
 import logging
 from typing import Any
+from uuid import UUID
 
 import asyncpg
 from erp_core import attachments
+from erp_core.custom_entities.applied import applied_entity
+from erp_core.custom_entities.names import is_custom
 from erp_core.jobs import scheduled
 from erp_core.storage import get_s3_client, s3_settings_from_env
 
@@ -30,7 +33,7 @@ SCHEDULE_NAME = "core.attachment_cleanup"
 
 
 async def _resolve_parent_table(
-    connection: asyncpg.Connection, entity_key: str
+    connection: asyncpg.Connection, tenant_id: UUID, entity_key: str
 ) -> tuple[str, str] | None:
     """Map an entity key to ``(schema, table)`` for orphan detection.
 
@@ -38,19 +41,25 @@ async def _resolve_parent_table(
     or inactive entities resolve to ``None`` so their rows are skipped
     (left for the next run), never purged blind.
     """
+    if is_custom(entity_key):
+        made = await applied_entity(connection, tenant_id=tenant_id, key=entity_key)
+        if made is None:
+            return None
+        # Ids are unique, so the table that many entities share answers for this one.
+        return _parts(entity_key, made.table)
     row = await connection.fetchrow(
         "SELECT table_name FROM meta.entity WHERE key = $1 AND is_active",
         entity_key,
     )
     if row is None:
         return None
-    schema, dot, table = str(row["table_name"]).partition(".")
+    return _parts(entity_key, str(row["table_name"]))
+
+
+def _parts(entity_key: str, name: str) -> tuple[str, str] | None:
+    schema, dot, table = name.partition(".")
     if not dot or not schema or not table:
-        logger.warning(
-            "attachment cleanup: entity %r has a bad table %r",
-            entity_key,
-            row["table_name"],
-        )
+        logger.warning("attachment cleanup: entity %r has a bad table %r", entity_key, name)
         return None
     return schema, table
 
@@ -71,7 +80,7 @@ async def attachment_cleanup(ctx: HandlerContext) -> dict[str, Any]:
     s3 = get_s3_client(s3_settings)
 
     async def resolve(entity_key: str) -> tuple[str, str] | None:
-        return await _resolve_parent_table(ctx.connection, entity_key)
+        return await _resolve_parent_table(ctx.connection, ctx.tenant_id, entity_key)
 
     stats = await attachments.purge_attachments(
         ctx.connection,

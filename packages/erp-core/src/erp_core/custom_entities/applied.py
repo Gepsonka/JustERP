@@ -17,7 +17,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core.custom_entities.copies import Copy
-from erp_core.custom_entities.names import is_custom
+from erp_core.custom_entities.names import NAMESPACE, is_custom
 from erp_core.data.writes import SharedEntity
 from erp_core.kernel.schema.records import RECORD_TABLE, ROW_TABLE
 
@@ -70,6 +70,19 @@ class CustomEntity:
     def fields(self) -> list[Mapping[str, Any]]:
         """Its fields as data."""
         return list(self.definition["fields"])
+
+    @property
+    def listed(self) -> dict[str, Any]:
+        """The columns of ``meta.entity`` that lists of entities read."""
+        return {
+            "key": self.key,
+            "module": NAMESPACE,
+            "label": self.label,
+            "table_name": self.table,
+            "is_child": self.is_child,
+            "is_submittable": bool(self.definition.get("submittable", False)),
+            "is_singleton": False,
+        }
 
     @cached_property
     def child_fields(self) -> dict[str, str]:

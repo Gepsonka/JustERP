@@ -17,6 +17,8 @@ from uuid import UUID
 import asyncpg
 import typer
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
+from erp_core.custom_entities.names import is_custom
 from erp_core.db import CheckedConnection, EngineTransaction, resolve_database_url
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.metadata.patches import PatchError
@@ -145,6 +147,8 @@ async def _compile_all(
     extra: dict[str, set[str]] = {}
     for record in custom_targets:
         tenant_id, target = str(record["tenant_id"]), str(record["target"])
+        if is_custom(target):
+            continue  # compiled below with the entities the tenant made
         if target in entity_keys:
             extra.setdefault(tenant_id, set()).add(target)
         elif (tenant_id, target) in flagged:
@@ -177,7 +181,8 @@ async def _compile_tenant(
         async with conn.transaction():
             tenant_id = UUID(str(tenant["id"]))
             tx = EngineTransaction(conn, tenant_id=tenant_id)
-            for key in keys:
+            made = await applied_entities(conn, tenant_id=tenant_id)
+            for key in (*keys, *sorted(made)):
                 try:
                     entity, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key)
                 except (errors.NotFound, errors.ValidationError, PatchError) as exc:

@@ -30,7 +30,7 @@ from __future__ import annotations
 
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import datetime
 from typing import Any, Final, NoReturn
 from uuid import UUID
@@ -279,6 +279,9 @@ async def check_new_field(
     old = _old_values(await field.records(), row)
     if old.records and (old.clearing or old.fieldtype != fieldtype):
         _refuse(name, old)
+    if old.records and fieldtype == "link":
+        # They may point to records of another entity.
+        _refuse(name, replace(old, fieldtype=None))
     await field.forget(row)
     return old.records > 0 and old.personal_data
 

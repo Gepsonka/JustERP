@@ -27,6 +27,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
 from erp_core.data import NOW, Increment, delete_where, insert, update
 from erp_core.kernel import KERNEL_NAME
 from erp_core.permissions import PEOPLE_ONLY_SQL, PermissionStore
@@ -119,7 +120,12 @@ async def open_record_types(connection: Any, tenant_id: UUID) -> dict[str, Any]:
         tenant_id,
         KERNEL_NAME,
     )
-    return {row["key"]: row for row in rows}
+    made = await applied_entities(connection, tenant_id=tenant_id)
+    return {row["key"]: row for row in rows} | {
+        key: entity.listed
+        for key, entity in made.items()
+        if not entity.is_child and not entity.definition.get("people_only", False)
+    }
 
 
 async def checked_scopes(connection: Any, tenant_id: UUID, wanted: Any) -> tuple[Scope, ...]:

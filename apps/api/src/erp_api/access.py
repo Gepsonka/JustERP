@@ -50,7 +50,12 @@ from erp_core.filters import coerce_value
 from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
-from erp_core.permissions import ADMIN_ROLES, RIGHTS, _parse_tenant_permission_rule
+from erp_core.permissions import (
+    ADMIN_ROLES,
+    RIGHTS,
+    _parse_tenant_permission_rule,
+    made_entity_grants,
+)
 from erp_core.tables import (
     CUSTOMIZATION,
     MODULE_PROFILE,
@@ -1416,6 +1421,11 @@ async def get_matrix(
         cell = module_by_key.setdefault(key, dict.fromkeys(dict(_RIGHT_COLUMNS), False))
         for right, column in _RIGHT_COLUMNS:
             cell[right] = cell[right] or bool(record[column])
+    for grant in await made_entity_grants(tx.connection, tenant_id=tenant_id, entity_key=entity):
+        cell = module_by_key.setdefault(
+            (grant.role, grant.permlevel, grant.if_owner), dict.fromkeys(RIGHTS, False)
+        )
+        cell |= dict.fromkeys(grant.rights, True)
     tenant_rows = await tx.connection.fetch(
         "SELECT payload FROM meta.customization WHERE tenant_id = $1 AND target = $2 AND kind = $3",
         tenant_id,
@@ -1542,6 +1552,15 @@ async def save_matrix_cell(
         right
         for right, column in _RIGHT_COLUMNS
         if module_row is not None and bool(module_row[column])
+    ).union(
+        *(
+            grant.rights
+            for grant in await made_entity_grants(
+                tx.connection, tenant_id=tenant_id, entity_key=body.entity
+            )
+            if (grant.role, grant.permlevel, grant.if_owner)
+            == (body.role, body.permlevel, body.if_owner)
+        )
     )
     requested = frozenset(right for right in RIGHTS if body.rights[right])
     check_permission_ceiling(

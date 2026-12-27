@@ -43,8 +43,11 @@ import json
 import os
 from functools import lru_cache
 from pathlib import Path
+from typing import Any
 from uuid import UUID
 
+from erp_core.custom_entities.applied import applied_entities
+from erp_core.custom_entities.names import NAMESPACE
 from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.i18n import kernel_translate, translate
 from erp_core.i18n.metadata_labels import label_catalogs, resolve_label
@@ -172,6 +175,10 @@ def _nav_label(
     return fallback
 
 
+#: The menu section of entities made in the app.
+_OWN_SECTION = "Own records"
+
+
 def _nav_section(language: str, module: str, section: str) -> str:
     """Section label from the owning module catalog, then the kernel catalog."""
     from erp_core.kernel import KERNEL_NAME
@@ -186,6 +193,8 @@ def _nav_section(language: str, module: str, section: str) -> str:
 
 
 def _module_title(module: str) -> str:
+    if module == NAMESPACE:
+        return _OWN_SECTION
     manifest = _manifest_for(module)
     return manifest.title if manifest is not None and manifest.title else module
 
@@ -227,7 +236,9 @@ async def build_navigation(
     entity_rows = await tx.connection.fetch(
         "SELECT key, module, label, is_singleton FROM meta.entity WHERE is_active AND NOT is_child"
     )
-    by_key = {str(row["key"]): row for row in entity_rows}
+    by_key: dict[str, Any] = {str(row["key"]): row for row in entity_rows}
+    made = await applied_entities(tx.connection, tenant_id=tenant_id)
+    by_key |= {key: entity.listed for key, entity in made.items() if not entity.is_child}
 
     blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     bundles: dict[str, PermissionBundle] = {}
@@ -337,8 +348,10 @@ async def build_navigation(
         )
         listed.add(key)
 
-    for module in allowed:
-        manifest = _manifest_for(module)
+    # Entities made in the app stand like those of a module of the company's own.
+    own = [NAMESPACE] if made and NAMESPACE not in blocked else []
+    for module in [*allowed, *own]:
+        manifest = _manifest_for(module) if module != NAMESPACE else None
         title = _module_title(module)
         for entry in manifest.navigation if manifest is not None else ():
             declared = declared_entry(module, entry, entry.section or title)

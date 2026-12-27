@@ -145,9 +145,7 @@ async def _inspect(
     is_owner: bool | None = None
     if document_id is not None and owner_only and not outright and not compiled.is_child:
         owner_row = await engine.tx.connection.fetchval(
-            'SELECT owner_id FROM "{}"."{}" WHERE id = $1 AND tenant_id = $2'.format(
-                compiled.table.split(".", 1)[0], compiled.table.split(".", 1)[1]
-            ),
+            f"SELECT owner_id FROM {compiled.from_sql()} WHERE id = $1 AND tenant_id = $2",
             document_id,
             engine.tenant_id,
         )

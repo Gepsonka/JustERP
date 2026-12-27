@@ -31,6 +31,8 @@ from dataclasses import asdict, dataclass
 from typing import TYPE_CHECKING, Any, Final
 
 from erp_core import errors
+from erp_core.custom_entities.applied import applied_entities
+from erp_core.custom_entities.names import BUILDER, is_custom
 from erp_core.data.writes import NOW, Coalesce, update
 from erp_core.i18n.catalog import LocalizedText
 from erp_core.i18n.registry import canonical_tag, find_language
@@ -786,7 +788,12 @@ async def refresh_orphan_flags(connection: asyncpg.Connection) -> dict[str, list
         kind = str(row["kind"])
         raw_payload = row["payload"]
         payload = _json.loads(raw_payload) if isinstance(raw_payload, str) else raw_payload
-        entity_key = _resolve_entity(target, active_entities)
+        if is_custom(target):
+            # Its rights and record rules; everything else is in its definition.
+            made = await applied_entities(connection, tenant_id=row["tenant_id"])
+            entity_key = _resolve_entity(target, {BUILDER, *made})
+        else:
+            entity_key = _resolve_entity(target, active_entities)
         fields = set(fields_by_entity.get(entity_key or "", set()))
         for module in (KERNEL_NAME, *enabled.get(str(row["tenant_id"]), ())):
             fields |= patch_fields.get(module, {}).get(entity_key or "", set())
