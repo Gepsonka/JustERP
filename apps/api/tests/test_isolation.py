@@ -41,7 +41,12 @@ from erp_api.resource.attachments import attachment_store
 from erp_api.users import VerifiedClaims, get_verified_claims
 from erp_core import errors
 from erp_core.db import close_pool
-from erp_core.deps import RequestContext, get_request_context
+from erp_core.deps import (
+    RequestContext,
+    SignedInPerson,
+    get_request_context,
+    get_signed_in_person,
+)
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_core.storage import S3Settings
@@ -631,7 +636,11 @@ def _app_for(member: dict[str, UUID]) -> FastAPI:
     def _override() -> RequestContext:
         return _ctx_for(member)
 
+    def _person() -> SignedInPerson:
+        return SignedInPerson(member["user_id"], str(member["tenant_id"]))
+
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_signed_in_person] = _person
     return app
 
 

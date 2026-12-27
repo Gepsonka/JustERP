@@ -20,6 +20,7 @@ from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 
 __all__ = [
     "ALWAYS_INCLUDED",
@@ -220,12 +221,14 @@ async def load_account_access(
     """The account behind a token, or ``None`` when it may not be used any more.
 
     Read on every request, so disabling or deleting the account, revoking or
-    ending the secret and changing scopes take effect with the next one.
+    ending the secret and changing scopes take effect with the next one. In a
+    suspended tenant it raises :class:`~erp_core.errors.TenantSuspendedError`.
     """
     row = await connection.fetchrow(
         "SELECT a.id, a.name, a.scopes, a.limits, a.granted_by,"  # noqa: S608 a constant condition
-        " s.created_by AS issued_by"
+        " s.created_by AS issued_by, t.status AS tenant_status"
         " FROM core.service_account a"
+        " JOIN core.tenant t ON t.id = a.tenant_id"
         " JOIN core.service_account_secret s"
         " ON s.tenant_id = a.tenant_id AND s.account_id = a.id"
         " WHERE a.tenant_id = $1 AND a.auth_user_id = $2 AND s.id = $3"
@@ -236,6 +239,8 @@ async def load_account_access(
     )
     if row is None:
         return None
+    if row["tenant_status"] == TENANT_SUSPENDED:
+        raise errors.TenantSuspendedError
     return AccountAccess(
         account_id=row["id"],
         user_id=user_id,

@@ -8,9 +8,13 @@ sidecar no longer reads the main database, so the rules live here:
   are made from a secret alone
   (:func:`erp_core.kernel.account_admin.secret_claims`), so a session of that
   identity, should one ever exist, is worth nothing;
-* a person's tenant is the stored active tenant while they still hold a
-  role there, else the tenant of their most recently granted role (ties:
-  the lowest tenant id);
+* a person's tenant is the stored active tenant while they may work there, else
+  the one of their other tenants that is not suspended and gave them a role
+  last (ties: the lowest tenant id). Where they are deactivated they may not
+  work, so being put out of one tenant locks nobody out of the others;
+* a suspended tenant is named only when it is the stored one or there is no
+  other: the app then says that it is suspended. The API refuses every request
+  in it, and the token carries no roles;
 * ``roles`` are the role names in that tenant, sorted;
 * ``platform_admin`` is true only for users in ``core.platform_admin``;
 * with no membership the claims carry no ``tenant_id`` (the API rejects
@@ -22,6 +26,8 @@ from __future__ import annotations
 
 from typing import Any
 from uuid import UUID
+
+from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 
 __all__ = ["token_claims"]
 
@@ -37,37 +43,33 @@ async def token_claims(connection: Any, user_id: UUID | None) -> dict[str, Any] 
         "SELECT 1 FROM core.service_account WHERE auth_user_id = $1", user_id
     ):
         return None
-    tenant_id = await connection.fetchval(
-        "SELECT CASE WHEN EXISTS ("
-        "   SELECT 1 FROM core.user_role m"
-        "   WHERE m.user_id = u.id AND m.tenant_id = u.active_tenant_id"
-        " ) THEN u.active_tenant_id END"
-        ' FROM core."user" u WHERE u.id = $1',
+    tenant = await connection.fetchrow(
+        "SELECT r.tenant_id, t.status FROM core.user_role r"
+        " JOIN core.tenant t ON t.id = r.tenant_id"
+        " LEFT JOIN core.tenant_member m ON m.tenant_id = r.tenant_id AND m.user_id = r.user_id"
+        ' LEFT JOIN core."user" u ON u.id = r.user_id'
+        " WHERE r.user_id = $1 AND COALESCE(m.is_active, TRUE)"
+        " ORDER BY (r.tenant_id IS NOT DISTINCT FROM u.active_tenant_id) DESC,"
+        " (t.status = 'active') DESC, r.granted_at DESC, r.tenant_id LIMIT 1",
         user_id,
     )
-    if tenant_id is None:
-        tenant_id = await connection.fetchval(
-            "SELECT m.tenant_id FROM core.user_role m WHERE m.user_id = $1"
-            " ORDER BY m.granted_at DESC, m.tenant_id ASC LIMIT 1",
-            user_id,
-        )
     is_admin = bool(
         await connection.fetchval(
             "SELECT EXISTS (SELECT 1 FROM core.platform_admin p WHERE p.user_id = $1)", user_id
         )
     )
-    if tenant_id is None:
+    if tenant is None:
         return {"principal_type": "user", "roles": [], "platform_admin": is_admin}
     roles = await connection.fetch(
         "SELECT r.name FROM core.user_role m"
         " JOIN core.role r ON r.id = m.role_id AND r.tenant_id = m.tenant_id"
         " WHERE m.user_id = $1 AND m.tenant_id = $2 ORDER BY r.name",
         user_id,
-        tenant_id,
+        tenant["tenant_id"],
     )
     return {
-        "tenant_id": str(tenant_id),
+        "tenant_id": str(tenant["tenant_id"]),
         "principal_type": "user",
-        "roles": [row["name"] for row in roles],
+        "roles": [] if tenant["status"] == TENANT_SUSPENDED else [row["name"] for row in roles],
         "platform_admin": is_admin,
     }

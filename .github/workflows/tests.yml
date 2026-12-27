@@ -619,6 +619,11 @@ jobs:
           done
           cat "$RUNNER_TEMP/auth.log"
           exit 1
+      # The only job with a real sign-in service: elsewhere a fake answers.
+      - name: the engine's clients against the real sign-in service
+        env:
+          REQUIRE_AUTH_SIDECAR: "1"
+        run: uv run pytest -q apps/api/tests/test_sidecar_contract.py
       # Same install step as the db/upgrade jobs.
       - name: install every module (the kernel syncs first)
         run: uv run erp modules install --all

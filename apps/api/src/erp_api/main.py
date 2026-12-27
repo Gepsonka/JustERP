@@ -7,6 +7,7 @@ import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager, suppress
+from uuid import UUID
 
 import asyncpg
 from erp_core import db, errors
@@ -95,8 +96,10 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
             if internal is not None:
                 await internal.stop()
         finally:
-            await close_sidecar_client()
-            await db.close_pool()
+            try:
+                await close_sidecar_client()
+            finally:
+                await db.close_pool()
 
 
 @asynccontextmanager
@@ -112,11 +115,11 @@ async def _engine_services() -> AsyncIterator[None]:
         await ensure_catalog_hooks(connection)
     await _ensure_storage_bucket()
     listener = await start_meta_invalidation_listener()
-    # Shared LISTEN for realtime hints (§17.3): starting it only spawns
-    # the supervisor task — connecting (and its retries) happens inside,
-    # so this never blocks boot.
-    await realtime_hub.start()
     try:
+        # Shared LISTEN for realtime hints (§17.3): starting it only spawns
+        # the supervisor task — connecting (and its retries) happens inside,
+        # so this never blocks boot.
+        await realtime_hub.start()
         yield
     finally:
         if listener is not None:
@@ -298,12 +301,22 @@ def create_app(
     mount_module_routers(app, module_routers)
 
     @app.get("/health")
-    async def health() -> dict[str, str]:
-        return {"status": "ok"}
+    async def health(request: Request) -> JSONResponse:
+        # Without its internal listener the API still answers, but nobody can
+        # sign in and every session ends within the hour.
+        internal: InternalListener | None = getattr(request.app.state, "internal_listener", None)
+        if internal is not None and not internal.is_running:
+            return JSONResponse(
+                {"status": "unavailable", "detail": "the internal listener has stopped"},
+                status_code=503,
+            )
+        return JSONResponse({"status": "ok"})
 
     @app.get("/api/v1/me", dependencies=[Depends(require_rate_limit)])
     @allow_service_accounts
     async def me(ctx: CurrentContext) -> dict[str, object]:
+        is_person = ctx.principal_type == "user"
+        left_tenant = await db.left_tenant_name(UUID(ctx.user_id)) if is_person else None
         return {
             "user_id": ctx.user_id,
             "tenant_id": ctx.tenant_id,
@@ -311,6 +324,8 @@ def create_app(
             "platform_admin": ctx.platform_admin,
             "principal_type": ctx.principal_type,
             "scopes": list(ctx.scopes),
+            # So that the app can say why it opens in another tenant.
+            "left_tenant": left_tenant,
         }
 
     def _handler_language(request: Request) -> str:
@@ -337,6 +352,19 @@ def create_app(
             403,
             "forbidden",
             problem_title("forbidden", language),
+            detail=localize_detail(exc, language=language),
+            language=language,
+        )
+
+    @app.exception_handler(errors.TenantSuspendedError)
+    async def tenant_suspended_handler(
+        request: Request, exc: errors.TenantSuspendedError
+    ) -> JSONResponse:
+        language = _handler_language(request)
+        return problem_response(
+            403,
+            "tenant_suspended",
+            problem_title("tenant_suspended", language),
             detail=localize_detail(exc, language=language),
             language=language,
         )
