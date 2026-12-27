@@ -68,10 +68,23 @@ tests = "apps/worker/tests"
 kind = "python"
 # The MCP server reads module manifests and entity metadata. Its live tests
 # import helpers of the API's suite, so mypy and the tests depend on them.
-paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "schemas/module.schema.json", "schemas/entity.schema.json"]
+paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "modules/*/src/*/definitions/**", "schemas/module.schema.json"]
 deps = ["erp-core", "api"]
 src = "apps/mcp"
 tests = "apps/mcp/tests"
+
+[scopes.definitions]
+kind = "python"
+# The converter from YAML definitions to Python, tested on every YAML file that
+# is left; goes away with them (issue #563).
+paths = [
+  "tools/definitions/**",
+  "modules/*/metadata/entities/**",
+  "modules/*/metadata/tables/**",
+]
+deps = ["erp-core"]
+src = "tools/definitions"
+tests = "tools/definitions/tests"
 
 [scopes.api-reference]
 kind = "python"

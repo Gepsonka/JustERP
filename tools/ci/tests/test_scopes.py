@@ -102,6 +102,7 @@ def test_migrations_and_modules_run_db() -> None:
     assert {"module-crm", "db", "upgrade"} <= selected
     assert "mcp" not in selected
     assert "mcp" in run("modules/crm/metadata/entities/customer.yaml")
+    assert "mcp" in run("modules/webhooks/src/erp_webhooks/definitions/delivery_log.py")
 
 
 def test_the_mcp_server_runs_db() -> None:
@@ -602,7 +603,6 @@ def test_a_new_test_file_anywhere_runs_the_shard_check(path: str) -> None:
     "schema",
     [
         "workflow.schema.json",
-        "table.schema.json",
         "permissions.schema.json",
         "record_rules.schema.json",
         "report.schema.json",
@@ -678,6 +678,22 @@ MODULES_BEFORE = {
     "modules/till/module.yaml": "name: till\nuses:\n  - feature: books.post\n",
     **{f"modules/{m}/tests/test_{m}.py": "" for m in ("books", "trade", "shop", "till")},
 }
+
+
+def test_a_ledger_is_found_in_both_kinds_of_definitions(tmp_path: Path) -> None:
+    old = tmp_path / "old/metadata/entities/entry.yaml"
+    new = tmp_path / "new/src/erp_new/definitions/entry.py"
+    plain = tmp_path / "plain/src/erp_plain/definitions/note.py"
+    for path, text in (
+        (old, "entity: Entry\nledger:\n  x: 1\n"),
+        (new, 'class Entry(Entity):\n    ledger = Ledger(dimensions=["a"], amounts=["b"])\n'),
+        (plain, "class Note(Entity):\n    text = Text()\n"),
+    ):
+        path.parent.mkdir(parents=True)
+        path.write_text(text)
+    assert ci.declares_ledger(tmp_path / "old")
+    assert ci.declares_ledger(tmp_path / "new")
+    assert not ci.declares_ledger(tmp_path / "plain")
 
 
 @pytest.mark.parametrize(
