@@ -3,6 +3,7 @@ import "@testing-library/jest-dom/vitest";
 import type { FieldDef } from "@justerp/engine";
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CheckWidget } from "./CheckWidget.js";
 import { DateTimeWidget, DateWidget, TimeWidget } from "./DateWidgets.js";
@@ -65,6 +66,19 @@ describe("DateWidget", () => {
     expect(onChange).toHaveBeenLastCalledWith("2025-02-14");
   });
 
+  it.each([
+    ["en", ["12/", "20/", "2026"]],
+    ["hu", ["2026. 12. 20."]],
+    ["de", ["20.", "12.", "2026"]],
+  ])("breaks the date between its numbers only (%s)", (locale, parts) => {
+    render(<DateWidget def={dateDef()} value="2026-12-20" onChange={vi.fn()} locale={locale} />);
+    const button = screen.getByRole("button", { name: "Day" });
+    const text = button.querySelector("span")!;
+    const lines = text.innerHTML.split("<wbr>").map((part) => part.trim());
+    // Hungarian has spaces, where a line may end anyway.
+    expect(locale === "hu" ? [lines.join(" ")] : lines).toEqual(parts);
+  });
+
   it("shows a locale date when locked", () => {
     const onChange = vi.fn();
     render(<DateWidget def={dateDef()} value="2025-02-14" onChange={onChange} readOnly />);
@@ -113,6 +127,38 @@ describe("DateTimeWidget", () => {
     expect(screen.getByLabelText("At")).toHaveAttribute("step", "1");
     rerender(<DateTimeWidget def={at} value="2025-01-01T10:00:00+00:00" onChange={vi.fn()} />);
     expect(screen.getByLabelText("At")).toHaveAttribute("step", "1");
+  });
+
+  it("keeps what is typed on the day summer time leaves an hour out", async () => {
+    function Field() {
+      const [value, setValue] = useState<unknown>("2026-03-29T10:15:00+00:00");
+      return (
+        <>
+          <DateTimeWidget def={at} value={value} onChange={setValue} />
+          <output data-testid="stored">{String(value)}</output>
+          <button onClick={() => setValue("2026-03-29T10:15:00+00:00")}>Discard</button>
+        </>
+      );
+    }
+    render(<Field />);
+    const box = screen.getByLabelText("At");
+    const type = (time: string) =>
+      fireEvent.change(box, { target: { value: `2026-03-29T${time}` } });
+    box.focus();
+    // "2", "20": the hour of 20:15 on its way through one that does not exist.
+    type("02:15");
+    expect(box).toHaveValue("2026-03-29T02:15");
+    type("20:15");
+    expect(screen.getByTestId("stored")).toHaveTextContent("2026-03-29T18:15:00+00:00");
+
+    type("02:15");
+    fireEvent.blur(box);
+    expect(box).toHaveValue("2026-03-29T03:15");
+    expect(screen.getByTestId("stored")).toHaveTextContent("2026-03-29T01:15:00+00:00");
+
+    type("02:30");
+    fireEvent.click(screen.getByRole("button", { name: "Discard" }));
+    expect(box).toHaveValue("2026-03-29T12:15");
   });
 
   it("shows the same time where it cannot be changed", () => {
