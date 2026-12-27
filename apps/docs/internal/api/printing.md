@@ -285,10 +285,13 @@ fields from their rights. Only when a field is left over does it read the
 documents, because a share opens more fields of its own document.
 
 A batch reads its documents, their rows and the titles of their links together
-(`documents.read_in_pages`, on `read_documents` of the SDK), 200 at a time, with
-the rights each would be read with alone. Sizes are checked after each page,
-and a page with more than 250,000 table rows is refused before they are read.
-So 200 invoices take as many queries as 20, about 50, and the status of the
+(`documents.read_in_pages`, on `read_documents` of the SDK), with the rights each
+would be read with alone. A page has up to 200 documents and about 20,000 table
+rows; a document with more rows is a page of its own. The rows are counted
+before they are read: more than 250,000 in all cannot fit into a request and are
+refused by the count. Sizes are checked after each page, so a selection that is
+too large never is in memory as a whole.
+So 200 invoices take as many queries as 20, just under 60, and the status of the
 finished batch about 25. `test_invoicing_print_people.py` holds both numbers.
 
 Slice 1 adds: `GET .../formats/{id}/versions` and

@@ -379,7 +379,7 @@ async def _attach_child_tables(
         )
         names = {
             shared: await _readable_row_names(engine, child_bundle, shared=shared)
-            for shared in (False, True)
+            for shared in {parent_id in shared_ids for parent_id in parents}
         }
         for document in parents.values():
             document[field_name] = []

@@ -117,6 +117,12 @@ missing: a role whose row does not say **export** cannot export.
 Whoever works with a document may print it; roles that only read it, such as Bank
 Reconciliation on payments, may not.
 
+When an update adds a right to a shipped role, companies that kept the shipped
+row get it at once. A row your company has saved itself stays as it is, so tick
+the new right there, or reset the row to the shipped one. That goes for
+**print** too: if somebody with one of these roles gets a 403 when printing,
+look for a row your company saved.
+
 | Role                          | On                                            | What it can do                                                                                                                                                                     |
 | ----------------------------- | --------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Tenant Admin                  | every module                                  | All rights, and customizing fields. Records the system writes itself (ledgers, balances, computed taxes) can be read and exported, not edited.                                     |
