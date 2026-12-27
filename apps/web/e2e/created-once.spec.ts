@@ -194,7 +194,7 @@ async function stubReconciliation(page: Page): Promise<void> {
   );
 }
 
-test.use({ viewport: { width: 1280, height: 900 } });
+test.use({ viewport: { width: 375, height: 480 } });
 
 for (const flow of FLOWS) {
   test(`${flow.name} is made once, wherever the connection breaks`, async ({ page }) => {
@@ -211,7 +211,7 @@ for (const flow of FLOWS) {
         const send = await flow.prepare(page);
         const lost = await cutNext(page, "POST", flow.path, cut, api);
         await send.click();
-        await expect(page.getByText(/not known whether this went through/)).toBeVisible();
+        await expect(page.getByText(/not known whether this went through/)).toBeInViewport();
         await send.click();
         await flow.done(page, `new-${index + 1}`);
         lost.arrive();

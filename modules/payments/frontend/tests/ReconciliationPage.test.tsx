@@ -237,8 +237,11 @@ describe("ReconciliationPage", () => {
     await screen.findByText(/PAY-2026-00001/);
     await user.click(screen.getByRole("button", { name: "Un-match" }));
     await waitFor(() => expect(screen.getByText("Unmatched")).toBeInTheDocument());
+    const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
     finishUnmatch?.(Response.json({ title: "line is locked" }, { status: 400 }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("line is locked");
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("line is locked");
+    expect(scrolled.mock.contexts).toContain(alert);
     expect(screen.getByText("Matched")).toBeInTheDocument();
   });
 

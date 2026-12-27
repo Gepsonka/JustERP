@@ -14,7 +14,16 @@ import {
   RepeatSafeUpdate,
   useI18n,
 } from "@justerp/engine";
-import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
+import {
+  bringIntoView,
+  Button,
+  Card,
+  CardContent,
+  CardHeader,
+  CardTitle,
+  Input,
+  Label,
+} from "@justerp/ui";
 import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
 import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
@@ -315,7 +324,7 @@ function OpenDashboard({ id }: { id: string }): JSX.Element {
         {dashboard?.title ?? "Dashboard"}
       </h1>
       {error !== null && (
-        <p role="alert" className="text-destructive">
+        <p ref={bringIntoView} role="alert" className="text-destructive">
           {error}
         </p>
       )}

@@ -376,9 +376,12 @@ describe("DashboardPage", () => {
     async (how) => {
       const user = userEvent.setup();
       const { titles } = openStored(how);
+      const scrolled = vi.spyOn(Element.prototype, "scrollIntoView");
       await screen.findByText("Ops");
       await addWidget(user, "New");
-      expect(await screen.findByRole("alert")).toHaveTextContent(/not known whether this went/);
+      const alert = await screen.findByRole("alert");
+      expect(alert).toHaveTextContent(/not known whether this went/);
+      expect(scrolled.mock.contexts).toEqual([alert]);
       expect(screen.getByLabelText("Widget title")).toHaveValue("New");
       expect(screen.getByLabelText("Report id or query key")).toHaveValue("r1");
       await user.click(screen.getByRole("button", { name: "Add widget" }));
