@@ -152,7 +152,7 @@ platform = "linux"
 # pytest's sys.path insert does: the CI helpers (upgrade_from_ref,
 # upgrade_snapshot), and for the MCP server's live tests the API's live server
 # and pilot tenant and the kernel's token helpers.
-mypy_path = ["tools/ci", "apps/api/tests", "packages/erp-core/tests"]
+mypy_path = ["tools/ci", "tools/definitions", "apps/api/tests", "packages/erp-core/tests"]
 strict = true
 warn_return_any = true
 warn_unused_ignores = true
