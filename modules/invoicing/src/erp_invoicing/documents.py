@@ -90,6 +90,7 @@ INVOICE_WRITE_TABLES: Final = {
                 "amount",
                 *(("discount_amount",) if kind.discounts else ()),
                 "tax_amount",
+                "applied_tax_rate",
                 "version",
                 "modified_at",
             ),
@@ -493,7 +494,11 @@ async def recalculate(
     breakdown = build_breakdown(breakdown.provider, taxes, context)
     line_table = line_write_table(kind)
     for line, amounts, tax in zip(lines, priced, taxes, strict=True):
-        values = {"amount": amounts.net, "tax_amount": tax.tax_amount}
+        values = {
+            "amount": amounts.net,
+            "tax_amount": tax.tax_amount,
+            "applied_tax_rate": tax.rate,
+        }
         if kind.discounts:
             values["discount_amount"] = amounts.discount
         await update(connection, line_table, line["id"], values, tenant_id=tenant_id)

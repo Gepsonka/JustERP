@@ -24,7 +24,8 @@ own places:
 
 - **Discount** is that percentage of `quantity × rate`.
 - **Amount** is what is left after the discount, before tax.
-- **Tax** is the line's tax on that amount.
+- **Tax** is the line's tax on that amount, and **Applied tax rate %** the rate
+  behind it, also when it came from a tax category or your country's default.
 
 The document shows the subtotal before discounts, the discount total, the
 tax total and the grand total. A value a client sends for any of these
