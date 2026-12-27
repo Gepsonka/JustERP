@@ -268,7 +268,8 @@ describe("editing a field", () => {
   }
 
   it("says where the help text appears, also once one is typed", async () => {
-    await open(fromFile, []);
+    const { patched } = useFieldBackend([fromFile]);
+    await open(fromFile, patched);
 
     expect(screen.getByRole("textbox", { name: /^Help text/ })).toHaveAccessibleDescription(
       "Shown under the field on the form.",
