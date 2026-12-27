@@ -413,6 +413,12 @@ scope = "_run_aggregate_scope"
 reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant); the runtime guard checks the final statement."
 findings = 1
 
+[[allow]]
+path = "modules/reporting/src/erp_reporting/query_reports.py"
+scope = "_first_rows"
+reason = "Cuts off and counts the statement of its two callers, _run_rows_scope and _run_aggregate_scope, both listed above; it names no table of its own, and the runtime guard checks the final statement."
+findings = 2
+
 # --- The write layer (issue #356) ---------------------------------------------
 
 [[allow]]

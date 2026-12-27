@@ -38,6 +38,7 @@ from erp_reporting.exports import (
     export_storage_key,
     upload_result_bytes,
 )
+from erp_reporting.groups import report_text
 
 logger = logging.getLogger(__name__)
 
@@ -72,11 +73,22 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         # storage, disabled printing feature): record it and return — the
         # runner would roll back a raise along with this very update, then
         # retry something that can never succeed.
-        message = f"{type(exc).__name__}: {exc}"
+        # Any other error has words for developers only, statements included.
+        message = (
+            str(exc)
+            if isinstance(exc, errors.DomainError)
+            else report_text("reporting.files.failed", claimed.language)
+        )
         await _service.fail_run(
             ctx.connection, run_id=claimed.id, tenant_id=tenant_id, error=message
         )
-        logger.warning("report run %s failed for tenant %s: %s", run_id, ctx.tenant_id, message)
+        logger.warning(
+            "report run %s failed for tenant %s: %s: %s",
+            run_id,
+            ctx.tenant_id,
+            type(exc).__name__,
+            exc,
+        )
         return {"run_id": str(claimed.id), "status": "failed", "error": message}
     # Anything else (S3 blip, crash before the store) propagates: the
     # runner rolls the claim back to ``pending`` and retries with backoff.
@@ -112,9 +124,10 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
         result_key=key,
         result_size=len(result.data),
         total_rows=result.total_rows,
+        found_rows=result.found_rows,
         shown=await _access.shown_by(engine, source),
     )
-    await _service.notify_run_done(ctx, claimed)
+    await _service.notify_run_done(ctx, claimed, result)
     logger.info(
         "report run %s done for tenant %s: %d bytes via %s",
         claimed.id,

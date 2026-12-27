@@ -3,7 +3,8 @@
 Reading a report on the screen needs what reading its records needs. A file
 needs the ``export`` right on every record type the report shows, or it would
 be the way around the export of a list. The right counts when the file is
-ordered, when the worker writes it and when it is fetched.
+ordered, when the worker writes it and when it is fetched. A report grouped by
+a link shows the names of the linked records, and none of its fields.
 
 A builder report can also filter and sort by fields of linked records it does
 not show. That needs no right to export them, but which rows are in the file
@@ -19,7 +20,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.permissions import forbidden
-from erp_core.sdk import EngineHandle
+from erp_core.sdk import EngineHandle, permission_bundle
 from erp_core.sdk.files import (
     export_scope,
     linked_types,
@@ -27,7 +28,7 @@ from erp_core.sdk.files import (
     searched_fields,
     still_sees,
 )
-from erp_core.sdk.query import sees_every_row
+from erp_core.sdk.query import read_spec, resolve_link_column, sees_every_row
 
 from erp_reporting import builder, query_reports
 from erp_reporting.sources import ReportSource, open_saved_report
@@ -39,7 +40,9 @@ async def _shown_types(engine: EngineHandle, source: ReportSource) -> list[str]:
     """The record types whose data the report shows, its own first."""
     if source.query is not None:
         return list(dict.fromkeys([source.entity_key, *source.query.reads]))
-    targets = await linked_types(engine, source.entity_key, source.definition.get("fields", []))
+    group_by = source.definition.get("group_by")
+    shown = [f"{group_by}.name"] if group_by else source.definition.get("fields", [])
+    targets = await linked_types(engine, source.entity_key, shown)
     return list(dict.fromkeys([source.entity_key, *targets]))
 
 
@@ -47,7 +50,10 @@ async def _searched_types(engine: EngineHandle, source: ReportSource) -> list[st
     """The record types a builder report filters or sorts by, shown or not."""
     if source.query is not None:
         return []  # It names everything it reads.
-    searched = searched_fields(source.definition.get("filters"), source.definition.get("sort"))
+    grouped = source.definition.get("group_by")  # Then its sort isn't used.
+    searched = searched_fields(
+        source.definition.get("filters"), None if grouped else source.definition.get("sort")
+    )
     return await linked_types(engine, source.entity_key, searched)
 
 
@@ -81,12 +87,42 @@ async def may_export(engine: EngineHandle, source: ReportSource) -> bool:
     return True
 
 
+async def _name_path(engine: EngineHandle, source: ReportSource) -> str | None:
+    """The field that a report grouped by a link takes the names of its groups from.
+
+    The first one the caller may read of those the engine tries. Without the
+    title they get another name, or the number, which is no secret.
+    """
+    group_by = source.definition.get("group_by")
+    if source.query is not None or not group_by:
+        return None
+    targets = await linked_types(engine, source.entity_key, [f"{group_by}.name"])
+    if not targets:
+        return None
+    target, _ = await read_spec(engine.tx, engine.tenant_id, targets[0])
+    for name in (target.entity.title_field, *target.entity.search_fields):
+        try:
+            if name:
+                await _require_link_field(engine, source.entity_key, f"{group_by}.{name}")
+                return f"{group_by}.{name}"
+        except errors.ValidationError:
+            continue
+    return None
+
+
+async def _require_link_field(engine: EngineHandle, entity_key: str, path: str) -> None:
+    """Refuse a caller who may not read the field ``path`` leads to."""
+    bundle, _ = await read_spec(engine.tx, engine.tenant_id, entity_key)
+    grants = await permission_bundle(engine, entity_key)
+    await resolve_link_column(engine, bundle=bundle, grants=grants, name=path)
+
+
 async def shown_by(engine: EngineHandle, source: ReportSource) -> dict[str, Any]:
     """What a file of ``source`` shows, to be kept with it for :func:`may_still_see`.
 
     The report itself, because a saved one can be edited afterwards, the record
     types it shows, and for these and the ones it searches by the rule by which
-    the caller sees their rows.
+    the caller sees their rows. ``names`` is where the names of linked groups are from.
     """
     types = await _shown_types(engine, source)
     return {
@@ -94,6 +130,7 @@ async def shown_by(engine: EngineHandle, source: ReportSource) -> dict[str, Any]
         "query": source.query.key if source.query is not None else None,
         "definition": source.definition,
         "types": types,
+        "names": await _name_path(engine, source),
         "rules": {
             entity_key: await row_rule(engine, entity_key)
             for entity_key in dict.fromkeys([*types, *await _searched_types(engine, source)])
@@ -130,6 +167,8 @@ async def may_still_see(engine: EngineHandle, run: Mapping[str, Any]) -> bool:
             # the ones of the filters and the sort included.
             probe = {**source.definition, "limit": 1}
             await builder.run_builder(engine, source.entity_key, probe)
+            if shown["names"]:
+                await _require_link_field(engine, source.entity_key, shown["names"])
         for entity_key in dict.fromkeys([*types, *shown["rules"]]):
             before = shown["rules"].get(entity_key)
             if not (

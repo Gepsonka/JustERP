@@ -17866,7 +17866,7 @@
     },
     "/api/v1/reporting/runs/{run_id}": {
       "get": {
-        "description": "Poll one report run (status, size, error when failed).\n\n``available`` says whether the caller can fetch the file now: not once it\nexpired, or shows something they may not have any more.",
+        "description": "Poll one report run (status, size, error when failed).\n\n``found_rows`` is more than ``total_rows`` when the file was cut off.\n\n``available`` says whether the caller can fetch the file now: not once it\nexpired, or shows something they may not have any more.",
         "operationId": "report_run_status_api_v1_reporting_runs__run_id__get",
         "parameters": [
           {
