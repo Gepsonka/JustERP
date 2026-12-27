@@ -86,6 +86,8 @@ Surface:
   before you read what you will write back, in the order in which people save;
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
+- **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
+  files that describe a module's entities and tables may import (ADR 0015);
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -248,7 +250,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.20.0"
+SDK_VERSION = "1.25.0"
 
 
 # ---------------------------------------------------------------------------

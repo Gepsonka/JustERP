@@ -1,0 +1,129 @@
+---
+title: "Entities and tables in Python"
+sidebar_position: 2
+---
+
+# Entities and tables in Python
+
+A module describes its entities and tables as Python classes, one per file, in
+`src/<package>/definitions/`. The forms, lists, API and database tables all come
+from them.
+
+```python
+# modules/crm/src/erp_crm/definitions/address.py
+from erp_core.definitions import Entity, Index, Link, Naming, Select, Text
+
+
+class Address(Entity):
+    """Where a customer lives or wants the goods."""
+
+    table = "crm.address"
+    naming = Naming(series="ADDR-.#####")
+    title_field = "address_line1"
+    search_fields = ["address_line1", "city"]
+
+    customer = Link("crm.Customer", required=True, in_list_view=True, in_filter=True)
+    kind = Select("Billing", "Shipping", "Other", default="Billing", in_list_view=True)
+    address_line1 = Text(label="Street", required=True, personal_data=True)
+    city = Text(in_list_view=True)
+
+    checks = {"ck_address_city": "city IS NULL OR city <> ''"}
+    indexes = [Index("ix_address_city", "city", where="city IS NOT NULL")]
+```
+
+- **The key** is `<module>.<class name>`: `crm.Address`. The module is the schema
+  of `table`.
+- **Every field is an attribute**, in the order in which forms and lists show
+  them. Its class is the [type](definition.md#entities): `Data`, `Text`, `LongText`, `RichText`,
+  `Int`, `Decimal`, `Currency`, `Percent`, `Quantity`, `Check`, `Date`,
+  `DateTime`, `Time`, `Select`, `MultiSelect`, `Link`, `DynamicLink`, `Rows` (the
+  type `table`: the rows of a child entity), `Attachment`, `Image`, `Json`,
+  `Computed`. In the data and the API the types keep their names (`long_text`).
+- **Labels** come from the names: `due_date` is "Due date", `SalesInvoice` is
+  "Sales Invoice". Write `label=` only where you want another one.
+- **Other entities are named by key**, also those of your own module. Never import them:
+  another module may be missing from the build.
+- **A field that is called like an option** of the class (`description`, `label`)
+  or a Python keyword (`from`) gets an underscore at the end:
+  `description_ = Text()`. It is still called `description` everywhere else.
+- **Blocks** have classes too: `Naming`, `Ledger`, `Tree`, `Stored` (where the
+  column differs from the field: `column=Stored(default=0)`) and `LineOf`. An index is an
+  `Index("ix_…", "status", descending("due_date"), expression("lower(code)"))`.
+
+Your editor completes the options, and mypy finds wrong ones. Loading checks
+them again and names the file, the line and the field. The
+[reference](definition.md#entities) explains each option.
+
+## Columns no user sees
+
+Use `column` for what is only for the module's own code:
+
+```python
+from erp_core.definitions import Data, Entity, column
+
+
+class ReportRun(Entity):
+    table = "reporting.report_run"
+
+    entity_key = Data(label="Entity")
+
+    requested_by = column.Uuid()
+    shown = column.Json(default={})
+```
+
+A table without an entity has only such columns. The first paragraph of the
+docstring is its description:
+
+```python
+from erp_core.definitions import Table, column
+
+
+class WebhookSecret(Table):
+    """Encrypted signing secrets, apart from the subscription."""
+
+    table = "webhooks.webhook_secret"
+    primary_key = ["subscription_id"]
+
+    subscription_id = column.Link(
+        "webhooks.WebhookSubscription", required=True, on_delete="cascade"
+    )
+    secret_cipher = column.Text(required=True)
+```
+
+## Fields for another module's entity
+
+```python
+from erp_core.definitions import Change, EntityPatch, Select
+
+
+class LoyalCustomer(EntityPatch):
+    target = "crm.Customer"
+
+    loyalty_tier = Select("Bronze", "Silver", "Gold", default="Bronze")
+    email = Change(required=True)
+```
+
+`Change` tightens a field that is there. The
+[rules for columns on another module's table](definition.md#columns-on-another-modules-table)
+apply. The column is built and checked; that installing the module also changes the
+forms and the API is [not implemented yet](../extensions/index.md#entity-and-view-patches).
+
+## Only descriptions
+
+A definition file may import `erp_core.definitions` and its neighbours
+(`from .customer import KINDS`). It holds classes, plain values and comprehensions
+over values in the same file. Conditions, functions, builtins and every other
+import are refused when the file is loaded, because a definition must be the same
+on every machine. Logic belongs in [hooks and controllers](../extensions/index.md).
+
+## A module that still has YAML
+
+Entities in `metadata/entities/*.yaml`, tables in `metadata/tables/*.yaml` and entity
+patches still work until every module of the platform is converted. A module
+uses one format, not both. In the platform's repository this converts a module, with its comments:
+
+```bash
+uv run python tools/definitions/convert_definitions.py crm
+```
+
+It compares the two before it deletes the YAML, so no migration follows from it.
