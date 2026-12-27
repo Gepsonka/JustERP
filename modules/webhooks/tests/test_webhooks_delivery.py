@@ -287,7 +287,8 @@ async def test_success_marks_delivery_and_signs(
     receiver: str,
 ) -> None:
     tenant_id, _ = await _make_subscription(admin, seed, receiver)
-    await _fan_out(worker, engine_pool, await _customer_event(admin, tenant_id, {"title": "Acme"}))
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _fan_out(worker, engine_pool, event)
     queued = await _queue_messages(admin, tenant_id)
     assert len(queued) == 1
     deliver_id, deliver_body = queued[0]
@@ -304,6 +305,12 @@ async def test_success_marks_delivery_and_signs(
     seen = RECEIVED[0]
     assert seen["event"] == "crm.Customer.created"
     assert seen["delivery"]
+    sent = json.loads(seen["body"])
+    assert (sent["entity_key"], sent["document_id"], sent["payload"]) == (
+        "crm.Customer",
+        str(event.document_id),
+        {"title": "Acme"},
+    )
     row = await _delivery(admin, tenant_id)
     assert (row["status"], row["attempts"], row["last_status_code"]) == ("succeeded", 1, 200)
 

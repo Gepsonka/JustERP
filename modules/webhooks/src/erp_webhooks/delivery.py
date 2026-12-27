@@ -329,7 +329,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         )
         return
 
-    stored = row["payload"] if isinstance(row["payload"], dict) else {}
+    stored = json.loads(row["payload"])
     inner = stored.get("payload")
     document_raw = stored.get("document_id")
     try:
