@@ -586,6 +586,19 @@ export function useDocumentActions({
   const hasTypedLinks = useSyncExternalStore(links.subscribe, links.all).size > 0;
   const [settlingLinks, setSettlingLinks] = useState(false);
 
+  // The form is disabled while it saves, and the browser takes the focus off
+  // what is disabled. It goes back to where the save was started.
+  const savedFrom = useRef<Element | null>(null);
+  const saving = isSubmitting || settlingLinks;
+  useEffect(() => {
+    const started = savedFrom.current;
+    if (saving || started === null) return;
+    savedFrom.current = null;
+    if (!isFocusLost()) return;
+    if (started instanceof HTMLElement) started.focus({ preventScroll: true });
+    if (isFocusLost()) focusStatusRegion({ preventScroll: true });
+  }, [saving]);
+
   /**
    * Take over what the server has stored. `isEdit` tells which fields hold
    * edits that are not part of it; those stay in the form.
@@ -919,6 +932,7 @@ export function useDocumentActions({
   /** The Save button, and Enter in a field. */
   async function save(event?: SyntheticEvent): Promise<void> {
     event?.preventDefault();
+    savedFrom.current = globalThis.document.activeElement;
     if (!(await linksSettled())) return;
     await handleSubmit(onSubmit, noteFailure)();
   }
