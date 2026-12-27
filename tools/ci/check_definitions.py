@@ -18,7 +18,7 @@ import sys
 from collections.abc import Iterator
 from pathlib import Path
 
-from erp_core.definitions.purity import impurities
+from erp_core.definitions.purity import NO_FOLDERS, Names, impurities, names_of, unused_names
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -40,12 +40,19 @@ def definition_files(root: Path) -> Iterator[Path]:
 def scan(root: Path) -> list[str]:
     """Every violation as ``file:line: message``."""
     found = []
+    folders: dict[Path, dict[str, Names]] = {}
     for path in definition_files(root):
         where = path.relative_to(root).as_posix()
         if path.parent.name != "definitions":
-            found.append(f"{where}:1: the loader does not read folders inside 'definitions'")
+            found.append(f"{where}:1: {NO_FOLDERS}")
         tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
         found += [f"{where}:{line}: {message}" for line, message in impurities(tree)]
+        folders.setdefault(path.parent, {})[path.stem] = names_of(tree)
+    for folder, files in folders.items():
+        where = folder.relative_to(root).as_posix()
+        found += [
+            f"{where}/{file}.py:{line}: {message}" for file, line, message in unused_names(files)
+        ]
     return found
 
 

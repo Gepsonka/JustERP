@@ -32,7 +32,7 @@ from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.model import Definition
 from erp_core.definitions.parts import Origin, origin_of
 from erp_core.definitions.patch import EntityPatch, EntityPatchDefinition
-from erp_core.definitions.purity import impurities
+from erp_core.definitions.purity import NO_FOLDERS, Names, impurities, names_of, unused_names
 from erp_core.definitions.table import Table, TableDefinition
 from erp_core.definitions.yaml_files import yaml_files
 from erp_core.kernel import KERNEL_NAME
@@ -142,7 +142,9 @@ def declared_entities(folders: DefinitionFolders) -> list[Declared[EntityDefinit
 
 def _classes(folders: DefinitionFolders) -> list[_Class] | None:
     """The definition classes of the Python files; ``None`` when there are none."""
-    files = sorted(folders.code.glob("*.py")) if folders.code.is_dir() else []
+    if nested := sorted(folders.code.glob("*/**/*.py")):
+        raise DefinitionError("\n".join(f"{path}:1: {NO_FOLDERS}" for path in nested))
+    files = sorted(folders.code.glob("*.py"))
     if not files:
         return None
     for kind in ("entities", "tables", "patches"):
@@ -213,6 +215,11 @@ def _classes_of(package: str, files: dict[str, _Checked], folder: Path) -> list[
                 and value.__module__ == name
                 and issubclass(value, Entity | Table | EntityPatch)
             ]
+    names = {name.rpartition(".")[2]: file.names for name, file in files.items()}
+    if unused := unused_names(names):
+        raise DefinitionError(
+            "\n".join(f"{folder / file}.py:{line}: {message}" for file, line, message in unused)
+        )
     return classes
 
 
@@ -222,6 +229,7 @@ class _Checked:
 
     code: CodeType
     lines: Lines
+    names: Names
 
 
 def _text_of(path: Path) -> str:
@@ -237,6 +245,7 @@ def _checked(text: str, file: str) -> _Checked:
         tree = ast.parse(text, filename=file)
         problems = impurities(tree)
         lines = _lines(tree)
+        names = names_of(tree)
         # Docstrings describe tables, so they stay even with `python -OO`.
         guarded = ast.fix_missing_locations(_PlainTexts().visit(tree))
         code = compile(guarded, file, "exec", dont_inherit=True, optimize=0)
@@ -245,7 +254,7 @@ def _checked(text: str, file: str) -> _Checked:
         raise DefinitionError(f"{file}:{line}: not valid Python: {error}") from error
     if problems:
         raise DefinitionError("\n".join(f"{file}:{line}: {message}" for line, message in problems))
-    return _Checked(code, lines)
+    return _Checked(code, lines, names)
 
 
 def _lines(tree: ast.Module) -> Lines:
