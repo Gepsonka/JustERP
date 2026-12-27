@@ -25,6 +25,7 @@ from erp_cli.i18n import i18n_app
 from erp_cli.kernel import kernel_app
 from erp_cli.metadata import metadata_app
 from erp_cli.modules import modules_app
+from erp_cli.records import records_app
 from erp_cli.schema import check as check_schema
 from erp_cli.schema import revision
 from erp_cli.service_accounts import service_account_app
@@ -108,6 +109,7 @@ def build_cli(groups: Mapping[str, typer.Typer] | None = None) -> typer.Typer:
     cli.add_typer(modules_app)
     cli.add_typer(tenant_app)
     cli.add_typer(service_account_app)
+    cli.add_typer(records_app)
     cli.add_typer(metadata_app)
     resolved_groups = groups if groups is not None else discover_cli_groups()
     for name in sorted(resolved_groups):
