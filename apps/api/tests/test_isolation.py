@@ -20,6 +20,7 @@ into this suite.
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import io
 import json
 import os
@@ -422,9 +423,8 @@ def _served_routes() -> tuple[set[str], set[str]]:
     ``app.state.module_route_paths`` (recorded by
     :func:`erp_api.module_routers.mount_module_routers`, both the default
     ``/api/v1/m/{module}`` mounts and stable ``api_prefix`` aliases); the
-    kernel gate below covers kernel routes, and each module's own
-    isolation suite (e.g. ``modules/webhooks/tests/test_webhooks_isolation.py``)
-    covers its module routes. A route that is neither kernel-covered nor
+    kernel gate below covers kernel routes, ``test_isolation_modules.py``
+    walks every module route. A route that is neither kernel-covered nor
     module-attributed still fails loudly: no route ships without an owner.
     """
     from erp_api.module_routers import iter_served_routes
@@ -2134,9 +2134,28 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
     created = await _request(app_a, "POST", f"/api/v1/resource/{WIDGET}", json=_fresh_body(WIDGET))
     assert created.status_code == 201, created.text
     document_id = created.json()["id"]
+    # Both administrators may share widgets, so only the company keeps B out.
+    async with _widgets_shareable():
+        await _attack_shares(app_a, app_b, seed, document_id)
 
-    # B holds no share right on the entity (403); even with one, the read
-    # check on A's document would 404. Either way nothing leaks.
+
+@contextlib.asynccontextmanager
+async def _widgets_shareable() -> AsyncIterator[None]:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    grant = "UPDATE meta.permission SET can_share = $2 WHERE entity_key = $1"
+    try:
+        await admin.execute(grant, WIDGET, True)
+        invalidate_all_cached()
+        yield
+    finally:
+        await admin.execute(grant, WIDGET, False)
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def _attack_shares(
+    app_a: FastAPI, app_b: FastAPI, seed: dict[str, Any], document_id: str
+) -> None:
     foreign_share = await _request(
         app_b,
         "POST",
@@ -2147,7 +2166,7 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
             "shared_with_user_id": str(seed["tenant_b"]["user_id"]),
         },
     )
-    assert foreign_share.status_code in (403, 404), foreign_share.text
+    assert foreign_share.status_code == 404, foreign_share.text
 
     foreign_list = await _request(
         app_b,
@@ -2158,8 +2177,32 @@ async def test_shares_cross_tenant_are_denied_and_empty(seed: dict[str, Any]) ->
     # B may read widgets, so the answer is that of an id that does not exist.
     assert foreign_list.status_code == 404, foreign_list.text
 
-    foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{uuid.uuid4()}")
-    assert foreign_revoke.status_code == 404, foreign_revoke.text
+    # A's own share, not a made-up id: revoking it is what a hole would allow.
+    shared = await _request(
+        app_a,
+        "POST",
+        "/api/v1/shares",
+        json={"entity_key": WIDGET, "document_id": document_id, "shared_with_user_id": None},
+    )
+    assert shared.status_code == 201, shared.text
+    share_id = shared.json()["id"]
+    made_up = str(uuid.uuid4())
+    unknown = await _request(app_b, "DELETE", f"/api/v1/shares/{made_up}")
+    foreign_revoke = await _request(app_b, "DELETE", f"/api/v1/shares/{share_id}")
+    assert foreign_revoke.status_code == unknown.status_code == 404, foreign_revoke.text
+    assert foreign_revoke.text.replace(share_id, made_up) == unknown.text
+
+    kept = await _request(
+        app_a,
+        "GET",
+        "/api/v1/shares",
+        params={"entity_key": WIDGET, "document_id": document_id},
+    )
+    assert kept.status_code == 200, kept.text
+    assert share_id in kept.text
+    # The control: the same request from the company that owns the share.
+    revoked = await _request(app_a, "DELETE", f"/api/v1/shares/{share_id}")
+    assert revoked.status_code == 204, revoked.text
 
 
 async def test_inspector_cross_tenant_user_is_404(seed: dict[str, Any]) -> None:

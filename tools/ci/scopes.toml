@@ -415,10 +415,16 @@ print-jobs = [
   "modules/printing/tests/test_printing_places.py",
   "modules/printing/tests/test_printing_problems.py",
 ]
+# Tenant isolation: two companies against each other, on every route and record type. The
+# walks grow with each module, so they have a job of their own.
+isolation = [
+  "apps/api/tests/test_isolation.py",
+  "apps/api/tests/test_isolation_entities.py",
+  "apps/api/tests/test_isolation_modules.py",
+]
 modules = [
   # From the api and kernel suites, to keep the jobs of similar length.
   "apps/api/tests/test_access_sharing.py",
-  "apps/api/tests/test_isolation.py",
   "apps/mcp/tests",
   "modules/*/tests",
 ]
