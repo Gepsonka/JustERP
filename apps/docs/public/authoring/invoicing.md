@@ -121,6 +121,9 @@ legs, so do not convert the tax again.
 
 `GET /api/v1/invoicing/sales-invoices/{id}/hints` lists what a draft lacks, and
 `GET /api/v1/invoicing/customers/{id}/billing-details` what a customer fills in.
+Both serve the form and are closed to service accounts. An invoice that an
+account creates is filled by the same rules, as far as its scopes let it read
+the customer and the address.
 
 ## Billed quantities
 

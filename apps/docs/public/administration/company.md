@@ -14,7 +14,9 @@ in what applies:
 | Registration number                    | 01-09-123456                  |
 | Email, phone, website                  | hello@example.com             |
 
-All of it is optional, and only a tenant admin can change it. The logo belongs
+All of it is optional, and only a tenant admin can change it. [Service
+accounts](./service-accounts.md) can't open the company; the details on an
+invoice they read with the invoice. The logo belongs
 to the [theme](./themes.md).
 
 After you save, the form says what your invoices will lack: a missing address or tax number,

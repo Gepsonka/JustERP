@@ -65,13 +65,7 @@ async def read_company_hints(
     registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
 ) -> CompanyHintsOut:
     """Hints about one company, as it is stored."""
-    engine = EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    engine = EngineHandle.for_request(ctx, tx, registries)
     company = await read_document(engine, COMPANY, company_id)
     found = await company_hints(company, services=engine.services, features=engine.features)
     return CompanyHintsOut(
