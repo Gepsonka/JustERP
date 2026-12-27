@@ -45,7 +45,7 @@ a deletion the storage refuses is logged and tried again after the others. The r
 `expired`, without its filters and definition.
 
 Server-side bounds apply to every run: at most 1000 table rows, 50
-groups, 5000 query rows and 25000 export rows, with a 10-second
+groups (each with a line per currency), 100 currencies, 5000 query rows and 25000 export rows, with a 10-second
 statement timeout. Long reports and exports run as worker jobs
 (`reporting.export_requested` on the default queue); a completion
 notice goes through the notifications module when it is installed and

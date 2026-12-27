@@ -24,11 +24,13 @@ fields:
   - name: debit
     type: decimal
     label: Debit
+    options: { company_currency: true }
     read_only: true
     in_list_view: true
 
   - name: credit
     type: decimal
     label: Credit
+    options: { company_currency: true }
     read_only: true
     in_list_view: true

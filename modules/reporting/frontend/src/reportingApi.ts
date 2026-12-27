@@ -6,6 +6,7 @@
  */
 import { problemMessage, sendModuleRequest } from "@justerp/engine";
 import type { ChartDatum } from "@justerp/ui";
+import { onlyCurrency, type CurrencyCode } from "./currencies.js";
 
 /** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
@@ -52,6 +53,8 @@ export interface ReportColumn {
 export interface ReportMeasure {
   measure: string;
   field?: string | null;
+  /** Amounts only: in the currency of their line, in the company's, or in one nobody knows. */
+  currency?: "field" | "company" | "unknown";
 }
 
 export interface ReportPayload {
@@ -62,6 +65,8 @@ export interface ReportPayload {
   groups?: ReportGroup[];
   group_by?: string | null;
   measures?: ReportMeasure[];
+  /** Of a report with a line per group and currency: all it has, the most used first. */
+  currencies?: { currency: CurrencyCode; records: number }[];
   truncated?: boolean;
   total?: number;
   /** All records the report found, the ones cut off included. */
@@ -75,6 +80,7 @@ export interface ReportGroup {
   label: string;
   value: number | string | null;
   values?: (number | string | null)[];
+  currency?: CurrencyCode;
   other?: boolean;
 }
 
@@ -244,10 +250,15 @@ export function toNumberFigure(payload: ReportPayload): number | string | null {
   return typeof value === "number" || typeof value === "string" ? value : null;
 }
 
-/** Human labels for grouped measure columns (`sum(total)` over bare `Value 1`). */
+/**
+ * Human labels for grouped measure columns (`sum(total)` over bare `Value 1`),
+ * with the currency when all amounts are in the same one.
+ */
 export function measureLabelsOf(payload: ReportPayload): string[] | undefined {
   if (!payload.measures || payload.measures.length === 0) return undefined;
-  return payload.measures.map((item) =>
-    item.field ? `${item.measure}(${item.field})` : item.measure,
-  );
+  const currency = onlyCurrency(payload);
+  return payload.measures.map((item) => {
+    const label = item.field ? `${item.measure}(${item.field})` : item.measure;
+    return item.currency === "field" && currency !== undefined ? `${label} (${currency})` : label;
+  });
 }
