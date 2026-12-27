@@ -6,6 +6,7 @@ Sent by the API with the change itself. See :mod:`erp_core.kernel.session_end`.
 from __future__ import annotations
 
 import logging
+from datetime import datetime
 from typing import Final
 from uuid import UUID
 
@@ -24,14 +25,16 @@ RETRY_SECONDS: Final = 60
 
 
 @job(name=END_SESSIONS_JOB, timeout=60.0, retries=5, transaction=False)
-async def end_sessions(ctx: DetachedContext, user_id: str) -> None:
-    """End the person's sessions, however long the sign-in service is away."""
+async def end_sessions(ctx: DetachedContext, user_id: str, before: str) -> None:
+    """End the sessions the person had at ``before``, however long the sign-in service is away."""
     person = UUID(user_id)
     async with ctx.transaction() as tx:
         if await works_somewhere(tx.connection.unscoped, person):
             return
     try:
-        ended = await get_identity_directory().revoke_sessions(person)
+        ended = await get_identity_directory().revoke_sessions(
+            person, before=datetime.fromisoformat(before)
+        )
     except errors.IntegrationError as exc:
         logger.warning("could not end the sessions of user %s yet: %s", person, exc)
         raise TryLaterError(RETRY_SECONDS) from exc

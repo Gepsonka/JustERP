@@ -7,11 +7,13 @@ on renewing tokens nobody accepts. That needs the sign-in service, which may be
 away, so it is a job of its own, sent with the change that asks for it.
 
 A session is the person's, not a tenant's. While they may still work in another
-tenant it stays, and their next token names that one.
+tenant it stays, and their next token names that one. The job may run much later:
+a session that began after the change stays too, for somebody invited again.
 """
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from typing import Any, Final
 from uuid import UUID
 
@@ -33,7 +35,7 @@ async def send_end_sessions(connection: Any, *, tenant_id: UUID, user_id: UUID) 
         {
             "handler": END_SESSIONS_JOB,
             "tenant_id": str(tenant_id),
-            "payload": {"args": [str(user_id)]},
+            "payload": {"args": [str(user_id), datetime.now(UTC).isoformat()]},
             "attempts": 0,
             # The person, not the tenant, is what this is about.
             queue.WHILE_SUSPENDED: True,

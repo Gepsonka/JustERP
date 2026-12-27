@@ -13,6 +13,7 @@ import os
 import secrets
 import uuid
 from collections.abc import AsyncIterator
+from datetime import timedelta
 from uuid import UUID
 
 import httpx
@@ -107,6 +108,19 @@ async def test_sessions_are_listed_and_ended(
         assert await end(user_id) == 1
         assert await directory.list_sessions(user_id) == []
         assert await end(user_id) == 0
+
+
+async def test_only_the_sessions_of_before_are_ended(
+    directory: SidecarIdentityDirectory, person: tuple[UUID, str, str]
+) -> None:
+    user_id, email, password = person
+    assert (await _sign_in(email, password)).status_code == 200
+    [old] = await directory.list_sessions(user_id)
+    assert old.created_at is not None
+    assert await directory.revoke_sessions(user_id, before=old.created_at) == 0
+    later = old.created_at + timedelta(milliseconds=1)
+    assert await directory.revoke_sessions(user_id, before=later) == 1
+    assert await directory.list_sessions(user_id) == []
 
 
 async def test_a_changed_address_and_password_count(

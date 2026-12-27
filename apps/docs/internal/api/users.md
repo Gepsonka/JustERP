@@ -158,8 +158,9 @@ caller's sessions through the sidecar; an admin's sign-out of another user
 goes through the identity directory's `revoke_sessions` (the sidecar's `POST
 /users/{id}/revoke-sessions`). Deactivating and removing a member don't call the
 sidecar at all. They send the job `core.end_sessions` in their own transaction
-(`erp_core.kernel.session_end`): the worker ends the person's sessions unless
-they still work in another tenant, and tries every minute while the sidecar is
+(`erp_core.kernel.session_end`): the worker ends the sessions the person
+had at that moment, unless they still work in another tenant (a suspended one
+counts), and tries every minute while the sidecar is
 away. The per-request check is what keeps the member out. Profile password
 changes need the current password and sign out other devices; email
 changes are two-step (a confirmation mail to the current address, then a

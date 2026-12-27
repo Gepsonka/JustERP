@@ -138,8 +138,8 @@ class IdentityDirectory(Protocol):
         """The user's active sessions, newest first."""
         ...
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
-        """End every session of the user; the number ended (0 for an unknown user)."""
+    async def revoke_sessions(self, user_id: UUID, *, before: datetime | None = None) -> int:
+        """End the user's sessions, only older ones with ``before``; how many (0: unknown user)."""
         ...
 
 
@@ -335,9 +335,10 @@ class SidecarIdentityDirectory:
         sessions = [_session(item) for item in _list(payload, "sessions", "session list")]
         return sorted(sessions, key=lambda session: session.created_at, reverse=True)
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
-        """End every session of the user; the number ended (0 for an unknown user)."""
-        response = await self._client.request("POST", f"/users/{user_id}/revoke-sessions")
+    async def revoke_sessions(self, user_id: UUID, *, before: datetime | None = None) -> int:
+        """End the user's sessions, only older ones with ``before``; how many (0: unknown user)."""
+        body = None if before is None else {"before": before.isoformat()}
+        response = await self._client.request("POST", f"/users/{user_id}/revoke-sessions", body)
         if _is_unknown_user(response):
             return 0
         revoked = self._body(response, "session revocation").get("revoked")
