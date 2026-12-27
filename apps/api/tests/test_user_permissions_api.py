@@ -212,6 +212,7 @@ async def up_seed() -> AsyncIterator[dict[str, Any]]:
                     await admin.execute("DELETE FROM core.user_role WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM core.role WHERE tenant_id = $1", tid)
                     await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tid)
+                    await admin.execute("DELETE FROM meta.customization WHERE tenant_id = $1", tid)
                 for uid in (member["user_id"], clerk["user_id"], outsider["user_id"]):
                     await admin.execute('DELETE FROM core."user" WHERE id = $1', uid)
                 for tid in (tenant_id, outsider["tenant_id"]):
