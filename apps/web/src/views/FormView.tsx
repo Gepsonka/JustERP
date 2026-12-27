@@ -1486,12 +1486,11 @@ function hasShownField(
   node: SectionViewProps["node"],
   values: Record<string, unknown>,
 ): boolean {
-  const today = new Date().toISOString().slice(0, 10);
   return (node.children ?? []).some((child) => {
     if (!("field" in child)) return true;
     const def = meta.fields.find((field) => field.name === child.field.field);
     if (def === undefined || isHiddenNode(child)) return false;
-    return shouldShowField(def.depends_on ?? null, values, { user: null, today });
+    return shouldShowField(def.depends_on ?? null, values, { user: null });
   });
 }
 
