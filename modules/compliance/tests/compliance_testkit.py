@@ -31,17 +31,29 @@ from fastapi import FastAPI
 
 __all__ = [
     "ADMIN_DSN",
+    "EMAIL",
     "LINE",
     "NOTE",
+    "NOTE_TEXT",
     "PERSON",
+    "PERSON_PATH",
+    "PHONE",
+    "RUNS_PATH",
+    "SSN",
     "FakeMissing",
     "FakeS3",
+    "Sent",
     "_add_user",
     "_enable",
     "_make_member",
+    "anonymize",
     "app_for",
     "drop_t71",
     "ensure_t71",
+    "execute",
+    "person",
+    "places_of",
+    "previewed",
     "request",
     "storage_key_for",
 ]
@@ -51,6 +63,14 @@ ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0
 PERSON = "t71.Person"
 NOTE = "t71.Note"
 LINE = "t71.Line"
+
+PERSON_PATH = "/api/v1/resource/t71.Person"
+RUNS_PATH = "/api/v1/compliance/anonymizations"
+
+EMAIL = "erase-me-550@example.com"
+PHONE = "+36-1-550-0550"
+SSN = "550-55-0550"
+NOTE_TEXT = "asked for a call at 550-noon"
 
 
 class FakeS3:
@@ -359,3 +379,71 @@ async def request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx.
 def storage_key_for(tenant_id: UUID, entity: str, doc_id: UUID, filename: str) -> str:
     """Server-side storage key for a fixture attachment."""
     return attachment_key(str(tenant_id), entity, str(doc_id), filename)
+
+
+def person(**values: Any) -> dict[str, Any]:
+    return {"full_name": "Somebody", "email": EMAIL, "phone": PHONE, "status": "New", **values}
+
+
+class Sent:
+    """A request with a key, which can be repeated as it was."""
+
+    def __init__(self, app: Any, path: str, body: dict[str, Any]) -> None:
+        self.app, self.path, self.body, self.key = app, path, body, uuid.uuid4().hex
+
+    async def send(self) -> httpx.Response:
+        headers = {"Idempotency-Key": self.key}
+        return await request(self.app, "POST", self.path, json=self.body, headers=headers)
+
+    async def first(self) -> Any:
+        answer = await self.send()
+        assert answer.status_code in {200, 201, 207}, answer.text
+        return answer.json()
+
+    async def gone(self) -> list[dict[str, str]]:
+        """The repetition is refused as already done; the records it leads to."""
+        answer = await self.send()
+        assert answer.status_code == 410, answer.text
+        problem = answer.json()
+        assert problem["type"] == "answer_gone"
+        assert "went through the first time" in problem["detail"]
+        records: list[dict[str, str]] = problem["details"]["records"]
+        return records
+
+
+async def previewed(app: Any, scope: dict[str, Any]) -> dict[str, Any]:
+    preview = await request(app, "POST", RUNS_PATH + "/preview", json=scope)
+    assert preview.status_code == 201, preview.text
+    run: dict[str, Any] = preview.json()
+    return run
+
+
+async def execute(app: Any, run: dict[str, Any], scope: dict[str, Any]) -> httpx.Response:
+    confirmed = {"run_id": run["id"], "confirmation": run["confirmation"], "scope": scope}
+    return await request(app, "POST", RUNS_PATH + "/execute", json=confirmed)
+
+
+async def places_of(admin: asyncpg.Connection, *values: str) -> set[str]:
+    """Every column of the database that shows one of ``values`` in some row."""
+    tables = await admin.fetch(
+        "SELECT c.oid::regclass::text AS name FROM pg_class c"
+        " JOIN pg_namespace n ON n.oid = c.relnamespace"
+        " WHERE c.relkind IN ('r', 'p', 'm') AND NOT c.relispartition"
+        " AND n.nspname !~ '^pg_' AND n.nspname <> 'information_schema'"
+    )
+    found = set()
+    for table in tables:
+        rows = await admin.fetch(
+            f"SELECT DISTINCT field.key FROM {table['name']} AS r,"  # noqa: S608 catalog name
+            " jsonb_each_text(to_jsonb(r)) AS field, unnest($1::text[]) AS wanted"
+            " WHERE strpos(field.value, wanted) > 0",
+            list(values),
+        )
+        found |= {f"{table['name']}.{row['key']}" for row in rows}
+    return found
+
+
+async def anonymize(app: Any, entity: str, document_id: str) -> None:
+    scope = {"kind": "subject", "entity": entity, "document_id": document_id}
+    done = await execute(app, await previewed(app, scope), scope)
+    assert done.status_code == 200, done.text

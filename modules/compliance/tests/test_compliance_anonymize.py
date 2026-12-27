@@ -1180,7 +1180,8 @@ async def test_log_records_only_committed_erasures(seed: dict[str, Any]) -> None
         # no audit rows were written, and the error is recorded.
         status = await request(app, "GET", "/api/v1/compliance/anonymizations/" + run["id"])
         assert status.json()["status"] == "failed"
-        assert "injected failure" in status.json()["error"]
+        # Only what kind of error it was: the message could quote a record (#568).
+        assert status.json()["error"] == "RuntimeError"
     finally:
         await admin.close()
 

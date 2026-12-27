@@ -80,6 +80,7 @@ from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
+from erp_compliance.saved_filters import ErasedValues, forget_saved_filters
 
 __all__ = [
     "REDACTED_TEXT",
@@ -779,13 +780,13 @@ async def execute_run(
         # Terminal failure state, no half-claim: the main transaction
         # rolls back, so the log never claims erasures that did not
         # happen; the side-channel status lets operators see it.
-        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=_cause(exc))
         raise
     except Exception as exc:
         # Terminal failure state only (no audit rows): the main
         # transaction rolls back, so the log never claims erasures that
         # did not happen; the side-channel status lets operators see it.
-        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=_cause(exc))
         raise
     await compliance_tables.finish_run(
         connection, tenant_id=tenant_id, run_id=run_id, result=result
@@ -809,6 +810,14 @@ async def _require_unchanged(
         )
 
 
+def _cause(exc: Exception) -> str:
+    """What the run says about its failure for good: never the message, which can quote a record.
+
+    Whoever started the run has the message in the answer.
+    """
+    return getattr(exc, "code", None) or type(exc).__name__
+
+
 async def _erase(
     engine: common.EngineHandle,
     run_id: UUID,
@@ -821,8 +830,12 @@ async def _erase(
     """Everything a run erases (main transaction); returns the run's result."""
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
-    total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    erased: dict[str, ErasedValues] = {}
+    total_rows = await _execute_resolved(
+        engine, run_id, resolved, scope, entities, affected, erased
+    )
     await _touch_documents_of_rows(engine, affected)
+    await forget_saved_filters(engine.tx.connection, tenant_id=engine.tenant_id, erased=erased)
     # Prints that wait would still show the old values.
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
@@ -878,8 +891,12 @@ async def _execute_resolved(
     scope: dict[str, Any],
     result_entities: dict[str, Any],
     affected: dict[str, dict[UUID, dict[str, Any]]],
+    erased: dict[str, ErasedValues],
 ) -> int:
-    """Replace every personal value in the resolved id sets (one savepoint each)."""
+    """Replace every personal value in the resolved id sets (one savepoint each).
+
+    ``affected`` gets the new values by document, ``erased`` the old ones by entity.
+    """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
     user_id = engine.user_id
@@ -889,6 +906,7 @@ async def _execute_resolved(
             await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)
             raise AnonymizationCancelled(str(run_id))
         personals = await _personals(engine, entity_key)
+        old_values = erased.setdefault(entity_key, ErasedValues(personals.schema, personals.table))
         ids = resolved[entity_key]
         rows_done = 0
         deleted_counts: dict[str, int] = {}
@@ -918,6 +936,10 @@ async def _execute_resolved(
                         deleted = common.deleted_field_values(custom_doc, personals.live_custom)
                         if not column_sets and not custom_sets and not deleted:
                             continue
+                        for name, _ in column_sets:
+                            old_values.add(name, old["_old_values"][name])
+                        for name, _ in custom_sets:
+                            old_values.add(name, custom_doc.get(name), custom=True)
                         for name in deleted:
                             deleted_counts[name] = deleted_counts.get(name, 0) + 1
                         await _update_personal_row(
