@@ -44,7 +44,6 @@ A module is a directory with a fixed shape. The CRM module
 quality/
   module.yaml                  # manifest: name, version, dependencies
   metadata/
-    entities/quality_check.yaml
     views/quality_check.form.yaml
     views/quality_check.list.yaml
     permissions.yaml
@@ -53,6 +52,7 @@ quality/
   backend/                     # installable Python package (entry point)
     pyproject.toml
     src/erp_quality/__init__.py
+    src/erp_quality/definitions/quality_check.py   # entities and tables
     src/erp_quality/api.py
   frontend/                    # optional UI package
     package.json
@@ -1007,7 +1007,7 @@ installer refuses anything the lock does not know.
   and existing installations already applied the old content.
 - Changes without a column (labels, views, permissions) need no migration —
   `erp modules upgrade quality` re-syncs them. Metadata sync is
-  authoritative: entities, views or permissions removed from YAML are
+  authoritative: entities, views or permissions removed from the module are
   deactivated for every tenant.
 - `depends` ranges (e.g. `crm >=0.3`) are resolved at install time; widen a
   range only after testing against the newer dependency.

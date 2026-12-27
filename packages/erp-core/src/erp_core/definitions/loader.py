@@ -84,7 +84,11 @@ class Definitions:
 
 def module_folders(module: str, module_dir: Path) -> DefinitionFolders:
     """The folders of the module whose ``module.yaml`` is in ``module_dir``."""
-    found = sorted((module_dir / "src").glob("*/definitions"))
+    # The Python package is in `src/`, or in `backend/` for a module with both sides.
+    found = [
+        *sorted(module_dir.glob("src/*/definitions")),
+        *sorted(module_dir.glob("backend/src/*/definitions")),
+    ]
     if len(found) > 1:
         raise DefinitionError(f"{module_dir}: more than one definitions folder: {found}")
     code = found[0] if found else module_dir / "src" / f"erp_{module}" / "definitions"

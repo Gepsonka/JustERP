@@ -397,6 +397,14 @@ def test_every_process_reads_the_same_and_imports_no_module() -> None:
     assert "webhooks.webhook_secret" in outputs[0]
 
 
+@pytest.mark.parametrize("package", ["src/erp_shop", "backend/src/erp_shop"])
+def test_both_places_of_a_module_package_are_found(tmp_path: Path, package: str) -> None:
+    folder = tmp_path / package / "definitions"
+    folder.mkdir(parents=True)
+    (folder / "attempt.py").write_text(TABLE)
+    assert len(load_definitions(module_folders("shop", tmp_path)).tables) == 1
+
+
 def test_the_kernel_and_modules_are_found() -> None:
     root = Path(__file__).resolve().parents[3]
     kernel = {item.definition.key for item in load_definitions(kernel_folders()).entities}

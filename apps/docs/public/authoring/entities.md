@@ -6,7 +6,8 @@ sidebar_position: 2
 # Entities and tables in Python
 
 A module describes its entities and tables as Python classes, one per file, in
-`src/<package>/definitions/`. The forms, lists, API and database tables all come
+`src/<package>/definitions/` (`backend/src/<package>/definitions/` in a module that keeps its
+backend apart). The forms, lists, API and database tables all come
 from them.
 
 ```python

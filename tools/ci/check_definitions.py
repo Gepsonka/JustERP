@@ -25,6 +25,7 @@ ROOT = Path(__file__).resolve().parents[2]
 FOLDERS = (
     "packages/erp-core/src/erp_core/kernel/definitions",
     "modules/*/src/*/definitions",
+    "modules/*/backend/src/*/definitions",
     "examples/*/modules/*/src/*/definitions",
 )
 
