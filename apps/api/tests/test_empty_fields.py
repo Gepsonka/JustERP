@@ -636,6 +636,33 @@ async def test_a_tenants_change_to_a_row_field_reaches_the_grid(world: World) ->
     assert [e["field"] for e in refused.json()["errors"]] == ["f_table[0].f_data"]
 
 
+async def test_a_modules_change_to_a_row_field_reaches_the_grid(world: World) -> None:
+    """The grid shows what the API stores and asks for (#538)."""
+    await world.admin.execute("ALTER TABLE t449.sheet_row ADD COLUMN lot text")
+    patch = {
+        "add_fields": [{"name": "lot", "type": "data", "label": "Lot", "default": "A"}],
+        "modify_fields": [{"name": "f_data", "required": True}],
+    }
+    await world.admin.execute(
+        "INSERT INTO meta.patch (module, target, kind, payload)"
+        " VALUES ('core', $1, 'entity_patch', $2::jsonb)",
+        ROW,
+        json.dumps(patch),
+    )
+    try:
+        served = (await world.request("GET", f"/api/v1/meta/{SHEET}")).json()["fields"]
+        fields = {field["name"]: field for field in served}
+        columns = {column["name"]: column for column in fields["f_table"]["options"]["fields"]}
+        assert columns["f_data"]["required"] is True
+        assert (columns["lot"]["label"], columns["lot"]["default"]) == ("Lot", "A")
+        refused = await world.request("POST", URL, json={"must": "x", "f_table": [{"must": "r"}]})
+        assert [e["field"] for e in refused.json()["errors"]] == ["f_table[0].f_data"]
+        document = await world.create(f_table=[{"must": "r", "f_data": "d"}])
+        assert document["f_table"][0]["lot"] == "A"
+    finally:
+        await world.admin.execute("DELETE FROM meta.patch WHERE target = $1", ROW)
+
+
 async def test_a_required_table_cannot_be_emptied(world: World) -> None:
     await world.admin.execute(
         "UPDATE meta.field SET required = TRUE WHERE entity_key = $1 AND fieldname = 'f_table'",
