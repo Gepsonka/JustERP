@@ -28,8 +28,10 @@ from access_world import (
     ON_OFF,
     Caller,
     Session,
+    Share,
     Traits,
     World,
+    grant,
     open_world,
     reads,
 )
@@ -40,6 +42,7 @@ from erp_core.controllers import ControllerRegistry
 from erp_core.db import engine_transaction_for
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.permissions import PermissionStore
 from erp_core.registries import EngineRegistries
 from erp_core.service_accounts import load_account_access
@@ -89,11 +92,11 @@ async def _compare(session: Session, ids: Sequence[UUID]) -> list[dict[str, Any]
 
 async def test_every_reader_sees_the_same_together(world: World) -> None:
     callers = [
-        *(Caller(grant, "none", *how) for grant, how in itertools.product(GRANTS, NARROWED)),
+        *(Caller(reading, "none", *how) for reading, how in itertools.product(GRANTS, NARROWED)),
         *(Caller("all", "all", gap=gap) for gap in GAPS),
     ]
     for (permission, shared), user in world.users.items():
-        shares = ("no", "read") if shared else ("no",)
+        shares: tuple[Share, ...] = ("no", "read") if shared else ("no",)
         kinds = [Traits(*parts) for parts in itertools.product(ON_OFF, ON_OFF, ON_OFF, shares)]
         made = {kind: (await world.add(kind, user))[0] for kind in kinds}
         # One with more rows, in another order than they were written, and one without.
@@ -114,6 +117,11 @@ async def test_every_reader_sees_the_same_together(world: World) -> None:
                 together = await _compare(session, list(made.values()))
                 seen = {UUID(document["id"]): document for document in together}
                 assert set(seen) == {made[kind] for kind in kinds if reads(kind, who)}, who
+                # Without a role that reads any, a document that is not shared is forbidden.
+                closed = [item for item in made.values() if item not in seen]
+                for item in closed[:1]:
+                    status, _ = await session.answer(read_documents(session.engine, DOC, [item]))
+                    assert status == (403 if who.read == "none" else 404), who
                 if not seen:
                     continue
                 listed = await _listed(session, DOC, "id", list(seen))
@@ -150,6 +158,22 @@ async def test_documents_without_a_right_on_their_rows(world: World) -> None:
         plain, shared = await _compare(session, ids)
         assert "qty" not in plain["lines"][0]
         assert shared["lines"][0]["qty"] == 7
+
+
+async def test_a_share_opens_the_fields_of_its_own_document_only(world: World) -> None:
+    role = "T415 level 1 only"
+    await grant(world.admin, DOC, role, "read", level=1)
+    invalidate_all_cached()
+    ids = [
+        (await world.add(Traits(mine=False, rule_ok=True, permitted=True, share=share)))[0]
+        for share in ("no", "read")
+    ]
+    async with world.session(role, world.user) as session:
+        plain, shared = await _compare(session, ids)
+        assert "tag" not in plain
+        assert "lines" not in plain
+        assert shared["tag"] == "ok"
+        assert len(shared["lines"]) == 1
 
 
 async def test_the_order_asked_for_and_no_document_twice(world: World) -> None:
