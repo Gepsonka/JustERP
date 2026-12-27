@@ -178,6 +178,25 @@ def test_format_number_filter() -> None:
     assert format_number(None) == ""
 
 
+def test_a_stored_number_keeps_every_digit() -> None:
+    """Stored numbers arrive as text; a float would lose or invent digits."""
+    assert format_number("1234567890123456.789", None) == "1,234,567,890,123,456.789"
+    assert format_number("2.500", None) == "2.5"
+    assert format_number("100", None) == "100"
+    assert format_number("0.0035", None, locale="hu") == "0,0035"
+    assert format_number("no number", None) == "no number"
+    assert format_currency("0.0035", "EUR") == "€0.0035"
+    assert format_currency("1.235", "KWD") == "KWD 1.235"
+    assert format_currency("12.5", "JPY") == "¥12.5"
+    assert format_currency("9999999999999999.99", "USD") == "$9,999,999,999,999,999.99"
+    assert format_currency("0.0035", "HUF", locale="hu") == "0,0035\u00a0Ft"
+    assert format_currency("1200.00", "HUF", locale="hu") == "1\u00a0200\u00a0Ft"
+    # What a template calculates is rounded as before.
+    assert format_currency(0.1 + 0.2, "EUR") == "€0.30"
+    assert format_currency(0.1 + 0.2, "EUR", locale="hu") == "0,30\u00a0EUR"
+    assert format_currency("1.239", "EUR", 2) == "€1.24"
+
+
 def test_format_currency_filter() -> None:
     assert format_currency(1234.5, "USD") == "$1,234.50"
     assert format_currency(1234.5, "EUR") == "€1,234.50"
@@ -439,3 +458,89 @@ async def test_a_full_page_of_accents_fits() -> None:
         "{{ 'ű' * 1000 }}{{ '\\\\' * 1000 }}", {}, caller=CALLER, max_output=2000
     )
     assert len(html) == 2000
+
+
+@pytest.mark.parametrize(
+    "expression",
+    [
+        "doc.phone",
+        "doc.phone|escape",
+        "doc.phone|forceescape",
+        "doc.phone|upper",
+        "doc.phone|lower",
+        "doc.phone|title",
+        "doc.phone|capitalize",
+        "doc.phone|trim",
+        "doc.phone|string",
+        "doc.phone|striptags",
+        "doc.phone|truncate(20)",
+        "doc.phone|wordwrap(20)",
+        "doc.phone|replace('a', 'b')",
+        "doc.phone|indent",
+        "doc.phone|urlencode",
+        "doc.phone|center(0)",
+        "doc.phone|barcode",
+        "doc.phone|qrcode",
+        "doc.phone|format_number",
+        "doc.phone|format_currency('EUR')",
+        "doc.phone|format_date",
+        "doc.phone|format_datetime",
+        "doc.phone|format_time",
+        "doc.phone ~ doc.phone",
+        "[doc.phone, doc.phone]|join(', ')",
+        "[doc, doc]|join(', ', attribute='phone')",
+        "'%s'|format(doc.phone)",
+        "'%s' % doc.phone",
+        "'%(phone)s' % doc",
+    ],
+)
+def test_an_empty_value_prints_nothing(expression: str) -> None:
+    """``None`` is a word of Python; it was printed for a customer without a phone."""
+    page = render_html("[{{ " + expression + " }}]", {"doc": {"phone": None}})
+    assert page == "[]"
+
+
+def test_empty_values_leave_the_others_alone() -> None:
+    context = {"doc": {"phone": None, "name": "<b>", "zero": 0, "no": False}}
+    source = (
+        "{{ 'T: ' ~ doc.phone ~ doc.name }} {{ [doc.phone, 'x', 'y']|join(', ') }}"
+        " {{ doc.zero }} {{ doc.no }} {{ doc.phone|default('-', true) }}"
+        " {{ '%s/%s'|format(doc.phone, doc.name) }}"
+        " {% if doc.phone is none %}none{% endif %}"
+    )
+    assert render_html(source, context) == "T: &lt;b&gt; x, y 0 False - /&lt;b&gt; none"
+
+
+def test_a_misspelled_field_in_a_joined_text_still_fails() -> None:
+    with pytest.raises(PrintTemplateError):
+        render_html("{{ 'a' ~ doc.phnoe }}", {"doc": {}})
+
+
+def test_rows_go_by_the_number_not_by_its_text() -> None:
+    rows = [{"rate": rate} for rate in ("0", "27", "5.00", None, "18", "x", "NaN")] + [{}]
+    source = "{% for row in rows|by_number('rate') %}{{ row.rate|default('?') }};{% endfor %}"
+    assert render_html(source, {"rows": rows}) == "0;5.00;18;27;;x;NaN;?;"
+    assert render_html(source, {"rows": None}) == ""
+
+
+def test_an_empty_value_has_no_length() -> None:
+    source = "{{ doc.phone|length }}{% if doc.phone|length > 0 %}!{% endif %} {{ 'abc'|length }}"
+    assert render_html(source, {"doc": {"phone": None}}) == "0 3"
+
+
+@pytest.mark.parametrize(
+    ("value", "currency", "expected"),
+    [
+        ("1.000", "KWD", "KWD 1.000"),
+        ("3.704", "KWD", "KWD 3.704"),
+        ("5", "JPY", "\u00a55"),
+        ("5", "ISK", "ISK 5"),
+        ("5", "HUF", "HUF 5.00"),
+        ("5", "EUR", "\u20ac5.00"),
+    ],
+)
+def test_without_a_language_a_currency_has_its_own_precision(
+    value: str, currency: str, expected: str
+) -> None:
+    source = "{{ value|format_currency(currency) }}"
+    assert render_html(source, {"value": value, "currency": currency}) == expected

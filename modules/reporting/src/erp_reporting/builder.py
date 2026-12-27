@@ -317,7 +317,7 @@ async def _run_table(
     numeric = await _numeric_columns(engine, bundle, cleaned["fields"])
     items = []
     for row in page:
-        document = strip_unreadable(row_to_document(dict(row)), readable=readable)
+        document = strip_unreadable(row_to_document(dict(row), spec), readable=readable)
         document.update({name: row[alias] for alias, name in linked.items()})
         items.append(
             {

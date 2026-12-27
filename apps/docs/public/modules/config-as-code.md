@@ -67,6 +67,12 @@ provision from the target's store, and updates adopt the target value
 only when the subscription has no secret yet. Rotate secrets from the
 Webhooks panel as usual.
 
+A file that changes the type of a custom field, or brings a deactivated one back
+with another type, is applied only when no record of the tenant has a value in
+it. Otherwise the apply stops with the number of records; clear the old values
+under [Custom fields](../administration/custom-fields.md) first. A file that does not say `personal_data` leaves
+that mark on a field as it is; only `personal_data: false` takes it off.
+
 ## What travels, and what does not
 
 Exported: every customization layer (custom fields, property overrides,

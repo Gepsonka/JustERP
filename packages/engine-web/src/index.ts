@@ -4,6 +4,7 @@ export type {
   CustomField,
   CustomFieldCreate,
   CustomFieldPatch,
+  CustomFieldValues,
   CustomizationItem,
   CustomizationPreview,
   Document,

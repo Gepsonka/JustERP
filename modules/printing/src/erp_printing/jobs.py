@@ -55,6 +55,12 @@ from erp_printing.batches import (
     build_zip_bytes,
     update_batch_progress,
 )
+from erp_printing.filenames import (
+    batch_file_name,
+    document_file_name,
+    list_file_name,
+    without_doubles,
+)
 from erp_printing.files import (
     SILENCE_SECONDS,
     batch_pdf_key,
@@ -80,7 +86,7 @@ from erp_printing.prints import (
     take_input,
 )
 from erp_printing.rendering import PdfLayoutError, render_pdfs, stop_reason
-from erp_printing.sandbox import PrintTemplateError, TemplateStoppedError, render_html_async
+from erp_printing.sandbox import PrintTemplateError, TemplateStoppedError
 from erp_printing.service import (
     RENDER_EVENT_TYPE,
     build_template_context,
@@ -228,7 +234,7 @@ async def _finish(
     return values
 
 
-async def _store(ctx: Any, claimed: _Claimed, key: str, data: bytes, *, content_type: str) -> None:
+async def _store(ctx: Any, claimed: _Claimed, key: str, data: bytes, *, filename: str) -> None:
     await take_input(ctx.connection, tenant_id=claimed.tenant_id, print_id=claimed.id)
     # Without the module nobody could fetch the file, and an anonymization
     # does not end the prints of a tenant that has it switched off. Asked anew:
@@ -239,7 +245,7 @@ async def _store(ctx: Any, claimed: _Claimed, key: str, data: bytes, *, content_
     try:
         async with asyncio.timeout(_STORE_SECONDS):
             await asyncio.to_thread(
-                store_file, s3_settings_from_env(), key, data, content_type=content_type
+                store_file, s3_settings_from_env(), key, data, filename=filename
             )
     except TimeoutError as exc:
         # Not the print's fault: it may be tried again.
@@ -247,13 +253,15 @@ async def _store(ctx: Any, claimed: _Claimed, key: str, data: bytes, *, content_
 
 
 async def _render_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
-    tenant_id, snapshot, row = claimed.tenant_id, claimed.content, claimed.row
+    tenant_id, row = claimed.tenant_id, claimed.row
+    [snapshot] = claimed.content["rows"]
     format_row = await load_version(
         ctx.connection,
         tenant_id=tenant_id,
         format_id=row["format_id"],
         version=row["format_version"],
     )
+    language = await resolve_print_language(ctx.connection, tenant_id=tenant_id, document=snapshot)
     html = await render_job_html(
         format_row,
         snapshot,
@@ -262,15 +270,15 @@ async def _render_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         caller=claimed.caller,
         document_version=row["document_version"],
         theme=await theme_for_snapshot(ctx.connection, tenant_id, snapshot, {}),
-        language=await resolve_print_language(
-            ctx.connection, tenant_id=tenant_id, document=snapshot
-        ),
+        language=language,
+        titles=claimed.content["titles"],
     )
     [pdf] = await render_pdfs(
         [html], page_options_from_format(format_row), seconds=claimed.seconds, caller=claimed.caller
     )
     key = pdf_key(tenant_id, claimed.id)
-    await _store(ctx, claimed, key, pdf, content_type="application/pdf")
+    name = document_file_name(format_row, snapshot, language)
+    await _store(ctx, claimed, key, pdf, filename=f"{name}.pdf")
     return _Finished({"pdf_key": key, "pdf_size": len(pdf)}, pdf_backend_name())
 
 
@@ -331,10 +339,21 @@ async def _render_list_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
         await update_batch_progress(
             ctx.connection, batch_id=claimed.id, tenant_id=tenant_id, done_count=done
         )
-    page = wrap_list_html(rows, columns, title=title)
+    page = wrap_list_html(
+        rows,
+        columns,
+        title=title,
+        titles=claimed.content["titles"],
+        links=claimed.content["links"],
+    )
     [pdf] = await render_pdfs([page], PageOptions(), seconds=claimed.seconds, caller=claimed.caller)
     key = batch_pdf_key(tenant_id, claimed.id)
-    await _store(ctx, claimed, key, pdf, content_type="application/pdf")
+    language = await resolve_print_language(ctx.connection, tenant_id=tenant_id, document={})
+    entity = await ctx.connection.fetchrow(
+        "SELECT key AS entity_key, label AS entity_label FROM meta.entity WHERE key = $1",
+        claimed.row["entity_key"],
+    )
+    await _store(ctx, claimed, key, pdf, filename=f"{list_file_name(entity, language)}.pdf")
     return _stored_batch(key, pdf, "application/pdf", len(rows))
 
 
@@ -364,6 +383,8 @@ async def _render_batch_claimed(ctx: Any, claimed: _Claimed) -> _Finished:
             language=await resolve_print_language(
                 ctx.connection, tenant_id=tenant_id, document=snapshot
             ),
+            titles=claimed.content["titles"],
+            submittable=bool(format_row["is_submittable"]),
         )
 
     produce = _combined if claimed.row["mode"] == "combined" else _zipped
@@ -380,25 +401,24 @@ async def _combined(
     snapshots: Sequence[Mapping[str, Any]],
     context_of: _ContextOf,
 ) -> _Finished:
-    """One PDF; its header, footer and watermark are those of the first document."""
-    bodies: list[str] = []
-    async for _start, chunk in _chunks(ctx, claimed, snapshots):
+    """One PDF of all documents, each with the pages of a single print."""
+    pages: list[str] = []
+    language: str | None = None
+    async for chunk in _chunks(ctx, claimed, snapshots):
         for snapshot in chunk:
-            template = str(format_row.get("template") or "")
-            bodies.append(
-                await render_html_async(template, await context_of(snapshot), caller=claimed.caller)
-            )
-    page = await render_format_page(
-        format_row,
-        await context_of(snapshots[0] if snapshots else {}),
-        caller=claimed.caller,
-        body='<div style="break-after: page;"></div>'.join(bodies) or "<p>No documents</p>",
-    )
+            context = await context_of(snapshot)
+            language = language if pages else context["locale"]
+            pages.append(await render_format_page(format_row, context, caller=claimed.caller))
     [pdf] = await render_pdfs(
-        [page], page_options_from_format(format_row), seconds=claimed.seconds, caller=claimed.caller
+        pages,
+        page_options_from_format(format_row),
+        seconds=claimed.seconds,
+        caller=claimed.caller,
+        joined=True,
     )
     key = batch_pdf_key(claimed.tenant_id, claimed.id)
-    await _store(ctx, claimed, key, pdf, content_type="application/pdf")
+    name = batch_file_name(format_row, snapshots, language)
+    await _store(ctx, claimed, key, pdf, filename=f"{name}.pdf")
     return _stored_batch(key, pdf, "application/pdf", len(snapshots))
 
 
@@ -411,29 +431,32 @@ async def _zipped(
 ) -> _Finished:
     """One PDF per document, each as a single print makes it, packed as a ZIP."""
     options = page_options_from_format(format_row)
-    named: list[tuple[str, bytes]] = []
-    async for start, chunk in _chunks(ctx, claimed, snapshots):
+    names: list[str] = []
+    files: list[bytes] = []
+    languages: list[str | None] = []
+    async for chunk in _chunks(ctx, claimed, snapshots):
+        contexts = [await context_of(snapshot) for snapshot in chunk]
         pages = [
-            await render_format_page(format_row, await context_of(snapshot), caller=claimed.caller)
-            for snapshot in chunk
+            await render_format_page(format_row, context, caller=claimed.caller)
+            for context in contexts
         ]
-        pdfs = await render_pdfs(pages, options, seconds=claimed.seconds, caller=claimed.caller)
-        for number, (snapshot, pdf) in enumerate(zip(chunk, pdfs, strict=True), start=start + 1):
-            label = str(snapshot.get("name") or f"doc-{number}").replace("/", "-")[:60]
-            named.append((f"{number:04d}-{label}.pdf", pdf))
-    data = build_zip_bytes(named)
+        files += await render_pdfs(pages, options, seconds=claimed.seconds, caller=claimed.caller)
+        for snapshot, context in zip(chunk, contexts, strict=True):
+            languages.append(context["locale"])
+            names.append(document_file_name(format_row, snapshot, context["locale"]))
+    entries = [f"{name}.pdf" for name in without_doubles(names)]
+    data = build_zip_bytes(list(zip(entries, files, strict=True)))
     key = batch_zip_key(claimed.tenant_id, claimed.id)
-    await _store(ctx, claimed, key, data, content_type="application/zip")
+    name = batch_file_name(format_row, snapshots, languages[0] if languages else None)
+    await _store(ctx, claimed, key, data, filename=f"{name}.zip")
     return _stored_batch(key, data, "application/zip", len(snapshots))
 
 
-async def _chunks[T](
-    ctx: Any, claimed: _Claimed, items: Sequence[T]
-) -> AsyncIterator[tuple[int, Sequence[T]]]:
-    """The items in chunks, each with its start; counts one as done when the next is asked for."""
+async def _chunks[T](ctx: Any, claimed: _Claimed, items: Sequence[T]) -> AsyncIterator[Sequence[T]]:
+    """The items in chunks; counts one as done when the next is asked for."""
     for start in range(0, len(items), BATCH_CHUNK_SIZE):
         chunk = items[start : start + BATCH_CHUNK_SIZE]
-        yield start, chunk
+        yield chunk
         await update_batch_progress(
             ctx.connection,
             batch_id=claimed.id,

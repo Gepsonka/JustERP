@@ -47,7 +47,10 @@ class ApplyContext:
 #: ``apply_item`` creates, updates or deletes one item (raising
 #: :class:`erp_core.errors.ValidationError` for hostile input) and returns
 #: a short outcome (``"created"``, ``"updated"``, ``"deleted"`` or
-#: ``"skipped: <reason>"``). A module contributes a kind by calling
+#: ``"skipped: <reason>"``). ``leave_open(desired, live)``, if a kind has it, is
+#: ``desired`` with the live values of what the file does not say and an apply
+#: leaves alone; the plan compares that with the target. A module contributes
+#: a kind by calling
 #: :func:`erp_core.config_kinds.registry.register_config_kind` (or by
 #: declaring it in :attr:`Module.config_kinds <erp_core.modules.registration.Module.config_kinds>`);
 #: the config engine picks it up without importing the module.
@@ -61,6 +64,7 @@ class ConfigKind:
     identifier: Callable[[Mapping[str, Any]], str]
     fingerprint: Callable[[Mapping[str, Any]], str]
     apply_item: Callable[[ApplyContext, Mapping[str, Any], str], Awaitable[str]]
+    leave_open: Callable[[Mapping[str, Any], Mapping[str, Any]], Mapping[str, Any]] | None = None
     #: Refuses, already in the dry run, an item no apply could accept (raises
     #: :class:`erp_core.errors.ValidationError`). Reads only, and judges nothing
     #: that an earlier layer of the same apply may still change.

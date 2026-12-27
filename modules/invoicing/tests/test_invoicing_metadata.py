@@ -124,6 +124,7 @@ def test_invoicing_manifest() -> None:
         "masterdata.currency",
         "sales.invoice_sources",
         "purchasing.invoice_sources",
+        "printing.formats",
     } <= used
     assert {
         "SalesInvoice",

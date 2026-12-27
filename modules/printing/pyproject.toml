@@ -18,10 +18,11 @@ requires-python = ">=3.12"
 # never listed here.
 dependencies = ["jinja2>=3.1", "markupsafe>=2.1", "segno>=1.6", "python-barcode>=0.15", "weasyprint>=62"]
 
-# Test-only: `zxing-cpp` (Apache-2.0) decodes rendered SVGs back in the
+# Test-only: `pypdf` (BSD-3-Clause) reads the text of the PDFs and `zxing-cpp`
+# (Apache-2.0) decodes rendered SVGs back in the
 # round-trip tests; production code never imports it.
 [dependency-groups]
-dev = ["zxing-cpp>=2.0"]
+dev = ["pypdf>=7.4", "zxing-cpp>=2.0"]
 
 [project.entry-points."erp.modules"]
 printing = "erp_printing:module"

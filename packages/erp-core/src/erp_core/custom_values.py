@@ -1,4 +1,4 @@
-"""The one place that turns a custom field's JSON text into a typed SQL value.
+"""The one place that reads a custom field's JSON value as a value of its type.
 
 Tenants share tables, and the same custom field can be a number for one tenant
 and a text for another. A cast that meets another tenant's text fails the whole
@@ -7,14 +7,25 @@ beside it does not prevent that: Postgres promises no order for the conditions,
 and rechecks whole pages when a bitmap scan runs out of ``work_mem``.
 
 So the tenant is part of the expression, ``CASE WHEN tenant_id = ... THEN
-CAST(...) END``: ``CASE`` evaluates the cast only for the tenant's own rows.
+JSON_VALUE(...) END``: ``CASE`` evaluates it only for the tenant's own rows.
 Filters, links, aggregates and the custom-field indexes all build it here, which
 also lets Postgres match an index to a query. The tenant SQL guard
 (:mod:`erp_core.data.tenant_sql`) finds the usual casts made any other way.
+
+A value of the tenant's own that does not fit the field's type counts as empty,
+in SQL (``JSON_VALUE`` gives ``NULL`` where ``CAST`` fails) and in every record
+that is read (:func:`fitting_values`). It should not be there, because a field
+keeps its type as long as records have a value (issue #482), but one that is
+must not fail a list for everybody. It stays stored as it is.
 """
 
 from __future__ import annotations
 
+import json
+import re
+from collections.abc import Callable, Mapping
+from datetime import date, datetime, time
+from decimal import Decimal
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
 
@@ -26,7 +37,7 @@ from sqlalchemy.sql.elements import ColumnClause, ColumnElement
 if TYPE_CHECKING:
     from erp_core.filters import FieldType
 
-__all__ = ["custom_value", "custom_value_sql"]
+__all__ = ["custom_value", "custom_value_sql", "fitting_values"]
 
 _POSTGRES: Final[Dialect] = postgresql.dialect()  # type: ignore[no-untyped-call]
 
@@ -41,6 +52,22 @@ _SQL_TYPES: Final[dict[FieldType, sa.types.TypeEngine[Any]]] = {
     "uuid": sa.Uuid(),
 }
 
+#: Leaves out what Postgres reads as a value of the type and an answer cannot
+#: hold: "NaN", "infinity" and numbers beyond a JSON number; "now", "infinity"
+#: and years before 1 or after 9999 as dates, however they are written, so only
+#: the ISO forms pass, and none that another time zone moves out of these years;
+#: 24 o'clock, and "1234.50" as a time.
+_DAY: Final = "^([0-9]{4}-[0-9]{2}-[0-9]{2}|[0-9]{8})"
+_ONLY: Final[dict[FieldType, str]] = {
+    "decimal": ".number() ? (@.abs() < 1e300)",
+    "date": f' ? (@ like_regex "{_DAY}$")',
+    "datetime": f' ? (@ >= "0002" && @ < "9999-12-31T"'
+    f' && @ like_regex "{_DAY}([T ][0-9:.,+-]+Z?)?$")',
+    "time": ' ? (@ < "24" && @ like_regex "^..:")',
+}
+
+_KEY: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+
 
 def custom_value(
     key: str,
@@ -51,18 +78,23 @@ def custom_value(
 ) -> ColumnElement[Any]:
     """The value of custom field ``key`` in the rows of ``tenant``, NULL in all others.
 
-    A text is the bare extraction, for every row: it cannot fail. ``key`` and
-    ``table`` (the table's name or alias in the statement) are identifiers the
-    caller has checked.
+    A stored value that does not fit the type is NULL too. A text is the bare
+    extraction, for every row: anything fits. ``table`` is the table's name or
+    alias in the statement, an identifier the caller has checked.
     """
+    if _KEY.fullmatch(key) is None:
+        raise ValueError(f"invalid custom field name {key!r}")
     custom: ColumnClause[Any] = sa.column("custom")
     owner: ColumnClause[Any] = sa.column("tenant_id", sa.Uuid)
     if table is not None:
         sa.table(table, custom, owner)  # qualifies both columns
-    text = custom.op("->>")(sa.literal(key))
     if fieldtype == "text":
-        return text
-    return sa.case((owner == tenant, text.cast(_SQL_TYPES[fieldtype])))
+        return custom.op("->>")(sa.literal(key))
+    sql_type = _SQL_TYPES[fieldtype]
+    path = f"'strict $.\"{key}\"{_ONLY.get(fieldtype, '')}'"
+    returning = sql_type.compile(dialect=_POSTGRES)
+    argument = custom.op(",")(sa.literal_column(f"{path} RETURNING {returning}"))
+    return sa.case((owner == tenant, sa.func.JSON_VALUE(argument, type_=sql_type)))
 
 
 def custom_value_sql(
@@ -78,3 +110,74 @@ def custom_value_sql(
         dialect=_POSTGRES, compile_kwargs={"literal_binds": True}
     )
     return f"({compiled})"
+
+
+_FLAGS: Final = {
+    **dict.fromkeys(("true", "yes", "on", "1"), True),
+    **dict.fromkeys(("false", "no", "off", "0"), False),
+}
+
+
+def _number(value: Any) -> Any:
+    fits = not isinstance(value, bool) and abs(Decimal(str(value))) < Decimal("1e300")
+    return value if fits else None
+
+
+def _whole(value: Any) -> Any:
+    fits = not isinstance(value, bool) and -(2**63) <= int(str(value)) < 2**63
+    return value if fits else None
+
+
+def _text(value: Any) -> str:
+    return value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+
+
+def _clock(text: str) -> time:
+    if text[2:3] != ":":  # Python reads "12.5" as a time
+        raise ValueError("no time of day")
+    return time.fromisoformat(text)
+
+
+def _if_parsed(parse: Callable[[str], Any]) -> Callable[[Any], Any]:
+    def checked(value: Any) -> Any:
+        parse(str(value))
+        return value
+
+    return checked
+
+
+#: A stored value as a field type shows it. ``None``, an ``ArithmeticError`` or a
+#: ``ValueError`` means that it does not fit. The types not listed take any value.
+_READ: Final[dict[str, Callable[[Any], Any]]] = {
+    **dict.fromkeys(("data", "text", "long_text", "rich_text", "select"), _text),
+    **dict.fromkeys(("decimal", "currency", "percent", "quantity"), _number),
+    "int": _whole,
+    "check": lambda value: _FLAGS.get(str(value).lower()),
+    "date": _if_parsed(date.fromisoformat),
+    "datetime": _if_parsed(datetime.fromisoformat),
+    "time": _if_parsed(_clock),
+    "link": _if_parsed(UUID),
+}
+
+
+def _fitting(value: Any, fieldtype: str) -> Any:
+    read = _READ.get(fieldtype)
+    if value is None or read is None:
+        return value
+    try:
+        return read(value)
+    except (ArithmeticError, ValueError):
+        return None
+
+
+def fitting_values(custom: Mapping[str, Any], fieldtypes: Mapping[str, str]) -> dict[str, Any]:
+    """The custom values of one record as its fields show them.
+
+    ``fieldtypes`` gives the metadata type of each field. A value that does not
+    fit the type is ``None``, and a text field shows any value as its text, like
+    the filters have it. Values of no field stay as they are.
+    """
+    return {
+        key: _fitting(value, fieldtypes[key]) if key in fieldtypes else value
+        for key, value in custom.items()
+    }

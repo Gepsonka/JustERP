@@ -157,6 +157,21 @@
         "title": "BrandingResponse",
         "type": "object"
       },
+      "ClearCustomFieldValues": {
+        "additionalProperties": false,
+        "description": "Body for clearing the values of a deleted custom field.",
+        "properties": {
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "title": "ClearCustomFieldValues",
+        "type": "object"
+      },
       "CompanyBrandingResponse": {
         "additionalProperties": false,
         "description": "Company assets over the tenant files they fall back to.",
@@ -744,6 +759,17 @@
             ],
             "title": "Options"
           },
+          "personal_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Data"
+          },
           "required": {
             "default": false,
             "title": "Required",
@@ -824,6 +850,17 @@
             ],
             "title": "Options"
           },
+          "personal_data": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Personal Data"
+          },
           "required": {
             "anyOf": [
               {
@@ -891,6 +928,11 @@
             "title": "Orphaned",
             "type": "boolean"
           },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
+          },
           "required": {
             "default": false,
             "title": "Required",
@@ -907,6 +949,42 @@
           "label"
         ],
         "title": "CustomFieldResponse",
+        "type": "object"
+      },
+      "CustomFieldValuesResponse": {
+        "additionalProperties": false,
+        "description": "The values stored under one custom field name, whether the field exists or not.",
+        "properties": {
+          "clearing": {
+            "default": false,
+            "title": "Clearing",
+            "type": "boolean"
+          },
+          "deleted_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Deleted Type"
+          },
+          "personal_data": {
+            "default": false,
+            "title": "Personal Data",
+            "type": "boolean"
+          },
+          "records": {
+            "title": "Records",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "records"
+        ],
+        "title": "CustomFieldValuesResponse",
         "type": "object"
       },
       "CustomizationItem": {
@@ -8545,7 +8623,7 @@
         ]
       },
       "post": {
-        "description": "Create one tenant custom field; it merges into metadata on next read.",
+        "description": "Create one tenant custom field; it merges into metadata on next read.\n\nRecords can still have values of a deleted field of the same name. With the\nsame type they come back. With another type the field is refused (400, with\n``details.old_values``) until they are cleared.",
         "operationId": "create_custom_field_api_v1_meta__entity__custom_fields_post",
         "parameters": [
           {
@@ -8580,7 +8658,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Invalid name, type, label, or options."
+            "description": "Invalid name, type, label, or options, or records have values of a deleted field of this name with another type."
           },
           "403": {
             "description": "Missing the Tenant Admin role."
@@ -8612,7 +8690,7 @@
     },
     "/api/v1/meta/{entity}/custom-fields/{field_name}": {
       "delete": {
-        "description": "Remove the customization row; ``custom`` values stay in the JSONB.\n\nRefused while a workflow state locks the field.",
+        "description": "Remove the field; the records keep their values, and its index is dropped.\n\nCreating a field with the same name and type brings the values back.\nRefused while a workflow state locks the field.",
         "operationId": "delete_custom_field_api_v1_meta__entity__custom_fields__field_name__delete",
         "parameters": [
           {
@@ -8666,7 +8744,7 @@
         ]
       },
       "patch": {
-        "description": "Update label, options, required, list visibility, or help text.",
+        "description": "Change what the body names; everything else stays as it is stored.\n\nA configuration file can set more on a field than this API knows, so the\nstored definition is edited, never written anew.",
         "operationId": "update_custom_field_api_v1_meta__entity__custom_fields__field_name__patch",
         "parameters": [
           {
@@ -8735,6 +8813,148 @@
           }
         ],
         "summary": "Update a tenant custom field (type and name are immutable)",
+        "tags": [
+          "customization"
+        ]
+      }
+    },
+    "/api/v1/meta/{entity}/custom-fields/{field_name}/clear-values": {
+      "post": {
+        "description": "Remove a deleted field's values from every record, for good.\n\nA small number is done at once. Otherwise the worker goes on in the\nbackground: the answer says how many records are left.",
+        "operationId": "clear_custom_field_values_api_v1_meta__entity__custom_fields__field_name__clear_values_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "field_name",
+            "required": true,
+            "schema": {
+              "title": "Field Name",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ClearCustomFieldValues"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFieldValuesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "The field exists; delete it first."
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "409": {
+            "description": "Another number of records has a value now."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Clear the values of a deleted custom field",
+        "tags": [
+          "customization"
+        ]
+      }
+    },
+    "/api/v1/meta/{entity}/custom-fields/{field_name}/values": {
+      "get": {
+        "description": "How many records have a value, for a field that exists or was deleted.",
+        "operationId": "count_custom_field_values_api_v1_meta__entity__custom_fields__field_name__values_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "field_name",
+            "required": true,
+            "schema": {
+              "title": "Field Name",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CustomFieldValuesResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "Missing the Tenant Admin role."
+          },
+          "404": {
+            "description": "Unknown entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Count the records with a value under a custom field name",
         "tags": [
           "customization"
         ]

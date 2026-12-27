@@ -1,6 +1,7 @@
 """The child that turns HTML pages into PDFs (:func:`erp_printing.rendering.render_pdfs`).
 
-The request is JSON: ``pages`` and ``options``. The answer is a line of JSON,
+The request is JSON: ``pages``, ``options`` and whether they are ``joined`` in one
+PDF. The answer is a line of JSON,
 followed by the PDFs one after the other: ``{"sizes": [...]}``, or
 ``{"unavailable": why}`` without a backend, or ``{"layout": type}`` with the
 type of the exception when the backend cannot lay out a page.
@@ -35,7 +36,10 @@ def pdf_work(renderer: Any) -> Work:
         asked = json.loads(request)
         options = PageOptions(**asked["options"])
         try:
-            pdfs = [renderer.render_pdf(html, options) for html in asked["pages"]]
+            if asked["joined"]:
+                pdfs = [renderer.render_joined(asked["pages"], options)]
+            else:
+                pdfs = [renderer.render_pdf(html, options) for html in asked["pages"]]
         except MemoryError:
             raise
         except Exception as exc:  # noqa: BLE001 -- whatever it is, this page is at fault

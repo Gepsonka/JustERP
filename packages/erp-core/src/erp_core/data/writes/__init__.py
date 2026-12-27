@@ -30,7 +30,8 @@ UPDATE``, the lock of the ``UPDATE`` itself; ``FOR UPDATE`` for a delete).
 Values are plain Python values (bound as parameters) or one of the closed
 set of expressions: :data:`NOW`, :class:`NowPlus`, :class:`NowMinus`,
 :class:`Cast`, :class:`Increment`, :class:`Append`, :class:`JsonbMerge`,
-:class:`Coalesce`, :class:`Column`, :class:`Excluded`, :class:`AddExcluded`.
+:class:`JsonbWithout`, :class:`Coalesce`, :class:`Column`, :class:`Excluded`,
+:class:`AddExcluded`.
 ``WHERE`` predicates are a mapping of column to value (``=``; ``None`` is
 ``IS NULL``) or to a comparison (:class:`In`, :class:`NotIn` and
 :class:`InRows` take lists of values; :class:`Ne`, :class:`Lt` and
@@ -64,6 +65,7 @@ from erp_core.data.writes.expressions import (
     Increment,
     InRows,
     JsonbMerge,
+    JsonbWithout,
     Like,
     Lt,
     Ne,
@@ -105,6 +107,7 @@ __all__ = [
     "InRows",
     "Increment",
     "JsonbMerge",
+    "JsonbWithout",
     "Like",
     "Lt",
     "Ne",
