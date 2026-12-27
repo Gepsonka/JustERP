@@ -3,6 +3,7 @@ entity: Note
 module: notes
 table: notes.note
 label: Note
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: "NOTE-.#####"

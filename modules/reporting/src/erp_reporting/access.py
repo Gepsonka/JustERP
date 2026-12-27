@@ -73,7 +73,13 @@ async def _require_types(engine: EngineHandle, entity_keys: Iterable[str]) -> No
 
 
 async def may_export(engine: EngineHandle, source: ReportSource) -> bool:
-    """Whether :func:`require_export` lets the caller pass (for the viewer's buttons)."""
+    """Whether the caller may have the report as a file (for the viewer's buttons).
+
+    Never for a service account: the worker that writes the file knows the roles
+    of its requester, and an account has none (ADR 0014).
+    """
+    if engine.account is not None:
+        return False
     try:
         await require_export(engine, source)
     except errors.PermissionDenied:

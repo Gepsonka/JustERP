@@ -3,6 +3,7 @@ entity: Currency
 module: masterdata
 table: masterdata.currency
 label: Currency
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: CURR-.#####

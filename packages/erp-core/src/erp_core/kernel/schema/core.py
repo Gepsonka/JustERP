@@ -167,26 +167,69 @@ sa.Table(
     schema="core",
 )
 
-#: A login for an integration, owned by a user (§15).
+#: An identity for a program (ADR 0014): what it may do is in ``scopes`` and
+#: ``limits``, never in a role. ``granted_by`` is the person who last set them:
+#: the account never does more than that person may do. A deleted account keeps
+#: its row, so the history still shows its name.
 sa.Table(
     "service_account",
     KERNEL_METADATA,
     id_column(),
     tenant_column(),
     sa.Column("auth_user_id", sa.Uuid, nullable=False),
-    sa.Column("owner_user_id", sa.Uuid),
-    text_list("scopes"),
-    sa.Column("purpose", sa.Text),
+    sa.Column("name", sa.Text, nullable=False),
+    sa.Column("description", sa.Text),
     flag("enabled", default=True),
+    json_object("scopes", default="[]"),
+    json_object("limits", default="[]"),
+    sa.Column("granted_by", sa.Uuid),
+    sa.Column("created_by", sa.Uuid),
     timestamp("created_at"),
-    timestamp("last_used_at", now=False),
+    sa.Column("version", sa.Integer, nullable=False, server_default=sa.text("1")),
+    timestamp("deleted_at", now=False),
     sa.PrimaryKeyConstraint("id"),
     sa.UniqueConstraint("auth_user_id", name="uq_service_account_auth_user_id"),
+    sa.UniqueConstraint("tenant_id", "id", name="uq_service_account_tenant_id_id"),
     tenant_key(),
-    user_key("owner_user_id"),
-    sa.CheckConstraint("char_length(purpose) <= 200", name="purpose_length"),
-    sa.Index("ix_service_account_tenant_id", "tenant_id"),
-    sa.Index("ix_service_account_owner_user_id", "owner_user_id"),
+    user_key("granted_by"),
+    user_key("created_by"),
+    sa.CheckConstraint("char_length(name) BETWEEN 1 AND 100", name="name_length"),
+    sa.CheckConstraint("char_length(description) <= 500", name="description_length"),
+    sa.Index(
+        "uq_service_account_name",
+        "tenant_id",
+        sa.text("lower(name)"),
+        unique=True,
+        postgresql_where=sa.text("deleted_at IS NULL"),
+    ),
+    schema="core",
+)
+
+#: The secrets of a service account, as hashes. ``created_by`` issued the secret
+#: and knows it, so a token made with it never does more than that person may do.
+sa.Table(
+    "service_account_secret",
+    KERNEL_METADATA,
+    id_column(),
+    tenant_column(),
+    sa.Column("account_id", sa.Uuid, nullable=False),
+    sa.Column("secret_hash", sa.Text, nullable=False),
+    sa.Column("hint", sa.Text, nullable=False),
+    sa.Column("created_by", sa.Uuid),
+    timestamp("created_at"),
+    timestamp("expires_at", now=False),
+    timestamp("revoked_at", now=False),
+    timestamp("last_used_at", now=False),
+    sa.PrimaryKeyConstraint("id"),
+    tenant_key(),
+    foreign_key(
+        ["tenant_id", "account_id"],
+        "core.service_account",
+        ["tenant_id", "id"],
+        on_delete="CASCADE",
+    ),
+    user_key("created_by"),
+    sa.Index("ix_service_account_secret_account", "tenant_id", "account_id"),
     schema="core",
 )
 
@@ -497,9 +540,9 @@ sa.Table(
         nullable=False,
         server_default=sa.text("now() + INTERVAL '7 days'"),
     ),
+    # No foreign key on ``user_id``: a service account has no ``core."user"`` row.
     sa.PrimaryKeyConstraint("tenant_id", "user_id", "key"),
     tenant_key(),
-    user_key("user_id", on_delete="CASCADE"),
     sa.CheckConstraint("key <> ''", name="nonblank"),
     sa.CheckConstraint(
         "(status_code IS NULL AND response_body IS NULL)"

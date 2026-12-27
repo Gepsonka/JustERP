@@ -28,13 +28,13 @@ from uuid import UUID
 import asyncpg
 import pytest
 from erp_core import errors
-from erp_core.data import insert
+from erp_core.data import delete, insert
 from erp_core.identity import IdentityUser, get_identity_directory, set_identity_directory
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.claims import token_claims
 from erp_core.kernel.directory import list_tenant_users, member_emails
 from erp_core.kernel.invitations import check_invitation_acceptance
-from erp_core.tables import USER
+from erp_core.tables import TENANT_MEMBER, USER
 from erp_core.testing import create_identity_user, delete_identity_user
 from erp_core.testing.identity import identity_connection
 
@@ -148,7 +148,7 @@ async def test_claims_roles_are_the_stamped_tenants_only(world: World) -> None:
     await world.conn.execute(
         'UPDATE core."user" SET active_tenant_id = $2 WHERE id = $1', world.alice, world.tenant_a
     )
-    claims = await token_claims(world.conn, world.alice)
+    claims = await token_claims(world.conn, world.alice) or {}
     assert claims["roles"] == ["Clerk"]
 
 
@@ -159,7 +159,7 @@ async def test_claims_prefer_the_stored_active_tenant(world: World) -> None:
     await world.conn.execute(
         'UPDATE core."user" SET active_tenant_id = $2 WHERE id = $1', world.alice, world.tenant_b
     )
-    claims = await token_claims(world.conn, world.alice)
+    claims = await token_claims(world.conn, world.alice) or {}
     assert claims["tenant_id"] == str(world.tenant_b)
     assert claims["roles"] == ["Tenant Admin"]
 
@@ -170,39 +170,37 @@ async def test_claims_ignore_a_stale_active_tenant(world: World) -> None:
     await world.conn.execute(
         'UPDATE core."user" SET active_tenant_id = $2 WHERE id = $1', world.alice, world.tenant_b
     )
-    assert (await token_claims(world.conn, world.alice))["tenant_id"] == str(world.tenant_a)
+    assert (await token_claims(world.conn, world.alice) or {})["tenant_id"] == str(world.tenant_a)
 
 
 async def test_claims_fall_back_to_the_most_recent_grant(world: World) -> None:
     await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "5 days")
     await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "1 day")
-    assert (await token_claims(world.conn, world.alice))["tenant_id"] == str(world.tenant_b)
+    assert (await token_claims(world.conn, world.alice) or {})["tenant_id"] == str(world.tenant_b)
 
 
 async def test_claims_flag_platform_admins_only(world: World) -> None:
     await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "1 day")
     await _grant(world.conn, world.tenant_a, world.bob, world.clerk_a, "1 day")
     await world.conn.execute("INSERT INTO core.platform_admin (user_id) VALUES ($1)", world.alice)
-    assert (await token_claims(world.conn, world.alice))["platform_admin"] is True
-    assert (await token_claims(world.conn, world.bob))["platform_admin"] is False
+    assert (await token_claims(world.conn, world.alice) or {})["platform_admin"] is True
+    assert (await token_claims(world.conn, world.bob) or {})["platform_admin"] is False
 
 
-async def test_claims_of_a_service_account_carry_scopes_not_roles(world: World) -> None:
-    # Even with a role grant and platform admin, a service account is a service.
+async def test_the_identity_of_a_service_account_gets_no_claims(world: World) -> None:
+    # Its tokens come from a secret only, even with a role grant and platform admin.
     await _grant(world.conn, world.tenant_b, world.carol, world.admin_b, "1 day")
     await world.conn.execute("INSERT INTO core.platform_admin (user_id) VALUES ($1)", world.carol)
     await world.conn.execute(
-        "INSERT INTO core.service_account (tenant_id, auth_user_id, scopes)"
-        " VALUES ($1, $2, ARRAY['crm.read', 'crm.write'])",
+        "INSERT INTO core.service_account (tenant_id, auth_user_id, name) VALUES ($1, $2, 'Shop')",
         world.tenant_a,
         world.carol,
     )
-    assert await token_claims(world.conn, world.carol) == {
-        "tenant_id": str(world.tenant_a),
-        "principal_type": "service",
-        "scopes": ["crm.read", "crm.write"],
-        "platform_admin": False,
-    }
+    assert await token_claims(world.conn, world.carol) is None
+    await world.conn.execute(
+        "UPDATE core.service_account SET deleted_at = now() WHERE auth_user_id = $1", world.carol
+    )
+    assert await token_claims(world.conn, world.carol) is None
 
 
 async def test_claims_without_membership_carry_no_tenant(world: World) -> None:
@@ -488,3 +486,26 @@ async def test_a_kernel_user_needs_a_sign_in_user(world: World) -> None:
         assert await world.conn.fetchval('SELECT 1 FROM core."user" WHERE id = $1', known) == 1
     finally:
         await delete_identity_user(world.conn, known)
+
+
+# ---------------------------------------------------------------------------
+# Deleting a person
+# ---------------------------------------------------------------------------
+async def test_the_stored_answers_go_with_a_deleted_person(world: World) -> None:
+    """They hold documents, and no foreign key removes them (issue #412)."""
+    for tenant in (world.tenant_a, world.tenant_b):
+        for user in (world.alice, world.bob):
+            await insert(world.conn, TENANT_MEMBER, {"user_id": user}, tenant_id=tenant)
+            await world.conn.execute(
+                "INSERT INTO core.idempotency_key"
+                " (tenant_id, user_id, key, fingerprint, status_code, response_body)"
+                " VALUES ($1, $2, 'order-1', 'x', 201, '{}')",
+                tenant,
+                user,
+            )
+    await delete(world.conn, USER, world.alice)
+    left = await world.conn.fetch(
+        "SELECT user_id FROM core.idempotency_key WHERE tenant_id = ANY($1::uuid[])",
+        [world.tenant_a, world.tenant_b],
+    )
+    assert [row["user_id"] for row in left] == [world.bob, world.bob]

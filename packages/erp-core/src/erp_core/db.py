@@ -356,7 +356,8 @@ async def _enforce_membership(
         raise MembershipRevokedError(f"unusable tenant or user id: {exc}") from exc
     if principal_type == "service":
         row = await connection.fetchrow(
-            "SELECT enabled FROM core.service_account WHERE auth_user_id = $1 AND tenant_id = $2",
+            "SELECT enabled FROM core.service_account"
+            " WHERE auth_user_id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
             user_uuid,
             tenant_uuid,
         )

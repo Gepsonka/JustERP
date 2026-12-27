@@ -51,7 +51,7 @@ from erp_core.kernel.access_guards import lock_admin_roles, set_profile_roles
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_cached_entity
 from erp_core.metadata.customizations import check_permission_ceiling
-from erp_core.permissions import RIGHTS, _parse_tenant_permission_rule
+from erp_core.permissions import ADMIN_ROLES, RIGHTS, _parse_tenant_permission_rule
 from erp_core.tables import (
     CUSTOMIZATION,
     MODULE_PROFILE,
@@ -72,9 +72,6 @@ router = APIRouter(
 )
 
 USER_PERMISSION = kernel_table("core.user_permission")
-
-#: Roles allowed to manage access (legacy seed plus #92 standards).
-ADMIN_ROLES: Final = frozenset({"Tenant Admin", "Administrator", "System Manager"})
 
 #: Seeded/structural roles: marked in responses, never renamed or deleted
 #: through the API. ``Tenant Admin`` is the legacy seed name still

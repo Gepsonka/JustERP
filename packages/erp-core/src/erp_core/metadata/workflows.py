@@ -46,6 +46,7 @@ __all__ = [
     "transitions_from",
     "unknown_locked_field",
     "validate_workflow",
+    "workflow_needs_a_person",
     "workflow_refusal",
 ]
 
@@ -561,6 +562,16 @@ def workflow_refusal(
     )
     refused.details["workflow_actions"] = actions
     return refused
+
+
+def workflow_needs_a_person(entity_key: str) -> errors.PermissionDenied:
+    """The 403 for a service account at a step or state that asks for a role."""
+    return errors.PermissionDenied(
+        f"The approval workflow of {entity_key} asks for a role here, and a service account"
+        " has none: a person must do this",
+        code="workflow_needs_a_person",
+        params={"entity": entity_key},
+    )
 
 
 def check_tenant_workflow(

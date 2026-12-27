@@ -547,6 +547,19 @@ Required: `email`
 | `role_profile_id` | `string (uuid) \| null` |
 | `user_type` | `string` |
 
+## `IssuedSecretOut`
+
+Type: `object`
+
+Required: `id`, `client_id`, `client_secret`, `expires_at`
+
+| Property | Type |
+| --- | --- |
+| `client_id` | `string (uuid)` |
+| `client_secret` | `string` |
+| `expires_at` | `string (date-time) \| null` |
+| `id` | `string (uuid)` |
+
 ## `JobOut`
 
 Type: `object`
@@ -610,6 +623,17 @@ Required: `dimensions`, `amounts`
 | `allow_negative` | `boolean` |
 | `amounts` | `array[string]` |
 | `dimensions` | `array[string]` |
+
+## `LimitModel`
+
+Type: `object`
+
+Required: `entity`, `values`
+
+| Property | Type |
+| --- | --- |
+| `entity` | `string` |
+| `values` | `array[string (uuid)]` |
 
 ## `LineOf`
 
@@ -914,6 +938,21 @@ Required: `marked`
 | --- | --- |
 | `marked` | `integer` |
 
+## `RecordTypeOut`
+
+Type: `object`
+
+Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
+
+| Property | Type |
+| --- | --- |
+| `actions` | `array[string]` |
+| `entity` | `string` |
+| `field_levels` | `array[integer]` |
+| `label` | `string` |
+| `links` | `array[string]` |
+| `module` | `string` |
+
 ## `RepointRequest`
 
 Type: `object`
@@ -977,6 +1016,116 @@ Required: `name`, `filter`
 | --- | --- |
 | `filter` | `object` |
 | `name` | `string` |
+
+## `ScopeModel`
+
+Type: `object`
+
+Required: `entity`, `actions`
+
+| Property | Type |
+| --- | --- |
+| `actions` | `array[string]` |
+| `entity` | `string` |
+| `field_levels` | `array[integer]` |
+
+## `ScopeOptionsOut`
+
+Type: `object`
+
+Required: `items`
+
+| Property | Type |
+| --- | --- |
+| `items` | `array[RecordTypeOut]` |
+
+## `SecretIssue`
+
+Type: `object`
+
+| Property | Type |
+| --- | --- |
+| `expires_in_days` | `integer \| null` |
+| `overlap_hours` | `integer` |
+
+## `SecretOut`
+
+Type: `object`
+
+Required: `id`, `hint`, `created_at`, `created_by`, `created_by_name`, `created_by_left`, `not_in_effect`, `expires_at`, `last_used_at`
+
+| Property | Type |
+| --- | --- |
+| `created_at` | `string (date-time)` |
+| `created_by` | `string (uuid) \| null` |
+| `created_by_left` | `boolean` |
+| `created_by_name` | `string \| null` |
+| `expires_at` | `string (date-time) \| null` |
+| `hint` | `string` |
+| `id` | `string (uuid)` |
+| `last_used_at` | `string (date-time) \| null` |
+| `not_in_effect` | `object` |
+
+## `ServiceAccountCreate`
+
+Type: `object`
+
+Required: `name`
+
+| Property | Type |
+| --- | --- |
+| `description` | `string \| null` |
+| `limits` | `array[LimitModel]` |
+| `name` | `string` |
+| `scopes` | `array[ScopeModel]` |
+
+## `ServiceAccountListOut`
+
+Type: `object`
+
+Required: `items`
+
+| Property | Type |
+| --- | --- |
+| `items` | `array[ServiceAccountOut]` |
+
+## `ServiceAccountOut`
+
+Type: `object`
+
+Required: `id`, `user_id`, `name`, `description`, `enabled`, `scopes`, `limits`, `granted_by`, `granted_by_name`, `granted_by_left`, `not_in_effect`, `secrets`, `created_at`, `version`
+
+| Property | Type |
+| --- | --- |
+| `created_at` | `string (date-time)` |
+| `description` | `string \| null` |
+| `enabled` | `boolean` |
+| `granted_by` | `string (uuid) \| null` |
+| `granted_by_left` | `boolean` |
+| `granted_by_name` | `string \| null` |
+| `id` | `string (uuid)` |
+| `limits` | `array[LimitModel]` |
+| `name` | `string` |
+| `not_in_effect` | `object` |
+| `scopes` | `array[ScopeModel]` |
+| `secrets` | `array[SecretOut]` |
+| `user_id` | `string (uuid)` |
+| `version` | `integer` |
+
+## `ServiceAccountPatch`
+
+Type: `object`
+
+Required: `version`
+
+| Property | Type |
+| --- | --- |
+| `description` | `string \| null` |
+| `enabled` | `boolean \| null` |
+| `limits` | `array[LimitModel] \| null` |
+| `name` | `string \| null` |
+| `scopes` | `array[ScopeModel] \| null` |
+| `version` | `integer` |
 
 ## `SessionOut`
 

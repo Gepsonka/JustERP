@@ -188,6 +188,8 @@ plain 403 message.
 - **Sharing**: the Share action on any record form (visible when you
   hold the `share` right there) shares the document with a member or
   the whole tenant, lists current shares, and revokes with confirm.
+- **Service accounts**: identities for programs, with scopes instead of
+  roles; see [Service accounts](service-accounts.md).
 
 Every change is written to the audit log, and takes effect on the next
 request — there is nothing to publish or restart.

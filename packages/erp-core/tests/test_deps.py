@@ -19,7 +19,7 @@ from erp_core.deps import (
     request_context_from_claims,
 )
 from erp_core.testing import create_identity_user, delete_identity_user
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 from fastapi.security import HTTPAuthorizationCredentials
 from jwt_helpers import RSA_JWK, RSA_PEM, StubJwks, make_claims, sign_token
 
@@ -41,6 +41,11 @@ async def _close_engine_pool() -> AsyncIterator[None]:
     # function-scoped event loop never leaks into the next test.
     yield
     await close_pool()
+
+
+def _request(endpoint: object = None) -> Request:
+    """The request as routing leaves it, with the endpoint it matched."""
+    return Request({"type": "http", "headers": [], "endpoint": endpoint})
 
 
 def _credentials(scheme: str | None, token: str | None) -> HTTPAuthorizationCredentials | None:
@@ -113,14 +118,16 @@ def test_service_account_claims_map_to_context() -> None:
             "sub": "svc-remote-module",
             "tenant_id": "tenant-abc",
             "principal_type": "service",
-            "scopes": ["stock.read", "stock.write"],
+            "secret_id": "secret-1",
+            "roles": ["Tenant Admin"],
         }
     )
 
     assert ctx.user_id == "svc-remote-module"
     assert ctx.tenant_id == "tenant-abc"
     assert ctx.principal_type == "service"
-    assert ctx.scopes == ("stock.read", "stock.write")
+    assert ctx.secret_id == "secret-1"
+    assert ctx.roles == ()  # whatever a token says
 
 
 def test_unknown_principal_type_is_rejected() -> None:
@@ -134,20 +141,15 @@ def test_unknown_principal_type_is_rejected() -> None:
         )
 
 
-def test_malformed_scopes_claim_is_rejected() -> None:
-    with pytest.raises(TokenVerificationError, match="scopes"):
-        request_context_from_claims(
-            {"sub": "user-123", "tenant_id": "tenant-abc", "scopes": "stock.read"}
-        )
-
-
-def test_non_string_scopes_are_rejected() -> None:
-    with pytest.raises(TokenVerificationError, match="scopes"):
+@pytest.mark.parametrize("secret_id", [None, "", 7])
+def test_a_service_token_must_name_its_secret(secret_id: object) -> None:
+    with pytest.raises(TokenVerificationError, match="secret"):
         request_context_from_claims(
             {
-                "sub": "user-123",
+                "sub": "svc",
                 "tenant_id": "tenant-abc",
-                "scopes": ["stock.read", 42],
+                "principal_type": "service",
+                "secret_id": secret_id,
             }
         )
 
@@ -195,7 +197,7 @@ async def test_missing_bearer_token_is_401_without_touching_the_network() -> Non
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_request_context(_credentials(None, None))
+        await get_request_context(_request(), _credentials(None, None))
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Missing bearer token"
@@ -204,7 +206,7 @@ async def test_missing_bearer_token_is_401_without_touching_the_network() -> Non
 
 async def test_malformed_authorization_scheme_is_401() -> None:
     with pytest.raises(HTTPException) as exc_info:
-        await get_request_context(_credentials("Token", "abc"))
+        await get_request_context(_request(), _credentials("Token", "abc"))
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == "Missing bearer token"
@@ -226,7 +228,7 @@ async def test_invalid_token_maps_to_generic_401() -> None:
     )
 
     with pytest.raises(HTTPException) as exc_info:
-        await get_request_context(_credentials("Bearer", "not-a-jwt"))
+        await get_request_context(_request(), _credentials("Bearer", "not-a-jwt"))
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == INVALID_TOKEN_DETAIL
@@ -251,7 +253,7 @@ async def test_tampered_token_detail_does_not_leak_internals(
     tampered = token[:-1] + ("a" if token[-1] != "a" else "b")
 
     with caplog.at_level("INFO", logger="erp_core.deps"), pytest.raises(HTTPException) as exc_info:
-        await get_request_context(_credentials("Bearer", tampered))
+        await get_request_context(_request(), _credentials("Bearer", tampered))
 
     assert exc_info.value.status_code == 401
     assert exc_info.value.detail == INVALID_TOKEN_DETAIL
@@ -275,7 +277,7 @@ async def test_valid_token_builds_context() -> None:
     )
     token = sign_token(make_claims(), RSA_PEM, "RS256", "test-rsa-1")
 
-    ctx = await get_request_context(_credentials("Bearer", token))
+    ctx = await get_request_context(_request(), _credentials("Bearer", token))
 
     assert ctx.user_id == "user-123"
     assert ctx.tenant_id == "tenant-abc"
@@ -284,7 +286,10 @@ async def test_valid_token_builds_context() -> None:
     assert ctx.roles == ()
 
 
-async def test_valid_service_token_builds_service_context() -> None:
+@pytest.mark.db  # looks the account up
+@pytest.mark.parametrize("ids", ["unknown", "malformed"])
+async def test_a_service_token_of_no_account_is_401(ids: str) -> None:
+    """A signed token is not enough: the account must exist right now."""
     stub = StubJwks()
     stub.document = {"keys": [RSA_JWK]}
     configure_verifier(
@@ -297,22 +302,17 @@ async def test_valid_service_token_builds_service_context() -> None:
             loader=stub,
         )
     )
+    known = {name: str(uuid.uuid4()) for name in ("sub", "tenant_id", "secret_id")}
+    claims = known if ids == "unknown" else dict.fromkeys(known, "not-an-id")
     token = sign_token(
-        make_claims(
-            sub="svc-remote-module",
-            principal_type="service",
-            scopes=["stock.read"],
-        ),
-        RSA_PEM,
-        "RS256",
-        "test-rsa-1",
+        make_claims(principal_type="service", **claims), RSA_PEM, "RS256", "test-rsa-1"
     )
 
-    ctx = await get_request_context(_credentials("Bearer", token))
+    with pytest.raises(HTTPException) as exc_info:
+        await get_request_context(_request(), _credentials("Bearer", token))
 
-    assert ctx.user_id == "svc-remote-module"
-    assert ctx.principal_type == "service"
-    assert ctx.scopes == ("stock.read",)
+    assert exc_info.value.status_code == 401
+    assert exc_info.value.detail == INVALID_TOKEN_DETAIL
 
 
 @pytest.mark.db  # reads core.user_role through the engine pool
@@ -376,7 +376,7 @@ async def test_stale_role_hint_is_refreshed_from_database() -> None:
             "test-rsa-1",
         )
 
-        ctx = await get_request_context(_credentials("Bearer", token))
+        ctx = await get_request_context(_request(), _credentials("Bearer", token))
 
         assert ctx.roles == ("Tenant Admin",)
     finally:

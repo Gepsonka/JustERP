@@ -5,18 +5,23 @@ and maps the token claims (``ARCHITECTURE.md`` §15.1) onto a frozen
 context value. :func:`get_request_transaction` builds on it and opens one
 tenant-scoped transaction per request (its connection carries the tenant,
 §6.4) with the §15.1 membership check enforced.
+
+**Service accounts** (ADR 0014) reach only the routes that say so: an endpoint
+is closed to them until it is marked with :func:`allow_service_accounts`.
 """
 
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Callable, Mapping
 from dataclasses import dataclass, replace
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
+from uuid import UUID
 
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 
+from erp_core import errors
 from erp_core.auth import JwtSettings, JwtVerifier, TokenVerificationError
 from erp_core.db import (
     EngineTransaction,
@@ -26,16 +31,20 @@ from erp_core.db import (
     get_pool,
     is_member_active,
 )
+from erp_core.service_accounts import AccountAccess, load_account_access
 
 __all__ = [
     "CurrentContext",
     "RequestContext",
     "TransactionContext",
+    "allow_service_accounts",
     "configure_verifier",
     "get_request_context",
     "get_request_transaction",
     "get_verifier",
     "request_context_from_claims",
+    "service_account_refused",
+    "service_accounts_allowed",
 ]
 
 logger = logging.getLogger(__name__)
@@ -53,19 +62,15 @@ INVALID_TOKEN_DETAIL = "Invalid or expired token"  # noqa: S105 not a secret: a 
 class RequestContext:
     """Identity resolved from the request's bearer token.
 
-    Service accounts are ordinary identity users (``ARCHITECTURE.md``
-    §15.1): they verify exactly like people and differ only in the
-    ``principal_type``/``scopes`` claims plus a valid ``tenant_id``.
-    ``roles`` comes from the compact ``roles`` claim resolved by
-    ``erp_core.kernel.claims`` for the auth sidecar; ``platform_admin`` mirrors the
-    ``platform_admin`` claim (``core.platform_admin``, §15.1) and grants
+    ``roles`` are read from ``core.user_role`` on every request (issue #92):
+    the JWT claim is only a hint, so role and Role Profile changes apply to the
+    next request without waiting for a token refresh. ``platform_admin`` mirrors
+    the ``platform_admin`` claim (``core.platform_admin``, §15.1) and grants
     access to platform endpoints only, never to tenant data.
 
-    For user principals ``roles`` is refreshed from ``core.user_role`` on
-    every request (issue #92): the JWT claim is only a hint, so role and
-    Role Profile changes apply to the next request without waiting for a
-    token refresh. Service accounts keep the token hint: they hold no
-    ``core.user_role`` rows and authorize from token claims + scopes.
+    A service account has no roles. What it may do is in ``account``, read from
+    the database on every request as well; the permission checks take it from
+    there (:meth:`erp_core.permissions.PermissionStore.for_context`).
     """
 
     user_id: str
@@ -73,7 +78,12 @@ class RequestContext:
     roles: tuple[str, ...] = ()
     platform_admin: bool = False
     principal_type: Literal["user", "service"] = "user"
+    #: The scopes of a service account as text (``sales.SalesOrder:create``), to
+    #: show them. Permission checks read ``account``.
     scopes: tuple[str, ...] = ()
+    #: The secret a service token was made with; a revoked one ends the token.
+    secret_id: str | None = None
+    account: AccountAccess | None = None
     #: Verified ``exp`` claim as seconds since the epoch (``None`` when the
     #: issuer omits it). Long-lived streams (SSE, ``ARCHITECTURE.md``
     #: §17.3) close at ``exp`` so a revoked user stops receiving hints.
@@ -84,10 +94,9 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
     """Map verified JWT claims onto a :class:`RequestContext`.
 
     Raises :class:`TokenVerificationError` when the subject, tenant,
-    principal-type, roles, or scopes claim is missing or malformed. The
-    "user is still a member of the tenant" check is intentionally left out:
-    it needs ``core.user_role`` reads, which arrive with the transaction
-    context in a later ticket.
+    principal-type, roles, or secret claim is missing or malformed. Whether
+    the caller may still use the token is read from the database afterwards
+    (:func:`get_request_context`).
     """
     subject = claims.get("sub")
     if not isinstance(subject, str) or not subject:
@@ -111,15 +120,11 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
         roles = tuple(roles_claim)
     else:
         raise TokenVerificationError("token has an invalid roles claim")
-    scopes_claim = claims.get("scopes", ())
-    if scopes_claim is None:
-        scopes: tuple[str, ...] = ()
-    elif isinstance(scopes_claim, (list, tuple)) and all(
-        isinstance(scope, str) for scope in scopes_claim
-    ):
-        scopes = tuple(scopes_claim)
-    else:
-        raise TokenVerificationError("token has an invalid scopes claim")
+    secret_id = claims.get("secret_id") if principal_type == "service" else None
+    if principal_type == "service":
+        if not isinstance(secret_id, str) or not secret_id:
+            raise TokenVerificationError("service token names no secret")
+        roles = ()  # A service account never has roles, whatever a token says.
     # ``is True`` on purpose: only a real JSON boolean grants the flag,
     # never a truthy string like "true".
     platform_admin = claims.get("platform_admin") is True
@@ -135,7 +140,7 @@ def request_context_from_claims(claims: Mapping[str, Any]) -> RequestContext:
         roles=roles,
         platform_admin=platform_admin,
         principal_type=principal_type,
-        scopes=scopes,
+        secret_id=secret_id,
         exp=exp,
     )
 
@@ -157,10 +162,43 @@ def get_verifier() -> JwtVerifier:
     return _verifier
 
 
+#: Set on an endpoint by :func:`allow_service_accounts`.
+_ALLOWED_MARK: Final = "__allows_service_accounts__"
+
+
+def allow_service_accounts[Endpoint: Callable[..., Any]](endpoint: Endpoint) -> Endpoint:
+    """Open a route to service accounts; put it under the route decorator.
+
+    Only for an endpoint that takes the caller's rights from the engine
+    (:meth:`erp_core.engine.EngineHandle.for_request`, ``require_permission``).
+    One that asks for a role by name has no answer for an account.
+    """
+    setattr(endpoint, _ALLOWED_MARK, True)
+    return endpoint
+
+
+def service_accounts_allowed(endpoint: object) -> bool:
+    """Whether a route's endpoint is open to service accounts."""
+    return getattr(endpoint, _ALLOWED_MARK, False) is True
+
+
+def service_account_refused() -> errors.PermissionDenied:
+    """The 403 for a service account where only people are meant."""
+    return errors.PermissionDenied(
+        "Service accounts can't use this. It is meant for people.",
+        code="service_account_refused",
+    )
+
+
 async def get_request_context(
+    request: Request,
     credentials: Annotated[HTTPAuthorizationCredentials | None, Depends(bearer_scheme)],
 ) -> RequestContext:
-    """FastAPI dependency: verify the bearer token, return the context."""
+    """FastAPI dependency: verify the bearer token, return the context.
+
+    A service account gets no further than this on a route that is not marked
+    with :func:`allow_service_accounts`.
+    """
     if (
         credentials is None
         or credentials.scheme.lower() != "bearer"
@@ -175,8 +213,10 @@ async def get_request_context(
         claims = await get_verifier().verify_token(credentials.credentials.strip())
         ctx = request_context_from_claims(claims)
         if ctx.principal_type == "user":
-            ctx = replace(ctx, roles=await _current_user_roles(ctx.tenant_id, ctx.user_id))
-        return ctx
+            return replace(ctx, roles=await _current_user_roles(ctx.tenant_id, ctx.user_id))
+        account = await _current_account(ctx)
+        texts = tuple(text for scope in account.scopes for text in scope.as_text())
+        ctx = replace(ctx, account=account, scopes=texts)
     except TokenVerificationError as exc:
         logger.info("rejected bearer token: %s", exc)
         raise HTTPException(
@@ -191,6 +231,25 @@ async def get_request_context(
             detail=INVALID_TOKEN_DETAIL,
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    if not service_accounts_allowed(request.scope.get("endpoint")):
+        raise service_account_refused()
+    return ctx
+
+
+async def _current_account(ctx: RequestContext) -> AccountAccess:
+    """The service account behind a verified token, as it is right now."""
+    try:
+        ids = UUID(ctx.tenant_id), UUID(ctx.user_id), UUID(str(ctx.secret_id))
+    except ValueError as exc:
+        raise MembershipRevokedError("unusable id in a service token") from exc
+    pool = await get_pool()
+    async with pool.acquire() as connection:
+        account = await load_account_access(
+            connection, tenant_id=ids[0], user_id=ids[1], secret_id=ids[2]
+        )
+    if account is None:
+        raise MembershipRevokedError("service account or secret is no longer valid")
+    return account
 
 
 CurrentContext = Annotated[RequestContext, Depends(get_request_context)]

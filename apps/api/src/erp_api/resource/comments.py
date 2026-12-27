@@ -33,6 +33,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from datetime import datetime
 from typing import Any
 from uuid import UUID
@@ -44,6 +45,7 @@ from erp_core.engine import EngineHandle
 from erp_core.filters import coerce_value
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.outbox import emit_event
+from erp_core.permissions import PermissionStore, forbidden
 
 from erp_api.resource.common import (
     _check_entity_key,
@@ -103,6 +105,21 @@ async def _assert_comment_target(
     return bundle
 
 
+async def _require_more_than_reading(engine: EngineHandle, entity_key: str) -> None:
+    """403 for a service account that may only read (ADR 0014).
+
+    A comment notifies the people it mentions, so a program needs ``create`` or
+    ``write`` on the document's type for it.
+    """
+    if engine.account is None:
+        return
+    grants = await _bundle_for(engine, entity_key)
+    if not any(
+        row.permlevel == 0 and {"create", "write"} & row.rights for row in grants.permissions
+    ):
+        raise forbidden(entity_key, "write")
+
+
 async def _user_may_read(
     engine: EngineHandle,
     bundle: CompiledRequest,
@@ -117,9 +134,11 @@ async def _user_may_read(
     Same path as reads — a read grant plus tenant scope and record rules —
     evaluated for the mentioned user instead of the caller.
     """
+    if engine.account is not None:
+        # The caller's store answers from the scopes of the account; this is about a person.
+        engine = replace(engine, permissions=PermissionStore())
     grants = await _bundle_for(engine, entity_key)
-    wanted = set(roles)
-    if not any(row.role in wanted and "read" in row.rights for row in grants.permissions):
+    if not any("read" in row.rights for row in grants.for_roles(roles)):
         return False
     clause, extra = await _record_clause(
         engine, grants, bundle.spec, entity_key, "read", offset=2, roles=roles, user_id=user_id
@@ -234,11 +253,13 @@ async def _actor_labels(engine: EngineHandle, user_ids: Sequence[UUID]) -> dict[
     if not unique:
         return {}
     # Only members of this tenant are labelled: the user directory is
-    # shared by every tenant.
+    # shared by every tenant. A service account keeps its name when deleted.
     rows = await engine.tx.connection.fetch(
         'SELECT u.id, u.display_name FROM core."user" u'
         " WHERE u.id = ANY($1::uuid[]) AND EXISTS (SELECT 1 FROM core.user_role m"
-        " WHERE m.tenant_id = $2 AND m.user_id = u.id)",
+        " WHERE m.tenant_id = $2 AND m.user_id = u.id)"
+        " UNION ALL SELECT a.auth_user_id, a.name FROM core.service_account a"
+        " WHERE a.tenant_id = $2 AND a.auth_user_id = ANY($1::uuid[])",
         unique,
         engine.tenant_id,
     )
@@ -495,8 +516,13 @@ async def create_comment(
     document_id: UUID,
     values: Mapping[str, Any],
 ) -> dict[str, Any]:
-    """Create a comment on a visible document; the author is the caller."""
+    """Create a comment on a visible document; the author is the caller.
+
+    Whoever reads a document may comment on it, except a service account
+    (:func:`_require_more_than_reading`).
+    """
     bundle = await _assert_comment_target(engine, entity_key, document_id)
+    await _require_more_than_reading(engine, entity_key)
     if not isinstance(values, Mapping):
         raise errors.ValidationError(
             "Invalid comment: expected an object with body and mentions",
@@ -585,6 +611,7 @@ async def patch_comment(
 ) -> dict[str, Any]:
     """Edit a comment's body and/or mentions; only the author may edit."""
     bundle = await _assert_comment_target(engine, entity_key, document_id)
+    await _require_more_than_reading(engine, entity_key)
     stored = await _load_comment(
         engine, entity_key=entity_key, document_id=document_id, comment_id=comment_id
     )
