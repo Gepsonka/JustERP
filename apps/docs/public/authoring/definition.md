@@ -366,6 +366,22 @@ here: the platform creates them for `in_list_view`, `in_filter` and
 `search_fields`. A link with a foreign key needs none of its own either way: the
 index of the foreign key serves the filter too.
 
+A list shows the documents changed last first. If a filter finds only documents
+that nobody has touched for years, such a list has to read past all newer ones.
+The platform prevents that for a choice field called `status` with `in_filter`,
+and for the owner if a role has a right to its own documents only (`if_owner`).
+For another field that people often filter by, declare the index yourself. The
+order of its columns matters:
+
+```yaml
+indexes:
+  - name: ix_order_stage_newest
+    columns: [stage, { column: modified_at, descending: true }, id]
+```
+
+It makes each save write a little more, so add it only for fields whose rare
+values are often old.
+
 A column that must be set but is not `required` in the form says
 `column: { nullable: false }`. A time the server sets, such as `imported_at`,
 takes no database default: set it in Python (`NOW`, or a before-write hook for a `read_only` field).

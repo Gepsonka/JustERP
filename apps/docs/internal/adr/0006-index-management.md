@@ -16,6 +16,10 @@ Date: 2026-10-31 · Status: accepted · Issue: #173
 > **Decision 3 changed by issues #482 and #505 (2026-12-26).** The expression
 > is `JSON_VALUE` instead of a cast, a deleted field's index goes at once, and
 > a field index has the 5-second limit too.
+>
+> **Decision 7 added by issue #499 (2026-12-27).** Lists of one status and of a
+> person's own documents have an index in the order of the list, and the worker
+> builds the field indexes of large tables.
 
 ## Context
 
@@ -317,10 +321,8 @@ A single run with part of the data outside Postgres' cache took 588 ms at 150,00
 rows. The cost is at most one walk through the tenant's rows, so it grows with
 the tenant.
 
-Indexes on `(tenant_id, status, modified_at DESC, id)` and
-`(tenant_id, owner_id, modified_at DESC, id)` would help: with both, the two
-lists with 600,000 customers took the reviewer 0.9 ms. They cost more work per
-write and are left to a ticket of their own.
+Decision 7 solves it for `status` and the owner. The other rows of the table are
+as they were.
 
 Custom fields, also measured by the reviewer, who gives no number of rows for
 these:
@@ -333,6 +335,106 @@ these:
 | Field without an index, nothing matches            | about 40 ms | 105 to 120 ms |
 
 Link fields were not part of that measurement.
+
+### 7. Lists of one status or one owner have an index in their order
+
+_Added by issue #499 (27 December 2026)._ An index on
+`(tenant_id, <column>, modified_at DESC, id)` holds the documents of one value
+in the order of the list, so a page reads that page and nothing else, wherever
+the documents are. The metadata sync makes two of them:
+
+| Index                                          | For which entities                                                               |
+| ---------------------------------------------- | -------------------------------------------------------------------------------- |
+| `ix_<table>_status_list` on `status`           | Those with a choice field `status` that lists filter by (`in_filter`)            |
+| `ix_<table>_owner_id_list` on the owner        | Those whose module gives a role a right to its own documents only (`if_owner`)   |
+
+Child types and singletons have neither. A custom field of a tenant stays with
+decision 3.
+
+- **Why these two.** A status separates the few documents that still need
+  something from the many that are done, or the few forgotten ones from the
+  rest, so its rare values are old more often than those of other fields. Whose
+  document it is matters where a module already distinguishes own documents.
+  Of the shipped types only report runs show a role its own documents alone. On
+  the others the index serves a list filtered by owner, and a tenant's record
+  rule on the owner.
+- **Another field** gets such an index from its module, in the entity's
+  `indexes:`: `[<field>, {column: modified_at, descending: true}, id]`. A flag
+  would say the same in a second way. If a module declares one of the two
+  indexes above itself, the sync sees the same keys and makes none.
+- **No index is replaced.** `(tenant_id, status, id)` looks covered, but a list
+  sorted by status orders equal values by `id`. Without it that sort read 22,005
+  pages instead of 12.
+- **Not solved:** own documents _or_ documents shared with the user. The `OR`
+  hides the order of both halves from Postgres: 23,154 pages with and without the
+  index. The list query would have to read the halves separately. As soon as
+  something is shared with a user who may see only their own documents, their
+  list is as before.
+
+Pages of 8 kB read for the first page of 20, with 600,000 customers in one
+tenant and 2,000 in each of 50 others (`EXPLAIN (ANALYZE, BUFFERS)` of the
+engine's query; pages, because they don't depend on how busy the machine is):
+
+| List of the large tenant, default sort                 | Before | After  |
+| ------------------------------------------------------ | ------ | ------ |
+| Status of the 1% unchanged for longest                 | 23,154 | 4      |
+| Status of 70% of the customers                         | 5      | 5      |
+| Owner of the 1% unchanged for longest                  | 23,154 | 4      |
+| Owner of 50 customers spread over all times            | 14,028 | 24     |
+| Owner of 30% of the customers                          | 6      | 6      |
+| Owner of none                                          | 23,387 | 3      |
+| Status and owner that exclude each other               | 23,387 | 217    |
+| Open or closed, 1% open and recent: open               | 10     | 10     |
+| Open or closed: closed                                 | 5      | 5      |
+| No filter                                              | 5      | 5      |
+| Sorted by status, descending                           | 67,014 | 19,511 |
+| Owner of 20 old customers, in a tenant with 2,000      | 57     | 5      |
+
+With nothing in Postgres' cache, the list of the old status read 23,893 pages
+from outside it before and 5 after; the one of the old owner 23,762 and 4. Open
+and closed are a field without a list index in this table: the default-sort
+index finds recent or frequent values at once.
+
+What the indexes cost, over 1,000 statements that each write one customer (WAL
+without full-page images; the times came from a busy machine and only show that
+nothing doubles):
+
+| Indexes              | Insert                  | Update of a field that no index has | Change of status        |
+| -------------------- | ----------------------- | ----------------------------------- | ----------------------- |
+| Before               | 1,690 B, 12.1 records   | 1,353 B, 12.8 records               | 1,337 B, 12.6 records   |
+| and the owner's      | 1,641 B, 13.2 records   | 1,517 B, 15.0 records               | 1,507 B, 13.9 records   |
+| and the status'      | 1,886 B, 13.2 records   | 1,635 B, 15.0 records               | 1,558 B, 14.0 records   |
+| and both             | 2,302 B, 14.2 records   | 1,925 B, 16.0 records               | 1,893 B, 15.4 records   |
+| Time, before / both  | 281 / 256 µs            | 269 / 332 µs                        | 193 / 208 µs            |
+
+So each index costs one or two WAL records and at most a few hundred bytes per write. On
+disk the two took 96 MB for 700,000 customers, beside 143 MB of table and 130 MB
+for the default-sort and the status index. No update loses the cheap path that
+skips the indexes (HOT): `modified_at` changes with every save and is in the
+default-sort index, so none of 21,823 updates had it before either.
+
+**Large tables are built by the worker.** `CREATE INDEX` in the sync's
+transaction blocks every write to the table until the sync ends. So the sync
+builds an index at once only if the table is at most 16 MB (about 70,000
+customers). For a larger one it registers the index in `core.managed_index`, and
+the nightly job `core.build_waiting_indexes` (02:15) builds it with
+`CREATE INDEX CONCURRENTLY`, outside a transaction, while people go on writing.
+This holds for the field indexes of decision 1 too. Until then lists work as
+before, only slower.
+
+- A build that is stopped leaves an index that Postgres maintains but does not
+  use. The next run drops it (waiting 5 seconds at most) and builds it again.
+- An index that another run is building is left alone: Postgres lists it in
+  `pg_stat_progress_create_index`.
+- The job builds what is registered and missing or unusable. So it also repairs
+  an index somebody dropped by hand.
+
+An existing database gets the indexes with the next metadata sync, without a
+migration.
+
+`apps/api/tests/test_list_sorts.py` checks that every shipped entity with such a
+list reads its index, and `tools/bench/tests/test_pages_read.py` that the lists
+of the oldest 1% read at most 100 pages, and more without the indexes.
 
 ## Alternatives
 
@@ -347,8 +449,8 @@ Link fields were not part of that measurement.
 ## Consequences
 
 - New tables automatically carry the three index families.
-- Metadata sync creates the missing index of each flagged field
-  (fast on empty/small tables; large-module upgrades follow the runbook).
+- Metadata sync creates the missing index of each flagged field on small tables;
+  the worker builds those of large ones at night (decision 7).
 - The worker proposes, the admin disposes: custom-field index coverage
   grows through an auditable proposal table, never implicitly.
 - `packages/erp-core/tests/test_index_management.py` and
