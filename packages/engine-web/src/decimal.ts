@@ -93,6 +93,8 @@ const GROUPED = /^\d{1,3}(?:([.,])\d{3})(?:\1\d{3})*$|^\d{1,2}(?:,\d{2})*,\d{3}$
  * between thousands, and the locale's own signs where they are others.
  */
 function plainNumberText(text: string, locale?: string): string {
+  // `5²`, `½` or `①` would turn into other numbers (52); as they are, they are none.
+  if (/\p{No}/u.test(text)) return text;
   const { group, decimal } = getDecimalSeparators(locale);
   let plain = text
     .normalize("NFKC")

@@ -1,7 +1,8 @@
-"""``Idempotency-Key`` support for POST endpoints (issue #104, slice 1).
+"""``Idempotency-Key`` support for writes (issues #104 and #421).
 
-Covered endpoints (all under ``/api/v1/resource/...``): single create,
-bulk, lifecycle actions, and comment create. The client sends
+Covered endpoints: under ``/api/v1/resource/...`` single create, change,
+bulk, lifecycle actions and comment create; a change of settings; and the
+module routes that declare ``erp_core.sdk.http.repeat_safe``. The client sends
 ``Idempotency-Key: <unique-per-operation>``; the API stores the request
 fingerprint (``sha256`` of method, path and raw body) with the success
 response in ``core.idempotency_key`` (tenant- and user-scoped, kept for at
@@ -33,7 +34,7 @@ from __future__ import annotations
 
 import hashlib
 import json
-from collections.abc import Collection
+from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
 from uuid import UUID
@@ -54,6 +55,12 @@ IDEMPOTENT_REPLAY_HEADER = "Idempotent-Replay"
 
 #: Longest accepted key; longer keys are a 400 (never silently truncated).
 MAX_KEY_LENGTH = 128
+
+
+#: OpenAPI entry of every route that takes an ``Idempotency-Key``.
+ANSWER_GONE_RESPONSE: dict[str, Any] = {
+    "description": "A repeated request went through before, and its answer is no longer kept"
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,9 +108,11 @@ def idempotency_key_from(request: Request) -> str | None:
 
 
 def _in_progress(key: str) -> errors.ConflictError:
-    return errors.ConflictError(
+    busy = errors.ConflictError(
         f"Idempotency-Key {key!r} is already being processed; retry shortly"
     )
+    busy.details = {"retryable": True}
+    return busy
 
 
 async def claim_idempotency_key(
@@ -173,7 +182,7 @@ async def complete_idempotency_key(
     key: str,
     status_code: int,
     body: Any,
-    records: Collection[str],
+    records: Sequence[str],
 ) -> None:
     """Store the success response for ``key`` (same transaction).
 
@@ -181,7 +190,7 @@ async def complete_idempotency_key(
     went through is stored.
     """
     kept = await may_keep_answer(connection, tenant_id=tenant_id, user_id=user_id, key=key)
-    changes = {"status_code": status_code, "records": sorted(records)}
+    changes = {"status_code": status_code, "records": list(records)}
     if kept:
         changes["response_body"] = json.dumps(body, default=str)
     else:
@@ -237,7 +246,7 @@ async def complete_for_request(
     *,
     status_code: int,
     body: Any,
-    records: Collection[str],
+    records: Sequence[str],
 ) -> None:
     """Store the success response; no-op for non-UUID stub contexts.
 

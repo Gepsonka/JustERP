@@ -87,10 +87,12 @@ Surface:
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **stored answers** (since 1.22.0) — :func:`forget_erased_answers`: an
-  anonymization also empties the answers kept for repeated requests;
+  anonymization also empties the answers kept for repeated requests; and
+  :func:`documents_of`: the documents of child rows;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
-  (``field_labels`` since 1.14.0).
+  (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
+  something since 1.18.0).
 
 The API app implements the engine half (:mod:`erp_core.sdk.backend`);
 unit tests swap the documents half for the in-memory double in
@@ -148,7 +150,7 @@ from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
-from erp_core.kernel.record_locks import lock_records
+from erp_core.kernel.record_locks import documents_of, lock_records
 from erp_core.kernel.stored_answers import forget_erased_answers
 from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
@@ -219,6 +221,7 @@ __all__ = [
     "create_document",
     "delete",
     "delete_where",
+    "documents_of",
     "ensure_any_grant",
     "ensure_catalog_hooks",
     "ensure_document_right",

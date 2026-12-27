@@ -223,6 +223,29 @@ async def test_a_run_over_rows_empties_the_answers_with_their_document(
     await sent.gone()
 
 
+@pytest.mark.parametrize("docstatus", [0, 1, 2])
+async def test_a_form_opened_before_a_run_over_rows_cannot_save_them_back(
+    admin: asyncpg.Connection, app: Any, docstatus: int
+) -> None:
+    """The run changes only the rows, but the document must count as changed too."""
+    sent = Sent(app, PERSON, person(lines=[{"label": "id", "ssn": SSN}]))
+    opened = await sent.first()
+    path = f"{PERSON}/{opened['id']}"
+    await admin.execute(
+        "UPDATE t71.person SET docstatus = $2 WHERE id = $1", uuid.UUID(opened["id"]), docstatus
+    )
+    scope = {"kind": "entity", "entity": "t71.Line"}
+    done = await execute(app, await previewed(app, scope), scope)
+    assert done.status_code == 200, done.text
+
+    stored = (await request(app, "GET", path)).json()
+    assert stored["version"] == opened["version"] + 1
+    form = {"version": opened["version"], "full_name": "Typed", "lines": opened["lines"]}
+    saved = await request(app, "PATCH", path, json=form)
+    assert saved.status_code in ({409} if docstatus == 0 else {400, 409}), saved.text
+    assert await admin.fetchval("SELECT count(*) FROM t71.line WHERE ssn = $1", SSN) == 0
+
+
 async def test_messages_about_failed_items_go_with_every_run(app: Any) -> None:
     """They may quote anybody, so no run can tell that they do not."""
     items = [person(full_name="Fine"), {"full_name": "No status", "status": "Unknown"}]

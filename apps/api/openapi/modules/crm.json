@@ -84,6 +84,24 @@
               "title": "Lead Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -118,6 +136,9 @@
           },
           "409": {
             "description": "Lead already converted"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

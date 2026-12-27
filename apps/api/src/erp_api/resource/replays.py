@@ -72,8 +72,8 @@ async def require_readable_documents(
     return bundle
 
 
-def records_in(entities: str | Mapping[str, str], body: dict[str, Any]) -> set[str]:
-    """The names of the records in an answer, to store beside it.
+def records_in(entities: str | Mapping[str, str], body: dict[str, Any]) -> list[str]:
+    """The names of the records in an answer, to store beside it; what the request made is first.
 
     ``entities`` is the type of the document or of the items of a bulk, or, for
     an answer that holds one record under each of several names, their types. The
@@ -81,10 +81,10 @@ def records_in(entities: str | Mapping[str, str], body: dict[str, Any]) -> set[s
     """
     if not isinstance(entities, str):
         parts = [(entity_key, body[name]) for name, entity_key in entities.items()]
-        return {name for entity_key, part in parts if part for name in records_in(entity_key, part)}
-    names = {record_name(entities, document["id"]) for document in _documents(body)}
+        return [name for entity_key, part in parts if part for name in records_in(entity_key, part)]
+    names = [record_name(entities, document["id"]) for document in _documents(body)]
     if _is_bulk(body) and body.get("errors"):
-        names.add(ANY_RECORD)
+        names.append(ANY_RECORD)
     return names
 
 
@@ -111,7 +111,7 @@ async def require_kept(engine: EngineHandle, replay: StoredReplay) -> None:
 async def readable_replay(
     engine: EngineHandle, entity_key: str, replay: StoredReplay
 ) -> StoredReplay:
-    """The stored answer of a create, a bulk or an action, as far as a read would show it."""
+    """The stored answer of a write to one entity, as far as a read would show it."""
     await require_kept(engine, replay)
     documents = list(_documents(replay.body))
     bundle = await require_readable_documents(
@@ -122,6 +122,24 @@ async def readable_replay(
         return replace(replay, body=shown[str(replay.body["id"])])
     items = [item and shown[str(item["id"])] for item in replay.body["items"]]
     return replace(replay, body={**replay.body, "items": items})
+
+
+async def readable_answer(
+    engine: EngineHandle, records: str | Mapping[str, str], replay: StoredReplay
+) -> StoredReplay:
+    """The stored answer of a module's route, as far as reads of its records would show it.
+
+    ``records`` is what the route declared (``erp_core.sdk.http.repeat_safe``).
+    """
+    await require_kept(engine, replay)
+    if isinstance(records, str):
+        return await readable_replay(engine, records, replay)
+    body = dict(replay.body)
+    for name, entity_key in records.items():
+        if body[name] is not None:
+            record = replace(replay, body=body[name])
+            body[name] = (await readable_replay(engine, entity_key, record)).body
+    return replace(replay, body=body)
 
 
 def _is_bulk(body: dict[str, Any]) -> bool:

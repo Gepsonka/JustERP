@@ -1,6 +1,6 @@
 """A stored answer is given only to someone who may still read it (issue #536).
 
-Each of the four routes that take an ``Idempotency-Key`` is called once, the
+Each of the generic routes that take an ``Idempotency-Key`` is called once, the
 caller loses rights, and the same request comes again.
 """
 
@@ -22,7 +22,7 @@ pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
 
 RESOURCE = "/api/v1/resource"
 SCOPES = [{"entity": ORDER, "actions": ["create", "write", "submit"]}, *DRAFTING[1:]]
-ROUTES = ("create", "bulk", "comment", "action")
+ROUTES = ("create", "change", "bulk", "comment", "action")
 
 Call = Callable[..., Awaitable[httpx.Response]]
 
@@ -52,8 +52,8 @@ def as_person(world: AccountWorld, *roles: str) -> Call:
 
 
 async def request_for(world: AccountWorld, route: str) -> dict[str, Any]:
-    """What to send to one of the four routes, with a new key."""
-    path, body = f"{RESOURCE}/{ORDER}", world.order_values()
+    """What to send to one of the routes, with a new key."""
+    method, path, body = "POST", f"{RESOURCE}/{ORDER}", world.order_values()
     if route == "bulk":
         path, body = f"{path}/bulk", {"mode": "create", "items": [body, body]}
     elif route != "create":
@@ -61,13 +61,17 @@ async def request_for(world: AccountWorld, route: str) -> dict[str, Any]:
         path = f"{path}/{order['id']}"
         if route == "comment":
             path, body = f"{path}/comments", {"body": "Call before delivery"}
+        elif route == "change":
+            method, body = "PATCH", {"version": order["version"], "notes": "Call before delivery"}
         else:
             path, body = f"{path}/actions/submit", {"version": order["version"]}
-    return {"path": path, "json": body, "headers": {"Idempotency-Key": uuid.uuid4().hex}}
+    headers = {"Idempotency-Key": uuid.uuid4().hex}
+    return {"method": method, "path": path, "json": body, "headers": headers}
 
 
 async def send(call: Call, request: dict[str, Any]) -> httpx.Response:
-    return await call("POST", request["path"], json=request["json"], headers=request["headers"])
+    content = {"json": request["json"], "headers": request["headers"]}
+    return await call(request["method"], request["path"], **content)
 
 
 async def answered(call: Call, request: dict[str, Any]) -> Any:

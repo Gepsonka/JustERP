@@ -5,8 +5,9 @@ import {
   type FieldDef,
   type MentionableItem,
   type TimelineItem,
+  useUiStore,
 } from "@justerp/engine";
-import { screen, waitFor } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it } from "vitest";
@@ -271,6 +272,111 @@ describe("<ActivityPanel>", () => {
     expect(await screen.findByText("commented")).toBeInTheDocument();
     expect(screen.getByLabelText("Write a comment")).toHaveValue("");
     expect(seenPosts).toEqual([{ body: "First!", mentions: [] }]);
+  });
+
+  it("posts a comment once when its answer gets lost, and one written since as another", async () => {
+    useActivityStubs();
+    const stored = new Map<string | null, { id: string; body: string; sent: string }>();
+    let lost = true;
+    const answer = (id: string, body: string) => {
+      const times = { at: AT, edited: false, edited_at: null };
+      return HttpResponse.json({ id, author: { id: "user-1" }, ...times, body, mentions: [] });
+    };
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}/${DOC}/comments`, async ({ request }) => {
+        const key = request.headers.get("Idempotency-Key");
+        const sent = await request.text();
+        const { body } = JSON.parse(sent) as { body: string };
+        const before = stored.get(key);
+        if (before !== undefined && before.sent !== sent) {
+          const errors = [{ field: "Idempotency-Key", message: "used" }];
+          return HttpResponse.json({ title: "used", errors }, { status: 422 });
+        }
+        const comment = before ?? { id: `c-${stored.size + 1}`, body, sent };
+        stored.set(key, comment);
+        if (lost) {
+          lost = false;
+          return HttpResponse.error();
+        }
+        return answer(comment.id, comment.body);
+      }),
+    );
+    const user = userEvent.setup();
+    renderPanel();
+    const box = await screen.findByRole("textbox", { name: "Write a comment" });
+    await user.type(box, "Call");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).toBeEnabled());
+    expect(box).toHaveValue("Call");
+    // Nobody knows whether it was posted, so it isn't called failed.
+    const [toast] = useUiStore.getState().toasts;
+    expect(toast?.title).toMatch(/not known whether this went through/);
+    await user.type(box, " back");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    // What everybody can read already is not rewritten.
+    expect([...stored.values()].map((comment) => comment.body)).toEqual(["Call", "Call back"]);
+    expect(await screen.findByText("Call")).toBeInTheDocument();
+    expect(screen.getByText("Call back")).toBeInTheDocument();
+    await user.type(box, "Done");
+    await user.click(screen.getByRole("button", { name: "Comment" }));
+    await waitFor(() => expect(box).toHaveValue(""));
+    expect([...stored.values()].map((comment) => comment.body)).toEqual([
+      "Call",
+      "Call back",
+      "Done",
+    ]);
+  });
+
+  it.each([
+    ["the same text", "", ["Call"]],
+    ["another text", " back", ["Call", "Call back"]],
+  ])(
+    "posts a comment once when its answer is no longer kept, and then %s",
+    async (_name, more, expected) => {
+      useActivityStubs();
+      const posted: string[] = [];
+      const keys: (string | null)[] = [];
+      server.use(
+        http.post(`/api/v1/resource/${ENTITY}/${DOC}/comments`, async ({ request }) => {
+          const key = request.headers.get("Idempotency-Key");
+          if (keys.includes(key)) {
+            const details = { records: [{ entity: ENTITY, id: DOC }] };
+            return HttpResponse.json({ title: "Already done", details }, { status: 410 });
+          }
+          keys.push(key);
+          const { body } = (await request.json()) as { body: string };
+          posted.push(body);
+          if (posted.length === 1) return HttpResponse.error();
+          const times = { at: AT, edited: false, edited_at: null };
+          const author = { id: "user-1" };
+          return HttpResponse.json({ id: "c-2", author, ...times, body, mentions: [] });
+        }),
+      );
+      const user = userEvent.setup();
+      renderPanel();
+      const box = await screen.findByRole("textbox", { name: "Write a comment" });
+      await user.type(box, "Call");
+      await user.click(screen.getByRole("button", { name: "Comment" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).toBeEnabled());
+      if (more !== "") await user.type(box, more);
+      await user.click(screen.getByRole("button", { name: "Comment" }));
+      await waitFor(() => expect(box).toHaveValue(""));
+      expect(posted).toEqual(expected);
+    },
+  );
+
+  it("keeps what is typed while a comment is on its way", async () => {
+    useActivityStubs();
+    const user = userEvent.setup();
+    renderPanel();
+    const box = await screen.findByRole("textbox", { name: "Write a comment" });
+    await user.type(box, "One");
+    fireEvent.click(screen.getByRole("button", { name: "Comment" }));
+    fireEvent.change(box, { target: { value: "One, two" } });
+    await waitFor(() => expect(seenPosts).toHaveLength(1));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Comment" })).toBeEnabled());
+    expect(box).toHaveValue("One, two");
   });
 
   it("shows field errors from the API under the composer", async () => {

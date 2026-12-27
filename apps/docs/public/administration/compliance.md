@@ -137,6 +137,10 @@ request that is repeated later is not carried out a second time. It is told that
 through and which record it made. The comments on a record in scope stay (see
 below), but their copies in such answers go too.
 
+If the run covers only rows of a document, the document counts as changed too. A
+form that somebody opened before the run can then no longer be saved, because it
+would put the old rows back; the person has to reload it.
+
 Attachments are deleted only when the scope explicitly asks. Scopes
 must not filter on personal data (the preview refuses personal filter
 fields): select the subject or the entity, never `email = ...`. They are the

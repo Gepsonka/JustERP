@@ -34,11 +34,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): strin
       const payload = handler(url, init);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return calls;
@@ -80,6 +76,8 @@ describe("ConvertLeadPanel", () => {
     renderPanel(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
     fireEvent.click(await screen.findByText("Convert to opportunity"));
     await waitFor(() => expect(calls).toContain("POST /api/v1/m/crm/leads/lead-1/convert"));
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    expect(new Headers(post?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
     expect(await screen.findByText(/OPP-00001/)).toBeInTheDocument();
   });
 
@@ -93,7 +91,17 @@ describe("ConvertLeadPanel", () => {
 
   it("reports a 409 from the convert call", async () => {
     allowFeature();
-    mockFetch((_url, init) => (init?.method === "POST" ? 409 : LEAD));
+    mockFetch(() => LEAD);
+    vi.mocked(fetch).mockImplementation((_url, init) =>
+      Promise.resolve(
+        init?.method === "POST"
+          ? Response.json(
+              { title: "Conflict", detail: "LEAD-00001 is already converted" },
+              { status: 409 },
+            )
+          : Response.json(LEAD),
+      ),
+    );
     renderPanel(<ConvertLeadPanel entity="crm.Lead" documentId="lead-1" />);
     fireEvent.click(await screen.findByText("Convert to opportunity"));
     expect(await screen.findByRole("alert")).toHaveTextContent(/already converted/);

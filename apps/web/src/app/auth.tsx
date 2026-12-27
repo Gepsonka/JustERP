@@ -24,7 +24,7 @@ import {
 } from "./session.js";
 import { announceSession } from "./sessionChannel.js";
 import { SessionUnavailable } from "./SessionNotice.js";
-import { clearUserTraces, hasUserTraces } from "./signOutCleanup.js";
+import { clearTenantRecords, clearUserTraces, hasUserTraces } from "./signOutCleanup.js";
 
 type AuthStatus = "loading" | "signed-in" | "signed-out";
 
@@ -60,6 +60,10 @@ export function AuthProvider({ children }: AuthProviderProps): JSX.Element {
       useSessionStore.subscribe((state, before) => {
         if (before.userId !== null && state.userId !== before.userId) {
           void clearUserTraces(queryClient);
+        } else if (before.tenantId && state.tenantId !== before.tenantId) {
+          // Before the new company's screens are drawn, wherever it was
+          // switched: they would show the old company's records first.
+          clearTenantRecords(queryClient);
         }
       }),
     [queryClient],

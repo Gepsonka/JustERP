@@ -188,10 +188,10 @@ async def test_every_answer_names_its_records(world: AccountWorld) -> None:
     app = world.person()
     good = world.order_values()
 
-    async def names(path: str, body: Any) -> tuple[set[str], Any]:
+    async def names(path: str, body: Any, method: str = "POST") -> tuple[set[str], Any]:
         key = uuid.uuid4().hex
         answer = await api_request(
-            app, "POST", f"{RESOURCE}/{ORDER}{path}", json=body, headers={"Idempotency-Key": key}
+            app, method, f"{RESOURCE}/{ORDER}{path}", json=body, headers={"Idempotency-Key": key}
         )
         assert answer.status_code in {200, 201, 207}, answer.text
         stored = await world.admin.fetchval(
@@ -204,6 +204,9 @@ async def test_every_answer_names_its_records(world: AccountWorld) -> None:
     assert named == {own}
     named, comment = await names(f"/{order['id']}/comments", {"body": "Hello"})
     assert named == {own, record_name("core.Comment", comment["id"])}
+    change = {"version": order["version"], "notes": "Call first"}
+    named, order = await names(f"/{order['id']}", change, "PATCH")
+    assert named == {own}
     named, _ = await names(f"/{order['id']}/actions/submit", {"version": order["version"]})
     assert named == {own}
     named, bulk = await names("/bulk", {"mode": "create", "items": [good, good]})
@@ -217,4 +220,4 @@ async def test_every_answer_names_its_records(world: AccountWorld) -> None:
 async def test_an_answer_with_several_records_names_them_all() -> None:
     body = {"invoice": {"id": "1", "order": {"id": "3"}}, "order": {"id": "2"}, "contact": None}
     types = {"invoice": "a.Invoice", "order": "a.Order", "contact": "a.Contact"}
-    assert records_in(types, body) == {"a.Invoice:1", "a.Order:2"}
+    assert records_in(types, body) == ["a.Invoice:1", "a.Order:2"]  # what was made is first

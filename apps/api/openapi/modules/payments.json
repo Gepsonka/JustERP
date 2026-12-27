@@ -378,6 +378,24 @@
               "title": "Invoice Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -411,6 +429,9 @@
           },
           "404": {
             "description": "Unknown invoice in this tenant"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -526,6 +547,24 @@
               "title": "Line Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -562,6 +601,9 @@
           },
           "409": {
             "description": "A payment was already created from this line"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

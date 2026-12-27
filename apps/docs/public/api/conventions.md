@@ -101,9 +101,12 @@ body of more than 64 KB the field is just `body`. In a bulk request with
 
 ## Idempotency
 
-`POST` endpoints under `/api/v1/resource/...` (single create, bulk,
-lifecycle actions, comment create) accept an `Idempotency-Key` header: a
-client-chosen unique value per operation (a UUID is a good default).
+The writes under `/api/v1/resource/...` (create, change, bulk, lifecycle
+actions, comment create) and the change of settings accept an `Idempotency-Key` header: a
+client-chosen unique value per operation (a UUID is a good default). So do
+the module routes that make a document out of another one, such as an
+invoice from an order, a payment for an invoice or the conversion of a
+lead; the OpenAPI document lists the header at each route that takes it.
 
 - No header: the request runs normally. Headers are opt-in, never required.
 - Fresh key: the request runs and the success response is stored.
@@ -124,6 +127,10 @@ client-chosen unique value per operation (a UUID is a good default).
 - Same key + different body: `422` (the key already ran a different
   operation; generate a new key). Once the answer is no longer kept, this is a
   `410` too, because nothing is left to compare the body with.
+- A change (`PATCH`) names the `version` it starts from, which its own first
+  attempt has moved on. With the key a repeated change gets the first answer
+  instead of the `409` for a stale `version`. `If-Match` counts as part of the
+  body.
 - Concurrent duplicates: the second request waits for the first to commit
   and replays it, or answers `409` while the first is visibly in flight —
   retry instead of double-applying.
@@ -132,6 +139,10 @@ Keys are scoped to the calling tenant and user. They are kept for 7 days, after
 which the worker deletes them within minutes; until then a key stays used. Don't put
 personal data into a key. Only success is stored: a `4xx`/`5xx` never consumes the key, so fix the
 body and retry with the same key.
+
+An answer that breaks off halfway says no more than one that never came: the
+write may have happened. Repeat it with the same key and body until you can read
+an answer; a `5xx` on the way says nothing about the attempts before it.
 
 ## Pagination
 

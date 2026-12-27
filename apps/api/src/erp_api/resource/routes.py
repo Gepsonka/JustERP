@@ -22,6 +22,7 @@ from erp_api.http_cache import (
     parse_if_match,
 )
 from erp_api.idempotency import (
+    ANSWER_GONE_RESPONSE,
     IDEMPOTENCY_KEY_HEADER,
     claim_for_request,
     complete_for_request,
@@ -129,12 +130,6 @@ async def list_resources(
     if is_not_modified(request, etag):
         return Response(status_code=304, headers={"ETag": etag})
     return JSONResponse(content=result, headers={"ETag": etag})
-
-
-#: OpenAPI entry of every route that takes an ``Idempotency-Key``.
-ANSWER_GONE_RESPONSE: dict[str, Any] = {
-    "description": "A repeated request went through before, and its answer is no longer kept"
-}
 
 
 @router.post(
@@ -502,7 +497,7 @@ async def create_resource_comment(
     body = await _json_body(request)
     document = await create_comment(engine, entity, wanted, body)
     if key is not None:
-        records = {record_name(entity, wanted), record_name(COMMENT_ENTITY, document["id"])}
+        records = [record_name(entity, wanted), record_name(COMMENT_ENTITY, document["id"])]
         await complete_for_request(tx, ctx, key, status_code=201, body=document, records=records)
     return JSONResponse(status_code=201, content=document)
 
@@ -660,6 +655,7 @@ async def delete_resource(
         400: {"description": "Validation failed or version missing"},
         404: {"description": "Unknown entity or document"},
         409: {"description": "Stale version or non-editable document"},
+        410: ANSWER_GONE_RESPONSE,
         422: NEEDS_VALUE_RESPONSE,
     },
 )
@@ -672,6 +668,7 @@ async def patch_resource(
     tx: TransactionContext,
     registries: RegistriesContext,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
     """Patch a document; the body must carry the current ``version`` (§11).
 
@@ -681,15 +678,35 @@ async def patch_resource(
     ``If-Match"`` is accepted as an alias for the body ``version`` (issue
     #104): a lone ``If-Match: "3"`` guards the write, and when both are
     present they must agree. The response carries the new ``ETag``.
+
+    Accepts ``Idempotency-Key`` (issue #421): a repeated change gets the
+    answer of the first one, not a 409 about the version it made itself.
     """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    # A version in the header is as much of the change as one in the body.
+    raw = await request.body() + (if_match or "").encode()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    engine = _engine(ctx, tx, registries)
+    if replay is not None:
+        shown = await readable_replay(engine, entity, replay)
+        return _changed(shown.body, replay_response(shown))
     body = await _json_body(request)
     body = apply_if_match(body, parse_if_match(if_match))
-    document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
-    return JSONResponse(content=document, headers={"ETag": entity_etag(int(document["version"]))})
+    document = await patch_document(engine, entity, wanted, body)
+    if key is not None:
+        records = records_in(entity, document)
+        await complete_for_request(tx, ctx, key, status_code=200, body=document, records=records)
+    return _changed(document, JSONResponse(content=document))
+
+
+def _changed(document: dict[str, Any], response: JSONResponse) -> JSONResponse:
+    """The answer to a change, with the ``ETag`` of the version it made."""
+    response.headers["ETag"] = entity_etag(int(document["version"]))
+    return response
 
 
 def _attachment_id_or_404(entity: str, attachment_id: str) -> UUID:

@@ -12981,6 +12981,24 @@
               "title": "Note Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -13015,6 +13033,9 @@
           },
           "409": {
             "description": "Delivery note already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -13052,6 +13073,24 @@
               "title": "Order Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -13086,6 +13125,9 @@
           },
           "409": {
             "description": "Order already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -13123,6 +13165,24 @@
               "title": "Receipt Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -13157,6 +13217,9 @@
           },
           "409": {
             "description": "Receipt already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -13194,6 +13257,24 @@
               "title": "Order Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -13228,6 +13309,9 @@
           },
           "409": {
             "description": "Order already fully invoiced"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -16449,6 +16533,24 @@
               "title": "Invoice Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -16482,6 +16584,9 @@
           },
           "404": {
             "description": "Unknown invoice in this tenant"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -16597,6 +16702,24 @@
               "title": "Line Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -16633,6 +16756,9 @@
           },
           "409": {
             "description": "A payment was already created from this line"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -17626,6 +17752,24 @@
               "title": "Order Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -17660,6 +17804,9 @@
           },
           "409": {
             "description": "Order already fully received"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -19032,7 +19179,7 @@
         ]
       },
       "patch": {
-        "description": "Patch a document; the body must carry the current ``version`` (§11).\n\nA field that is not sent stays as it is; ``null`` empties an optional\nfield, also in a table row, and its default does not come back.\n\n``If-Match\"`` is accepted as an alias for the body ``version`` (issue\n#104): a lone ``If-Match: \"3\"`` guards the write, and when both are\npresent they must agree. The response carries the new ``ETag``.",
+        "description": "Patch a document; the body must carry the current ``version`` (§11).\n\nA field that is not sent stays as it is; ``null`` empties an optional\nfield, also in a table row, and its default does not come back.\n\n``If-Match\"`` is accepted as an alias for the body ``version`` (issue\n#104): a lone ``If-Match: \"3\"`` guards the write, and when both are\npresent they must agree. The response carries the new ``ETag``.\n\nAccepts ``Idempotency-Key`` (issue #421): a repeated change gets the\nanswer of the first one, not a 409 about the version it made itself.",
         "operationId": "patch_resource_api_v1_resource__entity___document_id__patch",
         "parameters": [
           {
@@ -19068,6 +19215,22 @@
               ],
               "title": "If-Match"
             }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "responses": {
@@ -19087,6 +19250,9 @@
           },
           "409": {
             "description": "Stale version or non-editable document"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -20004,6 +20170,24 @@
               "title": "Order Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -20036,6 +20220,9 @@
           },
           "409": {
             "description": "Order is fully delivered"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -20073,6 +20260,24 @@
               "title": "Quotation Id",
               "type": "string"
             }
+          },
+          {
+            "description": "Repeating the request with the same key takes effect once.",
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Repeating the request with the same key takes effect once.",
+              "title": "Idempotency-Key"
+            }
           }
         ],
         "requestBody": {
@@ -20105,6 +20310,9 @@
           },
           "409": {
             "description": "Quotation already converted to a sales order"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {
@@ -20253,7 +20461,7 @@
         ]
       },
       "patch": {
-        "description": "Patch the tenant's singleton document; the body must carry the current ``version``.\n\nA field that is not sent stays; ``null`` empties an optional one.",
+        "description": "Patch the tenant's singleton document; the body must carry the current ``version``.\n\nA field that is not sent stays; ``null`` empties an optional one.\nAccepts ``Idempotency-Key`` like a change to any other document.",
         "operationId": "patch_settings_api_v1_settings__entity__patch",
         "parameters": [
           {
@@ -20263,6 +20471,22 @@
             "schema": {
               "title": "Entity",
               "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           }
         ],
@@ -20283,6 +20507,9 @@
           },
           "409": {
             "description": "Stale version"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "content": {

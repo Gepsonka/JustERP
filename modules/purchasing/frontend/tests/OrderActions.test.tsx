@@ -9,7 +9,7 @@ it("shows both notes on a waiting order without a limit", async () => {
   const related = { count: 1, more: false, total: "5", currency: "HUF", days: 30 };
   vi.stubGlobal(
     "fetch",
-    vi.fn().mockResolvedValue({ ok: true, status: 200, json: () => Promise.resolve(related) }),
+    vi.fn().mockImplementation(() => Promise.resolve(Response.json(related))),
   );
   render(
     <I18nProvider initialLanguage="en">

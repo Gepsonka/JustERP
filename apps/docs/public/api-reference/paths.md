@@ -2769,6 +2769,7 @@ Tags: `resource`
 | `entity` | path | yes | `string` |
 | `document_id` | path | yes | `string` |
 | `If-Match` | header | no | `string \| null` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -2776,6 +2777,7 @@ Tags: `resource`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity or document |
 | `409` | Stale version or non-editable document |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | A field that needs a value was sent as null |
 
 ### `DELETE /api/v1/resource/{entity}/{document_id}`
@@ -3122,6 +3124,7 @@ Tags: `settings`
 | Parameter | In | Required | Type |
 | --- | --- | --- | --- |
 | `entity` | path | yes | `string` |
+| `Idempotency-Key` | header | no | `string \| null` |
 
 | Status | Description |
 | --- | --- |
@@ -3129,6 +3132,7 @@ Tags: `settings`
 | `400` | Validation failed or version missing |
 | `404` | Unknown entity |
 | `409` | Stale version |
+| `410` | A repeated request went through before, and its answer is no longer kept |
 | `422` | A field that needs a value was sent as null |
 
 ## `/api/v1/shares`

@@ -69,6 +69,7 @@ from erp_core.sdk import (
     Increment,
     Table,
     audit_scrub,
+    documents_of,
     forget_erased_answers,
     live_custom_fields,
     lock_records,
@@ -821,6 +822,7 @@ async def _erase(
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
     total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    await _touch_documents_of_rows(engine, affected)
     # Prints that wait would still show the old values.
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
@@ -844,6 +846,26 @@ async def _erase(
         "attachments_failed": failed,
         "files_left": await files_left(engine),
     }
+
+
+async def _touch_documents_of_rows(
+    engine: common.EngineHandle, affected: Mapping[str, Mapping[UUID, Any]]
+) -> None:
+    """Raise the version of the documents of which only rows were rewritten.
+
+    A form holds the rows and saves them all with the document's version. One
+    that was opened before the run would put the old values back.
+    """
+    connection, tenant_id = engine.tx.connection, engine.tenant_id
+    documents = await documents_of(connection, tenant_id=tenant_id, records=affected)
+    for entity_key, ids in sorted(documents.items()):
+        untouched = sorted(ids - affected.get(entity_key, {}).keys())
+        if not untouched:
+            continue
+        changes = {"version": Increment(1), "modified_at": NOW, "modified_by": engine.user_id}
+        name = (await _compiled(engine, entity_key)).table
+        table = Table(name, columns=tuple(changes), register=False)
+        await update_where(connection, table, changes, {"id": In(untouched)}, tenant_id=tenant_id)
 
 
 async def _execute_resolved(

@@ -1,5 +1,7 @@
 import {
+  connectRecordPages,
   recordTitle,
+  resourceKeys,
   Slot,
   useI18n,
   useIsTenantAdmin,
@@ -24,6 +26,7 @@ import {
   Toaster,
   toast,
 } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import {
   ChevronRight,
   CircleHelp,
@@ -56,6 +59,7 @@ import { getApi } from "./api.js";
 import { useAuth } from "./auth.js";
 import { CommandPalette } from "./CommandPalette.js";
 import { NavigationGuard } from "./NavigationGuard.js";
+import { recordPath } from "./recordPath.js";
 import { SessionNotice } from "./SessionNotice.js";
 import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 import { useTenantMemberships } from "./useTenantMemberships.js";
@@ -270,13 +274,26 @@ export function AppShell(): JSX.Element {
   const [tenantOpen, setTenantOpen] = useState(false);
   const shownToastIds = useRef(new Set<string>());
 
+  // A module's page made something and cannot tell what (issue #550).
+  const queryClient = useQueryClient();
+  useEffect(() => {
+    connectRecordPages(({ entity, id }) => {
+      void queryClient.invalidateQueries({ queryKey: resourceKeys.all });
+      void navigate(recordPath(entity, id));
+    });
+    return () => connectRecordPages(null);
+  }, [navigate, queryClient]);
+
   // Bridge the engine toast store into Sonner: Sonner owns display and
   // auto-dismiss; the store stays the single push API (widgets, switcher).
   useEffect(() => {
     for (const item of storeToasts) {
       if (shownToastIds.current.has(item.id)) continue;
       shownToastIds.current.add(item.id);
-      const options = item.description !== undefined ? { description: item.description } : {};
+      const options = {
+        ...(item.description !== undefined ? { description: item.description } : {}),
+        ...(item.stays === true ? { duration: Infinity, closeButton: true } : {}),
+      };
       if (item.variant === "success") toast.success(item.title, options);
       else if (item.variant === "error") toast.error(item.title, options);
       else toast(item.title, options);
@@ -644,6 +661,7 @@ export function AppShell(): JSX.Element {
       <NavigationGuard />
       <Toaster
         position="bottom-right"
+        closeLabel={t("shell.nav.close_message")}
         mobileOffset={{ bottom: "calc(var(--shell-bottom) + var(--form-action-bar, 0px) + 1rem)" }}
       />
     </div>
