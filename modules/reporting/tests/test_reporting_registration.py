@@ -81,10 +81,16 @@ def test_module_provides_reporting_features_and_routes() -> None:
             def load(module: object) -> None:
                 registrations.append(("jobs", module))
 
+        class files:
+            @staticmethod
+            def provide(source: object) -> None:
+                registrations.append(("files", source))
+
     module.register(Ctx())  # type: ignore[arg-type]
     kinds = [kind for kind, _ in registrations]
     assert "router" in kinds
     assert "jobs" in kinds
+    assert "files" in kinds
     assert {
         "reporting.builder",
         "reporting.query",

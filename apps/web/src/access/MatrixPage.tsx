@@ -35,7 +35,7 @@ function useMatrixEntities(): string[] {
 }
 
 /**
- * One matrix row: role (plus owner badge) against the 14 rights.
+ * One matrix row: role (plus owner badge) against the 12 rights.
  * Checkboxes edit a local draft — nothing saves until the row's Save
  * button runs, so the preview section always shows what changes first.
  */

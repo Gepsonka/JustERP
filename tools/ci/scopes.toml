@@ -70,10 +70,23 @@ tests = "apps/worker/tests"
 kind = "python"
 # The MCP server reads module manifests and entity metadata. Its live tests
 # import helpers of the API's suite, so mypy and the tests depend on them.
-paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "schemas/module.schema.json", "schemas/entity.schema.json"]
+paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "modules/*/src/*/definitions/**", "modules/*/backend/src/*/definitions/**", "schemas/module.schema.json"]
 deps = ["erp-core", "api"]
 src = "apps/mcp"
 tests = "apps/mcp/tests"
+
+[scopes.definitions]
+kind = "python"
+# The converter from YAML definitions to Python, tested on every YAML file that
+# is left; goes away with them (issue #563).
+paths = [
+  "tools/definitions/**",
+  "modules/*/metadata/entities/**",
+  "modules/*/metadata/tables/**",
+]
+deps = ["erp-core"]
+src = "tools/definitions"
+tests = "tools/definitions/tests"
 
 [scopes.api-reference]
 kind = "python"
@@ -265,7 +278,9 @@ paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock
 [scopes.db]
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
-paths = ["db/**"]
+# The recorded answers of the API that the form's tests use are compared with the
+# real ones here (apps/api/tests/test_form_answers.py).
+paths = ["db/**", "apps/web/src/test/serverAnswers.json"]
 # The scope also runs the Python database tests (`[db_tests]` below), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there,
 # and the MCP server's document tools are tested against the real API.
@@ -412,6 +427,7 @@ print-jobs = [
   "modules/printing/tests/test_printing_endings.py",
   "modules/printing/tests/test_printing_job.py",
   "modules/printing/tests/test_printing_lists.py",
+  "modules/printing/tests/test_printing_my_files.py",
   "modules/printing/tests/test_printing_places.py",
   "modules/printing/tests/test_printing_problems.py",
 ]

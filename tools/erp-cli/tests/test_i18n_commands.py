@@ -161,7 +161,7 @@ def _scratch_complete_module(root: Path) -> Path:
     entity = module / "metadata" / "entities"
     entity.mkdir(parents=True)
     (entity / "thing.yaml").write_text(
-        "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
+        "entity: Thing\nmodule: dummy\ntable: dummy.thing\nlabel: Thing\nfields:\n"
         "  - name: title\n    type: data\n    label: Title\n",
         encoding="utf-8",
     )
@@ -248,6 +248,7 @@ def test_check_wants_a_text_for_every_role_a_module_names(tmp_path: Path) -> Non
 
 def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Path) -> None:
     from erp_cli.i18n import metadata_label_keys
+    from erp_core.definitions.loader import module_folders
 
     module = tmp_path / "modules" / DUMMY
     entities = module / "metadata" / "entities"
@@ -255,7 +256,7 @@ def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Pat
     entities.mkdir(parents=True)
     views.mkdir(parents=True)
     (entities / "thing.yaml").write_text(
-        "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
+        "entity: Thing\nmodule: dummy\ntable: dummy.thing\nlabel: Thing\nfields:\n"
         "  - name: status\n    type: select\n    label: Status\n"
         "    options: { choices: [Active, Archived], help: Who may use it }\n",
         encoding="utf-8",
@@ -266,7 +267,7 @@ def test_metadata_label_keys_collects_entity_field_option_and_view(tmp_path: Pat
         encoding="utf-8",
     )
     _write_approval(module)
-    keys = metadata_label_keys(module / "metadata", DUMMY)
+    keys = metadata_label_keys(module_folders(DUMMY, module))
     assert keys == {
         "dummy.Thing.workflow.states.Open",
         "dummy.Thing.workflow.states.Closed",
@@ -287,7 +288,7 @@ def test_check_reports_each_missing_metadata_label(tmp_path: Path) -> None:
     views = module / "metadata" / "views"
     views.mkdir(parents=True)
     (entities / "thing.yaml").write_text(
-        "entity: Thing\nmodule: dummy\nlabel: Thing\nfields:\n"
+        "entity: Thing\nmodule: dummy\ntable: dummy.thing\nlabel: Thing\nfields:\n"
         "  - name: status\n    type: select\n    label: Status\n"
         "    options: { choices: [Active, Archived] }\n",
         encoding="utf-8",
@@ -352,7 +353,7 @@ def test_automatic_navigation_titles_require_catalog_keys(tmp_path: Path) -> Non
     i18n_dir = _scratch_complete_module(tmp_path)
     entity = tmp_path / "modules" / DUMMY / "metadata" / "entities" / "extra.yaml"
     entity.write_text(
-        "entity: Extra\nmodule: dummy\nlabel: Extra\nfields:\n"
+        "entity: Extra\nmodule: dummy\ntable: dummy.extra\nlabel: Extra\nfields:\n"
         "  - { name: title, type: data, label: Title }\n",
         encoding="utf-8",
     )

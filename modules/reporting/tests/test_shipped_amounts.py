@@ -14,6 +14,7 @@ from typing import Any
 
 import pytest
 import yaml
+from erp_core.schema import load_schema_catalog
 
 REPO = Path(__file__).resolve().parents[3]
 
@@ -25,11 +26,10 @@ _REDUCES = re.compile(r"\b(?:sum|avg|min|max)\s*\(", re.IGNORECASE)
 
 
 def _entities() -> dict[str, dict[str, Any]]:
-    found = {}
-    for path in sorted(REPO.glob("modules/*/metadata/entities/*.yaml")):
-        entity = yaml.safe_load(path.read_text())
-        found[f"{entity['module']}.{entity['entity']}"] = entity
-    return found
+    modules = sorted(path.parent.name for path in REPO.glob("modules/*/module.yaml"))
+    return {
+        key: item for key, item in load_schema_catalog(REPO, modules).items() if "entity" in item
+    }
 
 
 def _amounts(entity: Mapping[str, Any]) -> Iterator[tuple[str, dict[str, Any]]]:

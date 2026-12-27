@@ -64,7 +64,9 @@ memberships). Examples: deleting a
 role profile audits its bundle rows, assignments and derived grants;
 deleting a user audits its memberships and grants and nulls `granted_by` on
 grants it made; deleting a print format audits its versions and batches;
-deleting a report nulls `report_run.report_id`. Not audited: an account
+deleting a report nulls `report_run.report_id`. Not audited: what a report run
+was made with and what its file shows (`reporting.run_content`), because the
+history would keep it after the file is deleted. Not audited either: an account
 deleted by the sign-in service (`apps/auth`, Better Auth `deleteUser`)
 runs in its own process outside the engine, so the memberships and grants
 its cascade removes leave no audit rows. Deleting a tenant

@@ -42,7 +42,9 @@ Without `S3_ENDPOINT_URL`/`S3_BUCKET` the `reporting.export` feature
 reports itself unavailable: exports fail with a clear error instead of
 piling up. Files are deleted after 7 days by a job that runs every ten minutes;
 a deletion the storage refuses is logged and tried again after the others. The run stays in the list as
-`expired`, without its filters and definition.
+`expired`, without its filters and definition. What a run was made with never
+reaches the change history, so nothing of it stays after that. All of this goes
+on while the module is switched off.
 
 Server-side bounds apply to every run: at most 1000 table rows, 50
 groups (each with a line per currency), 100 currencies, 5000 query rows and 25000 export rows, with a 10-second

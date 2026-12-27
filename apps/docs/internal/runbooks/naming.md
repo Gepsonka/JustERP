@@ -12,11 +12,9 @@ never produce duplicates.
 
 ## Declaring a series
 
-```yaml
-# modules/<module>/metadata/entities/order.yaml
-naming:
-  series: "SO-.YYYY.-.#####"
-  gap_free: false
+```python
+# modules/<module>/src/<package>/definitions/order.py, in the class of the entity
+naming = Naming(series="SO-.YYYY.-.#####", gap_free=False)
 ```
 
 A series is a sequence of `.`-separated parts — the dots are separators and
@@ -37,11 +35,11 @@ the default date of the document.
 
 More examples:
 
-```yaml
-naming: { series: "COMP-.#####" } # COMP-00007, never resets
-naming: { series: "SO-.YYYY.-.#####" } # SO-2026-00042, restarts every year
-naming: { series: "INV-.YYYY.MM.-.####" } # INV-202603-0117, restarts every month
-naming: { series: "LOT-{site}-.#####" } # LOT-BERLIN-00001, one sequence per site
+```python
+naming = Naming(series="COMP-.#####")  # COMP-00007, never resets
+naming = Naming(series="SO-.YYYY.-.#####")  # SO-2026-00042, restarts every year
+naming = Naming(series="INV-.YYYY.MM.-.####")  # INV-202603-0117, restarts every month
+naming = Naming(series="LOT-{site}-.#####")  # LOT-BERLIN-00001, one sequence per site
 ```
 
 The counter key is the series with the counter part removed and every date

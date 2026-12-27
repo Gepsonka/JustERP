@@ -60,15 +60,19 @@ The file of a grouped report has a row per group and a column per measure
 
 - **Many groups.** The file has all of them, up to 25,000. The screen shows 50
   and adds up the others in a last row **Other**: the older ones of a report by
-  date, else the ones with the smallest first measure. A line chart leaves
-  **Other** out, because it is no point in time.
+  date, else the ones with the smallest first measure. A line chart
+  doesn't draw **Other**, because it is no point in time: a sentence under the
+  title says how many records that are, and the chart's data and total include them.
+  A group without a value has a dash in the chart's data.
 - **Long tables.** A table that ends at its limit says so ("200 of 260 records"),
   on the screen, after the export and in the completion notice.
 - **Amounts** are exact on the screen and in a file. A spreadsheet keeps 15
   digits of a number, so an amount with more of them is a text in an XLSX file
   and isn't added up there. Averages are rounded to 15 digits, but never to less than cents.
 - A group without any amount has an empty average, minimum and maximum, and a sum of 0.
-- **Not set**, **Other**, weeks and months are in your language.
+- **Not set**, **Other**, weeks and months are in your language, and so are the
+  choices of a select field such as a status. A table of records and a list
+  export show the stored value of such a field.
 
 For query reports a parameter form renders from the declared types
 before the run.
@@ -118,15 +122,22 @@ an amount can't add the amounts up or sort by them; the message names the field.
 Small runs answer inline within the server-side row caps, and every
 export (CSV, XLSX) becomes a **job**: the viewer polls its status
 while the worker renders the file into storage, then downloads it
-from a short-lived link. Only the requester (or a Tenant Admin) can
+from a link that works for five minutes. You find it again under
+[My files](../my-files.md). Only the requester (or a Tenant Admin) can
 download a finished run; everyone else reads the id as not found.
 The file is deleted after 7 days. It also stops being available when the person
 loses a right to something it shows (a report grouped by a link shows the names of the linked records), or to linked records and fields it was filtered or sorted by, when the saved report is deleted or closed
 to them, and when a person is anonymized (every report file of the tenant goes
-then). More access doesn't close it, and neither does a record that changed so
+then). More access doesn't close it, and neither does a record deleted since, or one that changed so
 that a rule now hides it from the person: the file keeps no list of its records. Run the export again to get what you may see now. PDF export is rejected when
 enqueued in this slice (wiring it to the printing module is a
 follow-up).
+
+A run that cannot be finished says so: after three failed attempts, or when no
+worker took it within 30 minutes, it is **failed**. A report that asks for something
+you may not see any more, that no longer fits the records, or that takes too long
+fails at once. You read the reason in your language; what went wrong inside the
+system is only in the server's log.
 
 A completion notice is sent through the notifications module when it is
 installed (template `file_ready`, in the person's language); without it the run still works, only the notice is skipped.

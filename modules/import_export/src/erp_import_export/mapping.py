@@ -10,11 +10,14 @@ unchanged.
 
 from __future__ import annotations
 
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import date, datetime, time
 from decimal import Decimal, InvalidOperation
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
+from erp_core.i18n import module_translate
 from erp_core.time_zones import read_moment
 
 _TEXT_TYPES: frozenset[str] = frozenset(
@@ -56,73 +59,108 @@ def _select_choices(options: Any) -> list[str] | None:
     return None
 
 
-def coerce_value(field: dict[str, Any], text: str | None) -> Any:
+@dataclass(frozen=True, slots=True)
+class Reader:
+    """Whose file it is: what their screens call things, and the language of the messages."""
+
+    language: str = "en"
+    #: Field name to label.
+    labels: Mapping[str, str] = field(default_factory=dict)
+    #: Select field to ``{stored value: label}``.
+    choices: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+
+    def say(self, key: str, **values: str) -> str:
+        """A text of this module."""
+        return module_translate("import_export", key, language=self.language, args=values)
+
+    def words(self, key: str) -> frozenset[str]:
+        """The words of a text with a comma between them."""
+        return frozenset(word.strip() for word in self.say(key).split(","))
+
+    def named(self, problem: Mapping[str, str]) -> dict[str, str]:
+        """``problem`` with the field's label in front: a message is often shown alone."""
+        name = problem.get("field", "")
+        message = problem["message"]
+        return {
+            "field": name,
+            "message": f"{self.labels.get(name, name)}: {message}" if name else message,
+        }
+
+
+def coerce_value(column: Mapping[str, Any], text: str | None, reader: Reader) -> Any:
     """Coerce one cell of text to the write-path type, or raise ``ValueError``.
 
     ``None`` (an empty cell) stays ``None`` — required checks belong to
     the engine, which reports them exactly like an API call. Link fields
     accept UUID strings only; name-based link resolution is out of scope
-    for v1 (see the module-author note in the docs).
+    for v1 (see the module-author note in the docs). The error is a message
+    for the reader, without the name of the field.
     """
     if text is None:
         return None
-    kind = str(field.get("type", "data"))
-    name = str(field.get("name", "value"))
+    kind = str(column.get("type", "data"))
     if kind in _TEXT_TYPES or kind in ("multi_select", "json"):
         return text
-    if kind == "int":
-        try:
-            return int(text.strip().replace(" ", ""))
-        except ValueError as exc:
-            raise ValueError(f"{name!r} must be a whole number, got {text!r}") from exc
-    if kind in _DECIMAL_TYPES:
-        try:
-            return Decimal(text.strip().replace(" ", "").replace(",", ""))
-        except InvalidOperation as exc:
-            raise ValueError(f"{name!r} must be a number, got {text!r}") from exc
     if kind == "check":
-        word = text.strip().lower()
-        if word in _TRUE_WORDS:
-            return True
-        if word in _FALSE_WORDS:
-            return False
-        raise ValueError(f"{name!r} must be a yes/no value (true/false, yes/no, 1/0), got {text!r}")
-    if kind == "date":
-        try:
-            return date.fromisoformat(text.strip())
-        except ValueError:
-            pass
-        try:
-            return datetime.fromisoformat(text.strip()).date()
-        except ValueError as exc:
-            raise ValueError(f"{name!r} must be a date (YYYY-MM-DD), got {text!r}") from exc
-    if kind == "datetime":
-        try:
-            return read_moment(text)
-        except ValueError as exc:
-            raise ValueError(
-                f"{name!r} must be a datetime (YYYY-MM-DD HH:MM:SS), got {text!r}"
-            ) from exc
-    if kind == "time":
-        try:
-            return time.fromisoformat(text.strip())
-        except ValueError as exc:
-            raise ValueError(f"{name!r} must be a time (HH:MM:SS), got {text!r}") from exc
+        return _yes_or_no(text, reader)
     if kind == "select":
-        choices = _select_choices(field.get("options"))
-        if choices is None:
-            return text
-        for choice in choices:
-            if choice.lower() == text.strip().lower():
+        return _choice(column, text, reader)
+    read = _PARSERS.get(kind)
+    if read is None:  # table, computed and future types are not importable cell-wise.
+        raise ValueError(reader.say("import_export.cell.unsupported"))
+    parse, message = read
+    try:
+        return parse(text.strip())
+    except (ValueError, InvalidOperation) as exc:
+        raise ValueError(reader.say(message, value=text)) from exc
+
+
+def _day(text: str) -> date:
+    """A date, or the day of a point in time."""
+    try:
+        return date.fromisoformat(text)
+    except ValueError:
+        return datetime.fromisoformat(text).date()
+
+
+def _number(text: str) -> Decimal:
+    return Decimal(text.replace(" ", "").replace(",", ""))
+
+
+#: Field type to what reads its text, and what is said about a text it can't read.
+_PARSERS: Final[Mapping[str, tuple[Callable[[str], Any], str]]] = {
+    "int": (lambda text: int(text.replace(" ", "")), "import_export.cell.int"),
+    **dict.fromkeys(_DECIMAL_TYPES, (_number, "import_export.cell.decimal")),
+    "date": (_day, "import_export.cell.date"),
+    "datetime": (read_moment, "import_export.cell.datetime"),
+    "time": (time.fromisoformat, "import_export.cell.time"),
+    **dict.fromkeys(("link", "dynamic_link"), (UUID, "import_export.cell.link")),
+}
+
+
+def _yes_or_no(text: str, reader: Reader) -> bool:
+    """The English words, which exports have, and the ones of the reader's language."""
+    word = text.strip().lower()
+    if word in _TRUE_WORDS or word in reader.words("import_export.cell.yes"):
+        return True
+    if word in _FALSE_WORDS or word in reader.words("import_export.cell.no"):
+        return False
+    raise ValueError(reader.say("import_export.cell.check", value=text))
+
+
+def _choice(column: Mapping[str, Any], text: str, reader: Reader) -> str:
+    """The stored value for ``text``: that value itself, as in an export, or its label."""
+    choices = _select_choices(column.get("options"))
+    if choices is None:
+        return text
+    labels = reader.choices.get(str(column.get("name", "")), {})
+    word = text.strip().casefold()
+    for named in (choices, [labels.get(choice, choice) for choice in choices]):
+        for choice, name in zip(choices, named, strict=True):
+            if name.casefold() == word:
                 return choice
-        raise ValueError(f"{name!r} must be one of {', '.join(choices)}, got {text!r}")
-    if kind in ("link", "dynamic_link"):
-        try:
-            return UUID(text.strip())
-        except ValueError as exc:
-            raise ValueError(f"{name!r} must be a document UUID, got {text!r}") from exc
-    # table, attachment, computed and future types are not importable cell-wise.
-    raise ValueError(f"{name!r} (type {kind}) cannot be imported from a spreadsheet cell")
+    offered = ", ".join(labels.get(choice, choice) for choice in choices)
+    raise ValueError(reader.say("import_export.cell.select", choices=offered, value=text))
 
 
 def build_values(
@@ -130,12 +168,13 @@ def build_values(
     columns: list[str],
     cells: list[str | None],
     fields_by_name: dict[str, dict[str, Any]],
+    reader: Reader,
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """Apply the mapping to one row: coerced values plus cell errors.
 
     Unmapped columns are ignored (the wizard shows them, the run skips
     them). Coercion failures are collected per field, never raised, so
-    one bad cell does not hide the next.
+    one bad cell does not hide the next. They are messages for ``reader``.
 
     An empty cell is left out, so an update keeps the stored value: files are
     full of blank cells that nobody meant as "empty this field".
@@ -146,15 +185,15 @@ def build_values(
         target = mapping.get(column)
         if not target:
             continue
-        field = fields_by_name.get(target)
-        if field is None:  # pragma: no cover - routes validate the mapping
+        known = fields_by_name.get(target)
+        if known is None:  # pragma: no cover - routes validate the mapping
             errors.append({"field": column, "message": f"unknown field {target!r}"})
             continue
         cell = cells[index] if index < len(cells) else None
         try:
-            coerced = coerce_value(field, cell)
+            coerced = coerce_value(known, cell, reader)
         except ValueError as exc:
-            errors.append({"field": target, "message": str(exc)})
+            errors.append(reader.named({"field": target, "message": str(exc)}))
             continue
         if coerced is not None:
             values[target] = coerced

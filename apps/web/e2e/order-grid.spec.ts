@@ -292,6 +292,7 @@ const FONTS = [
   "font-family: Verdana, 'DejaVu Sans', sans-serif !important",
   "font-family: 'Arial Narrow', 'Liberation Sans Narrow', sans-serif !important",
   "letter-spacing: 0.12em !important",
+  "letter-spacing: 0.2em !important",
   "letter-spacing: -0.05em !important",
 ];
 

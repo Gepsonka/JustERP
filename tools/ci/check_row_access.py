@@ -19,7 +19,7 @@ apps and modules and reports what does not:
   one says so in ``tools/ci/row_access_allowlist.toml``;
 - a call to ``record_filter`` or ``user_permission_filter``: they know one
   entity's own rules and nothing of a parent's;
-- a child type in ``modules/*/metadata/entities`` that no ``table`` field
+- a child type of a module that no ``table`` field
   holds. Its rows would follow no document, so nobody could read them.
 
 SQL is folded like in the tenant SQL guard. This is a lint, not a proof, and
@@ -52,7 +52,6 @@ from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
 from check_module_sql import sql_tables
 from check_tenant_sql import (
     SQL_BODY,
@@ -64,12 +63,13 @@ from check_tenant_sql import (
     is_string_expr,
     load_allowlist,
 )
+from erp_core.definitions.entity import EntityDefinition
+from erp_core.definitions.loader import load_definitions, module_folders
 
 ROOT = Path(__file__).resolve().parents[2]
 ALLOWLIST = ROOT / "tools" / "ci" / "row_access_allowlist.toml"
 
 SOURCE_GLOBS = ("apps/*/src/**/*.py", "modules/*/src/**/*.py")
-ENTITY_GLOB = "modules/*/metadata/entities/*.yaml"
 
 #: The one place that decides, and the two files that expose it.
 ENGINE_FILES = frozenset(
@@ -106,16 +106,15 @@ def child_types(root: Path) -> tuple[ChildTypes, list[Finding]]:
     """Every child type the modules ship, and a finding for each without a parent."""
     children: dict[str, tuple[str, str]] = {}
     held: set[str] = set()
-    for path in sorted(root.glob(ENTITY_GLOB)):
-        entity = yaml.safe_load(path.read_text(encoding="utf-8"))
-        key = f"{entity['module']}.{entity['entity']}"
+    for source, definition in _entities(root):
+        key, entity = definition.key, definition.to_json()
         if entity.get("is_child"):
-            children[key] = (path.relative_to(root).as_posix(), str(entity["table"]).lower())
+            children[key] = (source, entity["table"])
         held |= {
-            str(field.get("target"))
-            for field in entity.get("fields") or []
+            field["target"]
+            for field in entity["fields"]
             # A type nested in itself has no document at its root.
-            if field.get("type") == "table" and field.get("target") != key
+            if field["type"] == "table" and field["target"] != key
         }
     orphans = [
         Finding(path, key, 1, "no table field holds this child type: nobody can read its rows")
@@ -124,6 +123,14 @@ def child_types(root: Path) -> tuple[ChildTypes, list[Finding]]:
     ]
     tables = frozenset(table for _, table in children.values())
     return ChildTypes(frozenset(children), tables, _table_attributes(root, tables)), orphans
+
+
+def _entities(root: Path) -> Iterator[tuple[str, EntityDefinition]]:
+    """The entities of every module, with the file that declares each."""
+    for manifest in sorted(root.glob("modules/*/module.yaml")):
+        folders = module_folders(manifest.parent.name, manifest.parent)
+        for item in load_definitions(folders).entities:
+            yield item.source.removeprefix(f"{root}/"), item.definition
 
 
 def _table_attributes(root: Path, tables: frozenset[str]) -> frozenset[str]:

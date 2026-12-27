@@ -34,7 +34,7 @@ WIDGET_SQL = (
     " WHERE tenant_id = :tenant_id AND (:status IS NULL OR status = :status)"
 )
 
-ENTITY_YAML = "entity: Widget\ntable: t99.widget\n"
+ENTITY_YAML = "entity: Widget\nmodule: t99\ntable: t99.widget\nlabel: Widget\nfields: []\n"
 
 
 def valid_query_doc(**overrides: Any) -> dict[str, Any]:

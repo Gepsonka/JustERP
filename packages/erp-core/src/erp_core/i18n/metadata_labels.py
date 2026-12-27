@@ -36,6 +36,7 @@ __all__ = [
     "merge_overrides",
     "resolve_label",
     "role_labels",
+    "select_choices",
 ]
 
 
@@ -181,8 +182,8 @@ class FieldLabels(LocalizedText):
         )
 
 
-def _choices_of(field: dict[str, Any]) -> list[str]:
-    options = field.get("options")
+def select_choices(options: Any) -> list[str]:
+    """The stored values that the ``options`` of a select field allow."""
     if not isinstance(options, dict):
         return []
     choices = options.get("choices", options.get("options"))
@@ -239,7 +240,7 @@ def localize_compiled_entity(
         name = str(item.get("name", ""))
         if isinstance(item.get("label"), str):
             item["label"] = label(label_path_for_field(entity_key, name), item["label"])
-        choices = _choices_of(item)
+        choices = select_choices(item.get("options"))
         if choices:
             item["options"] = {
                 **item["options"],

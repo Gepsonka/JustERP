@@ -4,13 +4,12 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from functools import cache
-from pathlib import Path
 from typing import Final
 
 import sqlalchemy as sa
-import yaml
 
 from erp_core.data.writes import Table
+from erp_core.definitions.loader import declared_entities, kernel_folders
 from erp_core.kernel.schema.base import KERNEL_METADATA
 from erp_core.kernel.schema.field_types import is_stored
 from erp_core.kernel.schema.standard import standard_columns
@@ -19,15 +18,13 @@ __all__ = ["kernel_table", "write_table"]
 
 _TENANT: Final = "tenant_id"
 
-_ENTITIES: Final = Path(__file__).resolve().parents[1] / "metadata" / "entities"
-
 
 def kernel_table(name: str) -> Table:
     """The write-layer table of the kernel table ``name`` (``core.role``).
 
     Every column but the tenant is writable, and the key is the primary key
     without the tenant (a table without a primary key names one in its
-    ``info``). A kernel entity takes its columns from its YAML.
+    ``info``). A kernel entity takes its columns from its definition.
     """
     table = KERNEL_METADATA.tables.get(name)
     if table is not None:
@@ -53,8 +50,7 @@ def write_table(table: sa.Table) -> Table:
 def _entity_columns() -> dict[str, list[str]]:
     """The writable columns of every kernel entity, by table: the standard ones and its own."""
     columns: dict[str, list[str]] = {}
-    for path in sorted(_ENTITIES.glob("*.yaml")):
-        entity = yaml.safe_load(path.read_text(encoding="utf-8"))
+    for entity in (item.data for item in declared_entities(kernel_folders())):
         standard = [
             item.name
             for item in standard_columns("", is_child=False)

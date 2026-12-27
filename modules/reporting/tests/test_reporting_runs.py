@@ -25,8 +25,10 @@ import httpx
 import pytest
 from erp_core import errors
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.sdk.language import explain
 from erp_reporting import exports as reporting_exports
 from erp_reporting import service as reporting_service
+from erp_reporting.groups import report_text
 from reporting_helpers import (
     ADMIN_DSN,
     WIDGET,
@@ -162,7 +164,7 @@ async def test_worker_renders_csv_to_s3_and_notifies(seed: dict[str, Any]) -> No
         await admin.close()
 
 
-def _event(tenant_id: UUID, run_id: UUID, payload: str | None = None) -> Any:
+def _event(tenant_id: UUID, run_id: UUID, payload: str | None = None, *, attempts: int = 0) -> Any:
     from erp_core.events import WorkerEvent
 
     return WorkerEvent(
@@ -172,6 +174,7 @@ def _event(tenant_id: UUID, run_id: UUID, payload: str | None = None) -> Any:
         entity_key="reporting.ReportRun",
         document_id=run_id,
         payload=json.loads(payload) if payload else {"run_id": str(run_id)},
+        attempts=attempts,
     )
 
 
@@ -188,7 +191,9 @@ class _SkippedFeatures:
         self.calls.append((feature, args, dict(kwargs)))
 
 
-async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
+async def _run_handler(
+    connection: Any, tenant_id: UUID, run_id: UUID, *, attempts: int = 0
+) -> tuple[dict[str, Any], _SkippedFeatures]:
     """Invoke the worker handler inside a transaction (like the runner)."""
     from erp_reporting import jobs as reporting_jobs
 
@@ -203,7 +208,7 @@ async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[s
         " AND event_type = 'reporting.export_requested'",
         run_id,
     )
-    event = _event(tenant_id, run_id, payload)
+    event = _event(tenant_id, run_id, payload, attempts=attempts)
     async with connection.transaction():
         outcome = await reporting_jobs.render_export(event, ctx)  # type: ignore[arg-type]
     assert isinstance(outcome, dict)
@@ -341,9 +346,11 @@ async def test_a_report_without_columns_gets_no_empty_file(monkeypatch: pytest.M
 
     monkeypatch.setattr(reporting_service, "_payload_for", _another_shape)
     claimed = SimpleNamespace(params={}, language="hu")
-    with pytest.raises(errors.ValidationError, match="nincs táblázata") as refused:
+    with pytest.raises(errors.ValidationError, match="no table") as refused:
         await reporting_service.execute_run_payload(None, claimed, None)  # type: ignore[arg-type]
-    assert "Error" not in str(refused.value)
+    assert explain(refused.value, language="hu") == [
+        {"field": "", "message": report_text("reporting.runs.no_table", "hu")}
+    ]
 
 
 async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
@@ -733,10 +740,15 @@ async def _finished_run(admin: asyncpg.Connection, app: Any, tenant_id: UUID, ru
 
 
 async def _can_download(app: Any, run_id: UUID) -> bool:
-    from erp_reporting import api as reporting_api
+    """Whether the run lets this person at its file; there is no storage behind it."""
+    from erp_reporting import runs
+
+    async def _stored(*_args: Any) -> None:
+        return None
 
     with pytest.MonkeyPatch.context() as patch:
-        patch.setattr(reporting_api, "download_url_for_run", lambda *_a, **_k: "http://f.example")
+        patch.setattr(runs, "require_stored", _stored)
+        patch.setattr(runs, "download_url_for_run", lambda *_a, **_k: "http://f.example")
         response = await _request(app, "GET", f"{RUNS}/{run_id}/download")
     assert response.status_code in (200, 404), response.text
     return response.status_code == 200
@@ -864,7 +876,7 @@ async def test_a_queued_file_is_written_with_the_rights_of_the_moment(
         )
         outcome, _features = await _run_handler(admin, tenant_id, run_id)
         assert outcome["status"] == "failed"
-        assert "'export'" in outcome["error"]
+        assert outcome["error"] == "You no longer have the rights this report needs."
     finally:
         await admin.close()
 
@@ -1015,7 +1027,7 @@ async def test_the_file_holds_the_report_whose_rights_were_checked(
         assert outcome["status"] == "done", outcome
         assert files[0].decode("utf-8-sig").splitlines() == ["widget_name", "Acme"]
         shown = await admin.fetchval(
-            "SELECT shown->'definition' FROM reporting.report_run WHERE id = $1", run_id
+            "SELECT shown->'definition' FROM reporting.run_content WHERE run_id = $1", run_id
         )
         assert json.loads(shown) == {"fields": ["widget_name"]}
     finally:
@@ -1147,7 +1159,7 @@ async def test_who_left_the_tenant_gets_no_file(seed: dict[str, Any]) -> None:
         files: list[bytes] = []
         outcome = await _render(admin, tenant_id, run_id, files)
         assert outcome["status"] == "failed", outcome
-        assert "no longer a member" in outcome["error"]
+        assert outcome["error"] == "You no longer have the rights this report needs."
         assert files == []
     finally:
         await admin.close()

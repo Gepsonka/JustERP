@@ -56,6 +56,7 @@ __all__ = [
     "hold_off_anonymization",
     "keep_input",
     "mark_files_gone",
+    "refuse_changes",
     "take_input",
 ]
 
@@ -92,6 +93,7 @@ PRINT_JOB: Final = Table(
         "shown_fields",
         "status",
         "requested_by",
+        "owner_id",
         "pdf_key",
         "pdf_size",
         "error",
@@ -204,6 +206,16 @@ async def keep_input(
         {"print_id": print_id, "content": kept, "created_at": NOW},
         tenant_id=tenant_id,
     )
+
+
+async def refuse_changes(doc: dict[str, Any], ctx: Any) -> None:
+    """The hook that keeps print jobs out of the record API, whatever a role allows.
+
+    The file of a job is judged by its row, so nobody writes one by hand. The
+    printing API and the worker write the table itself, past the hooks.
+    """
+    del doc, ctx
+    raise errors.PermissionDenied("Print jobs cannot be created, changed or deleted.")
 
 
 async def claim_print(

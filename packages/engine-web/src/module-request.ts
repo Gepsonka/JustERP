@@ -135,6 +135,34 @@ export async function readModuleFile(response: Response): Promise<ModuleFile> {
   };
 }
 
+/**
+ * Let the browser save what `href` leads to. The storage names a linked file
+ * itself, so `name` may be left out.
+ */
+export function saveLink(href: string, name?: string): void {
+  const anchor = document.createElement("a");
+  anchor.href = href;
+  anchor.rel = "noopener";
+  if (name !== undefined) anchor.download = name;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+}
+
+/** Let the browser save `blob` as a file. */
+export function saveFile(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  saveLink(url, name);
+  // Not at once: some browsers read the blob only after the click.
+  setTimeout(() => URL.revokeObjectURL(url), 60_000);
+}
+
+/**
+ * The query key of the page "My files". Invalidate it when a file was ordered
+ * or a notice about one arrived, so that an open page shows it.
+ */
+export const MY_FILES_KEY = ["my-files"] as const;
+
 type CallerRights = Record<string, boolean>;
 
 /**

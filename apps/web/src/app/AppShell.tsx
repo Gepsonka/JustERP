@@ -28,6 +28,7 @@ import {
 import {
   ChevronRight,
   CircleHelp,
+  FolderDown,
   GitBranch,
   House,
   LayoutGrid,
@@ -92,6 +93,7 @@ function applyModeAttribute(next: ThemeMode): void {
  */
 const PAGE_TITLES: readonly [path: string, key: string][] = [
   ["/app/profile", "shell.nav.profile"],
+  ["/app/files", "shell.nav.files"],
   ["/app/admin/users", "shell.nav.users"],
   ["/app/admin/access", "shell.nav.access"],
   ["/app/admin/theme", "shell.nav.theme"],
@@ -494,6 +496,10 @@ export function AppShell(): JSX.Element {
               <DropdownMenuItem onSelect={() => navigate("/app/profile")}>
                 <User className="size-4" aria-hidden="true" />
                 {t("shell.nav.profile")}
+              </DropdownMenuItem>
+              <DropdownMenuItem onSelect={() => navigate("/app/files")}>
+                <FolderDown className="size-4" aria-hidden="true" />
+                {t("shell.nav.files")}
               </DropdownMenuItem>
               {isTenantAdmin ? (
                 <DropdownMenuItem onSelect={() => navigate("/app/admin/users")}>
@@ -941,7 +947,7 @@ function DrawerItems({
   );
 }
 
-/** Rail bottom: Apps, Profile, Users (admins), drawer extras, divider, user row. */
+/** Rail bottom: Apps, Profile, My files, Users (admins), drawer extras, divider, user row. */
 function RailFooter({
   email,
   isTenantAdmin,
@@ -967,6 +973,14 @@ function RailFooter({
       >
         <User className="size-4 shrink-0" aria-hidden="true" />
         {t("shell.nav.profile")}
+      </NavLink>
+      <NavLink
+        to="/app/files"
+        onClick={onNavigate}
+        className="flex min-h-[44px] items-center gap-2 rounded-md px-3 text-sm text-sidebar-foreground hover:bg-sidebar-accent hover:text-sidebar-accent-foreground md:min-h-0 md:py-2"
+      >
+        <FolderDown className="size-4 shrink-0" aria-hidden="true" />
+        {t("shell.nav.files")}
       </NavLink>
       {isTenantAdmin ? (
         <NavLink

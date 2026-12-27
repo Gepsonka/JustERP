@@ -42,11 +42,12 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 from uuid import UUID
@@ -55,6 +56,8 @@ import sqlglot
 import yaml
 from erp_core import errors
 from erp_core.data.tenant_sql import analyze
+from erp_core.definitions.errors import DefinitionError
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.sdk import EngineHandle, ensure_any_grant, permission_bundle
 from erp_core.sdk.query import (
     check_identifier,
@@ -573,9 +576,11 @@ def _lex_sql(sql: str, *, source: str) -> list[tuple[str, str]]:
     return segments
 
 
-def _camel_to_snake(name: str) -> str:
-    """``DeliveryNoteLine`` to ``delivery_note_line`` (entity file names)."""
-    return re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()
+@lru_cache(maxsize=128)
+def _module_tables(repo_root: Path, module: str) -> Mapping[str, str]:
+    """The table of each entity of a module, by key; read once, a build never changes them."""
+    shipped = load_definitions(module_folders(module, repo_root / "modules" / module)).entities
+    return {item.definition.key: item.definition.to_json()["table"] for item in shipped}
 
 
 def _resolve_entity_tables(
@@ -583,33 +588,20 @@ def _resolve_entity_tables(
 ) -> dict[str, tuple[str, str]]:
     """Map declared entities to their real ``(schema, table)`` pairs.
 
-    Read from the entities' own YAML (the metadata sync builds tables
-    from these files), so the table gate needs no database and no
-    tenant: an unknown entity or a missing table file is rejected here.
+    Read from the definitions the modules ship (the metadata sync builds
+    tables from them), so the table gate needs no database and no tenant:
+    an unknown entity is rejected here.
     """
     tables: dict[str, tuple[str, str]] = {}
     for entity_key in reads:
-        module, _, entity = entity_key.partition(".")
-        path = (
-            repo_root
-            / "modules"
-            / module
-            / "metadata"
-            / "entities"
-            / f"{_camel_to_snake(entity)}.yaml"
-        )
         try:
-            with open(path, encoding="utf-8") as handle:
-                data = yaml.safe_load(handle)
-        except OSError:
-            raise _fail(f"{source}: unknown entity {entity_key!r} in 'reads'") from None
-        if not isinstance(data, dict) or data.get("entity") != entity:
+            table = _module_tables(repo_root, entity_key.partition(".")[0]).get(entity_key)
+        except DefinitionError as error:
+            raise _fail(f"{source}: {error}") from error
+        if table is None:
             raise _fail(f"{source}: unknown entity {entity_key!r} in 'reads'")
-        table = data.get("table")
-        if not isinstance(table, str) or "." not in table:
-            raise _fail(f"{source}: entity {entity_key!r} has no table")
         schema, _, name = table.partition(".")
-        tables[entity_key] = (schema.strip().lower(), name.strip().lower())
+        tables[entity_key] = (schema, name)
     return tables
 
 

@@ -940,7 +940,7 @@ Tags: `import_export`
 | `400` | Bad mapping, options, or the import already ran |
 | `403` | The caller may no longer create or change these records |
 | `404` | Unknown import |
-| `409` | A row conflicts (atomic import), or data is being anonymized |
+| `409` | A row conflicts (atomic import), the import is running already, or data is being anonymized |
 | `422` | Validation Error |
 
 ## `/api/v1/invitations`
@@ -2094,6 +2094,70 @@ Request body: `EnableRequest`
 | Status | Description |
 | --- | --- |
 | `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/my-files`
+
+### `GET /api/v1/my-files`
+
+My finished files
+
+Operation ID: `list_my_files`
+
+Tags: `my files`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `cursor` | query | no | `string \| null` |
+| `limit` | query | no | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/my-files/{module}/{file_id}/download`
+
+### `GET /api/v1/my-files/{module}/{file_id}/download`
+
+Download one of my files
+
+Operation ID: `download_my_file`
+
+Tags: `my files`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `module` | path | yes | `string` |
+| `file_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | A link to the file, or the file itself with a Content-Disposition |
+| `404` | Not theirs, not there any more, or rights lost since |
+| `422` | Validation Error |
+
+## `/api/v1/my-files/{module}/{file_id}/repeat`
+
+### `POST /api/v1/my-files/{module}/{file_id}/repeat`
+
+Make one of my files again
+
+Operation ID: `repeat_my_file`
+
+Tags: `my files`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `module` | path | yes | `string` |
+| `file_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `403` | The caller may not export this any more |
+| `404` | Not theirs, or not there any more |
+| `409` | Personal data is being anonymized; try again |
 | `422` | Validation Error |
 
 ## `/api/v1/notifications`

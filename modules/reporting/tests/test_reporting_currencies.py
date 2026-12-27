@@ -262,6 +262,41 @@ async def test_months_keep_the_newest_with_all_their_currencies(
     ]
 
 
+async def test_older_periods_and_undated_records_keep_their_currencies(
+    books: Books, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """On the screen and in the file: a line per currency, and how many records it has."""
+    for total, code, day in (
+        ("1", "HUF", date(2026, 1, 1)),
+        ("2", "HUF", date(2026, 2, 1)),
+        ("3", "EUR", date(2026, 2, 1)),
+        ("40", "HUF", date(2026, 3, 1)),
+        ("50", "EUR", date(2026, 3, 1)),
+        ("600", "HUF", None),
+        ("700", "EUR", None),
+    ):
+        await books.bill("A", total, code, day=day)
+    by_month: dict[str, Any] = {"group_by": "day", "bucket": "month", "measures": [_SUM]}
+    expected = [
+        ["Mar 2026", "HUF", "40"],
+        ["Mar 2026", "EUR", "50"],
+        ["Not set", "HUF", "600"],
+        ["Not set", "EUR", "700"],
+        ["Other", "HUF", "3"],
+        ["Other", "EUR", "3"],
+    ]
+    _bounds(monkeypatch, groups=1)
+    payload = await books.report(**by_month)
+    assert _lines(payload) == expected
+    # What a line chart says under itself, in the currency that it shows.
+    assert [group.get("records") for group in payload["groups"]] == [None] * 4 + [2, 1]
+    assert (payload["total_rows"], payload["truncated"]) == (7, True)
+
+    monkeypatch.setattr(builder, "run_builder", _RUN)
+    monkeypatch.setattr(builder, "FILE", replace(builder.FILE, groups=1))
+    assert (await books.file(monkeypatch, **by_month))[1:] == expected
+
+
 async def test_the_file_has_a_column_for_the_currency(
     filled: Books, monkeypatch: pytest.MonkeyPatch
 ) -> None:
