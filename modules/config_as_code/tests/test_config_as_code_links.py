@@ -233,9 +233,10 @@ async def test_a_default_that_does_not_fit_its_type_is_refused(companies: Compan
     count = {"name": "x_count", "type": "int", "label": "Count", "default": "three"}
     item = {"target": SETTINGS, "kind": "custom_field", "payload": count}
     await _refused(a, _file(customizations=[item]), "x_count", "default")
-    override = {"field": "income_account", "property": "default", "value": 5}
-    item = {"target": SETTINGS, "kind": "property_override", "payload": override}
-    await _refused(a, _file(customizations=[item]), "income_account")
+    for field, value in (("income_account", 5), ("base_currency", 5)):
+        override = {"field": field, "property": "default", "value": value}
+        item = {"target": SETTINGS, "kind": "property_override", "payload": override}
+        await _refused(a, _file(customizations=[item]), field, "default")
 
 
 async def test_the_default_of_a_custom_link_field_on_rows_is_checked(companies: Companies) -> None:

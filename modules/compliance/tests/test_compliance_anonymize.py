@@ -520,6 +520,45 @@ async def test_subject_scope_covers_graph(seed: dict[str, Any]) -> None:
         await admin.close()
 
 
+async def test_subject_scope_reaches_a_companys_own_field_on_rows(seed: dict[str, Any]) -> None:
+    """A field a company added to a row type and marked personal (issue #554)."""
+    from erp_core.metadata.compiler import invalidate_all_cached
+
+    admin = await _admin()
+    try:
+        tenant_a = seed["tenant_a"]
+        payload = {"name": "contact", "type": "data", "personal_data": True}
+        await admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 't71.Line', 'custom_field', $2::jsonb)",
+            tenant_a["tenant_id"],
+            json.dumps(payload),
+        )
+        invalidate_all_cached()
+        person_id = await _insert_person(
+            admin, tenant_a["tenant_id"], "PRS-ROW", "rows@example.com", "+31-6-730"
+        )
+        line_id = await _insert_line(admin, tenant_a["tenant_id"], person_id, "333-22-1111")
+        await admin.execute(
+            "UPDATE t71.line SET custom = $2::jsonb WHERE id = $1",
+            line_id,
+            json.dumps({"contact": "Bobby Tables"}),
+        )
+        app = app_for(tenant_a, FakeS3())
+        _, run = await _preview(
+            app, {"kind": "subject", "entity": "t71.Person", "document_id": str(person_id)}
+        )
+        assert "contact" in run["preview"]["entities"]["t71.Line"]["personal_fields"]
+        executed = await _execute(app, run["id"], run["confirmation"])
+        assert executed.status_code == 200, executed.text
+        custom = await admin.fetchval("SELECT custom FROM t71.line WHERE id = $1", line_id)
+        assert "Bobby" not in str(custom)
+    finally:
+        await admin.execute("DELETE FROM meta.customization WHERE target = 't71.Line'")
+        invalidate_all_cached()
+        await admin.close()
+
+
 async def test_stale_preview_fails_closed(seed: dict[str, Any]) -> None:
     """Data created after the preview aborts the execute with 409."""
     admin = await _admin()

@@ -1264,6 +1264,26 @@
         "additionalProperties": false,
         "description": "Body for creating one tenant custom field. Unknown fields rejected.",
         "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
           "help_text": {
             "anyOf": [
               {
@@ -1346,6 +1366,26 @@
         "additionalProperties": false,
         "description": "Body for updating one tenant custom field. Type and name are immutable.",
         "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
           "help_text": {
             "anyOf": [
               {
@@ -1434,6 +1474,26 @@
         "additionalProperties": false,
         "description": "One tenant custom field as stored for this tenant.",
         "properties": {
+          "default": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Default"
+          },
           "help_text": {
             "anyOf": [
               {

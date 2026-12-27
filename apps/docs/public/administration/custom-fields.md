@@ -8,6 +8,9 @@ deploy. A custom field appears in the record form, in list columns (when
 list visibility is on), in the filter bar, and in API responses — all at
 once, for your tenant only. Other tenants never see it.
 
+A field can also belong to the rows of a table, such as the lines of a sales
+order. It is then a column of the table: see [Fields of rows](#fields-of-rows).
+
 ## Opening Customize
 
 On any list, choose the **Customize** button (visible to Tenant Admins
@@ -34,6 +37,8 @@ Fill in the form:
   (whole number), `decimal`, `check` (yes/no), `date`, or `select` (a
   fixed list of options). The type can never be changed after creation.
 - **Options** — for `select` only: one option per line, unique, at most 50.
+- **Default value** — optional; new records start with it (see
+  [Default values](#default-values)).
 - **Required** — when on, every record must have a value.
 - **Show in list** — when on (the default), the field becomes a list
   column.
@@ -46,9 +51,37 @@ Fill in the form:
 Choose save to create it. The list, form, and filters pick it up
 immediately — no reload needed.
 
+## Default values
+
+A default is what a new record holds until somebody enters something else: in
+the form, through the API, in bulk actions and in imports. It has to fit the
+type, so a number field takes a number and a select field one of its options.
+
+- Existing records do not change.
+- A record saved with the field left empty on purpose stays empty.
+- In a new row of a table the cell starts empty, as in the module's own
+  columns, and the default is filled in when you save.
+- Changing the options of a select field so that the default is no longer one of
+  them is refused: change or clear the default in the same save.
+
+## Fields of rows
+
+On a record type with a table, the dialog has a **Fields of** list: the record
+type itself, or **Rows of** a table. A field of rows:
+
+- is a column at the end of the table, and a field in the row sheet on a phone,
+  with its label, help text, default and required mark;
+- appears in every document that has rows of this kind;
+- takes no **Show in list** setting, and the Layout and Overrides tabs belong to
+  the record type, not to its rows.
+
+Tables that the application fills itself, such as ledger entries, are not
+offered. A print layout prints the columns it names, so a new column does not
+appear on it by itself.
+
 ## Editing and deactivating
 
-From the **Fields** tab you can edit a field's label, options, required
+From the **Fields** tab you can edit a field's label, options, default, required
 flag, list visibility, personal data flag, and help text. Only what you change is
 saved: settings that came from a [configuration file](../modules/config-as-code.md)
 and are not on the form stay as they are. Deactivating makes the field
@@ -58,7 +91,8 @@ kept, and the dialog tells you how many records have one.
 ## Fields from a configuration file
 
 A [configuration file](../modules/config-as-code.md) writes the help text as
-`description`. It can also add a link to another record type (`type: link` with
+`description`, and the default as `default`. A file with a default that does not
+fit the field's type is refused. It can also add a link to another record type (`type: link` with
 a `target`), which the dialog does not offer. Such a field follows
 [User Permissions](permissions.md#user-permissions-record-scoping) unless the
 file sets `ignore_user_permissions: true`.

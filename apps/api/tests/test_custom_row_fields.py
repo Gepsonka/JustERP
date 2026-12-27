@@ -240,7 +240,8 @@ async def test_many_entities_at_once_have_the_row_fields_too(gauge: dict[str, An
     invalidate_all_cached()
     many = await get_compiled_entities(tx, tenant_id=tenant_id, entity_keys=[PARENT])
     lines = next(field for field in many[PARENT].fields if field.name == "lines")
-    assert [column["name"] for column in (lines.options or {})["fields"]][-1] == "zone"
+    columns = cast("list[dict[str, Any]]", (lines.options or {})["fields"])
+    assert columns[-1]["name"] == "zone"
     alone, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=PARENT)
     assert alone is many[PARENT]  # one place in the cache for both ways
 
@@ -304,7 +305,7 @@ async def test_a_new_document_takes_the_default_of_its_own_fields(gauge: dict[st
     assert changed.get("grade") is None
 
     refused = await _request(app, "POST", URL, json={"title": "three", "must": None})
-    assert refused.status_code == 400 or refused.status_code == 422, refused.text
+    assert refused.status_code in (400, 422), refused.text
     assert _fields(refused) == ["must"]
 
 
@@ -322,7 +323,20 @@ async def test_a_read_only_field_holds_its_default(gauge: dict[str, Any]) -> Non
     changed = await _patch(app, document, lines=[*[{"id": document["lines"][0]["id"]}], {}])
     assert [line["source"] for line in changed["lines"]] == ["hand", "hand"]
     refused = await _request(app, "POST", URL, json={"title": "x", "origin": "other"})
-    assert refused.status_code == 400 and _fields(refused) == ["origin"]
+    assert refused.status_code == 400, refused.text
+    assert _fields(refused) == ["origin"]
+
+
+async def test_a_read_only_field_of_settings_holds_its_default(gauge: dict[str, Any]) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    payload = {"name": "source", "type": "data", "read_only": True, "default": "hand"}
+    await _customize(admin, tenant_id, payload, target="core.TaxSettings", kind="custom_field")
+    try:
+        response = await _request(_admin_app(gauge), "GET", "/api/v1/settings/core.TaxSettings")
+        assert response.status_code == 200, response.text
+        assert response.json()["source"] == "hand", response.text
+    finally:
+        await admin.execute("DELETE FROM core.tax_settings WHERE tenant_id = $1", tenant_id)
 
 
 @pytest.mark.parametrize(
@@ -366,7 +380,8 @@ async def test_the_default_changes_and_goes_with_the_field(gauge: dict[str, Any]
 
     # The choice that is the default cannot go without it.
     refused = await _request(app, "PATCH", f"{ROW_FIELDS}/zone", json={"options": ["A"]})
-    assert refused.status_code == 400 and _fields(refused) == ["default"]
+    assert refused.status_code == 400, refused.text
+    assert _fields(refused) == ["default"]
     moved = await _request(
         app, "PATCH", f"{ROW_FIELDS}/zone", json={"options": ["A"], "default": "A"}
     )

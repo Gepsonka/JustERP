@@ -270,6 +270,7 @@ Required: `name`, `type`, `label`
 
 | Property | Type |
 | --- | --- |
+| `default` | `string \| integer \| number \| boolean \| null` |
 | `help_text` | `string \| null` |
 | `in_filter` | `boolean \| null` |
 | `in_list_view` | `boolean` |
@@ -286,6 +287,7 @@ Type: `object`
 
 | Property | Type |
 | --- | --- |
+| `default` | `string \| integer \| number \| boolean \| null` |
 | `help_text` | `string \| null` |
 | `in_filter` | `boolean \| null` |
 | `in_list_view` | `boolean \| null` |
@@ -302,6 +304,7 @@ Required: `name`, `type`, `label`
 
 | Property | Type |
 | --- | --- |
+| `default` | `string \| integer \| number \| boolean \| null` |
 | `help_text` | `string \| null` |
 | `in_filter` | `boolean` |
 | `in_list_view` | `boolean` |
