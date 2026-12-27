@@ -5,6 +5,8 @@ export interface Toast {
   title: string;
   description?: string;
   variant: "info" | "success" | "error";
+  /** Until somebody closes it, for what must not be missed. */
+  stays?: boolean;
 }
 
 interface UiState {
@@ -34,6 +36,7 @@ export const useUiStore = create<UiState>()((set) => ({
     toastSequence += 1;
     const id = `toast-${toastSequence}`;
     set((state) => ({ toasts: [...state.toasts, { ...toast, id }] }));
+    if (toast.stays === true) return id;
     // Toasts auto-dismiss so a "Saved" confirmation never lingers; the
     // manual dismiss button stays for anyone who wants it gone sooner.
     setTimeout(() => {

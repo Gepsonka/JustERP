@@ -11,6 +11,7 @@ import {
   customerRecords,
 } from "../test/fixtures.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { FormView } from "./FormView.js";
@@ -601,7 +602,7 @@ describe("<FormView> attachments", () => {
       ),
       http.delete(`/api/v1/resource/${TICKET}/attachments/:attachmentId`, ({ params }) => {
         captured.deleted.push(String(params.attachmentId));
-        return new HttpResponse(null, { status: 204 });
+        return noContent();
       }),
     );
     server.events.on("request:start", ({ request }) => {
@@ -727,6 +728,72 @@ describe("<FormView> attachments", () => {
     // The pending upload is claimed by the create.
     const body = captured.post[0] as Record<string, unknown>;
     expect(body.files).toEqual(["0193d5a0-0000-7000-8000-000000000009"]);
+  });
+
+  it("goes on with a stored file when the last answer of its upload gets lost", async () => {
+    useTicketBackend({ post: [], patch: [], deleted: [] });
+    stubStoragePut();
+    let started = 0;
+    const finalized: unknown[] = [];
+    server.use(
+      http.post(`/api/v1/resource/${TICKET}/:id/attachments/uploads`, () => {
+        started += 1;
+        return undefined;
+      }),
+      http.post(`/api/v1/resource/${TICKET}/attachments/:attachmentId/finalize`, ({ params }) => {
+        finalized.push(params.attachmentId);
+        return finalized.length === 1 ? HttpResponse.error() : undefined;
+      }),
+    );
+    const user = userEvent.setup();
+    renderTicket();
+    const files = await screen.findByLabelText("Attachments", { selector: "div" });
+    const file = new File(["x"], "new.pdf", { type: "application/pdf", lastModified: 1 });
+    const picker = within(files).getByLabelText(/Choose files/);
+    await user.upload(picker, file);
+    expect(await within(files).findByText(/Upload failed/)).toBeInTheDocument();
+    await user.upload(picker, file);
+    expect(await within(files).findByRole("link", { name: "Download new.pdf" })).toBeVisible();
+    expect(started).toBe(1);
+    expect(new Set(finalized).size).toBe(1);
+
+    // Picked once more, it is another file.
+    await user.upload(picker, file);
+    await waitFor(() => expect(started).toBe(2));
+  });
+
+  it("stores a file again when the server refused the last step of its upload", async () => {
+    useTicketBackend({ post: [], patch: [], deleted: [] });
+    stubStoragePut();
+    let started = 0;
+    const steps = [
+      () => HttpResponse.error(),
+      () => HttpResponse.json({ title: "Upload expired" }, { status: 400 }),
+    ];
+    server.use(
+      http.post(`/api/v1/resource/${TICKET}/:id/attachments/uploads`, () => {
+        started += 1;
+        return undefined;
+      }),
+      http.post(`/api/v1/resource/${TICKET}/attachments/:attachmentId/finalize`, () =>
+        steps.shift()?.(),
+      ),
+    );
+    const user = userEvent.setup();
+    renderTicket();
+    const files = await screen.findByLabelText("Attachments", { selector: "div" });
+    const file = new File(["x"], "new.pdf", { type: "application/pdf", lastModified: 1 });
+    const picker = within(files).getByLabelText(/Choose files/);
+    for (const left of [1, 0]) {
+      await user.upload(picker, file);
+      await waitFor(() => expect(steps).toHaveLength(left));
+      await waitFor(() => expect(within(files).queryByText("Uploading…")).toBeNull());
+      expect(await within(files).findByText(/Upload failed/)).toBeInTheDocument();
+      expect(started).toBe(1);
+    }
+    await user.upload(picker, file);
+    expect(await within(files).findByRole("link", { name: "Download new.pdf" })).toBeVisible();
+    expect(started).toBe(2);
   });
 
   it("confirms before removing a stored file", async () => {

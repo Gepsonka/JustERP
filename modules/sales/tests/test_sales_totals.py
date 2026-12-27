@@ -442,3 +442,35 @@ async def test_currency_rounding_skips_without_masterdata(
     )
 
     assert quotation["grand_total"] == "31.00"
+
+
+async def test_a_repeated_change_of_rows_gets_the_first_answer(
+    sales_tenants: dict[str, Any],
+) -> None:
+    """The totals move the version once more, so it does not tell whose change it was."""
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    customer = await _seed_customer(app)
+    item = await _seed_item(app, "TOT-421")
+    line = {"item": item["id"], "qty": "1", "rate": "5"}
+    values = {"customer": customer["id"], "valid_until": "2027-01-01", "lines": [line]}
+    quotation = await _create(app, QUOTATION, values)
+    row = quotation["lines"][0]
+    change = {"version": quotation["version"], "lines": [{**line, "id": row["id"], "qty": "3"}]}
+
+    first, again = [
+        await api_request(
+            app,
+            "PATCH",
+            f"/api/v1/resource/{QUOTATION}/{quotation['id']}",
+            json=change,
+            headers={"Idempotency-Key": "rows-421"},
+        )
+        for _ in range(2)
+    ]
+
+    assert first.status_code == 200, first.text
+    assert first.json()["version"] > quotation["version"] + 1
+    assert first.json()["grand_total"] == "15.00"
+    assert again.status_code == 200, again.text
+    assert again.headers["Idempotent-Replay"] == "true"
+    assert again.json() == first.json()

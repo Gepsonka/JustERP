@@ -128,7 +128,7 @@
   "payments.PaymentEntry.fields.status.label": "Állapot",
   "payments.PaymentEntry.fields.status.options.Draft": "Piszkozat",
   "payments.PaymentEntry.fields.status.options.Submitted": "Benyújtva",
-  "payments.PaymentEntry.fields.status.options.Cancelled": "Törölve",
+  "payments.PaymentEntry.fields.status.options.Cancelled": "Érvénytelenítve",
   "payments.PaymentEntry.fields.unallocated_amount.label": "Nem hozzárendelt összeg",
   "payments.PaymentEntry.fields.allocations.label": "Hozzárendelések",
   "payments.PaymentEntry.fields.remarks.label": "Megjegyzések",

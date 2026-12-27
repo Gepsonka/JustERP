@@ -1,4 +1,4 @@
-import { callModuleRoute } from "@justerp/engine";
+import { callModuleRoute, postOnce } from "@justerp/engine";
 
 /** A document pointer from a flow-action response (id + naming-series name). */
 export interface MadeDocument {
@@ -57,9 +57,9 @@ export async function makeInvoice(
   sourceId: string,
   input: MakeInvoiceInput,
 ): Promise<MadeInvoice> {
-  return callModuleRoute<MadeInvoice>(
+  return postOnce<MadeInvoice>(
     `/api/v1/invoicing/${SOURCE_PATH[source]}/${encodeURIComponent(sourceId)}/make-invoice`,
-    { method: "POST", body: JSON.stringify(input) },
+    input,
   );
 }
 

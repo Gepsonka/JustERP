@@ -1,5 +1,6 @@
 import type { CompiledView, EntityMeta, TenantMembership } from "@justerp/engine";
 import { http, HttpResponse, type HttpHandler } from "msw";
+import { noContent } from "./noContent.js";
 
 export interface FakeBackendOptions {
   meta: EntityMeta;
@@ -261,7 +262,7 @@ export function fakeBackend(entity: string, options: FakeBackendOptions): HttpHa
       });
     }),
     http.post("/api/v1/session/switch-tenant", () => {
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
     http.get("/api/v1/session/tenants", () => {
       return HttpResponse.json(

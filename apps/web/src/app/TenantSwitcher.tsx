@@ -10,9 +10,8 @@ import {
   Label,
   RadioGroup,
   RadioGroupItem,
-  clearLinkLabelCache,
 } from "@justerp/ui";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useQuery } from "@tanstack/react-query";
 import { ChevronsUpDown } from "lucide-react";
 import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "./api.js";
@@ -40,7 +39,6 @@ export function TenantSwitcherDialog({
   onOpenChange,
 }: TenantSwitcherDialogProps): JSX.Element {
   const pushToast = useUiStore((state) => state.pushToast);
-  const queryClient = useQueryClient();
   const { t } = useI18n();
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -85,11 +83,6 @@ export function TenantSwitcherDialog({
     try {
       await getApi().switchTenant(tenantId);
       await refreshSessionAfterSwitch();
-      // Tenant-scoped caches must not leak across tenants: drop everything
-      // and let the mounted queries (navigation, lists, documents) refetch
-      // under the new tenant.
-      queryClient.clear();
-      clearLinkLabelCache();
       setSelected(null);
       onOpenChange(false);
       pushToast({ title: t("shell.nav.tenant_switched"), variant: "success" });
