@@ -59,9 +59,6 @@ import type {
 /** The problem type of every 403 in a suspended tenant. */
 export const TENANT_SUSPENDED = "tenant_suspended";
 
-/** The one route whose refusal is about another tenant than the caller's. */
-const SWITCH_TENANT_PATH = "/api/v1/session/switch-tenant";
-
 export class ApiError extends Error {
   readonly status: number;
   readonly fieldErrors: FieldValidationError[];
@@ -728,7 +725,8 @@ export function createApiClient(opts: ApiClientOptions) {
       });
     /** Reports a suspended tenant; the caller gets the answer as it is. */
     const noted = async (res: Response, token: string): Promise<Response> => {
-      if (res.status === 403 && path !== SWITCH_TENANT_PATH) {
+      // A refused switch is about the other tenant, not the caller's own.
+      if (res.status === 403 && !path.endsWith("/switch-tenant")) {
         const body: unknown = await res
           .clone()
           .json()
@@ -986,7 +984,7 @@ export function createApiClient(opts: ApiClientOptions) {
      */
     switchTenant: (tenantId: string): Promise<void> =>
       request<undefined>(
-        SWITCH_TENANT_PATH,
+        "/api/v1/session/switch-tenant",
         {
           method: "POST",
           body: JSON.stringify({ tenant_id: tenantId }),
