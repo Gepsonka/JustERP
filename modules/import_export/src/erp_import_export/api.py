@@ -26,11 +26,13 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import field_labels, json_body
+from erp_core.sdk.language import choice_labels, reader_language
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
 from erp_import_export import limits, service
+from erp_import_export.mapping import Reader
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
 #: §10.6): authentication, tenant scoping, rate limits and the per-tenant
@@ -51,6 +53,21 @@ def _engine(
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         roles=tuple(ctx.roles),
+    )
+
+
+async def _reader(request: Request, engine: EngineHandle, entity: str) -> Reader:
+    """The caller, with the words of their screens for ``entity``."""
+    language = await reader_language(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        accept_language=request.headers.get("accept-language"),
+    )
+    return Reader(
+        language=language,
+        labels=await field_labels(request, engine, entity),
+        choices=await choice_labels(engine, entity, language=language),
     )
 
 
@@ -82,7 +99,7 @@ async def preview_import_file(
         entity,
         file.filename or "upload.csv",
         bytes(data),
-        labels=await field_labels(request, engine, entity),
+        reader=await _reader(request, engine, entity),
     )
     return JSONResponse(status_code=201, content=preview)
 
@@ -126,6 +143,7 @@ async def run_import_job(
         engine,
         entity,
         job_id,
+        reader=await _reader(request, engine, entity),
         column_mapping={
             str(k): (str(v) if v is not None else None) for k, v in column_mapping.items()
         },

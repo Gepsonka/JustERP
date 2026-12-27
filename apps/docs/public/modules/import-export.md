@@ -75,8 +75,11 @@ Click **Import** in any list toolbar. The wizard has four steps:
    suggests a mapping (the label in your language, the English one, or the
    field name); unmapped columns
    are skipped, and required fields without a column are flagged before
-   you can continue. A preview shows the first rows with per-row
-   validation messages.
+   you can continue. A preview shows the first rows with what is wrong in
+   them, in your language and with the field's name on your screen.
+   A choice, such as a status, is read by its name on your screen or by its
+   stored value, which exports have. Yes and no are read in your language and
+   in English.
 3. **Options** — create-only or update-existing (matched by a key such as
    `name` or another unique field); what to do with unknown keys and with
    errors (skip the row or stop the whole import); an all-or-nothing mode
@@ -86,7 +89,8 @@ Click **Import** in any list toolbar. The wizard has four steps:
    erases anything. An import cannot empty a field; do that on the record.
 4. **Result** — rows created, updated and failed. Failures never abort
    the summary: **Download error report** gives a CSV of the failed rows
-   with the original values plus `row`, `field` and `message` columns.
+   with the original values plus `row`, `field` and `message` columns; the
+   messages are in your language.
 
 The import needs the same rights as the equivalent manual edits:
 creating rows needs the `create` right, updating needs `write`, and both
