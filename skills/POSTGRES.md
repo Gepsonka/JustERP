@@ -15,9 +15,9 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Workflow
 
-1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and what they are generated from (ADR 0013): the entity YAML of a module, `erp_core.kernel.schema` and the kernel's YAML for the platform. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
+1. **Read the current schema first:** `db/migrations/`, the relevant `modules/<name>/migrations/`, and what they are generated from (ADR 0013): the definitions of a module (`definitions/*.py`, ADR 0015; some still are YAML), `erp_core.kernel.schema` and `erp_core.kernel.definitions` for the platform. Check the Postgres and extension versions available (`select version();`, `\dx`) before using newer features.
 2. **Design** the change: tables, constraints, composite tenant keys, indexes, triggers, grants. Think about tenant scoping, locking impact, and rollback.
-3. **Write a new migration file.** For a module, change the entity YAML and run `erp db revision <module> -m <what>`; for the kernel, change `erp_core.kernel.schema` (or its YAML) and run `erp db revision core -m <what>`. Then review the file. Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
+3. **Write a new migration file.** For a module, change the entity definition and run `erp db revision <module> -m <what>`; for the kernel, change `erp_core.kernel.schema` (or its definitions) and run `erp db revision core -m <what>`. Then review the file. Never edit a migration that has been applied anywhere (pre-release exception, epic #329: until the first tagged release, historical platform migrations may be edited and development databases are recreated).
 4. **Test locally:** `erp db reset --yes` (a local database only: drops, recreates and migrates it from scratch), then `erp modules install --all`, then `erp db test` (pgTAP through `pg_prove`). `erp db check` proves that generated migrations match the metadata (CI runs it). `erp db status` lists applied, pending and changed platform migrations. `pnpm lint:files sql` runs sqlfluff (Postgres dialect, `.sqlfluff`) over migrations and pgTAP tests; never reformat an applied migration to satisfy it.
 5. **Check plans** for new or changed queries with `explain (analyze, buffers)` on realistic seeded data.
 6. **Report:** migration summary, locks taken, backfill strategy, tests run, follow-ups.
@@ -69,28 +69,25 @@ Follow the `clean-code` principles. Application logic in Python belongs to `fast
 
 # Entity Tables
 
-A module's entity tables are **generated from its entity YAML** (ARCHITECTURE.md §6.3, ADR 0013): never write their `CREATE TABLE` by hand and never call a database function in a migration. Express every rule in the metadata, then run `erp db revision <module>`:
+A module's entity tables are **generated from its entity definitions** (ARCHITECTURE.md §6.3, ADR 0013): never write their `CREATE TABLE` by hand and never call a database function in a migration. Express every rule in the metadata, then run `erp db revision <module>`:
 
-```yaml
-fields:
-  - name: purpose
-    type: select
-    required: true
-    options: { choices: [Material Receipt, Material Issue, Material Transfer] } # CHECK
-  - { name: posting_date, type: date, required: true }
-  - { name: warehouse, type: link, target: inventory.Warehouse, required: true } # composite foreign key
-  - { name: total_qty, type: quantity, read_only: true, column: { default: 0 } } # NOT NULL DEFAULT 0
-checks:
-  - name: ck_stock_entry_total_qty
-    expression: total_qty >= 0
-indexes:
-  - name: ix_stock_entry_posting_date # tenant_id is always the first key
-    columns: [{ column: posting_date, descending: true }]
+```python
+class StockEntry(Entity):
+    table = "inventory.stock_entry"
+
+    purpose = Select("Receipt", "Issue", "Transfer", required=True)  # CHECK
+    posting_date = Date(required=True)
+    warehouse = Link("inventory.Warehouse", required=True)  # composite foreign key
+    total_qty = Quantity(read_only=True, column=Stored(default=0))  # NOT NULL DEFAULT 0
+
+    checks = {"ck_stock_entry_total_qty": "total_qty >= 0"}
+    # tenant_id is always the first key
+    indexes = [Index("ix_stock_entry_posting_date", descending("posting_date"))]
 ```
 
 - **Review the generated file.** A rename appears as a drop plus an add, a new `NOT NULL` column needs its rows filled, a type change may need `USING`: finish those by hand, remove the `REVIEW` comment, then run `erp db check` (it fails while the comment is there).
 - **A construct the metadata cannot express** needs a new metadata key in `erp_core.schema.compiler`, not a hand-written statement: the drift check refuses what the metadata does not know.
-- **A column no user may see** goes under the entity's `internal_columns`; a table without an entity is declared in `metadata/tables/<name>.yaml`. A `ledger` block generates its posting links and balance table. No module writes `CREATE TABLE` by hand.
+- **A column no user may see** goes under the entity's `internal_columns`; a table without an entity is a `Table` class next to the entities. A `ledger` block generates its posting links and balance table. No module writes `CREATE TABLE` by hand.
 - **Kernel tables** are SQLAlchemy Core tables in `erp_core.kernel.schema`, one file per Postgres schema. Never repeat their columns: the write layer's table is `kernel_table("core.role")` (`erp_core.kernel.schema.writes`), or a name from `erp_core.tables`. Partitions, seed rows, extensions and privileges cannot be defined there; write them in a file of their own that starts with `-- HAND-WRITTEN:` and says why.
 - **A table in a test** that belongs to no module: `erp_core.testing.schema.create_entity_table(connection, "t99", "widget")`.
 - **Times come from Python** (`NOW` in the write layer), not from a `now()` default. Numbers are checked against NaN and Infinity by the compiler.

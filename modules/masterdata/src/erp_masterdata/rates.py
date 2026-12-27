@@ -49,7 +49,7 @@ CURRENCY_RATE: Final = Table(
 )
 _PAIR_AND_DAY: Final = ("from_currency", "to_currency", "rate_date")
 
-#: Naming series of ``metadata/entities/currency_rate.yaml``.
+#: Naming series of the entity ``CurrencyRate``.
 RATE_SERIES: Final = "FX-.YYYY.-.#####"
 
 

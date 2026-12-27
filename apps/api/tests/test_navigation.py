@@ -328,8 +328,8 @@ async def test_own_page_replaces_the_automatic_row_of_its_entity(
 def test_every_emitted_navigation_section_has_a_hungarian_label() -> None:
     from pathlib import Path
 
-    import yaml
     from erp_api.navigation import _nav_section
+    from erp_core.definitions.loader import load_definitions, module_folders
     from erp_core.kernel.navigation import KERNEL_NAVIGATION
     from erp_core.modules.discovery import load_repo_manifests
 
@@ -345,13 +345,9 @@ def test_every_emitted_navigation_section_has_a_hungarian_label() -> None:
             emitted.add(str(entry.section or title))
             if entry.entity:
                 listed.add(entry.entity)
-        entities = root / "modules" / name / "metadata" / "entities"
-        for path in sorted(entities.glob("*.yaml")):
-            data = yaml.safe_load(path.read_text(encoding="utf-8"))
-            if not isinstance(data, dict) or data.get("is_child"):
-                continue
-            entity = data.get("entity")
-            if isinstance(entity, str) and f"{name}.{entity}" not in listed:
+        for shipped in load_definitions(module_folders(name, root / "modules" / name)).entities:
+            is_child = shipped.definition.to_json().get("is_child", False)
+            if not is_child and shipped.definition.key not in listed:
                 emitted.add(title)
     # CRM is an acronym, identical in Hungarian; every other heading must
     # differ from its English source text.

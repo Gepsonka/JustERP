@@ -10,7 +10,7 @@ import json
 from pathlib import Path
 from typing import Any
 
-import yaml
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.metadata.sync import load_module_metadata
 from erp_core.modules.manifest import load_manifest
 from erp_printing.prints import FAILURE_REASONS
@@ -130,9 +130,12 @@ def test_view_stable_ids() -> None:
 def test_every_failure_reason_is_a_choice_and_has_a_text() -> None:
     """One list in the code; the metadata and the texts follow it."""
     reasons = set(FAILURE_REASONS)
-    job = yaml.safe_load((MODULE_DIR / "metadata/entities/print_job.yaml").read_text())
-    batch = yaml.safe_load((MODULE_DIR / "metadata/tables/print_batch.yaml").read_text())
-    for source in (job, batch):
+    shipped = load_definitions(module_folders("printing", MODULE_DIR))
+    described = {
+        item.definition.key: item.definition.to_json()
+        for item in (*shipped.entities, *shipped.tables)
+    }
+    for source in (described["printing.PrintJob"], described["printing.print_batch"]):
         assert _choices_of(source, "error") == reasons
     prefix = "printing.jobs.error."
     for catalog in sorted((MODULE_DIR / "src/erp_printing/i18n").glob("*.json")):
