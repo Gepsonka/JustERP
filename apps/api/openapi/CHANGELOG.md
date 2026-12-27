@@ -39,8 +39,11 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
-- `GET /api/v1/resource/{entity}/{document_id}/rights` answers `{"write": …}`:
-  whether the caller may change this record, by roles, shares and record rules
+- `GET /api/v1/resource/{entity}/{document_id}/rights` answers
+  `{"write": …, "read_only_fields": […]}`: whether the caller may change this
+  record, by roles, shares and record rules, and which fields they read but may
+  not change, by their permission level; a row column is `lines.rate` (issue #538).
+- Entity metadata has `caller_read_only_fields`: the same fields for a new record
   (issue #538).
 - In entity metadata, the states and transitions of `workflow` have a `label`
   where the caller's language has another word for the `name`. Documents and

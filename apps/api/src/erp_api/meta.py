@@ -23,6 +23,7 @@ from erp_core.metadata.compiler import CompiledEntity, CompiledView, get_compile
 from erp_core.permissions import (
     PermissionBundle,
     PermissionStore,
+    fillable_fields,
     forbidden,
     readable_fields,
     require_module_allowed,
@@ -34,6 +35,7 @@ from fastapi.routing import APIRouter
 
 from erp_api.i18n import caller_language, fetch_string_overrides
 from erp_api.ratelimit import require_rate_limit
+from erp_api.resource.compiled import read_only_names
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 
@@ -114,8 +116,22 @@ async def _compiled_for_request(
         )
     )
     localized["caller_rights"] = rights
-    # A service account has no roles: what it may see and do tells the versions apart.
-    caller = sorted(ctx.roles) if ctx.account is None else [*sorted(allowed), str(rights)]
+    read_only = await read_only_names(
+        tx,
+        store,
+        roles=ctx.roles,
+        compiled=document,
+        readable=allowed,
+        writable=fillable_fields(
+            bundle,
+            roles=ctx.roles,
+            entity_key=entity,
+            fields=[(item.name, item.permlevel) for item in document.fields],
+        ),
+    )
+    localized["caller_read_only_fields"] = read_only
+    # Not the roles alone: a role can gain or lose a right.
+    caller = [*sorted(ctx.roles), *sorted(allowed), str(rights), str(read_only)]
     roles_suffix = hashlib.sha256(",".join(caller).encode()).hexdigest()[:8]
     return localized, f"{etag}.{roles_suffix}.{language}", language
 

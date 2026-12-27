@@ -13,7 +13,7 @@ from erp_core.data import NOW, In, Increment, delete_where, insert_many, raw_wri
 from erp_core.db import EngineConnection
 from erp_core.engine import EngineHandle
 from erp_core.metadata.compiler import get_compiled_entity
-from erp_core.permissions import granted_permlevels, writable_fields
+from erp_core.permissions import granted_permlevels
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec, get_write_spec
 from erp_api.resource.common import (
@@ -35,6 +35,7 @@ from erp_api.resource.compiled import (
     _strip_unreadable,
     entity_table,
     level0_field_names,
+    row_writable_names,
     shared_document_ids,
 )
 from erp_api.resource.emptying import (
@@ -246,13 +247,9 @@ async def _prepare_child_rows(
         child_grants = await _bundle_for(engine, child_key)
         child_levels = _field_levels(child_bundle.entity)
         # Where an account may create a document, it may write the rows that come with it.
-        child_writable = set(
-            writable_fields(
-                child_grants, roles=engine.roles, entity_key=child_key, fields=child_levels
-            )
+        child_writable = row_writable_names(
+            child_bundle.entity, child_grants, roles=engine.roles, shared=shared
         )
-        if shared:
-            child_writable |= level0_field_names(child_bundle.entity)
         incoming = raw[field_name]
         if incoming is None:
             refuse_empty(parent_spec, {field_name} & parent_spec.required)

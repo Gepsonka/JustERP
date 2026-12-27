@@ -406,6 +406,9 @@ class CompiledEntity(BaseModel):
     #: still enforces record rules, shares and ``if_owner`` per request.
     #: ``None`` on documents compiled without a request context.
     caller_rights: dict[str, bool] | None = None
+    #: Fields the caller reads but may not fill in on a new document, by their
+    #: level (issue #538); a column of a table field as ``lines.rate``.
+    caller_read_only_fields: list[str] | None = None
 
 
 def _coerce_json(value: Any) -> Any:

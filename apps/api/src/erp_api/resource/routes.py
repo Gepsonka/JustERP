@@ -311,6 +311,9 @@ class DocumentRights(BaseModel):
     """What the caller may do with one document."""
 
     write: bool
+    read_only_fields: list[str]
+    """Fields the caller reads but may not change, by their level; a column of a
+    table field as ``lines.rate``."""
 
 
 @router.get(
@@ -324,7 +327,7 @@ async def get_resource_rights(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> DocumentRights:
-    """Whether the caller may change this document (issue #538).
+    """Whether the caller may change this document, and which fields not (issue #538).
 
     The API answers as the document's PATCH would: by roles, shares and record
     rules. The state of a document can forbid a change all the same.
@@ -334,7 +337,7 @@ async def get_resource_rights(
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
     rights = await document_rights(_engine(ctx, tx, registries), entity, wanted)
-    return DocumentRights(**rights)
+    return DocumentRights(write=rights.write, read_only_fields=rights.read_only_fields)
 
 
 @router.get(

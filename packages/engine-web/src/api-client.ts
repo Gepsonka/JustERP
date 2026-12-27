@@ -150,6 +150,8 @@ export interface RequestOptions {
 /** Answer of `GET /api/v1/resource/{entity}/{id}/rights`. */
 export interface DocumentRights {
   write: boolean;
+  /** Fields the caller reads but may not change, by their level; a column as `lines.rate`. */
+  read_only_fields: string[];
 }
 
 export interface WriteOptions {

@@ -599,6 +599,20 @@
         "additionalProperties": false,
         "description": "The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5).",
         "properties": {
+          "caller_read_only_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Read Only Fields"
+          },
           "caller_rights": {
             "anyOf": [
               {
@@ -1616,13 +1630,21 @@
       "DocumentRights": {
         "description": "What the caller may do with one document.",
         "properties": {
+          "read_only_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Read Only Fields",
+            "type": "array"
+          },
           "write": {
             "title": "Write",
             "type": "boolean"
           }
         },
         "required": [
-          "write"
+          "write",
+          "read_only_fields"
         ],
         "title": "DocumentRights",
         "type": "object"
@@ -20049,7 +20071,7 @@
     },
     "/api/v1/resource/{entity}/{document_id}/rights": {
       "get": {
-        "description": "Whether the caller may change this document (issue #538).\n\nThe API answers as the document's PATCH would: by roles, shares and record\nrules. The state of a document can forbid a change all the same.",
+        "description": "Whether the caller may change this document, and which fields not (issue #538).\n\nThe API answers as the document's PATCH would: by roles, shares and record\nrules. The state of a document can forbid a change all the same.",
         "operationId": "get_resource_rights_api_v1_resource__entity___document_id__rights_get",
         "parameters": [
           {
