@@ -98,18 +98,31 @@ def test_module_provides_render_feature_and_routes() -> None:
         def register(self, entity_key: str, event: str, fn: object) -> None:
             hooks.append((entity_key, event))
 
+    offered: list[object] = []
+
     class Ctx:
         routers = Routers()
         jobs = Jobs()
         features = provided
 
+        class files:  # noqa: N801 the name of the attribute
+            @staticmethod
+            def provide(source: object) -> None:
+                offered.append(source)
+
     Ctx.services = services  # type: ignore[attr-defined]
     Ctx.hooks = Hooks()  # type: ignore[attr-defined]
     module.register(Ctx())  # type: ignore[arg-type]
+    assert len(offered) == 1  # For the page "My files".
     assert len(registrations) == 1
     assert len(handlers) == 2
-    # The generic record API checks the templates of a format too.
-    assert hooks == [("printing.PrintFormat", "validate")]
+    # The generic record API checks the templates of a format too, and writes no jobs.
+    assert hooks == [
+        ("printing.PrintFormat", "validate"),
+        ("printing.PrintJob", "before_insert"),
+        ("printing.PrintJob", "before_update"),
+        ("printing.PrintJob", "before_delete"),
+    ]
     assert provided.provided == ["printing.render", "printing.end_waiting", "printing.formats"]
     # Other modules seed their default formats through this service.
     assert hasattr(services.provided["printing.formats"], "ensure_defaults")

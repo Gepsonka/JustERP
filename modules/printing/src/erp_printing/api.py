@@ -1119,6 +1119,8 @@ async def render_document(
             PRINT_JOB,
             {
                 **same,
+                # The record API shows a job to its owner.
+                "owner_id": UUID(ctx.user_id),
                 "name": f"PRINTJOB-{body.document_id.hex[:8]}-{uuid.uuid4().hex}",
                 "status": "queued",
             },

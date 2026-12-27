@@ -21,10 +21,9 @@ fields:
     label: Document ID
     required: true
     read_only: true
-    # Who-printed-what is sensitive (issue #274): the generic read API has
-    # no per-row owner rule, so the identifying and diagnostic fields sit at
-    # permlevel 1, granted to Tenant Admin only. `status` stays level 0 so
-    # every role keeps its list-view badge.
+    # Who-printed-what is sensitive (issue #274): members read only their own
+    # jobs, and the identifying and diagnostic fields sit at permlevel 1,
+    # granted to Tenant Admin only.
     permlevel: 1
     column: { type: uuid } # no link: `entity_key` names the entity
 
@@ -90,6 +89,11 @@ checks:
     expression: pdf_size IS NULL OR pdf_size >= 0
 
 indexes:
+  - name: ix_print_job_requester
+    columns:
+      - requested_by
+      - { column: created_at, descending: true }
+      - { column: id, descending: true }
   # A repeated request of one person reuses the live job; after a failure, or
   # when the person may read other fields by now, it starts a new one.
   - name: uq_print_job_idempotent

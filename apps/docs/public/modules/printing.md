@@ -60,7 +60,11 @@ both `read` and `print` on the record; without them there is no Print
 button. A link to another tenant's
 document reads as not found. Every queued print writes the print log
 (Administration / Print Log, Tenant Admin): who printed which document,
-with which format and version, as PDF or HTML.
+with which format and version, as PDF or HTML. Everybody else can read only
+their own print jobs through the API, and nobody can create, change or delete
+one there.
+
+You find your finished prints later under [My files](../my-files.md).
 
 A finished file is for the person who printed it, and for Tenant Admins. When
 you ask for it later, your rights are checked again: after you lose access to
@@ -102,7 +106,7 @@ Select rows in a list and choose **Print** in the bar that appears. The window
 previews the first of them. Choose the format and what to download: one PDF
 with all documents, or a ZIP file with one PDF each. The print goes on when you
 clear the selection or open another page: the file downloads when it is ready,
-and a message says so, or why it failed. A PDF in the ZIP looks like
+and a message says so, or why it failed. A notice in your language, which leads to [My files](../my-files.md), tells you too when the notifications module is on. A PDF in the ZIP looks like
 the print of that document alone, in the same language and with its own header
 and footer; a combined PDF has the header and footer of its first document. The
 window counts the
