@@ -1,6 +1,7 @@
-"""Report files that filter or sort by linked records they do not show (issue #512).
+"""Report files that filter, sort or group by linked records (issues #512, #524).
 
-Which rows are in such a file tells about the linked records. ``t99.Widget``
+Which rows are in such a file tells about the linked records, and a group is
+called by the title of one. ``t99.Widget``
 links to ``t99.Node`` here, and that to ``t99.Gauge``.
 """
 
@@ -29,7 +30,7 @@ from scratch import (
     make_node,
     unlink_widgets,
 )
-from test_reporting_runs import RUNS, _can_download, _finished_run, _request
+from test_reporting_runs import RUNS, _can_download, _file_of, _finished_run, _request
 
 pytestmark = pytest.mark.db
 
@@ -59,6 +60,7 @@ async def linked(seed: dict[str, Any]) -> AsyncIterator[asyncpg.Connection]:
     try:
         await ensure_node(admin)
         await ensure_gauge(admin)
+        await admin.execute("UPDATE meta.entity SET title_field = 'title' WHERE key = $1", NODE)
         await link_widgets(admin, tenant_id)
         invalidate_all_cached()
         node_id = await make_node(admin, tenant_id, "North")
@@ -189,3 +191,69 @@ async def test_searching_by_a_record_type_needs_no_right_to_export_it(
         {"kind": "export", "format": "csv", **_order(by_title, "widget_name", "node.title")},
     )
     assert shown.status_code == 403, shown.text
+
+
+#: Grouped by the link: the file shows the titles of the nodes. Its ``fields``
+#: are left over from before it was grouped, and no part of the file.
+BY_NODE = {"group_by": "node", "measures": [{"measure": "count"}]}
+
+
+@pytest.mark.parametrize("loss", ["read", "export", "rule", "title"])
+async def test_a_file_grouped_by_a_link_is_gone_with_the_names_it_shows(
+    seed: dict[str, Any], linked: asyncpg.Connection, loss: str
+) -> None:
+    tenant_id: UUID = seed["tenant_a"]["tenant_id"]
+    app = app_for(seed["tenant_a"])
+    run_id = await _finished_run(linked, app, tenant_id, _order(BY_NODE))
+    # A grouped report isn't sorted by its left-over ``sort``.
+    by_status = _order({"group_by": "status", "sort": "node.title"})
+    plain = await _finished_run(linked, app, tenant_id, by_status)
+    assert await _can_download(app, run_id)
+    if loss == "rule":
+        hides_north = {"field": "title", "op": "!=", "value": "North"}
+        await add_record_rule(linked, roles=["Tenant Admin"], filter=hides_north, entity=NODE)
+    elif loss == "title":
+        await linked.execute(
+            "UPDATE meta.field SET permlevel = 2 WHERE entity_key = $1 AND fieldname = 'title'",
+            NODE,
+        )
+    else:
+        await linked.execute(
+            f"UPDATE meta.permission SET can_{loss} = FALSE WHERE entity_key = $1",  # noqa: S608
+            NODE,
+        )
+    invalidate_all_cached()
+    assert not await _can_download(app, run_id)
+    assert await _can_download(app, plain)
+    if loss == "title":  # Written now, it shows no title to lose.
+        again = await _finished_run(linked, app, tenant_id, _order(BY_NODE))
+        assert await _can_download(app, again)
+
+
+async def test_a_link_in_a_plain_table_shows_no_name_to_lose(
+    seed: dict[str, Any], linked: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    definition = {"fields": ["widget_name", "node"], "limit": 50}
+    node_id = await linked.fetchval("SELECT id::text FROM t99.node")
+    file = await _file_of(monkeypatch, seed["tenant_a"], definition, "csv")
+    assert file.cells[1:] == [["Acme", node_id]]
+
+
+async def test_grouping_by_a_link_needs_the_right_to_export_what_it_names(
+    seed: dict[str, Any], linked: asyncpg.Connection
+) -> None:
+    await linked.execute(
+        "UPDATE meta.permission SET can_export = FALSE WHERE entity_key = $1", NODE
+    )
+    invalidate_all_cached()
+    app = app_for(seed["tenant_a"])
+
+    async def _ordered(search: dict[str, Any], *fields: str) -> int:
+        body = {"kind": "export", "format": "csv", **_order(search, *fields)}
+        return (await _request(app, "POST", RUNS, body)).status_code
+
+    assert await _ordered(BY_NODE) == 403
+    # Not shown, so not asked for.
+    left_over = {"group_by": "status", "sort": "node.title"}
+    assert await _ordered(left_over, "widget_name", "node.title") == 202
+    assert await _ordered({}, "widget_name", "node.title") == 403

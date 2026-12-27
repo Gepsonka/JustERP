@@ -107,5 +107,16 @@
   "reporting.ReportRun.fields.result_size.label": "Result size",
   "reporting.ReportRun.fields.total_rows.label": "Total rows",
   "reporting.ReportRun.fields.error.label": "Error",
-  "reporting.nav.section.reporting": "Reporting"
+  "reporting.nav.section.reporting": "Reporting",
+  "reporting.groups.not_set": "Not set",
+  "reporting.groups.other": "Other",
+  "reporting.groups.week": "Week of {start}",
+  "reporting.groups.yes": "Yes",
+  "reporting.groups.no": "No",
+  "reporting.runs.no_table": "This report has no table to write into a file.",
+  "reporting.runs.notice.cut_off": "It has {shown} of {total} records.",
+  "reporting.table.cut_off": "{shown, number} of {total, number} records",
+  "reporting.viewer.export_cut_off": "The file has {shown, number} of {total, number} records.",
+  "reporting.builder.limit_hint": "200 on the screen, all in the file",
+  "reporting.files.failed": "The report could not be made. Try again, or ask an administrator if it happens again."
 }
