@@ -75,6 +75,7 @@ Surface:
 - **files of records** (since 1.14.0) — :mod:`erp_core.sdk.files`: what the
   caller may take away as a file, cells that are safe in a spreadsheet, and
   how an anonymization finds the files;
+- **many documents at once** (since 1.15.0) — :func:`read_documents`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -86,7 +87,7 @@ unit tests swap the documents half for the in-memory double in
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from erp_core import errors
@@ -219,6 +220,7 @@ __all__ = [
     "queue_send",
     "raw_write",
     "read_document",
+    "read_documents",
     "register_document_rules",
     "reject_singleton_resource",
     "submit_document",
@@ -232,7 +234,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.14.0"
+SDK_VERSION = "1.15.0"
 
 
 # ---------------------------------------------------------------------------
@@ -248,6 +250,26 @@ async def read_document(
     query parameter (dot paths allowed).
     """
     return await document_backend().read_document(engine, entity_key, document_id, fields=fields)
+
+
+async def read_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    document_ids: Sequence[UUID],
+    *,
+    max_rows: int | None = None,
+) -> list[dict[str, Any]]:
+    """Read documents the caller may see together, in the order of ``document_ids``.
+
+    As :func:`read_document` for each, table rows included, but in a few queries
+    however many there are. An id given twice is read once. All or none: the
+    first one that cannot be read raises what reading it alone would. More table
+    rows than ``max_rows`` in all are a ``ValidationError`` with the code
+    ``too_many_rows``. Since 1.15.0.
+    """
+    return await document_backend().read_documents(
+        engine, entity_key, document_ids, max_rows=max_rows
+    )
 
 
 async def list_documents(

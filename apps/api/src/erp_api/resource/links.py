@@ -151,7 +151,7 @@ async def _child_link_existing(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
         bundle=child_bundle,
-        parent_id=parent_id,
+        parent_ids=[parent_id],
         parent_field=parent_field,
     )
     existing: dict[UUID, dict[str, Any]] = {}

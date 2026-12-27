@@ -112,7 +112,7 @@ async def _stored_rows(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
         bundle=child,
-        parent_id=UUID(str(current["id"])),
+        parent_ids=[UUID(str(current["id"]))],
         parent_field=table_field,
     )
     return {row["id"]: _row_to_document(row) for row in rows}

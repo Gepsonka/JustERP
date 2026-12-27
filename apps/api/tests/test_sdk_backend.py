@@ -118,6 +118,12 @@ DOC_ID = UUID("00000000-0000-4000-8000-000000000347")
             lambda engine: ((engine, "t.W", DOC_ID), {"fields": "a"}),
         ),
         (
+            "read_documents",
+            (read, "read_documents"),
+            lambda engine: sdk.read_documents(engine, "t.W", [DOC_ID], max_rows=9),
+            lambda engine: ((engine, "t.W", [DOC_ID]), {"max_rows": 9}),
+        ),
+        (
             "list_documents",
             (read, "list_documents"),
             lambda engine: sdk.list_documents(engine, "t.W", filters="{}", limit=5, cursor="c"),

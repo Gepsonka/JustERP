@@ -95,6 +95,17 @@ class ApiEngineBackend(EngineBackend):
         return await read.read_document(engine, entity_key, document_id, fields=fields)
 
     @override
+    async def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> list[dict[str, Any]]:
+        return await read.read_documents(engine, entity_key, document_ids, max_rows=max_rows)
+
+    @override
     async def list_documents(
         self,
         engine: EngineHandle,

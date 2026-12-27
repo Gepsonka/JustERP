@@ -6,6 +6,7 @@ import base64
 import binascii
 import json
 import logging
+from collections.abc import Sequence
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any
@@ -106,40 +107,76 @@ async def read_document(
     fields: str | None = None,
 ) -> dict[str, Any]:
     """Load one document; 403 without any read grant, 404 when hidden."""
+    bundle, [document] = await _read_together(engine, entity_key, [document_id], max_rows=None)
+    return _apply_get_field_selection(document, bundle.spec, fields=fields)
+
+
+async def read_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    document_ids: Sequence[UUID],
+    *,
+    max_rows: int | None = None,
+) -> list[dict[str, Any]]:
+    """Load documents with their table rows, in the order asked for, in a few queries.
+
+    All or none: the first one the caller may not read is the error of reading
+    it alone (403 without any read grant, 404 when hidden). More than
+    ``max_rows`` table rows in all are a ``ValidationError`` with the code
+    ``too_many_rows``, raised without reading the rest of them.
+    """
+    _, documents = await _read_together(engine, entity_key, document_ids, max_rows=max_rows)
+    return documents
+
+
+async def _read_together(
+    engine: EngineHandle, entity_key: str, document_ids: Sequence[UUID], *, max_rows: int | None
+) -> tuple[CompiledRequest, list[dict[str, Any]]]:
+    """:func:`read_documents`, with the compiled entity they were read by."""
+    wanted = list(dict.fromkeys(document_ids))
     bundle, select_list = await _read_spec(engine.tx, engine.tenant_id, entity_key)
     grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(
-        grants, engine=engine, entity_key=entity_key, right="read", document_id=document_id
-    )
+    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
     clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
     query = (
         f"SELECT {select_list} FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
+        " WHERE id = ANY($1::uuid[]) AND tenant_id = $2 AND deleted_at IS NULL"
     )
-    params: list[Any] = [document_id, engine.tenant_id, *extra]
     if clause is not None:
         query += f" AND {clause}"
-    row = await engine.tx.connection.fetchrow(query, *params)
-    if row is None:
+    rows = {
+        row["id"]: row
+        for row in await engine.tx.connection.fetch(query, wanted, engine.tenant_id, *extra)
+    }
+    hidden = next((item for item in wanted if item not in rows), None)
+    if hidden is not None:
+        # Whoever reads by shares alone has no grant on this one at all.
+        await _ensure_any_grant(
+            grants, engine=engine, entity_key=entity_key, right="read", document_id=hidden
+        )
         raise errors.NotFound(
-            f"Unknown {entity_key} document {document_id}",
+            f"Unknown {entity_key} document {hidden}",
             code="not_found",
             params={"entity": entity_key},
         )
-    readable = _readable_names(
+    by_role = _readable_names(
         grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
     )
     if bundle.spec.is_child:
-        readable |= set(CHILD_LINK_COLUMNS)
-    if str(row[_shared_by(bundle.spec)]) in await shared_document_ids(
-        engine, entity_key=entity_key
-    ):
-        readable |= level0_field_names(bundle.entity)
-    document = _strip_unreadable(_row_to_document(row), readable=readable)
-    document = await _attach_child_tables(engine, bundle, document, readable=readable)
+        by_role |= set(CHILD_LINK_COLUMNS)
+    by_share = by_role | level0_field_names(bundle.entity)
+    shared_ids = await shared_document_ids(engine, entity_key=entity_key)
+    readable: dict[str, set[str]] = {}
+    documents = []
+    for item in wanted:
+        row = rows[item]
+        names = by_share if str(row[_shared_by(bundle.spec)]) in shared_ids else by_role
+        readable[str(item)] = names
+        documents.append(_strip_unreadable(_row_to_document(row), readable=names))
+    await _attach_child_tables(engine, bundle, documents, readable=readable, max_rows=max_rows)
     # Virtual attachment/image values (§20): id lists and single ids.
-    document = await attach_attachment_fields(engine, bundle, document, readable=readable)
-    return _apply_get_field_selection(document, bundle.spec, fields=fields)
+    await attach_attachment_fields(engine, bundle, documents, readable=readable)
+    return bundle, documents
 
 
 def _escape_like(value: str) -> str:

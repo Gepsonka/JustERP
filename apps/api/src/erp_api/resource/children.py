@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping, Sequence
 from typing import Any
 from uuid import UUID
 
@@ -271,10 +272,11 @@ async def _load_child_rows(
     *,
     tenant_id: UUID,
     bundle: CompiledRequest,
-    parent_id: UUID,
+    parent_ids: Sequence[UUID],
     parent_field: str,
+    limit: int | None = None,
 ) -> list[Any]:
-    """Load stored child rows for one parent field, in ``idx`` order (§6.2)."""
+    """Load stored child rows of one table field, those of each parent in ``idx`` order (§6.2)."""
     names = [
         "custom",
         *(name for name in READABLE_STANDARD_FIELDS if name != "deleted_at"),
@@ -286,11 +288,12 @@ async def _load_child_rows(
     )
     rows: list[Any] = await connection.fetch(
         f"SELECT {select_list} FROM {_qualified(bundle)}"
-        " WHERE tenant_id = $1 AND parent_id = $2 AND parent_field = $3"
-        ' AND deleted_at IS NULL ORDER BY "idx" ASC, "id" ASC',
+        " WHERE tenant_id = $1 AND parent_id = ANY($2::uuid[]) AND parent_field = $3"
+        ' AND deleted_at IS NULL ORDER BY "idx" ASC, "id" ASC LIMIT $4',
         tenant_id,
-        parent_id,
+        list(parent_ids),
         parent_field,
+        limit,
     )
     return rows
 
@@ -298,27 +301,46 @@ async def _load_child_rows(
 async def _attach_child_tables(
     engine: EngineHandle,
     bundle: CompiledRequest,
-    document: dict[str, Any],
+    documents: Sequence[dict[str, Any]],
     *,
-    readable: set[str],
-) -> dict[str, Any]:
-    """Embed child tables into a parent document, ordered by ``idx`` (§12)."""
+    readable: Mapping[str, set[str]],
+    max_rows: int | None = None,
+) -> None:
+    """Embed the child tables into parent documents, ordered by ``idx`` (§12).
+
+    ``readable`` has the fields the caller sees of each document, by its id: a
+    share may open more of one than of the next. More than ``max_rows`` rows in
+    all are refused before they are read.
+    """
     targets = bundle.spec.child_targets
-    if not targets:
-        return document
-    parent_id = UUID(str(document["id"]))
-    shared = str(parent_id) in await shared_document_ids(engine, entity_key=bundle.entity.key)
+    if not targets or not documents:
+        return
+    shared_ids = await shared_document_ids(engine, entity_key=bundle.entity.key)
+    left = max_rows
     for field_name, child_key in targets.items():
-        if field_name not in readable:
+        parents = {
+            str(document["id"]): document
+            for document in documents
+            if field_name in readable[str(document["id"])]
+        }
+        if not parents:
             continue
         child_bundle = await _child_request(engine, child_key)
         stored = await _load_child_rows(
             engine.tx.connection,
             tenant_id=engine.tenant_id,
             bundle=child_bundle,
-            parent_id=parent_id,
+            parent_ids=[UUID(parent_id) for parent_id in parents],
             parent_field=field_name,
+            limit=None if left is None else left + 1,
         )
+        if left is not None:
+            left -= len(stored)
+            if left < 0:
+                raise errors.ValidationError(
+                    f"These {bundle.entity.key} documents have more than {max_rows} rows",
+                    code="too_many_rows",
+                )
         grants = await _bundle_for(engine, child_key)
         child_readable = _readable_names(
             grants,
@@ -327,12 +349,18 @@ async def _attach_child_tables(
             spec=child_bundle.spec,
             compiled=child_bundle.entity,
         ) | set(CHILD_LINK_COLUMNS)
-        if shared:  # A share shows the base fields of the rows as well.
-            child_readable |= level0_field_names(child_bundle.entity)
-        document[field_name] = [
-            _strip_unreadable(_row_to_document(item), readable=child_readable) for item in stored
-        ]
-    return document
+        # A share shows the base fields of the rows as well.
+        shared_readable = child_readable | level0_field_names(child_bundle.entity)
+        for document in parents.values():
+            document[field_name] = []
+        for row in stored:
+            parent_id = str(row["parent_id"])
+            parents[parent_id][field_name].append(
+                _strip_unreadable(
+                    _row_to_document(row),
+                    readable=shared_readable if parent_id in shared_ids else child_readable,
+                )
+            )
 
 
 async def _insert_child_rows(
@@ -420,7 +448,7 @@ async def _save_child_diff(
         engine.tx.connection,
         tenant_id=engine.tenant_id,
         bundle=child_bundle,
-        parent_id=parent_id,
+        parent_ids=[parent_id],
         parent_field=field_name,
     )
     stored_rows = {row["id"]: row for row in current}

@@ -176,6 +176,17 @@ class DocumentBackend(Protocol):
         """Read one visible document (``NotFound`` when absent or hidden)."""
         ...
 
+    async def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> list[dict[str, Any]]:
+        """Read visible documents together, all or none."""
+        ...
+
     async def list_documents(
         self,
         engine: EngineHandle,
