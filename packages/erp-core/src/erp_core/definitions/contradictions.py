@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Iterator, Mapping
 from datetime import date, datetime, time
 from typing import Any, Final
@@ -10,8 +11,18 @@ from erp_core.definitions.model import Problem
 
 __all__ = ["repeated_names", "unfit_defaults", "unknown_fields"]
 
+#: Python also reads 20261231 and 2026-W53-4, which no form shows.
+_DAY: Final = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
+
+
+def _day(text: str) -> date:
+    if _DAY.fullmatch(text) is None:
+        raise ValueError("another way to write a day")
+    return date.fromisoformat(text)
+
+
 _FROM_ISO: Final = {
-    "date": (date.fromisoformat, "a day (2026-12-31)"),
+    "date": (_day, "a day (2026-12-31)"),
     "datetime": (datetime.fromisoformat, "a moment (2026-12-31T08:00:00Z)"),
     "time": (time.fromisoformat, "a time (08:00)"),
 }

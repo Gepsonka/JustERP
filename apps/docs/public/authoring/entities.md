@@ -177,8 +177,12 @@ A definition file may import `erp_core.definitions` and its neighbours
 (`from .customer import KINDS`). It holds classes, plain values and comprehensions
 over values in the same file. Everything else is refused when the file is loaded, because a
 definition must be the same on every machine: conditions, functions, builtins, every other
-import (also of a subfolder), names that are given twice, and anything but text and
+import, names that are given twice, and anything but text and
 numbers in an f-string. Logic belongs in [hooks and controllers](../extensions/index.md).
+
+Two mistakes would otherwise lose something without a word, so they are errors too: a value
+outside a class that no file uses, such as a field that lost its indentation, and a Python file
+in a subfolder, which nothing reads.
 
 ## A module that still has YAML
 

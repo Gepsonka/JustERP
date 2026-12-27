@@ -64,6 +64,8 @@ def _length(node: object) -> int:
 
 
 def _problem(node: object) -> str | None:
+    if not isinstance(node, dict | list | str | int | float | None):
+        return f"must be JSON, got a {type(node).__name__}"
     if isinstance(node, str) and _UNSTORABLE.search(node):
         return "holds a character that cannot be stored (NUL or half of a surrogate pair)"
     if isinstance(node, float) and not math.isfinite(node):

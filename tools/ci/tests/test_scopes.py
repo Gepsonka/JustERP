@@ -224,6 +224,12 @@ def test_a_shipped_label_runs_the_checks_that_draw_it() -> None:
     assert "module-labels" not in run("modules/inventory/metadata/entities/item.yaml")
 
 
+def test_shipped_rights_run_the_check_that_everybody_can_print() -> None:
+    assert "module-printing" in run("modules/purchasing/metadata/permissions.yaml")
+    assert "module-printing" in run("modules/purchasing/metadata/entities/supplier.yaml")
+    assert "module-printing" not in run("modules/purchasing/metadata/views/supplier.yaml")
+
+
 def test_module_backend_detected_from_pyproject(tmp_path: Path) -> None:
     (tmp_path / "modules" / "plain").mkdir(parents=True)
     (tmp_path / "modules" / "plain" / "module.yaml").write_text("name: plain\n")

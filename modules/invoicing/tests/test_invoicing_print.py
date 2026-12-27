@@ -98,9 +98,10 @@ async def printing_tenant(
 
 async def _page(app: Any, entity: str, document_id: str) -> str:
     """The page the shipped format makes for the person signed in to ``app``."""
-    listed = await api_request(app, "GET", FORMATS, params={"entity": entity})
-    assert listed.status_code == 200, listed.text
-    [shipped] = listed.json()
+    about = {"entity": entity, "document_id": document_id}
+    offered = await api_request(app, "GET", f"{FORMATS}/choices", params=about)
+    assert offered.status_code == 200, offered.text
+    [shipped] = offered.json()
     response = await api_request(
         app,
         "POST",
@@ -357,7 +358,7 @@ async def test_hidden_fields_stay_hidden(printing_tenant: dict[str, Any]) -> Non
     """A format prints what its reader may see: by field level, in the lines too."""
     admin_app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
     invoice = await seed_invoice(admin_app, SALES_INVOICE, lines=LINES, tax_number="SECRET-1")
-    clerk_app = app_for(printing_tenant["users"]["clerk"], ("Invoicing User", "All"))
+    clerk_app = app_for(printing_tenant["users"]["clerk"], ("Invoicing User",))
     hidden = [
         (SALES_INVOICE, "tax_number"),
         (SALES_INVOICE, "grand_total"),

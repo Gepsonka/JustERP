@@ -389,6 +389,11 @@ def _nested(levels: int) -> Any:
         ({"fields": _field()["fields"] * (MAX_PARTS + 1)}, "fields: has more than 500 entries"),
         ({"search_fields": ["name", "gone"]}, "search_fields/1: there is no field 'gone'"),
         (_field(type="date", default="soon"), r"default: must be a day \(2026-12-31\), got 'soon'"),
+        (_field(type="date", default="20261231"), "default: must be a day"),
+        (_field(type="date", default="2026-W53-4"), "default: must be a day"),
+        (_field(name=b"a"), "fields/0/name: must be JSON, got a bytes"),
+        (_field(type="select", options={"choices": [bytearray(b"a")]}), "got a bytearray"),
+        ({"checks": [{"name": "ck_x", "expression": b"a > 0"}]}, "expression: must be JSON"),
         (_field(type="datetime", default="today"), "default: must be a moment"),
         (_field(type="time", default="25:00"), "default: must be a time"),
         (_field(default="abc", options={"max_length": 2}), "default: must have at most 2"),
@@ -510,9 +515,28 @@ def test_a_subfolder_is_not_run(tmp_path: Path) -> None:
     helpers = tmp_path / "definitions" / "helpers"
     helpers.mkdir(parents=True)
     (helpers / "__init__.py").write_text("import os\nN = os.getcwd()\n")
+    with pytest.raises(DefinitionError, match=r"helpers/__init__.py:1: .*does not read folders"):
+        load_definitions(DefinitionFolders("shop", helpers.parent, tmp_path / "metadata"))
     text = PATCH.replace("\n\n\nclass", "\n\nfrom .helpers import N\n\n\nclass")
-    with pytest.raises(DefinitionError, match=r"patch.py:3: No module named .*helpers"):
+    with pytest.raises(DefinitionError, match=r"does not read folders"):
         _load(tmp_path, patch=text)
+
+
+@pytest.mark.parametrize("lost", ["due = Date(required=True)", 'checks = {"ck_a": "a > 0"}'])
+def test_what_lost_its_indentation_does_not_vanish(tmp_path: Path, lost: str) -> None:
+    text = (
+        "from erp_core.definitions import Date, Entity\n\n\n"
+        f'class Task(Entity):\n    table = "shop.task"\n    done = Date()\n\n{lost}\n'
+    )
+    name = lost.partition(" ")[0]
+    with pytest.raises(DefinitionError, match=rf"task.py:8: '{name}' is not used; indent it"):
+        _load(tmp_path, task=text)
+
+
+def test_an_endless_sum_is_no_valid_file(tmp_path: Path) -> None:
+    text = f"{TABLE}\n\nTOTAL = {' + '.join(['1'] * 20_000)}\n"
+    with pytest.raises(DefinitionError, match=r"table.py:1: not valid Python"):
+        _load(tmp_path, table=text)
 
 
 def test_compiled_code_without_its_source_is_not_run(tmp_path: Path) -> None:

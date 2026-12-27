@@ -12,14 +12,16 @@ from __future__ import annotations
 
 import ast
 import builtins
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass, field
 from typing import Final
 
-__all__ = ["DEFINITIONS_PACKAGE", "impurities"]
+__all__ = ["DEFINITIONS_PACKAGE", "NO_FOLDERS", "Names", "impurities", "names_of", "unused_names"]
 
 DEFINITIONS_PACKAGE: Final = "erp_core.definitions"
 _COLUMN_MODULE: Final = f"{DEFINITIONS_PACKAGE}.column"
+#: The message for a file that nothing would read.
+NO_FOLDERS: Final = "the loader does not read folders inside 'definitions'"
 #: What a class of a definition file is.
 _BASES: Final = ("Entity", "Table", "EntityPatch")
 
@@ -58,6 +60,56 @@ _NAMES_OF_STATEMENTS: Final = {
 def impurities(tree: ast.Module) -> list[tuple[int, str]]:
     """What a definition file does besides describing, as ``(line, message)``."""
     return sorted(set(_File().check(tree)))
+
+
+@dataclass(frozen=True, slots=True)
+class Names:
+    """The values that a file names outside its classes, and the names that it uses."""
+
+    #: The line of each value.
+    values: Mapping[str, int]
+    used: frozenset[str]
+    #: What it imports from its neighbours, as ``(file, name)``.
+    borrowed: frozenset[tuple[str, str]]
+
+
+def names_of(tree: ast.Module) -> Names:
+    """The names of one file, for :func:`unused_names`."""
+    nodes = list(ast.walk(tree))
+    return Names(
+        values={
+            name: statement.lineno
+            for statement in tree.body
+            if isinstance(statement, ast.Assign)
+            for name in _names_given(statement)
+        },
+        used=frozenset(
+            node.id
+            for node in nodes
+            if isinstance(node, ast.Name) and isinstance(node.ctx, ast.Load)
+        ),
+        borrowed=frozenset(
+            (node.module, alias.name)
+            for node in nodes
+            if isinstance(node, ast.ImportFrom) and node.level == 1 and node.module
+            for alias in node.names
+        ),
+    )
+
+
+def unused_names(files: Mapping[str, Names]) -> list[tuple[str, int, str]]:
+    """Values that no file of the folder uses, as ``(file, line, message)``.
+
+    That is what is left of a field or an option that lost its indentation: it
+    is no part of the class any more, and nobody would notice.
+    """
+    borrowed = frozenset[tuple[str, str]]().union(*(names.borrowed for names in files.values()))
+    return [
+        (file, line, f"{name!r} is not used; indent it if it belongs to a class")
+        for file, names in files.items()
+        for name, line in names.values.items()
+        if name not in names.used and (file, name) not in borrowed
+    ]
 
 
 @dataclass(slots=True)
