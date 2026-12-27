@@ -433,10 +433,10 @@ def member_directory(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     which is restored after each test.
     """
     monkeypatch.setattr(tenant_sql, "_registered_functions", dict(tenant_sql._registered_functions))
-    tenant_sql.analyze.cache_clear()
+    tenant_sql.clear_cache()
     register_tenant_function("quality.member_directory", tenant_arg=0)
     yield
-    tenant_sql.analyze.cache_clear()
+    tenant_sql.clear_cache()
 
 
 @pytest.mark.parametrize("name", sorted(REFUSED))
@@ -694,9 +694,9 @@ async def test_nullable_tenant_tables_match_the_catalogue() -> None:
 def private_registry(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """A fresh module-function registry, so registration tests can run twice."""
     monkeypatch.setattr(tenant_sql, "_registered_functions", {})
-    tenant_sql.analyze.cache_clear()
+    tenant_sql.clear_cache()
     yield
-    tenant_sql.analyze.cache_clear()
+    tenant_sql.clear_cache()
 
 
 @pytest.mark.usefixtures("private_registry")
@@ -795,3 +795,116 @@ def test_a_do_update_anchored_by_its_where_needs_no_tenant_in_the_target() -> No
     check_tenant_scope(anchored_sql, [tenant, "e", "s", "t", tenant], tenant)
     with pytest.raises(TenantScopeError):
         check_tenant_scope(anchored_sql, [tenant, "e", "s", "t", other], tenant)
+
+
+# -- Tables with the records of many entities (ADR 0016) -----------------------
+_ID = "018f0000-0000-7000-8000-000000000001"
+#: Stands for `SOURCE` in the statements below.
+_SOURCE = '(SELECT * FROM "core"."record" WHERE "entity_id" = \'ID\')'.replace("ID", _ID)
+
+ENTITY_NAMED = [
+    "SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id = $2 AND id = $3",
+    "SELECT * FROM core.record r WHERE r.tenant_id = $1 AND r.entity_id = ANY($2::uuid[])",
+    "SELECT * FROM SOURCE AS record WHERE record.tenant_id = $1 AND record.id = $2",
+    (
+        "SELECT * FROM SOURCE AS a JOIN SOURCE AS b"
+        " ON b.tenant_id = a.tenant_id AND b.link_1 = a.id WHERE a.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM crm.customer c LEFT JOIN SOURCE AS r"
+        " ON r.tenant_id = c.tenant_id AND r.id = c.vehicle WHERE c.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM crm.customer c WHERE c.tenant_id = $1 AND EXISTS (SELECT 1 FROM SOURCE AS r"
+        " WHERE r.tenant_id = c.tenant_id AND r.link_1 = c.id)"
+    ),
+    "SELECT * FROM (SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id = $2) AS r",
+    (
+        "SELECT * FROM core.record_row w JOIN core.record r ON r.tenant_id = w.tenant_id"
+        " AND r.entity_id = $3 AND r.id = w.parent_id WHERE w.tenant_id = $1 AND w.entity_id = $2"
+    ),
+    (
+        "SELECT * FROM core.record a JOIN core.record b ON b.tenant_id = a.tenant_id"
+        " AND b.entity_id = a.entity_id WHERE a.tenant_id = $1 AND a.entity_id = $2"
+    ),
+    "UPDATE core.record SET custom = $4 WHERE tenant_id = $1 AND entity_id = $2 AND id = $3",
+    "DELETE FROM core.record WHERE tenant_id = $1 AND entity_id = $2 AND id = $3",
+    "INSERT INTO core.record (tenant_id, entity_id, name) VALUES ($1, $2, $3)",
+    (
+        "INSERT INTO core.record (tenant_id, entity_id, name) VALUES ($1, $2, $3)"
+        " ON CONFLICT (tenant_id, entity_id, name) DO UPDATE SET custom = $4"
+    ),
+]
+
+ENTITY_MISSING = [
+    "SELECT * FROM core.record WHERE tenant_id = $1 AND id = $2",
+    "SELECT * FROM core.record_row WHERE tenant_id = $1 AND parent_id = $2",
+    "SELECT * FROM core.record WHERE tenant_id = $1 AND (entity_id = $2 OR id = $3)",
+    "SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id <> $2",
+    "SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id = parent_id",
+    "SELECT * FROM core.record WHERE tenant_id = $1 AND entity_id IN (SELECT id FROM meta.entity)",
+    (
+        "SELECT * FROM core.record a JOIN core.record b ON b.tenant_id = a.tenant_id"
+        " AND b.id = a.link_1 WHERE a.tenant_id = $1 AND a.entity_id = $2"
+    ),
+    # A row of the left side stays when the condition of an outer join fails.
+    (
+        "SELECT * FROM core.record a LEFT JOIN crm.customer c ON c.tenant_id = a.tenant_id"
+        " AND a.entity_id = $2 WHERE a.tenant_id = $1"
+    ),
+    "UPDATE core.record SET custom = $4 WHERE tenant_id = $1 AND id = $3",
+    "UPDATE core.record SET entity_id = $4 WHERE tenant_id = $1 AND entity_id = $2",
+    "UPDATE core.record SET (name, entity_id) = ($3, $4) WHERE tenant_id = $1 AND entity_id = $2",
+    "DELETE FROM core.record WHERE tenant_id = $1 AND id = $3",
+    "INSERT INTO core.record (tenant_id, name) VALUES ($1, $3)",
+    (
+        "INSERT INTO core.record (tenant_id, entity_id, id) VALUES ($1, $2, $3)"
+        " ON CONFLICT (tenant_id, id) DO UPDATE SET custom = $4"
+    ),
+]
+
+NO_ENTITY_SOURCE = [
+    "SELECT * FROM SOURCE AS record WHERE record.id = $1",
+    "SELECT * FROM SOURCE AS record",
+    "SELECT * FROM (SELECT * FROM core.record WHERE id = $1) AS record WHERE record.tenant_id = $1",
+    (
+        "SELECT * FROM (SELECT * FROM core.record WHERE entity_id = $2 OR true) AS record"
+        " WHERE record.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM (SELECT * FROM core.record WHERE entity_id = $2 LIMIT 1) AS record"
+        " WHERE record.tenant_id = $1"
+    ),
+    (
+        "SELECT * FROM (SELECT $1::uuid AS tenant_id, id FROM core.record WHERE entity_id = $2)"
+        " AS record WHERE record.tenant_id = $1"
+    ),
+    # Only the shared tables have such a source.
+    "SELECT * FROM (SELECT * FROM crm.customer WHERE entity_id = $2) AS c WHERE c.tenant_id = $1",
+]
+
+
+@pytest.mark.parametrize("sql", ENTITY_NAMED)
+def test_a_statement_that_names_tenant_and_entity_is_accepted(sql: str) -> None:
+    result = analyze(sql.replace("SOURCE", _SOURCE))
+    assert result.ok, result.violations
+    assert result.tenant_params == {1}
+
+
+@pytest.mark.parametrize("sql", ENTITY_MISSING)
+def test_a_record_without_its_entity_is_refused(sql: str) -> None:
+    assert any("entity" in problem for problem in analyze(sql).violations), analyze(sql)
+
+
+@pytest.mark.parametrize("sql", NO_ENTITY_SOURCE)
+def test_a_source_needs_its_tenant_and_nothing_but_the_entity(sql: str) -> None:
+    assert not analyze(sql.replace("SOURCE", _SOURCE)).ok
+
+
+def test_entities_share_one_analysis() -> None:
+    tenant_sql.clear_cache()
+    for number in range(50):
+        source = _SOURCE.replace(_ID, f"018f0000-0000-7000-8000-{number:012d}")
+        sql = "SELECT 1 FROM SOURCE AS record WHERE record.tenant_id = $1".replace("SOURCE", source)
+        assert analyze(sql).ok
+    assert tenant_sql._analyze.cache_info().currsize == 1
