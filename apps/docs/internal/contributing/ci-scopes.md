@@ -11,7 +11,8 @@ change to `erp-core` also runs `api`, `worker`, `mcp`, `erp-cli` and the
 database tests). Business modules under `modules/` are picked up
 automatically with the dependencies from their `module.yaml`. A module whose
 checks also cover files of other modules names them in `[module_paths]`: the
-labels module draws the labels every module ships. Releases run every scope. The **CI result** job is the one to require in branch
+labels module draws the labels every module ships, and the printing module checks
+who may print the documents of every module. Releases run every scope. The **CI result** job is the one to require in branch
 protection.
 
 Preview what a change would run **(verified)**:

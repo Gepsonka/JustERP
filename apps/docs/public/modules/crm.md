@@ -103,6 +103,7 @@ customer via `customer_id`.
   everything, plus export and print.
 - **Sales User** — read and create everything, but edit only records
   they own (records created by someone else are read-only for them).
+  They can print every record.
   Converting someone else's lead is refused.
 
 With the import and export module, Sales Managers and Tenant Admins see the
