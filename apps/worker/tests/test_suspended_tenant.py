@@ -34,7 +34,12 @@ from erp_core.registries import module_entries
 from erp_core.testing.identity import DatabaseIdentityDirectory
 from erp_worker import main as _main  # noqa: F401  registers the worker's own jobs
 from erp_worker.dispatcher import dispatch_batch
-from erp_worker.runner import HandlerContext, consume_queue, enqueue_job
+from erp_worker.runner import (
+    HandlerContext,
+    consume_in_places,
+    consume_queue,
+    enqueue_job,
+)
 from erp_worker.scheduler import run_tick
 from erp_worker.sessions import RETRY_SECONDS, end_sessions
 
@@ -84,6 +89,7 @@ async def world() -> AsyncIterator[World]:
         both = [made.open, made.shut]
         await admin.execute(f"DROP TABLE queue.q_{made.queue}, queue.a_{made.queue}")
         await admin.execute("DELETE FROM queue.queues WHERE name = $1", made.queue)
+        await admin.execute("DELETE FROM queue.turns WHERE queue = $1", made.queue)
         for table in ("queue.q_default", "queue.q_events"):
             await admin.execute(
                 f"DELETE FROM {table} WHERE message->>'tenant_id' = ANY($1)",  # noqa: S608
@@ -98,26 +104,37 @@ async def world() -> AsyncIterator[World]:
         await admin.close()
 
 
+#: The ``long`` queue is consumed in another way than the others.
+both_ways = pytest.mark.parametrize("in_places", [False, True])
+
+
 @asynccontextmanager
-async def _consumer(world: World, jobs: JobRegistry) -> AsyncIterator[None]:
+async def _consumer(
+    world: World, jobs: JobRegistry, *, in_places: bool = False
+) -> AsyncIterator[None]:
     stop = asyncio.Event()
     async with (
-        asyncpg.create_pool(DSN, min_size=1, max_size=1) as worker_pool,
+        asyncpg.create_pool(DSN, min_size=1, max_size=3 if in_places else 1) as worker_pool,
         asyncpg.create_pool(
             DSN, min_size=1, max_size=2, connection_class=CheckedConnection
         ) as engine_pool,
     ):
-        with acting_as(Component.WORKER):
-            task = asyncio.create_task(
-                consume_queue(
-                    worker_pool,
-                    engine_pool,
-                    queue=world.queue,
-                    handlers=EventHandlerRegistry(),
-                    jobs=jobs,
-                    stop_event=stop,
-                )
+        consume = (
+            consume_in_places(
+                worker_pool, engine_pool, queue=world.queue, jobs=jobs, number=2, stop_event=stop
             )
+            if in_places
+            else consume_queue(
+                worker_pool,
+                engine_pool,
+                queue=world.queue,
+                handlers=EventHandlerRegistry(),
+                jobs=jobs,
+                stop_event=stop,
+            )
+        )
+        with acting_as(Component.WORKER):
+            task = asyncio.create_task(consume)
         try:
             yield
         finally:
@@ -151,7 +168,8 @@ async def _enqueue(world: World, tenant_id: UUID, **options: Any) -> int:
     )
 
 
-async def test_jobs_wait_and_run_once_it_is_reopened(world: World) -> None:
+@both_ways
+async def test_jobs_wait_and_run_once_it_is_reopened(world: World, in_places: bool) -> None:
     ran: list[UUID] = []
     jobs = JobRegistry()
 
@@ -161,7 +179,7 @@ async def test_jobs_wait_and_run_once_it_is_reopened(world: World) -> None:
 
     await _enqueue(world, world.shut)
     await _enqueue(world, world.open)
-    async with _consumer(world, jobs):
+    async with _consumer(world, jobs, in_places=in_places):
         await _until(ran, 1)
         await _enqueue(world, world.open)
         await _until(ran, 2)
@@ -176,7 +194,8 @@ async def test_jobs_wait_and_run_once_it_is_reopened(world: World) -> None:
     assert await world.waiting() == []
 
 
-async def test_a_job_that_cleans_runs_all_the_same(world: World) -> None:
+@both_ways
+async def test_a_job_that_cleans_runs_all_the_same(world: World, in_places: bool) -> None:
     ran: list[UUID] = []
     jobs = JobRegistry()
 
@@ -185,13 +204,16 @@ async def test_a_job_that_cleans_runs_all_the_same(world: World) -> None:
         ran.append(ctx.tenant_id)
 
     await _enqueue(world, world.shut, while_suspended=True)
-    async with _consumer(world, jobs):
+    async with _consumer(world, jobs, in_places=in_places):
         await _until(ran, 1)
     assert await world.waiting() == []
 
 
-async def test_a_running_job_finishes_and_the_next_does_not_start(world: World) -> None:
-    """Both were read in one batch, before the tenant was suspended."""
+@both_ways
+async def test_a_running_job_finishes_and_the_next_does_not_start(
+    world: World, in_places: bool
+) -> None:
+    """Also when both were read in one batch, before the tenant was suspended."""
     await world.set_status(world.shut, "active")
     ran: list[UUID] = []
     started, go_on = asyncio.Event(), asyncio.Event()
@@ -205,7 +227,7 @@ async def test_a_running_job_finishes_and_the_next_does_not_start(world: World) 
 
     for _ in range(2):
         await _enqueue(world, world.shut)
-    async with _consumer(world, jobs):
+    async with _consumer(world, jobs, in_places=in_places):
         async with asyncio.timeout(PATIENCE):
             await started.wait()
         await world.set_status(world.shut, "suspended")
