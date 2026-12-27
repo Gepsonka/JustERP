@@ -18353,6 +18353,9 @@
           "404": {
             "description": "Unknown entity"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -18783,6 +18786,9 @@
           "409": {
             "description": "An item is stale or conflicts (atomic)"
           },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
+          },
           "422": {
             "description": "Idempotency key reused with a different body"
           }
@@ -19169,6 +19175,9 @@
           },
           "409": {
             "description": "Stale version or name clash on amend"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "description": "Idempotency key reused with a different body"
@@ -19652,6 +19661,9 @@
           },
           "404": {
             "description": "Unknown entity or document"
+          },
+          "410": {
+            "description": "A repeated request went through before, and its answer is no longer kept"
           },
           "422": {
             "description": "Idempotency key reused with a different body"

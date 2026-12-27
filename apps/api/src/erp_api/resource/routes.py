@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.engine import EngineHandle
+from erp_core.kernel.stored_answers import record_name
 from erp_core.registries import EngineRegistries, get_engine_registries
 from fastapi import Depends, Header, Request
 from fastapi.responses import JSONResponse, Response
@@ -60,7 +61,13 @@ from erp_api.resource.read import (
     read_document,
     search_documents,
 )
-from erp_api.resource.replays import readable_replay, require_readable_documents
+from erp_api.resource.replays import (
+    COMMENT_ENTITY,
+    readable_replay,
+    records_in,
+    require_kept,
+    require_readable_documents,
+)
 from erp_api.resource.timeline import read_timeline
 from erp_api.resource.write import (
     create_document,
@@ -124,12 +131,19 @@ async def list_resources(
     return JSONResponse(content=result, headers={"ETag": etag})
 
 
+#: OpenAPI entry of every route that takes an ``Idempotency-Key``.
+ANSWER_GONE_RESPONSE: dict[str, Any] = {
+    "description": "A repeated request went through before, and its answer is no longer kept"
+}
+
+
 @router.post(
     "/{entity}",
     status_code=201,
     responses={
         400: {"description": "Validation failed"},
         404: {"description": "Unknown entity"},
+        410: ANSWER_GONE_RESPONSE,
         422: {"description": "Idempotency key reused with a different body"},
     },
 )
@@ -157,7 +171,8 @@ async def create_resource(
     await reject_singleton_resource(engine, entity)
     document = await create_document(engine, entity, body)
     if key is not None:
-        await complete_for_request(tx, ctx, key, status_code=201, body=document)
+        records = records_in(entity, document)
+        await complete_for_request(tx, ctx, key, status_code=201, body=document, records=records)
     return JSONResponse(status_code=201, content=document)
 
 
@@ -165,6 +180,7 @@ async def create_resource(
     "/{entity}/bulk",
     responses={
         400: {"description": "Bad mode, too many items, or an item failed (atomic)"},
+        410: ANSWER_GONE_RESPONSE,
         422: {"description": "Idempotency key reused with a different body"},
         404: {"description": "Unknown entity"},
         409: {"description": "An item is stale or conflicts (atomic)"},
@@ -209,7 +225,8 @@ async def bulk_resources(
     await reject_singleton_resource(engine, entity)
     status, result = await bulk_write(engine, entity, mode, items, atomic=atomic)
     if key is not None:
-        await complete_for_request(tx, ctx, key, status_code=status, body=result)
+        records = records_in(entity, result)
+        await complete_for_request(tx, ctx, key, status_code=status, body=result, records=records)
     return JSONResponse(status_code=status, content=result)
 
 
@@ -452,6 +469,7 @@ async def list_resource_mentionable(
     responses={
         400: {"description": "Validation failed"},
         404: {"description": "Unknown entity or document"},
+        410: ANSWER_GONE_RESPONSE,
         422: {"description": "Idempotency key reused with a different body"},
     },
 )
@@ -479,11 +497,13 @@ async def create_resource_comment(
     engine = _engine(ctx, tx, registries)
     if replay is not None:
         await require_readable_documents(engine, entity, [wanted])
+        await require_kept(engine, replay)
         return replay_response(replay)
     body = await _json_body(request)
     document = await create_comment(engine, entity, wanted, body)
     if key is not None:
-        await complete_for_request(tx, ctx, key, status_code=201, body=document)
+        records = {record_name(entity, wanted), record_name(COMMENT_ENTITY, document["id"])}
+        await complete_for_request(tx, ctx, key, status_code=201, body=document, records=records)
     return JSONResponse(status_code=201, content=document)
 
 
@@ -552,6 +572,7 @@ async def delete_resource_comment(
     "/{entity}/{document_id}/actions/{action}",
     responses={
         400: {"description": "Wrong state, non-submittable entity or bad version"},
+        410: ANSWER_GONE_RESPONSE,
         422: {"description": "Idempotency key reused with a different body"},
         404: {"description": "Unknown entity, document or action"},
         409: {"description": "Stale version or name clash on amend"},
@@ -597,7 +618,8 @@ async def run_lifecycle_action(
     else:
         document = await run_workflow_transition(engine, entity, wanted, action, body)
     if key is not None:
-        await complete_for_request(tx, ctx, key, status_code=200, body=document)
+        records = records_in(entity, document)
+        await complete_for_request(tx, ctx, key, status_code=200, body=document, records=records)
     return JSONResponse(content=document)
 
 

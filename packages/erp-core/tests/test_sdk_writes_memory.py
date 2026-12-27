@@ -69,11 +69,12 @@ def test_sdk_version_announces_the_write_api() -> None:
     # context, 1.14.0 ``erp_core.sdk.files`` and ``http.field_labels``, 1.15.0
     # the ``lock_sources`` hook and ``lock_new_documents``,
     # 1.16.0 the spec for ``query.row_to_document``, ``live_custom_fields`` and
-    # ``lock_records``.
-    assert sdk.SDK_VERSION == "1.16.0"
+    # ``lock_records``, 1.22.0 ``forget_erased_answers``.
+    assert sdk.SDK_VERSION == "1.22.0"
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
     assert callable(sdk.live_custom_fields)
     assert callable(sdk.lock_records)
+    assert callable(sdk.forget_erased_answers)
     assert isinstance(sdk.SortPlan.order_sql, property)
     for member in (
         "provided_fields",

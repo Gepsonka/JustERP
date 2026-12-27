@@ -84,6 +84,8 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **stored answers** (since 1.22.0) — :func:`forget_erased_answers`: an
+  anonymization also empties the answers kept for repeated requests;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -145,6 +147,7 @@ from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
 from erp_core.kernel.record_locks import lock_records
+from erp_core.kernel.stored_answers import forget_erased_answers
 from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
 from erp_core.queue import QueueError
@@ -219,6 +222,7 @@ __all__ = [
     "ensure_document_right",
     "errors",
     "field_levels",
+    "forget_erased_answers",
     "get_engine_registries",
     "insert",
     "insert_many",
@@ -246,7 +250,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.16.0"
+SDK_VERSION = "1.22.0"
 
 
 # ---------------------------------------------------------------------------

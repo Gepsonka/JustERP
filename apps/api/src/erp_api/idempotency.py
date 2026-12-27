@@ -4,8 +4,8 @@ Covered endpoints (all under ``/api/v1/resource/...``): single create,
 bulk, lifecycle actions, and comment create. The client sends
 ``Idempotency-Key: <unique-per-operation>``; the API stores the request
 fingerprint (``sha256`` of method, path and raw body) with the success
-response in ``core.idempotency_key`` (tenant- and user-scoped, 7-day
-retention — see :mod:`erp_core.kernel.schema.core`).
+response in ``core.idempotency_key`` (tenant- and user-scoped, kept for at
+least 7 days and then deleted by the worker, ``erp_worker.stored_answers``).
 
 Contract:
 
@@ -18,6 +18,9 @@ Contract:
   answer stays;
 * same key + different fingerprint → ``422`` (the key already ran a
   different operation);
+* an answer that is no longer kept, because a record in it was anonymized or its
+  comment was changed → ``410`` with the records it held; the request is not
+  carried out again (:mod:`erp_core.kernel.stored_answers`);
 * concurrent duplicate → the second request blocks on the claim row until
   the first commits, then replays it; a visibly in-flight claim answers
   ``409`` so the client retries instead of double-applying.
@@ -29,14 +32,16 @@ transaction, so the client can fix the body and retry the same key.
 from __future__ import annotations
 
 import hashlib
+import json
+from collections.abc import Collection
 from dataclasses import dataclass
-from datetime import UTC
 from typing import Any
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.data import delete, update, upsert
+from erp_core.data import update, upsert
 from erp_core.deps import RequestContext
+from erp_core.kernel.stored_answers import erasures_so_far, may_keep_answer
 from erp_core.tables import IDEMPOTENCY_KEY
 from fastapi import Request
 from fastapi.responses import JSONResponse
@@ -47,19 +52,21 @@ IDEMPOTENCY_KEY_HEADER = "Idempotency-Key"
 #: Response header marking a replayed (not re-executed) response.
 IDEMPOTENT_REPLAY_HEADER = "Idempotent-Replay"
 
-#: Documented retention of stored keys (mirrors the ``expires_at`` default).
-RETENTION_DAYS = 7
-
 #: Longest accepted key; longer keys are a 400 (never silently truncated).
 MAX_KEY_LENGTH = 128
 
 
 @dataclass(frozen=True, slots=True)
 class StoredReplay:
-    """A previous success to return instead of re-executing the request."""
+    """A previous success to return instead of re-executing the request.
+
+    ``records`` names what the answer holds. Without ``kept`` only that is left.
+    """
 
     status_code: int
     body: Any
+    records: tuple[str, ...] = ()
+    kept: bool = True
 
 
 def fingerprint_for(method: str, path: str, body: bytes) -> str:
@@ -115,42 +122,35 @@ async def claim_idempotency_key(
     ran a different body, and :class:`~erp_core.errors.ConflictError` (409)
     when a first request is visibly still in flight.
     """
-    inserted = await upsert(
-        connection,
-        IDEMPOTENCY_KEY,
-        {"user_id": user_id, "key": key, "fingerprint": fingerprint},
-        conflict=["user_id", "key"],
-        tenant_id=tenant_id,
-    )
-    if inserted is not None:
-        return None
-    row = await connection.fetchrow(
-        "SELECT fingerprint, status_code, response_body, expires_at"
-        " FROM core.idempotency_key"
-        " WHERE tenant_id = $1 AND user_id = $2 AND key = $3",
-        tenant_id,
-        user_id,
-        key,
-    )
-    if row is None:  # pragma: no cover — raced delete; treat as fresh
-        return None
-    expires_at = row["expires_at"]
-    if expires_at is not None:
-        from datetime import datetime
-
-        now = datetime.now(UTC)
-        if expires_at <= now:
-            await delete(connection, IDEMPOTENCY_KEY, (user_id, key), tenant_id=tenant_id)
-            inserted = await upsert(
-                connection,
-                IDEMPOTENCY_KEY,
-                {"user_id": user_id, "key": key, "fingerprint": fingerprint},
-                conflict=["user_id", "key"],
-                tenant_id=tenant_id,
-            )
-            if inserted is None:
-                raise _in_progress(key)
+    # Before the request reads any record: an anonymization after this is noticed.
+    erasures = await erasures_so_far(connection, tenant_id=tenant_id)
+    claim = {
+        "user_id": user_id,
+        "key": key,
+        "fingerprint": fingerprint,
+        "erasures_before": erasures,
+    }
+    row = None
+    while row is None:
+        # Again if the worker deleted the expired key between the two statements.
+        inserted = await upsert(
+            connection, IDEMPOTENCY_KEY, claim, conflict=["user_id", "key"], tenant_id=tenant_id
+        )
+        if inserted is not None:
             return None
+        row = await connection.fetchrow(
+            "SELECT fingerprint, status_code, response_body, records"
+            " FROM core.idempotency_key"
+            " WHERE tenant_id = $1 AND user_id = $2 AND key = $3",
+            tenant_id,
+            user_id,
+            key,
+        )
+    if row["status_code"] is not None and row["fingerprint"] is None:
+        # Forgotten, so nobody can tell whether this is the same request.
+        return StoredReplay(
+            int(row["status_code"]), None, records=tuple(row["records"]), kept=False
+        )
     if row["fingerprint"] != fingerprint:
         raise errors.UnprocessableError(
             f"Idempotency-Key {key!r} was already used with a different request body",
@@ -160,12 +160,9 @@ async def claim_idempotency_key(
         )
     if row["status_code"] is None:
         raise _in_progress(key)
-    import json as _json
-
-    body = row["response_body"]
-    if isinstance(body, str):
-        body = _json.loads(body)
-    return StoredReplay(status_code=int(row["status_code"]), body=body)
+    return StoredReplay(
+        int(row["status_code"]), json.loads(row["response_body"]), records=tuple(row["records"])
+    )
 
 
 async def complete_idempotency_key(
@@ -176,17 +173,20 @@ async def complete_idempotency_key(
     key: str,
     status_code: int,
     body: Any,
+    records: Collection[str],
 ) -> None:
-    """Store the success response for ``key`` (same transaction)."""
-    import json as _json
+    """Store the success response for ``key`` (same transaction).
 
-    await update(
-        connection,
-        IDEMPOTENCY_KEY,
-        (user_id, key),
-        {"status_code": status_code, "response_body": _json.dumps(body, default=str)},
-        tenant_id=tenant_id,
-    )
+    If a record may have been anonymized since the request began, only that it
+    went through is stored.
+    """
+    kept = await may_keep_answer(connection, tenant_id=tenant_id, user_id=user_id, key=key)
+    changes = {"status_code": status_code, "records": sorted(records)}
+    if kept:
+        changes["response_body"] = json.dumps(body, default=str)
+    else:
+        changes["fingerprint"] = None
+    await update(connection, IDEMPOTENCY_KEY, (user_id, key), changes, tenant_id=tenant_id)
 
 
 def replay_response(replay: StoredReplay) -> JSONResponse:
@@ -237,8 +237,14 @@ async def complete_for_request(
     *,
     status_code: int,
     body: Any,
+    records: Collection[str],
 ) -> None:
-    """Store the success response; no-op for non-UUID stub contexts."""
+    """Store the success response; no-op for non-UUID stub contexts.
+
+    ``records`` names every record the answer holds
+    (:func:`~erp_api.resource.replays.records_in`), so that an anonymization
+    finds it. Pass none only for an answer that can hold no personal data.
+    """
     try:
         user_uuid = UUID(ctx.user_id)
         tenant_uuid = UUID(ctx.tenant_id)
@@ -251,4 +257,5 @@ async def complete_for_request(
         key=key,
         status_code=status_code,
         body=body,
+        records=records,
     )

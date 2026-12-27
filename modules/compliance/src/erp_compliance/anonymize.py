@@ -21,6 +21,10 @@ import_export, and report files of reporting. A module that is switched off
 is not reached. The preview and the result name it (``files_left``), and it
 deletes its files itself when it is switched on again.
 
+So do the answers that the API keeps for repeated requests
+(``core.idempotency_key``), if they hold a record in scope: a request that is
+repeated later is not carried out again, but its answer is gone (issue #550).
+
 Immutability (section 19): submitted documents and ledger entries are
 protected by the kernel's lifecycle write hooks; the anonymization path
 is the ONLY exception -- a transaction-local ``app.anonymize_entity``
@@ -65,6 +69,7 @@ from erp_core.sdk import (
     Increment,
     Table,
     audit_scrub,
+    forget_erased_answers,
     live_custom_fields,
     lock_records,
     update,
@@ -820,6 +825,9 @@ async def _erase(
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
     )
+    # Answers kept for repeated requests. After the last change to a record, so
+    # that a request that still reads old values cannot store them any more.
+    await forget_erased_answers(engine.tx.connection, tenant_id=engine.tenant_id, records=resolved)
     deleted: list[str] = []
     failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):
