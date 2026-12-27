@@ -83,6 +83,12 @@ export function paletteItems(entries: readonly FrontendNavigationEntry[]): Palet
   return items;
 }
 
+/** The person's own pages: in no navigation response, and nobody lacks them. */
+const OWN_PAGES: readonly PaletteItem[] = [
+  { key: "/app/profile", label: "Profile", labelKey: "shell.nav.profile" },
+  { key: "/app/files", label: "My files", labelKey: "shell.nav.files" },
+].map((page) => ({ ...page, hint: page.key, path: page.key }));
+
 /** Shell-known admin page for the palette (label resolved via catalog). */
 export interface AdminPaletteEntry {
   key: string;
@@ -195,7 +201,11 @@ export function CommandPalette(): JSX.Element {
   const { t } = useI18n();
   const [query, setQuery] = useState("");
 
-  const items = [...paletteItems(navigation.data?.entries ?? []), ...adminPaletteItems(isAdmin)];
+  const items = [
+    ...paletteItems(navigation.data?.entries ?? []),
+    ...OWN_PAGES,
+    ...adminPaletteItems(isAdmin),
+  ];
   const visible = items
     .map((item) => ({ item, display: paletteLabel(item, t) }))
     .filter(({ item, display }) => matches(display, item.hint, query));

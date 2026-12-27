@@ -25,13 +25,15 @@ import {
 export const NOTIFICATION_PAGE_SIZE = 20;
 
 /**
- * Where a linked notification lands: the record it points at, or the
- * inbox history page when no record is attached.
+ * Where a linked notification lands: the page or the record it points at,
+ * or the inbox history page when it has neither.
  */
 export function notificationTarget(item: {
   link_entity: string | null;
   link_id: string | null;
+  link_page?: string | null;
 }): string {
+  if (item.link_page) return item.link_page;
   if (item.link_entity !== null && item.link_id !== null) {
     return `/app/${item.link_entity}/${item.link_id}`;
   }

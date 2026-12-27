@@ -38,6 +38,7 @@ __all__ = [
     "CONTENT_TYPES",
     "EXPORT_EVENT_TYPE",
     "EXPORT_MAX_ROWS",
+    "LINK_SECONDS",
     "ExportFile",
     "decimal_text",
     "delete_result_files",
@@ -62,6 +63,9 @@ CONTENT_TYPES: dict[str, tuple[str, str]] = {
 #: Custom events route to the ``default`` queue (§13.3); the runner
 #: dedupes redeliveries by the outbox row id (``event_id``).
 EXPORT_EVENT_TYPE: Final = "reporting.export_requested"
+
+#: How long a download link works: it is a file without a question of rights.
+LINK_SECONDS: Final = 300
 
 #: Hard cap for any export file (server-side, §18 performance).
 EXPORT_MAX_ROWS = 25_000
@@ -205,7 +209,7 @@ def download_url_for_run(
         client,
         settings.bucket,
         key,
-        expires_in=3600,
+        expires_in=LINK_SECONDS,
         content_type=content_type,
         download_filename=filename,
     )

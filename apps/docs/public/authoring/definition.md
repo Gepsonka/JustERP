@@ -167,7 +167,7 @@ permissions:
 ```
 
 Rights vocabulary: `create`, `read`, `write`, `delete`, `submit`,
-`cancel`, `amend`, `email`, `report`, `import`, `export`, `print`,
+`cancel`, `amend`, `email`, `export`, `print`,
 `share`, `set_user_permissions` (plus `if_owner` to scope row rights to
 owned rows). Omitted rights are denied. Grants are
 enforced on every generic and module-router request and gate the

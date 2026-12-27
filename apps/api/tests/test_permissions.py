@@ -329,8 +329,6 @@ async def test_tenant_permission_rule_tightens_module_grant(
             "cancel": False,
             "amend": False,
             "email": False,
-            "report": False,
-            "import": False,
             "export": False,
             "print": False,
             "share": False,

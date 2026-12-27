@@ -31,7 +31,8 @@ if TYPE_CHECKING:
     from fastapi import Request, Response
     from fastapi.responses import JSONResponse
 
-    from erp_core.db import EngineTransaction
+    from erp_core import errors
+    from erp_core.db import EngineConnection, EngineTransaction
     from erp_core.deps import RequestContext
     from erp_core.engine import EngineHandle
     from erp_core.filters import FilterField
@@ -469,6 +470,28 @@ class EngineBackend(DocumentBackend, Protocol):
         self, request: Request, engine: EngineHandle, entity_key: str
     ) -> dict[str, str]:
         """Field labels by name in the caller's language, the tenant's own names included."""
+        ...
+
+    # -- texts for a person --------------------------------------------------------
+    async def reader_language(
+        self,
+        connection: EngineConnection,
+        *,
+        tenant_id: UUID,
+        user_id: UUID,
+        accept_language: str | None,
+    ) -> str:
+        """Their own choice, else the tenant's, else the browser's."""
+        ...
+
+    async def choice_labels(
+        self, engine: EngineHandle, entity_key: str, *, language: str
+    ) -> dict[str, dict[str, str]]:
+        """``{field: {value: label}}`` of the select fields."""
+        ...
+
+    def explain(self, exc: errors.DomainError, *, language: str) -> list[dict[str, str]]:
+        """A refusal as translated ``{"field", "message"}`` entries."""
         ...
 
 

@@ -22,11 +22,14 @@ import logging
 from typing import Any, Final
 from uuid import UUID
 
+import asyncpg
 from erp_core import errors
 from erp_core.db import EngineTransaction, current_roles_for, is_member_active
+from erp_core.error_text import error_traceback
 from erp_core.events import WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.sdk.files import hold_off_erasure
+from erp_core.sdk.language import explain
 from erp_core.storage import s3_settings_from_env
 
 from erp_reporting import access as _access
@@ -49,7 +52,17 @@ _jobs: Final = JobRegistry()
 _schedules: Final = ScheduleRegistry()
 
 
-@on_event(EXPORT_EVENT_TYPE, timeout=300.0, retries=2)
+_ATTEMPTS: Final = 3
+
+#: The errors a person can do something about, and what they are told.
+_REFUSALS: Final = (
+    (errors.ValidationError, "reporting.files.unfit"),
+    (errors.PermissionDenied, "reporting.files.no_access"),
+    (errors.NotFound, "reporting.files.missing"),
+)
+
+
+@on_event(EXPORT_EVENT_TYPE, timeout=300.0, retries=_ATTEMPTS - 1)
 async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
     """Render one queued report run to S3 and notify (see module docstring)."""
     try:
@@ -67,31 +80,47 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         )
         return {"skipped": "already_claimed"}
     try:
-        return await _render_claimed(ctx, claimed)
-    except (ValueError, RuntimeError, errors.DomainError) as exc:
-        # Deterministic failure (unknown report, bad definition, missing
-        # storage, disabled printing feature): record it and return — the
-        # runner would roll back a raise along with this very update, then
-        # retry something that can never succeed.
-        # Any other error has words for developers only, statements included.
-        message = (
-            str(exc)
-            if isinstance(exc, errors.DomainError)
-            else report_text("reporting.files.failed", claimed.language)
+        # A savepoint: a database error must not stop the failure from being
+        # written down.
+        async with ctx.connection.transaction():
+            return await _render_claimed(ctx, claimed)
+    except Exception as exc:
+        # An S3 blip or the like: the runner rolls the claim back to
+        # ``pending`` and tries again with backoff, unless this was the last
+        # attempt. A deterministic failure (unknown report, bad definition,
+        # missing storage, a statement the database refuses or gives up on) is
+        # recorded at once: the next attempt would end the same way.
+        final = isinstance(
+            exc, (ValueError, RuntimeError, errors.DomainError, asyncpg.PostgresError)
         )
+        if not final and event.attempts + 1 < _ATTEMPTS:
+            raise
+        message = _reason(exc, claimed.language)
         await _service.fail_run(
             ctx.connection, run_id=claimed.id, tenant_id=tenant_id, error=message
         )
+        # Not the text of the error: a database error quotes the row in it.
         logger.warning(
-            "report run %s failed for tenant %s: %s: %s",
-            run_id,
-            ctx.tenant_id,
-            type(exc).__name__,
-            exc,
+            "report run %s failed for tenant %s\n%s", run_id, ctx.tenant_id, error_traceback(exc)
         )
         return {"run_id": str(claimed.id), "status": "failed", "error": message}
-    # Anything else (S3 blip, crash before the store) propagates: the
-    # runner rolls the claim back to ``pending`` and retries with backoff.
+
+
+def _reason(exc: Exception, language: str) -> str:
+    """What the person is told, in their language.
+
+    Only a refusal says more than that it failed: every other error has words
+    for developers, statements and addresses included. One without a code has
+    no translation, so its kind has to do.
+    """
+    if isinstance(exc, asyncpg.QueryCanceledError):
+        return report_text("reporting.files.too_long", language)
+    kind = next((text for refusal, text in _REFUSALS if isinstance(exc, refusal)), None)
+    if kind is None:
+        return report_text("reporting.files.failed", language)
+    if isinstance(exc, errors.DomainError) and exc.code:
+        return explain(exc, language=language)[0]["message"]
+    return report_text(kind, language)
 
 
 async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
@@ -148,12 +177,15 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     schedule_registry=_schedules,
 )
 async def delete_expired_files(ctx: Any) -> None:
-    """Empty the tenant's runs whose time is over, and delete the files of expired ones.
+    """End and empty the tenant's runs whose time is over, and delete the files of expired ones.
 
     Every ten minutes, because an anonymization expires all runs and leaves
     their files to this job.
     """
     tenant_id = UUID(str(ctx.tenant_id))
+    ended = await _service.end_overdue(ctx.connection, tenant_id=tenant_id)
+    if ended:
+        logger.warning("%d report run(s) of tenant %s waited too long", ended, tenant_id)
     await _service.forget_runs(ctx.connection, tenant_id=tenant_id, overdue_only=True)
     expired = await _service.expired_with_file(ctx.connection, tenant_id=tenant_id)
     settings = s3_settings_from_env()

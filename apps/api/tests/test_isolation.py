@@ -345,6 +345,13 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "POST /api/v1/invitations/{invitation_id}/revoke": ("test_users_routes_are_tenant_scoped",),
     "GET /api/v1/invitations/pending": ("test_users_self_service_is_caller_scoped",),
     "POST /api/v1/invitations/accept": ("test_users_self_service_is_caller_scoped",),
+    "GET /api/v1/my-files": ("test_my_files_stay_in_the_tenant_they_were_made_in",),
+    "GET /api/v1/my-files/{module}/{file_id}/download": (
+        "test_my_files_stay_in_the_tenant_they_were_made_in",
+    ),
+    "POST /api/v1/my-files/{module}/{file_id}/repeat": (
+        "test_my_files_stay_in_the_tenant_they_were_made_in",
+    ),
     "GET /api/v1/profile": ("test_users_self_service_is_caller_scoped",),
     "PATCH /api/v1/profile": ("test_users_self_service_is_caller_scoped",),
     "POST /api/v1/profile/sign-out-everywhere": ("test_users_self_service_is_caller_scoped",),
@@ -2556,6 +2563,50 @@ async def test_module_catalog_is_tenant_scoped(catalog_members: dict[str, Any]) 
     dumped = catalog_a.text + catalog_b.text + detail_a.text + detail_b.text
     assert str(catalog_members["tenant_a"]["tenant_id"]) not in dumped
     assert str(catalog_members["tenant_b"]["tenant_id"]) not in dumped
+
+
+async def test_my_files_stay_in_the_tenant_they_were_made_in(
+    catalog_members: dict[str, Any],
+) -> None:
+    """Not even the person who made a file finds it from another tenant of theirs."""
+    here, there = catalog_members["tenant_a"], catalog_members["tenant_b"]
+    abroad = {**here, "tenant_id": there["tenant_id"]}
+    admin = await _admin()
+    try:
+        await admin.execute(
+            "INSERT INTO core.user_role (tenant_id, user_id, role_id)"
+            " SELECT tenant_id, $2, role_id FROM core.user_role WHERE tenant_id = $1",
+            there["tenant_id"],
+            here["user_id"],
+        )
+        await admin.execute(
+            "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+            " SELECT unnest($1::uuid[]), 'import_export', 'enabled'",
+            [here["tenant_id"], there["tenant_id"]],
+        )
+        made = await _request(
+            _app_for(abroad), "POST", "/api/v1/import_export/export/core.Company", json={}
+        )
+        assert made.status_code == 201, made.text
+        listed = await _request(_app_for(abroad), "GET", "/api/v1/my-files")
+        [file] = listed.json()["items"]
+
+        for other in (here, there):
+            answer = await _request(_app_for(other), "GET", "/api/v1/my-files")
+            assert answer.json() == {"items": [], "next_cursor": None, "incomplete": False}
+        app = _app_for(here)
+        path = f"/api/v1/my-files/import_export/{file['id']}"
+        assert (await _request(app, "GET", f"{path}/download")).status_code == 404
+        assert (await _request(app, "POST", f"{path}/repeat")).status_code == 404
+        assert await admin.fetchval(
+            "SELECT count(*) = 1 FROM import_export.transfer_job WHERE tenant_id = ANY($1::uuid[])",
+            [here["tenant_id"], there["tenant_id"]],
+        )
+    finally:
+        await admin.execute(
+            "DELETE FROM import_export.transfer_job WHERE tenant_id = $1", there["tenant_id"]
+        )
+        await admin.close()
 
 
 async def test_module_enable_disable_are_tenant_scoped(

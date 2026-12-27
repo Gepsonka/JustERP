@@ -84,6 +84,12 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **the page "My files"** (since 1.17.0) — ``ctx.files.provide`` in
+  ``Module.register`` with a :class:`erp_core.sdk.files.FileSource`: the
+  module's finished files, offered to the people who asked for them;
+- **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
+  language they read, what their screens call the choices of a field, and a
+  refusal in their words;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -246,7 +252,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.16.0"
+SDK_VERSION = "1.17.0"
 
 
 # ---------------------------------------------------------------------------

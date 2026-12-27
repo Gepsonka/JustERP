@@ -47,8 +47,6 @@ const RIGHTS = [
   "cancel",
   "amend",
   "email",
-  "report",
-  "import",
   "export",
   "print",
   "share",

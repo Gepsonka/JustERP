@@ -154,6 +154,40 @@ async def get_job(connection: Any, *, tenant_id: UUID, job_id: UUID) -> dict[str
     return _serialize_job(row) if row is not None else None
 
 
+async def lock_job(connection: Any, *, tenant_id: UUID, job_id: UUID) -> bool:
+    """Keep the job for this transaction; ``False`` while another one has it."""
+    found = await connection.fetchval(
+        "SELECT 1 FROM import_export.transfer_job WHERE id = $1 AND tenant_id = $2"
+        " FOR NO KEY UPDATE SKIP LOCKED",
+        job_id,
+        tenant_id,
+    )
+    return found is not None
+
+
+async def recent_exports(
+    connection: Any,
+    *,
+    tenant_id: UUID,
+    requested_by: UUID,
+    before: tuple[datetime, UUID] | None,
+    limit: int,
+) -> list[Any]:
+    """One person's exports, the newest first; ``format`` is empty once it expired."""
+    rows: list[Any] = await connection.fetch(
+        "SELECT id, entity_key, status, created_at, expires_at, params->>'format' AS format"
+        " FROM import_export.transfer_job"
+        " WHERE tenant_id = $1 AND requested_by = $2 AND kind = 'export'"
+        " AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))"
+        " ORDER BY created_at DESC, id DESC LIMIT $5",
+        tenant_id,
+        requested_by,
+        *(before or (None, None)),
+        limit,
+    )
+    return rows
+
+
 async def get_job_file(connection: Any, *, tenant_id: UUID, job_id: UUID) -> bytes | None:
     """Fetch the stored upload bytes for one job of this tenant."""
     raw: Any = await connection.fetchval(

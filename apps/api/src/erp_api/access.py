@@ -95,8 +95,6 @@ _RIGHT_COLUMNS: Final = (
     ("cancel", "can_cancel"),
     ("amend", "can_amend"),
     ("email", "can_email"),
-    ("report", "can_report"),
-    ("import", "can_import"),
     ("export", "can_export"),
     ("print", "can_print"),
     ("share", "can_share"),
@@ -1407,7 +1405,7 @@ async def get_matrix(
     module_rows = await tx.connection.fetch(
         "SELECT role, permlevel, if_owner,"
         " can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
-        " can_amend, can_email, can_report, can_import, can_export, can_print,"
+        " can_amend, can_email, can_export, can_print,"
         " can_share, can_set_user_permissions"
         " FROM meta.permission WHERE entity_key = $1 AND is_active",
         entity,
@@ -1531,7 +1529,7 @@ async def save_matrix_cell(
         )
     module_row = await tx.connection.fetchrow(
         "SELECT can_read, can_write, can_create, can_delete, can_submit, can_cancel,"
-        " can_amend, can_email, can_report, can_import, can_export, can_print,"
+        " can_amend, can_email, can_export, can_print,"
         " can_share, can_set_user_permissions"
         " FROM meta.permission WHERE entity_key = $1 AND role = $2"
         " AND permlevel = $3 AND if_owner = $4 AND is_active",
