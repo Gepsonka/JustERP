@@ -277,7 +277,7 @@ function TimelineRow({
 }: { item: TimelineItem; people: MentionableItem[] } & ChangeContext & RowCallbacks): JSX.Element {
   const { t, language } = useI18n();
   const userId = useSessionStore((state) => state.userId);
-  const name = actorDisplayName(item, people);
+  const name = actorDisplayName(item, people, t("activity.someone"));
   const own = userId !== null && item.actor.id !== null && item.actor.id === userId;
   const when = formatRelativeTime(item.at, { t, language });
   const absolute = formatAbsoluteTime(item.at, language);
@@ -384,6 +384,13 @@ function ItemBody({
   );
 }
 
+/** The label of a field every record has; another one brings its own. */
+function standardLabel(change: TimelineChange, t: I18nContextValue["t"]): string {
+  if (change.field === "name") return t("activity.field.name");
+  if (change.field === "workflow_state") return t("activity.field.workflow_state");
+  return change.label;
+}
+
 /** "Label: before → after"; of a new or deleted record only the value it has or had. */
 function Change({
   change,
@@ -396,7 +403,8 @@ function Change({
   def: FieldDef | undefined;
   currency: string | undefined;
 }): JSX.Element {
-  const label = def === undefined ? change.label : fieldLabel(def);
+  const { t } = useI18n();
+  const label = def === undefined ? standardLabel(change, t) : fieldLabel(def);
   const isStatus = isStatusField(change.field, change.label);
   const show = (value: unknown, tone: "neutral" | "info"): JSX.Element => {
     const text = <ChangeValue def={def} value={value} currency={currency} />;

@@ -119,8 +119,8 @@ function useActivityStubs(stubs: ActivityStubs = {}): void {
   );
 }
 
-function renderPanel(): ReturnType<typeof renderWithProviders> {
-  return renderWithProviders(<ActivityPanel entity={ENTITY} documentId={DOC} />);
+function renderPanel(language = "en"): ReturnType<typeof renderWithProviders> {
+  return renderWithProviders(<ActivityPanel entity={ENTITY} documentId={DOC} />, { language });
 }
 
 describe("<ActivityPanel>", () => {
@@ -156,6 +156,19 @@ describe("<ActivityPanel>", () => {
     renderPanel();
     expect(await screen.findByText("created this record")).toBeInTheDocument();
     expect(screen.queryByText("No activity yet.")).not.toBeInTheDocument();
+  });
+
+  it("names an unknown person and the fields of every record in the reader's language", async () => {
+    const changes = [
+      { field: "name", label: "Name", old: null, new: "SO-1" },
+      { field: "workflow_state", label: "State", old: null, new: "Draft" },
+    ];
+    const created = item({ id: "new", kind: "created", action: "insert", changes });
+    useActivityStubs({ pages: [[{ ...created, actor: { id: null } }]] });
+    renderPanel("hu");
+    expect(await screen.findByText("Valaki")).toBeInTheDocument();
+    expect(screen.getByText("Név:")).toBeInTheDocument();
+    expect(screen.getByText("Állapot:")).toBeInTheDocument();
   });
 
   it("renders every timeline kind", async () => {
@@ -817,32 +830,38 @@ describe("activity panel helpers", () => {
 
   it("resolves display names without throwing on missing actors", () => {
     const noActor = { actor: undefined } as unknown as Pick<TimelineItem, "actor">;
-    expect(actorDisplayName(noActor, PEOPLE)).toBe("Someone");
+    expect(actorDisplayName(noActor, PEOPLE, "Someone")).toBe("Someone");
     const noAuthor = { author: null, mentions: [] } as unknown as Pick<
       CommentItem,
       "author" | "mentions"
     >;
-    expect(authorDisplayName(noAuthor, PEOPLE)).toBe("Someone");
+    expect(authorDisplayName(noAuthor, PEOPLE, "Someone")).toBe("Someone");
   });
 
   it("resolves actor and author labels without raw UUIDs", () => {
     // Server-resolved labels win over the mentionable list.
-    expect(actorDisplayName({ actor: { id: "user-2", label: "Ada Admin" } }, PEOPLE)).toBe(
-      "Ada Admin",
-    );
+    expect(
+      actorDisplayName({ actor: { id: "user-2", label: "Ada Admin" } }, PEOPLE, "Someone"),
+    ).toBe("Ada Admin");
     // Optimistic items without a label fall back to the mentionable list.
-    expect(actorDisplayName({ actor: { id: "user-2" } }, PEOPLE)).toBe("Ada Lovelace");
+    expect(actorDisplayName({ actor: { id: "user-2" } }, PEOPLE, "Someone")).toBe("Ada Lovelace");
     // Unknown actors never surface raw UUIDs.
-    expect(actorDisplayName({ actor: { id: "user-9" } }, PEOPLE)).toBe("Someone");
-    expect(actorDisplayName({ actor: { id: null } }, PEOPLE)).toBe("Someone");
+    expect(actorDisplayName({ actor: { id: "user-9" } }, PEOPLE, "Someone")).toBe("Someone");
+    expect(actorDisplayName({ actor: { id: null } }, PEOPLE, "Someone")).toBe("Someone");
     // Comment authors follow the same rule.
     expect(
-      authorDisplayName({ author: { id: "user-2", label: "Ada Admin" }, mentions: [] }, PEOPLE),
+      authorDisplayName(
+        { author: { id: "user-2", label: "Ada Admin" }, mentions: [] },
+        PEOPLE,
+        "Someone",
+      ),
     ).toBe("Ada Admin");
-    expect(authorDisplayName({ author: { id: "user-2" }, mentions: [] }, PEOPLE)).toBe(
+    expect(authorDisplayName({ author: { id: "user-2" }, mentions: [] }, PEOPLE, "Someone")).toBe(
       "Ada Lovelace",
     );
-    expect(authorDisplayName({ author: { id: null }, mentions: [] }, PEOPLE)).toBe("Someone");
+    expect(authorDisplayName({ author: { id: null }, mentions: [] }, PEOPLE, "Someone")).toBe(
+      "Someone",
+    );
   });
 
   it("prunes mentions whose text was edited away", () => {
