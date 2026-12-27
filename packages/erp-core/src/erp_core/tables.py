@@ -43,6 +43,7 @@ __all__ = [
     "TENANT_MODULE",
     "USER",
     "USER_MODULE_PROFILE",
+    "USER_PERMISSION",
     "USER_ROLE",
     "USER_ROLE_PROFILE",
     "USER_VIEW_SETTINGS",
@@ -73,6 +74,8 @@ MODULE_PROFILE: Final = kernel_table("core.module_profile")
 #: Role-profile and module-profile assignments, one row per user and profile.
 USER_ROLE_PROFILE: Final = kernel_table("core.user_role_profile")
 USER_MODULE_PROFILE: Final = kernel_table("core.user_module_profile")
+#: Which records of a link's target a user may see.
+USER_PERMISSION: Final = kernel_table("core.user_permission")
 #: Role grants: a direct grant has no provenance (``granted_via_profile_id``
 #: is NULL, unique through ``uq_user_role_direct``); a profile grant names its
 #: profile (unique through ``uq_user_role_via_profile``). No primary key.

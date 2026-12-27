@@ -34,6 +34,11 @@ Stable prefix `/api/v1/accounting` (plus the `/api/v1/m/accounting` mount).
 
 Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
 
+- Routes that can be repeated (issue #421): the four `make-invoice` routes take an additive
+  `Idempotency-Key` header. The same key and body get the first answer again,
+  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
+  another body is a `422`.
+
 - Base currency in force (issue #443): the additive path
   `GET /api/v1/invoicing/base-currency` returns the currency, where it comes
   from (`settings`, `company`, `country_pack` or `default`), the company, and
@@ -49,6 +54,11 @@ Stable prefix `/api/v1/invoicing` (plus the `/api/v1/m/invoicing` mount).
 
 Stable prefix `/api/v1/purchasing` (plus the `/api/v1/m/purchasing`
 mount).
+
+- Routes that can be repeated (issue #421): `make-receipt` takes an additive
+  `Idempotency-Key` header. The same key and body get the first answer again,
+  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
+  another body is a `422`.
 
 - `make-receipt` version (issue #290): the `MadeRef` pointers in
   `POST /orders/{id}/make-receipt` now carry the document `version` for
@@ -122,9 +132,28 @@ mount).
 - Baseline (#221 split): 6 paths — inbox, notification reads and
   state changes.
 
+## sales (`0.1.0`)
+
+- Routes that can be repeated (issue #421): `make-order` and `make-delivery` take an additive
+  `Idempotency-Key` header. The same key and body get the first answer again,
+  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
+  another body is a `422`.
+
+## payments (`0.1.0`)
+
+- Routes that can be repeated (issue #421): `register-payment` and `create-payment` of a statement line take an additive
+  `Idempotency-Key` header. The same key and body get the first answer again,
+  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
+  another body is a `422`.
+
 ## crm (`0.3.0`)
 
 No stable prefix: serves under `/api/v1/m/crm`.
+
+- Routes that can be repeated (issue #421): `/leads/{id}/convert` takes an additive
+  `Idempotency-Key` header. The same key and body get the first answer again,
+  with `Idempotent-Replay: true`, and nothing is done twice; the same key with
+  another body is a `422`.
 
 - Baseline (#221 split): lead conversion and summary paths.
 

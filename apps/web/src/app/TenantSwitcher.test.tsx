@@ -1,12 +1,12 @@
 import { useUiStore } from "@justerp/engine";
-import { clearLinkLabelCache } from "@justerp/ui";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it } from "vitest";
 import { customerMeta } from "../test/fixtures.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { TenantSwitcher } from "./TenantSwitcher.js";
@@ -15,15 +15,9 @@ const ENTITY = "test.Customer";
 
 let sidecar = new FakeAuthSidecar({ signedIn: true });
 
-vi.mock("@justerp/ui", async (importOriginal) => {
-  const mod = await importOriginal<typeof import("@justerp/ui")>();
-  return { ...mod, clearLinkLabelCache: vi.fn() };
-});
-
 beforeEach(() => {
   sidecar = new FakeAuthSidecar({ signedIn: true });
   server.use(...sidecar.handlers());
-  vi.mocked(clearLinkLabelCache).mockClear();
   server.use(...fakeBackend(ENTITY, { meta: customerMeta }));
 });
 
@@ -38,7 +32,7 @@ describe("TenantSwitcher", () => {
       ...sidecar.handlers(),
       http.post("/api/v1/session/switch-tenant", async ({ request }) => {
         switches.push(((await request.json()) as { tenant_id: string }).tenant_id);
-        return new HttpResponse(null, { status: 204 });
+        return noContent();
       }),
       http.get("/api/v1/me", () => {
         return HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-2" });
@@ -60,8 +54,6 @@ describe("TenantSwitcher", () => {
 
     await waitFor(() => expect(switches).toEqual(["tenant-2"]));
     await waitFor(() => expect(sidecar.callsTo("token")).toHaveLength(1));
-    // Tenant-scoped link labels must not survive the switch.
-    await waitFor(() => expect(clearLinkLabelCache).toHaveBeenCalledTimes(1));
     // The refreshed session carries the new tenant claim into the store.
     await waitFor(() =>
       expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-2"),

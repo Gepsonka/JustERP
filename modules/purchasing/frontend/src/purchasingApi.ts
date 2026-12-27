@@ -1,4 +1,4 @@
-import { callModuleRoute } from "@justerp/engine";
+import { callModuleRoute, postOnce } from "@justerp/engine";
 
 /** A document pointer from a flow-action response (id + naming-series name). */
 export interface MadeRef {
@@ -49,9 +49,9 @@ export async function makeReceipt(
   orderId: string,
   body: { warehouse: string; lines?: ReceiptLineRequest[] },
 ): Promise<{ receipt: MadeRef; order: MadeRef }> {
-  return callModuleRoute<{ receipt: MadeRef; order: MadeRef }>(
+  return postOnce<{ receipt: MadeRef; order: MadeRef }>(
     `/api/v1/purchasing/orders/${encodeURIComponent(orderId)}/make-receipt`,
-    { method: "POST", body: JSON.stringify(body) },
+    body,
   );
 }
 

@@ -1,10 +1,16 @@
 import { Toaster as SonnerToaster, type ToasterProps } from "sonner";
 
-function Toaster(props: ToasterProps): React.JSX.Element {
+interface LabelledToasterProps extends ToasterProps {
+  /** Names the close button of messages that have one. */
+  closeLabel?: string;
+}
+
+function Toaster({ closeLabel, ...props }: LabelledToasterProps): React.JSX.Element {
   return (
     <SonnerToaster
       className="toaster group"
       toastOptions={{
+        ...(closeLabel === undefined ? {} : { closeButtonAriaLabel: closeLabel }),
         classNames: {
           toast:
             "group toast group-[.toaster]:bg-background group-[.toaster]:text-foreground group-[.toaster]:border-border group-[.toaster]:shadow-lg",
