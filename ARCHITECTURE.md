@@ -1334,12 +1334,16 @@ create table events.outbox (
   entity_key   text,                          -- null for custom events (ctx.emit)
   document_id  uuid,
   payload      jsonb not null,                -- changed fields, docstatus, actor
+  records      text[] not null default '{}',  -- whose values the payload holds, 'crm.Lead:<id>'
   created_at   timestamptz default now(),
-  dispatched_at timestamptz
+  dispatched_at timestamptz,
+  emptied_at   timestamptz                    -- the payload went with an anonymization
 );
 ```
 
-A **dispatcher** in the worker moves outbox rows into the queue transport (one queue per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched.
+A **dispatcher** in the worker moves outbox rows into the queue transport (one queue per consumer type) using `SELECT ... FOR UPDATE SKIP LOCKED`, then marks them dispatched. A message only names the event. The worker reads the payload from the outbox when it runs the handlers, so no value of a record gets into the queues or their archives.
+
+**Copies of records (#568).** Events, webhook deliveries, notifications, emails and the stored answers of repeatable requests hold copies of records. Each such table names the records in the column `records` and says in code which of its columns hold the copy (`keeps_copies`, `erp_core.kernel.record_copies`). `forget_copies` empties those columns in every row that names an anonymized record; the row stays, with `emptied_at`. `core.tenant_erasures` counts the anonymizations of a tenant, and only they lock that row. A request or a handler that read a record before an anonymization and stores its copy after it notices the new count: the request keeps no answer, and the handler is undone and runs again. Nobody waits for a running anonymization.
 
 ### 13.2 Standard event types
 

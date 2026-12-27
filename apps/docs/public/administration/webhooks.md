@@ -98,6 +98,12 @@ posts a `webhooks.test` delivery to prove the receiver works, and
 **Redeliver** resets a failed or dead delivery to pending under the same
 delivery id. Terminal rows are retained for 90 days.
 
+When a record is [anonymized](compliance.md#anonymization), or the values of a deleted
+custom field are cleared, the content of its deliveries goes, and so does what the
+receiver answered. The panel says so. Such a delivery cannot be repeated: a
+redelivery is refused with a `409` (`content_gone`), and one that was still waiting
+ends as `dead` instead of sending an empty message.
+
 ## Receiver requirements
 
 - Serve **HTTPS** with a valid certificate. Plain HTTP is refused

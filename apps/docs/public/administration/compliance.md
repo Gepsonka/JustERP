@@ -123,6 +123,8 @@ that it was stopped, and prints again. Whoever asks for a print while the run is
 still working is told so, and tries again shortly. The run can take up to half a minute
 longer when a file is just being stored.
 
+Waiting label prints end the same way when the Label printing module is enabled.
+
 With Importing and exporting or Reporting enabled, the run also deletes every
 export, uploaded import file, error report and report file of the tenant, for
 the same reason. Whoever still needs one exports again. The files of a module
@@ -136,6 +138,27 @@ record in scope, whoever sent the request, also if it holds other records. A
 request that is repeated later is not carried out a second time. It is told that it went
 through and which record it made. The comments on a record in scope stay (see
 below), but their copies in such answers go too.
+
+The run also empties every other copy that JustERP keeps of the records in scope:
+
+- the events about them, and the errors of event handlers, which can quote them,
+- webhook deliveries and what the receiver answered. Those already sent are with the
+  receiver: ask them to delete the data,
+- notifications and emails about them,
+- **saved list filters** that look for an erased value, or have it in their name,
+  whoever saved them. A filter stays while another record of the same type still has
+  the value: "city = Budapest" does not lead to one person.
+
+The rows stay, so that you can still see when there was an event, a delivery or a
+message, and about which record. A webhook delivery without its content cannot be
+repeated.
+
+The name of an opportunity counts as personal, because a converted lead gives it the
+name of the person; so does the name of a supplier, who may be a sole trader. A run
+replaces both.
+
+If a run fails, it keeps only what kind of error it was. Whoever started it has the
+message in the answer.
 
 If the run covers only rows of a document, the document counts as changed too. A
 form that somebody opened before the run can then no longer be saved, because it
@@ -152,17 +175,15 @@ personal data, review them by hand when a data subject asks:
 
 - earlier compliance exports until retention deletes them (the S3 ZIP
   and the inline `export_job.result_data` payload),
-- `webhooks.delivery_log` payloads already delivered,
 - audit rows outside the executed scope (only in-scope documents are
   scrubbed),
 - comment and free-text bodies (no field flag can mark prose),
-- notification deliveries,
+- the log output of the server: an error of a module can quote a record there,
 - rendered PDFs in the file storage: a finished print shows the person as
   they were. What a print shows is kept nowhere else, and prints that wait are
   ended by the run,
-- label print jobs that still wait, and rendered label files,
-- outbox event payloads, the worker's queue messages (also archived ones and
-  dead letters), and pending uploads,
+- rendered label files,
+- pending uploads,
 - soft-deleted rows: the scope only sees live documents, so personal
   data in soft-deleted rows is out of scope — hard-delete (or restore
   and re-run) when a request covers them.
