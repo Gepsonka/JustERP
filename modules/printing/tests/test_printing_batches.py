@@ -486,12 +486,12 @@ async def test_a_failing_batch_notification_does_not_abort_the_job() -> None:
     claimed = SimpleNamespace(
         id=uuid.uuid4(),
         tenant_id=uuid.uuid4(),
-        row={"requested_by": uuid.uuid4(), "entity_key": "crm.Customer", "mode": "zip"},
+        row={"requested_by": uuid.uuid4(), "mode": "zip", "total": 2},
     )
     try:
         async with connection.transaction():
             ctx = SimpleNamespace(connection=connection, features=_FailingNotifications())
-            await _notify_batch_done(ctx, claimed, ok=True, message="done")
+            await _notify_batch_done(ctx, claimed, error=None)
             assert await connection.fetchval("SELECT 1") == 1
     finally:
         await connection.close()

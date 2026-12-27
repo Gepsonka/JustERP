@@ -1,3 +1,4 @@
+import { MY_FILES_KEY } from "@justerp/engine";
 import { act, cleanup, fireEvent, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
@@ -58,6 +59,16 @@ async function print(open = "Print", submit = "Download PDF", language = "en"): 
 }
 
 describe("PrintButton", () => {
+  it("puts a print on the page My files as soon as it is ordered", async () => {
+    printing();
+    const client = show(button);
+    client.setQueryData(MY_FILES_KEY, { pages: [] });
+    await userEvent.click(await screen.findByRole("button", { name: "Print" }));
+    expect(client.getQueryState(MY_FILES_KEY)?.isInvalidated).toBe(false);
+    await userEvent.click(screen.getByRole("button", { name: "Download PDF" }));
+    await waitFor(() => expect(client.getQueryState(MY_FILES_KEY)?.isInvalidated).toBe(true));
+  });
+
   it("asks what this person can print this document with", async () => {
     const asked = printing();
     show(button);

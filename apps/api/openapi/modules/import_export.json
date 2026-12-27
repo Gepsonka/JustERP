@@ -487,7 +487,7 @@
             "description": "Unknown import"
           },
           "409": {
-            "description": "A row conflicts (atomic import), or data is being anonymized"
+            "description": "A row conflicts (atomic import), the import is running already, or data is being anonymized"
           },
           "422": {
             "content": {

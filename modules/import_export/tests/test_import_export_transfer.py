@@ -378,14 +378,17 @@ def test_coerce_value_types() -> None:
     from datetime import date
     from decimal import Decimal
 
-    assert mapping.coerce_value({"name": "n", "type": "int"}, "42") == 42
-    assert mapping.coerce_value({"name": "n", "type": "decimal"}, "3.5") == Decimal("3.5")
-    assert mapping.coerce_value({"name": "n", "type": "check"}, "yes") is True
-    assert mapping.coerce_value({"name": "n", "type": "date"}, "2026-03-04") == date(2026, 3, 4)
+    reader = mapping.Reader()
+    assert mapping.coerce_value({"name": "n", "type": "int"}, "42", reader) == 42
+    assert mapping.coerce_value({"name": "n", "type": "decimal"}, "3.5", reader) == Decimal("3.5")
+    assert mapping.coerce_value({"name": "n", "type": "check"}, "yes", reader) is True
+    assert mapping.coerce_value({"name": "n", "type": "date"}, "2026-03-04", reader) == date(
+        2026, 3, 4
+    )
     select_field = {"name": "s", "type": "select", "options": {"choices": ["Active"]}}
-    assert mapping.coerce_value(select_field, "Active") == "Active"
+    assert mapping.coerce_value(select_field, "Active", reader) == "Active"
     try:
-        mapping.coerce_value(select_field, "Bogus")
+        mapping.coerce_value(select_field, "Bogus", reader)
     except ValueError as exc:
         assert "Bogus" in str(exc)
     else:  # pragma: no cover - unknown choices must fail

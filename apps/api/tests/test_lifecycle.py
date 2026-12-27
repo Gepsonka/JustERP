@@ -23,12 +23,16 @@ import pytest
 import pytest_asyncio
 from erp_api.main import create_app
 from erp_api.resource import lifecycle
+from erp_core.controllers import ControllerRegistry
 from erp_core.data import Table, TenantConnection, update
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.errors import PermissionDenied
+from erp_core.hooks import HookRegistry
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.document_guards import DocumentRuleError
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.registries import EngineRegistries
 from erp_core.testing import create_identity_user, delete_identity_user
 from fastapi import FastAPI
 from scratch import (
@@ -452,6 +456,53 @@ async def test_delete_rules(members: dict[str, Any]) -> None:
     assert soft.status_code == 200, soft.text
     assert soft.json()["deleted_at"] is not None
     assert (await _request(app, "GET", f"/api/v1/resource/{WIDGET}/{doc['id']}")).status_code == 404
+
+
+async def test_deletion_hooks_run_for_drafts_and_cancelled_documents(
+    members: dict[str, Any],
+) -> None:
+    """A module can refuse a deletion, or act on it, whatever state the document is in."""
+    ran: list[tuple[str, str, bool]] = []
+    refusing = True
+
+    def note(event: str) -> Any:
+        async def hook(doc: dict[str, Any], ctx: Any) -> None:
+            ran.append((event, doc["widget_name"], ctx.document_id == UUID(str(doc["id"]))))
+            if refusing:
+                raise PermissionDenied("Kept.")
+
+        return hook
+
+    hooks = HookRegistry()
+    hooks.register(WIDGET, "before_delete", note("before"))
+    hooks.register(WIDGET, "after_delete", note("after"))
+    hooks.freeze(module_order=["core"])
+    app = _app_for(members["users"]["admin"], ("Tenant Admin",))
+    controllers = ControllerRegistry()
+    controllers.freeze(module_order=["core"])
+    app.state.engine_registries = EngineRegistries(
+        controllers=controllers, hooks=hooks, order=("core",), dependencies={"core": ()}
+    )
+
+    draft = await _create_widget(app, "Draft BV")
+    cancelled = await _create_widget(app, "Cancelled BV")
+    for action in ("submit", "cancel"):
+        moved = await _act(app, cancelled["id"], action, cancelled["version"])
+        assert moved.status_code == 200, moved.text
+        cancelled = moved.json()
+    for document, status in ((draft, 204), (cancelled, 200)):
+        path = f"/api/v1/resource/{WIDGET}/{document['id']}"
+        version = {"version": document["version"]}
+        name = document["widget_name"]
+        ran.clear()
+        refusing = True
+        refused = await _request(app, "DELETE", path, json=version)
+        assert refused.status_code == 403, refused.text
+        assert (await _request(app, "GET", path)).status_code == 200
+        refusing = False
+        deleted = await _request(app, "DELETE", path, json=version)
+        assert deleted.status_code == status, deleted.text
+        assert ran == [("before", name, True), ("before", name, True), ("after", name, True)]
 
 
 async def test_data_layer_rejects_writes_to_submitted_documents(members: dict[str, Any]) -> None:

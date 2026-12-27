@@ -110,7 +110,9 @@ async def test_the_newest_days_have_a_line_and_the_older_ones_are_added_up(
     assert lines[-2] == ["Not set", 1, "1000", "1000"]
     # 1.25 + 2.25 + ... + 10.25, and the average of the ten, not of a sum of averages.
     assert lines[-1] == ["Other", 10, "57.5", "5.75"]
-    assert screen["groups"][-1]["other"] is True
+    assert screen["bucket"] == "day"
+    # The line of a chart has no point for them, so it says how many they are.
+    assert (screen["groups"][-1]["other"], screen["groups"][-1]["records"]) == (True, 10)
     assert screen["truncated"] is True
     assert sum(line[1] for line in lines) == screen["total_rows"] == 61
 
@@ -397,6 +399,30 @@ async def test_the_words_of_a_report_are_in_the_persons_language(
     # On the screen there is room for the older one.
     screen = await _screen(shelf.member, definition)
     assert [group["label"] for group in screen["groups"]][1:] == labels[:-1]
+
+
+async def test_a_group_has_the_name_of_its_choice(
+    shelf: Shelf, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """As on the person's screens; the key stays the stored value."""
+    await shelf.speak("hu")
+    await shelf.db.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, $2, 'string_override', $3)",
+        shelf.member["tenant_id"],
+        f"{WIDGET}.fields.shade.options.Active",
+        '{"language": "hu", "value": "Tevékeny"}',
+    )
+    await shelf.put("A", "Active", "1")
+    await shelf.put("B", "Retired", "1")  # A choice that no longer exists.
+    definition = _definition(group_by="shade", measures=[_COUNT])
+    screen = await _screen(shelf.member, definition)
+    assert [(group["key"], group["label"]) for group in screen["groups"]] == [
+        ("Retired", "Retired"),
+        ("Active", "Tevékeny"),
+    ]
+    file = await _file_of(monkeypatch, shelf.member, definition, "csv")
+    assert [row[0] for row in file.cells[1:]] == ["Retired", "Tevékeny"]
 
 
 @pytest.mark.parametrize(

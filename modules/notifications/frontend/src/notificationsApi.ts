@@ -22,6 +22,8 @@ export interface NotificationItem {
   body_html: string | null;
   link_entity: string | null;
   link_id: string | null;
+  /** A page of the app instead of a record. */
+  link_page?: string | null;
   read_at: string | null;
   created_at: string;
 }

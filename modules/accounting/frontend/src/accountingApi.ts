@@ -8,7 +8,7 @@
  * forms can never disagree. The shell owns auth: requests go through the
  * engine's module request helper.
  */
-import { ApiError, sendModuleRequest } from "@justerp/engine";
+import { ApiError, saveFile, sendModuleRequest } from "@justerp/engine";
 import type { LinkOption } from "@justerp/ui";
 
 /** Stable module mount (manifest `api_prefix`, issue #59). */
@@ -498,15 +498,7 @@ export async function downloadStatementCsv(
   }
   if (res.status === 401) throw new ApiError(401, "Session expired — please sign in again");
   if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
-  const blob = await res.blob();
-  const url = URL.createObjectURL(blob);
-  const link = document.createElement("a");
-  link.href = url;
-  link.download = CSV_FILENAMES[kind];
-  document.body.appendChild(link);
-  link.click();
-  link.remove();
-  URL.revokeObjectURL(url);
+  saveFile(await res.blob(), CSV_FILENAMES[kind]);
 }
 
 /** One fiscal year row from the generic resource list. */

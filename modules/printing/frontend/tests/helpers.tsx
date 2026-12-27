@@ -41,13 +41,14 @@ export function features(...ids: string[]): void {
   useFeatureStore.setState({ availableIds: ids });
 }
 
-export function show(element: ReactElement, language = "en"): void {
+export function show(element: ReactElement, language = "en"): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage={language}>{element}</I18nProvider>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 /** Press a button while the clock is held. */
