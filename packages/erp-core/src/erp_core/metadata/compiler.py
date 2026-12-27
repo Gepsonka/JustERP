@@ -517,7 +517,14 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
     options = payload.get("options", {})
     if not isinstance(options, Mapping):
         raise errors.ValidationError(f"{source}: custom_field {name!r} options must be a mapping")
-    for flag in ("required", "read_only", "in_list_view", "in_filter", "personal_data"):
+    for flag in (
+        "required",
+        "read_only",
+        "in_list_view",
+        "in_filter",
+        "ignore_user_permissions",
+        "personal_data",
+    ):
         if flag in payload and type(payload[flag]) is not bool:
             raise errors.ValidationError(
                 f"{source}: custom_field {name!r} {flag!r} must be true or false"
@@ -528,11 +535,19 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
         "label": label if isinstance(label, str) else name,
         "options": dict(options),
     }
+    # The tenant's help text goes where a module field has its own, so that the
+    # form shows and translates both the same way.
+    description = payload.get("description")
+    if isinstance(description, str) and description.strip():
+        definition["options"]["help"] = description
     for key in (
         "required",
         "read_only",
         "in_list_view",
         "in_filter",
+        # Whoever adds custom fields (Tenant Admin) may also delete any User
+        # Permission, so the opt-out gives away nothing they could not.
+        "ignore_user_permissions",
         "personal_data",
         "depends_on",
         "target",
