@@ -18,6 +18,8 @@ from pathlib import Path
 import asyncpg
 import typer
 from erp_core.db import CheckedConnection, resolve_database_url
+from erp_core.definitions.errors import DefinitionError
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.metadata.sync import MetadataError, SyncResult
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.migrations import MigrationChecksumError
@@ -191,19 +193,20 @@ def _targets(name: str | None, all_modules: bool, root: Path) -> tuple[list[str]
     _refuse_colliding_prefixes({name: manifests[name] for name in ordered})
     for target in wanted:
         if (
-            _has_tables(root / "modules" / target)
+            _has_tables(target, root / "modules" / target)
             and not (root / "modules" / target / "migrations").is_dir()
         ):
             raise typer.BadParameter(f"no migrations dir for module: {target!r}")
     return ordered, root
 
 
-def _has_tables(module_dir: Path) -> bool:
+def _has_tables(module: str, module_dir: Path) -> bool:
     """Whether the module declares tables, which only its migrations create."""
-    return any(
-        next((module_dir / "metadata" / part).glob("*.yaml"), None) is not None
-        for part in ("entities", "tables")
-    )
+    try:
+        shipped = load_definitions(module_folders(module, module_dir))
+    except DefinitionError as exc:
+        raise typer.BadParameter(str(exc)) from exc
+    return bool(shipped.entities or shipped.tables)
 
 
 def _run_ensure(verb: str, ordered: list[str], database_url: str, root: Path) -> None:

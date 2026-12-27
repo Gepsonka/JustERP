@@ -1,6 +1,6 @@
 ---
 title: "The module SDK (backend API)"
-sidebar_position: 2
+sidebar_position: 3
 ---
 
 # The module SDK (backend API)
@@ -21,6 +21,8 @@ boundary: module frontends import only `@justerp/engine` and `@justerp/ui`.
   with every engine refactor.
 - **Never import a private kernel name.** `from erp_core.x import _name`
   and `erp_core.x._module` are internal, even when Python lets you.
+- **Definitions import only `erp_core.definitions`** (since SDK 1.25.0):
+  [Entities and tables in Python](entities.md).
 - **Test helpers stay in tests.** `erp_core.testing` (the in-memory double,
   `create_app`) is for `modules/<name>/tests` only, never module sources.
 - **Never reach into another module.** A module's sources never import
@@ -585,8 +587,8 @@ kernel audits through an after-write hook, so `insert_many`, `update_where`,
 entity tables. Since SDK 1.3.0:
 
 - `sdk.audit_table("schema.table", redact=("big_column",))` audits a module
-  table that is not an entity (a history or log table declared in
-  `metadata/tables`). Call it at import time, next
+  table that is not an entity (a history or log table, a
+  [`Table`](entities.md#columns-no-user-sees)). Call it at import time, next
   to the table's declaration. `redact` leaves columns out of the diffs; it
   is fixed by the first registration, and a later call asking for another
   redaction is refused.
