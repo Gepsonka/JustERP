@@ -18,18 +18,18 @@ _WORK: Final = {"create", "write", "submit", "cancel"}
 #: Record types nobody prints one by one, with the reason.
 NOT_PRINTED: Final = {
     "exchange_rates.RateFetch": "The log of a background job, read on the screen.",
+    "exchange_rates.RateSettings": "Settings, changed on the screen.",
     "payments.BankAccount": "A setting: which ledger account a bank account belongs to.",
     "payments.BankStatement": "Imported from the bank, which issues the statement itself.",
     "payments.BankStatementLine": "A line of an imported statement, matched on the screen.",
     "reporting.Dashboard": "Shown on the screen; its figures leave as an export.",
     "reporting.Report": "Shown on the screen; its figures leave as an export.",
-    "tax_hu.TaxCategory": "A table of the country pack; invoices show what they use of it.",
-    "tax_hu.TaxRate": "A table of the country pack; invoices show what they use of it.",
 }
 
 #: Roles that read a printable type and may not print it, with the reason.
 READS_ONLY: Final = {
     ("Accounts User", "accounting.Account"): "Looks up accounts; managers keep the chart.",
+    ("Accounts User", "accounting.FiscalPeriod"): "Looks up periods; managers close them.",
     ("Accounts User", "accounting.FiscalYear"): "Looks up years; managers open and close them.",
     ("All", "labels.LabelStock"): "Picks a sheet to print labels on; the sheet is a setting.",
     ("All", "masterdata.Country"): "Picks from the list; administrators keep it.",
@@ -37,8 +37,6 @@ READS_ONLY: Final = {
     ("All", "masterdata.CurrencyRate"): "Looks up rates; administrators keep them.",
     ("All", "masterdata.Uom"): "Picks from the list; administrators keep it.",
     ("All", "masterdata.UomConversion"): "Looks up factors; administrators keep them.",
-    ("All", "printing.PrintFormat"): "Picks a format; its source is not a document to hand out.",
-    ("All", "printing.PrintJob"): "Follows a print; the job itself is no document.",
     ("Bank Reconciliation", "payments.PaymentEntry"): "Checks payments against the bank statement.",
     (
         "Director",
@@ -80,15 +78,19 @@ def _rights() -> dict[tuple[str, str], set[str]]:
 
 
 def _printable() -> set[str]:
-    """Record types of their own that somebody writes, not the program alone."""
+    """Record types of their own that somebody works with, not the administrator alone."""
     entities = _entities()
-    written = {entity for (_, entity), rights in _rights().items() if "create" in rights}
+    worked_with = {
+        entity
+        for (role, entity), rights in _rights().items()
+        if role != "Tenant Admin" and rights & _WORK
+    }
     return {
         entity
-        for entity in written
+        for entity in worked_with
         if entity in entities
         and not entities[entity].get("is_child")
-        and not entities[entity].get("is_singleton")
+        and not entities[entity].get("singleton")
     }
 
 
