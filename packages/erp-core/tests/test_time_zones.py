@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, tzinfo
 
 import pytest
 from erp_core import time_zones
@@ -62,8 +62,8 @@ def test_today_is_the_day_in_the_zone(
 ) -> None:
     class Clock(datetime):
         @classmethod
-        def now(cls, tz: object = None) -> datetime:
-            return datetime(2026, 12, 31, 23, 30, tzinfo=UTC)
+        def now(cls, tz: tzinfo | None = None) -> Clock:
+            return cls(2026, 12, 31, 23, 30, tzinfo=UTC)
 
     monkeypatch.setattr(time_zones, "datetime", Clock)
     with use_time_zone(zone):

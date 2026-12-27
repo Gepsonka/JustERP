@@ -195,7 +195,7 @@ def iso_text(moment: datetime | str) -> str:
     """
     if isinstance(moment, str):
         try:
-            moment = datetime.fromisoformat(moment)
+            return in_zone(datetime.fromisoformat(moment)).isoformat()
         except ValueError:
             return moment
     return in_zone(moment).isoformat()
