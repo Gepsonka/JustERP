@@ -8,7 +8,13 @@
  * so the dialogs share the kernel's error renderer (403 reads as a permission
  * message, 400 carries the field errors).
  */
-import { ApiError, readModuleFile, sendModuleRequest, type ModuleFile } from "@justerp/engine";
+import {
+  ApiError,
+  readModuleFile,
+  sendModuleRequest,
+  type ConflictDetails,
+  type ModuleFile,
+} from "@justerp/engine";
 
 /** Stable module mount (manifest `api_prefix`, issue #223). */
 const BASE = "/api/v1/import_export";
@@ -77,7 +83,8 @@ export interface TransferJob {
   failed_rows: number;
   expires_at: string;
   summary: Record<string, unknown> | null;
-  has_result: boolean;
+  /** Whether the caller can fetch the finished file; the server checks their rights. */
+  available?: boolean;
 }
 
 /** Options for `POST .../export/{entity}`. */
@@ -163,6 +170,11 @@ async function request<T>(path: string, init?: ApiRequestInit): Promise<T> {
         : errorMessage(body, "Request failed: 400"),
       { fieldErrors },
     );
+  }
+  if (response.status === 409) {
+    const body = await parseBody(response);
+    const { details } = (body ?? {}) as { details?: ConflictDetails };
+    throw new ApiError(409, errorMessage(body, "Request failed: 409"), { details });
   }
   if (!response.ok) throw new ApiError(response.status, `Request failed: ${response.status}`);
   return (await parseBody(response)) as T;

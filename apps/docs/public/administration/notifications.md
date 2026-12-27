@@ -24,10 +24,11 @@ a subject and body with `{{ placeholders }}`, an optional HTML body,
 the channels it may use (any combination of `in_app` and `email`), and
 an optional default link target.
 
-The module ships two defaults: `comment_mentioned`, and `admin_warning` with the
-placeholders `title` and `message`, which other modules use to warn
-administrators (missing [exchange rates](exchange-rates.md), for example). A
-tenant can override both (see [Customizing forms](customizing-forms.md)): enabling the module seeds
+The module ships three defaults: `comment_mentioned`, and two with the
+placeholders `title` and `message` that other modules use: `admin_warning` to warn
+administrators (missing [exchange rates](exchange-rates.md), for example) and
+`file_ready` to say that a file somebody ordered is finished. A
+tenant can override them (see [Customizing forms](customizing-forms.md)): enabling the module seeds
 them via `on_install` (idempotent), and editing the subject or body text in
 place keeps the key, so module code keeps resolving. Validation rejects
 anything that is not one of the two channels, and template reads fall back

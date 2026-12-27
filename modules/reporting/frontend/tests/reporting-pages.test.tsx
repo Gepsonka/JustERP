@@ -126,6 +126,32 @@ describe("ReportBuilderPage", () => {
 });
 
 describe("ReportViewerPage", () => {
+  it("says that a file is gone instead of waiting for it", async () => {
+    stubFetch((url) => {
+      if (url.includes("/run/query/")) return { ...PAYLOAD, can_export: true };
+      if (url.endsWith("/runs")) return { run_id: "run-1", status: "pending" };
+      if (url.endsWith("/runs/run-1")) return { run_id: "run-1", status: "expired" };
+      return { reports: [] };
+    });
+    render(
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>,
+    );
+    await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
+    expect(
+      await screen.findByText(
+        "This file is no longer available. Export again.",
+        {},
+        { timeout: 3000 },
+      ),
+    ).toBeInTheDocument();
+  });
+
   it("renders declared parameters and runs on submit", async () => {
     const user = userEvent.setup();
     const posts: string[] = [];

@@ -16,6 +16,7 @@ from erp_core.permissions import (
     RecordRule,
     TenantPermissionRule,
     TenantRecordRule,
+    _parse_tenant_record_rule,
     apply_tenant_permission_rules,
     can,
     forbidden,
@@ -368,6 +369,16 @@ def test_tenant_rules_apply_per_key_and_stack() -> None:
 def test_require_permission_rejects_unknown_right() -> None:
     with pytest.raises(ValueError, match="unknown right"):
         require_permission(ENTITY, "approve")
+
+
+def test_a_tenant_record_rule_takes_only_rights_that_rules_filter() -> None:
+    """The others would be stored and never applied (issue #512)."""
+    rule = {"entity": ENTITY, "roles": ["Sales User"], "filter": {"region": {"eq": "EMEA"}}}
+    parsed = _parse_tenant_record_rule({**rule, "apply_to": ["read"]}, source="test")
+    assert parsed.apply_to == {"read"}
+    for refused in (["export"], ["read", "export"], [], "read"):
+        with pytest.raises(ValidationError, match="apply_to"):
+            _parse_tenant_record_rule({**rule, "apply_to": refused}, source="test")
 
 
 def test_tenant_record_rule_validation() -> None:

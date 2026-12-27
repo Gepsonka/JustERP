@@ -225,7 +225,7 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
               columns={specs.map((spec) => ({ name: spec.field, label: spec.label }))}
               filters={filters}
               orderBy={orderBy}
-              canCreate={meta.caller_rights?.create ?? true}
+              canImport={meta.caller_rights?.import ?? true}
               canExport={meta.caller_rights?.export ?? false}
             />
           </ErrorBoundary>

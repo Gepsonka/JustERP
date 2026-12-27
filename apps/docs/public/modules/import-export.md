@@ -31,19 +31,23 @@ Only they and Tenant Admins can see its status, mapping, filters and file
 name, run it, or download its file or error report. For everybody else the job does not exist
 (`404`). Rights are checked again when an import runs and when a file is
 fetched: if you lost the export right, or may no longer see a column or a
-record in the file, the download answers `404`; export again to get what you may
-see now.
+record in the file, or what it was filtered or sorted by, the download answers `404`, and the dialog offers **Export
+again** to get what you may see now. A record deleted since does not close the
+file, and neither does more access, such as a record somebody shares with you.
+What does not count is a linked record that was only used to filter or sort and
+has since changed so that a rule hides it from you.
 
 ## Exporting a list
 
 Open any list and click **Export**. The dialog shows the columns on
 screen (tick to include or drop each one), the output format (`csv` or
 `xlsx`) and the filters currently applied — the export always uses the
-list's current filters and ordering, so what you see is what you get. Keep at
+list's current filters and ordering, so what you see is what you get. The file
+shows the list as it was at one moment, also when others edit records meanwhile. Keep at
 least one column ticked: a file without columns is refused.
 
 Click **Export**, wait for the progress to finish, then **Download file**.
-The download link expires after 7 days.
+The file is deleted after 7 days.
 
 What the export respects, automatically:
 
@@ -53,7 +57,8 @@ What the export respects, automatically:
   are never exported.
 - **Spreadsheet safety** — cells starting with `=`, `+`, `-`, `@`, tab or
   carriage return are prefixed with a single quote (`'=HYPERLINK(...)`),
-  so spreadsheet apps never execute them as formulas.
+  so spreadsheet apps never execute them as formulas. Negative numbers stay
+  numbers.
 
 Limits: at most 20,000 rows per export (default 5,000); the file is kept
 for 7 days.
@@ -66,7 +71,8 @@ Click **Import** in any list toolbar. The wizard has four steps:
    10,000 rows, 100 columns). CSV may be UTF-8 with or without a BOM;
    delimiters are sniffed from comma, semicolon and tab.
 2. **Map columns** — match each file column to a field. The wizard
-   suggests a mapping (label first, then field name); unmapped columns
+   suggests a mapping (the label in your language, the English one, or the
+   field name); unmapped columns
    are skipped, and required fields without a column are flagged before
    you can continue. A preview shows the first rows with per-row
    validation messages.
@@ -88,8 +94,10 @@ rules. A row that would change a record you may not see is reported like a
 row whose record does not exist. A validate hook that rejects a row rejects it
 in imports too.
 
-Uploaded files are never evaluated as formulas and never kept longer
-than the job needs them. XLSX files are unpacked with a 64 MiB
+Uploaded files are never evaluated as formulas and are deleted after 7 days,
+error reports too. Anonymizing a person deletes every export, upload and error
+report of the tenant at once, because any of them can show the person; while it
+runs, imports and exports ask to try again in a moment. XLSX files are unpacked with a 64 MiB
 uncompressed cap, so hostile "zip bomb" files are rejected before they
 can use memory.
 

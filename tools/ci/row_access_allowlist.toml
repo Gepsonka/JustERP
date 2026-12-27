@@ -94,6 +94,12 @@ reason = "Rows of a subject its callers read through the document API first; the
 findings = 1
 
 [[allow]]
+path = "modules/import_export/src/erp_import_export/access.py"
+scope = "_with_a_live_document"
+reason = "Part of the check whether a finished export may be fetched: tells a deleted document from a hidden one, beside the record clause, and returns only a yes or no."
+findings = 1
+
+[[allow]]
 path = "modules/inventory/src/erp_inventory/posting.py"
 scope = "_line_rows"
 reason = "Posting reads the lines of the entry being saved, submitted or cancelled."

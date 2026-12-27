@@ -74,6 +74,8 @@ export interface AnonymizationRun {
   scope: Record<string, unknown>;
   /** The one record a preview names; `null` for a filtered set. */
   record?: RecordName | null;
+  /** Modules that are switched off and keep their files; in a preview's answer only. */
+  files_left?: string[];
   preview: AnonymizationPreview & Record<string, unknown>;
   preview_hash: string | null;
   confirmation: string | null;
