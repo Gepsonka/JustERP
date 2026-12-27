@@ -272,3 +272,27 @@ path = "modules/accounting/src/erp_accounting/service.py"
 scope = "PostingService.foreign_currency_drafts"
 reason = "Counts the drafts that hold up a change of the base currency; the total must include every document, and only the number is shown."
 findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/aggregate.py"
+scope = "_by_currency"
+reason = "Splits the answer of aggregate_documents by currency; that function puts the record clause into the condition it passes on."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/currencies.py"
+scope = "_of_document"
+reason = "Reads the currency on the document of a row for a query that carries the record clause of the row, which follows the document; a currency field above level 0 is checked for the caller first."
+findings = 1
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/builder.py"
+scope = "_whole_lines"
+reason = "Runs the question that _group builds, and _group puts the record clause into its condition."
+findings = 1
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/builder.py"
+scope = "_split_lines"
+reason = "Runs the question that _group builds, and _group puts the record clause into its condition."
+findings = 1

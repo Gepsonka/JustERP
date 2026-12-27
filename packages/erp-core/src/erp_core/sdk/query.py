@@ -17,7 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
-from erp_core.sdk.backend import ReadSpec, SortPlan, WriteSpec, engine_backend
+from erp_core.sdk.backend import AmountCurrency, ReadSpec, SortPlan, WriteSpec, engine_backend
 
 if TYPE_CHECKING:
     from uuid import UUID
@@ -30,13 +30,16 @@ if TYPE_CHECKING:
 
 __all__ = [
     "OTHER_KEY",
+    "AmountCurrency",
     "aggregate_sql",
+    "amount_currency",
     "check_identifier",
     "compile_list_filter",
     "date_groups",
     "filter_fields",
     "link_labels",
     "offset_placeholders",
+    "places_sql",
     "qualified",
     "read_spec",
     "readable_names",
@@ -197,6 +200,31 @@ async def resolve_link_column(
     return await engine_backend().resolve_link_column(
         engine, bundle=bundle, grants=grants, name=name
     )
+
+
+async def amount_currency(
+    engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+) -> AmountCurrency | None:
+    """In which currency the amounts of ``name`` are (since SDK 1.20.0).
+
+    ``name`` is a field of ``bundle`` or ``link.field``; ``None`` when it holds
+    no amounts. Whoever sums, averages, compares or sorts amounts groups by
+    ``sql`` when ``kind`` is ``field``: amounts in two currencies have no sum.
+    400 when the caller may not read the currency.
+    """
+    return await engine_backend().amount_currency(engine, bundle=bundle, grants=grants, name=name)
+
+
+def places_sql(lines: str, *, by_date: bool, measure: str, split: bool) -> str:
+    """Rank the groups of a query with one line per group and currency (since SDK 1.20.0).
+
+    ``lines`` is a ``SELECT`` of ``gkey``, ``ccy``, ``v0`` (the first measure,
+    made with ``measure``) and what else you need. The result has ``place``
+    too, which all lines of a group share: the newest date is first, or the
+    largest group. ``split`` says that ``v0`` is in the currency ``ccy``; then
+    only amounts in one currency are compared, and the best place counts.
+    """
+    return engine_backend().places_sql(lines, by_date=by_date, measure=measure, split=split)
 
 
 def aggregate_sql(measure: str, value_expr: str | None) -> tuple[str, str, str | None]:

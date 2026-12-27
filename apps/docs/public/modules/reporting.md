@@ -72,6 +72,42 @@ The file of a grouped report has a row per group and a column per measure
 For query reports a parameter form renders from the declared types
 before the run.
 
+### Amounts in several currencies
+
+A report never adds 5 euros to 1,000 forints, and it converts nothing. As soon as
+a measure is an amount, each group has **one line per currency**, with a column for
+the currency on the screen and in the file. This holds for `sum`, `avg`, `min` and
+`max`. When all records are in one currency, the table looks the same as without
+this rule and has the currency in the heading of the amount. A file always has the
+column.
+
+- **Groups are counted, not lines.** The 50 groups of the screen are 50 customers,
+  also when each has two currencies. **Other** has a line per currency too. A file
+  has at most 25,000 lines; a group that does not fit with all of its currencies
+  goes into **Other**.
+- **Which groups are the largest** is decided within each currency, because
+  amounts in two currencies can't be compared: the largest customer in euros has a
+  line, however small the sum looks next to forints. When the first measure is
+  `count`, all records of the group count.
+- **The most used currency comes first**: the one with the most records in the report.
+- **Charts** show one currency at a time; choose it above the chart. **Number
+  cards** show a number per currency: three of them, and the others behind "+2 more".
+- **Sorting a table** by an amount sorts within each currency, and the currency is
+  shown. With a limit you may see one currency only, so filter by the currency to
+  get "the ten largest". A **filter** on an amount compares the plain number,
+  whatever its currency.
+- **No currency** collects the records that have none ("Not set" in a file).
+
+Some amounts are stored in the company's own currency, whatever the document is in,
+such as the debit and credit of ledger entries. The builder marks them "company
+currency" when you choose the field, and they are one sum. The currency of a few
+amounts is not known, such as the price in a purchase receipt. They are added up as
+they are, and the report says so.
+
+A report can split its lines by one currency field only. If two measures have their
+currency in different fields, make two reports. Whoever may not read the currency of
+an amount can't add the amounts up or sort by them; the message names the field.
+
 ## Long reports and exports
 
 Small runs answer inline within the server-side row caps, and every
@@ -98,6 +134,6 @@ A dashboard is a titled layout of widgets. Each widget binds a saved
 report (or a query report, or an ad-hoc definition) to a number card
 or a chart, and renders from a live run with the _viewer's_
 permissions. Widgets edit in place: reorder them, remove them, and the
-layout saves back to the `reporting.Dashboard` row. A widget whose
+layout saves back to the `reporting.Dashboard` row and shows at once. A widget whose
 source you cannot read fails on its own card without hiding the other
 widgets.

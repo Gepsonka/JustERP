@@ -84,6 +84,8 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
+  and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **stored answers** (since 1.22.0) — :func:`forget_erased_answers`: an
   anonymization also empties the answers kept for repeated requests;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
