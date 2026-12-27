@@ -29,6 +29,7 @@ from erp_core import queue as job_queue
 from erp_core.data import TenantConnection
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.sdk import forget_copies, record_name
 from erp_core.testing import (
     clear_module_enabled_cache,
     create_app,
@@ -1292,3 +1293,62 @@ async def test_deliver_rejects_header_injection_without_network() -> None:
             body_text="x",
             body_html=None,
         )
+
+
+_PERSON = uuid.uuid4()
+
+
+@pytest.mark.parametrize(
+    ("how", "goes"),
+    [
+        ({"link_entity": "crm.Lead", "link_id": _PERSON}, True),
+        ({"link_entity": "crm.Lead", "link_id": uuid.uuid4()}, False),
+        # Without a link nobody can tell whom the text quotes.
+        ({}, True),
+        ({"link_page": "/app/files"}, True),
+        ({"link_page": "/app/files", "records": ()}, False),
+        ({"records": (record_name("crm.Lead", _PERSON),)}, True),
+    ],
+)
+async def test_an_anonymization_removes_the_texts_that_may_quote_the_record(
+    notify_seed: dict[str, Any], how: dict[str, Any], goes: bool
+) -> None:
+    member = notify_seed["member"]
+    async with _EngineScope(member["tenant_id"]) as conn:
+        await notify_service.notify(
+            conn,
+            tenant_id=member["tenant_id"],
+            template="comment_mentioned",
+            context=_MENTION_CONTEXT,
+            recipients=[member["user_id"]],
+            **how,
+        )
+        records = {"crm.Lead": [_PERSON]}
+        emptied = await forget_copies(conn, tenant_id=member["tenant_id"], records=records)
+    assert emptied == int(goes)
+    app = _app_for(member["tenant_id"], member["user_id"], ("Tenant Admin",))
+    (item,) = (await _request(app, "GET", "/api/v1/notifications")).json()["items"]
+    assert (item["emptied_at"] is not None, item["body_text"] == "") == (goes, goes)
+
+
+async def test_an_email_without_its_text_is_not_sent(
+    notify_seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tenant_id = notify_seed["member"]["tenant_id"]
+    email_id = await _queued_email_id(tenant_id, notify_seed["seller_id"])
+    async with _FakeSmtpServer() as server, _EngineScope(tenant_id) as conn:
+        monkeypatch.setenv("JUSTERP_SMTP_HOST", "127.0.0.1")
+        monkeypatch.setenv("JUSTERP_SMTP_PORT", str(server.port))
+        monkeypatch.setenv("JUSTERP_SMTP_USE_STARTTLS", "false")
+        notify_config.get_smtp_settings.cache_clear()
+        await forget_copies(conn, tenant_id=tenant_id, records={"crm.Lead": [_PERSON]})
+        await send_email(_handler_ctx(tenant_id, conn), str(email_id))
+        row = await conn.fetchrow(
+            "SELECT status, body_text, subject FROM notifications.notification_email"
+            " WHERE id = $1 AND tenant_id = $2",
+            email_id,
+            tenant_id,
+        )
+    notify_config.get_smtp_settings.cache_clear()
+    assert tuple(row) == ("dead", "", "")
+    assert server.messages == []
