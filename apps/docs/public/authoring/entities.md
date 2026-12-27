@@ -181,7 +181,7 @@ import, names that are given twice, and anything but text and
 numbers in an f-string. Logic belongs in [hooks and controllers](../extensions/index.md).
 
 Two mistakes would otherwise lose something without a word, so they are errors too: a value
-outside a class that no file uses, such as a field that lost its indentation, and a Python file
+outside a class that no definition file uses, such as a field that lost its indentation, and a Python file
 in a subfolder, which nothing reads.
 
 ## A module that still has YAML

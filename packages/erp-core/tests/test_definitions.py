@@ -391,6 +391,12 @@ def _nested(levels: int) -> Any:
         (_field(type="date", default="soon"), r"default: must be a day \(2026-12-31\), got 'soon'"),
         (_field(type="date", default="20261231"), "default: must be a day"),
         (_field(type="date", default="2026-W53-4"), "default: must be a day"),
+        (_field(type="time", default="0800"), "default: must be a time"),
+        (_field(type="time", default="08"), "default: must be a time"),
+        (_field(type="time", default="T08:00"), "default: must be a time"),
+        (_field(type="datetime", default="20261231T0800"), "default: must be a moment"),
+        (_field(type="datetime", default="2026-W53-4T08:00"), "default: must be a moment"),
+        (_field(type="datetime", default="2026-12-31"), "default: must be a moment"),
         (_field(name=b"a"), "fields/0/name: must be JSON, got a bytes"),
         (_field(type="select", options={"choices": [bytearray(b"a")]}), "got a bytearray"),
         ({"checks": [{"name": "ck_x", "expression": b"a > 0"}]}, "expression: must be JSON"),
@@ -529,8 +535,44 @@ def test_what_lost_its_indentation_does_not_vanish(tmp_path: Path, lost: str) ->
         f'class Task(Entity):\n    table = "shop.task"\n    done = Date()\n\n{lost}\n'
     )
     name = lost.partition(" ")[0]
-    with pytest.raises(DefinitionError, match=rf"task.py:8: '{name}' is not used; indent it"):
+    with pytest.raises(
+        DefinitionError, match=rf"task.py:8: no definition file uses '{name}'; indent it"
+    ):
         _load(tmp_path, task=text)
+
+
+def test_a_name_from_another_file_does_not_count_as_a_use(tmp_path: Path) -> None:
+    text = (
+        "from erp_core.definitions import Date, Entity\n\n\n"
+        'class Task(Entity):\n    table = "shop.task"\n    done = Date()\n\ndue = Date()\n'
+    )
+    other = TABLE.replace("\n\n\nclass", "\n\nfrom .shared import due\n\n\nclass", 1)
+    assert other != TABLE
+    with pytest.raises(DefinitionError, match=r"task.py:8: no definition file uses 'due'"):
+        _load(tmp_path, task=text, shared="due = 1\n", other=other)
+
+
+def test_a_folder_in_a_folder_is_refused(tmp_path: Path) -> None:
+    deep = tmp_path / "definitions" / "one" / "two"
+    deep.mkdir(parents=True)
+    (deep / "lost.py").write_text("N = 1\n")
+    with pytest.raises(DefinitionError, match=r"two/lost.py:1: .*does not read folders"):
+        _load(tmp_path, attempt=TABLE)
+
+
+@pytest.mark.parametrize(
+    ("kind", "default"),
+    [
+        ("time", "08:00"),
+        ("time", "08:00:30.5"),
+        ("datetime", "2026-12-31T08:00"),
+        ("datetime", "2026-12-31T08:00:00Z"),
+        ("datetime", "2026-12-31T08:00:00+01:00"),
+    ],
+)
+def test_usual_ways_to_write_a_time_are_defaults(kind: str, default: str) -> None:
+    data = {**ENTITY_DATA, **_field(type=kind, default=default)}
+    assert EntityDefinition.problems(data) == []
 
 
 def test_an_endless_sum_is_no_valid_file(tmp_path: Path) -> None:
