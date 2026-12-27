@@ -77,8 +77,17 @@ _CHILD_COLUMNS: Final = ("parent_id", "idx")
 _NO_CELL: Final = frozenset({"table", "computed", "attachment", "image"})
 
 
-async def visible_job(engine: EngineHandle, job_id: UUID, *, kind: str) -> dict[str, Any]:
-    """The caller's own job (any job for a Tenant Admin), else 404.
+async def visible_job(
+    engine: EngineHandle,
+    job_id: UUID,
+    *,
+    kind: str,
+    entity_key: str | None = None,
+    own_only: bool = False,
+) -> dict[str, Any]:
+    """The caller's own job (any job for a Tenant Admin, unless ``own_only``), else 404.
+
+    ``entity_key`` is the record type the caller looks for it under, if they name one.
 
     Another tenant's id, another person's and one that does not exist answer
     the same, so nobody learns which jobs there are.
@@ -87,7 +96,11 @@ async def visible_job(engine: EngineHandle, job_id: UUID, *, kind: str) -> dict[
     if (
         job is None
         or job["kind"] != kind
-        or (job["requested_by"] != str(engine.user_id) and _TENANT_ADMIN_ROLE not in engine.roles)
+        or entity_key not in (None, job["entity_key"])
+        or (
+            job["requested_by"] != str(engine.user_id)
+            and (own_only or _TENANT_ADMIN_ROLE not in engine.roles)
+        )
     ):
         raise errors.NotFound(f"Unknown {kind} {job_id}")
     return job

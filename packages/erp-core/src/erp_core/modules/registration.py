@@ -43,6 +43,7 @@ from erp_core.controllers import (
 )
 from erp_core.db import EngineConnection
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec
+from erp_core.finished_files import FileSource
 from erp_core.hooks import (
     HookEvent,
     HookRegistry,
@@ -61,6 +62,7 @@ __all__ = [
     "BoundControllers",
     "BoundEventHandlers",
     "BoundFeatures",
+    "BoundFiles",
     "BoundHooks",
     "BoundJobs",
     "BoundRouters",
@@ -266,6 +268,20 @@ class BoundFeatures:
         self._registry.provide(
             feature, module=self._module, fn=fn, available_when=available_when, probe=check
         )
+
+
+class BoundFiles:
+    """Per-module view of the sources of the page "My files" (SDK 1.17.0)."""
+
+    def __init__(self, module: str, sink: dict[str, FileSource]) -> None:
+        self._module = module
+        self._sink = sink
+
+    def provide(self, source: FileSource) -> None:
+        """Offer this module's finished files on the page; one source per module."""
+        if self._module in self._sink:
+            raise ModuleRegistrationError(f"Module '{self._module}' offers its files twice")
+        self._sink[self._module] = source
 
 
 class BoundHooks:
@@ -496,6 +512,7 @@ class RegistrationContext:
     routers: BoundRouters
     jobs: BoundJobs
     features: BoundFeatures
+    files: BoundFiles
 
 
 @dataclass(frozen=True, slots=True)
@@ -518,6 +535,7 @@ class RegistrationResult:
     scheduled: tuple[ScheduledRegistration, ...] = ()
     handlers: tuple[EventHandlerRegistration, ...] = ()
     kinds: tuple[KindRegistration, ...] = ()
+    files: Mapping[str, FileSource] = field(default_factory=dict)
 
 
 async def register_modules(
@@ -614,6 +632,7 @@ async def register_modules(
     scheduled_sink: list[ScheduledRegistration] = []
     handlers_sink: list[EventHandlerRegistration] = []
     kinds_sink: list[KindRegistration] = []
+    files_sink: dict[str, FileSource] = {}
     from erp_core.config_kinds.registry import register_config_kind
 
     for name in order:
@@ -623,6 +642,7 @@ async def register_modules(
             hooks=BoundHooks(name, hooks),
             services=BoundServices(name, service_registry),
             features=BoundFeatures(name, features),
+            files=BoundFiles(name, files_sink),
             routers=BoundRouters(name, routers),
             jobs=BoundJobs(
                 name,
@@ -673,4 +693,5 @@ async def register_modules(
         scheduled=tuple(scheduled_sink),
         handlers=tuple(handlers_sink),
         kinds=tuple(kinds_sink),
+        files=files_sink,
     )

@@ -670,7 +670,7 @@ async def test_matrix_module_default_and_override(acc_seed: dict[str, Any]) -> N
     body = matrix.json()
     assert body["entity"] == ENTITY
     assert "delete" in body["rights"]
-    assert len(body["rights"]) == 14
+    assert len(body["rights"]) == 12
     cell = next(
         item for item in body["cells"] if item["role"] == "Tenant Admin" and item["permlevel"] == 0
     )

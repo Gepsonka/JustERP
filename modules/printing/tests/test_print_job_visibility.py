@@ -1,11 +1,10 @@
 """PrintJob field visibility on the generic API (issue #274).
 
-The identifying and diagnostic job fields (``document_id``, the versions,
-``error``) sit at permlevel 1, granted to Tenant Admin only: the generic
-read API has no per-row owner rule, so member roles must never see another
-user's job details there (the module's own ``GET /jobs/{id}`` keeps its
-owner-or-admin rule). ``status`` stays level 0 so every role keeps its
-list-view badge.
+A member sees their own jobs, a Tenant Admin sees them all (issue #524), and
+nobody changes one there. The identifying and diagnostic job fields
+(``document_id``, the versions, ``error``) sit at permlevel 1, granted to
+Tenant Admin only: they are for administrators, the person who prints is told
+by the module's own ``GET /jobs/{id}``.
 """
 
 from __future__ import annotations
@@ -98,8 +97,8 @@ async def shop() -> AsyncIterator[dict[str, Any]]:
     job_id = uuid.uuid4()
     await admin.execute(
         "INSERT INTO printing.print_job (id, tenant_id, name, format_id, entity_key,"
-        " document_id, document_version, format_version, status, requested_by, error)"
-        " VALUES ($1, $2, 'PRINTJOB-x', $3, 'crm.Customer', $4, 3, 1, 'failed', $5, $6)",
+        " document_id, document_version, format_version, status, requested_by, owner_id, error)"
+        " VALUES ($1, $2, 'PRINTJOB-x', $3, 'crm.Customer', $4, 3, 1, 'failed', $5, $5, $6)",
         job_id,
         tenant_id,
         format_id,
@@ -164,22 +163,55 @@ async def _request(app: FastAPI, method: str, path: str, **kwargs: Any) -> httpx
         return await client.request(method, path, **kwargs)
 
 
-async def test_other_member_sees_status_but_not_job_details(shop: dict[str, Any]) -> None:
-    other = _app_for(shop["other"], "Sales User")
-    listed = await _request(other, "GET", f"/api/v1/resource/{JOB}")
-    assert listed.status_code == 200, listed.text
-    assert len(listed.json()["items"]) == 1, listed.text
-    row = listed.json()["items"][0]
-    assert row["status"] == "failed", row
-    for hidden in ("document_id", "document_version", "format_version", "error"):
-        assert hidden not in row, (hidden, row)
-    assert "template_error" not in listed.text
+async def test_a_member_sees_their_own_jobs_only(shop: dict[str, Any]) -> None:
+    path = f"/api/v1/resource/{JOB}"
+    for role in ("Sales User", "Sales Manager"):
+        other = _app_for(shop["other"], role)
+        listed = await _request(other, "GET", path)
+        assert listed.status_code == 200, listed.text
+        assert listed.json()["items"] == []
+        got = await _request(other, "GET", f"{path}/{shop['job_id']}")
+        assert got.status_code in (403, 404), got.text
+        assert "template_error" not in got.text
 
-    got = await _request(other, "GET", f"/api/v1/resource/{JOB}/{shop['job_id']}")
-    assert got.status_code == 200, got.text
-    assert got.json()["status"] == "failed", got.text
-    for hidden in ("document_id", "document_version", "format_version", "error"):
-        assert hidden not in got.json(), (hidden, got.text)
+    requester = _app_for(shop["requester"], "Sales User")
+    [row] = (await _request(requester, "GET", path)).json()["items"]
+    got = await _request(requester, "GET", f"{path}/{shop['job_id']}")
+    for job in (row, got.json()):
+        assert job["status"] == "failed"
+        for hidden in ("document_id", "document_version", "format_version", "error"):
+            assert hidden not in job, (hidden, job)
+
+
+async def test_nobody_writes_a_job_through_the_record_api(shop: dict[str, Any]) -> None:
+    """Not even somebody who was given the rights to."""
+    path = f"/api/v1/resource/{JOB}"
+    job = f"{path}/{shop['job_id']}"
+    admin_app = _app_for(shop["admin"], "Tenant Admin")
+    body = {"entity_key": "crm.Customer", "document_id": str(uuid.uuid4()), "status": "done"}
+    stored = "SELECT status, version, deleted_at FROM printing.print_job WHERE tenant_id = $1"
+    grant = (
+        "UPDATE meta.permission SET can_create = $1, can_write = $1, can_delete = $1"
+        " WHERE entity_key = $2 AND role = 'Tenant Admin'"
+    )
+    db = await asyncpg.connect(ADMIN_DSN)
+    try:
+        before = await db.fetch(stored, shop["admin"]["tenant_id"])
+        for allowed in (False, True):
+            await db.execute(grant, allowed, JOB)
+            invalidate_all_cached()
+            for method, address, content, status in (
+                # With the right, it fails on the read-only fields it needs.
+                ("POST", path, body, 400 if allowed else 403),
+                ("PATCH", job, {"entity_key": "core.Company", "version": 1}, 403),
+                ("DELETE", job, {"version": 1}, 403),
+            ):
+                refused = await _request(admin_app, method, address, json=content)
+                assert refused.status_code == status, (allowed, method, refused.text)
+        assert await db.fetch(stored, shop["admin"]["tenant_id"]) == before
+    finally:
+        await db.execute(grant, False, JOB)
+        await db.close()
 
 
 async def test_admin_still_sees_job_details(shop: dict[str, Any]) -> None:
@@ -209,9 +241,9 @@ async def test_no_role_sees_or_filters_internal_columns(shop: dict[str, Any]) ->
 
 
 async def test_member_cannot_filter_or_select_hidden_job_fields(shop: dict[str, Any]) -> None:
-    other = _app_for(shop["other"], "Sales User")
+    member = _app_for(shop["requester"], "Sales User")
     filtered = await _request(
-        other,
+        member,
         "GET",
         f"/api/v1/resource/{JOB}",
         params={"filters": '{"field": "error", "op": "=", "value": "template_error"}'},
@@ -219,7 +251,7 @@ async def test_member_cannot_filter_or_select_hidden_job_fields(shop: dict[str, 
     assert filtered.status_code == 400, filtered.text
 
     selected = await _request(
-        other, "GET", f"/api/v1/resource/{JOB}", params={"fields": "status,error"}
+        member, "GET", f"/api/v1/resource/{JOB}", params={"fields": "status,error"}
     )
     assert selected.status_code == 200, selected.text
     row = selected.json()["items"][0]

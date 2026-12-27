@@ -127,4 +127,31 @@ describe.each(Object.entries(CARDS))("%s card", (_name, Card) => {
     await user.click(screen.getByRole("button", { name: "Show data" }));
     expect(screen.getByRole("table")).toHaveTextContent("Other (all other values)");
   });
+
+  it("keeps what it does not draw in the table and the total", async () => {
+    const user = userEvent.setup();
+    render(
+      <Card
+        title="Tickets by status"
+        data={[
+          { key: "a", label: "A", value: 3 },
+          { key: "b", label: "B", value: null },
+          { key: "__other__", label: "Rest", value: 4, other: true, drawn: false },
+        ]}
+      />,
+    );
+    const chart = screen.getByRole("img", { name: "Tickets by status" });
+    expect(chart).toHaveAccessibleDescription(/3 groups, total 7\. Largest: Rest, 4\./);
+    expect(chart).not.toHaveTextContent("Rest");
+    await user.click(screen.getByRole("button", { name: "Show data" }));
+    expect(screen.getByRole("row", { name: "B —" })).toBeInTheDocument();
+    expect(screen.getByRole("row", { name: /^Rest.*4$/ })).toBeInTheDocument();
+  });
+
+  it("has a table but no drawing when no group has a value", async () => {
+    render(<Card title="Tickets by status" data={[{ key: "a", label: "A", value: null }]} />);
+    expect(screen.queryByRole("img", { name: "Tickets by status" })).toBeNull();
+    await userEvent.setup().click(screen.getByRole("button", { name: "Show data" }));
+    expect(screen.getByRole("row", { name: "A —" })).toBeInTheDocument();
+  });
 });

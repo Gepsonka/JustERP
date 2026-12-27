@@ -5,7 +5,7 @@
  * announce through a polite live region. A right lost while the wizard is
  * open surfaces inline.
  */
-import { ApiError, useI18n, type I18nContextValue } from "@justerp/engine";
+import { ApiError, saveFile, useI18n, type I18nContextValue } from "@justerp/engine";
 import {
   Button,
   Checkbox,
@@ -33,13 +33,7 @@ import {
   unmappedColumns,
   validationSummary,
 } from "./mapping.js";
-import {
-  downloadImportErrors,
-  isAnonymizing,
-  usePreviewImport,
-  useRunImport,
-  saveDownloadedFile,
-} from "./transfer.js";
+import { downloadImportErrors, isAnonymizing, usePreviewImport, useRunImport } from "./transfer.js";
 import type { ImportPreview } from "./transferApi.js";
 
 export interface ImportDialogProps {
@@ -156,8 +150,7 @@ export function ImportDialog({
     setDownloadError(null);
     try {
       const file = await downloadImportErrors(entity, preview.job.id);
-      const url = saveDownloadedFile(file.blob, file.filename);
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      saveFile(file.blob, file.filename);
     } catch (error) {
       setDownloadError(errorMessage(error, t));
     } finally {
