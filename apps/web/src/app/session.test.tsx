@@ -9,6 +9,7 @@ import { AppRoutes } from "../App.js";
 import { customerFormView, customerMeta, customerRecords } from "../test/fixtures.js";
 import { FakeAuthSidecar, fakeJwt } from "../test/msw/auth.js";
 import { fakeBackend } from "../test/msw/handlers.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { getApi } from "./api.js";
@@ -646,7 +647,7 @@ describe("switching the tenant with unsaved input", () => {
     server.use(
       http.post("/api/v1/session/switch-tenant", async ({ request }) => {
         switches.push(await request.json());
-        return new HttpResponse(null, { status: 204 });
+        return noContent();
       }),
     );
     const user = await openEditedForm();

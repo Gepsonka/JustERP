@@ -7,6 +7,7 @@ import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AuthProvider } from "../app/auth.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { testI18nMessages } from "../test/render.js";
 import { ProfilePage } from "./ProfilePage.js";
@@ -34,7 +35,7 @@ function stubBackend(seen: { body: Record<string, unknown> | null }): void {
       seen.body = body;
       return HttpResponse.json({ ...PROFILE, ...body });
     }),
-    http.post("/api/v1/profile/sign-out-everywhere", () => new HttpResponse(null, { status: 204 })),
+    http.post("/api/v1/profile/sign-out-everywhere", () => noContent()),
     http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" })),
   );
 }

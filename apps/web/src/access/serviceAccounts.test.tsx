@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { customerMeta } from "../test/fixtures.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { ServiceAccountsPage } from "./ServiceAccountsPage.js";
@@ -112,7 +113,7 @@ function backend(accounts: ServiceAccount[]): SeenRequest[] {
     }),
     http.delete(`${ACCOUNTS}/:id`, async ({ request }) => {
       await record(request);
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
     http.post(`${ACCOUNTS}/:id/secrets`, async ({ request }) => {
       await record(request);
@@ -123,7 +124,7 @@ function backend(accounts: ServiceAccount[]): SeenRequest[] {
     }),
     http.delete(`${ACCOUNTS}/:id/secrets/:secret`, async ({ request }) => {
       await record(request);
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
   );
   return seen;

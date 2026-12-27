@@ -12,6 +12,10 @@ function jsonResponse(body: unknown, init?: { status?: number; etag?: string }):
   });
 }
 
+/** A 204 as the API sends it: FastAPI names JSON as its type, though it has no body. */
+const noContent = (): Response =>
+  new Response(null, { status: 204, headers: { "content-type": "application/json" } });
+
 afterEach(() => {
   vi.unstubAllGlobals();
 });
@@ -447,7 +451,7 @@ describe("createApiClient", () => {
   });
 
   it("posts the tenant switch with no body back", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async () => noContent());
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
@@ -569,7 +573,7 @@ describe("tenant theme endpoints (issue #109)", () => {
   });
 
   it("deletes the theme with DELETE", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async () => noContent());
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 

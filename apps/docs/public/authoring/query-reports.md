@@ -75,6 +75,23 @@ caller cannot read never appear); field permission levels do _not_.
 The `allowed_roles` gate plus the read grant on the entity are the
 whole access control — when in doubt, list fewer roles.
 
+## Never add up two currencies
+
+A report of the builder splits amounts by currency; your SQL has to do it itself.
+When you use `SUM`, `AVG`, `MIN` or `MAX` on an amount, select its currency as a
+column and group by it:
+
+```sql
+SELECT status, currency_code, SUM(grand_total) AS total
+FROM sales.sales_order
+WHERE tenant_id = :tenant_id AND deleted_at IS NULL
+GROUP BY status, currency_code
+```
+
+Don't convert with today's rate. Use an amount that the document stores in the
+company's currency. For the modules in this repository a test
+(`modules/reporting/tests/test_shipped_amounts.py`) refuses a sum without its currency.
+
 ## The registration gate
 
 Reports are validated when they load — a hostile report fails the

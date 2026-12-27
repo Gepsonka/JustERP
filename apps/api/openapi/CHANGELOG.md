@@ -18,6 +18,10 @@ the public API conventions page
 No path or schema changes, but a client that relies on the old answers must
 be adapted:
 
+- `GET /resource/{entity}/aggregate` with `sum`, `avg`, `min` or `max` of an amount
+  that names its currency has one group per key and currency, with `currency`, and
+  `totals` per currency (issue #539). **`total` is `null`** when there are several;
+  it added them up before.
 - `null` in a field that needs a value answers `422` (`must_not_be_empty`) with
   the label of the field, on documents, settings and rows (issue #449). **In a
   row this was a `400`**, or, for a column with a default, the default was

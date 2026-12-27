@@ -10,7 +10,8 @@ import { DateTimeWidget, Button, Input, Label } from "@justerp/ui";
 import { BarChart3, Download, LineChart, PieChart, Table2 } from "lucide-react";
 import { useCallback, useEffect, useRef, useState, type JSX } from "react";
 import { useParams } from "react-router-dom";
-import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
+import { ReportCharts } from "./CurrencyViews.js";
+import { NumberCard, type ReportChartKind } from "./ReportChart.js";
 import {
   apiFetch,
   fetchQueryReports,
@@ -380,7 +381,7 @@ export function ReportViewerPage(): JSX.Element {
         />
       )}
       {payload !== null && chartKind !== null && (
-        <ReportChart payload={payload} kind={chartKind} title={title} />
+        <ReportCharts payload={payload} kind={chartKind} title={title} />
       )}
       {typeof singleFigure === "number" ||
       (typeof singleFigure === "string" &&

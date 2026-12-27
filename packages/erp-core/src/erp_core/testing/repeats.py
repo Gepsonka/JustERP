@@ -11,7 +11,7 @@ import asyncpg
 import httpx
 
 from erp_core.data.writes import delete_where, insert
-from erp_core.kernel.schema.writes import kernel_table
+from erp_core.tables import USER_PERMISSION
 
 if TYPE_CHECKING:
     from fastapi import FastAPI
@@ -19,7 +19,6 @@ if TYPE_CHECKING:
 __all__ = ["check_repeated_post"]
 
 
-USER_PERMISSION = kernel_table("core.user_permission")
 REPLAY = "Idempotent-Replay"
 
 

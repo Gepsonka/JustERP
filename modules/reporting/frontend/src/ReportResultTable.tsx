@@ -6,6 +6,8 @@
 import { formatDateTime, useI18n } from "@justerp/engine";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@justerp/ui";
 import type { JSX } from "react";
+import { currenciesOf, onlyCurrency } from "./currencies.js";
+import { CurrencyNotes } from "./CurrencyViews.js";
 import { cutOff, type ReportPayload } from "./reportingApi.js";
 
 /** A moment as the API writes it: with a time and an offset. */
@@ -30,31 +32,38 @@ export function ReportResultTable({
   const { t, language } = useI18n();
   if ((payload.groups ?? []).length > 0) {
     const measureCount = Math.max(1, payload.groups?.[0]?.values?.length ?? 1);
+    // One currency is in the headings of the measures.
+    const perLine = currenciesOf(payload).length > 0 && onlyCurrency(payload) === undefined;
     return (
-      <Table aria-label={title}>
-        <TableHeader>
-          <TableRow>
-            <TableHead>{t("reporting.table.group")}</TableHead>
-            {Array.from({ length: measureCount }, (_, index) => (
-              <TableHead key={index}>
-                {measureLabels?.[index] ??
-                  `${t("reporting.table.value")}${measureCount > 1 ? ` ${index + 1}` : ""}`}
-              </TableHead>
-            ))}
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {(payload.groups ?? []).map((group) => (
-            <TableRow key={group.key ?? "null"}>
-              <TableCell>{group.label}</TableCell>
-              {(group.values ?? [group.value]).map((value, index) => (
-                // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
-                <TableCell key={index}>{value === null ? "—" : String(value)}</TableCell>
+      <>
+        <CurrencyNotes payload={payload} />
+        <Table aria-label={title}>
+          <TableHeader>
+            <TableRow>
+              <TableHead>{t("reporting.table.group")}</TableHead>
+              {perLine && <TableHead>{t("reporting.currency.label")}</TableHead>}
+              {Array.from({ length: measureCount }, (_, index) => (
+                <TableHead key={index}>
+                  {measureLabels?.[index] ??
+                    `${t("reporting.table.value")}${measureCount > 1 ? ` ${index + 1}` : ""}`}
+                </TableHead>
               ))}
             </TableRow>
-          ))}
-        </TableBody>
-      </Table>
+          </TableHeader>
+          <TableBody>
+            {(payload.groups ?? []).map((group) => (
+              <TableRow key={`${group.key ?? "null"} ${group.currency ?? ""}`}>
+                <TableCell>{group.label}</TableCell>
+                {perLine && <TableCell>{group.currency ?? t("reporting.currency.none")}</TableCell>}
+                {(group.values ?? [group.value]).map((value, index) => (
+                  // eslint-disable-next-line react/no-array-index-key -- positional list without a stable id; items are never reordered
+                  <TableCell key={index}>{value === null ? "—" : String(value)}</TableCell>
+                ))}
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+      </>
     );
   }
   const cut = cutOff(payload);
