@@ -822,11 +822,12 @@ function CommentComposer({
       if (inline !== null) {
         setFieldError(inline);
       } else {
+        const again = failureToRepeat(caught, t);
         pushToast({
-          title: t("activity.comment.post_failed"),
+          // "Could not post" would claim to know it.
+          title: again ?? t("activity.comment.post_failed"),
           variant: "error",
-          description:
-            failureToRepeat(caught, t) ?? (caught instanceof Error ? caught.message : undefined),
+          description: again === null && caught instanceof Error ? caught.message : undefined,
         });
       }
     } finally {
