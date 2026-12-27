@@ -19,6 +19,8 @@ fields:
     label: Supplier name
     required: true
     unique: true
+    # Personal for sole traders, as `customer_name` of a customer.
+    personal_data: true
     in_list_view: true
     in_filter: true
 
