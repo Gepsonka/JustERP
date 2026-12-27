@@ -1109,7 +1109,7 @@ function FormBody({
           <aside
             aria-label={t("activity.title")}
             data-testid="activity-panel"
-            className="w-full lg:w-auto lg:min-w-0 lg:grow lg:basis-80"
+            className="w-full break-words lg:w-auto lg:min-w-0 lg:grow lg:basis-80"
           >
             <Card>
               <CardHeader>

@@ -181,19 +181,50 @@ export async function expectAccessible(
   ).toEqual([]);
 }
 
+/** Empty, or by how much the page is too wide, at which width, and what sticks out furthest. */
+export function sideScroll(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const { scrollWidth, clientWidth } = document.documentElement;
+    if (scrollWidth <= clientWidth) return "";
+    const range = document.createRange();
+    const ends = [...document.body.querySelectorAll("*")].flatMap((node) => {
+      // What an ancestor clips or scrolls does not widen the page.
+      for (let up = node.parentElement; up !== null && up !== document.body; up = up.parentElement)
+        if (getComputedStyle(up).overflowX !== "visible") return [];
+      const boxes = [node.getBoundingClientRect()];
+      if (getComputedStyle(node).overflowX === "visible") {
+        for (const child of node.childNodes) {
+          if (child.nodeType !== Node.TEXT_NODE) continue;
+          range.selectNodeContents(child);
+          boxes.push(range.getBoundingClientRect());
+        }
+      }
+      return [{ node, end: Math.max(...boxes.map((box) => box.right)) }];
+    });
+    const furthest = Math.max(...ends.map(({ end }) => end));
+    const node = ends.filter(({ end }) => end > furthest - 0.5).at(-1)?.node;
+    const label = node?.getAttribute("aria-label") ?? node?.textContent?.trim().slice(0, 40) ?? "";
+    return (
+      `at ${clientWidth}px the page is ${scrollWidth - clientWidth}px too wide: ` +
+      `<${node?.localName} class="${node?.getAttribute("class") ?? ""}"> "${label}" ` +
+      `in <${node?.closest("nav, header, main, aside")?.localName}> ends at ${Math.round(furthest)}px`
+    );
+  });
+}
+
 export async function expectNoSideScroll(page: Page): Promise<void> {
   // Until the catalog has loaded, long message keys stand in for the text.
   await expect(page.locator("body")).not.toContainText("shell.nav.");
-  const overflow = (): Promise<number> =>
-    page.evaluate(
-      () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
-    );
-  expect(await overflow()).toBe(0);
+  // Rows become cards at some width: let the page draw once before it is measured.
+  await page.evaluate(
+    () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
+  );
+  expect(await sideScroll(page)).toBe("");
   // Every system brings its own font: the layout must have room for a wider
   // one than this machine's, or it only breaks elsewhere. The spacing is the
   // one WCAG 1.4.12 asks every page to bear.
   const wider = await page.addStyleTag({ content: "* { letter-spacing: 0.12em !important }" });
-  expect(await overflow(), "with a wider font").toBe(0);
+  expect(await sideScroll(page), "with wider letters").toBe("");
   await wider.evaluate((style) => (style as HTMLStyleElement).remove());
 }
 
