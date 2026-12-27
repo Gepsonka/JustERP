@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../src/api-client.js";
-import { isAnswerMissing, isOutcomeUnknown, RepeatSafeUpdate, RepeatSafeWrite } from "../src/repeat-safe.js";
+import {
+  isAnswerMissing,
+  isOutcomeUnknown,
+  RepeatSafeUpdate,
+  RepeatSafeWrite,
+} from "../src/repeat-safe.js";
 
 const LOST = new TypeError("Failed to fetch");
 const REFUSED = new ApiError(400, "invalid");
