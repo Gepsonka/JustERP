@@ -255,28 +255,26 @@ describe("DashboardsPage", () => {
 });
 
 describe("DashboardPage", () => {
-  it("renders server-run widgets and adds one", async () => {
-    const user = userEvent.setup();
-    const patches: unknown[] = [];
+  const W1 = { id: "w1", title: "W", kind: "number", params: {} };
+  const W2 = { id: "w2", title: "X", kind: "number", params: {} };
+
+  /** Opens the page; `stored` is the layout as the API answers it: as text. */
+  function openDashboard(stored: unknown): { layout: { widgets: { id: string }[] } }[] {
+    const patches: { layout: { widgets: { id: string }[] } }[] = [];
     stubFetch((url, init) => {
       if (url.includes("/dashboards/d1/run")) {
         return {
           dashboard_id: "d1",
-          widgets: [{ id: "w1", title: "W", kind: "number", result: PAYLOAD, error: null }],
+          widgets: [W1, W2].map((widget) => ({ ...widget, result: PAYLOAD, error: null })),
         };
       }
       if (url.includes("/reporting.Dashboard/d1")) {
         if (init?.method === "PATCH") {
-          // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-          patches.push(JSON.parse((init.body as string) ?? "{}"));
-          return { id: "d1", title: "Ops", version: 2, layout: { widgets: [] } };
+          const sent = JSON.parse(init.body as string) as (typeof patches)[number];
+          patches.push(sent);
+          return { id: "d1", title: "Ops", version: 2, layout: JSON.stringify(sent.layout) };
         }
-        return {
-          id: "d1",
-          title: "Ops",
-          version: 1,
-          layout: { widgets: [{ id: "w1", title: "W", kind: "number", params: {} }] },
-        };
+        return { id: "d1", title: "Ops", version: 1, layout: stored };
       }
       return { items: [] };
     });
@@ -289,10 +287,55 @@ describe("DashboardPage", () => {
         </MemoryRouter>
       </I18nProvider>,
     );
-    expect(await screen.findByText("Acme")).toBeInTheDocument();
-    await user.type(await screen.findByLabelText("Widget title"), "New");
+    return patches;
+  }
+
+  async function addWidget(user: ReturnType<typeof userEvent.setup>, title: string) {
+    await user.type(await screen.findByLabelText("Widget title"), title);
     await user.type(await screen.findByLabelText("Report id or query key"), "r1");
     await user.click(await screen.findByRole("button", { name: "Add widget" }));
-    await waitFor(() => expect(patches.length).toBeGreaterThan(0));
+  }
+
+  it("keeps the stored widgets when one is added, also the second time", async () => {
+    const user = userEvent.setup();
+    const patches = openDashboard(JSON.stringify({ widgets: [W1, W2] }));
+    expect(await screen.findAllByText("Acme")).not.toHaveLength(0);
+
+    await addWidget(user, "New");
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.layout.widgets).toMatchObject([W1, W2, { title: "New" }]);
+
+    await addWidget(user, "Newer");
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]?.layout.widgets).toMatchObject([
+      W1,
+      W2,
+      { title: "New" },
+      { title: "Newer" },
+    ]);
   });
+
+  it("moves and removes one widget and keeps the other", async () => {
+    const user = userEvent.setup();
+    const patches = openDashboard(JSON.stringify({ widgets: [W1, W2] }));
+    const down = await screen.findAllByRole("button", { name: "Move down" });
+    await user.click(down[0]!);
+    await waitFor(() => expect(patches).toHaveLength(1));
+    expect(patches[0]?.layout.widgets.map((widget) => widget.id)).toEqual(["w2", "w1"]);
+
+    await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+    await waitFor(() => expect(patches).toHaveLength(2));
+    expect(patches[1]?.layout.widgets.map((widget) => widget.id)).toEqual(["w2"]);
+  });
+
+  it.each(["{broken", '"text"', "null", '{"widgets": 3}'])(
+    "never saves over a layout it can't read: %s",
+    async (stored) => {
+      const user = userEvent.setup();
+      const patches = openDashboard(stored);
+      expect(await screen.findByRole("alert")).toBeInTheDocument();
+      await addWidget(user, "New");
+      expect(patches).toEqual([]);
+    },
+  );
 });
