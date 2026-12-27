@@ -2,6 +2,7 @@ import { useUiStore } from "@justerp/engine";
 import { screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
+import { useState } from "react";
 import { beforeEach, describe, expect, it } from "vitest";
 import { customerMeta } from "../test/fixtures.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
@@ -9,7 +10,7 @@ import { fakeBackend } from "../test/msw/handlers.js";
 import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
-import { TenantSwitcher } from "./TenantSwitcher.js";
+import { TenantSwitcher, TenantSwitcherDialog } from "./TenantSwitcher.js";
 
 const ENTITY = "test.Customer";
 
@@ -20,6 +21,17 @@ beforeEach(() => {
   server.use(...sidecar.handlers());
   server.use(...fakeBackend(ENTITY, { meta: customerMeta }));
 });
+
+/** The button and its dialog, as the shell puts them together. */
+function Switcher() {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <TenantSwitcher onOpen={() => setOpen(true)} />
+      <TenantSwitcherDialog open={open} onOpenChange={setOpen} />
+    </>
+  );
+}
 
 describe("TenantSwitcher", () => {
   it("lists memberships and switches to the picked tenant", async () => {
@@ -40,7 +52,7 @@ describe("TenantSwitcher", () => {
       ...fakeBackend(ENTITY, { meta: customerMeta }),
     );
     const before = useUiStore.getState().toasts.length;
-    renderWithProviders(<TenantSwitcher />);
+    renderWithProviders(<Switcher />);
 
     expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
     await user.click(screen.getByRole("button", { name: "Switch tenant" }));
@@ -72,7 +84,7 @@ describe("TenantSwitcher", () => {
         tenants: [{ id: "tenant-1", name: "Acme", slug: "acme", current: true }],
       }),
     );
-    renderWithProviders(<TenantSwitcher />);
+    renderWithProviders(<Switcher />);
 
     await user.click(screen.getByRole("button", { name: "Switch tenant" }));
     expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
@@ -81,7 +93,7 @@ describe("TenantSwitcher", () => {
 
   it("closes the dialog on Escape", async () => {
     const user = userEvent.setup();
-    renderWithProviders(<TenantSwitcher />);
+    renderWithProviders(<Switcher />);
 
     await user.click(screen.getByRole("button", { name: "Switch tenant" }));
     expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();
@@ -103,7 +115,7 @@ describe("TenantSwitcher", () => {
       }),
       ...fakeBackend(ENTITY, { meta: customerMeta }),
     );
-    renderWithProviders(<TenantSwitcher />);
+    renderWithProviders(<Switcher />);
 
     await user.click(screen.getByRole("button", { name: "Switch tenant" }));
     expect(await screen.findByRole("dialog", { name: "Switch tenant" })).toBeVisible();

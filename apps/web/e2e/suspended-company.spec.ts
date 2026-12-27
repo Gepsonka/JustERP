@@ -75,3 +75,23 @@ test("somebody no company lets in is told so", async ({ page }) => {
   ).toBeVisible();
   expect((await new AxeBuilder({ page }).analyze()).violations).toEqual([]);
 });
+
+test("on a phone one switches from the menu, whose dialog outlives it", async ({ page }) => {
+  await page.setViewportSize({ width: 375, height: 812 });
+  await install(page, { suspended: [], current: ACME.id });
+  await page.goto(`/app/${ORDER}`);
+  await page.getByRole("button", { name: "Open header menu" }).click();
+  const menu = page.getByRole("dialog", { name: "Header menu" });
+  await menu.getByRole("button", { name: "Switch tenant Acme acme" }).click();
+
+  // Behind the dialog the menu has no role, so only the DOM tells when its
+  // closing animation is over. The dialog is still there then.
+  await expect(page.locator('[aria-label="Header menu"]')).toHaveCount(0);
+  const dialog = page.getByRole("dialog", { name: "Switch tenant" });
+  await expect(dialog).toBeVisible();
+  await dialog.getByText("Beta").click();
+  await dialog.getByRole("button", { name: "Switch", exact: true }).click();
+  await expect(dialog).toHaveCount(0);
+  await page.getByRole("button", { name: "Open header menu" }).click();
+  await expect(menu.getByRole("button", { name: "Switch tenant Beta beta" })).toBeVisible();
+});
