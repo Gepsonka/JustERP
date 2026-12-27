@@ -14,7 +14,7 @@ integration tests build the app and reset its caches through it.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, cast, override
 from uuid import UUID
 
@@ -37,7 +37,7 @@ from erp_core.sdk.backend import AmountCurrency, EngineBackend, ReadSpec, SortPl
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from erp_api import i18n, models, problem, ratelimit
+from erp_api import i18n, idempotency, models, problem, ratelimit
 from erp_api.resource import batch_locks, lifecycle, read, write
 from erp_api.resource.aggregate import (
     _aggregate_sql,
@@ -74,6 +74,7 @@ from erp_api.resource.filters import (
     _resolve_link_column,
     _resolve_sort,
 )
+from erp_api.resource.replays import readable_answer
 from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
@@ -476,6 +477,27 @@ class ApiEngineBackend(EngineBackend):
         self, request: Request, ctx: RequestContext, response: Response
     ) -> None:
         await ratelimit.require_rate_limit(request, ctx, response)
+
+    @override
+    async def run_once[T](
+        self,
+        request: Request,
+        engine: EngineHandle,
+        ctx: RequestContext,
+        *,
+        run: Callable[[], Awaitable[T]],
+        stored: Callable[[T], tuple[int, Any]],
+        records: str | Mapping[str, str],
+    ) -> T | JSONResponse:
+        tx, raw = engine.tx, await request.body()
+        key, replay = await idempotency.claim_for_request(request, ctx, tx, raw)
+        if replay is not None:
+            return idempotency.replay_response(await readable_answer(engine, records, replay))
+        result = await run()
+        if key is not None:
+            status_code, body = stored(result)
+            await idempotency.complete_for_request(tx, ctx, key, status_code=status_code, body=body)
+        return result
 
     @override
     async def field_labels(

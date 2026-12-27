@@ -8,7 +8,7 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_core.testing import hold_rows
+from erp_core.testing import check_repeated_post, hold_rows
 from purchasing_helpers import ADMIN_DSN, api_request, app_for
 from test_purchasing_flow import (
     MAKE_RECEIPT,
@@ -198,3 +198,18 @@ async def test_an_order_cancelled_while_waiting_is_not_received(
     response = await asyncio.wait_for(made, timeout=30)
     assert response.status_code == 400, response.text
     assert await _receipts(purchasing_tenants["tenant_id"]) == 0
+
+
+async def test_a_receipt_asked_for_again_is_made_once(purchasing_tenants: dict[str, Any]) -> None:
+    member = purchasing_tenants["users"]["manager"]
+    app = app_for(member, ROLES)
+    order, warehouse = await _order(app)
+    await check_repeated_post(
+        app,
+        MAKE_RECEIPT.format(id=order["id"]),
+        {"warehouse": warehouse},
+        dsn=ADMIN_DSN,
+        member=member,
+        entities=(RECEIPT, "purchasing.PurchaseOrder"),
+    )
+    assert await _receipts(purchasing_tenants["tenant_id"]) == 1

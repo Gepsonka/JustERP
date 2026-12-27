@@ -1,4 +1,4 @@
-import { ambiguousDecimalInput, parseDecimalInput } from "@justerp/engine";
+import { ambiguousDecimalInput, decimalEditText, parseDecimalInput } from "@justerp/engine";
 import { type ClipboardEvent, useRef, useState } from "react";
 import { useUiText } from "../text.js";
 
@@ -91,7 +91,8 @@ export function useDecimalExplanation(locale?: string): (text: string) => string
   return (text) => {
     const reading = ambiguousDecimalInput(text, locale);
     if (reading === null) return null;
-    const args = { text: text.trim(), value: parseDecimalInput(text, locale) ?? "" };
+    const value = decimalEditText(parseDecimalInput(text, locale) ?? "", locale);
+    const args = { text: text.trim(), value };
     return reading === "thousands"
       ? t("ui.number.read_as_whole", args)
       : t("ui.number.read_as_decimal", args);

@@ -5,8 +5,17 @@
  * lint refuses it in `modules/<name>/frontend/src`.
  */
 import { useEffect, useState } from "react";
-import { createApiClient, moduleRouteError, type ApiClient } from "./api-client.js";
+import {
+  ApiError,
+  createApiClient,
+  moduleRouteError,
+  readAnswer,
+  type ApiClient,
+} from "./api-client.js";
+import { kernelText } from "./i18n/catalog.js";
+import { isAnswerMissing, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
 import { useSessionStore } from "./store/session.js";
+import { useUiStore } from "./store/ui.js";
 
 type ModuleTransport = Pick<ApiClient, "sendModuleRequest">;
 
@@ -38,9 +47,68 @@ export async function fetchModuleRoute(path: string, init?: RequestInit): Promis
 
 /** The JSON answer of a module route (`/api/v1/...`); `{}` when it sends none. */
 export async function callModuleRoute<T = unknown>(path: string, init?: RequestInit): Promise<T> {
-  const response = await fetchModuleRoute(path, init);
-  const body: unknown = await response.json().catch(() => null);
+  const body = await readAnswer(await fetchModuleRoute(path, init));
   return (typeof body === "object" && body !== null ? body : {}) as T;
+}
+
+interface KeyedAnswer {
+  body: unknown;
+  /** An earlier request with this key did it; this one did nothing. */
+  replayed: boolean;
+}
+
+/** By user and route, so that a dialog that was closed and opened again goes on. */
+const openPosts = new Map<string, RepeatSafeWrite<string, KeyedAnswer>>();
+
+async function postWithKey(path: string, body: string, key: string): Promise<KeyedAnswer> {
+  const response = await fetchModuleRoute(path, {
+    method: "POST",
+    body,
+    headers: { "Idempotency-Key": key },
+  });
+  return {
+    body: (await response.json()) as unknown,
+    replayed: response.headers.get("Idempotent-Replay") === "true",
+  };
+}
+
+/**
+ * `POST` to a module route that creates something, for a button that may be
+ * pressed again after an error: it is created once. The route must declare
+ * `@repeat_safe`; creating a record (`/api/v1/resource/...`) works as well.
+ * After a lost answer the next press gets the answer of the first attempt, if
+ * that had gone through, and a message says that nothing new was created: the
+ * person may have changed the content since, or want a second one.
+ */
+export async function postOnce<T = unknown>(path: string, content: unknown): Promise<T> {
+  const { userId, tenantId } = useSessionStore.getState();
+  const place = `${userId ?? ""} ${tenantId ?? ""} ${path}`;
+  const post =
+    openPosts.get(place) ??
+    new RepeatSafeWrite<string, KeyedAnswer>((body, key) => postWithKey(path, body, key));
+  openPosts.set(place, post);
+  try {
+    const { answer, earlier } = await post.run(JSON.stringify(content));
+    openPosts.delete(place);
+    if (answer.replayed) {
+      useUiStore.getState().pushToast({
+        title: await kernelText(earlier === null ? "write.already_done" : "write.earlier_done"),
+        variant: "info",
+        stays: true,
+      });
+    }
+    return answer.body as T;
+  } catch (caught) {
+    throw await explained(caught);
+  }
+}
+
+/** The error with a text for the person, where the server has none that helps. */
+async function explained(caught: unknown): Promise<unknown> {
+  if (isRetryableConflict(caught)) return new ApiError(409, await kernelText("write.collided"));
+  if (!isAnswerMissing(caught)) return caught;
+  const status = caught instanceof ApiError ? caught.status : 503;
+  return new ApiError(status, await kernelText("write.unanswered"));
 }
 
 /** A downloaded file: the bytes, the server's name for it and its type. */

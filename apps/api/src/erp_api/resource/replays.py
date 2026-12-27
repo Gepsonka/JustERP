@@ -13,7 +13,7 @@ make a second record.
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import Any
 from uuid import UUID
@@ -66,7 +66,7 @@ async def require_readable_documents(
 async def readable_replay(
     engine: EngineHandle, entity_key: str, replay: StoredReplay
 ) -> StoredReplay:
-    """The stored answer of a create, a bulk or an action, as far as a read would show it."""
+    """The stored answer of a write to one entity, as far as a read would show it."""
     documents = list(_documents(replay.body))
     bundle = await require_readable_documents(
         engine, entity_key, [UUID(str(document["id"])) for document in documents]
@@ -76,6 +76,23 @@ async def readable_replay(
         return replace(replay, body=shown[str(replay.body["id"])])
     items = [item and shown[str(item["id"])] for item in replay.body["items"]]
     return replace(replay, body={**replay.body, "items": items})
+
+
+async def readable_answer(
+    engine: EngineHandle, records: str | Mapping[str, str], replay: StoredReplay
+) -> StoredReplay:
+    """The stored answer of a module's route, as far as reads of its records would show it.
+
+    ``records`` is what the route declared (``erp_core.sdk.http.repeat_safe``).
+    """
+    if isinstance(records, str):
+        return await readable_replay(engine, records, replay)
+    body = dict(replay.body)
+    for name, entity_key in records.items():
+        if body[name] is not None:
+            record = replace(replay, body=body[name])
+            body[name] = (await readable_replay(engine, entity_key, record)).body
+    return replace(replay, body=body)
 
 
 def _is_bulk(body: dict[str, Any]) -> bool:

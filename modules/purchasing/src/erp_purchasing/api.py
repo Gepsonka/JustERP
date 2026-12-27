@@ -39,6 +39,7 @@ from erp_core.sdk import (
     list_documents,
     read_document,
 )
+from erp_core.sdk.http import repeat_safe
 from fastapi import APIRouter, Depends
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -143,6 +144,7 @@ async def _read_order(engine: EngineHandle, order_id: UUID) -> dict[str, Any]:
         409: {"description": "Order already fully received"},
     },
 )
+@repeat_safe({"receipt": RECEIPT, "order": ORDER})
 async def make_receipt(
     order_id: UUID,
     body: MakeReceiptRequest,
