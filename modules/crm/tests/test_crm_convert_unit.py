@@ -35,15 +35,20 @@ def docs(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemoryDocuments]:
 
     async def update(
         connection: Any, table: Any, key: UUID, values: dict[str, Any], *, tenant_id: UUID
-    ) -> None:
+    ) -> dict[str, Any]:
         """What the write layer does to the lead's row, on its document."""
         [lead] = [doc for doc in backend.documents(tenant_id, LEAD) if doc["id"] == str(key)]
         stored = backend._table(tenant_id, LEAD)[lead["id"]]
         stored.update(
             {name: None if value is None else str(value) for name, value in values.items()}
         )
+        return {"version": stored["version"]}
+
+    async def emit_event(connection: Any, **event: Any) -> None:
+        """The database test reads the event (``test_crm_convert.py``)."""
 
     monkeypatch.setattr(conversion, "update", update)
+    monkeypatch.setattr(conversion, "emit_event", emit_event)
     backend = InMemoryDocuments(
         name_prefixes={LEAD: "LEAD", CUSTOMER: "CUST", CONTACT: "CONT", OPPORTUNITY: "OPP"}
     )
@@ -126,6 +131,35 @@ async def test_second_conversion_is_a_conflict_pointing_at_the_records(
     assert first.customer is not None
     assert raised.value.details["customer"] == {"id": str(first.customer.id)}
     assert len(docs.documents(engine.tenant_id, OPPORTUNITY)) == 1
+
+
+async def test_a_lead_changed_during_the_conversion_is_a_conflict(
+    docs: InMemoryDocuments, engine: EngineHandle, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    lead = await _lead(engine)
+    create = conversion.create_document
+
+    async def create_while_somebody_edits(
+        engine: EngineHandle, entity: str, values: dict[str, Any]
+    ) -> dict[str, Any]:
+        if entity == OPPORTUNITY:
+            await sdk.patch_document(
+                engine,
+                LEAD,
+                UUID(lead["id"]),
+                {"version": lead["version"], "company": "Another company"},
+            )
+        return await create(engine, entity, values)
+
+    monkeypatch.setattr(conversion, "create_document", create_while_somebody_edits)
+
+    with pytest.raises(errors.ConflictError) as raised:
+        await convert_lead_documents(engine, UUID(lead["id"]), ConvertLeadRequest())
+
+    assert raised.value.code == "stale_version"
+    stored = await sdk.read_document(engine, LEAD, UUID(lead["id"]))
+    assert stored.get("status") != "Qualified"
+    assert stored.get("converted_opportunity") is None
 
 
 async def test_existing_customer_is_linked_instead_of_created(

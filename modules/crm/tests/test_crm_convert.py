@@ -8,6 +8,7 @@ reuse through ``customer_id``, and validation of every option.
 
 from __future__ import annotations
 
+import uuid
 from typing import Any
 
 import pytest
@@ -232,3 +233,39 @@ async def test_conversion_is_audited(crm_tenants: dict[str, Any]) -> None:
         assert ("crm.contact", created["contact"]["id"]) in seen
     finally:
         await admin.close()
+
+
+async def test_the_event_names_what_was_created_and_the_final_version(
+    crm_tenants: dict[str, Any],
+) -> None:
+    import json
+
+    import asyncpg
+    from crm_helpers import ADMIN_DSN
+
+    app = app_for(crm_tenants["users"]["admin"], ("Tenant Admin",))
+    lead = await _seed_lead(app)
+    created = (await _convert(app, lead["id"])).json()
+    reread = await api_request(app, "GET", f"/api/v1/resource/crm.Lead/{lead['id']}")
+
+    admin = await asyncpg.connect(ADMIN_DSN)
+    try:
+        rows = await admin.fetch(
+            "SELECT payload FROM events.outbox WHERE tenant_id = $1 AND document_id = $2"
+            " AND event_type = 'crm.Lead.updated'",
+            crm_tenants["tenant_id"],
+            uuid.UUID(lead["id"]),
+        )
+    finally:
+        await admin.close()
+    payloads = sorted((json.loads(row["payload"]) for row in rows), key=lambda p: p["version"])
+    last = payloads[-1]
+    assert last["version"] == reread.json()["version"]
+    assert last["values"] == {
+        "status": "Qualified",
+        "converted_customer": created["customer"]["id"],
+        "converted_contact": created["contact"]["id"],
+        "converted_opportunity": created["opportunity"]["id"],
+    }
+    assert last["docstatus"] == 0
+    assert last["actor"] == str(crm_tenants["users"]["admin"]["user_id"])
