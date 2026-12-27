@@ -1,4 +1,4 @@
-"""Pure metadata readers (no I/O beyond repo YAML files)."""
+"""Pure metadata readers (no I/O beyond the files of the repo)."""
 
 from __future__ import annotations
 
@@ -6,6 +6,13 @@ from pathlib import Path
 from typing import Any
 
 import yaml
+from erp_core.definitions.entity import EntityDefinition
+from erp_core.definitions.loader import (
+    file_name,
+    kernel_folders,
+    load_definitions,
+    module_folders,
+)
 
 
 def discover_repo_root(start: Path) -> Path:
@@ -47,40 +54,28 @@ def get_module_manifest(repo_root: Path, module: str) -> dict[str, Any]:
     return _read_yaml(repo_root / "modules" / module / "module.yaml")
 
 
-def _kernel_entities_dir() -> Path:
-    from erp_core.kernel.sync import kernel_metadata_dir
+def _definitions(repo_root: Path, module: str) -> dict[str, EntityDefinition]:
+    """The entities of a module or the kernel, by the name of the file they would have."""
+    from erp_core.kernel import KERNEL_NAME
 
-    return kernel_metadata_dir() / "entities"
+    folders = (
+        kernel_folders()
+        if module == KERNEL_NAME
+        else module_folders(module, repo_root / "modules" / module)
+    )
+    entities = [item.definition for item in load_definitions(folders).entities]
+    return {file_name(item.key.partition(".")[2]): item for item in entities}
 
 
 def list_entities(repo_root: Path, module: str) -> list[str]:
-    """Entity names declared by one module's metadata."""
-    from erp_core.kernel import KERNEL_NAME
-
-    if module == KERNEL_NAME:
-        entities_dir = _kernel_entities_dir()
-        if not entities_dir.is_dir():
-            return []
-        return sorted(p.stem for p in entities_dir.glob("*.yaml"))
-    entities_dir = repo_root / "modules" / module / "metadata" / "entities"
-    if not entities_dir.is_dir():
-        return []
-    return sorted(p.stem for p in entities_dir.glob("*.yaml"))
+    """Entity names declared by one module's metadata, such as ``sales_invoice``."""
+    return sorted(_definitions(repo_root, module))
 
 
 def get_entity_metadata(repo_root: Path, module: str, entity: str) -> dict[str, Any]:
-    """The parsed metadata document of one entity."""
-    from erp_core.kernel import KERNEL_NAME
-
-    if module == KERNEL_NAME:
-        path = _kernel_entities_dir() / f"{entity}.yaml"
-        # Strip the yaml-language-server modeline like module files.
-        text = path.read_text()
-        lines = [ln for ln in text.splitlines() if not ln.startswith("# yaml-language-server")]
-        import yaml as _yaml
-
-        data = _yaml.safe_load("\n".join(lines))
-        if not isinstance(data, dict):
-            raise ValueError(f"{path} must contain a mapping")
-        return data
-    return _read_yaml(repo_root / "modules" / module / "metadata" / "entities" / f"{entity}.yaml")
+    """The definition of one entity, under its name in :func:`list_entities`."""
+    entities = _definitions(repo_root, module)
+    if entity not in entities:
+        known = ", ".join(sorted(entities)) or "none"
+        raise ValueError(f"module {module!r} has no entity {entity!r}; it has: {known}")
+    return entities[entity].to_json()

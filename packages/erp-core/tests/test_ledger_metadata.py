@@ -83,7 +83,7 @@ def test_sync_accepts_valid_ledger_block(tmp_path: Path) -> None:
         (
             "bad-allow-negative",
             _VALID_YAML.replace("amounts: [qty]", "amounts: [qty]\n  allow_negative: 'no'"),
-            "is not of type 'boolean'",
+            "ledger/allow_negative: must be a valid boolean",
         ),
         (
             "submittable",
@@ -93,7 +93,7 @@ def test_sync_accepts_valid_ledger_block(tmp_path: Path) -> None:
         (
             "empty-dimensions",
             _VALID_YAML.replace("dimensions: [region]", "dimensions: []"),
-            "should be non-empty",
+            "ledger/dimensions: needs at least 1",
         ),
         (
             "reserved-field",

@@ -99,8 +99,10 @@ def test_other_tables_pass() -> None:
 def _write_entity(root: Path, name: str, body: str) -> None:
     folder = root / "modules" / "demo" / "metadata" / "entities"
     folder.mkdir(parents=True, exist_ok=True)
+    (root / "modules" / "demo" / "module.yaml").touch()
     (folder / f"{name.lower()}.yaml").write_text(
-        f"entity: {name}\nmodule: demo\ntable: demo.{name.lower()}\n{body}", encoding="utf-8"
+        f"entity: {name}\nmodule: demo\ntable: demo.{name.lower()}\nlabel: {name}\n{body}",
+        encoding="utf-8",
     )
 
 
