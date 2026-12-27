@@ -40,7 +40,7 @@ import uuid
 import zipfile
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, cast
 from uuid import UUID
@@ -685,8 +685,13 @@ async def _send_foreign(
     swap: tuple[str, ...],
     b_only: set[str],
     keeps: frozenset[str],
+    alone: bool = False,
 ) -> list[str]:
-    """Send B's ids in the places of ``swap``: the answer must be that of made-up ids."""
+    """Send B's ids in the places of ``swap``: the answer must be that of made-up ids.
+
+    ``alone`` leaves the other ids out of the query: the check of one that is
+    optional can hide the missing check of another.
+    """
     problems: list[str] = []
     label = f"{path} with B's {', '.join(swap)}"
     foreign = {**mine.ids, **{name: theirs.ids[name] for name in swap}}
@@ -695,6 +700,13 @@ async def _send_foreign(
     held = await world.rows.read(world.a)
     for ids in (missing, foreign):
         call = await build_call(mine, ids)
+        if alone:
+            others = {value for name, value in ids.items() if name not in swap}
+            query = call.query or {}
+            kept = {key: value for key, value in query.items() if str(value) not in others}
+            if len(kept) == len(query):
+                return problems
+            call = replace(call, query=kept)
         world.sent.update(set(theirs.ids.values()) & set(ids.values()))
         method, url = _url(path, call)
         response = await world.a.send(method, url, **_request_kwargs(call))
@@ -772,9 +784,17 @@ async def run_attack(
     problems: list[str] = []
     for swap in swaps:
         for path in (route, *aliases):
-            problems += await _send_foreign(
-                world, path, mine=mine, theirs=theirs, swap=swap, b_only=b_only, keeps=keeps
-            )
+            for alone in (False, True) if len(swap) < len(mine.ids) else (False,):
+                problems += await _send_foreign(
+                    world,
+                    path,
+                    mine=mine,
+                    theirs=theirs,
+                    swap=swap,
+                    b_only=b_only,
+                    keeps=keeps,
+                    alone=alone,
+                )
             after = await world.rows.read(world.b)
             changed = _difference(before, after)
             if changed:

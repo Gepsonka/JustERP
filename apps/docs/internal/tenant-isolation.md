@@ -240,23 +240,51 @@ sidecar's internal API (`erp_core.identity`).
 - Query reports (reporting module) are refused at registration unless
   `analyze()` proves every table anchored to `:tenant_id`.
 
-### A new module route or submittable record type
+### A new module route, job or submittable record type
 
 `test_isolation_modules.py` takes the routes from the app, so a route a module
 adds fails it until `modules/<name>/tests/<name>_attacks.py` says how to
 attack it. `apps/api/tests/isolation_kit.py` has the classes.
 
-| Entry in `ROUTES` | For a route that | The walk                                                                                        |
-| ----------------- | ---------------- | ----------------------------------------------------------------------------------------------- |
-| `Attack`          | takes ids        | sends B's ids one at a time and all at once, expects the answer of a made-up id and B unchanged |
-| `NoIds`           | takes no id      | checks that no path parameter and no `uuid` is declared, and that the answer shows nothing of B |
-| `SharedNames`     | names in path    | the same, and each path value is a record type or a report a module ships                       |
+| Entry in `ROUTES` | For a route that | The walk                                                                        |
+| ----------------- | ---------------- | ------------------------------------------------------------------------------- |
+| `Attack`          | takes ids        | sends B's ids one at a time and all at once, expects the answer of a made-up id |
+| `NoIds`           | takes no id      | checks that none is declared, and that the answer shows nothing of B            |
+| `SharedNames`     | names in path    | the same, and each path value is a record type or a report a module ships       |
+
+Both companies have the same administrator, so a check of the person cannot
+stand in for a missing check of the company. An answer must show nothing of
+B, the files it hands out included: ZIPs and PDFs are opened.
+
+- **Every id is sent.** Each `uuid` a route declares, in the path, query or
+  body, has to be in a request of one of its attacks
+  (`no attack sends ['query.warehouse']`). In a query with several ids each is
+  also sent without the others, as the check of an optional one can hide a
+  missing check of another.
+- **Free-form bodies say what they hold.** For a body read from the request, or
+  a `dict` field, state `holds`: `("json.filters.value[]",)`, or `()` when no
+  id can stand in it. The walk then expects these places to be sent too.
+- **Both sides.** An `Attack` also runs the request with A's own ids, which has
+  to do the work: a request refused whoever owns the documents proves nothing.
+- **Service accounts.** A route open to them names the scopes in `account`, and
+  is attacked as one too.
+- **Counts and sums.** After a module's attacks a third company makes the same
+  records, and A's reading requests have to answer as before. There is nothing
+  to write for this.
+- **`keeps`** names a table of A's where B's id may stay, such as a filter a
+  report run keeps. Say why it cannot reach B's record.
+- **`known`** is for a hole that has a ticket. It names the problems the walk
+  finds, and the walk fails once it finds none of them: remove it with the fix.
+
+Every worker job and event handler needs an entry in `JOBS`: a `Job`, which
+leaves a record waiting and names it in a message, or an `IdlessJob` with the
+reason its message names none. The runner gets a message of A's with B's
+record: it must do what it does with a made-up one, which is nothing.
+`@scheduled` jobs are left out, as their messages name nothing.
 
 Every record type with `submittable: true` needs a `Submittable` in
-`DOCUMENTS`. An `Attack` also runs the request with A's own ids, which has to
-do the work: a request refused whoever owns the documents proves nothing. A
-route open to service accounts names the scopes in `account`, and is attacked
-as one too.
+`DOCUMENTS`. `ENVIRONMENT`, `CACHES` and `PATCHES` hold what a module's routes
+and jobs need set, and what keeps them from reaching outside the machine.
 
 ```bash
 uv run --all-packages --all-groups pytest apps/api/tests/test_isolation_modules.py -k labels
