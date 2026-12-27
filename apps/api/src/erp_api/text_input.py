@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from typing import Any, Final
 
 from erp_core import errors
@@ -22,25 +22,43 @@ from erp_core.filters import UNSTORABLE_TEXT
 from fastapi import Request
 from starlette.datastructures import FormData
 
-__all__ = ["refuse_unstorable_text"]
+__all__ = ["checks_its_items", "refuse_unstorable_text", "refuse_unstorable_value"]
+
+_CHECKS_ITS_ITEMS: Final = "__checks_its_items__"
 
 #: What a JSON body with such a character contains: its escape, or a NUL byte (as
 #: in UTF-16). Escapes of whole pairs match as well, so a hit is only a reason to look.
 _SUSPECT: Final = re.compile(rb"\\u(?:0000|[dD][89a-fA-F])|\x00")
 
 
+def checks_its_items[**P, R](endpoint: Callable[P, R]) -> Callable[P, R]:
+    """For a route whose body has ``items`` that each get an answer of their own.
+
+    One bad item must not keep the good ones out, so the route calls
+    :func:`refuse_unstorable_value` for each of them. The rest of the request is
+    checked as everywhere.
+    """
+    setattr(endpoint, _CHECKS_ITS_ITEMS, True)
+    return endpoint
+
+
+def refuse_unstorable_value(value: Any) -> None:
+    """400 at the first field of a parsed JSON value that contains such a character."""
+    _refuse_first(_value_texts(value))
+
+
 async def refuse_unstorable_text(request: Request) -> None:
     """400 at the first text of the request that contains such a character."""
-    for name, value in _texts_around_the_body(request):
-        if UNSTORABLE_TEXT.search(value):
-            raise _refused(name)
+    _refuse_first(_texts_around_the_body(request))
     form = getattr(request, "_form", None)  # set when the route takes a form
     if isinstance(form, FormData):
-        texts = _form_texts(form)
-    elif request.method in {"GET", "HEAD"}:
-        return
-    else:
-        texts = _json_texts(await request.body())
+        _refuse_first(_form_texts(form))
+    elif request.method not in {"GET", "HEAD"}:
+        own_items = hasattr(request.scope.get("endpoint"), _CHECKS_ITS_ITEMS)
+        _refuse_first(_json_texts(await request.body(), without_items=own_items))
+
+
+def _refuse_first(texts: Iterator[tuple[str, str]]) -> None:
     for name, value in texts:
         if UNSTORABLE_TEXT.search(value):
             raise _refused(name)
@@ -72,13 +90,19 @@ def _form_texts(form: FormData) -> Iterator[tuple[str, str]]:
         yield name, value if isinstance(value, str) else value.filename or ""
 
 
-def _json_texts(body: bytes) -> Iterator[tuple[str, str]]:
+def _json_texts(body: bytes, *, without_items: bool) -> Iterator[tuple[str, str]]:
     if _SUSPECT.search(body) is None:
         return
     try:
         document = json.loads(body)
     except (ValueError, RecursionError):
         return  # Not JSON: what the route makes of it is up to the route.
+    if without_items and isinstance(document, dict):
+        document.pop("items", None)
+    yield from _value_texts(document)
+
+
+def _value_texts(document: Any) -> Iterator[tuple[str, str]]:
     # A stack and no recursion: a body may be nested deeper than Python's limit.
     stack: list[tuple[str, Any, bool]] = [("", document, True)]
     while stack:

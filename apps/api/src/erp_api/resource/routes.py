@@ -67,6 +67,7 @@ from erp_api.resource.write import (
     patch_document,
     reject_singleton_resource,
 )
+from erp_api.text_input import checks_its_items
 
 router = APIRouter(
     prefix="/api/v1/resource", tags=["resource"], dependencies=[Depends(require_rate_limit)]
@@ -170,6 +171,7 @@ async def create_resource(
     },
 )
 @allow_service_accounts
+@checks_its_items
 async def bulk_resources(
     entity: str,
     request: Request,
