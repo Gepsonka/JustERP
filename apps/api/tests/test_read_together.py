@@ -253,7 +253,9 @@ async def test_the_order_asked_for_and_no_document_twice(world: World) -> None:
         assert await _together(session.engine, DOC, as_text) == read
         assert await read_document(session.engine, DOC, as_text[0]) == read[0]
     # Nothing asked for is nothing refused, whoever asks.
-    async with world.session("T415 nobody", world.user) as session:
+    async with world.session("T415 nobody", world.boss) as session:
+        with pytest.raises(errors.PermissionDenied):
+            await _together(session.engine, DOC, ids)
         assert await _together(session.engine, DOC, []) == []
 
 
@@ -302,6 +304,12 @@ async def test_too_many_rows_are_refused_before_they_are_read(world: World) -> N
         about_rows = [query.sql for query in queries if LINE.lower() in query.sql.replace('"', "")]
         assert len(about_rows) == 1
         assert "count(*)" in about_rows[0]
+    # Whoever may not see the table does not learn from the limit how long it is.
+    role = "T415 no table"
+    await grant(world.admin, DOC, role, "read", level=1)
+    async with world.session(role, world.user) as session:
+        for document in await _together(session.engine, DOC, ids, max_rows=0):
+            assert "lines" not in document
 
 
 async def test_an_account_reads_together_what_it_reads_alone() -> None:
