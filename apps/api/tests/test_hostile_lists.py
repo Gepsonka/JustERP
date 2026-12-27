@@ -251,6 +251,24 @@ async def test_unreadable_json(app: FastAPI, payload: str) -> None:
     _refused(await _request(app, "GET", LIST, params={"filters": payload}), "filters")
 
 
+async def test_a_refusal_can_quote_a_broken_character(app: FastAPI) -> None:
+    for condition in (
+        {"field": "\ud800", "op": "=", "value": "x"},
+        {"field": "title", "op": "\ud800", "value": "x"},
+        {"\ud800": "x"},
+    ):
+        page = await _filtered(app, condition)
+        assert page.status_code == 400, page.text
+    saved = await _request(
+        app,
+        "POST",
+        LIST,
+        content=json.dumps({"title": "x", "\ud800": 1}),
+        headers={"Content-Type": "application/json"},
+    )
+    assert saved.status_code == 400, saved.text
+
+
 async def test_cursors_of_the_history_of_a_document(app: FastAPI) -> None:
     document = (await _request(app, "GET", LIST)).json()["items"][0]
     at, row = "2026-03-01T10:00:00+00:00", str(uuid4())

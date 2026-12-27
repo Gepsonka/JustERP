@@ -113,11 +113,11 @@ sums every non-cancelled invoice line against both source lines
 total above either quantity. The conversion routes, a new invoice and the
 submit path lock the referenced rows `FOR UPDATE`, always the order lines
 before the delivery/receipt lines and each in id order. A new invoice does
-this in `before_insert`, before it takes its number, because a gap-free
-number is a lock too. So concurrent requests wait for each other and see
-each other's drafts, and requests for one invoice each do not deadlock. A
-request that writes several invoices still can, for example a bulk create
-with a gap-free series: it then answers the retryable 409. A conversion
+this in `lock_sources`, before it takes its number, because a gap-free
+number is a lock too. A bulk create or an import locks the source rows of all
+its invoices, then all their series, before the first invoice. So concurrent
+requests wait for each other and see each other's drafts, and do not
+deadlock. A conversion
 checks the source, its state and the caller's rights before it locks
 anything, and again afterwards. The open-line queries use the same derived expression, so an
 order conversion sees quantities billed through a delivery-only

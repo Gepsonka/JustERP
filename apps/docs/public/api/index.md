@@ -60,7 +60,10 @@ GET /api/v1/resource/crm.Customer?filters={"and":[{"field":"status","op":"=","va
 ```
 
 Unknown fields, unknown operators and type mismatches are `400` with a
-message naming the offending clause — never an empty result.
+message naming the offending clause — never an empty result. So is a value
+that no such field can hold, for example a number outside the field's range or
+a text with a NUL byte. In `like`, `%` and `_` match anything and `\` takes the
+next character literally: a pattern that ends in a single `\` is a `400` too.
 Hierarchical data uses the tree operators instead of id lists:
 `descendant_of` matches the subtree below an anchor document,
 `ancestor_of` the chain above it, on the tree's parent link field:
