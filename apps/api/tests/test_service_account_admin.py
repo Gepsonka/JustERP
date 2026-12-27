@@ -229,7 +229,10 @@ async def test_record_types_name_their_module_in_the_readers_language(world: Acc
         return {item["module"]: item["module_label"] for item in answer.json()["items"]}
 
     hungarian = await names("hu")
-    assert (hungarian["core"], hungarian["sales"]) == ("Alap", "Értékesítés")
+    assert (hungarian["crm"], hungarian["sales"]) == ("CRM", "Értékesítés")
+    assert hungarian["inventory"] == "Készlet"
+    # The company is closed to service accounts, and Core has no other record type for them.
+    assert "core" not in hungarian
     assert (await names("en"))["sales"] == "Sales"
 
 
@@ -246,6 +249,7 @@ async def test_no_two_modules_have_one_name(language: str) -> None:
 async def test_a_module_without_a_menu_section_has_a_name_of_its_own() -> None:
     from erp_api.navigation import module_label
 
+    assert module_label("hu", "core") == "Alap"
     assert module_label("hu", "tax_hu") == "Magyar áfa"
     assert module_label("hu", "exchange_rates") == "Árfolyamok"
 

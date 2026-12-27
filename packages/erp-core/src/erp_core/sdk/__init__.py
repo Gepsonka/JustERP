@@ -90,6 +90,8 @@ Surface:
 - **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
   language they read, what their screens call the choices of a field, and a
   refusal in their words;
+- **what a write names** (since 1.19.0) — ``sent_fields`` on
+  :class:`HookContext`, for a hook that must know whether the caller saw a value;
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **many documents at once** (since 1.21.0) — :func:`read_documents`;

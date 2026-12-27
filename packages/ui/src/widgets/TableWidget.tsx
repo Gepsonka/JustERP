@@ -4,6 +4,7 @@ import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
 import { FieldShell, isLocked } from "./field.js";
 import type { LinkWidgetExtra } from "./LinkWidget.js";
+import { amountCurrency, inCurrency } from "./NumberWidget.js";
 import { linkId, linkProblem, type PendingLink } from "./pending-links.js";
 import { PendingLinksScope, useLinkOwner, usePendingLinks } from "./PendingLinksScope.js";
 import { gridColumns } from "./table-columns.js";
@@ -59,7 +60,15 @@ function TableField(props: WidgetProps & TableWidgetExtra): JSX.Element {
   const { t } = useUiText();
   const compact = useIsCompact();
   const locked = isLocked(def, props);
-  const columns = Array.isArray(def.options?.fields) ? def.options.fields : NO_COLUMNS;
+  const allColumns = Array.isArray(def.options?.fields) ? def.options.fields : NO_COLUMNS;
+  // As text, so that typing elsewhere in the form does not render every row again.
+  const currencies = allColumns
+    .map((column) => amountCurrency(column, props.formValues) ?? "")
+    .join();
+  const columns = useMemo(() => {
+    const codes = currencies.split(",");
+    return allColumns.map((column, index) => inCurrency(column, codes[index]));
+  }, [allColumns, currencies]);
   const { viewColumns } = props;
   const shown = useMemo(() => gridColumns(columns, viewColumns), [columns, viewColumns]);
   const rows = asRows(value);
