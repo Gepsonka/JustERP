@@ -1011,7 +1011,7 @@ async def _run_rows_scope(
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
     visible = (
-        f"FROM ({sql}) r"
+        f"SELECT r.* FROM ({sql}) r"
         f' WHERE r."{column}" IN ('
         f"SELECT e.id FROM {qualified(entity_bundle)} e"
         f" WHERE e.tenant_id = $1 AND {inner_where})"
@@ -1023,21 +1023,27 @@ async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
     """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
-    return await _first_rows(engine, report, f"FROM ({sql}) r", bound)
+    return await _first_rows(engine, report, f"SELECT r.* FROM ({sql}) r", bound)
 
 
 async def _first_rows(
-    engine: EngineHandle, report: QueryReport, source: str, bound: list[Any]
+    engine: EngineHandle, report: QueryReport, query: str, bound: list[Any]
 ) -> dict[str, Any]:
-    """The report's rows up to the cap, and how many there are in all."""
+    """The rows of ``query`` up to the cap, and how many there are in all.
+
+    Callers pass the whole statement: `tools/ci/check_tenant_sql.py` can't read
+    one that is put together from parts.
+    """
     rows = await engine.tx.connection.fetch(
-        f"SELECT r.* {source} LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
+        f"SELECT * FROM ({query}) shown LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
     )
     overflow = len(rows) > QUERY_MAX_ROWS
     page = rows[:QUERY_MAX_ROWS]
     total_rows = len(page)
     if overflow:
-        total_rows = await engine.tx.connection.fetchval(f"SELECT COUNT(*) {source}", *bound)
+        total_rows = await engine.tx.connection.fetchval(
+            f"SELECT COUNT(*) FROM ({query}) counted", *bound
+        )
     return {
         "report": report.key,
         "columns": [{"name": name, "label": name} for name in report.columns],
