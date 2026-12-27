@@ -366,8 +366,8 @@ async def test_share_needs_share_right_and_grant_above_own_denied(
     assert held.status_code == 201, held.text
 
 
-async def test_other_tenant_cannot_share_or_see(share_seed: dict[str, Any]) -> None:
-    """Tenant B can neither share A's document nor ask who it is shared with."""
+async def test_other_tenant_cannot_share_see_or_revoke(share_seed: dict[str, Any]) -> None:
+    """Tenant B can neither share A's document, see its shares nor revoke one."""
     admin_app = _app_for(share_seed["member"], ("Tenant Admin",))
     outsider_app = _app_for(share_seed["outsider"], ("Tenant Admin",))
     doc = await _seed_doc(admin_app)
@@ -391,3 +391,18 @@ async def test_other_tenant_cannot_share_or_see(share_seed: dict[str, Any]) -> N
         params={"entity_key": DOC, "document_id": doc["id"]},
     )
     assert shares.status_code == 404, shares.text
+
+    shared = await _request(
+        admin_app,
+        "POST",
+        "/api/v1/shares",
+        json={"entity_key": DOC, "document_id": doc["id"], "shared_with_user_id": None},
+    )
+    assert shared.status_code == 201, shared.text
+    share_id = shared.json()["id"]
+    revoked = await _request(outsider_app, "DELETE", f"/api/v1/shares/{share_id}")
+    assert revoked.status_code == 404, revoked.text
+    kept = await _request(
+        admin_app, "GET", "/api/v1/shares", params={"entity_key": DOC, "document_id": doc["id"]}
+    )
+    assert share_id in kept.text, kept.text

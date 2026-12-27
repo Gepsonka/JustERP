@@ -30,6 +30,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: purchasing.Supplier
     role: Purchase User
     permlevel: 0
@@ -64,6 +65,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: purchasing.PurchaseOrder
     role: Purchase User
     permlevel: 0
@@ -85,6 +87,7 @@ permissions:
     permlevel: 0
     read: true
     write: true
+    print: true
   - entity: purchasing.PurchaseOrderLine
     role: Tenant Admin
     permlevel: 0
@@ -139,6 +142,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: purchasing.PurchaseReceipt
     role: Purchase User
     permlevel: 0

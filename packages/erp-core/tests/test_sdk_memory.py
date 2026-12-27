@@ -15,7 +15,7 @@ from uuid import UUID
 
 import pytest
 from erp_core import errors, sdk
-from erp_core.sdk import backend
+from erp_core.sdk import EngineHandle, backend
 from erp_core.testing import (
     InMemoryDocuments,
     NoDatabaseError,
@@ -51,6 +51,24 @@ async def test_created_documents_look_like_engine_documents(docs: InMemoryDocume
     assert created["owner"] == str(engine.user_id)
     assert await sdk.read_document(engine, ENTITY, UUID(created["id"])) == created
     assert docs.documents(engine.tenant_id, ENTITY) == [created]
+
+
+async def test_documents_read_together(docs: InMemoryDocuments) -> None:
+    engine = memory_engine()
+    made = [await _widget(engine, lines=[{"n": 1}, {"n": 2}]) for _ in range(2)]
+    first, second = [UUID(item["id"]) for item in made]
+
+    async def together(*ids: UUID, by: EngineHandle = engine, rows: int = 4) -> list[Any]:
+        return [page async for page in sdk.read_documents(by, ENTITY, ids, max_rows=rows)]
+
+    assert await together(second, first, second) == [[made[1], made[0]]]
+    assert await together() == []
+    with pytest.raises(errors.ValidationError) as refused:
+        await together(first, second, rows=3)
+    assert refused.value.code == "too_many_rows"
+    with pytest.raises(errors.NotFound):
+        await together(first, by=memory_engine())
+    assert docs.documents(engine.tenant_id, ENTITY) == made
 
 
 async def test_tenants_never_see_each_others_documents(docs: InMemoryDocuments) -> None:

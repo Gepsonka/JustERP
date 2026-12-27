@@ -48,7 +48,7 @@ writes through :mod:`erp_core.data.writes` when the engine was built with
 from __future__ import annotations
 
 import copy
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import UTC, date, datetime, time
 from decimal import Decimal
@@ -214,6 +214,29 @@ class InMemoryDocuments(DocumentBackend):
     ) -> dict[str, Any]:
         self._check(entity_key, "read")
         return _project(self._stored(engine, entity_key, document_id), fields)
+
+    @override
+    async def read_documents(
+        self,
+        engine: EngineHandle,
+        entity_key: str,
+        document_ids: Sequence[UUID],
+        *,
+        max_rows: int | None = None,
+    ) -> AsyncIterator[list[dict[str, Any]]]:
+        page = [
+            await self.read_document(engine, entity_key, item)
+            for item in dict.fromkeys(document_ids)
+        ]
+        values = [value for document in page for value in document.values()]
+        rows = sum(len(value) for value in values if isinstance(value, list))
+        if max_rows is not None and rows > max_rows:
+            raise errors.ValidationError(
+                f"These {entity_key} documents have more than {max_rows} rows",
+                code="too_many_rows",
+            )
+        if page:
+            yield page
 
     @override
     async def list_documents(
