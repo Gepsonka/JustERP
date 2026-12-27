@@ -466,7 +466,11 @@ def test_the_first_drops_free_the_foreign_keys(repo: Repo) -> None:
     """Dropping a link and its target table: the key goes before the index and the table."""
     repo.write(
         "shop",
-        {"metadata/entities/kind.yaml": "entity: Kind\nmodule: shop\ntable: shop.kind\nlabel: K\n"},
+        {
+            "metadata/entities/kind.yaml": (
+                "entity: Kind\nmodule: shop\ntable: shop.kind\nlabel: K\nfields: []\n"
+            )
+        },
     )
     link = "  - { name: kind, type: link, target: shop.Kind }\n"
     repo.edit_order("fields:\n", f"fields:\n{link}")
@@ -661,9 +665,9 @@ def test_ledgers_and_tables_without_an_entity(repo: Repo) -> None:
 @pytest.mark.parametrize(
     ("table", "message"),
     [
-        (JOB.replace("type: binary", "type: blob"), "columns/2/type: 'blob' is not one of"),
-        (JOB.replace("shop.job", "books.job"), "'table' must be 'shop.<name>', got 'books.job'"),
-        (JOB + "purpose: jobs\n", "'purpose' was unexpected"),
+        (JOB.replace("type: binary", "type: blob"), "columns/2 (file): unknown type 'blob'"),
+        (JOB.replace("shop.job", "books.job"), "the table must be 'shop.<name>', got 'books.job'"),
+        (JOB + "purpose: jobs\n", "purpose: unknown option"),
         ("table: [", "invalid YAML"),
     ],
 )
@@ -677,7 +681,7 @@ def test_a_bad_table_is_named(repo: Repo, table: str, message: str) -> None:
 
 def test_a_table_is_declared_in_one_file(repo: Repo) -> None:
     repo.write("shop", {"metadata/tables/a.yaml": JOB, "metadata/tables/b.yaml": JOB})
-    assert "table 'shop.job' is declared twice" in repo.run("check").output
+    assert "'shop.job' is declared twice" in repo.run("check").output
 
 
 def test_a_module_without_tables_needs_no_migration(repo: Repo) -> None:
@@ -733,7 +737,7 @@ add_fields:
     required: true
     default: Bronze
   - { name: points, type: decimal }
-  - { name: badge, type: data, unique_field: true }
+  - { name: badge, type: data, unique: true }
   - { name: first_order, type: link, target: shop.Order, on_delete: set_null }
   - { name: extra, type: link, target: extras.Thing }
   - { name: rows, type: table, target: shop.OrderLine }
@@ -896,8 +900,8 @@ def test_a_patch_is_no_licence_to_change_the_owners_index(repo: Repo) -> None:
     ("patch", "message"),
     [
         (PATCH.replace("Account", "Nope"), "unknown target entity 'books.Nope'"),
-        (PATCH.replace("name: tier, ", ""), "every entry of 'add_fields' needs a 'name'"),
-        (PATCH.replace("type: data, ", ""), "tier: the field needs a 'type'"),
+        (PATCH.replace("name: tier, ", ""), "add_fields/0/name: is missing"),
+        (PATCH.replace("type: data, ", ""), "add_fields/0 (tier): 'type' is missing"),
         (PATCH.replace("tier", "code"), "books.Account already has a field or column 'code'"),
         (
             PATCH.replace("books.Account", "shop.Order"),
@@ -911,7 +915,10 @@ def test_a_patch_is_no_licence_to_change_the_owners_index(repo: Repo) -> None:
             PATCH.replace("type: data", "type: link, target: nowhere.Thing"),
             "books.Account.tier: links to 'nowhere.Thing', but module 'shop' neither depends on",
         ),
-        (PATCH + "  - { name: tier, type: int }\n", "books.account.tier is added twice"),
+        (
+            PATCH + "  - { name: tier, type: int }\n",
+            "add_fields/1 (tier)/name: 'tier' is there twice",
+        ),
         (PATCH.replace("Account", "log"), "unknown target entity 'books.log'"),
         (PATCH.replace("tier", "secret"), "books.Account already has a field or column 'secret'"),
         (
@@ -919,7 +926,7 @@ def test_a_patch_is_no_licence_to_change_the_owners_index(repo: Repo) -> None:
             "books.Account.modified_at: the column already exists (standard column or duplicate)",
         ),
         ("target: [", "invalid YAML"),
-        ("- target", "a patch is a mapping"),
+        ("- target", "expected a mapping at the top level"),
     ],
 )
 def test_a_bad_patch_is_named(repo: Repo, patch: str, message: str) -> None:
@@ -934,7 +941,15 @@ def test_a_bad_patch_is_named(repo: Repo, patch: str, message: str) -> None:
     for command in (["check"], ["revision", "shop", "-m", "x"]):
         result = repo.run(*command)
         assert result.exit_code == 1
-        assert f"error: modules/shop/metadata/patches/x.yaml: {message}" in result.output
+        assert f"modules/shop/metadata/patches/x.yaml: {message}" in result.output
+
+
+def test_two_patches_with_the_same_field_are_named(repo: Repo) -> None:
+    repo.write("books", BOOKS)
+    repo.write("shop", {"metadata/patches/x.yaml": PATCH, "metadata/patches/y.yaml": PATCH})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "metadata/patches/y.yaml: books.account.tier is added twice" in result.output
 
 
 ENTRY = """\
@@ -976,7 +991,7 @@ add_fields:
         ),
         (
             {"entry": SOURCE, "line": SOURCE_LINE.replace("document: source, ", "")},
-            "'line_of' needs a 'document' and an 'entity'",
+            "line_of/document: is missing",
         ),
     ],
 )
@@ -990,11 +1005,11 @@ def test_a_patch_may_name_the_line_of_another_document(
     )
     repo.write("shop", {f"metadata/patches/{name}.yaml": text for name, text in patches.items()})
     output = repo.run("check").output
-    where = "error: modules/shop/metadata/patches: books.EntryLine: field 'source_line': "
     if problem is None:
         assert "its patch declares books.entry_line.source_line, but no migration" in output
     else:
-        assert where + problem in output
+        assert problem in output
+        assert "source_line" in output
 
 
 def test_a_patch_needs_the_module_it_patches(repo: Repo) -> None:

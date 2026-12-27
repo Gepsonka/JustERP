@@ -27,11 +27,6 @@ def line_field_problems(definitions: Mapping[str, Mapping[str, Any]]) -> Iterato
                 yield f"{where}: 'line_of' is for child entities"
                 continue
             line_of = item["line_of"]
-            if not isinstance(line_of, Mapping) or not all(
-                isinstance(line_of.get(part), str) for part in ("document", "entity")
-            ):
-                yield f"{where}: 'line_of' needs a 'document' and an 'entity'"
-                continue
             if not holds_record_id(item):
                 yield f"{where}: 'line_of' needs a 'data' field with 'column: {{ type: uuid }}'"
             linking = line_of["document"]
