@@ -374,13 +374,79 @@ export function useDocumentActions({
   // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
   const roles = useSessionStore((state) => state.roles ?? []);
 
+  // Workflow framing (§16): transitions the caller may take now plus the
+  // field locks of the current state. The server re-checks everything —
+  // this only decides which buttons and locks the form shows.
+  const workflow = settingsMode ? null : (meta.workflow ?? null);
+  const allowOnSubmit = useMemo(
+    () =>
+      new Set(
+        meta.fields.filter((field) => field.allow_on_submit === true).map((field) => field.name),
+      ),
+    [meta],
+  );
+  const lock = useMemo<FormLock>(() => {
+    const open: FormLock = {
+      fields: new Set(),
+      reason: null,
+      stateFields: new Set(),
+      closed: false,
+    };
+    if (documentId === null) return open;
+    const all = new Set(meta.fields.map((field) => field.name));
+    if (isSubmittable && lifecycleStatus === 2) {
+      return {
+        ...open,
+        fields: all,
+        reason: t("form.lifecycle.readonly_cancelled_hint"),
+        closed: true,
+      };
+    }
+    const state = workflowState ?? "";
+    if (workflow !== null && !canEditInState(workflow, workflowState, roles)) {
+      const editors = editRolesOfState(workflow, workflowState);
+      const reason =
+        editors.length === 0
+          ? t("form.lock.state", { state })
+          : t("form.lock.state_roles", { state, roles: editors.join(", ") });
+      return { ...open, fields: all, reason, closed: true };
+    }
+    const submitted = isSubmittable && lifecycleStatus === 1;
+    const fields = new Set(submitted ? [...all].filter((name) => !allowOnSubmit.has(name)) : []);
+    const stateFields = new Set(
+      workflow === null
+        ? []
+        : lockedFieldsForState(workflow, workflowState).filter((name) => !fields.has(name)),
+    );
+    return {
+      fields: new Set([...fields, ...stateFields]),
+      reason: submitted ? t("form.lifecycle.readonly_submitted_hint") : null,
+      stateFields,
+      closed: false,
+    };
+  }, [
+    workflow,
+    documentId,
+    workflowState,
+    roles,
+    isSubmittable,
+    lifecycleStatus,
+    meta,
+    allowOnSubmit,
+    t,
+  ]);
+
   const schema = useMemo(
     () =>
-      buildZodSchema(meta, {
-        required: (label) => t("form.problem.required", { label }),
-        number: t("form.problem.number"),
-      }),
-    [meta, t],
+      buildZodSchema(
+        meta,
+        {
+          required: (label) => t("form.problem.required", { label }),
+          number: t("form.problem.number"),
+        },
+        lock.fields,
+      ),
+    [meta, t, lock.fields],
   );
   const form = useForm<Record<string, unknown>>({
     resolver: zodResolver(schema),
@@ -490,10 +556,6 @@ export function useDocumentActions({
     if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
   }, [version, doc, settingsMode, documentId, isDirty, rowOpen, hasTypedLinks, meta, reset]);
 
-  // Workflow framing (§16): transitions the caller may take now plus the
-  // field locks of the current state. The server re-checks everything —
-  // this only decides which buttons and locks the form shows.
-  const workflow = settingsMode ? null : (meta.workflow ?? null);
   // An invalid workflow blocks every move until an administrator fixes it.
   const workflowProblem = settingsMode ? null : (meta.workflow_problem ?? null);
   const docForConditions = useMemo(
@@ -507,63 +569,6 @@ export function useDocumentActions({
         : availableTransitions(workflow, docForConditions, roles),
     [workflow, workflowProblem, documentId, docForConditions, roles],
   );
-  const allowOnSubmit = useMemo(
-    () =>
-      new Set(
-        meta.fields.filter((field) => field.allow_on_submit === true).map((field) => field.name),
-      ),
-    [meta],
-  );
-  const lock = useMemo<FormLock>(() => {
-    const open: FormLock = {
-      fields: new Set(),
-      reason: null,
-      stateFields: new Set(),
-      closed: false,
-    };
-    if (documentId === null) return open;
-    const all = new Set(meta.fields.map((field) => field.name));
-    if (isSubmittable && lifecycleStatus === 2) {
-      return {
-        ...open,
-        fields: all,
-        reason: t("form.lifecycle.readonly_cancelled_hint"),
-        closed: true,
-      };
-    }
-    const state = workflowState ?? "";
-    if (workflow !== null && !canEditInState(workflow, workflowState, roles)) {
-      const editors = editRolesOfState(workflow, workflowState);
-      const reason =
-        editors.length === 0
-          ? t("form.lock.state", { state })
-          : t("form.lock.state_roles", { state, roles: editors.join(", ") });
-      return { ...open, fields: all, reason, closed: true };
-    }
-    const submitted = isSubmittable && lifecycleStatus === 1;
-    const fields = new Set(submitted ? [...all].filter((name) => !allowOnSubmit.has(name)) : []);
-    const stateFields = new Set(
-      workflow === null
-        ? []
-        : lockedFieldsForState(workflow, workflowState).filter((name) => !fields.has(name)),
-    );
-    return {
-      fields: new Set([...fields, ...stateFields]),
-      reason: submitted ? t("form.lifecycle.readonly_submitted_hint") : null,
-      stateFields,
-      closed: false,
-    };
-  }, [
-    workflow,
-    documentId,
-    workflowState,
-    roles,
-    isSubmittable,
-    lifecycleStatus,
-    meta,
-    allowOnSubmit,
-    t,
-  ]);
   // Caller rights from entity metadata (issue #272): absent on older
   // backends and unstubbed fixtures, which keep today's behavior.
   const callerRights = meta.caller_rights ?? null;
@@ -784,10 +789,9 @@ export function useDocumentActions({
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
     const changes = submitPayload(meta, values, startedFrom ?? initial);
-    const payload =
-      isSubmittable && lifecycleStatus === 1
-        ? Object.fromEntries(Object.entries(changes).filter(([key]) => allowOnSubmit.has(key)))
-        : changes;
+    const payload = Object.fromEntries(
+      Object.entries(changes).filter(([name]) => !lock.fields.has(name)),
+    );
     try {
       if (!settingsMode && documentId === null) {
         const created = await getApi().createDocument(entity, payload);
