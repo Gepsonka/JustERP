@@ -434,7 +434,8 @@ field indexes of decision 1 too. Until then lists work as before, only slower.
 - **One index at a time in the whole installation.** Two builds on one table wait
   for each other, and Postgres ends one of them with a deadlock. A run claims an
   index in its registry row (`build_claimed_until`), and no run starts while a
-  claim holds. Taking a claim is a short transaction that only one run can be in.
+  claim holds. Taking a claim is a short transaction that only one run can be in. Nor does a run start
+  while Postgres builds any other index in the database, such as one made by hand.
 - **A claim is not renewed.** Postgres itself ends each statement of a build
   after an hour (`statement_timeout`), even if the worker is gone, and the claim
   holds for longer than the two statements can take. After a crash the other
