@@ -1,0 +1,305 @@
+"""Company A attacks company B on every module route (issue #458, §5).
+
+The routes come from the app, not from a list: every route a module mounts
+needs a request in ``modules/<name>/tests/<name>_attacks.py`` (an
+``Attack``), or a ``NoIds`` entry that the walk checks. Every record type that
+is submitted needs a ``Submittable`` there. ``isolation_kit`` says what those
+are and how an attack is judged. The generic routes are attacked in
+``test_isolation_entities.py``.
+"""
+
+from __future__ import annotations
+
+import importlib
+import os
+import sys
+import traceback
+import typing
+import uuid
+from collections.abc import AsyncIterator, Iterator
+from dataclasses import dataclass, replace
+from functools import cache
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+import pytest_asyncio
+import yaml
+from erp_core.db import close_pool
+from erp_core.deps import RequestContext, service_accounts_allowed
+from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.modules.features import invalidate_feature_cache
+from erp_core.modules.discovery import load_repo_manifests
+from erp_core.service_accounts import AccountAccess, Guarantor, Scope
+from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
+from erp_core.testing import clear_module_enabled_cache, create_app
+from fastapi.routing import APIRoute
+from isolation_kit import (
+    ADMIN_DSN,
+    MODULES,
+    ROLES,
+    SUCCESS,
+    Attack,
+    Call,
+    NoIds,
+    Prepared,
+    Rows,
+    Submittable,
+    World,
+    app_as,
+    drop_companies,
+    held_by_a,
+    make_company,
+    run_attack,
+)
+from pydantic import BaseModel
+
+#: The modules that keep attacks, by name.
+ATTACKED = sorted(path.parent.parent.name for path in MODULES.glob("*/tests/*_attacks.py"))
+
+
+def _attacks(module: str) -> Any:
+    """``modules/<module>/tests/<module>_attacks.py``; the others import it by name."""
+    for folder in sorted(str(path) for path in MODULES.glob("*/tests")):
+        if folder not in sys.path:
+            sys.path.append(folder)
+    return importlib.import_module(f"{module}_attacks")
+
+
+@dataclass(frozen=True)
+class Route:
+    """One route of one module, under every path it is mounted at."""
+
+    module: str
+    method: str
+    endpoint: Any
+    #: ``/api/v1/m/<module>/...`` and, with an ``api_prefix``, the short path.
+    paths: tuple[str, ...]
+    route: APIRoute
+
+    @property
+    def keys(self) -> list[str]:
+        return [f"{self.method} {path}" for path in self.paths]
+
+
+@cache
+def _routes() -> tuple[Route, ...]:
+    app = create_app()
+    served: set[str] = set(app.state.module_route_paths)
+    prefixes = {
+        name: str(manifest.api_prefix)
+        for name, manifest in load_repo_manifests(MODULES).items()
+        if manifest.api_prefix is not None
+    }
+    routes = []
+    for registration in app.state.module_routers:
+        mounts = [f"/api/v1/m/{registration.module}{registration.prefix}"]
+        if registration.module in prefixes:
+            mounts.append(prefixes[registration.module])
+        for route in registration.router.routes:
+            if not isinstance(route, APIRoute):
+                continue
+            for method in sorted(route.methods):
+                paths = tuple(f"{mount}{route.path}" for mount in mounts)
+                routes.append(Route(registration.module, method, route.endpoint, paths, route))
+    listed = {key for route in routes for key in route.keys}
+    assert listed == served, f"routes the walk does not see: {sorted(served ^ listed)}"
+    return tuple(routes)
+
+
+def _specs(module: str) -> list[tuple[Attack | NoIds, Route]]:
+    """The module's entries with the route each one is for."""
+    by_key = {key: route for route in _routes() for key in route.keys}
+    return [(spec, by_key[spec.route]) for spec in _attacks(module).ROUTES if spec.route in by_key]
+
+
+def _uuids_in(annotation: Any, seen: set[type]) -> bool:
+    if annotation is UUID:
+        return True
+    if isinstance(annotation, type) and issubclass(annotation, BaseModel):
+        if annotation in seen:
+            return False
+        seen.add(annotation)
+        return any(_uuids_in(f.annotation, seen) for f in annotation.model_fields.values())
+    return any(_uuids_in(part, seen) for part in typing.get_args(annotation))
+
+
+def _parameters(dependant: Any) -> Iterator[Any]:
+    yield from dependant.query_params
+    yield from dependant.body_params
+    for sub in dependant.dependencies:
+        yield from _parameters(sub)
+
+
+def _takes_an_id(route: Route) -> bool:
+    return "{" in route.paths[0] or any(
+        _uuids_in(parameter.field_info.annotation, set())
+        for parameter in _parameters(route.route.dependant)
+    )
+
+
+def test_every_module_route_is_attacked() -> None:
+    entries: dict[str, list[Attack | NoIds]] = {}
+    for module in ATTACKED:
+        for spec in _attacks(module).ROUTES:
+            entries.setdefault(spec.route, []).append(spec)
+    served = {key for route in _routes() for key in route.keys}
+    problems = [f"{key}: no module mounts this route any more" for key in set(entries) - served]
+    for route in _routes():
+        specs = [spec for key in route.keys for spec in entries.get(key, [])]
+        name = route.keys[-1]
+        if not specs:
+            problems.append(
+                f"{name}: nothing attacks this route. Add an Attack (its own request, with"
+                " the ids it takes) to ROUTES in"
+                f" modules/{route.module}/tests/{route.module}_attacks.py, or a NoIds entry"
+                " when it takes none; isolation_kit.py says what each needs."
+            )
+            continue
+        excused = [spec for spec in specs if isinstance(spec, NoIds)]
+        if excused and _takes_an_id(route):
+            problems.append(f"{name}: NoIds, but the route takes an id: it needs an Attack")
+        if service_accounts_allowed(route.endpoint) and not any(
+            isinstance(spec, Attack) and spec.account for spec in specs
+        ):
+            problems.append(
+                f"{name}: open to service accounts: give its Attack the `account` scopes"
+            )
+    assert not problems, "\n".join(sorted(problems))
+
+
+def _submittable() -> set[str]:
+    entities = set()
+    for path in MODULES.glob("*/metadata/entities/*.yaml"):
+        document = yaml.safe_load(path.read_text())
+        if document.get("submittable"):
+            entities.add(f"{document['module']}.{document['entity']}")
+    return entities
+
+
+def _documents() -> dict[str, Submittable]:
+    return {
+        document.entity: document
+        for module in ATTACKED
+        for document in getattr(_attacks(module), "DOCUMENTS", [])
+    }
+
+
+def test_every_submittable_record_type_is_attacked() -> None:
+    missing = _submittable() - set(_documents())
+    assert not missing, (
+        f"submitted and cancelled, but in no DOCUMENTS of a modules/*/tests/*_attacks.py:"
+        f" {sorted(missing)}"
+    )
+
+
+# -- The attacks ----------------------------------------------------------------
+
+
+@pytest_asyncio.fixture(scope="module", loop_scope="module")
+async def world() -> AsyncIterator[World]:
+    """Two companies with every module; their documents are shared by the tests."""
+    with pytest.MonkeyPatch.context() as patch:
+        # The host needs no PDF library, and no queued file is rendered here.
+        patch.setenv("PRINTING_PDF_BACKEND", "test-double")
+        if "CONFIG_ENCRYPTION_KEY" not in os.environ:
+            patch.setenv("CONFIG_ENCRYPTION_KEY", "0" * 64)
+        settings = s3_settings_from_env()
+        if settings.endpoint_url and settings.bucket:
+            ensure_bucket(get_s3_client(settings), settings.bucket)
+        admin = await asyncpg.connect(ADMIN_DSN)
+        companies = []
+        try:
+            for tag in ("A", "B"):
+                companies.append(await make_company(admin, tag, sorted(load_repo_manifests(MODULES))))
+            _forget_caches()
+            yield World(companies[0], companies[1], await Rows.of(admin), admin)
+        finally:
+            await close_pool()
+            await drop_companies(admin, companies)
+            await admin.close()
+            _forget_caches()
+
+
+def _forget_caches() -> None:
+    clear_module_enabled_cache()
+    invalidate_all_cached()
+    invalidate_feature_cache()
+
+
+def _as_service_account(world: World, scopes: dict[str, frozenset[str]]) -> World:
+    """The same attacker as a service account of company A with ``scopes``."""
+    account = AccountAccess(
+        account_id=uuid.uuid4(),
+        user_id=uuid.uuid4(),
+        name="Attacker",
+        scopes=tuple(Scope(entity, actions) for entity, actions in scopes.items()),
+        guarantors=(Guarantor(world.a.user_id, ROLES),),
+    )
+    context = RequestContext(
+        user_id=str(account.user_id),
+        tenant_id=str(world.a.tenant_id),
+        roles=(),
+        platform_admin=False,
+        principal_type="service",
+        scopes=tuple(text for scope in account.scopes for text in scope.as_text()),
+        account=account,
+    )
+    return replace(world, a=world.a.acting(app_as(context)))
+
+
+def _failure(route: str) -> str:
+    return f"{route}: could not be attacked:\n{traceback.format_exc(limit=-4)}"
+
+
+@pytest.mark.db
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("module", ATTACKED)
+async def test_the_routes_of_a_module_hold_against_another_company(
+    world: World, module: str
+) -> None:
+    problems: list[str] = []
+    for spec, route in _specs(module):
+        aliases = [key for key in route.keys if key != spec.route]
+        prepare = spec.prepare
+        attackers = [world]
+        if isinstance(spec, Attack) and spec.account:
+            attackers.append(_as_service_account(world, dict(spec.account)))
+        for attacker in attackers:
+            try:
+                problems += await run_attack(
+                    attacker, spec.route, prepare, spec.status, aliases=aliases
+                )
+            except Exception:  # one route that cannot be prepared hides no other
+                problems.append(_failure(spec.route))
+    problems += await held_by_a(world)
+    assert not problems, "\n\n".join(problems)
+
+
+@pytest.mark.db
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("entity", sorted(_submittable()))
+async def test_submit_cancel_and_amend_hold_against_another_company(
+    world: World, entity: str
+) -> None:
+    document = _documents()[entity]
+    problems: list[str] = []
+    for action, before in (("submit", ()), ("cancel", ("submit",)), ("amend", ("submit", "cancel"))):
+        route = f"POST /api/v1/resource/{entity}/{{id}}/actions/{action}"
+
+        async def prepare(company: Any, before: tuple[str, ...] = before) -> Prepared:
+            doc = await document.draft(company)
+            for step in before:
+                doc = await company.act(entity, doc, step)
+            return Prepared(
+                ids={"id": str(doc["id"])},
+                call=lambda i: Call(path={"id": i["id"]}, json={"version": doc["version"]}),
+            )
+
+        try:
+            problems += await run_attack(world, route, prepare, SUCCESS)
+        except Exception:
+            problems.append(_failure(route))
+    problems += await held_by_a(world)
+    assert not problems, "\n\n".join(problems)
