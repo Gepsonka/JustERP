@@ -108,6 +108,16 @@
   "reporting.chart.older": "{count, plural, one {# older record is not in the chart. The table has it under “Other”.} other {# older records are not in the chart. The table has them under “Other”.}}",
   "reporting.chart.others": "{count, plural, one {# record of the other groups is not in the chart. The table has it under “Other”.} other {# records of the other groups are not in the chart. The table has them under “Other”.}}",
   "reporting.groups.not_set": "Not set",
+  "reporting.currency.company": "company currency",
+  "reporting.currency.unknown": "currency not known",
+  "reporting.currency.label": "Currency",
+  "reporting.currency.none": "no currency",
+  "reporting.currency.per_row": "per currency",
+  "reporting.currency.one_of": "One of {count, number} currencies",
+  "reporting.currency.more": "+{count, number} more",
+  "reporting.currency.fewer": "Show fewer",
+  "reporting.currency.company_note": "In the company's currency: {fields}",
+  "reporting.currency.unknown_note": "The currency of {fields} is not known. Amounts in different currencies may be added up here.",
   "reporting.groups.other": "Other",
   "reporting.groups.week": "Week of {start}",
   "reporting.groups.yes": "Yes",
@@ -122,5 +132,6 @@
   "reporting.files.no_access": "You no longer have the rights this report needs.",
   "reporting.files.missing": "This report, or something it shows, no longer exists for you.",
   "reporting.files.too_long": "The report took too long. Narrow it down with a filter, for example to a shorter period.",
-  "reporting.files.failed": "The report could not be made. Try again, or ask an administrator if it happens again."
+  "reporting.files.failed": "The report could not be made. Try again, or ask an administrator if it happens again.",
+  "reporting.error.no_fields": "This report has no fields. Open it and choose at least one."
 }

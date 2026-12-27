@@ -28,12 +28,14 @@ fields:
   - name: taxable_base
     type: currency
     label: Taxable base
+    options: { currency_field: parent.currency_code }
     read_only: true
     column: { default: 0 }
 
   - name: tax_amount
     type: currency
     label: Tax amount
+    options: { currency_field: parent.currency_code }
     read_only: true
     column: { default: 0 }
 

@@ -15,6 +15,7 @@ from typing import Any
 import yaml
 
 from erp_core.kernel.schema.field_types import is_stored
+from erp_core.metadata.currency_fields import currency_field_problems
 from erp_core.metadata.line_fields import line_field_problems
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.schema.compiler import SchemaCatalog, compile_added_column
@@ -53,11 +54,15 @@ def load_patch_columns(
             if column.key in columns:
                 raise SchemaError(f"{file}: {column.key} is added twice")
             columns[column.key] = column
-    known = set(line_field_problems(_entities(catalog)))
-    for problem in line_field_problems(_patched(module_dir, catalog)):
+    known = set(_field_problems(_entities(catalog)))
+    for problem in _field_problems(_patched(module_dir, catalog)):
         if problem not in known:
             raise SchemaError(f"modules/{manifest.name}/metadata/patches: {problem}")
     return [columns[key] for key in sorted(columns)]
+
+
+def _field_problems(definitions: Mapping[str, Mapping[str, Any]]) -> list[str]:
+    return [*line_field_problems(definitions), *currency_field_problems(definitions)]
 
 
 def _entities(catalog: SchemaCatalog) -> dict[str, Mapping[str, Any]]:

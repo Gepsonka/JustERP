@@ -90,6 +90,8 @@ Surface:
 - **texts for a person** (since 1.17.0) — :mod:`erp_core.sdk.language`: the
   language they read, what their screens call the choices of a field, and a
   refusal in their words;
+- **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
+  and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **numbers and dates from a file** (since 1.24.0) — :mod:`erp_core.sdk.written`:
   read as the person says that they are written, or refused, never guessed;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;

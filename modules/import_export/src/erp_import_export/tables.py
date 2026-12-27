@@ -175,7 +175,8 @@ async def recent_exports(
 ) -> list[Any]:
     """One person's exports, the newest first; ``format`` is empty once it expired."""
     rows: list[Any] = await connection.fetch(
-        "SELECT id, entity_key, status, created_at, expires_at, params->>'format' AS format"
+        "SELECT id, entity_key, status, created_at, expires_at, params->>'format' AS format,"
+        " coalesce((summary->>'truncated')::boolean, false) AS truncated"
         " FROM import_export.transfer_job"
         " WHERE tenant_id = $1 AND requested_by = $2 AND kind = 'export'"
         " AND ($3::timestamptz IS NULL OR (created_at, id) < ($3, $4::uuid))"

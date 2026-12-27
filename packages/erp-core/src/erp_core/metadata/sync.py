@@ -49,6 +49,7 @@ from erp_core.kernel.audit import audit_table
 from erp_core.kernel.catalog_hooks import reload_catalog_hooks
 from erp_core.kernel.meta_changed import publish_meta_changed
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.metadata.currency_fields import currency_field_problems
 from erp_core.metadata.grid_columns import grid_column_problems
 from erp_core.metadata.indexes import (
     TableBusyError,
@@ -845,9 +846,8 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
 
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
-    for problem in line_field_problems(
-        {entity.key: json.loads(entity.definition) for entity in entities}
-    ):
+    definitions = {entity.key: json.loads(entity.definition) for entity in entities}
+    for problem in (*line_field_problems(definitions), *currency_field_problems(definitions)):
         raise MetadataValidationError(problem)
     workflows: list[WorkflowRow] = []
     workflows_dir = module_dir / "metadata" / "workflows"

@@ -736,9 +736,14 @@ async def _finished_run(admin: asyncpg.Connection, app: Any, tenant_id: UUID, ru
 
 
 async def _can_download(app: Any, run_id: UUID) -> bool:
+    """Whether the run lets this person at its file; there is no storage behind it."""
     from erp_reporting import runs
 
+    async def _stored(*_args: Any) -> None:
+        return None
+
     with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(runs, "require_stored", _stored)
         patch.setattr(runs, "download_url_for_run", lambda *_a, **_k: "http://f.example")
         response = await _request(app, "GET", f"{RUNS}/{run_id}/download")
     assert response.status_code in (200, 404), response.text
@@ -867,7 +872,7 @@ async def test_a_queued_file_is_written_with_the_rights_of_the_moment(
         )
         outcome, _features = await _run_handler(admin, tenant_id, run_id)
         assert outcome["status"] == "failed"
-        assert "export access" in outcome["error"]
+        assert outcome["error"] == "You no longer have the rights this report needs."
     finally:
         await admin.close()
 

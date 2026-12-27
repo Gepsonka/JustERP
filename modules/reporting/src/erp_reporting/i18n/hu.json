@@ -108,6 +108,16 @@
   "reporting.chart.older": "{count, plural, one {# régebbi rekord nem szerepel a diagramon. A táblázatban az „Egyéb” sorban van.} other {# régebbi rekord nem szerepel a diagramon. A táblázatban az „Egyéb” sorban vannak.}}",
   "reporting.chart.others": "{count, plural, one {A többi csoport # rekordja nem szerepel a diagramon. A táblázatban az „Egyéb” sorban van.} other {A többi csoport # rekordja nem szerepel a diagramon. A táblázatban az „Egyéb” sorban vannak.}}",
   "reporting.groups.not_set": "Nincs megadva",
+  "reporting.currency.company": "a vállalat pénzneme",
+  "reporting.currency.unknown": "ismeretlen pénznem",
+  "reporting.currency.label": "Pénznem",
+  "reporting.currency.none": "nincs pénznem",
+  "reporting.currency.per_row": "pénznemenként",
+  "reporting.currency.one_of": "{count, number} pénznem egyike",
+  "reporting.currency.more": "+{count, number} további",
+  "reporting.currency.fewer": "Kevesebb",
+  "reporting.currency.company_note": "A vállalat pénznemében: {fields}",
+  "reporting.currency.unknown_note": "A(z) {fields} mező pénzneme ismeretlen. Itt különböző pénznemű összegek is össze lehetnek adva.",
   "reporting.groups.other": "Egyéb",
   "reporting.groups.week": "{start} hete",
   "reporting.groups.yes": "Igen",
@@ -122,5 +132,6 @@
   "reporting.files.no_access": "Önnek már nincs meg a jelentéshez szükséges jogosultsága.",
   "reporting.files.missing": "Ez a jelentés vagy valami, amit megjelenít, már nem érhető el az Ön számára.",
   "reporting.files.too_long": "A jelentés elkészítése túl sokáig tartott. Szűkítse szűrővel, például rövidebb időszakra.",
-  "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz."
+  "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz.",
+  "reporting.error.no_fields": "Ebben a jelentésben nincsenek mezők. Nyissa meg, és válasszon legalább egyet."
 }

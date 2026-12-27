@@ -18,6 +18,7 @@ the handler idempotent, so a redelivered event never renders twice.
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 from typing import Any, Final
 from uuid import UUID
@@ -29,7 +30,6 @@ from erp_core.error_text import error_traceback
 from erp_core.events import WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.sdk.files import hold_off_erasure
-from erp_core.sdk.language import explain
 from erp_core.storage import s3_settings_from_env
 
 from erp_reporting import access as _access
@@ -41,7 +41,7 @@ from erp_reporting.exports import (
     export_storage_key,
     upload_result_bytes,
 )
-from erp_reporting.groups import report_text
+from erp_reporting.failures import failure_of, failure_text
 
 logger = logging.getLogger(__name__)
 
@@ -53,13 +53,6 @@ _schedules: Final = ScheduleRegistry()
 
 
 _ATTEMPTS: Final = 3
-
-#: The errors a person can do something about, and what they are told.
-_REFUSALS: Final = (
-    (errors.ValidationError, "reporting.files.unfit"),
-    (errors.PermissionDenied, "reporting.files.no_access"),
-    (errors.NotFound, "reporting.files.missing"),
-)
 
 
 @on_event(EXPORT_EVENT_TYPE, timeout=300.0, retries=_ATTEMPTS - 1)
@@ -95,32 +88,19 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         )
         if not final and event.attempts + 1 < _ATTEMPTS:
             raise
-        message = _reason(exc, claimed.language)
+        failure = failure_of(exc, claimed.language)
         await _service.fail_run(
-            ctx.connection, run_id=claimed.id, tenant_id=tenant_id, error=message
+            ctx.connection, run_id=claimed.id, tenant_id=tenant_id, failure=failure
         )
         # Not the text of the error: a database error quotes the row in it.
         logger.warning(
             "report run %s failed for tenant %s\n%s", run_id, ctx.tenant_id, error_traceback(exc)
         )
-        return {"run_id": str(claimed.id), "status": "failed", "error": message}
-
-
-def _reason(exc: Exception, language: str) -> str:
-    """What the person is told, in their language.
-
-    Only a refusal says more than that it failed: every other error has words
-    for developers, statements and addresses included. One without a code has
-    no translation, so its kind has to do.
-    """
-    if isinstance(exc, asyncpg.QueryCanceledError):
-        return report_text("reporting.files.too_long", language)
-    kind = next((text for refusal, text in _REFUSALS if isinstance(exc, refusal)), None)
-    if kind is None:
-        return report_text("reporting.files.failed", language)
-    if isinstance(exc, errors.DomainError) and exc.code:
-        return explain(exc, language=language)[0]["message"]
-    return report_text(kind, language)
+        return {
+            "run_id": str(claimed.id),
+            "status": "failed",
+            "error": failure_text(json.dumps(failure), claimed.language),
+        }
 
 
 async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
@@ -145,7 +125,10 @@ async def _render_claimed(ctx: Any, claimed: Any) -> dict[str, Any]:
     result = await _service.execute_run(engine, claimed, source)
     _, content_type = CONTENT_TYPES[claimed.format]
     key = export_storage_key(tenant_id, claimed.id, claimed.format)
-    upload_result_bytes(s3_settings_from_env(), key, result.data, content_type=content_type)
+    # In a thread: a storage that is slow must not hold up the other jobs.
+    await asyncio.to_thread(
+        upload_result_bytes, s3_settings_from_env(), key, result.data, content_type=content_type
+    )
     await _service.finish_run(
         ctx.connection,
         run_id=claimed.id,

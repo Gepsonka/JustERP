@@ -4,7 +4,8 @@
  * uses findBy; the module index is imported for its catalog side
  * effect, like the real shell.
  */
-import { I18nProvider } from "@justerp/engine";
+import { I18nProvider, MY_FILES_KEY } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
@@ -128,6 +129,23 @@ describe("ReportBuilderPage", () => {
   });
 });
 
+/** The page of one query report; returns the app's query client. */
+function showViewer(): QueryClient {
+  const client = new QueryClient();
+  render(
+    <QueryClientProvider client={client}>
+      <I18nProvider initialLanguage="en">
+        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
+          <Routes>
+            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
+          </Routes>
+        </MemoryRouter>
+      </I18nProvider>
+    </QueryClientProvider>,
+  );
+  return client;
+}
+
 describe("ReportViewerPage", () => {
   it("says that a file is gone instead of waiting for it", async () => {
     stubFetch((url) => {
@@ -136,16 +154,11 @@ describe("ReportViewerPage", () => {
       if (url.endsWith("/runs/run-1")) return { run_id: "run-1", status: "expired" };
       return { reports: [] };
     });
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    const client = showViewer();
+    client.setQueryData(MY_FILES_KEY, { pages: [] });
     await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
+    // The page "My files" has it from now on, as a file being made.
+    await waitFor(() => expect(client.getQueryState(MY_FILES_KEY)?.isInvalidated).toBe(true));
     expect(
       await screen.findByText(
         "This file is no longer available. Export again.",
@@ -165,15 +178,7 @@ describe("ReportViewerPage", () => {
       if (url.endsWith("/download")) return { download_url: "http://files.example/1" };
       return { reports: [] };
     });
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    showViewer();
     await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
     expect(
       await screen.findByText("The file has 200 of 260 records.", {}, { timeout: 3000 }),
@@ -201,15 +206,7 @@ describe("ReportViewerPage", () => {
       }
       return { items: [] };
     });
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    showViewer();
     expect(await screen.findByLabelText("status")).toBeInTheDocument();
     await user.click(await screen.findByRole("button", { name: "Run" }));
     await waitFor(() => expect(posts.length).toBeGreaterThan(0));
@@ -222,15 +219,7 @@ describe("a report as a file", () => {
     stubFetch((url) =>
       url.includes("/run/query/") ? { ...PAYLOAD, can_export: allowed } : { reports: [] },
     );
-    render(
-      <I18nProvider initialLanguage="en">
-        <MemoryRouter initialEntries={["/reporting/query/t99.widgets"]}>
-          <Routes>
-            <Route path="/reporting/query/:key" element={<ReportViewerPage />} />
-          </Routes>
-        </MemoryRouter>
-      </I18nProvider>,
-    );
+    showViewer();
     expect(await screen.findByText("Acme")).toBeInTheDocument();
     expect(screen.queryAllByRole("button", { name: /export/i })).toHaveLength(allowed ? 2 : 0);
   });

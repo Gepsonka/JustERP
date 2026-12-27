@@ -472,6 +472,75 @@ def test_load_rejects_the_line_of_another_document_outside_rows(tmp_path: Path) 
         load_module_metadata("testmod", tmp_path)
 
 
+@pytest.mark.parametrize(
+    ("amount", "code", "message"),
+    [
+        ("type: currency, options: { currency_field: code }", "type: data", None),
+        (
+            "type: decimal, options: { currency_field: code }",
+            "type: select, options: { choices: [EUR] }",
+            None,
+        ),
+        ("type: currency, options: { company_currency: true }", "type: data", None),
+        ("type: currency", "type: data", None),
+        (
+            "type: currency, options: { currency_field: kode }",
+            "type: data",
+            "names 'kode', which is no text field of testmod",
+        ),
+        (
+            "type: currency, options: { currency_field: code }",
+            "type: link, target: other.Doc",
+            "names 'code', which is no text field of testmod",
+        ),
+        ("type: int, options: { currency_field: code }", "type: data", "only a 'currency' or"),
+        ("type: currency, options: { currency_field: [code] }", "type: data", "currency_field"),
+        (
+            "type: currency, options: { currency_field: code, company_currency: true }",
+            "type: data",
+            "exclude each other",
+        ),
+        (
+            "type: currency, options: { currency_field: parent.code }",
+            "type: data",
+            "is for child entities",
+        ),
+    ],
+)
+def test_load_checks_the_currency_of_an_amount(
+    tmp_path: Path, amount: str, code: str, message: str | None
+) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    _write_order_module(module_dir, f"{{ name: total, {amount} }}", f"{{ name: code, {code} }}")
+    if message is None:
+        assert len(load_module_metadata("testmod", tmp_path).entities) == 1
+        return
+    with pytest.raises(MetadataValidationError, match=message):
+        load_module_metadata("testmod", tmp_path)
+
+
+@pytest.mark.parametrize(("code", "loads"), [("code", True), ("other", False)])
+def test_load_checks_the_currency_of_a_row_on_its_document(
+    tmp_path: Path, code: str, *, loads: bool
+) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "line.yaml").write_text(
+        "entity: Line\nmodule: testmod\ntable: testmod.line\nlabel: Line\n"
+        "is_child: true\nfields:\n"
+        "    - { name: price, type: currency, options: { currency_field: parent.code } }\n"
+    )
+    _write_order_module(
+        module_dir,
+        f"{{ name: {code}, type: data }}",
+        "{ name: lines, type: table, target: testmod.Line, storage: virtual }",
+    )
+    if loads:
+        assert len(load_module_metadata("testmod", tmp_path).entities) == 2
+        return
+    with pytest.raises(MetadataValidationError, match="names 'code', which is no text field"):
+        load_module_metadata("testmod", tmp_path)
+
+
 def test_load_rejects_table_field_without_target(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     _write_order_module(module_dir, "{ name: lines, type: table, storage: virtual }")

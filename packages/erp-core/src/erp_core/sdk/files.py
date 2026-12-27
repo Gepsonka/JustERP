@@ -350,8 +350,9 @@ async def hold_off_erasure(
         await connection.execute(f"{_GATE_SQL} FOR SHARE", tenant_id, module)
     except asyncpg.LockNotAvailableError as exc:
         # The transaction is over with this, and the setting with it.
-        busy = errors.ConflictError("Personal data is being anonymized. Try again shortly.")
-        # For the client, which has the words in the person's language.
+        busy = errors.ConflictError(
+            "Personal data is being anonymized. Try again shortly.", code="anonymizing"
+        )
         busy.details = {"reason": "anonymizing", "retryable": True}
         raise busy from exc
     await connection.execute(set_wait, before)

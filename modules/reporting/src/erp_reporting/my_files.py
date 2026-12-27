@@ -13,6 +13,8 @@ from erp_core.sdk import EngineHandle, list_documents
 from erp_core.sdk.files import FileLink, FilePosition, FileState, FinishedFile
 
 from erp_reporting import query_reports, runs, service
+from erp_reporting.failures import failure_text
+from erp_reporting.groups import cut_off_text
 from erp_reporting.sources import REPORT
 
 __all__ = ["ReportFiles"]
@@ -30,7 +32,7 @@ class ReportFiles:
         """The person's report files, the newest first."""
         rows = await engine.tx.connection.fetch(
             "SELECT r.id, r.entity_key, r.status, r.format, r.report_id, r.query_name,"
-            " r.created_at, r.expires_at, c.error,"
+            " r.created_at, r.expires_at, r.total_rows, r.found_rows, c.failure,"
             " (r.report_id IS NOT NULL OR r.query_name IS NOT NULL"
             " OR c.definition <> '{}') AS has_source"
             " FROM reporting.report_run r LEFT JOIN reporting.run_content c"
@@ -48,11 +50,11 @@ class ReportFiles:
 
     async def fetch(self, engine: EngineHandle, file_id: UUID) -> FileLink:
         """A link to the file, checked as in the report viewer."""
-        return FileLink(await runs.download_link(engine, file_id))
+        return FileLink(await runs.download_link(engine, file_id, own_only=True))
 
     async def repeat(self, engine: EngineHandle, file_id: UUID, *, language: str) -> None:
         """Order the same report again, with the same parameters."""
-        row = await runs.visible_run(engine, file_id)
+        row = await runs.visible_run(engine, file_id, own_only=True)
         if row["status"] == "expired":  # Its definition and parameters are gone.
             raise errors.NotFound(f"Unknown report run {file_id}")
         definition = json.loads(row["definition"])
@@ -91,6 +93,7 @@ def _file(row: Mapping[str, Any], titles: Mapping[str, str], language: str) -> F
         return module_translate("reporting", key, language=language)
 
     state = _state(row)
+    cut_off = state == "ready" and (row["found_rows"] or 0) > (row["total_rows"] or 0)
     return FinishedFile(
         id=row["id"],
         made_at=row["created_at"],
@@ -100,7 +103,8 @@ def _file(row: Mapping[str, Any], titles: Mapping[str, str], language: str) -> F
         name=titles.get(str(row["report_id"])) or _query_title(row["query_name"]),
         format=row["format"],
         available_until=row["expires_at"],
-        problem=(row["error"] or text("reporting.files.failed")) if state == "failed" else None,
+        problem=failure_text(row["failure"], language) if state == "failed" else None,
+        note=cut_off_text(row["total_rows"], row["found_rows"], language) if cut_off else None,
         # What it ran is deleted when it expires, or with the saved report.
         repeatable=row["status"] in ("done", "failed") and bool(row["has_source"]),
     )

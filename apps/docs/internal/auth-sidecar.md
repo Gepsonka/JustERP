@@ -98,6 +98,9 @@ with the subject and the claims (`tenant_id`, `principal_type: "service"`,
 - Every refusal is the same `401 invalid_client`, so the answer doesn't tell
   whether an account exists. `503` means that the engine could not be asked.
 - The secret is never logged, and it is not sent to the engine.
+- The endpoint counts its attempts itself (`attempt-limit.ts`) in the table of
+  BetterAuth's limiter, which is off for this path: tokens per account, refused
+  requests per client address.
 - The token has no scopes. The API reads the account, the secret and the scopes
   for every request, so revoking and disabling work at once.
 - The account's identity user has no password and an address under
@@ -254,23 +257,23 @@ on `/auth/reset-password`.
 
 ## Environment
 
-| Variable                                                 | Meaning                                                                                       |
-| -------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
-| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                                    |
-| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                                 |
-| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated)          |
-| `AUTH_DATABASE_URL`                                      | Identity database URL with the `erp_auth` role (`.../justerp_identity`)                       |
-| `ENGINE_INTERNAL_URL`                                    | The API's internal listener for `/internal/v1/token-claims` (required once the secret is set) |
-| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                                    |
-| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                                      |
-| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                                        |
-| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                                  |
-| `AUTH_INTERNAL_SECRET`                                   | Bearer for both internal APIs; also set on the API, worker and CLI                            |
-| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                             |
-| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas               |
-| `AUTH_SERVICE_TOKEN_RATE_LIMIT`                          | Service account token requests per client address per minute (default 30), shared by replicas |
-| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                                     |
-| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                         |
+| Variable                                                 | Meaning                                                                                                                |
+| -------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `AUTH_HOST`, `AUTH_PORT`                                 | Public listener (default `127.0.0.1:8001`)                                                                             |
+| `AUTH_INTERNAL_HOST`, `AUTH_INTERNAL_PORT`               | Internal listener (default `127.0.0.1:8002`); keep it private                                                          |
+| `AUTH_TRUSTED_PROXIES`                                   | Peers whose `X-Forwarded-For` is believed (addresses or IPv4 CIDRs, comma-separated)                                   |
+| `AUTH_DATABASE_URL`                                      | Identity database URL with the `erp_auth` role (`.../justerp_identity`)                                                |
+| `ENGINE_INTERNAL_URL`                                    | The API's internal listener for `/internal/v1/token-claims` (required once the secret is set)                          |
+| `AUTH_PUBLIC_URL`                                        | Web origin the browser reaches `/auth/` on                                                                             |
+| `AUTH_WEB_URL`                                           | Where links in mail land (defaults to `AUTH_PUBLIC_URL`)                                                               |
+| `AUTH_TRUSTED_ORIGINS`                                   | Extra allowed origins, comma-separated                                                                                 |
+| `AUTH_SECRET`                                            | BetterAuth secret (required)                                                                                           |
+| `AUTH_INTERNAL_SECRET`                                   | Bearer for both internal APIs; also set on the API, worker and CLI                                                     |
+| `AUTH_SIGNUP_ENABLED`, `AUTH_REQUIRE_EMAIL_VERIFICATION` | Public sign-up (default false), email verification (default true)                                                      |
+| `AUTH_SIGN_IN_RATE_LIMIT`                                | Sign-in attempts per client address per minute (default 10), shared by replicas                                        |
+| `AUTH_SERVICE_TOKEN_RATE_LIMIT`                          | Tokens per service account, and refused token requests per client address, per minute (default 30), shared by replicas |
+| `JWT_ISS`, `JWT_AUD`                                     | Issuer and audience; `JWT_ISS` must match the API's value                                                              |
+| `JUSTERP_SMTP_*`                                         | Mail relay, shared with notifications                                                                                  |
 
 Engine side: `AUTH_INTERNAL_URL` (default `http://127.0.0.1:8002`, where
 the API, the worker, the `erp` CLI (`erp tenant create --auth-internal-url`),

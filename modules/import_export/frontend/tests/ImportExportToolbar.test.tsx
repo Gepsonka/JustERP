@@ -1,4 +1,10 @@
-import { I18nProvider, resourceKeys, useI18n, useSessionStore } from "@justerp/engine";
+import {
+  I18nProvider,
+  MY_FILES_KEY,
+  resourceKeys,
+  useI18n,
+  useSessionStore,
+} from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import {
   cleanup,
@@ -150,10 +156,13 @@ describe("exporting", () => {
       "POST /export/crm.Customer": [201, EXPORTED],
       "GET /export/crm.Customer/job-9": [200, { status: "done" }],
     });
-    show();
+    const client = show();
+    client.setQueryData(MY_FILES_KEY, { pages: [] });
     const dialog = await openDialog("Export");
     await userEvent.click(dialog.getByRole("button", { name: "Export" }));
     expect(await dialog.findByText("Exported 2 rows as CSV.")).toBeInTheDocument();
+    // The page "My files" lists it from now on.
+    expect(client.getQueryState(MY_FILES_KEY)?.isInvalidated).toBe(true);
     await userEvent.click(dialog.getByRole("button", { name: "Download file" }));
     expect(await dialog.findByRole("alert")).toHaveTextContent(
       "This file is no longer available to you. Export again.",

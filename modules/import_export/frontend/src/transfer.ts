@@ -1,10 +1,8 @@
 /**
  * Import/export react-query wrappers (issues #52, #223): mutations for the
  * preview, run, and export-start endpoints plus a job-status query.
- * Results download through `saveDownloadedFile`, which anchors a blob
- * URL click so the browser keeps its own download UX (filename, folder).
  */
-import { ApiError, resourceKeys, useSessionStore } from "@justerp/engine";
+import { ApiError, MY_FILES_KEY, resourceKeys, useSessionStore } from "@justerp/engine";
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   downloadExport,
@@ -122,26 +120,13 @@ export type StartExportVariables = StartExportOptions;
 
 /** Start an export of the list's current view (finished-file job). */
 export function useStartExport(entity: string) {
+  const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (options: StartExportVariables): Promise<StartExportResult> =>
       startExport(entity, options),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: MY_FILES_KEY }),
   });
 }
 
 /** Download helpers re-exported where the dialogs expect them. */
 export { downloadExport, downloadImportErrors };
-
-/**
- * Save a server result file (error report, finished export). Returns the
- * object URL so the caller can revoke it after the click settles.
- */
-export function saveDownloadedFile(blob: Blob, filename: string): string {
-  const url = URL.createObjectURL(blob);
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.download = filename;
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-  return url;
-}

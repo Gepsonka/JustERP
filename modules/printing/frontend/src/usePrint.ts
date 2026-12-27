@@ -1,5 +1,6 @@
-import { ApiError, useI18n, useSessionStore } from "@justerp/engine";
+import { ApiError, MY_FILES_KEY, saveLink, useI18n, useSessionStore } from "@justerp/engine";
 import { toast } from "@justerp/ui";
+import { useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
 import { type FailureReason, FAILURE_REASONS } from "./printingApi.js";
 
@@ -13,16 +14,6 @@ interface Progress {
 const POLL_MS = 1000;
 /** So many questions, then the screen stops asking and says so. */
 export const MAX_POLLS = 90;
-
-function download(url: string): void {
-  const anchor = document.createElement("a");
-  anchor.href = url;
-  anchor.rel = "noopener";
-  anchor.download = "";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
-}
 
 /** Why a request of a print was refused, in the person's language. */
 export function refusalText(caught: unknown, t: (key: string) => string): string {
@@ -78,6 +69,7 @@ export function usePrint<T extends Progress>(
   { outlives = false }: { outlives?: boolean } = {},
 ): Print<T> {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const [phase, setPhase] = useState<Print<T>["phase"]>("idle");
   const [current, setCurrent] = useState<T | null>(null);
   const [message, setMessage] = useState<string | null>(null);
@@ -116,7 +108,7 @@ export function usePrint<T extends Progress>(
         return;
       }
       if (print.status === "done") {
-        if (print.download_url) download(print.download_url);
+        if (print.download_url) saveLink(print.download_url);
         end("idle", t(print.download_url ? "printing.jobs.ready" : "printing.jobs.no_link"));
         return;
       }
@@ -159,7 +151,13 @@ export function usePrint<T extends Progress>(
     message,
     start: async (queue) => {
       setCurrent(null);
-      await run(() => followFrom(queue));
+      await run(() =>
+        followFrom(async () => {
+          const queued = await queue();
+          void queryClient.invalidateQueries({ queryKey: MY_FILES_KEY });
+          return queued;
+        }),
+      );
     },
     hand: async (over) => {
       setCurrent(null);

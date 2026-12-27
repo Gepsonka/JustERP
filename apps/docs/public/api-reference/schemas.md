@@ -804,12 +804,15 @@ Required: `module`, `id`, `made_at`, `kind`, `state`
 | Property | Type |
 | --- | --- |
 | `available_until` | `string (date-time) \| null` |
+| `document_id` | `string (uuid) \| null` |
+| `entity_key` | `string \| null` |
 | `format` | `string \| null` |
 | `id` | `string (uuid)` |
 | `kind` | `string` |
 | `made_at` | `string (date-time)` |
 | `module` | `string` |
 | `name` | `string \| null` |
+| `note` | `string \| null` |
 | `problem` | `string \| null` |
 | `record_type` | `string \| null` |
 | `repeatable` | `boolean` |
@@ -1025,6 +1028,7 @@ Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
 | `label` | `string` |
 | `links` | `array[string]` |
 | `module` | `string` |
+| `module_label` | `string` |
 
 ## `RepointRequest`
 

@@ -50,7 +50,7 @@ from erp_core.sdk import (
     read_document,
     update,
 )
-from erp_core.storage import s3_settings_from_env
+from erp_core.storage import require_stored, s3_settings_from_env
 from fastapi import APIRouter, Depends, Query, Response
 from pydantic import BaseModel, Field
 
@@ -115,7 +115,7 @@ async def _may_use_printing(ctx: CurrentContext, tx: TransactionContext) -> Requ
     """
     await require_module_allowed(
         tx,
-        PermissionStore(),
+        PermissionStore.for_context(ctx),
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         entity_key=FORMAT,
@@ -377,13 +377,7 @@ class BatchOut(BaseModel):
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 def _row_to_out(row: Any) -> PrintFormatOut:
@@ -631,7 +625,7 @@ async def _collect_list_rows(
     return rows[:limit], selected
 
 
-def _batch_out(row: Any) -> BatchOut:
+async def _batch_out(row: Any) -> BatchOut:
     return BatchOut(
         batch_id=row["id"],
         status=str(row["status"]),
@@ -640,18 +634,20 @@ def _batch_out(row: Any) -> BatchOut:
         total=int(row["total"] or 0),
         done=int(row["done_count"] or 0),
         error=row["error"],
-        download_url=_download_link(row["status"], row["result_key"]),
+        download_url=await _download_link(row["status"], row["result_key"]),
         result_size=row["result_size"],
         result_mime=row["result_mime"],
     )
 
 
-def _download_link(status: str, key: str | None) -> str | None:
+async def _download_link(status: str, key: str | None) -> str | None:
     """A link to the file of a finished print; ``None`` when the storage gives none."""
     if status != "done" or not key:
         return None
+    settings = s3_settings_from_env()
     try:
-        return download_url(s3_settings_from_env(), key)
+        await require_stored(settings, key)
+        return download_url(settings, key)
     except Exception:
         return None
 
@@ -788,7 +784,7 @@ async def _page_on_screen(
         raise unfit from exc
 
 
-def _job_out(row: Any) -> JobOut:
+async def _job_out(row: Any) -> JobOut:
     return JobOut(
         job_id=row["id"],
         status=row["status"],
@@ -798,7 +794,7 @@ def _job_out(row: Any) -> JobOut:
         format_version=row["format_version"],
         document_version=row["document_version"],
         error=row["error"],
-        download_url=_download_link(row["status"], row["pdf_key"]),
+        download_url=await _download_link(row["status"], row["pdf_key"]),
         pdf_size=row["pdf_size"],
     )
 
@@ -1119,8 +1115,18 @@ async def render_document(
         tx.connection, PRINT_JOB, tenant_id=tenant_id, print_id=existing["id"]
     ):
         existing = None
+    if existing is not None and await _lost(existing):
+        # Or everybody would get the lost file again until the document changes.
+        await update(
+            tx.connection,
+            PRINT_JOB,
+            existing["id"],
+            {"status": "failed", "error": "no_file", "modified_at": NOW},
+            tenant_id=tenant_id,
+        )
+        existing = None
     if existing is not None:
-        return _job_out(existing)
+        return await _job_out(existing)
     try:
         row = await insert(
             tx.connection,
@@ -1137,7 +1143,7 @@ async def render_document(
     except asyncpg.UniqueViolationError:
         existing = await _live_job(tx, tenant_id, same)
         assert existing is not None
-        return _job_out(existing)
+        return await _job_out(existing)
     await keep_input(
         tx.connection,
         tenant_id=tenant_id,
@@ -1155,7 +1161,20 @@ async def render_document(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return _job_out(row)
+    return await _job_out(row)
+
+
+async def _lost(job: Any) -> bool:
+    """Whether the storage no longer has the file of a finished print."""
+    if job["status"] != "done":
+        return False
+    try:
+        await require_stored(s3_settings_from_env(), str(job["pdf_key"]))
+    except errors.NotFound:
+        return True
+    except errors.ServiceUnavailable:  # It may be there.
+        return False
+    return False
 
 
 async def _live_job(tx: TransactionContext, tenant_id: UUID, same: Mapping[str, Any]) -> Any:
@@ -1203,7 +1222,7 @@ async def get_job(
         _engine(ctx, tx, registries), ctx, row, [row["document_id"]]
     ):
         raise errors.NotFound(f"unknown print job {job_id}")
-    return _job_out(row)
+    return await _job_out(row)
 
 
 # --------------------------------------------------------------------------
@@ -1418,7 +1437,7 @@ async def render_list(
         output_kind="pdf",
         requested_by=UUID(ctx.user_id),
     )
-    return _batch_out(batch)
+    return await _batch_out(batch)
 
 
 @router.post(
@@ -1522,7 +1541,7 @@ async def render_batch(
             )
         )
     await insert_many(tx.connection, PRINT_LOG, log_rows, tenant_id=tenant_id)
-    return _batch_out(batch)
+    return await _batch_out(batch)
 
 
 @router.get(
@@ -1554,4 +1573,4 @@ async def get_batch(
         columns=json.loads(row["list_columns"]) if row["mode"] == "list" else None,
     ):
         raise errors.NotFound(f"unknown print batch {batch_id}")
-    return _batch_out(row)
+    return await _batch_out(row)

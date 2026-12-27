@@ -71,6 +71,7 @@ from erp_api.settings_api import router as settings_router
 from erp_api.shares import router as shares_router
 from erp_api.tax import router as tax_router
 from erp_api.tenants import router as tenants_router
+from erp_api.text_input import refuse_unstorable_text
 from erp_api.theme import router as theme_router
 from erp_api.users import invitation_router as users_invitation_router
 from erp_api.users import router as users_router
@@ -183,6 +184,8 @@ def create_app(
         redoc_url=None,
         openapi_url="/openapi.json",
         swagger_ui_oauth2_redirect_url=None,
+        # Before the dependencies of every route, also those of modules.
+        dependencies=[Depends(refuse_unstorable_text)],
     )
     app.state.rate_limiter = RateLimiter()
     app.state.rate_limit_settings = resolved
@@ -329,6 +332,7 @@ def create_app(
             "not_found",
             problem_title("not_found", language),
             detail=localize_detail(exc, language=language),
+            details=exc.details or None,
             language=language,
         )
 

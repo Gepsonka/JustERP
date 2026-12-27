@@ -26,7 +26,6 @@ from typing import Any, cast
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import format_integer
 from erp_core.sdk import (
     NOW,
     In,
@@ -51,7 +50,8 @@ from erp_reporting.exports import (
     render_csv,
     render_xlsx,
 )
-from erp_reporting.groups import report_text
+from erp_reporting.failures import FAILED
+from erp_reporting.groups import cut_off_text, report_text
 from erp_reporting.sources import ReportSource, check_allowed_roles, resolve_source
 
 __all__ = [
@@ -117,7 +117,7 @@ RUN_TABLE = Table(
 #: history of an entity keeps every value for ever, this one is deleted.
 RUN_CONTENT = Table(
     "reporting.run_content",
-    columns=("run_id", "params", "definition", "shown", "error"),
+    columns=("run_id", "params", "definition", "shown", "failure"),
     key=("run_id",),
 )
 
@@ -486,9 +486,12 @@ async def finish_run(
     )
 
 
-async def fail_run(connection: Any, *, run_id: UUID, tenant_id: UUID, error: str) -> None:
-    """Mark a run ``failed`` with the cause (the status poll surfaces it)."""
-    await _add_content(connection, run_id, {"error": error[:2000]}, tenant_id=tenant_id)
+async def fail_run(
+    connection: Any, *, run_id: UUID, tenant_id: UUID, failure: dict[str, Any]
+) -> None:
+    """Mark a run ``failed`` with the cause (:func:`erp_reporting.failures.failure_of`)."""
+    content = {"failure": json.dumps(failure)}
+    await _add_content(connection, run_id, content, tenant_id=tenant_id)
     await update(
         connection,
         RUN_TABLE,
@@ -506,15 +509,14 @@ async def end_overdue(connection: Any, *, tenant_id: UUID) -> int:
     with is left alone.
     """
     rows = await connection.fetch(
-        "SELECT id, language FROM reporting.report_run"
+        "SELECT id FROM reporting.report_run"
         " WHERE tenant_id = $1 AND status IN ('pending', 'running')"
         " AND created_at <= now() - make_interval(mins => $2) FOR UPDATE SKIP LOCKED",
         tenant_id,
         WAIT_MINUTES,
     )
     for row in rows:
-        reason = report_text("reporting.files.failed", str(row["language"]))
-        await fail_run(connection, run_id=row["id"], tenant_id=tenant_id, error=reason)
+        await fail_run(connection, run_id=row["id"], tenant_id=tenant_id, failure={"code": FAILED})
     return len(rows)
 
 
@@ -633,6 +635,9 @@ async def _payload_for(
 
 async def source_of(engine: Any, claimed: RunState) -> ReportSource:
     """What a claimed run executes, as its requester finds it now."""
+    if not (claimed.report_id or claimed.query_name or claimed.definition):
+        # The run lost it with the saved report.
+        raise errors.NotFound(f"The report of run {claimed.id} was deleted")
     return await resolve_source(
         engine,
         report_id=claimed.report_id,
@@ -735,12 +740,7 @@ async def notify_run_done(features_holder: Any, claimed: RunState, rendered: Ren
     language = claimed.language
     message = report_text("reporting.runs.notice.message", language, format=claimed.format.upper())
     if rendered.found_rows > rendered.total_rows:
-        cut = report_text(
-            "reporting.runs.notice.cut_off",
-            language,
-            shown=format_integer(rendered.total_rows, locale=language),
-            total=format_integer(rendered.found_rows, locale=language),
-        )
+        cut = cut_off_text(rendered.total_rows, rendered.found_rows, language)
         message = f"{message} {cut}"
     try:
         await features.call(

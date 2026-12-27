@@ -25,6 +25,12 @@ only selected ones, and one rule per record type may be marked the
 global (such as a currency table). A User Permission only takes away from what
 a role allows; it never gives access to anything by itself.
 
+A link field that a Tenant Admin adds with a
+[configuration file](custom-fields.md#fields-from-a-configuration-file) can opt
+out the same way. That gives nobody a new power: Tenant Admins can remove any
+User Permission anyway. The opt-out counts for everyone, service accounts with a
+limit included.
+
 ## Role Profiles and Module Profiles
 
 A **Role Profile** is a named bundle of roles (for example "Warehouse

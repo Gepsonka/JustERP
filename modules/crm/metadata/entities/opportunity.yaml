@@ -39,6 +39,7 @@ fields:
   - name: expected_value
     type: decimal
     label: Expected value
+    options: { currency_field: currency_code }
     in_list_view: true
 
   - name: currency_code
