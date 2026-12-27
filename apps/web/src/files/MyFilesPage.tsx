@@ -1,10 +1,4 @@
-import {
-  type ApiError,
-  formatDateTime,
-  isAnswerMissing,
-  MY_FILES_KEY,
-  useI18n,
-} from "@justerp/engine";
+import { ApiError, formatDateTime, isAnswerMissing, MY_FILES_KEY, useI18n } from "@justerp/engine";
 import { Button, buttonVariants, Skeleton, StatusBadge, toast, type StatusTone } from "@justerp/ui";
 import { useInfiniteQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { Download, FolderDown, RotateCw } from "lucide-react";
@@ -188,10 +182,10 @@ function FileRow({
   ].filter((fact) => fact !== null && fact !== title);
   const failure = download.error ?? repeat.error;
   const told = (caught: Error): string => {
-    if (isAnswerMissing(caught)) {
+    if (!(caught instanceof ApiError) || isAnswerMissing(caught)) {
       return t(caught === repeat.error ? "files.repeat_unanswered" : "files.request_failed");
     }
-    const { status, details, message } = caught as ApiError;
+    const { status, details, message } = caught;
     // With a reason, the message says what became of the file.
     return status === 404 && details?.reason === undefined ? t("files.gone") : message;
   };
