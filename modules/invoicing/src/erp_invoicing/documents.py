@@ -91,6 +91,7 @@ INVOICE_WRITE_TABLES: Final = {
                 *(("discount_amount",) if kind.discounts else ()),
                 "tax_amount",
                 "applied_tax_rate",
+                "reverse_charge",
                 "version",
                 "modified_at",
             ),
@@ -498,6 +499,7 @@ async def recalculate(
             "amount": amounts.net,
             "tax_amount": tax.tax_amount,
             "applied_tax_rate": tax.rate,
+            "reverse_charge": tax.reverse_charge,
         }
         if kind.discounts:
             values["discount_amount"] = amounts.discount

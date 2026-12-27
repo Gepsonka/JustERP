@@ -935,7 +935,7 @@ async def test_a_saved_row_can_be_sent_back_and_cleared(
         )
     else:
         draft = await _invoice(app, "sales-orders", order["id"])
-    computed = {"amount", "discount_amount", "tax_amount", "applied_tax_rate"}
+    computed = {"amount", "discount_amount", "tax_amount", "applied_tax_rate", "reverse_charge"}
     row = {name: value for name, value in draft["lines"][0].items() if name not in computed}
     assert None in row.values()
 

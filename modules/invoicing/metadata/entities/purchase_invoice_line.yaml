@@ -49,6 +49,12 @@ fields:
     description: The rate behind the line's tax, computed by the server
     read_only: true
 
+  - name: reverse_charge
+    type: check
+    label: Reverse charge
+    description: The buyer accounts for the line's tax, computed by the server
+    read_only: true
+
   - name: expense_account
     type: link
     target: accounting.Account

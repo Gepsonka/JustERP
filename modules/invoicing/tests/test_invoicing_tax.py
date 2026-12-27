@@ -681,7 +681,13 @@ async def test_draft_edit_replaces_the_breakdown_rows(hu_tenant: dict[str, Any])
     )
     assert invoice["tax_total"] == "270.00"
     line = {key: value for key, value in invoice["lines"][0].items() if value is not None}
-    for computed in ("discount_amount", "amount", "tax_amount", "applied_tax_rate"):
+    for computed in (
+        "discount_amount",
+        "amount",
+        "tax_amount",
+        "applied_tax_rate",
+        "reverse_charge",
+    ):
         line.pop(computed, None)
     line["tax_category"] = "reduced5"
     patched = await api_request(
