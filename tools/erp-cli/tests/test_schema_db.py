@@ -915,7 +915,10 @@ def test_a_patch_is_no_licence_to_change_the_owners_index(repo: Repo) -> None:
             PATCH.replace("type: data", "type: link, target: nowhere.Thing"),
             "books.Account.tier: links to 'nowhere.Thing', but module 'shop' neither depends on",
         ),
-        (PATCH + "  - { name: tier, type: int }\n", "books.account.tier is added twice"),
+        (
+            PATCH + "  - { name: tier, type: int }\n",
+            "add_fields/1 (tier)/name: 'tier' is there twice",
+        ),
         (PATCH.replace("Account", "log"), "unknown target entity 'books.log'"),
         (PATCH.replace("tier", "secret"), "books.Account already has a field or column 'secret'"),
         (
@@ -939,6 +942,14 @@ def test_a_bad_patch_is_named(repo: Repo, patch: str, message: str) -> None:
         result = repo.run(*command)
         assert result.exit_code == 1
         assert f"modules/shop/metadata/patches/x.yaml: {message}" in result.output
+
+
+def test_two_patches_with_the_same_field_are_named(repo: Repo) -> None:
+    repo.write("books", BOOKS)
+    repo.write("shop", {"metadata/patches/x.yaml": PATCH, "metadata/patches/y.yaml": PATCH})
+    result = repo.run("check")
+    assert result.exit_code == 1
+    assert "metadata/patches/y.yaml: books.account.tier is added twice" in result.output
 
 
 ENTRY = """\
