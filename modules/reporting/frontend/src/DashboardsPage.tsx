@@ -343,7 +343,7 @@ export function DashboardPage(): JSX.Element {
                 </p>
               )}
               {widget.result !== null && <WidgetBody widget={widget} />}
-              <div className="flex gap-2" role="toolbar" aria-label={widget.title}>
+              <div className="flex flex-wrap gap-2" role="toolbar" aria-label={widget.title}>
                 <Button variant="outline" size="sm" onClick={() => move(widget.id, -1)}>
                   {t("reporting.dashboard.move_up")}
                 </Button>
