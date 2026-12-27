@@ -31,6 +31,7 @@ from typing import Any, Final
 
 from erp_core import errors
 from erp_core.sdk import EngineHandle, ReadSpec, ensure_any_grant, permission_bundle
+from erp_core.sdk.language import choice_labels
 from erp_core.sdk.query import (
     OTHER_KEY,
     aggregate_sql,
@@ -415,6 +416,8 @@ async def _run_grouped(
         names: dict[str, str] = {}
         if group_type == "link" and target is not None:
             names = await link_labels(engine, target_key=target, keys=keys)
+        elif group_type == "select":
+            names = (await choice_labels(engine, entity_key, language=language)).get(group_by, {})
         groups = [
             _group(key, label(group_type, key, names, language), row)
             for row in kept
@@ -426,14 +429,14 @@ async def _run_grouped(
             group_expr, [row["gkey"] for row in kept], is_date=is_date, mark=f"${len(params) + 1}"
         )
         rest = await engine.tx.connection.fetchrow(
-            f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'
+            f'SELECT COUNT(*) AS records, {select_list} FROM {qualified(bundle)} AS "_base"'
             f' WHERE "_base".tenant_id = $1 AND {where}'
             f" AND {condition}",
             *params,
             value,
         )
-        other = _group(OTHER_KEY, report_text("reporting.groups.other", language), rest, first=0)
-        groups.append({**other, "other": True})
+        other = _group(OTHER_KEY, report_text("reporting.groups.other", language), rest)
+        groups.append({**other, "other": True, "records": int(rest["records"])})
     total_rows = await engine.tx.connection.fetchval(
         f'SELECT COUNT(*) FROM {qualified(bundle)} AS "_base"'
         f' WHERE "_base".tenant_id = $1 AND {where}',
@@ -445,6 +448,7 @@ async def _run_grouped(
     return {
         "entity": entity_key,
         "group_by": group_by,
+        "bucket": group_type if is_date else None,
         "measures": measures,
         "groups": groups,
         **_as_table(group_by, measures, groups),
@@ -453,9 +457,9 @@ async def _run_grouped(
     }
 
 
-def _group(key: str | None, name: str, row: Any, *, first: int = 1) -> dict[str, Any]:
-    """One line; its measures are the columns of ``row`` from ``first`` on."""
-    values = [_measured(value) for value in list(row)[first:]]
+def _group(key: str | None, name: str, row: Any) -> dict[str, Any]:
+    """One line; its measures are the columns of ``row`` after the first."""
+    values = [_measured(value) for value in list(row)[1:]]
     return {"key": key, "label": name, "value": values[0], "values": values}
 
 

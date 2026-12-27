@@ -30,7 +30,7 @@ through the generic resource API. This router owns execution:
 from __future__ import annotations
 
 import json
-from typing import Annotated, Any
+from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
@@ -38,22 +38,18 @@ from erp_core.deps import CurrentContext, RequestContext, TransactionContext
 from erp_core.permissions import require_permission
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import json_body
+from erp_core.sdk.language import reader_language
 from fastapi import APIRouter, Depends, Request
 from fastapi.responses import JSONResponse
 
-from erp_reporting import access as _access
 from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
+from erp_reporting import runs as _runs
 from erp_reporting import service as _service
-from erp_reporting.exports import CONTENT_TYPES, download_url_for_run
-from erp_reporting.language import reader_language
 from erp_reporting.service import DASHBOARD
 from erp_reporting.sources import REPORT
 
 __all__ = ["router"]
-
-#: Roles that may download another user's finished run (issue #52 pattern).
-_TENANT_ADMIN_ROLE = "Tenant Admin"
 
 router = APIRouter()
 
@@ -284,39 +280,6 @@ async def create_report_run(
     )
 
 
-async def _visible_run(engine: EngineHandle, run_id: UUID) -> dict[str, Any]:
-    """Load a run row the caller may see (requester or Tenant Admin)."""
-    row = await engine.tx.connection.fetchrow(
-        "SELECT * FROM reporting.report_run WHERE id = $1 AND tenant_id = $2",
-        run_id,
-        engine.tenant_id,
-    )
-    if row is None:
-        raise errors.NotFound(
-            f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
-        )
-    is_requester = (
-        row["requested_by"] is not None and UUID(str(row["requested_by"])) == engine.user_id
-    )
-    if not is_requester and _TENANT_ADMIN_ROLE not in engine.roles:
-        # NOTE: foreign run ids read as 404 (never 403): the id space
-        # must not leak which runs exist in another user's queue.
-        raise errors.NotFound(
-            f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
-        )
-    return {**dict(row), "expired": _service.run_expired(dict(row))}
-
-
-async def _available(engine: EngineHandle, row: dict[str, Any]) -> bool:
-    """Whether the run has a finished file that the caller may still have."""
-    return (
-        not row["expired"]
-        and row["status"] == "done"
-        and bool(row["result_key"])
-        and await _access.may_still_see(engine, row)
-    )
-
-
 @router.get("/runs/{run_id}")
 async def report_run_status(
     run_id: UUID,
@@ -332,8 +295,8 @@ async def report_run_status(
     expired, or shows something they may not have any more.
     """
     engine = _engine(ctx, tx, registries)
-    row = await _visible_run(engine, run_id)
-    available = await _available(engine, row)
+    row = await _runs.visible_run(engine, run_id)
+    available = await _runs.available(engine, row)
     return JSONResponse(
         content={
             "run_id": str(row["id"]),
@@ -362,23 +325,8 @@ async def download_report_run(
     Only to its requester or a Tenant Admin, and only while they may still
     export what it shows; everything else is a 404.
     """
-    from erp_core.storage import s3_settings_from_env
-
     engine = _engine(ctx, tx, registries)
-    row = await _visible_run(engine, run_id)
-    if not await _available(engine, row):
-        raise errors.NotFound(
-            f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
-        )
-    filename, content_type = CONTENT_TYPES.get(
-        str(row["format"]), ("report", "application/octet-stream")
-    )
-    url = download_url_for_run(
-        s3_settings_from_env(),
-        str(row["result_key"]),
-        filename=filename,
-        content_type=content_type,
-    )
+    url = await _runs.download_link(engine, run_id)
     return JSONResponse(content={"download_url": url})
 
 

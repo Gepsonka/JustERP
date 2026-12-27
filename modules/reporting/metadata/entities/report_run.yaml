@@ -43,14 +43,6 @@ fields:
     required: true
     in_list_view: true
     in_filter: true
-  - name: params
-    type: json
-    label: Parameters
-    column: { default: {} }
-  - name: definition
-    type: json
-    label: Definition
-    column: { default: {} }
   - name: result_key
     type: data
     label: Result key
@@ -64,20 +56,15 @@ fields:
     label: Total rows
     read_only: true
     default: 0
-  - name: error
-    type: text
-    label: Error
-    read_only: true
 
-# Who ran it, and what its file shows, is for the reporting API only.
+# Who ran it is for the reporting API only. What it ran, and what its file
+# shows, is in `reporting.run_content`.
 internal_columns:
   # Deleting a saved report keeps its runs, which then have no target.
   - { name: report_id, type: link, target: reporting.Report, on_delete: set_null }
   - { name: query_name, type: data }
   - { name: requested_by, type: uuid }
   - { name: language, type: data, required: true, default: en } # of the file and the notice
-  # The report as it was written, and the rule its rows were chosen by.
-  - { name: shown, type: json, default: {} }
   # More than `total_rows` when the report was longer than a file may be.
   - { name: found_rows, type: int }
   - { name: expires_at, type: datetime, required: true }
@@ -90,25 +77,21 @@ checks:
     expression: query_name IS NULL OR char_length(query_name) BETWEEN 1 AND 300
   - name: ck_report_run_entity_key_length
     expression: char_length(entity_key) BETWEEN 1 AND 300
-  - name: ck_report_run_shown_object
-    expression: jsonb_typeof(shown) = 'object'
-  - name: ck_report_run_params_object
-    expression: jsonb_typeof(params) = 'object'
-  - name: ck_report_run_definition_object
-    expression: jsonb_typeof(definition) = 'object'
   - name: ck_report_run_result_key_length
     expression: result_key IS NULL OR char_length(result_key) BETWEEN 1 AND 500
   - name: ck_report_run_result_size
     expression: result_size IS NULL OR result_size >= 0
   - name: ck_report_run_total_rows
     expression: total_rows >= 0
-  # One target at most; none is left once the saved report is deleted.
+  # One target at most; none for a definition, or once the saved report is deleted.
   - name: ck_report_run_target
-    expression: |
-      (report_id IS NOT NULL AND query_name IS NULL AND definition = '{}'::JSONB)
-      OR (report_id IS NULL AND query_name IS NOT NULL AND definition = '{}'::JSONB)
-      OR (report_id IS NULL AND query_name IS NULL)
+    expression: report_id IS NULL OR query_name IS NULL
 
 indexes:
   - name: ix_report_run_recent
     columns: [{ column: created_at, descending: true }]
+  - name: ix_report_run_requester
+    columns:
+      - requested_by
+      - { column: created_at, descending: true }
+      - { column: id, descending: true }

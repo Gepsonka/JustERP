@@ -15,13 +15,16 @@ def report_text(key: str, language: str, **values: str) -> str:
     return module_translate("reporting", key, language=language, args=values)
 
 
-def label(field_type: str, key: str | None, link_names: Mapping[str, str], language: str) -> str:
-    """What a group is called; a linked record the reader may not see keeps its id."""
+def label(field_type: str, key: str | None, names: Mapping[str, str], language: str) -> str:
+    """What a group is called; ``names`` has the linked records or the choices.
+
+    A linked record the reader may not see keeps its id.
+    """
     if key is None:
         return report_text("reporting.groups.not_set", language)
     if field_type == "check" and key in ("true", "false"):
         return report_text(f"reporting.groups.{'yes' if key == 'true' else 'no'}", language)
-    return link_names.get(key, key)
+    return names.get(key, key)
 
 
 def bucket_label(start: datetime, bucket: str, language: str) -> str:
