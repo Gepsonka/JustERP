@@ -84,7 +84,7 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
-- **many documents at once** (since 1.17.0) — :func:`read_documents`;
+- **many documents at once** (since 1.21.0) — :func:`read_documents`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0).
@@ -248,7 +248,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.17.0"
+SDK_VERSION = "1.21.0"
 
 
 # ---------------------------------------------------------------------------
@@ -279,7 +279,7 @@ async def read_documents(
     however many there are. An id given twice is read once. All or none: the
     first one that cannot be read raises what reading it alone would. More table
     rows than ``max_rows`` in all are a ``ValidationError`` with the code
-    ``too_many_rows``. Since 1.17.0.
+    ``too_many_rows``. Since 1.21.0.
     """
     return await document_backend().read_documents(
         engine, entity_key, document_ids, max_rows=max_rows
