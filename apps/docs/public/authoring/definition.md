@@ -73,24 +73,24 @@ normalized by the sync (`_normalize_field`). The entity key is always `Module.En
 
 Field flags (`_normalize_field`):
 
-| Flag                            | Type    | Default                                            | Meaning                                                                           |
-| ------------------------------- | ------- | -------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `name` / `type` / `label`       | string  | —                                                  | Identity, platform type, display label                                            |
-| `target`                        | string  | —                                                  | For `link`/`table`: the referenced entity                                         |
-| `options`                       | mapping | `{ choices: [...] }` for `select` / `multi_select` |
-| `storage`                       | string  | `column`                                           | `column` storage; anything else is virtual                                        |
-| `required` / `read_only`        | boolean | `false`                                            | Validation / editability (`read_only` still reads: below)                         |
-| `unique` (alias `unique_field`) | boolean | `false`                                            | Unique constraint                                                                 |
-| `default` (alias `default_val`) | any     | —                                                  | Default value for new documents                                                   |
-| `depends_on`                    | string  | —                                                  | Expression gating field visibility                                                |
-| `permlevel`                     | integer | `0`                                                | Permission level                                                                  |
-| `allow_on_submit`               | boolean | `false`                                            | Editable after submission                                                         |
-| `personal_data`                 | boolean | `false`                                            | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71) |
-| `in_list_view` / `in_filter`    | boolean | `false`                                            | Shown in lists / offered as a filter                                              |
-| `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
-| `on_delete`                     | string  | `restrict`                                         | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted    |
-| `column`                        | mapping | —                                                  | `{default, nullable, type}` where the database column differs from the field      |
-| `line_of`                       | mapping | —                                                  | _(data)_ the id of a line of another document: [below](#line-of-another-document) |
+| Flag                            | Type    | Default    | Meaning                                                                                                     |
+| ------------------------------- | ------- | ---------- | ----------------------------------------------------------------------------------------------------------- |
+| `name` / `type` / `label`       | string  | —          | Identity, platform type, display label                                                                      |
+| `target`                        | string  | —          | For `link`/`table`: the referenced entity                                                                   |
+| `options`                       | mapping | —          | `{ choices: [...] }` for `select` / `multi_select`; the [currency of an amount](#the-currency-of-an-amount) |
+| `storage`                       | string  | `column`   | `column` storage; anything else is virtual                                                                  |
+| `required` / `read_only`        | boolean | `false`    | Validation / editability (`read_only` still reads: below)                                                   |
+| `unique` (alias `unique_field`) | boolean | `false`    | Unique constraint                                                                                           |
+| `default` (alias `default_val`) | any     | —          | Default value for new documents                                                                             |
+| `depends_on`                    | string  | —          | Expression gating field visibility                                                                          |
+| `permlevel`                     | integer | `0`        | Permission level                                                                                            |
+| `allow_on_submit`               | boolean | `false`    | Editable after submission                                                                                   |
+| `personal_data`                 | boolean | `false`    | GDPR personal data: replaced by the compliance anonymization job (§19, issue #71)                           |
+| `in_list_view` / `in_filter`    | boolean | `false`    | Shown in lists / offered as a filter                                                                        |
+| `ignore_user_permissions`       | boolean | `false`    | _(link)_ exempt from User Permission scoping                                                                |
+| `on_delete`                     | string  | `restrict` | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted                              |
+| `column`                        | mapping | —          | `{default, nullable, type}` where the database column differs from the field                                |
+| `line_of`                       | mapping | —          | _(data)_ the id of a line of another document: [below](#line-of-another-document)                           |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -104,6 +104,33 @@ is returned by gets and lists, and accepts `?fields`, filters, sorts and
 aggregates exactly like a writable field, subject to the caller's field
 permissions. To hide a field from reads, raise its `permlevel` and grant
 only the roles that may see it — never use `read_only` for visibility.
+
+### The currency of an amount
+
+An amount says in its `options` which field holds its currency. Reports, charts and
+the aggregate endpoint then keep the currencies apart; without it they add up what
+they find and say that the currency is not known. It works for the types `currency`
+and `decimal`:
+
+```yaml
+- name: grand_total
+  type: currency
+  options: { currency_field: currency_code } # a field of the same document
+
+- name: amount # in a child entity
+  type: currency
+  options: { currency_field: parent.currency_code } # a field of the document that holds the row
+
+- name: base_amount
+  type: currency
+  options: { company_currency: true } # always in the company's currency
+```
+
+The field with the currency has the type `data` or `select` and holds an ISO 4217
+code. Every document that holds the rows needs a field with the name after
+`parent.`. The metadata check refuses a name that does not exist. Give the currency
+field the same `permlevel` as the amount: who may not read it can't add the amounts
+up.
 
 `attachment` holds many files, `image` holds one picture. Both are
 virtual: no column is created and the form reads/writes attachment ids

@@ -238,6 +238,8 @@ export interface AggregateGroup {
   value: number;
   /** True only for the folded tail group (`key` `"__other__"`). */
   other?: boolean;
+  /** Amounts only: a key has one group per currency; `null` holds documents without one. */
+  currency?: string | null;
 }
 
 /**
@@ -420,7 +422,9 @@ export interface DocShare {
 /** Aggregate response: ordered groups plus the whole-query total. */
 export interface AggregateResponse {
   groups: AggregateGroup[];
-  total: number;
+  /** `null` when the amounts are in several currencies: `totals` has one for each. */
+  total: number | null;
+  totals?: { currency: string | null; value: number }[];
 }
 
 /** One row of the link autocomplete (`GET /api/v1/resource/{entity}/search`). */
