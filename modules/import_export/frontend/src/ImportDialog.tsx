@@ -35,6 +35,7 @@ import {
 } from "./mapping.js";
 import {
   downloadImportErrors,
+  isAnonymizing,
   usePreviewImport,
   useRunImport,
   saveDownloadedFile,
@@ -55,6 +56,7 @@ const STEPS: Step[] = ["file", "mapping", "options", "result"];
 function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
   if (error instanceof ApiError && error.isForbidden()) return t("import_export.import.forbidden");
   if (error instanceof ApiError && error.status === 404) return t("import_export.import.gone");
+  if (isAnonymizing(error)) return t("import_export.anonymizing");
   return error instanceof Error ? error.message : t("import_export.import.failed");
 }
 

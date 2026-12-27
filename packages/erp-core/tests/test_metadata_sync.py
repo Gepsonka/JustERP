@@ -215,6 +215,24 @@ async def test_sync_flags_removed_fields(tmp_path: Path) -> None:
         await conn.close()
 
 
+def test_load_refuses_a_record_rule_for_a_right_no_rule_filters(tmp_path: Path) -> None:
+    """``apply_to: [export]`` would be stored and never applied (issue #512)."""
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "thing.yaml").write_text(
+        "entity: Thing\nmodule: testmod\ntable: testmod.thing\nlabel: Thing\n"
+    )
+    rules = module_dir / "metadata" / "record_rules.yaml"
+    rule = (
+        "record_rules:\n  - entity: testmod.Thing\n    roles: [Keeper]\n"
+        "    apply_to: [%s]\n    filter: {owner_id: {eq: 1}}\n"
+    )
+    rules.write_text(rule % "read, export")
+    with pytest.raises(MetadataValidationError, match="apply_to"):
+        load_module_metadata("testmod", tmp_path)
+    rules.write_text(rule % "read, write")
+    assert load_module_metadata("testmod", tmp_path).record_rules[0].apply_to == ("read", "write")
+
+
 @pytest.mark.db
 async def test_sync_deactivates_removed_permissions_and_record_rules(tmp_path: Path) -> None:
     """Removing a permission or record rule from YAML deactivates its row (issue #169)."""

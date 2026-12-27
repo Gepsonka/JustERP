@@ -182,15 +182,16 @@ async def make_widget(admin: asyncpg.Connection, tenant_id: UUID, name: str, **f
 
 
 async def add_record_rule(
-    admin: asyncpg.Connection, *, roles: list[str], filter: dict[str, Any]
+    admin: asyncpg.Connection, *, roles: list[str], filter: dict[str, Any], entity: str = WIDGET
 ) -> None:
-    """Add a tenant record rule on the widget (module ``t99``, active)."""
+    """Add a record rule, on the widget unless told otherwise (module ``t99``, active)."""
     await admin.execute(
         "INSERT INTO meta.record_rule"
         " (entity_key, module, roles, apply_to, filter, is_active)"
-        " VALUES ('t99.Widget', 't99', $1, $2, $3::jsonb, TRUE)",
+        " VALUES ($4, 't99', $1, $2, $3::jsonb, TRUE)",
         roles,
         ["read"],
         json.dumps(filter),
+        entity,
     )
     invalidate_all_cached()

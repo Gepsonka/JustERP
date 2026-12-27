@@ -124,15 +124,6 @@ describe("registry feature gating", () => {
             feature: "post.send",
           },
         ],
-        actions: [
-          {
-            entity: "shop.Order",
-            label: "Send",
-            placement: "form.menu",
-            run: () => undefined,
-            feature: "post.send",
-          },
-        ],
         navigation: [
           { section: "Shop", label: "Send", path: "/send", feature: "post.send" },
           { section: "Shop", label: "Orders", path: "/orders" },
@@ -146,7 +137,6 @@ describe("registry feature gating", () => {
     const registry = gatedRegistry();
 
     expect(registry.getRoutes()).toHaveLength(1);
-    expect(registry.getActions()).toHaveLength(1);
     expect(registry.getNavigation()).toHaveLength(2);
   });
 
@@ -155,7 +145,6 @@ describe("registry feature gating", () => {
     registry.setAvailableFeatures(["other.feature"]);
 
     expect(registry.getRoutes()).toHaveLength(0);
-    expect(registry.getActions()).toHaveLength(0);
     expect(registry.getNavigation()).toEqual([
       { section: "Shop", label: "Orders", path: "/orders" },
     ]);
@@ -166,7 +155,6 @@ describe("registry feature gating", () => {
     registry.setAvailableFeatures(["post.send"]);
 
     expect(registry.getRoutes()).toHaveLength(1);
-    expect(registry.getActions()).toHaveLength(1);
     expect(registry.getNavigation()).toHaveLength(2);
   });
 });

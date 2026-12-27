@@ -16,7 +16,6 @@ describe("invoicing frontend module", () => {
       "purchasing.PurchaseReceipt.form.actions": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

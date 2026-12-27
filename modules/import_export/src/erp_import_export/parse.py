@@ -2,9 +2,9 @@
 
 Security notes (each has a test):
 
-* **Formula injection.** Exported cells starting with ``=``, ``+``, ``-``,
-  ``@``, tab or carriage return are prefixed with a single quote so
-  spreadsheet apps treat them as text. Uploaded values are data and are
+* **Formula injection.** Exported cells that a spreadsheet app would run as
+  a formula get a single quote in front (:func:`~erp_core.sdk.files.safe_cell`);
+  negative numbers stay numbers. Uploaded values are data and are
   never evaluated — ``openpyxl`` loads with ``data_only=True`` (cached
   values only) and nothing here executes a formula.
 * **Zip bombs / XML attacks in XLSX.** The archive is inspected with
@@ -26,16 +26,13 @@ from dataclasses import dataclass, field
 from typing import Any, Final, Literal
 
 from erp_core import errors
+from erp_core.sdk.files import safe_cell
 
 from erp_import_export import limits
 
 TransferFormat = Literal["csv", "xlsx"]
 
 _CSV_DELIMITERS: Final[tuple[str, ...]] = (",", ";", "\t")
-
-#: Cell prefixes that make spreadsheet apps execute the cell. Exported
-#: values starting with one are single-quote prefixed (§23).
-_FORMULA_PREFIXES: Final[tuple[str, ...]] = ("=", "+", "-", "@", "\t", "\r")
 
 
 @dataclass
@@ -249,20 +246,13 @@ def parse_file(file_name: str, data: bytes) -> ParsedFile:
     return parse_xlsx(data) if kind == "xlsx" else parse_csv(data)
 
 
-def sanitize_cell(value: str) -> str:
-    """Quote formula-triggering prefixes so spreadsheet apps show text (§23)."""
-    if value[:1] in ("=", "+", "-", "@") or value[:1] in ("\t", "\r"):
-        return "'" + value
-    return value
-
-
 def render_csv(header: list[str], rows: list[list[str]]) -> bytes:
     """Render an export/error CSV (UTF-8 BOM so Excel opens it correctly)."""
     buffer = io.StringIO()
     writer = csv.writer(buffer, lineterminator="\r\n")
-    writer.writerow([sanitize_cell(cell) for cell in header])
+    writer.writerow([safe_cell(cell) for cell in header])
     for row in rows:
-        writer.writerow([sanitize_cell(cell) for cell in row])
+        writer.writerow([safe_cell(cell) for cell in row])
     return "\ufeff".encode("utf-8") + buffer.getvalue().encode("utf-8")
 
 
@@ -273,9 +263,9 @@ def render_xlsx(header: list[str], rows: list[list[str]]) -> bytes:
     workbook = Workbook()
     sheet = workbook.active
     assert sheet is not None
-    sheet.append([sanitize_cell(cell) for cell in header])
+    sheet.append([safe_cell(cell) for cell in header])
     for row in rows:
-        sheet.append([sanitize_cell(cell) for cell in row])
+        sheet.append([safe_cell(cell) for cell in row])
     buffer = io.BytesIO()
     workbook.save(buffer)
     return buffer.getvalue()

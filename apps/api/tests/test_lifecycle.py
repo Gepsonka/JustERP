@@ -566,6 +566,7 @@ async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> N
         "submit": True,
         "cancel": True,
         "export": True,
+        "import": True,
     }
 
     seller_meta = await _request(seller_app, "GET", f"/api/v1/meta/{WIDGET}")
@@ -577,6 +578,7 @@ async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> N
         "submit": False,
         "cancel": False,
         "export": False,
+        "import": True,
     }
 
     admin_etag = admin_meta.headers["etag"]
@@ -601,9 +603,19 @@ async def test_meta_reports_caller_rights_per_role(members: dict[str, Any]) -> N
             assert granted.status_code == 200, granted.text
             assert granted.json()["caller_rights"]["submit"] is True
             assert granted.json()["caller_rights"]["cancel"] is False
+            # Creating without a field to fill is no import (issue #512).
+            await admin.execute(
+                "UPDATE meta.permission SET can_write = FALSE"
+                " WHERE entity_key = $1 AND role = 'Sales User'",
+                WIDGET,
+            )
+            fixed = (await _request(seller_app, "GET", f"/api/v1/meta/{WIDGET}")).json()
+            assert fixed["caller_rights"]["create"] is True
+            assert fixed["caller_rights"]["import"] is False
         finally:
             await admin.execute(
-                "UPDATE meta.permission SET can_submit = FALSE WHERE entity_key = $1 AND role = $2",
+                "UPDATE meta.permission SET can_write = TRUE, can_submit = FALSE"
+                " WHERE entity_key = $1 AND role = $2",
                 WIDGET,
                 "Sales User",
             )

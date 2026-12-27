@@ -93,7 +93,7 @@ function buildFilters(
 
 export interface ListViewProps {
   entity: string;
-  /** Registry the list toolbar slot reads (tests pass an isolated one). */
+  /** Registry the slots of the list read (tests pass an isolated one). */
   registry?: FrontendRegistry;
 }
 
@@ -234,7 +234,7 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
               columns={specs.map((spec) => ({ name: spec.field, label: spec.label }))}
               filters={filters}
               orderBy={orderBy}
-              canCreate={meta.caller_rights?.create ?? true}
+              canImport={meta.caller_rights?.import ?? true}
               canExport={meta.caller_rights?.export ?? false}
             />
           </ErrorBoundary>
@@ -354,6 +354,7 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
       <ListTable
         key={`${entity}:${resetKey}`}
         entity={entity}
+        registry={registry ?? frontendRegistry}
         meta={meta}
         specs={displaySpecs}
         workflow={meta.workflow ?? null}
@@ -377,6 +378,7 @@ function NewButton({ entity, className }: { entity: string; className?: string }
 
 interface ListTableProps {
   entity: string;
+  registry: FrontendRegistry;
   meta: EntityMeta;
   specs: ColumnSpec[];
   /** Effective workflow for the state badge, null when none (§16). */
@@ -389,6 +391,7 @@ interface ListTableProps {
 
 function ListTable({
   entity,
+  registry,
   meta,
   specs,
   workflow,
@@ -492,7 +495,25 @@ function ListTable({
         />
       )}
       {selectedCount > 0 && (
-        <SelectionBar count={selectedCount} onClear={() => setSelected(new Set())} />
+        <SelectionBar count={selectedCount} onClear={() => setSelected(new Set())}>
+          <ErrorBoundary
+            name="list-row-actions"
+            onError={(error) =>
+              reportError(error, {
+                route: window.location.pathname,
+                entity,
+                boundary: "list-row-actions",
+              })
+            }
+          >
+            <Slot
+              name={`${entity}.list.row_actions`}
+              registry={registry}
+              entity={entity}
+              documentIds={records.filter(({ id }) => selected.has(id)).map(({ id }) => id)}
+            />
+          </ErrorBoundary>
+        </SelectionBar>
       )}
       <ListPager
         count={items.length}

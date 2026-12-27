@@ -138,22 +138,14 @@ return (
 ```
 
 While the verdicts load (or the endpoint errors) the control stays
-hidden — never flashed broken. Feature-gated routes, actions and
-navigation entries take a `feature:` field instead and disappear from
-the registry while their feature is off:
+hidden — never flashed broken. Feature-gated routes and navigation
+entries take a `feature:` field instead and disappear from the registry
+while their feature is off:
 
 ```ts
 defineFrontendModule({
   name: "shop",
-  actions: [
-    {
-      entity: "shop.Order",
-      label: "Send letter",
-      placement: "form.menu",
-      run: sendLetter,
-      feature: "post.send",
-    },
-  ],
+  navigation: [{ section: "Shop", label: "Letters", path: "/shop/letters", feature: "post.send" }],
 });
 ```
 

@@ -10,7 +10,6 @@ describe("sales frontend module", () => {
       "sales.SalesOrder.form.actions": expect.any(Function),
     });
     expect(definition.routes ?? []).toEqual([]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

@@ -11195,6 +11195,9 @@
           "404": {
             "description": "Unknown entity"
           },
+          "409": {
+            "description": "Personal data is being anonymized; try again"
+          },
           "422": {
             "content": {
               "application/json": {
@@ -11219,7 +11222,7 @@
     },
     "/api/v1/import_export/export/{entity}/{job_id}": {
       "get": {
-        "description": "Poll one export job (done carries the row count and truncation flag).",
+        "description": "Poll one export job (done carries the row count and truncation flag).\n\n``available`` says whether the caller can download the file now: not once\nit expired, or shows something they may not have any more.",
         "operationId": "export_job_status_api_v1_import_export_export__entity___job_id__get",
         "parameters": [
           {
@@ -11402,7 +11405,7 @@
     },
     "/api/v1/import_export/import/{entity}/{job_id}": {
       "get": {
-        "description": "Poll one import job (progress rows while running, summary when done).",
+        "description": "Poll one import job (progress rows while running, summary when done).\n\n``available`` says whether the caller can download its error report now.",
         "operationId": "import_job_status_api_v1_import_export_import__entity___job_id__get",
         "parameters": [
           {
@@ -11562,7 +11565,7 @@
             "description": "Unknown import"
           },
           "409": {
-            "description": "A row conflicts (atomic import)"
+            "description": "A row conflicts (atomic import), or data is being anonymized"
           },
           "422": {
             "content": {
@@ -16955,7 +16958,7 @@
     },
     "/api/v1/reporting/runs/{run_id}": {
       "get": {
-        "description": "Poll one report run (status, size, error when failed).",
+        "description": "Poll one report run (status, size, error when failed).\n\n``available`` says whether the caller can fetch the file now: not once it\nexpired, or shows something they may not have any more.",
         "operationId": "report_run_status_api_v1_reporting_runs__run_id__get",
         "parameters": [
           {

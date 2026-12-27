@@ -20,7 +20,13 @@ import {
 } from "@justerp/ui";
 import { Download, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type JSX } from "react";
-import { downloadExport, useStartExport, useTransferJob, saveDownloadedFile } from "./transfer.js";
+import {
+  downloadExport,
+  isAnonymizing,
+  saveDownloadedFile,
+  useStartExport,
+  useTransferJob,
+} from "./transfer.js";
 
 export interface ExportColumn {
   name: string;
@@ -43,6 +49,7 @@ export interface ExportDialogProps {
 function errorMessage(error: unknown, t: I18nContextValue["t"]): string {
   if (error instanceof ApiError && error.isForbidden()) return t("import_export.export.forbidden");
   if (error instanceof ApiError && error.status === 404) return t("import_export.export.gone");
+  if (isAnonymizing(error)) return t("import_export.anonymizing");
   return error instanceof Error ? error.message : t("import_export.export.failed");
 }
 
@@ -65,6 +72,7 @@ export function ExportDialog({
   const [format, setFormat] = useState<"csv" | "xlsx">("csv");
   const [jobId, setJobId] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
+  const [refused, setRefused] = useState(false);
   const [downloading, setDownloading] = useState(false);
   const start = useStartExport(entity);
   const jobQuery = useTransferJob("export", entity, jobId, {
@@ -79,6 +87,7 @@ export function ExportDialog({
       setFormat("csv");
       setJobId(null);
       setDownloadError(null);
+      setRefused(false);
       setDownloading(false);
       start.reset();
     }
@@ -100,6 +109,7 @@ export function ExportDialog({
 
   function handleExport(): void {
     setDownloadError(null);
+    setRefused(false);
     start.mutate(
       { columns: checked, filters: filters ?? null, orderBy: orderBy ?? null, format },
       { onSuccess: (result) => setJobId(result.job_id) },
@@ -114,7 +124,9 @@ export function ExportDialog({
       const url = saveDownloadedFile(file.blob, file.filename);
       window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
     } catch (error) {
-      setDownloadError(errorMessage(error, t));
+      const gone = error instanceof ApiError && error.status === 404;
+      setRefused(gone);
+      if (!gone) setDownloadError(errorMessage(error, t));
     } finally {
       setDownloading(false);
     }
@@ -125,6 +137,9 @@ export function ExportDialog({
   // eslint-disable-next-line @typescript-eslint/prefer-optional-chain
   const done = start.data !== undefined && start.data.status === "done";
   const liveJob = jobQuery.data;
+  const gone =
+    refused ||
+    ((liveJob?.status === "done" || liveJob?.status === "expired") && liveJob.available === false);
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -197,19 +212,19 @@ export function ExportDialog({
                 {t("import_export.export.truncated")}
               </p>
             ) : null}
-            {liveJob !== undefined && liveJob.status !== "done" ? (
+            {liveJob !== undefined && liveJob.status !== "done" && !gone ? (
               <p className="text-sm text-muted-foreground">{t("import_export.export.finishing")}</p>
             ) : null}
-            {downloadError !== null ? (
+            {gone || downloadError !== null ? (
               <p role="alert" className="text-sm text-destructive">
-                {downloadError}
+                {gone ? t("import_export.export.gone") : downloadError}
               </p>
             ) : null}
           </div>
         )}
 
         <DialogFooter>
-          {!done ? (
+          {!done || gone ? (
             <Button
               type="button"
               onClick={handleExport}
@@ -223,7 +238,7 @@ export function ExportDialog({
               ) : (
                 <>
                   <Download className="size-4" aria-hidden="true" />
-                  {t("import_export.export.action")}
+                  {gone ? t("import_export.export.again") : t("import_export.export.action")}
                 </>
               )}
             </Button>

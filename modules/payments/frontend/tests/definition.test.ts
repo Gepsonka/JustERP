@@ -16,7 +16,6 @@ describe("payments frontend module", () => {
         permission: "payments.BankStatementLine:read",
       },
     ]);
-    expect(definition.actions ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
   });
 });

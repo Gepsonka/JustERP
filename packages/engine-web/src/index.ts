@@ -61,9 +61,6 @@ export {
   workflowStateDef,
 } from "./workflows.js";
 export type {
-  FrontendAction,
-  FrontendActionApi,
-  FrontendActionUser,
   FrontendModule,
   FrontendNavigationEntry,
   FrontendRoute,
@@ -188,7 +185,7 @@ export {
   recordDocLines,
   useModuleRoute,
 } from "./record-actions.js";
-export type { RecordActionSlotProps } from "./record-actions.js";
+export type { RecordActionSlotProps, RowActionSlotProps } from "./record-actions.js";
 export {
   accessKeys,
   activityKeys,
@@ -263,6 +260,7 @@ export {
   readModuleFile,
   sendModuleRequest,
   useMayCreate,
+  useMayRead,
 } from "./module-request.js";
 export type { ModuleFile } from "./module-request.js";
 export { useIsTenantAdmin, useIsPlatformAdmin, useSessionStore } from "./store/session.js";

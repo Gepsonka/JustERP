@@ -121,7 +121,8 @@ Switch on **Disabled** for a size you no longer use. Nobody can print on it then
 
 ## Templates
 
-**Administration > Label Templates** lists what can be on a label. A template
+**Administration > Label Templates** lists what can be on a label. **New
+template** and **Copy** show to people who may create templates. A template
 belongs to one kind of document and works for several label sizes.
 
 Templates that come with a module can be changed. JustERP keeps only what you

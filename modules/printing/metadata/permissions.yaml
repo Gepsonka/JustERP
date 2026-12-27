@@ -1,9 +1,9 @@
 # yaml-language-server: $schema=../../../schemas/permissions.schema.json
 # Role permissions for the printing module (ARCHITECTURE.md §15.2).
 # Tenant Admin manages formats and sees every job; members read formats
-# and track their own jobs. Rendering a document additionally requires
-# the document's own `read` and `print` grants (checked per request in
-# the route), so the format grants below never widen document access.
+# and track their own jobs. Printing a document asks for the document's
+# own `read` and `print` grants alone (checked per request in the route),
+# so the format grants below never widen document access.
 # (There is no roles.yaml: roles are tenant data in `core.role`, so only
 # permissions ship here.)
 permissions:

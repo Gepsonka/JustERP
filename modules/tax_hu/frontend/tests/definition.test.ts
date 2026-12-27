@@ -7,6 +7,5 @@ describe("Hungary tax pack frontend", () => {
     expect(definition.widgets ?? {}).toEqual({});
     expect(definition.routes ?? []).toEqual([]);
     expect(definition.navigation ?? []).toEqual([]);
-    expect(definition.actions ?? []).toEqual([]);
   });
 });
