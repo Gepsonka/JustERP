@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_printing import api, service
 from erp_printing.files import batch_pdf_key, batch_zip_key, pdf_key
 from printing_helpers import API, CUSTOMER, Shop, work
 
@@ -120,3 +123,44 @@ async def test_a_combined_pdf_marks_only_the_documents_it_is_true_for(shop: Shop
     marks = [mixed.index(text) for text in (b"Alma", b"CANCELLED", b"Barack", b"DRAFT", b"Citrom")]
     assert marks == sorted(marks)
     assert mixed.count(b"CANCELLED") == mixed.count(b"DRAFT") == 1
+
+
+async def test_a_batch_stops_reading_at_the_first_document_too_many(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = await shop.format(is_default=True)
+    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
+    read: list[dict[str, Any]] = []
+    really_read = api._read_document_snapshot
+
+    async def _counted(engine: Any, entity: str, document_id: UUID) -> dict[str, Any]:
+        read.append(await really_read(engine, entity, document_id))
+        return read[-1]
+
+    monkeypatch.setattr(api, "_read_document_snapshot", _counted)
+    await shop.render_batch(shop.admin, ids[:1])
+    size = len(json.dumps(read[0], default=str))
+    batch = {"entity": CUSTOMER, "document_ids": ids}
+    for limit, value, reads, message in (
+        ("MAX_SNAPSHOT_BYTES", size // 2, 1, "has too many lines"),
+        ("MAX_REQUEST_BYTES", size + size // 2, 2, "Select fewer"),
+    ):
+        with monkeypatch.context() as patched:
+            patched.setattr(service, limit, value)
+            read.clear()
+            refused = await shop.call(
+                shop.admin, "POST", f"{API}/batches/render", status=400, json=batch
+            )
+            assert message in refused["detail"]
+            assert len(read) == reads
+            if limit == "MAX_SNAPSHOT_BYTES":
+                refused = await shop.print(shop.admin, made["id"], ids[0], status=400)
+                assert message in refused["detail"]
+    assert await shop.waiting_input() == 1
+
+
+async def test_a_record_selected_twice_prints_once(shop: Shop) -> None:
+    await shop.format(is_default=True)
+    first, second = [(await shop.customer(name))["id"] for name in ("Alma", "Barack")]
+    batch = await shop.render_batch(shop.admin, [second, first, second])
+    assert batch["total"] == 2

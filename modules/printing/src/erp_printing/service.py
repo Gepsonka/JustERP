@@ -23,7 +23,7 @@ from __future__ import annotations
 
 import base64
 import json
-from collections.abc import Collection, Mapping, Sequence
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from html import escape
 from typing import Any, Final
@@ -603,19 +603,23 @@ async def emit_render_requested(connection: Any, *, tenant_id: UUID, job_id: UUI
     )
 
 
-def check_size(documents: Sequence[Mapping[str, Any]]) -> None:
-    """Refuse what is too large to print, before anything waits for the worker."""
-    sizes = [len(json.dumps(document, default=str)) for document in documents]
-    for document, size in zip(documents, sizes, strict=True):
-        if size > MAX_SNAPSHOT_BYTES:
-            name = str(document.get("name") or "")
-            raise errors.ValidationError(
-                f"{name} has too many lines to print. Split it into smaller documents.",
-                code="printing.error.document_too_large",
-                params={"name": name},
-            )
-    if sum(sizes) > MAX_REQUEST_BYTES:
+def check_size(document: Mapping[str, Any], *, before: int = 0) -> int:
+    """Refuse what is too large to print, before anything waits for the worker.
+
+    ``before`` is the size of the documents read so far in the same request.
+    Returns it with this one, so that a request stops at the first too much.
+    """
+    size = len(json.dumps(document, default=str))
+    if size > MAX_SNAPSHOT_BYTES:
+        name = str(document.get("name") or "")
+        raise errors.ValidationError(
+            f"{name} has too many lines to print. Split it into smaller documents.",
+            code="printing.error.document_too_large",
+            params={"name": name},
+        )
+    if before + size > MAX_REQUEST_BYTES:
         raise errors.ValidationError(
             "These documents are too large to print together. Select fewer.",
             code="printing.error.request_too_large",
         )
+    return before + size

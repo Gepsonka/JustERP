@@ -26,6 +26,8 @@ own places:
 - **Amount** is what is left after the discount, before tax.
 - **Tax** is the line's tax on that amount, and **Applied tax rate %** the rate
   behind it, also when it came from a tax category or your country's default.
+  **Reverse charge** says that the buyer accounts for the tax, so it is not in the
+  total.
 
 The document shows the subtotal before discounts, the discount total, the
 tax total and the grand total. A value a client sends for any of these
@@ -123,7 +125,8 @@ you add it.
 With [Printing](./printing.md) enabled, a sales invoice prints with the format
 **Standard Sales Invoice**: customer, tax number, dates, the lines with quantity,
 price, discount and tax rate, a table of the taxes with the reason for 0 % where
-there is one, the totals, and what is still due once the invoice is submitted. An
+there is one, the totals, and what is still due once the invoice is submitted. A line
+under reverse charge says so in place of the rate, because the rate is not charged. An
 invoice in a foreign currency shows the exchange rate. A purchase invoice has
 **Internal Purchase Invoice**, for your own files.
 

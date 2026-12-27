@@ -69,7 +69,8 @@ with which format and version, as PDF or HTML.
 A finished file is for the person who printed it, and for Tenant Admins. When
 you ask for it later, your rights are checked again: after you lose access to
 the document, to one of the fields on it, to a linked record it names, or the
-`print` right, the file is no longer found.
+`print` right, the file is no longer found. The same happens when a linked record
+it names is deleted: print the document again.
 
 ## Managing formats (Tenant Admin)
 
@@ -240,7 +241,8 @@ is the whole mechanism.
   or the template starts a fresh job, and so does a change of the fields you
   may read or of the title of a linked record.
 - A document may have about 2,000 lines, and the documents of one request 100 MB
-  together. Above that you are asked to split the document or to select fewer.
+  together. Above that you are asked to split the document or to select fewer. A
+  record selected twice prints once.
 - Finished PDFs download from a link that expires after five minutes; asking
   for the job again gives a new one.
 - What a print shows is kept only until the print ends, and never in the change

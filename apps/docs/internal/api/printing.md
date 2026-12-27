@@ -43,13 +43,14 @@ the print log and the batches are no entities and are declared in
   live statuses makes renders idempotent: a repeated request reuses the
   person's running or finished job, and a failed row falls outside the index so
   the next attempt starts fresh.
-- `printing.print_input`: what a waiting job or batch shows, as its requester
-  may read it (2 MB for one document, 100 MB for a request: `service.check_size`). Deleted in the transaction that
-  ends the print. It is a table of its own because `print_job` and
-  `print_batch` are audited, and audit rows stay for ever. **Never audit this
-  table, and never copy values into a job, a batch, the log, an event, an error
-  or a log line.** `audit_table(..., redact=)` is no way out for an entity's
-  table: the metadata sync registers it again without the redaction.
+- `printing.print_input`: what a waiting job or batch shows, as its requester may read
+  it (2 MB for one document, 100 MB for a request: `service.check_size`, asked after
+  each document that is read). Deleted in the transaction that ends the print. It is a
+  table of its own because `print_job` and `print_batch` are audited, and audit rows
+  stay for ever. **Never audit this table, and never copy values into a job, a batch,
+  the log, an event, an error or a log line.** `audit_table(..., redact=)` is no way
+  out for an entity's table: the metadata sync registers it again without the
+  redaction.
 - `printing.print_format_version`: an immutable copy of everything that decides
   what a print looks like (`formats.VERSIONED`), one row per
   `template_version`. Restores copy an old row forward as a new version. Unique
@@ -126,22 +127,23 @@ stored field. The snapshot leaves hidden fields out, and every value is printed 
 when it is there, so a format needs no rights of its own. The tax rate of a line is its
 `applied_tax_rate`; an invoice from before that was stored gets it from the document's
 tax rows, and where more than one row could be meant, the category is printed instead of
-a guess. The stylesheet must not use `>`, the sanitizer escapes it. The letterhead
+a guess. A line with `reverse_charge` prints that name, not the rate: nothing is
+charged. The stylesheet must not use `>`, the sanitizer escapes it. The letterhead
 prints the lines of `tenant.details` under the name of the tenant; nothing fills them
 until tenants have an address, a tax number and a bank account.
 
 ### Linked records
 
-The snapshot holds the ids of linked records. `erp_printing.links` looks their
-titles up with `link_labels` of the SDK, for the fields of the document and of its
-table rows, as far as the person who prints may read the records. The titles are
-kept in `print_input` beside the documents (`{"rows", "titles"}`) and reach a
-template as `titles`. `shown_fields` gets an entry `entity@field@check@ids` for every entity with a
-title: the field the titles come from and the ids of the records.
-`may_still_see` refuses the file when the reader may no longer read one of them or
-that field, whatever the document links to by then. The check is of the titles, so
-a renamed customer does not reuse the finished PDF; it is four digits long so that
-it cannot confirm a guessed name after an anonymization.
+The snapshot holds the ids of linked records. `erp_printing.links` looks their titles up
+with `link_labels` of the SDK, for the fields of the document and of its table rows, as
+far as the person who prints may read the records. The titles are kept in `print_input`
+beside the documents (`{"rows", "titles"}`) and reach a template as `titles`.
+`shown_fields` gets an entry `entity@field@check@ids` for every entity with a title: the
+field the titles come from and the ids of the records. `may_still_see` refuses the file
+when the reader may no longer read one of them or that field, whatever the document
+links to by then. A deleted record counts as one nobody may read. The check is of the
+titles, so a renamed customer does not reuse the finished PDF; it is four digits long so
+that it cannot confirm a guessed name after an anonymization.
 
 ### Empty values
 

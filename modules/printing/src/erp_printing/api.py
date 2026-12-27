@@ -1100,7 +1100,7 @@ async def render_document(
     await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     document = await _read_document_snapshot(engine, body.entity, body.document_id)
     await require_print(engine, body.entity, document_id=body.document_id)
-    check_size([document])
+    check_size(document)
     await _require_render_available(tx)
     titles = await link_titles(engine, body.entity, [document])
     document_version = int(document.get("version") or 1)
@@ -1441,8 +1441,8 @@ async def render_batch(
     ``read`` and ``print`` on the entity; every snapshot is pinned at
     request time, so fields above the caller's level never render —
     including in batches. ``format_id`` picks an enabled format of the
-    entity; without it the default prints. Bounded by
-    ``MAX_BATCH_DOCUMENTS`` (500).
+    entity; without it the default prints. An id given twice prints once.
+    Bounded by ``MAX_BATCH_DOCUMENTS`` (500).
     """
     if body.mode not in ("combined", "zip"):
         raise errors.ValidationError(f"invalid mode {body.mode!r}: expected 'combined' or 'zip'")
@@ -1467,9 +1467,12 @@ async def render_batch(
     tenant_id = UUID(ctx.tenant_id)
     await hold_off_anonymization(tx.connection, tenant_id=tenant_id)
     snapshots: list[dict[str, Any]] = []
-    for document_id in body.document_ids:
-        snapshots.append(await _read_document_snapshot(engine, body.entity, document_id))
-    check_size(snapshots)
+    size = 0
+    document_ids = list(dict.fromkeys(body.document_ids))
+    for document_id in document_ids:
+        snapshot = await _read_document_snapshot(engine, body.entity, document_id)
+        size = check_size(snapshot, before=size)
+        snapshots.append(snapshot)
     titles = await link_titles(engine, body.entity, snapshots)
     format_id: UUID = chosen["id"]
     format_version = int(chosen["template_version"] or 1)
@@ -1485,7 +1488,7 @@ async def render_batch(
             "status": "queued",
             "total": len(snapshots),
             "done_count": 0,
-            "document_ids": list(body.document_ids),
+            "document_ids": document_ids,
             "shown_fields": json.dumps(shown_fields(snapshots) + titles.shown),
             "list_columns": "[]",
             "requested_by": UUID(ctx.user_id),

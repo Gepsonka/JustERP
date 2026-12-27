@@ -9,7 +9,7 @@ from uuid import UUID
 
 import pytest
 from erp_printing.fixtures import DOCUMENT_FOOTER
-from erp_printing.layout import document_template
+from erp_printing.layout import DOCUMENT_CSS, document_template
 from erp_printing.rendering import render_pdfs
 from erp_printing.service import (
     build_template_context,
@@ -175,6 +175,16 @@ async def test_a_joined_pdf_has_the_pages_of_the_single_ones(
             assert mark in page.replace(" ", "")
             assert f"Page {number} of {len(pages)}" in page
     assert not any("DRAFT" in text or "CANCELLED" in text for text in valid)
+
+
+@needs_weasyprint
+def test_the_notice_stands_clear_of_the_letterhead() -> None:
+    from weasyprint import HTML
+
+    body = '<div class="print-document"><p class="print-notice">Draft</p></div>'
+    [page] = HTML(string=f"<style>{DOCUMENT_CSS}</style>{body}").render().pages
+    [notice] = [box for box in page._page_box.descendants() if box.element_tag == "p"][:1]
+    assert notice.margin_top > 10
 
 
 async def test_an_invoice_of_a_thousand_lines_prints(monkeypatch: pytest.MonkeyPatch) -> None:

@@ -311,6 +311,37 @@ async def test_a_country_pack_gives_the_reason_for_zero(
     assert _total(page, "Tax") == Decimal(stored["tax_total"]) == 270
 
 
+async def test_a_reverse_charge_is_not_printed_as_a_rate(
+    hu_tenant: dict[str, Any], printing_tenant: dict[str, Any]
+) -> None:
+    """Bought in another EU country: by default the buyer accounts for the tax."""
+    app = app_for(hu_tenant["users"]["admin"], ("Tenant Admin",))
+    settings = "/api/v1/settings/core.TaxSettings"
+    version = (await api_request(app, "GET", settings)).json()["version"]
+    chosen = await api_request(app, "PATCH", settings, json={"version": version, "provider": "hu"})
+    assert chosen.status_code == 200, chosen.text
+    line = {"qty": "1", "rate": "100", "tax_rate": None}
+    invoice = await seed_invoice(
+        app,
+        PURCHASE_INVOICE,
+        lines=[{"item": "Chair", **line}, {"item": "Fee", "tax_category": "standard", **line}],
+        tax_country="HU",
+        party_country="DE",
+        tax_number="DE123456789",
+    )
+    stored = await _read(app, PURCHASE_INVOICE, invoice["id"])
+    assert [Decimal(row["applied_tax_rate"]) for row in stored["lines"]] == [27, 27]
+    assert [row["reverse_charge"] for row in stored["lines"]] == [True, False]
+    page = await _page(app, PURCHASE_INVOICE, invoice["id"])
+    rows = {row[0]: row for row in _rows(page)}
+    assert rows["Chair"][-2] == "Reverse charge"
+    assert rows["Fee"][-2] == "27%"
+    [taxed] = [row for name, row in rows.items() if name.startswith("Ford\u00edtott")]
+    assert _number(taxed[1]) == 100
+    assert taxed[2] == "Reverse charge"
+    assert _total(page, "Tax") == Decimal(stored["tax_total"]) == 27
+
+
 async def test_a_purchase_invoice_is_an_internal_record(printing_tenant: dict[str, Any]) -> None:
     app = app_for(printing_tenant["users"]["admin"], ("Tenant Admin",))
     lines = [{k: v for k, v in line.items() if k != "discount_percent"} for line in LINES]

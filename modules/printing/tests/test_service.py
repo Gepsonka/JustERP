@@ -229,19 +229,16 @@ def test_storage_key_is_tenant_namespaced() -> None:
     assert key == f"t/{tenant_id}/printing/{job_id}/document.pdf"
 
 
-def test_a_document_too_large_to_print_is_refused_by_name() -> None:
-    check_size([{"name": "INV-1", "total": Decimal("10.5"), "day": date(2026, 1, 1)}])
+def test_what_is_too_large_to_print_is_refused(monkeypatch: pytest.MonkeyPatch) -> None:
+    assert check_size({"total": Decimal("10.5"), "day": date(2026, 1, 1)}, before=100) > 100
     large = {"name": "INV-2", "blob": "x" * MAX_SNAPSHOT_BYTES}
     with pytest.raises(ValidationError, match="INV-2 has too many lines") as refused:
-        check_size([{"name": "INV-1"}, large])
+        check_size(large)
     assert refused.value.code == "printing.error.document_too_large"
-
-
-def test_documents_too_large_together_are_refused(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(service, "MAX_REQUEST_BYTES", 100)
-    check_size([{"blob": "x" * 60}])
+    so_far = check_size({"blob": "x" * 60})
     with pytest.raises(ValidationError, match="Select fewer") as refused:
-        check_size([{"blob": "x" * 60}, {"blob": "x" * 60}])
+        check_size({"blob": "x" * 60}, before=so_far)
     assert refused.value.code == "printing.error.request_too_large"
 
 

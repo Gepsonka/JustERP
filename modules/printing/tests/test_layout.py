@@ -57,6 +57,11 @@ def _tax(code: str, rate: str, **more: Any) -> dict[str, Any]:
     return {**row, "taxable_base": "10.00", "tax_amount": "0.00", "exemption_reason": None, **more}
 
 
+REVERSE: Final = _tax(
+    "HU-REVERSE", "27", tax_category="reverse_charge", reverse_charge=True, tax_amount="2.70"
+)
+
+
 def _fields(entity_key: str) -> dict[str, dict[str, Any]]:
     module, name = entity_key.split(".")
     for path in (MODULES / module / "metadata" / "entities").glob("*.yaml"):
@@ -147,11 +152,31 @@ def test_an_amount_whose_currency_is_hidden_names_none() -> None:
     [
         # The rate the tax was computed with, whatever the rest says.
         (
-            {"applied_tax_rate": "27", "tax_rate": None},
+            {"applied_tax_rate": "27", "reverse_charge": False, "tax_rate": None},
             [_tax("HU-27", "27"), _tax("HU-5", "5")],
             "27%",
         ),
-        ({"applied_tax_rate": "0", "tax_rate": "5"}, [_tax("HU-5", "5")], "0%"),
+        (
+            {"applied_tax_rate": "0", "reverse_charge": False, "tax_rate": "5"},
+            [_tax("HU-5", "5")],
+            "0%",
+        ),
+        # The buyer accounts for the tax: the invoice does not charge the rate it has.
+        (
+            {"applied_tax_rate": "27", "reverse_charge": True, "tax_rate": None},
+            [_tax("HU-27", "27"), REVERSE],
+            "Reverse charge",
+        ),
+        # Whether it does is hidden from the person who prints.
+        ({"applied_tax_rate": "27", "tax_rate": None}, [_tax("HU-27", "27")], "\u2013"),
+        # The same for an invoice from before the rate was stored.
+        ({"tax_rate": None}, [REVERSE], "Reverse charge"),
+        (
+            {"tax_rate": None, "tax_category": "reverse_charge"},
+            [_tax("HU-27", "27"), REVERSE],
+            "Reverse charge",
+        ),
+        ({"tax_rate": "27"}, [_tax("HU-27", "27"), REVERSE], "\u2013"),
         # An invoice from before it was stored.
         ({"applied_tax_rate": None, "tax_rate": None}, [_tax("HU-27", "27")], "27%"),
         # One row: whatever the line says, its tax is in that row.
@@ -185,11 +210,14 @@ def test_the_tax_rate_of_a_line_is_never_a_guess(
 
 
 def test_the_tax_of_a_reverse_charge_is_not_shown_as_charged() -> None:
-    row = _tax("HU-REVERSE", "27", reverse_charge=True, tax_amount="2.70")
-    row["exemption_reason"] = "Article 194"
+    row = {**REVERSE, "exemption_reason": "Article 194"}
     text = printed(PURCHASE_INVOICE, {"tax_breakdown": [row], "tax_total": "0.00"})
-    assert "27% \u2013 Article 194 10 Reverse charge" in text
-    assert "2.7" not in text.replace("27%", "")
+    assert "Tax Reverse charge \u2013 Article 194 10 Reverse charge" in text
+    assert "27" not in text
+    assert "2.7" not in text
+    for reason in ("Ford\u00edtott ad\u00f3z\u00e1s (reverse charge)", None):  # its name, once
+        text = printed(PURCHASE_INVOICE, {"tax_breakdown": [{**row, "exemption_reason": reason}]})
+        assert f"Tax {reason or 'Reverse charge'} 10 Reverse charge" in text
     del row["reverse_charge"]  # hidden from the person: nobody knows whether it is charged
     text = printed(PURCHASE_INVOICE, {"tax_breakdown": [row]})
     assert "2.7" not in text.replace("27%", "")

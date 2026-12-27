@@ -100,7 +100,8 @@ DOCUMENT_CSS: Final = """
 .print-name { font-weight: bold; overflow-wrap: anywhere; }
 .print-facts th, .print-facts td { padding: 0.3mm 0; text-align: right; }
 .print-facts th { padding-right: 4mm; font-weight: normal; text-align: left; }
-.print-notice { margin-top: 4mm; padding: 2mm 3mm; border: 1.2pt solid; font-weight: bold; }
+.print-document .print-notice {
+  margin-top: 4mm; padding: 2mm 3mm; border: 1.2pt solid; font-weight: bold; }
 .print-lines { margin-top: 2mm; }
 .print-lines th { padding: 1.5mm 1.5mm; border-bottom: 0.8pt solid; font-size: 8.5pt; }
 .print-lines td { padding: 1.5mm 1.5mm; border-bottom: 0.3pt solid; vertical-align: top; }
@@ -128,7 +129,8 @@ _MONEY: Final = """\
 
 #: The applied rate is stored since #526. For an invoice from before, which stored
 #: no rate that came from a category, it is looked up in the tax rows, and only
-#: where one row alone can be meant.
+#: where one row alone can be meant. A reverse charge has a rate too, but the
+#: invoice does not charge it, so its name is printed and not the rate.
 _TAX_RATE: Final = """\
 {#- The tax rate of a line; its category, or nothing, where the document does not tell. -#}
 {%- macro tax_rate(line) -%}
@@ -138,13 +140,16 @@ _TAX_RATE: Final = """\
         |selectattr('tax_category', 'equalto', category)|list if category else [] -%}
   {%- set untaxed = taxes|selectattr('tax_code', 'defined')
         |selectattr('tax_code', 'equalto', 'simple-0')|list -%}
-  {%- if applied is not none -%}
-    {{ percent(applied) }}
-  {%- elif taxes|length == 1 -%}
-    {{ percent(taxes[0].rate|default(none)) }}
-  {%- elif same|length == 1 -%}
-    {{ percent(same[0].rate|default(none)) }}
-  {%- elif line.tax_rate|default(0)|float != 0 -%}
+  {%- set reversed = taxes|selectattr('reverse_charge', 'defined')
+        |selectattr('reverse_charge')|list -%}
+  {%- if applied is not none and line.reverse_charge is defined -%}
+    {{ texts.reverse_charge if line.reverse_charge else percent(applied) }}
+  {%- elif applied is not none -%}
+    \u2013
+  {%- elif taxes|length == 1 or same|length == 1 -%}
+    {%- set tax = taxes[0] if taxes|length == 1 else same[0] -%}
+    {{ texts.reverse_charge if tax in reversed else percent(tax.rate|default(none)) }}
+  {%- elif line.tax_rate|default(0)|float != 0 and not reversed -%}
     {{ percent(line.tax_rate) }}
   {%- elif untaxed -%}
     {{ percent(untaxed[0].rate|default(none)) }}
@@ -191,11 +196,16 @@ _TAXES: Final = """\
   <tbody>
   {%- for tax in taxes %}
   <tr>
-    <td>{{ percent(tax.rate|default(none)) }}
-      {%- if tax.exemption_reason|default('') %} \u2013 {{ tax.exemption_reason }}{% endif %}</td>
+    {%- set reason = tax.exemption_reason|default('') or '' %}
+    {%- set reverse = tax.reverse_charge|default(false) %}
+    <td>
+      {%- if not (reverse and texts.reverse_charge|lower in reason|lower) %}
+      {{- texts.reverse_charge if reverse else percent(tax.rate|default(none)) }}
+      {%- if reason %} \u2013 {% endif %}
+      {%- endif %}{{ reason }}</td>
     <td class="print-value">{{ money(tax.taxable_base|default(none)) }}</td>
     <td class="print-value">
-      {%- if tax.reverse_charge|default(false) %}{{ texts.reverse_charge }}
+      {%- if reverse %}{{ texts.reverse_charge }}
       {%- elif tax.reverse_charge is defined %}{{ money(tax.tax_amount|default(none)) }}
       {%- endif %}</td>
   </tr>
