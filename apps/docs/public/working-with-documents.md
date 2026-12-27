@@ -76,8 +76,8 @@ the month collapses into an agenda list of days that have events.
 Every list has a **New** button in its header; the command palette offers
 the same action as **Section / New …** (for example “Sales / New
 Customer”), and an empty list offers its own **New** button. The header
-button is always shown — without the create right, the server refuses the
-save. A blank form opens with the module's defaults already filled in.
+button is always shown; without the create right, the form is read-only and
+says so. A blank form opens with the module's defaults already filled in.
 The exception is a small set of fields marked `server_default` in metadata
 (for example invoice currency and tax country): they stay blank so the
 tenant's country pack and settings choose the effective value, and the
@@ -99,7 +99,17 @@ delete its text on a saved one, the server says beside the field that it needs a
 value. Some fields
 are filled again on purpose, such as the exchange rate of a purchase order.
 
-Fields marked read-only are shown but cannot be changed. Link fields — references to another record, such as a comment's
+Fields marked read-only are shown but cannot be changed, and so are fields above
+your permission level. You can still go to them with `Tab`, and select and copy
+their text.
+
+If you may read a record but not change it, the whole form is like that, and a line above
+it says why. When you lose the right while you are typing, what you typed stays
+in the form, so that you can copy it. The line says _It is not known yet whether
+you can change this_ when the server has not answered; the form asks again by
+itself, and opens as soon as it knows.
+
+Link fields — references to another record, such as a comment's
 target document — offer search-as-you-type so you pick an existing record
 instead of typing an id.
 

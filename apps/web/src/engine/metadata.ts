@@ -7,6 +7,7 @@ import {
   useSessionStore,
   type CompiledView,
   type Document,
+  type DocumentRights,
   type EntityMeta,
   type ListResponse,
 } from "@justerp/engine";
@@ -145,21 +146,24 @@ export function useDocument(entity: string, id: string | null) {
   });
 }
 
+/** How often an open form asks again for the rights that it did not get. */
+const RIGHTS_AGAIN_MS = 10_000;
+
 /**
- * Whether the caller may save this record; a new one with `id` null. Until
- * the server has answered for the record, the rights of the roles count: a
- * share or a record rule rarely changes them.
+ * What the caller may do with this record. Only the server knows: a share or a
+ * record rule can change what the roles in the metadata allow. So without an
+ * answer nothing is assumed, and it is asked again until there is one.
  */
-export function useMayWrite(meta: EntityMeta, id: string | null): boolean {
+export function useDocumentRights(entity: string, id: string | null) {
   const tenantId = useSessionStore((state) => state.tenantId);
-  const query = useQuery({
-    queryKey: resourceKeys.rights(meta.key, id ?? ""),
-    enabled: tenantId !== null && id !== null,
+  return useQuery<DocumentRights>({
+    queryKey: resourceKeys.rights(entity, id ?? ""),
+    enabled: tenantId !== null && entity !== "" && id !== null,
     refetchOnMount: REFETCH_ON_REVISIT,
-    queryFn: ({ signal }) => getApi().getDocumentRights(meta.key, id ?? "", { signal }),
+    refetchInterval: ({ state }) =>
+      state.status === "error" && state.data === undefined ? RIGHTS_AGAIN_MS : false,
+    queryFn: ({ signal }) => getApi().getDocumentRights(entity, id ?? "", { signal }),
   });
-  if (id === null) return meta.caller_rights?.create ?? true;
-  return query.data?.write ?? meta.caller_rights?.write ?? true;
 }
 
 /**

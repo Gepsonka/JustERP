@@ -248,7 +248,7 @@ describe("<FormView> workflow transitions", () => {
       .getAllByRole("textbox")
       .filter((box) => screen.queryByRole("textbox", { name: /comment/ }) !== box);
     expect(inputs.length).toBeGreaterThan(1);
-    for (const input of inputs) expect(input).toBeDisabled();
+    for (const input of inputs) expect(input).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
   });
 
@@ -263,7 +263,7 @@ describe("<FormView> workflow transitions", () => {
     // Beside the field, because the rest of the form is open.
     expect(await screen.findByText("Read-only in Pending Approval.")).toBeInTheDocument();
     expect(screen.queryByTestId("form-lock-reason")).not.toBeInTheDocument();
-    expect(screen.getByRole("textbox", { name: "Notes" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveAttribute("readonly");
     expect(screen.getByRole("textbox", { name: "Customer name" })).toBeEnabled();
     expect(screen.getByRole("button", { name: "Save" })).toBeEnabled();
   });

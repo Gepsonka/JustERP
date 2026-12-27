@@ -94,6 +94,41 @@ describe("RepeatSafeWrite", () => {
   });
 });
 
+describe("settling what is open, without sending anything new", () => {
+  it("finds what went through, whichever attempt it was", async () => {
+    const { records, write } = server("lost", LOST);
+    for (const content of ["a", "b"]) await expect(write.run(content)).rejects.toBe(LOST);
+    expect(write.waiting).toBe("b");
+    expect(await write.settle()).toEqual({ answer: 1, sent: "a" });
+    expect(records).toEqual(["a"]);
+    expect(write.waiting).toBeNull();
+  });
+
+  it("makes the last attempt when none had gone through", async () => {
+    const { records, write } = server(LOST, LOST);
+    for (const content of ["a", "b"]) await expect(write.run(content)).rejects.toBe(LOST);
+    expect(await write.settle()).toEqual({ answer: 1, sent: "b" });
+    expect(records).toEqual(["b"]);
+  });
+
+  it("says so when the API refuses it now, and stays open without an answer", async () => {
+    const refused = new ApiError(403, "forbidden");
+    const { records, write } = server(LOST, LOST, refused);
+    await expect(write.run("a")).rejects.toBe(LOST);
+    await expect(write.settle()).rejects.toBe(LOST);
+    expect(write.isOpen).toBe(true);
+    await expect(write.settle()).rejects.toBe(refused);
+    expect(write.isOpen).toBe(false);
+    expect(records).toEqual([]);
+  });
+
+  it("sends nothing when nothing is open", async () => {
+    const { keys, write } = server();
+    await expect(write.settle()).rejects.toThrow("Nothing was sent");
+    expect(keys).toEqual([]);
+  });
+});
+
 describe("a question that is open", () => {
   const UNAVAILABLE = new ApiError(503, "x");
 
@@ -191,6 +226,15 @@ describe("RepeatSafeUpdate", () => {
     expect(await update.run("a", 1)).toEqual({ version: 3, content: "a" });
     expect(update.isOpen).toBe(false);
     expect(stored.content).toBe("theirs");
+  });
+
+  it("settles with what was sent, and goes on from the version that made", async () => {
+    const { update } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    expect(update.waiting).toBe("a");
+    expect(await update.settle()).toEqual({ stored: { version: 3, content: "a" }, sent: "a" });
+    expect(update.waiting).toBeNull();
+    expect(await update.run("b", 1)).toEqual({ version: 5, content: "b" });
   });
 
   it("does not take somebody else's change for its own", async () => {

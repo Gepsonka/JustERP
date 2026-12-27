@@ -13,10 +13,10 @@ export const server = setupServer(
   http.get("/api/v1/shares", () =>
     HttpResponse.json({ title: "share not allowed" }, { status: 403 }),
   ),
-  // Forms ask what the user may do with a record. Without an answer the rights
-  // in the metadata decide, which is what most tests are about.
+  // Forms ask what the user may do with a record, and stay closed without an
+  // answer. A test about rights gives its own.
   http.get("/api/v1/resource/:entity/:id/rights", () =>
-    HttpResponse.json({ title: "not found" }, { status: 404 }),
+    HttpResponse.json({ write: true, read_only_fields: [] }),
   ),
   // Live hints stream behind every view test: views subscribe through
   // the SSE factory, which would otherwise hit `onUnhandledRequest`.

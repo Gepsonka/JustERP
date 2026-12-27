@@ -53,7 +53,6 @@ function toneForValue(value: string): "success" | "info" | "danger" | "neutral" 
   return "neutral";
 }
 
-/** A field by name, for the labels of its choices. */
 function columnFilters(groupBy: string, column: string): Record<string, unknown> {
   if (column === UNASSIGNED_COLUMN) return { field: groupBy, op: "is_null" };
   return { field: groupBy, op: "=", value: column };

@@ -1287,5 +1287,17 @@
   "roles.System Manager": "System Manager",
   "roles.Tenant Admin": "Tenant Admin",
   "roles.All": "All",
-  "roles.Guest": "Guest"
+  "roles.Guest": "Guest",
+  "form.lock.unknown": "It is not known yet whether you can change this.",
+  "form.conflict.title": "This record was changed by someone else.",
+  "form.conflict.body": "Reload to see their changes, then re-apply yours.",
+  "form.conflict.body_locked": "You cannot change it any more. Copy what you typed if you still need it, then reload to see their changes.",
+  "form.conflict.reload": "Reload",
+  "form.workflow.comment_title": "Comment for {action}",
+  "form.workflow.comment_body": "This step needs a comment, stored with the record.",
+  "form.workflow.comment_label": "Comment",
+  "form.workflow.comment_cancel": "Cancel",
+  "form.workflow.comment_confirm": "Confirm",
+  "write.forbidden": "Not saved: {reason} What you typed is still here, so you can copy it.",
+  "write.saved_without_later": "The first attempt had already gone through. What you changed afterwards is not saved, but it is still here, so you can copy it."
 }

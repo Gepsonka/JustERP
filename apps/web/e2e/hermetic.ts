@@ -17,6 +17,7 @@
  * Playwright object.
  */
 import { expect, test as base, type Page } from "@playwright/test";
+import { stubRecordRights } from "./fixtures.js";
 
 async function guardUnmockedApi(page: Page, unmocked: string[]): Promise<void> {
   await page.route("**/api/v1/**", async (route) => {
@@ -38,20 +39,6 @@ async function guardUnmockedApi(page: Page, unmocked: string[]): Promise<void> {
 async function noPrintFormats(page: Page): Promise<void> {
   await page.route("**/api/v1/m/printing/formats/choices?**", (route) =>
     route.fulfill({ status: 200, contentType: "application/json", body: "[]" }),
-  );
-}
-
-/**
- * Every form asks what the user may do with its record. By default there is
- * no answer, and the rights in the metadata decide.
- */
-async function noRecordRights(page: Page): Promise<void> {
-  await page.route(/\/api\/v1\/resource\/[^/]+\/[^/]+\/rights$/, (route) =>
-    route.fulfill({
-      status: 404,
-      contentType: "application/problem+json",
-      body: JSON.stringify({ type: "not_found", title: "Not found", status: 404 }),
-    }),
   );
 }
 
@@ -111,7 +98,7 @@ export const test = base.extend<{ unmockedApi: string[] }>({
       const unmocked: string[] = [];
       await guardUnmockedApi(page, unmocked);
       await noPrintFormats(page);
-      await noRecordRights(page);
+      await stubRecordRights(page);
       await noReportingCard(page);
       await guardRealtime(page);
       await guardAuth(page);
