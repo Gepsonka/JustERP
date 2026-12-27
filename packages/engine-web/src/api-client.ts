@@ -359,6 +359,7 @@ export interface IssuedServiceAccountSecret {
 export interface ServiceAccountRecordType {
   entity: string;
   module: string;
+  module_label: string;
   label: string;
   actions: string[];
   field_levels: number[];

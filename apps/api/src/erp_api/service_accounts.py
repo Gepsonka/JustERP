@@ -40,7 +40,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from erp_api.auth_admin import get_admin_client
 from erp_api.i18n import caller_language
-from erp_api.navigation import _nav_label
+from erp_api.navigation import _nav_label, module_label
 from erp_api.ratelimit import require_rate_limit
 from erp_api.resource.read import list_documents
 
@@ -189,6 +189,7 @@ class RecordTypeOut(BaseModel):
 
     entity: str
     module: str
+    module_label: str
     label: str
     actions: list[str]
     field_levels: list[int]
@@ -363,6 +364,7 @@ async def list_record_types(
             RecordTypeOut(
                 entity=key,
                 module=row["module"],
+                module_label=module_label(language, row["module"]),
                 label=_nav_label(language, row["module"], row["label"], entity_key=key),
                 actions=actions,
                 field_levels=sorted(set(readable) - {0}),

@@ -942,7 +942,7 @@ Required: `marked`
 
 Type: `object`
 
-Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
+Required: `entity`, `module`, `module_label`, `label`, `actions`, `field_levels`, `links`
 
 | Property | Type |
 | --- | --- |
@@ -952,6 +952,7 @@ Required: `entity`, `module`, `label`, `actions`, `field_levels`, `links`
 | `label` | `string` |
 | `links` | `array[string]` |
 | `module` | `string` |
+| `module_label` | `string` |
 
 ## `RepointRequest`
 

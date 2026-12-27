@@ -10,6 +10,7 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any, cast
 
 import asyncpg
@@ -37,6 +38,7 @@ from pilot_fixture import api_request, create
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
 
+REPO_ROOT = Path(__file__).resolve().parents[3]
 ORDERS = f"/api/v1/resource/{ORDER}"
 
 
@@ -214,6 +216,38 @@ async def test_record_types_say_which_limits_narrow_them(world: AccountWorld) ->
     links = {item["entity"]: item["links"] for item in answer.json()["items"]}
     assert CUSTOMER in links[ORDER]
     assert CUSTOMER not in links[ITEM]
+
+
+async def test_record_types_name_their_module_in_the_readers_language(world: AccountWorld) -> None:
+    async def names(language: str) -> dict[str, str]:
+        answer = await api_request(
+            world.person(),
+            "GET",
+            f"{ACCOUNTS}/record-types",
+            headers={"accept-language": language},
+        )
+        return {item["module"]: item["module_label"] for item in answer.json()["items"]}
+
+    hungarian = await names("hu")
+    assert (hungarian["core"], hungarian["sales"]) == ("Alap", "Értékesítés")
+    assert (await names("en"))["sales"] == "Sales"
+
+
+@pytest.mark.parametrize("language", ["en", "hu"])
+async def test_no_two_modules_have_one_name(language: str) -> None:
+    """Their record types would stand under one heading."""
+    from erp_api.navigation import module_label
+
+    modules = [path.parent.name for path in (REPO_ROOT / "modules").glob("*/module.yaml")]
+    names = [module_label(language, module) for module in ["core", *modules]]
+    assert len(set(names)) == len(names) > 10
+
+
+async def test_a_module_without_a_menu_section_has_a_name_of_its_own() -> None:
+    from erp_api.navigation import module_label
+
+    assert module_label("hu", "tax_hu") == "Magyar áfa"
+    assert module_label("hu", "exchange_rates") == "Árfolyamok"
 
 
 async def test_the_list_of_record_types_takes_a_few_queries(world: AccountWorld) -> None:
