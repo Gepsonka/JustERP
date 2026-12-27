@@ -413,8 +413,24 @@ async def test_member_emails_are_the_tenants_role_holders_in_one_lookup(world: W
         assert counting.lookups == 1
         assert await member_emails(world.conn, world.tenant_a, [world.carol]) == {}
         assert counting.lookups == 1
+        # Nothing of the tenant's goes out to somebody who was put out of it.
+        await world.conn.execute(
+            "INSERT INTO core.tenant_member (tenant_id, user_id, is_active, deactivated_at)"
+            " VALUES ($1, $2, FALSE, now()) ON CONFLICT (tenant_id, user_id)"
+            " DO UPDATE SET is_active = FALSE, deactivated_at = now()",
+            world.tenant_a,
+            world.bob,
+        )
+        left = await member_emails(world.conn, world.tenant_a, [world.alice, world.bob])
+        assert left == {world.alice: world.email("alice")}
     finally:
         set_identity_directory(counting.inner)
+        await world.conn.execute(
+            "UPDATE core.tenant_member SET is_active = TRUE, deactivated_at = NULL"
+            " WHERE tenant_id = $1 AND user_id = $2",
+            world.tenant_a,
+            world.bob,
+        )
         await world.conn.execute("DELETE FROM core.user_role WHERE user_id = $1", ghost)
         await world.conn.execute("DELETE FROM core.tenant_member WHERE user_id = $1", ghost)
         await world.conn.execute('DELETE FROM core."user" WHERE id = $1', ghost)

@@ -7,6 +7,7 @@ suspended or its holder deactivated.
 
 from __future__ import annotations
 
+import asyncio
 import re
 import uuid
 from collections.abc import AsyncIterator
@@ -25,7 +26,7 @@ from erp_core.kernel.session_end import END_SESSIONS_JOB
 from erp_core.kernel.tenant_status import TENANT_ACTIVE, TENANT_SUSPENDED, set_tenant_status
 from erp_core.testing.identity import DatabaseIdentityDirectory
 from fastapi import FastAPI
-from pilot_fixture import api_request
+from pilot_fixture import ADMIN_DSN, api_request
 
 pytestmark = [pytest.mark.db, pytest.mark.asyncio(loop_scope="module")]
 
@@ -293,16 +294,25 @@ async def test_a_forged_token_opens_no_way_out(world: AccountWorld) -> None:
 # --- the sign-in service is away --------------------------------------------------------
 
 
-class _Away(DatabaseIdentityDirectory):
-    """Knows who people are, but ends no session."""
+class _Away:
+    """Answers nothing at all: every call fails, or never comes back."""
 
-    async def revoke_sessions(self, user_id: UUID) -> int:
-        raise errors.IntegrationError("the sign-in service does not answer")
+    def __init__(self, *, silent: bool = False) -> None:
+        self.silent = silent
+
+    def __getattr__(self, name: str) -> Any:
+        async def call(*_args: object, **_options: object) -> None:
+            if self.silent:
+                await asyncio.Event().wait()
+            raise errors.IntegrationError("the sign-in service does not answer")
+
+        return call
 
 
+@pytest.mark.parametrize("silent", [False, True])
 @pytest.mark.parametrize("change", ["deactivate", "remove"])
 async def test_a_member_is_out_at_once_while_the_sign_in_service_is_away(
-    world: AccountWorld, change: str
+    world: AccountWorld, change: str, silent: bool
 ) -> None:
     """The check of each request is the gate; the sessions are ended when it is back."""
     member = world.user_id("Sales User")
@@ -313,7 +323,7 @@ async def test_a_member_is_out_at_once_while_the_sign_in_service_is_away(
         member,
     )
     assert (await world.call(token, "GET", ORDERS)).status_code == 200
-    set_identity_directory(_Away())
+    set_identity_directory(_Away(silent=silent))  # type: ignore[arg-type]
     try:
         method, path = (
             ("POST", f"/api/v1/users/{member}/deactivate")
@@ -322,6 +332,9 @@ async def test_a_member_is_out_at_once_while_the_sign_in_service_is_away(
         )
         answer = await api_request(world.person(), method, path)
         assert answer.status_code in (200, 204), answer.text
+        if change == "deactivate":
+            shown = answer.json()
+            assert (shown["is_active"], shown["email"]) == (False, None)
         assert (await world.call(token, "GET", ORDERS)).status_code == 401
         assert await _end_sessions_jobs(world.admin, member) == 1
     finally:
@@ -338,6 +351,48 @@ async def test_a_member_is_out_at_once_while_the_sign_in_service_is_away(
             [(world.tenant_id, member, row["role_id"]) for row in roles],
         )
         await _reactivate(world)
+
+
+async def test_members_are_managed_while_the_sign_in_service_is_away(
+    world: AccountWorld, deactivated: None
+) -> None:
+    member = world.user_id("Sales User")
+    set_identity_directory(_Away())  # type: ignore[arg-type]
+    try:
+        path = f"/api/v1/users/{member}"
+        back = await api_request(world.person(), "POST", f"{path}/reactivate")
+        assert (back.status_code, back.json()["is_active"]) == (200, True), back.text
+        named = await api_request(world.person(), "PATCH", path, json={"display_name": "Sal"})
+        assert (named.status_code, named.json()["display_name"]) == (200, "Sal"), named.text
+        listed = await api_request(world.person(), "GET", "/api/v1/users")
+        assert listed.status_code == 200, listed.text
+        assert str(member) in {row["id"] for row in listed.json()["users"]}
+        stranger = await api_request(
+            world.person(), "POST", f"/api/v1/users/{uuid.uuid4()}/deactivate"
+        )
+        assert stranger.status_code == 404
+    finally:
+        set_identity_directory(DatabaseIdentityDirectory())
+        await world.admin.execute(
+            'UPDATE core."user" SET display_name = NULL WHERE id = $1', member
+        )
+
+
+async def test_suspending_does_not_wait_for_an_open_write(world: AccountWorld) -> None:
+    """A row that refers to the tenant holds its key until the write is over."""
+    writer = await asyncpg.connect(ADMIN_DSN)
+    write = writer.transaction()
+    await write.start()
+    try:
+        await writer.execute(
+            "INSERT INTO core.role (tenant_id, name) VALUES ($1, 'Half written')", world.tenant_id
+        )
+        async with asyncio.timeout(10):
+            await _set(world, world.tenant_id, TENANT_SUSPENDED)
+    finally:
+        await write.rollback()
+        await writer.close()
+        await _set(world, world.tenant_id, TENANT_ACTIVE)
 
 
 async def _end_sessions_jobs(connection: asyncpg.Connection, user_id: UUID) -> Any:

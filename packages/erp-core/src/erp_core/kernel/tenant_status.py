@@ -39,8 +39,10 @@ async def set_tenant_status(connection: Any, tenant_id: UUID, status: str, *, re
     from erp_core.data import insert, update
     from erp_core.tables import CHANGE_LOG, TENANT
 
+    # Not FOR UPDATE: that waits for every open write of the tenant, whose rows
+    # refer to this one, and a busy tenant could hardly be suspended.
     before = await connection.fetchval(
-        "SELECT status FROM core.tenant WHERE id = $1 FOR UPDATE", tenant_id
+        "SELECT status FROM core.tenant WHERE id = $1 FOR NO KEY UPDATE", tenant_id
     )
     if before is None:
         raise LookupError(f"unknown tenant {tenant_id}")

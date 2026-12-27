@@ -48,7 +48,7 @@ from erp_core.deps import (
 from erp_core.identity import get_identity_directory
 from erp_core.kernel.access_guards import lock_admin_roles
 from erp_core.kernel.audit import audit_actor
-from erp_core.kernel.directory import list_tenant_users
+from erp_core.kernel.directory import is_member, list_tenant_users
 from erp_core.kernel.invitations import (
     check_invitation_acceptance,
     count_pending_invitations,
@@ -419,8 +419,8 @@ def _iso(value: Any) -> str | None:
 
 
 async def _directory(tx: TransactionContext) -> list[dict[str, Any]]:
-    """Every membership in the caller's tenant, with its sign-in facts."""
-    return await list_tenant_users(tx.connection, tx.tenant_id)
+    """Every membership in the caller's tenant, with its sign-in facts if they are to be had."""
+    return await list_tenant_users(tx.connection, tx.tenant_id, need_identity=False)
 
 
 async def _direct_role_ids(tx: TransactionContext, *, tenant_id: UUID, user_id: UUID) -> list[UUID]:
@@ -471,11 +471,19 @@ def _user_out(
     )
 
 
+async def _check_member(tx: TransactionContext, *, tenant_id: UUID, user_id: UUID) -> None:
+    """404 for anybody but a member of the caller's tenant. The sign-in service may be away."""
+    if not await is_member(tx.connection, tenant_id, user_id):
+        raise errors.NotFound(f"Unknown user {user_id} in this tenant")
+
+
 async def _require_member(
-    tx: TransactionContext, *, tenant_id: UUID, user_id: UUID
+    tx: TransactionContext, *, tenant_id: UUID, user_id: UUID, need_identity: bool = True
 ) -> dict[str, Any]:
     """Directory row for a member of the caller's tenant (404 otherwise)."""
-    rows = await list_tenant_users(tx.connection, tenant_id, user_id=user_id)
+    rows = await list_tenant_users(
+        tx.connection, tenant_id, user_id=user_id, need_identity=need_identity
+    )
     if not rows:
         raise errors.NotFound(f"Unknown user {user_id} in this tenant")
     return rows[0]
@@ -710,7 +718,9 @@ async def list_assignables(ctx: CurrentContext, tx: TransactionContext) -> Assig
 async def get_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext) -> UserOut:
     """Show one member of the caller's tenant."""
     _require_admin(ctx)
-    row = await _require_member(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id)
+    row = await _require_member(
+        tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id, need_identity=False
+    )
     return _user_out(
         row,
         role_ids=await _direct_role_ids(tx, tenant_id=UUID(ctx.tenant_id), user_id=user_id),
@@ -744,7 +754,7 @@ async def update_user(
     """Edit a member's name, type, roles and profiles."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     if body.user_type is not None and body.user_type not in _USER_TYPES:
         raise errors.ValidationError(
             f"Unknown user type {body.user_type!r}",
@@ -875,7 +885,7 @@ async def remove_user(user_id: UUID, ctx: CurrentContext, tx: TransactionContext
     """Remove a member from the caller's tenant (history is kept)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot remove your own membership")
     # The administrator lock first, before any row lock (no deadlock with a
@@ -940,7 +950,7 @@ async def deactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     """Deactivate a member with immediate effect (reversible)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     if user_id == UUID(ctx.user_id):
         raise errors.ValidationError("You cannot deactivate your own membership")
     # The administrator lock first, before any row lock (no deadlock with a
@@ -983,7 +993,7 @@ async def reactivate_user(user_id: UUID, ctx: CurrentContext, tx: TransactionCon
     """Reactivate a deactivated member."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     try:
         await update(
             tx.connection,
@@ -1068,7 +1078,7 @@ async def sign_out_user(user_id: UUID, ctx: CurrentContext, tx: TransactionConte
     """Sign a member out everywhere (every session)."""
     _require_admin(ctx)
     tenant_id = UUID(ctx.tenant_id)
-    await _require_member(tx, tenant_id=tenant_id, user_id=user_id)
+    await _check_member(tx, tenant_id=tenant_id, user_id=user_id)
     revoked = await get_identity_directory().revoke_sessions(user_id)
     await _audit(
         tx,
