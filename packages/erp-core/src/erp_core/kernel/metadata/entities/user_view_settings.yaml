@@ -3,6 +3,7 @@ entity: UserViewSettings
 module: core
 table: core.user_view_settings
 label: User View Settings
+people_only: true
 submittable: false
 fields:
   - name: user_id

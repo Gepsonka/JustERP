@@ -14,9 +14,11 @@ from typing import TYPE_CHECKING
 from uuid import UUID
 
 from erp_core.permissions import PermissionStore
+from erp_core.service_accounts import AccountAccess
 
 if TYPE_CHECKING:
     from erp_core.db import EngineTransaction
+    from erp_core.deps import RequestContext
     from erp_core.modules.features import FeaturesView
     from erp_core.registries import EngineRegistries
     from erp_core.services import ServiceRegistry
@@ -26,7 +28,11 @@ __all__ = ["EngineHandle"]
 
 @dataclass
 class EngineHandle:
-    """What nested engine calls need: transaction, registries, actor."""
+    """What nested engine calls need: transaction, registries, actor.
+
+    Routes build it with :meth:`for_request`. A service account has no
+    ``roles``; what it may do is in ``permissions`` (ADR 0014).
+    """
 
     tx: EngineTransaction
     registries: EngineRegistries
@@ -34,6 +40,25 @@ class EngineHandle:
     user_id: UUID
     roles: tuple[str, ...] = ()
     permissions: PermissionStore = field(default_factory=PermissionStore)
+
+    @classmethod
+    def for_request(
+        cls, ctx: RequestContext, tx: EngineTransaction, registries: EngineRegistries
+    ) -> EngineHandle:
+        """The engine for the caller of one request, person or service account."""
+        return cls(
+            tx=tx,
+            registries=registries,
+            tenant_id=UUID(ctx.tenant_id),
+            user_id=UUID(ctx.user_id),
+            roles=tuple(ctx.roles),
+            permissions=PermissionStore.for_context(ctx),
+        )
+
+    @property
+    def account(self) -> AccountAccess | None:
+        """The service account acting here, or ``None`` for a person."""
+        return self.permissions.account
 
     @property
     def features(self) -> FeaturesView:

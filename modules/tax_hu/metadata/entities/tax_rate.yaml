@@ -6,6 +6,7 @@ entity: TaxRate
 module: tax_hu
 table: tax_hu.tax_rate
 label: Tax Rate
+people_only: false # a scope may open it to programs
 naming:
   series: "TAXRATE-.#####"
 title_field: name

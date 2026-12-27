@@ -18,7 +18,7 @@ from datetime import timedelta
 from decimal import Decimal
 from types import SimpleNamespace
 from typing import Any, NamedTuple
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 import httpx
@@ -797,6 +797,52 @@ async def test_a_file_of_linked_records_needs_the_right_on_them_too(seed: dict[s
                 "exchange_rates.FetchedRate", definition={"fields": ["name", "from_currency.name"]}
             )
             assert not await access.may_export(engine, linked)
+    finally:
+        await admin.close()
+
+
+async def test_the_export_right_of_a_service_account_is_its_scope(seed: dict[str, Any]) -> None:
+    """The check behind a report file knows scopes, though accounts can't order one yet."""
+    from erp_core.controllers import ControllerRegistry
+    from erp_core.db import EngineTransaction
+    from erp_core.errors import PermissionDenied
+    from erp_core.hooks import HookRegistry
+    from erp_core.permissions import PermissionStore
+    from erp_core.sdk import EngineHandle, EngineRegistries
+    from erp_core.service_accounts import AccountAccess, Guarantor, Scope
+    from erp_reporting import access
+    from erp_reporting.sources import ReportSource
+
+    rate, currency = "exchange_rates.FetchedRate", "masterdata.Currency"
+    linked = ReportSource(rate, definition={"fields": ["name", "from_currency.name"]})
+    person = Guarantor(seed["tenant_a"]["user_id"], ("Tenant Admin",))
+    admin = await _admin()
+
+    def engine_with(**actions: set[str]) -> EngineHandle:
+        account = AccountAccess(
+            account_id=uuid4(),
+            user_id=uuid4(),
+            name="Reports",
+            scopes=(
+                Scope(rate, frozenset({"read", *actions["rate"]})),
+                Scope(currency, frozenset({"read", *actions["currency"]})),
+            ),
+            guarantors=(person,),
+        )
+        return EngineHandle(
+            tx=EngineTransaction(admin, tenant_id=seed["tenant_a"]["tenant_id"]),
+            registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
+            tenant_id=seed["tenant_a"]["tenant_id"],
+            user_id=account.user_id,
+            permissions=PermissionStore(account=account),
+        )
+
+    try:
+        both = engine_with(rate={"export"}, currency={"export"})
+        await access.require_export(both, linked)
+        assert not await access.may_export(both, linked)  # nobody writes the file for it
+        with pytest.raises(PermissionDenied, match=currency):
+            await access.require_export(engine_with(rate={"export"}, currency=set()), linked)
     finally:
         await admin.close()
 

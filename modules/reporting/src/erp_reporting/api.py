@@ -34,7 +34,12 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.deps import CurrentContext, RequestContext, TransactionContext
+from erp_core.deps import (
+    CurrentContext,
+    RequestContext,
+    TransactionContext,
+    allow_service_accounts,
+)
 from erp_core.permissions import require_permission
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import json_body
@@ -62,13 +67,7 @@ ReadDashboard = Annotated[RequestContext, Depends(require_permission(DASHBOARD, 
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 async def _language(request: Request, ctx: CurrentContext, tx: TransactionContext) -> str:
@@ -183,6 +182,7 @@ async def validate_report_definition(
 
 
 @router.post("/run/builder")
+@allow_service_accounts
 async def run_builder_report(
     request: Request,
     ctx: CurrentContext,

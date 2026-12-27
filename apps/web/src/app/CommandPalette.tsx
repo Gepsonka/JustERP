@@ -139,6 +139,12 @@ export function adminPaletteItems(isAdmin: boolean): AdminPaletteEntry[] {
       path: "/app/admin/access/user-permissions",
     },
     {
+      key: "/app/admin/access/service-accounts",
+      pageKey: "shell.palette.admin_service_accounts",
+      hint: "/app/admin/access/service-accounts",
+      path: "/app/admin/access/service-accounts",
+    },
+    {
       key: "/app/admin/access/inspector",
       pageKey: "shell.palette.admin_inspector",
       hint: "/app/admin/access/inspector",

@@ -435,6 +435,145 @@ Tags: `access`
 | `404` | Unknown role. |
 | `422` | Validation Error |
 
+## `/api/v1/access/service-accounts`
+
+### `GET /api/v1/access/service-accounts`
+
+List the service accounts
+
+Operation ID: `list_service_accounts_api_v1_access_service_accounts_get`
+
+Tags: `service accounts`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+### `POST /api/v1/access/service-accounts`
+
+Create a service account
+
+Operation ID: `create_service_account_api_v1_access_service_accounts_post`
+
+Tags: `service accounts`
+
+Request body: `ServiceAccountCreate`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/access/service-accounts/record-types`
+
+### `GET /api/v1/access/service-accounts/record-types`
+
+List what you can give an account
+
+Operation ID: `list_record_types_api_v1_access_service_accounts_record_types_get`
+
+Tags: `service accounts`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+
+## `/api/v1/access/service-accounts/{account_id}`
+
+### `GET /api/v1/access/service-accounts/{account_id}`
+
+Read a service account
+
+Operation ID: `read_service_account_api_v1_access_service_accounts__account_id__get`
+
+Tags: `service accounts`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `account_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+### `PATCH /api/v1/access/service-accounts/{account_id}`
+
+Change a service account
+
+Operation ID: `change_service_account_api_v1_access_service_accounts__account_id__patch`
+
+Tags: `service accounts`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `account_id` | path | yes | `string (uuid)` |
+
+Request body: `ServiceAccountPatch`
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `422` | Validation Error |
+
+### `DELETE /api/v1/access/service-accounts/{account_id}`
+
+Delete a service account
+
+Operation ID: `delete_service_account_api_v1_access_service_accounts__account_id__delete`
+
+Tags: `service accounts`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `account_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/access/service-accounts/{account_id}/secrets`
+
+### `POST /api/v1/access/service-accounts/{account_id}/secrets`
+
+Issue a secret
+
+Operation ID: `issue_service_account_secret_api_v1_access_service_accounts__account_id__secrets_post`
+
+Tags: `service accounts`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `account_id` | path | yes | `string (uuid)` |
+
+Request body: `SecretIssue`
+
+| Status | Description |
+| --- | --- |
+| `201` | Successful Response |
+| `422` | Validation Error |
+
+## `/api/v1/access/service-accounts/{account_id}/secrets/{secret_id}`
+
+### `DELETE /api/v1/access/service-accounts/{account_id}/secrets/{secret_id}`
+
+Revoke a secret
+
+Operation ID: `revoke_service_account_secret_api_v1_access_service_accounts__account_id__secrets__secret_id__delete`
+
+Tags: `service accounts`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `account_id` | path | yes | `string (uuid)` |
+| `secret_id` | path | yes | `string (uuid)` |
+
+| Status | Description |
+| --- | --- |
+| `204` | Successful Response |
+| `422` | Validation Error |
+
 ## `/api/v1/access/user-permissions`
 
 ### `GET /api/v1/access/user-permissions`
@@ -2944,7 +3083,7 @@ Request body: `SwitchTenantRequest`
 | Status | Description |
 | --- | --- |
 | `204` | Active tenant switched. |
-| `401` | Missing/invalid token, or a service account. |
+| `401` | Missing or invalid token. |
 | `403` | Not a member of the requested tenant. |
 | `422` | Request body is not a valid tenant id. |
 
@@ -2960,7 +3099,7 @@ Tags: `session`
 
 | Status | Description |
 | --- | --- |
-| `200` | Membership list (possibly empty for service accounts). |
+| `200` | Membership list. |
 | `401` | Missing or invalid token. |
 
 ## `/api/v1/settings/{entity}`

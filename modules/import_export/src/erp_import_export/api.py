@@ -23,7 +23,7 @@ from typing import Annotated
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import field_labels, json_body
 from erp_core.sdk.language import choice_labels, reader_language
@@ -47,13 +47,7 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 async def _reader(request: Request, engine: EngineHandle, entity: str) -> Reader:
@@ -213,6 +207,7 @@ async def import_error_report(
         409: {"description": "Personal data is being anonymized; try again"},
     },
 )
+@allow_service_accounts
 async def start_export_job(
     entity: str,
     request: Request,
@@ -270,6 +265,7 @@ async def start_export_job(
     "/export/{entity}/{job_id}",
     responses={404: {"description": "Unknown export"}},
 )
+@allow_service_accounts
 async def export_job_status(
     entity: str,
     job_id: UUID,
@@ -292,6 +288,7 @@ async def export_job_status(
     "/export/{entity}/{job_id}/download",
     responses={404: {"description": "Unknown export, not finished, expired, or rights lost since"}},
 )
+@allow_service_accounts
 async def export_download(
     entity: str,
     job_id: UUID,

@@ -42,9 +42,10 @@ feature. Ticket numbers refer to the JustERP issue tracker.
   from `GET /auth/token` (signed in through the web app's auth sidecar
   session) for now. Per-user API keys are planned; OAuth client
   credentials may follow.
-- **Service accounts for unattended agents and scripts**
-  ([#412](https://github.com/Gepsonka/JustERP/issues/412)) — nothing creates
-  them yet and they cannot open documents. Use a separate user instead (see [AI agents](api/ai-agents.md#an-agent-that-works-unattended)).
+  For a program, use a [service account](api/service-accounts.md).
+- **More rights for service accounts** — they cannot import, print, send mail,
+  take workflow steps or open saved reports, and there are no quotas per
+  account.
 
 ## Data in and out
 

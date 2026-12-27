@@ -6,7 +6,7 @@ import { NavLink, Outlet } from "react-router-dom";
 /**
  * Admin area shell for role and access management (issue #92, slice 2):
  * tenant-admin gate with a clear 403 message, plus tab navigation across
- * the six tools. Non-admins see nothing — no tab, no data request.
+ * the seven tools. Non-admins see nothing — no tab, no data request.
  */
 export function AccessLayout(): JSX.Element {
   const isAdmin = useIsTenantAdmin();
@@ -49,6 +49,10 @@ export function AccessLayout(): JSX.Element {
             {
               to: "/app/admin/access/user-permissions",
               label: t("access.layout.tab_user_permissions"),
+            },
+            {
+              to: "/app/admin/access/service-accounts",
+              label: t("access.layout.tab_service_accounts"),
             },
             { to: "/app/admin/access/inspector", label: t("access.layout.tab_inspector") },
           ] as const

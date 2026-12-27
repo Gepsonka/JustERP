@@ -3,6 +3,7 @@ entity: Country
 module: masterdata
 table: masterdata.country
 label: Country
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: CTRY-.#####

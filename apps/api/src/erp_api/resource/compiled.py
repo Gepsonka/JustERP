@@ -22,6 +22,7 @@ from erp_core.permissions import (
     can,
     forbidden,
     forbidden_document,
+    permitted_values,
     readable_fields,
     record_filter,
     require_module_allowed,
@@ -146,7 +147,7 @@ async def _ensure_any_grant(
     right: str,
     document_id: UUID | str | None = None,
 ) -> None:
-    """Raise 403 unless some caller role grants ``right`` (owner-blind).
+    """Raise 403 unless a role or scope of the caller grants ``right`` (owner-blind).
 
     A module profile blocking the entity's module denies first (issue #92),
     whatever the roles allow. A document share grants ``read``/``write`` /
@@ -171,8 +172,7 @@ async def _ensure_any_grant(
         if await rows_reachable(engine, bundle, right):
             return
         raise forbidden(entity_key, right)
-    wanted = set(engine.roles)
-    if any(row.role in wanted and right in row.rights for row in bundle.permissions):
+    if any(right in row.rights for row in bundle.for_roles(engine.roles)):
         return
     if await share_allows(
         engine.permissions,
@@ -523,12 +523,8 @@ def check_user_permission_links(
             continue
         if item.name not in values or (values[item.name] is None and item.name not in emptied):
             continue
-        allowed = {
-            row.value
-            for row in rows
-            if row.entity_key == item.target and (row.apply_to_all or entity_key in row.entities)
-        }
-        if allowed and str(values[item.name]) not in allowed:
+        allowed = permitted_values(rows, target=item.target, entity_key=entity_key)
+        if allowed is not None and str(values[item.name]) not in allowed:
             raise errors.PermissionDenied(
                 f"link {item.name!r} on {entity_key} is outside your"
                 f" permitted {item.target} records"

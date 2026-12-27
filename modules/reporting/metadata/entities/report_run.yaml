@@ -8,6 +8,7 @@ entity: ReportRun
 module: reporting
 table: reporting.report_run
 label: Report run
+people_only: true
 submittable: false
 naming:
   series: "RPTR-.#####"

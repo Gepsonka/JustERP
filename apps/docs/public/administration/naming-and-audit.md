@@ -23,5 +23,7 @@ Underneath, every write to a business table leaves exactly one row in the
 `audit.change_log` table, in the same transaction — a rolled-back write
 leaves nothing, and a no-op update leaves nothing. Each row records the
 actor, the tenant, and a JSON diff of the changed fields. Permission and
-membership changes are audited the same way. The log is a platform-owner
+membership changes are audited the same way, and so are
+[service accounts](service-accounts.md), their scopes and their secrets
+(never the secret itself). The log is a platform-owner
 surface (queried in Postgres); there is no admin UI for it yet.

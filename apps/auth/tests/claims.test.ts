@@ -196,7 +196,7 @@ describe("parseClaims", () => {
   const SERVICE = {
     tenant_id: TENANT,
     principal_type: "service",
-    scopes: ["read:items"],
+    secret_id: USER,
     platform_admin: false,
   };
   const STRANGER = { principal_type: "user", roles: [], platform_admin: true };
@@ -204,9 +204,24 @@ describe("parseClaims", () => {
   it.each([
     ["a member", MEMBER],
     ["a person without a membership", STRANGER],
-    ["a service account", SERVICE],
   ])("accepts the claims of %s", (_, claims) => {
     expect(parseClaims(claims)).toEqual(claims);
+  });
+
+  it("accepts a service account's claims only where they are asked for", () => {
+    expect(parseClaims(SERVICE, "service")).toEqual(SERVICE);
+    expect(() => parseClaims(SERVICE)).toThrow(ClaimsUnavailableError);
+    expect(() => parseClaims(MEMBER, "service")).toThrow(ClaimsUnavailableError);
+  });
+
+  it.each([
+    ["roles", { ...SERVICE, roles: [] }],
+    ["scopes", { ...SERVICE, scopes: [] }],
+    ["no tenant", { ...SERVICE, tenant_id: undefined }],
+    ["no secret", { ...SERVICE, secret_id: undefined }],
+  ])("refuses a service account with %s", (_, body) => {
+    const json: unknown = JSON.parse(JSON.stringify(body));
+    expect(() => parseClaims(json, "service")).toThrow(ClaimsUnavailableError);
   });
 
   it.each([
@@ -220,9 +235,6 @@ describe("parseClaims", () => {
     ["roles that are not a list", { ...MEMBER, roles: "Administrator" }],
     ["no roles", { tenant_id: TENANT, principal_type: "user", platform_admin: false }],
     ["scopes on a person", { ...MEMBER, scopes: [] }],
-    ["roles on a service account", { ...SERVICE, roles: [] }],
-    ["scopes that are not strings", { ...SERVICE, scopes: [null] }],
-    ["a service account without a tenant", { ...SERVICE, tenant_id: undefined }],
     ["platform_admin as a string", { ...MEMBER, platform_admin: "true" }],
     ["no platform_admin", { tenant_id: TENANT, principal_type: "user", roles: [] }],
     ["an extra claim", { ...MEMBER, email: "someone@example.com" }],
