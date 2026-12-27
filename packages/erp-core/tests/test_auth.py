@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from collections.abc import AsyncIterator, Callable
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -207,7 +208,7 @@ class KeyService(StubJwks):
         self.answering = asyncio.Event()
         self.answering.set()
         self.now = 1000.0
-        monkeypatch.setattr(auth.time, "monotonic", lambda: self.now)
+        monkeypatch.setattr("erp_core.auth.time.monotonic", lambda: self.now)
 
     async def __call__(self) -> dict[str, Any]:
         self.calls += 1
@@ -237,20 +238,70 @@ async def test_a_key_service_that_is_away_blames_no_token(service: KeyService) -
     assert caught.value.retry_after == JWKS_RETRY_SECONDS
 
 
+def _asking(monkeypatch: pytest.MonkeyPatch, answer: Callable[[], httpx.Response]) -> JwtVerifier:
+    """A verifier that really fetches the keys, and gets ``answer``."""
+    transport = httpx.MockTransport(lambda _request: answer())
+    client = httpx.AsyncClient
+    monkeypatch.setattr("erp_core.auth.httpx.AsyncClient", lambda **_: client(transport=transport))
+    return JwtVerifier(make_verifier(StubJwks())[0].settings)
+
+
 @pytest.mark.parametrize(
     "answer",
-    [httpx.Response(502), httpx.Response(200, text="<html>"), httpx.Response(200, json=[])],
+    [
+        httpx.Response(502),
+        httpx.Response(200, text="<html>"),
+        httpx.Response(200, json=[]),
+        httpx.Response(200, json={"message": "hello"}),
+        httpx.Response(200, json={"keys": []}),
+        httpx.Response(200, json={"keys": [{**RSA_JWK, "e": None}, {**EC_JWK, "x": "!"}, "key"]}),
+        httpx.Response(200, text='{"keys": ' + "[" * 100_000 + "]" * 100_000 + "}"),
+    ],
 )
 async def test_a_useless_answer_is_no_answer(
     monkeypatch: pytest.MonkeyPatch, answer: httpx.Response
 ) -> None:
-    transport = httpx.MockTransport(lambda _request: answer)
-    client = httpx.AsyncClient
-    monkeypatch.setattr(auth.httpx, "AsyncClient", lambda **_: client(transport=transport))
-    verifier = JwtVerifier(make_verifier(StubJwks())[0].settings)
-
     with pytest.raises(SigningKeysUnavailable):
-        await verifier.verify_token(sign_token(make_claims(), RSA_PEM, *RSA_1))
+        await _asking(monkeypatch, lambda: answer).verify_token(
+            sign_token(make_claims(), RSA_PEM, *RSA_1)
+        )
+
+
+async def test_an_answer_that_trickles_in_is_given_up(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Every single read is quick here; the limit is on the whole fetch."""
+
+    async def trickle() -> AsyncIterator[bytes]:
+        while True:
+            yield b" "
+            await asyncio.sleep(0.01)
+
+    monkeypatch.setattr(auth, "JWKS_FETCH_TIMEOUT_SECONDS", 0.05)
+    verifier = _asking(monkeypatch, lambda: httpx.Response(200, content=trickle()))
+    async with asyncio.timeout(5):
+        with pytest.raises(SigningKeysUnavailable):
+            await verifier.verify_token(sign_token(make_claims(), RSA_PEM, *RSA_1))
+
+
+async def test_a_broken_key_does_not_spoil_the_others() -> None:
+    stub = StubJwks()
+    stub.document = {"keys": [{**RSA_JWK_2, "e": None}, RSA_JWK]}
+    verifier, _ = make_verifier(stub)
+    assert await verifier.verify_token(sign_token(make_claims(), RSA_PEM, *RSA_1))
+    with pytest.raises(TokenVerificationError, match="unknown signing key"):
+        await verifier.verify_token(sign_token(make_claims(), RSA_PEM_2, *RSA_2))
+
+
+@pytest.mark.parametrize("document", [{}, {"keys": []}, {"keys": [{**RSA_JWK, "n": None}]}])
+async def test_an_answer_without_a_usable_key_leaves_the_known_ones(
+    service: KeyService, document: dict[str, Any]
+) -> None:
+    verifier, _ = make_verifier(service)
+    token = sign_token(make_claims(), RSA_PEM, *RSA_1)
+    await verifier.verify_token(token)
+    service.document = document
+    service.now += JWKS_CACHE_TTL_SECONDS
+    assert (await verifier.verify_token(token))["sub"] == "user-123"
+    assert service.calls == 2
 
 
 async def test_known_keys_outlive_a_short_outage(service: KeyService) -> None:

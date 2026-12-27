@@ -59,7 +59,7 @@ JWKS_RETRY_SECONDS: Final = 5
 #: Every request needs the keys, so a failing fetch is logged this often at most.
 JWKS_WARNING_SECONDS: Final = 60.0
 
-#: Timeout for a single JWKS document fetch.
+#: Longest a JWKS document fetch may take in all, however slowly it arrives.
 JWKS_FETCH_TIMEOUT_SECONDS: Final = 5.0
 
 #: Async callable returning the parsed JWKS document. Inject a stub in tests
@@ -101,11 +101,14 @@ def _default_loader(settings: JwtSettings) -> JwksLoader:
 
     async def load() -> dict[str, Any]:
         try:
-            async with httpx.AsyncClient(timeout=JWKS_FETCH_TIMEOUT_SECONDS) as client:
+            async with (
+                asyncio.timeout(JWKS_FETCH_TIMEOUT_SECONDS),
+                httpx.AsyncClient(timeout=JWKS_FETCH_TIMEOUT_SECONDS) as client,
+            ):
                 response = await client.get(settings.jwks_url)
                 response.raise_for_status()
                 payload = response.json()
-        except (httpx.HTTPError, ValueError) as exc:
+        except (httpx.HTTPError, ValueError, TimeoutError, RecursionError) as exc:
             raise SigningKeysUnavailable(str(exc) or type(exc).__name__) from exc
         if not isinstance(payload, dict):
             raise SigningKeysUnavailable("signing key document is not a JSON object")
@@ -114,24 +117,31 @@ def _default_loader(settings: JwtSettings) -> JwksLoader:
     return load
 
 
-def _signing_key_from_jwk(kid: str, jwk: Mapping[str, Any]) -> Any:
-    """Convert one JWKS entry into a key usable by :func:`jwt.decode`."""
-    kty = jwk.get("kty")
+def _signing_key_from_jwk(jwk: Mapping[str, Any]) -> Any:
+    """Convert one JWKS entry into a key usable by :func:`jwt.decode`; ``None`` if it is broken."""
     try:
-        if kty == "RSA":
+        if jwk.get("kty") == "RSA":
             return RSAAlgorithm.from_jwk(json.dumps(dict(jwk)))
-        if kty == "EC":
+        if jwk.get("kty") == "EC":
             return ECAlgorithm.from_jwk(json.dumps(dict(jwk)))
-    except (jwt.InvalidTokenError, KeyError, ValueError, TypeError) as exc:
-        raise TokenVerificationError(f"invalid signing key {kid!r}: {exc}") from exc
-    raise TokenVerificationError(f"unsupported key type for {kid!r}: {kty!r}")
+    except (jwt.PyJWTError, KeyError, ValueError, TypeError, RecursionError):
+        pass
+    return None
 
 
-def _key_entries(document: Mapping[str, Any]) -> list[Any]:
+def _usable_keys(document: Mapping[str, Any]) -> dict[str, Any]:
+    """The document's keys by id. One without any is no answer: tokens are signed with something."""
     entries = document.get("keys")
-    if not isinstance(entries, list):
-        raise SigningKeysUnavailable("signing key document has no 'keys' list")
-    return entries
+    keys = {
+        entry["kid"]: key
+        for entry in (entries if isinstance(entries, list) else [])
+        if isinstance(entry, Mapping)
+        and isinstance(entry.get("kid"), str)
+        and (key := _signing_key_from_jwk(entry)) is not None
+    }
+    if not keys:
+        raise SigningKeysUnavailable("signing key document has no usable key")
+    return keys
 
 
 class JwksKeyCache:
@@ -145,7 +155,7 @@ class JwksKeyCache:
     def __init__(self, loader: JwksLoader, *, ttl_seconds: float = JWKS_CACHE_TTL_SECONDS) -> None:
         self._loader = loader
         self._ttl_seconds = ttl_seconds
-        self._keys: dict[str, Mapping[str, Any]] = {}
+        self._keys: dict[str, Any] = {}
         self._fetched_at: float = -math.inf
         self._failed_at: float = -math.inf
         self._warned_at: float = -math.inf
@@ -163,19 +173,11 @@ class JwksKeyCache:
     async def _refresh_locked(self) -> None:
         self._last_fetch += 1
         try:
-            entries = _key_entries(await self._loader())
+            self._keys = _usable_keys(await self._loader())
         except SigningKeysUnavailable as exc:
             self._failed_at = time.monotonic()
             self._warn(exc)
             raise
-        fresh: dict[str, Mapping[str, Any]] = {}
-        for entry in entries:
-            if not isinstance(entry, Mapping):
-                continue
-            kid = entry.get("kid")
-            if isinstance(kid, str) and kid and entry.get("kty") in ("RSA", "EC"):
-                fresh[kid] = dict(entry)
-        self._keys = fresh
         self._fetched_at = time.monotonic()
         self._last_answered = self._last_fetch
 
@@ -217,10 +219,10 @@ class JwksKeyCache:
                 except SigningKeysUnavailable:
                     if not known:
                         raise
-        jwk = self._keys.get(kid)
-        if jwk is None:
+        key = self._keys.get(kid)
+        if key is None:
             raise TokenVerificationError("unknown signing key")
-        return _signing_key_from_jwk(kid, jwk)
+        return key
 
 
 class JwtVerifier:
