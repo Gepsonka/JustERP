@@ -14,7 +14,13 @@ import sqlalchemy as sa
 import yaml
 from erp_core import tables
 from erp_core.data import Table
-from erp_core.data.tenant_sql import GLOBAL_TABLES, MEMBER_TABLES, TENANT_KEY_COLUMNS
+from erp_core.data.tenant_sql import (
+    ENTITY_COLUMNS,
+    GLOBAL_TABLES,
+    MEMBER_TABLES,
+    TENANT_KEY_COLUMNS,
+)
+from erp_core.data.writes.expressions import WriteError
 from erp_core.kernel.schema import KERNEL_METADATA, KERNEL_SCHEMAS
 from erp_core.kernel.schema.queue import KERNEL_QUEUES
 from erp_core.kernel.schema.writes import kernel_table
@@ -95,6 +101,10 @@ def test_the_seeded_queues_are_the_defined_ones() -> None:
 # ---------------------------------------------------------------------------
 def test_write_tables_have_every_column_and_the_key(compiled: sa.MetaData) -> None:
     for name, definition in compiled.tables.items():
+        if name in ENTITY_COLUMNS:  # written for one entity, never as a whole
+            with pytest.raises(WriteError, match="say which one"):
+                kernel_table(name)
+            continue
         table = kernel_table(name)
         columns = set(definition.c.keys())
         keyed_by_tenant = table.key == ("tenant_id",)

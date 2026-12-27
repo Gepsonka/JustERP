@@ -19,6 +19,7 @@ import asyncpg
 import pytest
 from erp_core import queue as job_queue
 from erp_core import sdk
+from erp_core.custom_entities.copies import Copy, _CopyOf
 from erp_core.data import Expr, JsonbWithout, Predicate, publish
 from erp_core.hooks import HOOK_EVENTS
 from erp_core.kernel import directory
@@ -464,6 +465,7 @@ _SAMPLES: dict[str, object] = {
     "Column": sdk.Column("qty"),
     "Append": sdk.Append("x"),
     "Coalesce": sdk.Coalesce(sdk.NOW),
+    "_CopyOf": _CopyOf(Copy("number_1", "qty", "decimal", True), 1),  # the kernel's own
     "Like": sdk.Like("a%"),
     "Lt": sdk.Lt(sdk.Column("qty")),
     "Ne": sdk.Ne(None),
