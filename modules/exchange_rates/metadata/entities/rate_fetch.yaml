@@ -7,6 +7,7 @@ entity: RateFetch
 module: exchange_rates
 table: exchange_rates.rate_fetch
 label: Rate Fetch
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: FXF-.YYYY.-.#####

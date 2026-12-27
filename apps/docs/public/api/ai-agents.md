@@ -7,13 +7,52 @@ sidebar_position: 6
 
 JustERP has an MCP server, `erp-mcp`, that lets an AI assistant find, read,
 create, change and submit documents. It runs on your computer, is started
-by the assistant's app, and calls the JustERP API as one user in one tenant.
-The agent can do what that user can do and nothing more.
+by the assistant's app, and calls the JustERP API in one tenant, as one user or
+as one [service account](service-accounts.md). The agent can do what that user or
+account can do and nothing more.
+
+Use a service account if the agent works on its own, or if it should prepare
+documents and not submit them. Use your own user if you sit beside it and confirm
+what it does.
 
 ## Get an access token
 
-The server needs an access token of the user the agent works as. Tokens are
-valid for one hour. This signs in and writes a token to a file only you can
+The server reads an access token from a file.
+
+### As a service account
+
+An administrator [creates the account](../administration/service-accounts.md)
+with the scopes the agent needs. This fetches a token and keeps it fresh. A token
+is valid for 15 minutes; run the script beside the agent, as a user of the
+computer that the agent can't act as. It needs `bash`, `curl` and `jq`:
+
+```bash
+#!/usr/bin/env bash
+# CLIENT_ID and CLIENT_SECRET come from the environment.
+set -euo pipefail
+umask 077
+ERP=https://erp.example.com
+FILE=~/.justerp/token
+mkdir -p "$(dirname "$FILE")"
+while true; do
+  if jq -n '{client_id: env.CLIENT_ID, client_secret: env.CLIENT_SECRET}' |
+    curl -sSf -H "Content-Type: application/json" -d @- "$ERP/auth/service-account/token" |
+    jq -er .access_token > "$FILE.new" && mv "$FILE.new" "$FILE"; then
+    sleep 600
+  else
+    echo "could not renew the token, trying again in 30 seconds" >&2
+    sleep 30
+  fi
+done
+```
+
+The MCP server reads the file again for every call and needs no restart. The
+agent only ever needs the token, so keep the secret where the agent can't read
+it.
+
+### As a user
+
+A user's token is valid for one hour. This signs in and writes a token to a file only you can
 read. Run it in `bash` (on macOS, start `bash` first); it needs `curl` and
 `jq`:
 
@@ -115,69 +154,49 @@ comments. Do not let an agent work as an administrator.
 
 ## Limit the agent
 
-The agent has the rights of its user, so the user you choose is the first
-limit and the client's confirmation is the second.
+Give the agent only the rights it needs, and let the client ask you before the
+steps that matter.
 
-**You cannot yet give one user a role of your own making.** You can create a
-custom role, but it has no rights, and the permission matrix cannot give it
-any: it only takes rights away from the roles that come with the modules.
-In particular, no role that comes with JustERP can create sales orders
-without also being able to submit them. If you want an agent to prepare
-orders that a person submits, one of these has to stop it:
+**With a service account** you choose each action. An account with _create_ on
+sales orders and _read_ on customers and items prepares orders, and the API
+refuses to submit them, whatever the agent tries. You can also limit it to
+certain records, such as one customer. It can't take workflow steps at all. See
+[Service accounts](../administration/service-accounts.md).
 
-- **Confirmation in the client.** Allow the reading tools, and let the client
-  ask you before `doc_create`, `doc_update`, `doc_submit`, `doc_cancel` and
-  `doc_workflow_action`. They are separate tools so that you can treat them
-  differently. This only helps if the agent has no other way to use the
-  token: an assistant that can also run commands or read your files can read
-  the token file and call the API without these tools. It can also read the
-  session file and fetch new tokens with it, so the token's expiry does not
-  stop it.
-- **The permission matrix, for everyone with the role.** In
-  [Access control](../administration/permissions.md#managing-access-admin-ui)
-  a Tenant Admin can take the submit right on a record type away from a role
-  such as Sales User. The API then refuses the submit, but for **every
-  member with that role**. Only a document that someone shares with the user
-  including the submit right is still an exception. A user with
-  several roles keeps a right if any of the roles gives it. Workflow actions
-  do not need the submit or cancel right: they depend on the write right and
-  the roles named in the workflow.
-
-What you can limit for the agent's user alone:
+**With a user** you choose among roles, which are coarser: no role that comes
+with JustERP can create sales orders without also being able to submit them, and
+the permission matrix takes a right away from everybody with the role. For the
+agent's user alone you can choose:
 
 - **Its roles.** [Invite a separate user](../administration/users-and-invitations.md)
-  for the agent and give it the shipped role with the fewest rights that
-  does the job. A Stock User, for example, can read sales orders but not
-  create or change them (it can create and submit delivery notes and stock
-  entries). The history then also shows which changes were the agent's.
+  and give it the shipped role with the fewest rights that does the job.
 - **Whole modules.** A module profile blocks all record types of the modules
   it lists.
-- **Certain records.** A User Permission limits the user to certain records,
-  such as one customer. It hides the other customers and the documents that
-  link to them, together with the rows of those documents: the lines of a
-  hidden order cannot be read either. It does not restrict types without such
-  a link, such as items. A document that someone shares with the user stays
-  visible to it.
+- **Certain records.** A User Permission limits the user to certain records and
+  hides the documents that link to others. A document that someone shares with
+  the user stays visible to it.
 
-These are described in [Permissions](../administration/permissions.md).
+These are described in [Permissions](../administration/permissions.md). Do not
+let an agent work as an administrator.
+
+**Confirmation in the client.** Allow the reading tools, and let the client ask
+you before `doc_create`, `doc_update`, `doc_submit`, `doc_cancel` and
+`doc_workflow_action`. They are separate tools so that you can treat them
+differently. This only helps if the agent has no other way to use the token: an
+assistant that can also run commands or read your files can read the token file
+and call the API without these tools. If it works as your user, it can also read
+the session file and fetch new tokens with it.
 
 Do not rely on instructions alone. Documents contain text written by
 customers, suppliers and colleagues, and such text can try to give the agent
 orders. The tools tell the agent to treat it as data, but only missing
 rights are certain to stop it.
 
-To stop an agent at once, deactivate its user: its token stops working
-immediately.
+To stop an agent at once, disable its service account or deactivate its user:
+its token stops working immediately.
 
 ## An agent that works unattended
 
-There are no credentials made for machines yet: service accounts
-([#412](https://github.com/Gepsonka/JustERP/issues/412)) and
-[personal API keys](../not-available-yet.md#api) are planned. Until then an
-unattended agent works as a separate user, and a scheduled job on your side
-renews the token file as shown above, for example every 45 minutes. When the
-sign-in session ends, someone has to sign in again.
-
-Nobody confirms the calls of an unattended agent, so only the rights of its
-user limit it: assume that it can do everything they allow, including
-submitting.
+Use a [service account](#as-a-service-account). Nobody confirms the calls of an
+unattended agent, so only its scopes limit it: assume that it will do everything
+they allow. Leave out _submit_ if a person should look first.

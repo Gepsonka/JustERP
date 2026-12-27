@@ -45,7 +45,7 @@ from functools import lru_cache
 from pathlib import Path
 from uuid import UUID
 
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.i18n import kernel_translate, translate
 from erp_core.i18n.metadata_labels import label_catalogs, resolve_label
 from erp_core.modules.manifest import ModuleManifest, NavigationEntry, load_manifest
@@ -191,6 +191,7 @@ async def build_navigation(
     tenant_id: UUID,
     roles: tuple[str, ...],
     user_id: UUID,
+    store: PermissionStore,
     language: str = "en",
 ) -> NavigationResponse:
     """Assemble the tenant- and role-scoped menu (no HTTP concerns).
@@ -200,6 +201,9 @@ async def build_navigation(
     ``nav.section.<slug>`` in the kernel catalog. Tenant string overrides
     do not cover navigation yet; the source text remains the default, so a
     missing translation never hides a menu entry.
+
+    A service account gets the record types its scopes read, which is how a
+    program finds out what it can use, and none of the pages made for people.
     """
     from erp_core.kernel import KERNEL_NAME
     from erp_core.kernel.navigation import KERNEL_NAVIGATION
@@ -210,7 +214,6 @@ async def build_navigation(
     )
     by_key = {str(row["key"]): row for row in entity_rows}
 
-    store = PermissionStore()
     blocked = await store.for_blocked_modules(tx.connection, tenant_id=tenant_id, user_id=user_id)
     bundles: dict[str, PermissionBundle] = {}
     for key in by_key:
@@ -223,9 +226,7 @@ async def build_navigation(
         # A module profile blocks its modules whatever the roles allow (#92).
         if by_key[entity_key]["module"] in blocked:
             return False
-        return any(
-            row.role in role_set and "read" in row.rights for row in bundles[entity_key].permissions
-        )
+        return any("read" in row.rights for row in bundles[entity_key].for_roles(roles))
 
     def is_singleton(entity_key: str) -> bool:
         """True when the entity is a singleton settings entity (#37)."""
@@ -257,6 +258,8 @@ async def build_navigation(
         module: str, entry: NavigationEntry, section: str
     ) -> NavigationEntryOut | None:
         """A curated entry, or ``None`` when the caller may not see it."""
+        if entry.path is not None and store.account is not None:
+            return None
         if entry.roles and role_set.isdisjoint(entry.roles):
             return None
         section = _nav_section(language, module, section)
@@ -412,6 +415,7 @@ async def _metadata_version(tx: TransactionContext) -> int:
     response_model=NavigationResponse,
     responses={304: {"description": "Navigation unchanged (ETag match)"}},
 )
+@allow_service_accounts
 async def read_navigation(
     request: Request, ctx: CurrentContext, tx: TransactionContext
 ) -> Response:
@@ -431,6 +435,7 @@ async def read_navigation(
         tenant_id=UUID(ctx.tenant_id),
         roles=tuple(ctx.roles),
         user_id=UUID(ctx.user_id),
+        store=PermissionStore.for_context(ctx),
         language=language,
     )
     version = await _metadata_version(tx)

@@ -35,6 +35,7 @@ from erp_core.metadata.sync import (
     _sync_in_transaction,
     _validate_entity,
     _validate_views,
+    check_open_to_accounts,
 )
 
 __all__ = [
@@ -128,6 +129,7 @@ def load_kernel_metadata(
         ),
         repo_root=root,
     )
+    check_open_to_accounts(entities, permission_rows)
     return ModuleMetadata(
         module=KERNEL_NAME,
         version=_kernel_version(),

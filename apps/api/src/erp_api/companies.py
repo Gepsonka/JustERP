@@ -13,8 +13,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
-
-from erp_api.access import ADMIN_ROLES
+from erp_core.permissions import ADMIN_ROLES
 
 
 def parse_company_id(company_id: str) -> UUID:

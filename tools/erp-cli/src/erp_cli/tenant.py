@@ -179,7 +179,9 @@ def _auth_request_until_answered(
             time.sleep(SIGN_IN_PAUSE_SECONDS)
 
 
-def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str:
+def _create_auth_user(base_url: str, key: str, email: str, password: str | None) -> str:
+    """Create an identity user; without a password nobody can sign in with it."""
+    credential = {} if password is None else {"password": password, "email_verified": True}
     # The id is chosen here, so that the service recognises a repeated request
     # and answers it with the account the first one made. It is new: whoever has
     # it was made by this call, and no account that existed before can have it.
@@ -190,7 +192,7 @@ def _create_auth_user(base_url: str, key: str, email: str, password: str) -> str
             key,
             "POST",
             "/users",
-            {"id": chosen_id, "email": email, "password": password, "email_verified": True},
+            {"id": chosen_id, "email": email, **credential},
         )
     except _NoAnswerError:
         # A request may have made the account, or half of it, all the same. It

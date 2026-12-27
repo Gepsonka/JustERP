@@ -259,11 +259,21 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
     await create_identity_user(
         admin, service_user_id, f"ratelimit33-svc-{service_user_id.hex}@test.example"
     )
-    await admin.execute(
-        "INSERT INTO core.service_account (tenant_id, auth_user_id, enabled, scopes)"
-        " VALUES ($1, $2, TRUE, '{t99.read}')",
+    account_id = await admin.fetchval(
+        "INSERT INTO core.service_account (tenant_id, auth_user_id, name, granted_by)"
+        " VALUES ($1, $2, 'Shop', $3) RETURNING id",
         tenant_id,
         service_user_id,
+        first["user_id"],
+    )
+    secret_id = await admin.fetchval(
+        "INSERT INTO core.service_account_secret"
+        " (tenant_id, account_id, secret_hash, hint, created_by)"
+        " VALUES ($1, $2, $3, 'abcd', $4) RETURNING id",
+        tenant_id,
+        account_id,
+        service_user_id.hex * 2,
+        first["user_id"],
     )
 
     def _claims(user_id: UUID, principal_type: str) -> dict[str, Any]:
@@ -278,7 +288,10 @@ async def verified_tenants() -> AsyncIterator[dict[str, Any]]:
     tokens = {
         "tok-first": _claims(first["user_id"], "user"),
         "tok-second": _claims(second["user_id"], "user"),
-        "tok-service": _claims(service_user_id, "service"),
+        "tok-service": {
+            **_claims(service_user_id, "service"),
+            "secret_id": str(secret_id),
+        },
     }
     previous = deps._verifier
     configure_verifier(cast("JwtVerifier", _StubVerifier(tokens)))
@@ -322,7 +335,7 @@ def _verified_app(**overrides: Any) -> FastAPI:
 
 
 async def _authed_get(app: FastAPI, token: str) -> httpx.Response:
-    return await _get(app, "/api/v1/meta/navigation", headers={"authorization": f"Bearer {token}"})
+    return await _get(app, "/api/v1/me", headers={"authorization": f"Bearer {token}"})
 
 
 @pytest.mark.db

@@ -17,9 +17,15 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookContext
 from erp_core.kernel.validation import validate_kernel_document
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
-from erp_core.metadata.workflows import place_in_workflow
+from erp_core.metadata.workflows import place_in_workflow, workflow_needs_a_person
 from erp_core.modules.features import FeaturesView
-from erp_core.permissions import can, forbidden, share_allows, writable_fields
+from erp_core.permissions import (
+    can,
+    fillable_fields,
+    forbidden,
+    share_allows,
+    writable_fields,
+)
 from erp_core.services import ServiceRegistry
 from erp_core.settings import (
     get_settings_model,
@@ -106,6 +112,7 @@ def _workflow_edit_check(
     body: Mapping[str, Any],
     *,
     roles: tuple[str, ...] | list[str],
+    for_account: bool = False,
 ) -> None:
     """Enforce per-state edit rights on the write path (§16).
 
@@ -134,6 +141,8 @@ def _workflow_edit_check(
     if edit_roles is not None:
         allowed = {str(role) for role in edit_roles}
         if allowed.isdisjoint(set(roles)):
+            if for_account:
+                raise workflow_needs_a_person(entity_key)
             raise errors.PermissionDenied(
                 f"State {current_state!r} of {entity_key} is editable"
                 f" only by {sorted(allowed) or 'nobody (transitions only)'}"
@@ -502,7 +511,7 @@ async def create_document(
         entity_key,
         values,
         writable=set(
-            writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
+            fillable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
         ),
         known={name for name, _ in levels},
     )
@@ -691,7 +700,14 @@ async def patch_document(
     _require_parent_entity(bundle, entity_key, "patch")
     current = await read_document(engine, entity_key, document_id)
     await _ensure_action_allowed(engine, grants, bundle, document_id, "write")
-    _workflow_edit_check(entity_key, compiled, current, body, roles=engine.roles)
+    _workflow_edit_check(
+        entity_key,
+        compiled,
+        current,
+        body,
+        roles=engine.roles,
+        for_account=engine.account is not None,
+    )
     status = int(current["docstatus"])
     if status == 2:
         raise errors.ValidationError(

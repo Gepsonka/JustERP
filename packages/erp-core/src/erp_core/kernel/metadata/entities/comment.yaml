@@ -3,6 +3,7 @@ entity: Comment
 module: core
 table: core.comment
 label: Comment
+people_only: true
 submittable: false
 naming:
   series: COMM-.#####

@@ -300,6 +300,26 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/access/user-permissions/{permission_id}": (
         "test_access_routes_are_tenant_scoped",
     ),
+    "GET /api/v1/access/service-accounts": ("test_service_accounts_are_tenant_scoped",),
+    "POST /api/v1/access/service-accounts": ("test_service_accounts_are_tenant_scoped",),
+    "GET /api/v1/access/service-accounts/record-types": (
+        "test_service_accounts_are_tenant_scoped",
+    ),
+    "GET /api/v1/access/service-accounts/{account_id}": (
+        "test_service_accounts_are_tenant_scoped",
+    ),
+    "PATCH /api/v1/access/service-accounts/{account_id}": (
+        "test_service_accounts_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/access/service-accounts/{account_id}": (
+        "test_service_accounts_are_tenant_scoped",
+    ),
+    "POST /api/v1/access/service-accounts/{account_id}/secrets": (
+        "test_service_accounts_are_tenant_scoped",
+    ),
+    "DELETE /api/v1/access/service-accounts/{account_id}/secrets/{secret_id}": (
+        "test_service_accounts_are_tenant_scoped",
+    ),
     "GET /api/v1/access/matrix": ("test_access_routes_are_tenant_scoped",),
     "PUT /api/v1/access/matrix/cells": ("test_access_routes_are_tenant_scoped",),
     "DELETE /api/v1/access/matrix/cells": ("test_access_routes_are_tenant_scoped",),
@@ -3473,5 +3493,74 @@ async def test_frontend_bundle_serving_is_installed_only(
     finally:
         try:
             await _unpublish_scratch_bundle(admin, "t99")
+        finally:
+            await admin.close()
+
+
+class _IdentityAdminClient(_FakeAdminClient):
+    """Like the fake, but the identities exist: a service account needs one."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.identities: list[UUID] = []
+
+    async def create_user(
+        self, email: str, *, password: str | None = None, email_verified: bool = False
+    ) -> str:
+        admin = await _admin()
+        try:
+            self.identities.append(uuid.uuid4())
+            await create_identity_user(admin, self.identities[-1], email)
+        finally:
+            await admin.close()
+        return str(self.identities[-1])
+
+
+async def test_service_accounts_are_tenant_scoped(seed: dict[str, Any]) -> None:
+    """An administrator of B neither sees nor changes an account of A (issue #412)."""
+    client = _IdentityAdminClient()
+    set_admin_client(client)
+    base = "/api/v1/access/service-accounts"
+    app_a, app_b = _app_for(seed["tenant_a"]), _app_for(seed["tenant_b"])
+    scopes = [{"entity": COMPANY, "actions": ["read"]}]
+    try:
+        types = await _request(app_a, "GET", f"{base}/record-types")
+        assert COMPANY in {item["entity"] for item in types.json()["items"]}, types.text
+        created = await _request(app_a, "POST", base, json={"name": "Shop", "scopes": scopes})
+        assert created.status_code == 201, created.text
+        account = f"{base}/{created.json()['id']}"
+        issued = await _request(app_a, "POST", f"{account}/secrets", json={})
+        assert issued.status_code == 201, issued.text
+        secret = f"{account}/secrets/{issued.json()['id']}"
+
+        assert (await _request(app_b, "GET", base)).json() == {"items": []}
+        for method, path, body in (
+            ("GET", account, None),
+            ("PATCH", account, {"version": 1, "enabled": False}),
+            ("POST", f"{account}/secrets", {}),
+            ("DELETE", secret, None),
+            ("DELETE", account, None),
+        ):
+            refused = await _request(app_b, method, path, json=body)
+            assert refused.status_code == 404, (method, path, refused.text)
+        # The name is free in B: A's account doesn't show there either.
+        same = await _request(app_b, "POST", base, json={"name": "Shop"})
+        assert same.status_code == 201, same.text
+
+        unchanged = (await _request(app_a, "GET", account)).json()
+        assert unchanged["enabled"] is True
+        assert [item["id"] for item in unchanged["secrets"]] == [issued.json()["id"]]
+        assert (await _request(app_a, "DELETE", secret)).status_code == 204
+        assert (await _request(app_a, "DELETE", account)).status_code == 204
+    finally:
+        set_admin_client(None)
+        admin = await _admin()
+        try:
+            for tenant in seed.values():
+                await admin.execute(
+                    "DELETE FROM core.service_account WHERE tenant_id = $1", tenant["tenant_id"]
+                )
+            for identity in client.identities:
+                await delete_identity_user(admin, identity)
         finally:
             await admin.close()

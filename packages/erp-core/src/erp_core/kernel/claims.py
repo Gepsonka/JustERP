@@ -4,9 +4,10 @@ The sign-in service asks for them (the engine's internal endpoint,
 ``erp_api.internal``) whenever it mints an access token. Since issue #362 the
 sidecar no longer reads the main database, so the rules live here:
 
-* a service account (``core.service_account.auth_user_id``) gets its tenant,
-  ``principal_type`` ``service``, its scopes and ``platform_admin`` false;
-  whether it is enabled is checked by the API on every request, not here;
+* the identity of a service account gets no claims here (``None``). Its tokens
+  are made from a secret alone
+  (:func:`erp_core.kernel.account_admin.secret_claims`), so a session of that
+  identity, should one ever exist, is worth nothing;
 * a person's tenant is the stored active tenant while they still hold a
   role there, else the tenant of their most recently granted role (ties:
   the lowest tenant id);
@@ -25,20 +26,17 @@ from uuid import UUID
 __all__ = ["token_claims"]
 
 
-async def token_claims(connection: Any, user_id: UUID | None) -> dict[str, Any]:
-    """The access-token claims of ``user_id`` (a plain main-database connection)."""
+async def token_claims(connection: Any, user_id: UUID | None) -> dict[str, Any] | None:
+    """The access-token claims of a person (a plain main-database connection).
+
+    ``None`` for the identity of a service account, deleted ones included.
+    """
     if user_id is None:
         return {}
-    service = await connection.fetchrow(
-        "SELECT tenant_id, scopes FROM core.service_account WHERE auth_user_id = $1", user_id
-    )
-    if service is not None:
-        return {
-            "tenant_id": str(service["tenant_id"]),
-            "principal_type": "service",
-            "scopes": list(service["scopes"] or []),
-            "platform_admin": False,
-        }
+    if await connection.fetchval(
+        "SELECT 1 FROM core.service_account WHERE auth_user_id = $1", user_id
+    ):
+        return None
     tenant_id = await connection.fetchval(
         "SELECT CASE WHEN EXISTS ("
         "   SELECT 1 FROM core.user_role m"

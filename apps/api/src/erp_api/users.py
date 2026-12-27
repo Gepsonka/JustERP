@@ -44,6 +44,7 @@ from erp_core.deps import (
     TransactionContext,
     bearer_scheme,
     get_verifier,
+    service_account_refused,
 )
 from erp_core.identity import get_identity_directory
 from erp_core.kernel.access_guards import lock_admin_roles
@@ -215,6 +216,8 @@ async def get_verified_claims(
             detail="Invalid or expired token",
             headers={"WWW-Authenticate": "Bearer"},
         ) from exc
+    if claims.get("principal_type") == "service":
+        raise service_account_refused()
     subject = claims.get("sub")
     email = claims.get("email")
     if not isinstance(subject, str) or not subject:
