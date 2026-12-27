@@ -8,7 +8,7 @@ slower work belongs in an async event handler).
 
 Events (``ARCHITECTURE.md`` section 10.3, in lifecycle order)::
 
-    before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+    before_validate -> validate -> lock_sources -> before_insert -> [INSERT] -> after_insert
     before_transition (every workflow step, before its condition)
     before_submit -> on_submit
     before_cancel -> on_cancel
@@ -20,7 +20,9 @@ controller uses for its methods; the ``before_*`` / ``after_*`` events only
 run registered hooks. ``before_transition`` only refuses: it runs before the
 row is locked, so it writes and emits nothing, and ``doc`` describes the step
 (``transition``, ``from_state``, ``to_state``, ``docstatus`` afterwards), not
-the document. :func:`HookRegistry.dispatch` runs the controller
+the document. ``lock_sources`` only locks: it takes the rows that new documents
+depend on, given in ``ctx.new_rows``, and may run once for all documents that a
+request creates, so ``doc`` is ``None``. :func:`HookRegistry.dispatch` runs the controller
 method first (when the controller defines one for the event) and then the
 registered hooks, so owner invariants hold before extensions react.
 
@@ -98,6 +100,7 @@ __all__ = [
 HookEvent = Literal[
     "before_validate",
     "validate",
+    "lock_sources",
     "before_insert",
     "after_insert",
     "before_update",
@@ -114,6 +117,7 @@ HookEvent = Literal[
 HOOK_EVENTS: Final[tuple[str, ...]] = (
     "before_validate",
     "validate",
+    "lock_sources",
     "before_insert",
     "after_insert",
     "before_update",
@@ -185,9 +189,11 @@ class HookContext(Protocol):
     def new_rows(self) -> Mapping[str, Sequence[Mapping[str, Any]]]:
         """On a create, the rows the new document gets, by table field.
 
-        ``before_insert`` can lock what they refer to: the document takes its
-        number after it. They are read-only copies. Empty otherwise; an
-        amendment copies its rows after the insert.
+        ``lock_sources`` locks what they refer to, in one fixed order such as
+        by id: the document takes its number after it. When a request creates
+        several documents, it first runs with the rows of all of them. They
+        are read-only copies. Empty otherwise; an amendment copies its rows
+        after the insert.
         """
         ...
 

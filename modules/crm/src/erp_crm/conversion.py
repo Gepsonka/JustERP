@@ -13,16 +13,20 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.outbox import emit_event
 from erp_core.sdk import (
+    NOW,
     EngineHandle,
+    Table,
     create_document,
     ensure_document_right,
     patch_document,
     read_document,
+    update,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,6 +34,16 @@ CUSTOMER = "crm.Customer"
 CONTACT = "crm.Contact"
 LEAD = "crm.Lead"
 OPPORTUNITY = "crm.Opportunity"
+LEAD_TABLE: Final = Table(
+    "crm.lead",
+    columns=(
+        "converted_customer",
+        "converted_contact",
+        "converted_opportunity",
+        "modified_at",
+        "version",
+    ),
+)
 
 __all__ = [
     "CONTACT",
@@ -91,6 +105,43 @@ class ConvertLeadResponse(BaseModel):
     )
     contact: ConvertedRef | None = Field(
         default=None, description="The created contact (unless opted out)"
+    )
+
+
+async def _link_created(
+    engine: EngineHandle, lead: dict[str, Any], made: dict[str, str | None]
+) -> None:
+    """Store on the converted lead which records it became.
+
+    The fields are read-only for people and the API, so they do not go through
+    the document, and its event does not name them: receivers get one for this
+    write too, with the final version.
+    """
+    lead_id = UUID(str(lead["id"]))
+    linked = await update(
+        engine.tx.connection,
+        LEAD_TABLE,
+        lead_id,
+        {
+            **{name: None if value is None else UUID(value) for name, value in made.items()},
+            "modified_at": NOW,
+        },
+        tenant_id=engine.tenant_id,
+    )
+    if linked is None:
+        raise errors.NotFound(f"Unknown {LEAD} document {lead_id}")
+    await emit_event(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        event_type=f"{LEAD}.updated",
+        entity_key=LEAD,
+        document_id=lead_id,
+        payload={
+            "values": {"status": lead["status"], **made},
+            "docstatus": lead["docstatus"],
+            "actor": str(engine.user_id),
+            "version": linked["version"],
+        },
     )
 
 
@@ -211,13 +262,14 @@ async def convert_lead_documents(
         ),
     )
 
+    # First, because it refuses a lead that somebody changed in the meantime.
     stamped = await patch_document(
+        engine, LEAD, lead_id, {"version": lead["version"], "status": "Qualified"}
+    )
+    await _link_created(
         engine,
-        LEAD,
-        lead_id,
+        stamped,
         {
-            "version": lead["version"],
-            "status": "Qualified",
             "converted_customer": customer["id"] if customer is not None else None,
             "converted_contact": contact["id"] if contact is not None else None,
             "converted_opportunity": opportunity["id"],

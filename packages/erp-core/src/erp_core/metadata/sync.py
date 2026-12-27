@@ -56,6 +56,7 @@ from erp_core.metadata.indexes import (
     release_field_index,
 )
 from erp_core.metadata.line_fields import line_field_problems
+from erp_core.metadata.patches import FILE_FIELD_TYPES
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import ADMIN_ROLES, RIGHTS, ROW_RIGHTS
 
@@ -299,6 +300,12 @@ def _validate_entity(data: dict[str, Any], schema: dict[str, Any], source: str) 
                 raise MetadataValidationError(
                     f"{source}: fields[{index}].{required!r} must be a non-empty string"
                 )
+        if item["type"] in FILE_FIELD_TYPES and bool(data.get("is_child", False)):
+            raise MetadataValidationError(
+                f"{source}: fields[{index}] ({item['name']}) type {item['type']!r} is not"
+                " possible in a child entity: files belong to a document, not to one of its"
+                " rows. Put the field on the parent entity"
+            )
         if item.get("type") == "table":
             target = item.get("target")
             if not isinstance(target, str) or not target.strip():

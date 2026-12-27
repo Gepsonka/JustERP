@@ -63,7 +63,7 @@ In lifecycle order for a create plus submit (update, cancel and delete
 follow the same before → main → after pattern for their own pairs):
 
 ```
-before_validate -> validate -> before_insert -> [INSERT] -> after_insert
+before_validate -> validate -> lock_sources -> before_insert -> [INSERT] -> after_insert
 before_transition (every workflow step, before its condition)
 before_submit -> on_submit
 before_cancel -> on_cancel
@@ -142,11 +142,9 @@ commit. If an `after_insert` hook then waits for a row that another create
 holds, while that create waits for the number, neither can go on, and
 Postgres cancels one of them.
 
-So lock the rows a new document depends on in `before_insert`. Its own rows
-are not stored yet at that point, but on a create `ctx.new_rows` (since SDK
-1.11.0) has read-only copies of them by table field. An amendment needs no number from the
-series: its name is the original's with a suffix, and `ctx.new_rows` is
-empty.
+So lock the rows a new document depends on in `lock_sources` (since SDK
+1.15.0). Its own rows are not stored yet at that point, but `ctx.new_rows` has
+read-only copies of them by table field:
 
 ```python
 async def lock_orders(doc, ctx):
@@ -154,6 +152,25 @@ async def lock_orders(doc, ctx):
     lines = {row["order_line"] for row in rows if row.get("order_line")}
     await lock_order_lines(ctx, sorted(lines))
 ```
+
+A request may create several documents, such as a bulk create or an import. The
+hook then runs once more before the first of them, with the rows of all of
+them, and the engine locks all their gap-free series right after it. Otherwise
+the second document would wait for a row while the first one's number is locked.
+Therefore:
+
+- `doc` is always `None`. Only lock; change, check or refuse nothing here.
+- Lock in one fixed order, for example by id, and rows of several tables always
+  table by table.
+- A document may still be refused after the hook ran, and its links may not be
+  checked yet.
+
+An amendment needs no number from the series: its name is the original's with a
+suffix. The hook does not run for it, and `ctx.new_rows` is empty.
+
+A module route that creates several documents of one entity calls
+`lock_new_documents(engine, entity, documents)` from `erp_core.sdk` before the
+first `create_document`, with the same values.
 
 ## Rules
 
