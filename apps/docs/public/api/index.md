@@ -93,6 +93,32 @@ back for the next page; an invalid or expired cursor is `400`. Totals
 are intentionally absent — count with the aggregate endpoint when you
 need one.
 
+## Aggregates
+
+`GET /api/v1/resource/{entity}/aggregate?group_by=status&measure=sum&field=grand_total`
+groups the documents you may read and answers `{groups, total}`. Measures are
+`count`, `sum`, `avg`, `min` and `max`. `limit` (10, at most 50) counts groups; the
+rest is one more group, `__other__`, except by date.
+
+Amounts are never added up across currencies. When the field is an amount that names
+its currency, there is one entry in `groups` per key and currency, each with a
+`currency` (`null` for documents without one). `totals` has the measure per currency,
+and `total` is `null` when there is more than one:
+
+```json
+{
+  "groups": [
+    { "key": "Submitted", "label": "Submitted", "currency": "HUF", "value": 90000 },
+    { "key": "Submitted", "label": "Submitted", "currency": "EUR", "value": 7 }
+  ],
+  "total": null,
+  "totals": [
+    { "currency": "HUF", "value": 90000 },
+    { "currency": "EUR", "value": 7 }
+  ]
+}
+```
+
 ## Optimistic locking and 409
 
 Every write of an existing document requires its current `version`.

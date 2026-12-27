@@ -17,8 +17,10 @@ export interface FieldOptions {
   precision?: number;
   /** ISO currency code for currency widgets (e.g. `USD`). */
   currency?: string;
-  /** Document field holding the ISO currency code. */
+  /** Field holding the ISO currency code; `parent.<field>` in a row: a field of its document. */
   currency_field?: string;
+  /** Every amount is in the company's own currency. */
+  company_currency?: boolean;
   /** Currency widgets: a price per unit, shown with every stored decimal place. */
   unit_price?: boolean;
   /** Check widget presentation: `"checkbox"` (default) or `"switch"`. */

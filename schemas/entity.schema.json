@@ -279,6 +279,14 @@
               "unit_price": {
                 "type": "boolean",
                 "description": "Type 'currency': a price per unit. Shows every stored decimal place, at least as many as the currency has, where an amount is rounded to the currency's."
+              },
+              "currency_field": {
+                "type": "string",
+                "description": "Types 'currency' and 'decimal': the field that holds the currency code of this amount. A field of the same entity, or for the rows of a child entity 'parent.<field>', a field of the document that holds them. Reports add up amounts per currency with it. An amount that names none, and is not 'company_currency', has an unknown currency."
+              },
+              "company_currency": {
+                "type": "boolean",
+                "description": "Types 'currency' and 'decimal': every value is in the company's own currency, whatever the document's is. Excludes 'currency_field'."
               }
             }
           },

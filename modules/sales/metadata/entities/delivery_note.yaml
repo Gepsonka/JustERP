@@ -69,19 +69,23 @@ fields:
   - name: subtotal
     type: currency
     label: Subtotal
+    options: { currency_field: currency_code }
     in_list_view: true
 
   - name: discount_total
     type: currency
     label: Discount total
+    options: { currency_field: currency_code }
 
   - name: tax_total
     type: currency
     label: Tax total
+    options: { currency_field: currency_code }
 
   - name: grand_total
     type: currency
     label: Grand total
+    options: { currency_field: currency_code }
     in_list_view: true
 
   - name: notes
