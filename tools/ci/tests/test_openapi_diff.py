@@ -13,6 +13,7 @@ import json
 import sys
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -326,13 +327,13 @@ def test_target_gate_requires_bump_for_that_target(tmp_path: Path) -> None:
 # ---------------------------------------------------------------------------
 
 _KERNEL = "kernel"
-Contract = dict[str, dict[str, object]]
+Contract = dict[str, dict[str, Any]]
 
 
 def _contract() -> Contract:
     """Kernel and two modules; each has a path and a schema, one schema is in two."""
 
-    def one(name: str, version: str, *shared: str) -> dict[str, object]:
+    def one(name: str, version: str, *shared: str) -> dict[str, Any]:
         schemas = [name.title(), *shared]
         return _doc(
             paths={f"/{name}": {"get": _op()}},
@@ -348,7 +349,7 @@ def _contract() -> Contract:
 
 
 def _raised(contract: Contract, module: str, version: str) -> None:
-    contract[module]["info"]["version"] = version  # type: ignore[index]
+    contract[module]["info"]["version"] = version
 
 
 def _without_path(contract: Contract, owner: str) -> None:
@@ -358,7 +359,7 @@ def _without_path(contract: Contract, owner: str) -> None:
 def _changed_schema(contract: Contract, name: str) -> None:
     """The field ``old`` is gone, wherever the schema is."""
     for document in contract.values():
-        schemas = document["components"]["schemas"]  # type: ignore[index]
+        schemas = document["components"]["schemas"]
         if name in schemas:
             schemas[name] = _schema({"new": {"type": "string"}})
 
@@ -374,9 +375,9 @@ def _merged_gate(tmp_path: Path, base: Contract, head: Contract) -> int:
         for owner, document in contract.items():
             name = "kernel.v1.json" if owner == _KERNEL else f"modules/{owner}.json"
             _write(folder, name, document)
-            paths |= document["paths"]  # type: ignore[operator]
-            schemas |= document["components"]["schemas"]  # type: ignore[index]
-        version = contract[_KERNEL]["info"]["version"]  # type: ignore[index]
+            paths |= document["paths"]
+            schemas |= document["components"]["schemas"]
+        version = contract[_KERNEL]["info"]["version"]
         merged = _write(folder, "openapi.v1.json", _doc(paths, schemas, version))
         arguments += [f"--{side}", str(merged), f"--{side}-snapshots", str(folder)]
     return int(diff_tool.main(arguments))
@@ -403,18 +404,18 @@ def test_a_break_in_a_module_without_a_raised_version_fails(tmp_path: Path, vers
     assert _merged_gate(tmp_path, _contract(), head) == 1
 
 
-def test_a_raised_module_version_does_not_allow_a_break_in_the_kernel(tmp_path: Path) -> None:
-    for number, change in enumerate(
-        (
-            lambda contract: _without_path(contract, _KERNEL),
-            lambda contract: _changed_schema(contract, "Kernel"),
-        )
-    ):
-        head = _contract()
-        change(head)
-        _raised(head, "sales", "0.2.0")
-        _raised(head, "payments", "1.0.0")
-        assert _merged_gate(tmp_path / str(number), _contract(), head) == 1
+@pytest.mark.parametrize("part", ["path", "schema"])
+def test_a_raised_module_version_does_not_allow_a_break_in_the_kernel(
+    tmp_path: Path, part: str
+) -> None:
+    head = _contract()
+    if part == "path":
+        _without_path(head, _KERNEL)
+    else:
+        _changed_schema(head, "Kernel")
+    _raised(head, "sales", "0.2.0")
+    _raised(head, "payments", "1.0.0")
+    assert _merged_gate(tmp_path, _contract(), head) == 1
 
 
 @pytest.mark.parametrize("shared", ["Job", "Made"])
@@ -436,9 +437,9 @@ def test_who_has_a_schema_is_asked_of_both_states(tmp_path: Path, change: str) -
     if change == "taken over":  # the kernel gives it up to the module
         base[_KERNEL]["components"]["schemas"]["Sales"] = base["sales"]["components"][
             "schemas"
-        ].pop("Sales")  # type: ignore[index]
+        ].pop("Sales")
     else:
-        head["payments"]["components"]["schemas"]["Sales"] = {}  # type: ignore[index]
+        head["payments"]["components"]["schemas"]["Sales"] = {}
     _changed_schema(head, "Sales")
     assert _merged_gate(tmp_path, base, head) == 1
 

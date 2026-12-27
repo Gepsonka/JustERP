@@ -427,7 +427,7 @@ async def test_real_numbers_and_dates_do_not_depend_on_the_setting(
 @pytest.mark.db
 async def test_texts_in_a_workbook_follow_the_setting(shop: Any) -> None:
     app, db = shop
-    rows = [
+    rows: list[list[Any]] = [
         ["Widget name", "Price", "Day"],
         ["A", "1234,56", "2026. 04. 03."],
         ["B", 1234.56, None],
@@ -633,7 +633,7 @@ async def test_amounts_of_an_export_alone_are_never_ambiguous(shop: Any) -> None
 async def test_a_corrected_error_report_is_read_the_same_way(shop: Any) -> None:
     """The report has the numbers of a workbook as the person writes them."""
     app, db = shop
-    rows = [
+    rows: list[list[Any]] = [
         ["Widget name", "Price", "Status"],
         ["A", 1.234, "Bogus"],
         ["B", "5,25", "Bogus"],
