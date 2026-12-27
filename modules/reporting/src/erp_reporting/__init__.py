@@ -40,11 +40,13 @@ class ReportingModule(Module):
         """Mount the API router, expose the jobs, provide the features."""
         from erp_reporting import jobs as _jobs
         from erp_reporting.api import router
+        from erp_reporting.my_files import ReportFiles
         from erp_reporting.service import DASHBOARD, check_widget_reports, forget_files
 
         ctx.routers.add(router)
         ctx.hooks.register(DASHBOARD, "validate", check_widget_reports)
         ctx.jobs.load(_jobs)
+        ctx.files.provide(ReportFiles())
         ctx.features.provide("reporting.builder")
         ctx.features.provide("reporting.query")
         ctx.features.provide("reporting.dashboards")

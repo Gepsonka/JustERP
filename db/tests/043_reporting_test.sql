@@ -49,9 +49,8 @@ select throws_ok(
 -- Engine writes (constraints; tenant scoping is the engine's job).
 insert into reporting.report (tenant_id, name, title, kind, entity_key, definition)
   values ('43434343-4343-4343-4343-434343434343', 'RPT-T43', 'T43 widgets', 'builder', 't43.Widget', '{}');
-insert into reporting.report_run (tenant_id, name, entity_key, kind, format, report_id, definition,
-                                  expires_at)
-  select '43434343-4343-4343-4343-434343434343', 'RPTR-T43', 't43.Widget', 'run', 'csv', id, '{}', now()
+insert into reporting.report_run (tenant_id, name, entity_key, kind, format, report_id, expires_at)
+  select '43434343-4343-4343-4343-434343434343', 'RPTR-T43', 't43.Widget', 'run', 'csv', id, now()
     from reporting.report where tenant_id = '43434343-4343-4343-4343-434343434343';
 insert into reporting.dashboard (tenant_id, name, title, layout)
   values ('43434343-4343-4343-4343-434343434343', 'DSH-T43', 'T43 boards', '{"widgets": []}');

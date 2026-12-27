@@ -204,7 +204,7 @@ ROUTES = [
         f"POST {API}/runs",
         _run_of_a_filter,
         holds=("json.definition.filters.value[]",),
-        keeps="reporting.report_run",
+        keeps="reporting.run_content",
     ),
     Attack(f"GET {API}/runs/{{run_id}}", _get_run),
     Attack(
@@ -213,7 +213,7 @@ ROUTES = [
         done=lambda body: body["status"] == "pending",
     ),
     Attack(f"GET {API}/runs/{{run_id}}/download", _get_run),
-    Attack(f"GET {API}/runs/{{run_id}}/download", _file_of_a_filter, keeps="reporting.report_run"),
+    Attack(f"GET {API}/runs/{{run_id}}/download", _file_of_a_filter, keeps="reporting.run_content"),
     Attack(f"GET {API}/runs/{{run_id}}/download", _unfinished_run, status=frozenset({404})),
     Attack(
         f"POST {API}/run/builder",

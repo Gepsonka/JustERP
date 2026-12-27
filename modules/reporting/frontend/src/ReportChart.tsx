@@ -4,6 +4,7 @@
  * included), never a bespoke SVG. Ungrouped payloads aggregate locally
  * to a single total for number cards; charts need a group by.
  */
+import { useI18n } from "@justerp/engine";
 import {
   BarChartCard,
   Card,
@@ -27,14 +28,28 @@ export function ReportChart({
   kind: ReportChartKind;
   title: string;
 }): JSX.Element | null {
+  const { t } = useI18n();
   const data = toChartData(payload);
   if (data.length === 0) return null;
   if (kind === "pie") {
     return <DonutChartCard title={title} data={data} />;
   }
   if (kind === "line") {
-    // The sum of all older periods is no point in time.
-    return <LineChartCard title={title} data={data.filter((item) => item.other !== true)} />;
+    // The sum of all older periods is no point in time, so it is said in words.
+    const other = payload.groups?.find((group) => group.other === true);
+    return (
+      <LineChartCard
+        title={title}
+        data={data.map((item) => ({ ...item, drawn: item.other !== true }))}
+        description={
+          other === undefined
+            ? undefined
+            : t(payload.bucket ? "reporting.chart.older" : "reporting.chart.others", {
+                count: other.records ?? 0,
+              })
+        }
+      />
+    );
   }
   return <BarChartCard title={title} data={data} />;
 }

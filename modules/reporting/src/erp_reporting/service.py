@@ -26,9 +26,19 @@ from typing import Any, cast
 from uuid import UUID
 
 from erp_core import errors
-from erp_core.i18n import format_integer
-from erp_core.sdk import NOW, In, Lt, Ne, Table, insert, update, update_where
-from erp_core.sdk.files import wait_for_files
+from erp_core.sdk import (
+    NOW,
+    In,
+    Lt,
+    Ne,
+    Table,
+    delete_where,
+    insert,
+    update,
+    update_where,
+    upsert,
+)
+from erp_core.sdk.files import MY_FILES_PAGE, wait_for_files
 
 from erp_reporting import access as _access
 from erp_reporting import builder as _builder
@@ -40,7 +50,8 @@ from erp_reporting.exports import (
     render_csv,
     render_xlsx,
 )
-from erp_reporting.groups import report_text
+from erp_reporting.failures import FAILED
+from erp_reporting.groups import cut_off_text, report_text
 from erp_reporting.sources import (
     ReportSource,
     check_allowed_roles,
@@ -78,6 +89,10 @@ RUN_NAMING_SERIES = "RPTR-.#####"
 #: How long a run and its file can be downloaded.
 RUN_RETENTION = timedelta(days=7)
 
+#: After this a waiting run is given up. The attempts take minutes; the rest
+#: is for a queue that is behind or a worker that was down.
+WAIT_MINUTES = 30
+
 RUN_TABLE = Table(
     "reporting.report_run",
     columns=(
@@ -90,14 +105,10 @@ RUN_TABLE = Table(
         "status",
         "requested_by",
         "language",
-        "params",
-        "definition",
-        "shown",
         "result_key",
         "result_size",
         "total_rows",
         "found_rows",
-        "error",
         "expires_at",
         "finished_at",
         "file_gone_at",
@@ -107,10 +118,18 @@ RUN_TABLE = Table(
     ),
 )
 
+#: What a run was asked for and what its file shows. Not on the run: the change
+#: history of an entity keeps every value for ever, this one is deleted.
+RUN_CONTENT = Table(
+    "reporting.run_content",
+    columns=("run_id", "params", "definition", "shown", "failure"),
+    key=("run_id",),
+)
+
 
 @dataclass(frozen=True, slots=True)
 class RunState:
-    """One ``reporting.report_run`` row as the worker sees it."""
+    """One report run as the worker sees it."""
 
     id: UUID
     tenant_id: UUID
@@ -137,15 +156,7 @@ class RenderedRun:
     found_rows: int
 
 
-def _row_to_run(row: Any) -> RunState:
-    import json as _json
-
-    params = row["params"]
-    definition = row["definition"]
-    if isinstance(params, str):
-        params = _json.loads(params)
-    if isinstance(definition, str):
-        definition = _json.loads(definition)
+def _row_to_run(row: Any, *, params: dict[str, Any], definition: dict[str, Any]) -> RunState:
     return RunState(
         id=UUID(str(row["id"])),
         tenant_id=UUID(str(row["tenant_id"])),
@@ -154,8 +165,8 @@ def _row_to_run(row: Any) -> RunState:
         report_id=UUID(str(row["report_id"])) if row["report_id"] is not None else None,
         query_name=row["query_name"],
         entity_key=str(row["entity_key"] or ""),
-        params=dict(params or {}),
-        definition=dict(definition or {}),
+        params=params,
+        definition=definition,
         requested_by=UUID(str(row["requested_by"])) if row["requested_by"] else None,
         language=str(row["language"]),
     )
@@ -313,12 +324,10 @@ async def run_dashboard_widgets(
     Every widget runs inside its own savepoint: a database error in one
     widget rolls back only that widget, never its siblings.
     """
-    import json as _json
-
     check_dashboard_visible(engine, dashboard)
     layout = dashboard.get("layout") or {}
     if isinstance(layout, str):
-        layout = _json.loads(layout)
+        layout = json.loads(layout)
     rendered: list[dict[str, Any]] = []
     for widget in validate_dashboard_layout(layout):
         try:
@@ -417,8 +426,6 @@ async def create_run(
         definition=definition,
     )
     await _access.require_export(engine, source)
-    import json as _json
-
     from erp_core.naming import allocate_name
 
     row = await insert(
@@ -436,9 +443,17 @@ async def create_run(
             # The record API shows a run to its owner.
             "owner_id": engine.user_id,
             "language": language,
-            "params": _json.dumps(params or {}),
-            "definition": _json.dumps(definition or {}),
             "expires_at": datetime.now(UTC) + RUN_RETENTION,
+        },
+        tenant_id=engine.tenant_id,
+    )
+    await insert(
+        engine.tx.connection,
+        RUN_CONTENT,
+        {
+            "run_id": row["id"],
+            "params": json.dumps(params or {}),
+            "definition": json.dumps(definition or {}),
         },
         tenant_id=engine.tenant_id,
     )
@@ -450,7 +465,7 @@ async def create_run(
         entity_key=RUN,
         document_id=UUID(str(row["id"])),
     )
-    return _row_to_run(row)
+    return _row_to_run(row, params=params or {}, definition=definition or {})
 
 
 async def claim_run(connection: Any, *, run_id: UUID, tenant_id: UUID) -> RunState | None:
@@ -465,7 +480,16 @@ async def claim_run(connection: Any, *, run_id: UUID, tenant_id: UUID) -> RunSta
     )
     if row is None:
         return None
-    return _row_to_run(row)
+    content = await connection.fetchrow(
+        "SELECT params, definition FROM reporting.run_content WHERE tenant_id = $1 AND run_id = $2",
+        tenant_id,
+        run_id,
+    )
+    return _row_to_run(
+        row,
+        params=json.loads(content["params"]) if content else {},
+        definition=json.loads(content["definition"]) if content else {},
+    )
 
 
 async def finish_run(
@@ -484,8 +508,7 @@ async def finish_run(
     ``shown`` is what the file shows (:func:`erp_reporting.access.shown_by`),
     compared with the caller's rights when it is fetched.
     """
-    import json as _json
-
+    await _add_content(connection, run_id, {"shown": json.dumps(shown)}, tenant_id=tenant_id)
     await update(
         connection,
         RUN_TABLE,
@@ -496,7 +519,6 @@ async def finish_run(
             "result_size": result_size,
             "total_rows": total_rows,
             "found_rows": found_rows,
-            "shown": _json.dumps(shown),
             "finished_at": NOW,
             "modified_at": NOW,
         },
@@ -504,13 +526,49 @@ async def finish_run(
     )
 
 
-async def fail_run(connection: Any, *, run_id: UUID, tenant_id: UUID, error: str) -> None:
-    """Mark a run ``failed`` with the cause (the status poll surfaces it)."""
+async def fail_run(
+    connection: Any, *, run_id: UUID, tenant_id: UUID, failure: dict[str, Any]
+) -> None:
+    """Mark a run ``failed`` with the cause (:func:`erp_reporting.failures.failure_of`)."""
+    content = {"failure": json.dumps(failure)}
+    await _add_content(connection, run_id, content, tenant_id=tenant_id)
     await update(
         connection,
         RUN_TABLE,
         run_id,
-        {"status": "failed", "error": error[:2000], "finished_at": NOW, "modified_at": NOW},
+        {"status": "failed", "finished_at": NOW, "modified_at": NOW},
+        tenant_id=tenant_id,
+    )
+
+
+async def end_overdue(connection: Any, *, tenant_id: UUID) -> int:
+    """Fail the runs that waited longer than :data:`WAIT_MINUTES`; return how many.
+
+    An attempt that is cut off, by a timeout or because the worker died, is
+    rolled back and cannot write down that it failed. The run a worker is busy
+    with is left alone.
+    """
+    rows = await connection.fetch(
+        "SELECT id FROM reporting.report_run"
+        " WHERE tenant_id = $1 AND status IN ('pending', 'running')"
+        " AND created_at <= now() - make_interval(mins => $2) FOR UPDATE SKIP LOCKED",
+        tenant_id,
+        WAIT_MINUTES,
+    )
+    for row in rows:
+        await fail_run(connection, run_id=row["id"], tenant_id=tenant_id, failure={"code": FAILED})
+    return len(rows)
+
+
+async def _add_content(
+    connection: Any, run_id: UUID, values: dict[str, Any], *, tenant_id: UUID
+) -> None:
+    await upsert(
+        connection,
+        RUN_CONTENT,
+        {"run_id": run_id, **values},
+        conflict=["run_id"],
+        update=list(values),
         tenant_id=tenant_id,
     )
 
@@ -530,16 +588,19 @@ async def forget_runs(connection: Any, *, tenant_id: UUID, overdue_only: bool) -
         RUN_TABLE,
         {
             "status": "expired",
-            "params": "{}",
-            "definition": "{}",
-            "shown": "{}",
-            "error": None,
             "expires_at": NOW,
             "modified_at": NOW,
         },
         where,
         tenant_id=tenant_id,
     )
+    if forgotten:
+        await delete_where(
+            connection,
+            RUN_CONTENT,
+            {"run_id": In([row["id"] for row in forgotten])},
+            tenant_id=tenant_id,
+        )
     return len(forgotten)
 
 
@@ -614,6 +675,9 @@ async def _payload_for(
 
 async def source_of(engine: Any, claimed: RunState) -> ReportSource:
     """What a claimed run executes, as its requester finds it now."""
+    if not (claimed.report_id or claimed.query_name or claimed.definition):
+        # The run lost it with the saved report.
+        raise errors.NotFound(f"The report of run {claimed.id} was deleted")
     return await resolve_source(
         engine,
         report_id=claimed.report_id,
@@ -631,7 +695,9 @@ async def execute_run_payload(
         engine, source, claimed.params, language=claimed.language, bounds=_builder.FILE
     )
     if not payload.get("columns") or "rows" not in payload:  # Never an empty file.
-        raise errors.ValidationError(report_text("reporting.runs.no_table", claimed.language))
+        raise errors.ValidationError(
+            report_text("reporting.runs.no_table", "en"), code="reporting.runs.no_table"
+        )
     columns = [str(column["name"]) for column in payload["columns"]]
     rows = list(payload["rows"])
     # The records left out of a grouped report are in its line "Other".
@@ -704,7 +770,7 @@ def _json_ready(value: Any) -> Any:
 async def notify_run_done(features_holder: Any, claimed: RunState, rendered: RenderedRun) -> None:
     """Notify the requester through ``notifications.send`` (skip when absent).
 
-    The message links to the run, not to the file: the download checks the
+    The message links to "My files", not to the file: the download checks the
     rights of whoever fetches it. A refused message is logged: the report is finished and stays so.
     """
     features = features_holder.features
@@ -714,12 +780,7 @@ async def notify_run_done(features_holder: Any, claimed: RunState, rendered: Ren
     language = claimed.language
     message = report_text("reporting.runs.notice.message", language, format=claimed.format.upper())
     if rendered.found_rows > rendered.total_rows:
-        cut = report_text(
-            "reporting.runs.notice.cut_off",
-            language,
-            shown=format_integer(rendered.total_rows, locale=language),
-            total=format_integer(rendered.found_rows, locale=language),
-        )
+        cut = cut_off_text(rendered.total_rows, rendered.found_rows, language)
         message = f"{message} {cut}"
     try:
         await features.call(
@@ -734,8 +795,7 @@ async def notify_run_done(features_holder: Any, claimed: RunState, rendered: Ren
             },
             recipients=recipients,
             channels=["in_app"],
-            link_entity=RUN,
-            link_id=claimed.id,
+            link_page=MY_FILES_PAGE,
             fallback="skip",
         )
     except errors.DomainError as exc:

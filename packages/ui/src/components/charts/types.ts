@@ -10,11 +10,24 @@
 export interface ChartDatum {
   key: string | null;
   label: string;
-  value: number;
+  /** `null` for a group without a value: a dash in the data table, nothing to draw. */
+  value: number | null;
   /** The exact value as text, for the data table: `value` rounds large amounts. */
   text?: string;
   /** True only for the folded tail group (`key` `"__other__"`). */
   other?: boolean;
+  /** False keeps a group out of the drawing; the table and the total have it. */
+  drawn?: boolean;
+}
+
+/** A group the chart draws. */
+export interface DrawnDatum extends ChartDatum {
+  value: number;
+}
+
+/** The groups to draw; the others are in the data table only. */
+export function drawnData(data: ChartDatum[]): DrawnDatum[] {
+  return data.filter((item): item is DrawnDatum => item.value !== null && item.drawn !== false);
 }
 
 /** Value formats with the project's number/currency rules. */
@@ -58,9 +71,10 @@ export function summarizeChartData(
   format: ChartValueFormat = "number",
   options: FormatValueOptions = {},
 ): string {
-  const largest = [...data].sort((a, b) => b.value - a.value)[0];
+  const valued = drawnData(data.map((item) => ({ ...item, drawn: true })));
+  const largest = valued.sort((a, b) => b.value - a.value)[0];
   if (largest === undefined) return `${title}. No data.`;
-  const total = data.reduce((sum, item) => sum + item.value, 0);
+  const total = valued.reduce((sum, item) => sum + item.value, 0);
   const groups = `${data.length} ${data.length === 1 ? "group" : "groups"}`;
   return (
     `${title}. ${groups}, total ${formatChartValue(total, format, options)}. ` +

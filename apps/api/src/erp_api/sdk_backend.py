@@ -18,11 +18,18 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequenc
 from typing import Any, cast, override
 from uuid import UUID
 
-from erp_core.db import EngineTransaction
+from erp_core import errors
+from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.deps import RequestContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import FilterField
-from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_field, resolve_label
+from erp_core.i18n.metadata_labels import (
+    label_catalogs,
+    label_path_for_field,
+    label_path_for_option,
+    resolve_label,
+    select_choices,
+)
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionBundle, forbidden_document
@@ -532,23 +539,76 @@ class ApiEngineBackend(EngineBackend):
             user_id=engine.user_id,
             accept_language=request.headers.get("accept-language"),
         )
-        overrides = await i18n.fetch_string_overrides(
-            engine.tx.connection,
-            tenant_id=engine.tenant_id,
-            entity_key=entity_key,
-            language=language,
-        )
-        catalogs = label_catalogs(entity_key, language)
+        name = await _labeller(engine, entity_key, language)
         return {
-            field.name: resolve_label(
-                label_path_for_field(entity_key, field.name),
-                field.label,
-                language=language,
-                catalogs=catalogs,
-                overrides=overrides,
-            )
+            field.name: name(label_path_for_field(entity_key, field.name), field.label)
             for field in compiled.fields
         }
+
+    # -- texts for a person --------------------------------------------------------
+    @override
+    async def reader_language(
+        self,
+        connection: EngineConnection,
+        *,
+        tenant_id: UUID,
+        user_id: UUID,
+        accept_language: str | None,
+    ) -> str:
+        return await i18n.resolve_request_language(
+            connection, tenant_id=tenant_id, user_id=user_id, accept_language=accept_language
+        )
+
+    @override
+    async def choice_labels(
+        self, engine: EngineHandle, entity_key: str, *, language: str
+    ) -> dict[str, dict[str, str]]:
+        compiled, _ = await get_compiled_entity(
+            engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
+        )
+        name = await _labeller(engine, entity_key, language)
+        return {
+            field.name: {
+                choice: name(label_path_for_option(entity_key, field.name, choice), choice)
+                for choice in select_choices(field.options)
+            }
+            for field in compiled.fields
+            if field.type == "select"
+        }
+
+    @override
+    def explain(self, exc: errors.DomainError, *, language: str) -> list[dict[str, str]]:
+        entries = i18n.localize_field_errors(
+            getattr(exc, "field_errors", None), language=language, params=exc.params
+        )
+        if not entries:
+            return [{"field": "", "message": i18n.localize_detail(exc, language=language)}]
+        # An entry without a code of its own is English; the error's code says it better.
+        whole = i18n.localize_detail(exc, language=language) if exc.code else None
+        return [
+            {
+                "field": entry.get("field", ""),
+                "message": entry["message"] if whole is None or entry.get("code") else whole,
+            }
+            for entry in entries
+        ]
+
+
+async def _labeller(
+    engine: EngineHandle, entity_key: str, language: str
+) -> Callable[[str, str], str]:
+    """What looks up ``(label path, compiled text)``, the tenant's own names first."""
+    overrides = await i18n.fetch_string_overrides(
+        engine.tx.connection, tenant_id=engine.tenant_id, entity_key=entity_key, language=language
+    )
+    catalogs = label_catalogs(entity_key, language)
+
+    def name(path: str, default: str) -> str:
+        return resolve_label(
+            path, default, language=language, catalogs=catalogs, overrides=overrides
+        )
+
+    return name
 
 
 class ApiIntegrationHost:

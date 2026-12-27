@@ -92,6 +92,17 @@
             ],
             "title": "Link Id"
           },
+          "link_page": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Page"
+          },
           "read_at": {
             "anyOf": [
               {

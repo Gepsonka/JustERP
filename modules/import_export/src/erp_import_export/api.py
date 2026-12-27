@@ -12,7 +12,8 @@ confirmed mapping through the single write path. Export is
 ``POST /export/{entity}`` (columns, the list's current filters and
 ordering, format, row cap) with a ``.../{job}/download`` finish.
 A job and its files are there for the requester (or a Tenant Admin);
-everyone else reads the id as 404 (:mod:`erp_import_export.access`).
+everyone else, and whoever names another record type, reads the id as 404
+(:mod:`erp_import_export.access`).
 """
 
 from __future__ import annotations
@@ -25,11 +26,13 @@ from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import field_labels, json_body
+from erp_core.sdk.language import choice_labels, reader_language
 from fastapi import Depends, File, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
 from fastapi.routing import APIRouter
 
 from erp_import_export import limits, service
+from erp_import_export.mapping import Reader
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
 #: §10.6): authentication, tenant scoping, rate limits and the per-tenant
@@ -45,6 +48,21 @@ def _engine(
     ctx: CurrentContext, tx: TransactionContext, registries: EngineRegistries
 ) -> EngineHandle:
     return EngineHandle.for_request(ctx, tx, registries)
+
+
+async def _reader(request: Request, engine: EngineHandle, entity: str) -> Reader:
+    """The caller, with the words of their screens for ``entity``."""
+    language = await reader_language(
+        engine.tx.connection,
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        accept_language=request.headers.get("accept-language"),
+    )
+    return Reader(
+        language=language,
+        labels=await field_labels(request, engine, entity),
+        choices=await choice_labels(engine, entity, language=language),
+    )
 
 
 # ---------------------------------------------------------------------------
@@ -75,7 +93,7 @@ async def preview_import_file(
         entity,
         file.filename or "upload.csv",
         bytes(data),
-        labels=await field_labels(request, engine, entity),
+        reader=await _reader(request, engine, entity),
     )
     return JSONResponse(status_code=201, content=preview)
 
@@ -86,7 +104,10 @@ async def preview_import_file(
         400: {"description": "Bad mapping, options, or the import already ran"},
         403: {"description": "The caller may no longer create or change these records"},
         404: {"description": "Unknown import"},
-        409: {"description": "A row conflicts (atomic import), or data is being anonymized"},
+        409: {
+            "description": "A row conflicts (atomic import), the import is running already,"
+            " or data is being anonymized"
+        },
     },
 )
 async def run_import_job(
@@ -98,7 +119,6 @@ async def run_import_job(
     registries: RegistriesContext,
 ) -> JSONResponse:
     """Run the confirmed import through the single write path (§20)."""
-    del entity  # the job row carries the entity key; the path keeps URLs stable
     body = await json_body(request)
     column_mapping = body.get("column_mapping")
     if not isinstance(column_mapping, dict):
@@ -115,7 +135,9 @@ async def run_import_job(
     engine = _engine(ctx, tx, registries)
     result = await service.run_import(
         engine,
+        entity,
         job_id,
+        reader=await _reader(request, engine, entity),
         column_mapping={
             str(k): (str(v) if v is not None else None) for k, v in column_mapping.items()
         },
@@ -143,9 +165,10 @@ async def import_job_status(
 
     ``available`` says whether the caller can download its error report now.
     """
-    del entity
     engine = _engine(ctx, tx, registries)
-    return JSONResponse(content=await service.job_status(engine, job_id, kind="import"))
+    return JSONResponse(
+        content=await service.job_status(engine, job_id, kind="import", entity_key=entity)
+    )
 
 
 @router.get(
@@ -160,9 +183,10 @@ async def import_error_report(
     registries: RegistriesContext,
 ) -> Response:
     """Download the failed-rows CSV (original values plus row/field/message)."""
-    del entity
     engine = _engine(ctx, tx, registries)
-    name, content_type, data = await service.download_result(engine, job_id, kind="import")
+    name, content_type, data = await service.download_result(
+        engine, job_id, kind="import", entity_key=entity
+    )
     return Response(
         content=data,
         media_type=content_type,
@@ -254,9 +278,10 @@ async def export_job_status(
     ``available`` says whether the caller can download the file now: not once
     it expired, or shows something they may not have any more.
     """
-    del entity
     engine = _engine(ctx, tx, registries)
-    return JSONResponse(content=await service.job_status(engine, job_id, kind="export"))
+    return JSONResponse(
+        content=await service.job_status(engine, job_id, kind="export", entity_key=entity)
+    )
 
 
 @router.get(
@@ -275,9 +300,10 @@ async def export_download(
 
     Whoever may not export or read everything in it any more gets a 404.
     """
-    del entity
     engine = _engine(ctx, tx, registries)
-    name, content_type, data = await service.download_result(engine, job_id, kind="export")
+    name, content_type, data = await service.download_result(
+        engine, job_id, kind="export", entity_key=entity
+    )
     return Response(
         content=data,
         media_type=content_type,
