@@ -51,9 +51,71 @@ class Address(Entity):
   column differs from the field: `column=Stored(default=0)`) and `LineOf`. An index is an
   `Index("ix_…", "status", descending("due_date"), expression("lower(code)"))`.
 
-Your editor completes the options, and mypy finds wrong ones. Loading checks
-them again and names the file, the line and the field. The
+Your editor completes the options of a field, and mypy finds wrong ones there. It does not
+find a misspelt option of the class (`titel_field`), nor a field name in a text that
+no field has (`title_field = "adress"`). Loading the definitions finds both, and names the
+file, the line and the field. The
 [reference](definition.md#entities) explains each option.
+
+## From the class to the table
+
+A new or changed definition needs a migration. Write it, read it and commit it with the
+definition:
+
+```bash
+uv run erp db revision crm -m address   # writes modules/crm/migrations/0002_address.sql
+uv run erp db check                     # definitions and migrations say the same
+uv run erp modules upgrade crm
+```
+
+`erp db check` also loads every definition, so it is the quickest way to see a mistake.
+
+## Rows and ledgers
+
+The rows of a document are an entity of their own, marked with `is_child`. The document
+holds them in a `Rows` field:
+
+```python
+# definitions/inspection_reading.py
+from erp_core.definitions import Data, Decimal, Entity
+
+
+class InspectionReading(Entity):
+    table = "quality.inspection_reading"
+    is_child = True
+
+    parameter = Data(required=True, in_grid=True)
+    reading = Decimal(in_grid=True)
+```
+
+```python
+# definitions/inspection.py
+from erp_core.definitions import Date, Entity, Rows
+
+
+class Inspection(Entity):
+    table = "quality.inspection"
+    submittable = True
+
+    inspected_on = Date(required=True)
+    readings = Rows("quality.InspectionReading", required=True)
+```
+
+A [ledger](ledgers.md) is an entity whose entries are never changed. The engine keeps the
+balance of each combination of its dimensions:
+
+```python
+# definitions/defect_entry.py
+from erp_core.definitions import Entity, Int, Ledger, Link
+
+
+class DefectEntry(Entity):
+    table = "quality.defect_entry"
+    ledger = Ledger(dimensions=["inspection"], amounts=["defects"])
+
+    inspection = Link("quality.Inspection", required=True)
+    defects = Int(required=True)
+```
 
 ## Columns no user sees
 
@@ -113,9 +175,10 @@ forms and the API is [not implemented yet](../extensions/index.md#entity-and-vie
 
 A definition file may import `erp_core.definitions` and its neighbours
 (`from .customer import KINDS`). It holds classes, plain values and comprehensions
-over values in the same file. Conditions, functions, builtins and every other
-import are refused when the file is loaded, because a definition must be the same
-on every machine. Logic belongs in [hooks and controllers](../extensions/index.md).
+over values in the same file. Everything else is refused when the file is loaded, because a
+definition must be the same on every machine: conditions, functions, builtins, every other
+import (also of a subfolder), names that are given twice, and anything but text and
+numbers in an f-string. Logic belongs in [hooks and controllers](../extensions/index.md).
 
 ## A module that still has YAML
 

@@ -209,7 +209,11 @@ def declares_ledger(module: Path) -> bool:
     """
     declared = [
         *((path, r"^ledger:") for path in module.glob("metadata/entities/*.yaml")),
-        *((path, r"^    ledger = Ledger\(") for path in module.glob("src/*/definitions/*.py")),
+        *(
+            (path, r"^    ledger = Ledger\(")
+            for package in ("src", "backend/src")
+            for path in module.glob(f"{package}/*/definitions/*.py")
+        ),
     ]
     return any(re.search(pattern, path.read_text(), re.MULTILINE) for path, pattern in declared)
 

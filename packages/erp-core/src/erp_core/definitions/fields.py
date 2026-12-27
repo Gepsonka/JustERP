@@ -12,6 +12,7 @@ from typing import Annotated, Any, ClassVar, Final, Unpack, override
 from pydantic import Field as Rule
 
 from erp_core.definitions.options import (
+    MAX_LABEL,
     AmountArgs,
     AmountOptions,
     CheckArgs,
@@ -83,7 +84,10 @@ class Field(Part):
     @override
     def _keys(cls) -> dict[str, Any]:
         # `None` is only for the constructor: in the data the key is not there.
-        return {**super()._keys(), "label": Annotated[str, Rule(min_length=1)]}
+        return {
+            **super()._keys(),
+            "label": Annotated[str, Rule(min_length=1, max_length=MAX_LABEL)],
+        }
 
 
 class Text(Field):

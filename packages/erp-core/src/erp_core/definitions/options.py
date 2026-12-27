@@ -16,6 +16,8 @@ from pydantic import Discriminator, JsonValue, Tag
 from pydantic import Field as Rule
 
 __all__ = [
+    "MAX_LABEL",
+    "MAX_PARTS",
     "NAME_PATTERN",
     "AmountArgs",
     "AmountOptions",
@@ -54,7 +56,14 @@ __all__ = [
     "Tree",
 ]
 
-NAME_PATTERN: Final = r"^[a-z][a-z0-9_]*$"
+#: No underscore at the end: the class attribute gets one where the name is taken.
+NAME_PATTERN: Final = r"^[a-z]([a-z0-9_]*[a-z0-9])?$"
+
+#: The most fields, columns, checks or indexes of one definition. Postgres has at
+#: most 1,600 columns in a table, and nobody fills in a form with 500 fields.
+MAX_PARTS: Final = 500
+#: The longest label.
+MAX_LABEL: Final = 200
 
 #: The name of a field or column.
 type Name = Annotated[str, Rule(pattern=NAME_PATTERN, max_length=63)]
@@ -284,7 +293,10 @@ class FieldArgs(FieldOptions, total=False):
 
     label: Annotated[
         str | None,
-        Rule(description="Shown to users; derived from the field's name when left out"),
+        Rule(
+            max_length=MAX_LABEL,
+            description="Shown to users; derived from the field's name when left out",
+        ),
     ]
     description: str
     required: bool
@@ -351,7 +363,7 @@ class CheckArgs(FieldArgs, total=False):
 
 
 class TextDefaultArgs(FieldArgs, total=False):
-    """A field whose default is written as text: a choice, a date, ``today``."""
+    """A field whose default is written as text: a choice or a date (``2026-12-31``)."""
 
     default: str
 

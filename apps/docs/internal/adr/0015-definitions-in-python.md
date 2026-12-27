@@ -29,17 +29,22 @@ to exist as data.
    `meta.*`. `from_json` and `to_json` lose nothing, and an option that is
    written as `False` differs from one that is not written.
    `erp_core.definitions.source` writes the JSON back as the Python file a
-   person would write, formatted. Definitions made in the app use the same
-   three classes.
+   person would write, formatted, and reads that file again before anybody gets it.
+   Definitions made in the app use the same
+   three classes. Data from outside is limited (1 MB, 50,000 values, 32 levels, 500
+   fields) and may hold nothing that JSON, Postgres or a file cannot; every mistake is
+   a `DefinitionError` that names its place.
 3. **An option is declared once**, as a key of a typed dict in
    `erp_core.definitions.options`. mypy takes the keyword arguments of `Link(...)`
    from it, the check at run time its rules, and forms and editors their JSON Schema.
    Rules between the parts of an entity (a ledger dimension must be a field) stay in
-   `metadata/sync.py` and work on the data, wherever it comes from.
+   `metadata/sync.py` and work on the data, wherever it comes from. Those that need
+   nothing but the definition itself (names that are there twice, a title that is no
+   field, a default that does not fit) are in `erp_core.definitions.contradictions`.
 4. **A definition file only describes.** It may import `erp_core.definitions`
    and its neighbours, and holds classes, plain values, comprehensions over
    values in the file and calls of the definition classes. A condition, a function, a
-   builtin or another import is refused, by the loader for every module and by
+   builtin, a name that is given twice or another import is refused, by the loader for every module and by
    `tools/ci/check_definitions.py` for this repository. So the same file gives the
    same definition on every machine.
 5. **One loader** (`erp_core.definitions.loader`) reads

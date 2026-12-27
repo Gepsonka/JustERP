@@ -24,6 +24,11 @@ class Index:
         self._text = frozen_text({"name": name, "columns": list(columns), **options})
 
     @property
+    def name(self) -> str:
+        """Its name in the database."""
+        return str(self.data["name"])
+
+    @property
     def data(self) -> dict[str, Any]:
         """What the definition holds about it."""
         return thawed(self._text)

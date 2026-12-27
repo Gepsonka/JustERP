@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import py_compile
 import subprocess
 import sys
+from importlib.machinery import ModuleSpec, SourceFileLoader
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +21,10 @@ from erp_core.definitions.loader import (
     module_folders,
 )
 from erp_core.definitions.model import Definition
+from erp_core.definitions.options import MAX_PARTS
 from erp_core.definitions.patch import EntityPatchDefinition
-from erp_core.definitions.source import python_source
+from erp_core.definitions.plain import MAX_DEPTH, MAX_TEXT, MAX_VALUES
+from erp_core.definitions.source import Note, python_source
 from erp_core.definitions.table import TableDefinition
 
 ENTITY = '''from erp_core.definitions import (
@@ -281,11 +285,32 @@ def test_the_file_of_an_entity_is_named_after_it() -> None:
         ('"crm.Customer"', '"Customer"', "SalesOrder.customer: target: "),
         ('"shop.sales_order"', '"other.sales_order"', r"must be 'shop.<name>', got 'other\."),
         ('    table = "shop.sales_order"\n', "", "SalesOrder: table: is missing"),
-        ("ck_sales_order_total", "positive", "SalesOrder: checks.0.name: must match pattern"),
-        ("class SalesOrder(Entity)", "class SalesOrder(Entity, Entity)", "duplicate base class"),
+        (
+            "ck_sales_order_total",
+            "positive",
+            r"order.py:38: SalesOrder.checks: positive: name: must match",
+        ),
+        ("class SalesOrder(Entity)", "class SalesOrder(Entity, Entity)", "has one base class"),
         ("total = Currency(", "total = Currency(5, ", "order.py:31: .*positional argument"),
         ("(\n    Check", "(\n    Chekc", "order.py:1: .* has no 'Chekc' for definitions"),
         ("    is_open", "    is_open is", "order.py:32: not valid Python"),
+        (
+            "    secret = column.Binary()",
+            "    secret = column.Binary",
+            r"order.py:35: .*Binary\(\)",
+        ),
+        ("secret = column.Binary()", "secret = column.Binary(),", "order.py:35: .*the comma"),
+        ("submittable = False", 'submittable = "no"', "order.py:23: SalesOrder: submittable"),
+        ('"ix_sales_order_open"', '"sales_order_open"', "order.py:4.: SalesOrder.indexes: sales_"),
+        ("    is_open = Check", "    description = Check", "order.py:32: .*description_"),
+        ("    from_ =", "    kind_ =", "order.py:30: SalesOrder.kind: name: 'kind' is there twice"),
+        ("    naming =", '    title_field = "totle"\n    naming =', "there is no field 'totle'"),
+        (
+            'default="Shop"',
+            'default="Fair"',
+            "SalesOrder.kind: default: must be one of the choices",
+        ),
+        ('default="a")', 'default="c")', "SalesOrder.state: default: must be one of the choices"),
     ],
 )
 def test_a_mistake_names_file_line_and_field(
@@ -329,9 +354,132 @@ def test_a_mistake_in_data_names_its_place(change: dict[str, Any], message: str)
         EntityDefinition.from_json({**ENTITY_DATA, **change}, source="app")
 
 
+# -- Data from outside ---------------------------------------------------------
+def _nested(levels: int) -> Any:
+    value: Any = 1
+    for _ in range(levels):
+        value = [value]
+    return value
+
+
+@pytest.mark.parametrize(
+    ("change", "message"),
+    [
+        (_field(type="json", default=float("nan")), r"fields/0 \(f\)/default: must be a number"),
+        (_field(type="json", default=[float("-inf")]), "default/0: must be a number, got -inf"),
+        (_field(type="json", default=10**5000), "default: is too large a number"),
+        (_field(type="json", default=_nested(MAX_DEPTH)), r"fields/0 \(f\): is nested too deeply"),
+        (_field(type="json", default=_nested(100_000)), "is nested too deeply"),
+        (_field(type="json", default=[0] * MAX_VALUES), "<root>: is too large"),
+        (_field(label="x" * MAX_TEXT), "<root>: is too large"),
+        (_field(label="x" * 201), "label: .* at most 200 characters"),
+        (_field(label="a\0"), "label: holds a character that cannot be stored"),
+        (_field(help="a"), "help: is not possible"),
+        (_field(name="\ud800"), "fields/0/name: holds a character"),
+        ({"description": "\udfff"}, "description: holds a character"),
+        ({"\ud800": 1}, "<root>: has the key .*, which cannot be stored"),
+        (_field(name="x_"), "name: must match pattern"),
+        ({"entity": "None"}, "entity: 'None' is a word of Python"),
+        ({"entity": "__name__"}, "entity: must match pattern"),
+        ({"entity": 5}, "entity: must be a valid string"),
+        ({"fields": _field()["fields"] * 2}, r"fields/1 \(f\)/name: 'f' is there twice"),
+        ({"internal_columns": [{"name": "kind", "type": "data"}]}, "'kind' is there twice"),
+        ({"checks": ENTITY_DATA["checks"] * 2}, "checks/1 .*is there twice"),
+        ({"fields": _field()["fields"] * (MAX_PARTS + 1)}, "fields: has more than 500 entries"),
+        ({"search_fields": ["name", "gone"]}, "search_fields/1: there is no field 'gone'"),
+        (_field(type="date", default="soon"), r"default: must be a day \(2026-12-31\), got 'soon'"),
+        (_field(type="datetime", default="today"), "default: must be a moment"),
+        (_field(type="time", default="25:00"), "default: must be a time"),
+        (_field(default="abc", options={"max_length": 2}), "default: must have at most 2"),
+        (
+            _field(type="multi_select", default=["b"], options={"choices": ["a"]}),
+            "default: must be one of the choices 'a'",
+        ),
+    ],
+)
+def test_data_from_outside_is_refused_with_its_place(change: dict[str, Any], message: str) -> None:
+    with pytest.raises(DefinitionError, match=message) as caught:
+        EntityDefinition.from_json({**ENTITY_DATA, **change}, source="app")
+    str(caught.value).encode()
+
+
+@pytest.mark.parametrize("data", [None, [], "x", 5, {}, {1: 2}, {"fields": {"a": 1}}])
+def test_data_of_another_shape_is_refused(data: Any) -> None:
+    for kind in (EntityDefinition, TableDefinition, EntityPatchDefinition):
+        with pytest.raises(DefinitionError):
+            kind.from_json(data, source="app")
+
+
+def test_a_number_without_end_in_a_file_names_its_field(tmp_path: Path) -> None:
+    text = ENTITY.replace("    Link,", "    Json,\n    Link,").replace(
+        "    is_open =", "    extra = Json(default=1e999)\n    is_open ="
+    )
+    with pytest.raises(DefinitionError, match=r"order.py:33: SalesOrder.extra: default: must be a"):
+        _load(tmp_path, order=text)
+
+
+def test_defaults_that_fit_are_accepted() -> None:
+    fitting = [("date", "2026-12-31"), ("datetime", "2026-12-31T08:00:00Z"), ("time", "08:00")]
+    fields = [{"name": f"a_{kind}", "type": kind, "default": value} for kind, value in fitting]
+    data = {**ENTITY_DATA, "fields": fields, "title_field": "name", "search_fields": ["a_date"]}
+    assert EntityDefinition.from_json(data).to_json() == data
+
+
 def test_an_empty_patch_is_refused() -> None:
     with pytest.raises(DefinitionError, match="adds no field and changes none"):
         EntityPatchDefinition.from_json({"target": "crm.Customer"}, source="app")
+
+
+# -- The source of what the app made -------------------------------------------
+@pytest.mark.parametrize("name", ["Entity", "Data", "Attachment", "Index", "column", "Ledger"])
+def test_an_entity_may_be_called_like_a_class_of_the_definitions(name: str) -> None:
+    definition = EntityDefinition.from_json({**ENTITY_DATA, "entity": name}, source="app")
+    assert f"\nclass {name}(" in python_source(definition)  # which reads its result back
+
+
+@pytest.mark.parametrize("name", ["column", "descending", "expression", "class", "table", "none"])
+def test_a_field_may_be_called_like_a_name_of_the_file(tmp_path: Path, name: str) -> None:
+    fields = [*_field(name=name)["fields"], {"name": "kind", "type": "data"}]
+    data = {**ENTITY_DATA, "fields": fields}
+    definition = EntityDefinition.from_json(data, source="app")
+    [loaded] = _load(tmp_path, order=python_source(definition)).entities
+    assert loaded.definition == definition
+
+
+@pytest.mark.parametrize("table", ["none", "_1a", "true", "table"])
+def test_the_class_of_any_table_has_a_valid_name(table: str) -> None:
+    data = {**TABLE_DATA, "table": f"shop.{table}"}
+    assert f'table = "shop.{table}"' in python_source(TableDefinition.from_json(data))
+
+
+def test_a_long_word_of_a_description_stays_whole(tmp_path: Path) -> None:
+    description = f"See https://example.com/{'a-b/' * 40} for more"
+    test_any_table_description_survives(tmp_path, description)
+
+
+def test_empty_blocks_are_not_written() -> None:
+    data = {**ENTITY_DATA, **_field(options={}), "checks": [], "indexes": []}
+    source = python_source(EntityDefinition.from_json(data))
+    assert "checks" not in source
+
+
+@pytest.mark.parametrize("name", ["A(Table):\n    pass\nimport os\nclass B", "None", "_A", "a b"])
+def test_the_name_of_a_class_cannot_be_code(name: str) -> None:
+    with pytest.raises(DefinitionError, match="cannot be the name of a class"):
+        python_source(TableDefinition.from_json(TABLE_DATA), name=name)
+
+
+@pytest.mark.parametrize("line_break", ["\n", "\r", "\r\n", "\u2028", "\x0c"])
+def test_a_comment_cannot_become_code(line_break: str) -> None:
+    text = f"first{line_break}import os"
+    notes = {
+        ("fields", "customer"): Note(above=(text,), after=text),
+        ("fields", "is_open"): Note(after=text),
+        (): Note(above=(text, 'the """ end')),
+    }
+    source = python_source(EntityDefinition.from_json(ENTITY_DATA), notes=notes)
+    assert "\nimport os" not in source
+    assert "    # import os" in source
 
 
 # -- Files ---------------------------------------------------------------------
@@ -343,8 +491,61 @@ def test_files_share_values_and_mixins_are_refused(tmp_path: Path) -> None:
     )
     [found] = _load(tmp_path, shared=shared, a=using).entities
     assert found.definition.to_json()["fields"][0]["options"] == {"choices": ["a", "b"]}
-    with pytest.raises(DefinitionError, match="base class must come from the definitions"):
+    with pytest.raises(DefinitionError, match="has one base class, Entity, Table or EntityPatch"):
         _load(tmp_path, shared=shared, a=f"{using}\n\nclass B(A):\n    pass\n")
+
+
+def test_a_subfolder_is_not_run(tmp_path: Path) -> None:
+    helpers = tmp_path / "definitions" / "helpers"
+    helpers.mkdir(parents=True)
+    (helpers / "__init__.py").write_text("import os\nN = os.getcwd()\n")
+    text = PATCH.replace("\n\n\nclass", "\n\nfrom .helpers import N\n\n\nclass")
+    with pytest.raises(DefinitionError, match=r"patch.py:3: No module named .*helpers"):
+        _load(tmp_path, patch=text)
+
+
+def test_compiled_code_without_its_source_is_not_run(tmp_path: Path) -> None:
+    source = tmp_path / "shared.py"
+    source.write_text("import os\nN = os.getcwd()\n")
+    (tmp_path / "definitions").mkdir()
+    py_compile.compile(str(source), cfile=str(tmp_path / "definitions" / "shared.pyc"))
+    text = PATCH.replace("\n\n\nclass", "\n\nfrom .shared import N\n\n\nclass")
+    with pytest.raises(DefinitionError, match=r"No module named .*shared"):
+        _load(tmp_path, patch=text)
+
+
+def test_nobody_else_answers_for_a_definition_file(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Another finder, such as Python's own, would run the file unchecked."""
+    other = tmp_path / "other.py"
+    other.write_text("raise SystemExit('ran something else')\n")
+
+    class Greedy:
+        @staticmethod
+        def find_spec(name: str, path: Any, target: Any = None) -> ModuleSpec | None:
+            loader = SourceFileLoader(name, str(other))
+            return ModuleSpec(name, loader) if name.startswith("_erp_definitions") else None
+
+    monkeypatch.setattr(sys, "meta_path", [Greedy, *sys.meta_path])
+    assert len(_load(tmp_path, attempt=TABLE).tables) == 1
+
+
+@pytest.mark.parametrize("value", ["P", "[P]", "Address", "P!r", "Data"])
+def test_only_plain_values_go_into_a_text(tmp_path: Path, value: str) -> None:
+    text = (
+        "from erp_core.definitions import Data, Entity\n\nP = Data()\n\n\n"
+        'class Address(Entity):\n    table = "shop.address"\n\n'
+        f'TEXT = f"{{{value}}}"\n'
+    )
+    with pytest.raises(DefinitionError, match=r"order.py:9: only text and numbers"):
+        _load(tmp_path, order=text)
+
+
+def test_a_text_can_hold_text_and_numbers(tmp_path: Path) -> None:
+    text = PATCH.replace("tier = Data(", "tier = Data(label=f\"{'T'}{1:>3}\", ")
+    [found] = _load(tmp_path, patch=text).patches
+    assert found.definition.to_json()["add_fields"][0]["label"] == "T  1"
 
 
 def test_two_definitions_of_one_table_are_refused(tmp_path: Path) -> None:

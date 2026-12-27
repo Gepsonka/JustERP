@@ -68,7 +68,7 @@ tests = "apps/worker/tests"
 kind = "python"
 # The MCP server reads module manifests and entity metadata. Its live tests
 # import helpers of the API's suite, so mypy and the tests depend on them.
-paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "modules/*/src/*/definitions/**", "schemas/module.schema.json"]
+paths = ["apps/mcp/**", "modules/*/module.yaml", "modules/*/metadata/**", "modules/*/src/*/definitions/**", "modules/*/backend/src/*/definitions/**", "schemas/module.schema.json"]
 deps = ["erp-core", "api"]
 src = "apps/mcp"
 tests = "apps/mcp/tests"

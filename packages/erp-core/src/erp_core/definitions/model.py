@@ -21,6 +21,7 @@ from pydantic_core import ErrorDetails
 
 from erp_core.definitions import options
 from erp_core.definitions.errors import DefinitionError
+from erp_core.definitions.plain import implausible, readable
 
 __all__ = ["STRICT", "Definition", "Problem", "closed", "suggestion"]
 
@@ -30,6 +31,8 @@ STRICT: Final = ConfigDict(extra="forbid", strict=True, allow_inf_nan=False)
 type Path = tuple[str | int, ...]
 
 _NOTHING: Final = object()
+#: Postgres cuts longer names.
+_LONGEST_NAME: Final = 63
 
 
 @dataclass(frozen=True, slots=True)
@@ -93,12 +96,19 @@ class Definition(ABC):
     @classmethod
     def problems(cls, data: object) -> list[Problem]:
         """Every rule that ``data`` breaks."""
+        if found := implausible(data):
+            return [Problem(path, message) for path, message in found]
         try:
             _adapter(cls).validate_python(data)
         except ValidationError as error:
             known = {*cls.schema().__annotations__, *_option_names()}
-            return _readable(error.errors(include_url=False), data, known)
-        return []
+            return _problems_of(error.errors(include_url=False), data, known)
+        return cls.contradictions(data) if isinstance(data, dict) else []
+
+    @classmethod
+    @abstractmethod
+    def contradictions(cls, data: Mapping[str, Any]) -> list[Problem]:
+        """What does not fit together, in ``data`` whose parts are all well-formed."""
 
     @classmethod
     def json_schema(cls) -> dict[str, Any]:
@@ -112,7 +122,7 @@ def _adapter(kind: type[Definition]) -> TypeAdapter[Any]:
 
 
 # -- Messages ------------------------------------------------------------------
-def _readable(
+def _problems_of(
     errors: Iterable[ErrorDetails], data: object, known: Collection[str]
 ) -> list[Problem]:
     return [Problem(_path(error, data), _message(error, known)) for error in errors]
@@ -132,26 +142,29 @@ def _path(error: ErrorDetails, data: object) -> Path:
     return tuple(path)
 
 
+_FIXED_MESSAGES: Final = {"missing": "is missing", "union_tag_not_found": "'type' is missing"}
+
+
 def _message(error: ErrorDetails, known: Collection[str]) -> str:
     kind, value, context = error["type"], error["input"], error.get("ctx", {})
-    if kind == "missing":
-        return "is missing"
+    if kind in _FIXED_MESSAGES:
+        return _FIXED_MESSAGES[kind]
     if kind == "extra_forbidden":
         return _refused_option(error, known)
-    if kind == "union_tag_not_found":
-        return "'type' is missing"
     if kind == "union_tag_invalid":
         return f"unknown type {context['tag']!r}, must be one of {context['expected_tags']}"
     if kind == "too_short":
         return f"needs at least {context['min_length']}"
+    if kind == "too_long":
+        return f"has more than {context['max_length']} entries"
     text = error["msg"].replace("Input should be", "must be").replace("String should", "must")
-    return f"{text}, got {_shortened(value)}"
+    return f"{text}, got {readable(value)}"
 
 
 def _refused_option(error: ErrorDetails, known: Collection[str]) -> str:
     option = str(error["loc"][-1])
     if option not in known:
-        return f"unknown option{suggestion(option, known)}"
+        return f"unknown option{suggestion(option[:_LONGEST_NAME], known)}"
     # ("fields", 3, "int", "options", "currency_field"): fields have the type in the path.
     match error["loc"]:
         case (_, int(), str() as field_type, _, *_):
@@ -175,19 +188,16 @@ def _option_names() -> set[str]:
     }
 
 
-def _shortened(value: object, limit: int = 80) -> str:
-    text = repr(value)
-    return text if len(text) <= limit else f"{text[:limit]}..."
-
-
 def _data_location(path: Path, data: object) -> str:
     """``fields/3 (total)/width``: positions, with the name of what is there."""
     parts: list[str] = []
     node = data
     for part in path:
         node = _child(node, part)
-        named = isinstance(part, int) and isinstance(node, dict) and "name" in node
-        parts.append(f"{part} ({node['name']})" if named and isinstance(node, dict) else str(part))
+        name = node.get("name") if isinstance(part, int) and isinstance(node, dict) else None
+        # Only what looks like a name: the data can hold anything there.
+        is_name = isinstance(name, str) and name.isidentifier() and len(name) <= _LONGEST_NAME
+        parts.append(f"{part} ({name})" if is_name else readable(str(part))[1:-1])
     return "/".join(parts) or "<root>"
 
 
