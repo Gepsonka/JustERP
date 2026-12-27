@@ -36,6 +36,7 @@ export function ColumnTitle({ column, gridId }: { column: FieldDef; gridId: stri
         </PopoverTrigger>
         <PopoverContent
           aria-label={label}
+          collisionPadding={8}
           className={cn("w-auto max-w-[min(18rem,90vw)] p-3 text-sm", HELP_CLASSES)}
         >
           {help}

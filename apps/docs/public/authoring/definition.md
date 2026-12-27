@@ -92,6 +92,9 @@ Field flags (`_normalize_field`):
 | `column`                        | mapping | —                                                  | `{default, nullable, type}` where the database column differs from the field      |
 | `line_of`                       | mapping | —                                                  | _(data)_ the id of a line of another document: [below](#line-of-another-document) |
 
+`options.help` is a field's help text: plain text shown under the field on the
+form and, for a column of a child table's grid, behind the column's heading.
+
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
 `select`, `multi_select`, `link`, `dynamic_link`, `table`, `attachment`,
