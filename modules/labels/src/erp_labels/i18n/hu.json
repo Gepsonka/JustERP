@@ -124,7 +124,6 @@
   "labels.element.y.middle": "Eltolás lefelé (mm)",
   "labels.element.y.stretch": "Felső margó (mm)",
   "labels.element.y.top": "Távolság (mm)",
-  "labels.error.anonymizing": "A személyes adatok anonimizálása folyamatban van. Próbálja újra rövidesen.",
   "labels.error.at_least": "Legalább {limit}.",
   "labels.error.at_most": "Legfeljebb {limit}.",
   "labels.error.not_printable": "{count} címke nem nyomtatható, az első: {title}",

@@ -14,15 +14,17 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "../ui
 import { Skeleton } from "../ui/skeleton.js";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "../ui/table.js";
 import {
+  drawnData,
   formatChartValue,
   summarizeChartData,
   type ChartCardProps,
   type ChartDatum,
+  type DrawnDatum,
 } from "./types.js";
 
 export interface ChartCardShellSlots {
-  /** Rendered only when data is present and non-empty. */
-  children: (args: { data: ChartDatum[]; summaryId: string }) => React.ReactNode;
+  /** Rendered only when there is something to draw. */
+  children: (args: { data: DrawnDatum[]; summaryId: string }) => React.ReactNode;
 }
 
 /** Heading, states, summary and data table shared by every chart card. */
@@ -43,6 +45,7 @@ export function ChartCardShell({
   const summaryId = React.useId();
   const summaryText = summary ?? summarizeChartData(title, data ?? [], format, formatOptions);
   const empty = data?.length === 0;
+  const drawn = drawnData(data ?? []);
 
   return (
     <Card className={cn(className)}>
@@ -76,7 +79,7 @@ export function ChartCardShell({
           </div>
         ) : (
           <div aria-describedby={summaryId}>
-            {children({ data, summaryId })}
+            {drawn.length > 0 ? children({ data: drawn, summaryId }) : null}
             <div className="mt-2 flex justify-end">
               <Button
                 variant="ghost"
@@ -126,7 +129,9 @@ export function ChartDataTable({
               ) : null}
             </TableCell>
             <TableCell className="text-right tabular-nums">
-              {item.text ?? formatChartValue(item.value, format, formatOptions)}
+              {item.value === null
+                ? "—"
+                : (item.text ?? formatChartValue(item.value, format, formatOptions))}
             </TableCell>
           </TableRow>
         ))}

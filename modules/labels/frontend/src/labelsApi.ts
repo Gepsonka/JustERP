@@ -1,5 +1,5 @@
 /** The label routes (`/api/v1/m/labels`) and their shapes. */
-import { ApiError, callModuleRoute } from "@justerp/engine";
+import { callModuleRoute, saveLink } from "@justerp/engine";
 import type { Definition, LocalText } from "./definition.js";
 
 const API = "/api/v1/m/labels";
@@ -226,11 +226,6 @@ export function startPrint(request: PrintRequest): Promise<PrintJob> {
   return send(`${API}/jobs`, "POST", request);
 }
 
-/** Refused while an anonymization runs: nothing is wrong, only a moment too early. */
-export function isAnonymizing(error: unknown): boolean {
-  return error instanceof ApiError && error.details?.reason === "anonymizing";
-}
-
 export function getJob(id: string): Promise<PrintJob> {
   return call(`${API}/jobs/${encodeURIComponent(id)}`);
 }
@@ -246,11 +241,5 @@ export async function downloadJob(id: string): Promise<void> {
   const file = await call<{ url: string; filename: string }>(
     `${API}/jobs/${encodeURIComponent(id)}/file`,
   );
-  const anchor = document.createElement("a");
-  anchor.href = file.url;
-  anchor.download = file.filename;
-  anchor.rel = "noopener";
-  document.body.appendChild(anchor);
-  anchor.click();
-  anchor.remove();
+  saveLink(file.url, file.filename);
 }

@@ -28,7 +28,6 @@ export class Refusal {
   constructor(
     readonly status: number,
     readonly detail: string,
-    readonly details: Record<string, unknown> = {},
   ) {}
 }
 
@@ -50,12 +49,9 @@ export function serve(api: Api): Call[] {
         typeof known === "function" ? await (known as (call: Call) => unknown)(call) : known;
       const refused = answer === undefined ? new Refusal(404, `no ${call.method} ${path}`) : answer;
       if (refused instanceof Refusal) {
-        return new Response(
-          JSON.stringify({ title: "Refused", detail: refused.detail, details: refused.details }),
-          {
-            status: refused.status,
-          },
-        );
+        return new Response(JSON.stringify({ title: "Refused", detail: refused.detail }), {
+          status: refused.status,
+        });
       }
       return new Response(JSON.stringify(answer), { status: 200 });
     }),

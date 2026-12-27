@@ -9,6 +9,7 @@ columns:
   - { name: body_html, type: text }
   - { name: link_entity, type: data }
   - { name: link_id, type: uuid } # any entity: `link_entity` names it
+  - { name: link_page, type: data } # a page of the app instead of a record
   - { name: read_at, type: datetime }
   # What the content shows, by the names of the records. Once it was emptied,
   # `emptied_at` says so (erp_core.kernel.record_copies).

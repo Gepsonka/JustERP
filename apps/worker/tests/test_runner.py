@@ -976,6 +976,29 @@ async def test_scheduler_tick_enqueues_once_per_tenant(
     assert len(await seed.table_bodies("default")) == 1
 
 
+async def test_a_tenant_keeps_the_scheduled_jobs_of_a_module_it_switched_off(
+    admin: asyncpg.Connection, worker: asyncpg.Connection, seed: RunnerSeed
+) -> None:
+    """Such a job deletes files that are due, also when nobody uses the module now."""
+    tenant_id = await seed.make_real_tenant()
+    await admin.execute(
+        "INSERT INTO meta.tenant_module (tenant_id, module, state) VALUES ($1, 't', 'disabled')",
+        tenant_id,
+    )
+    jobs, schedules = JobRegistry(), ScheduleRegistry()
+
+    @scheduled("* * * * *", name="t.clean_up", registry=jobs, schedule_registry=schedules)
+    async def clean_up(ctx: HandlerContext) -> None:
+        return None
+
+    try:
+        now = datetime(2026, 10, 30, 12, 0, 0, tzinfo=UTC)
+        tick = await run_tick(worker, schedules, now=now, tenant_ids=[tenant_id])
+        assert tick.enqueued == 1
+    finally:
+        await admin.execute("DELETE FROM meta.tenant_module WHERE tenant_id = $1", tenant_id)
+
+
 # -- a consumer outlives every CancelledError nobody asked for (issue #399) ----------
 
 

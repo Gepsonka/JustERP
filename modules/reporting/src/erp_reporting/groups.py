@@ -5,9 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from datetime import datetime
 
-from erp_core.i18n import format_month, module_translate
+from erp_core.i18n import format_integer, format_month, module_translate
 
-__all__ = ["bucket_label", "in_order", "label", "report_text"]
+__all__ = ["bucket_label", "cut_off_text", "in_order", "label", "report_text"]
 
 
 def report_text(key: str, language: str, **values: str) -> str:
@@ -15,13 +15,26 @@ def report_text(key: str, language: str, **values: str) -> str:
     return module_translate("reporting", key, language=language, args=values)
 
 
-def label(field_type: str, key: str | None, link_names: Mapping[str, str], language: str) -> str:
-    """What a group is called; a linked record the reader may not see keeps its id."""
+def cut_off_text(shown: int, found: int, language: str) -> str:
+    """What a file says that does not have all records."""
+    return report_text(
+        "reporting.runs.notice.cut_off",
+        language,
+        shown=format_integer(shown, locale=language),
+        total=format_integer(found, locale=language),
+    )
+
+
+def label(field_type: str, key: str | None, names: Mapping[str, str], language: str) -> str:
+    """What a group is called; ``names`` has the linked records or the choices.
+
+    A linked record the reader may not see keeps its id.
+    """
     if key is None:
         return report_text("reporting.groups.not_set", language)
     if field_type == "check" and key in ("true", "false"):
         return report_text(f"reporting.groups.{'yes' if key == 'true' else 'no'}", language)
-    return link_names.get(key, key)
+    return names.get(key, key)
 
 
 def bucket_label(start: datetime, bucket: str, language: str) -> str:

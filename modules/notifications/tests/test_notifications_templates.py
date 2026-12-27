@@ -121,6 +121,7 @@ def test_defaults_cover_all_shipped_keys() -> None:
         "admin_warning",
         "comment_mentioned",
         "file_ready",
+        "print_batch_done",
     }
 
 

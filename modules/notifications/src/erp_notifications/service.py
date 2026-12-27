@@ -105,6 +105,7 @@ NOTIFICATION: Final = Table(
         "body_html",
         "link_entity",
         "link_id",
+        "link_page",
         "read_at",
         "records",
         "emptied_at",
@@ -139,6 +140,9 @@ keeps_copies(NOTIFICATION_EMAIL, instead={**_NO_TEXT, "last_error": None})
 _LINK_ENTITY_RE: Final[str] = r"^[A-Za-z][\w.]*$"
 
 _LINK_ENTITY_PATTERN: Final[_re.Pattern[str]] = _re.compile(_LINK_ENTITY_RE)
+
+#: ``link_page`` is followed as it is, so it can only be a path inside the app.
+_LINK_PAGE_PATTERN: Final[_re.Pattern[str]] = _re.compile(r"(/[A-Za-z0-9_.-]+)+")
 
 
 class NotifyResult:
@@ -340,6 +344,7 @@ async def notify(
     channels: Sequence[str] | None = None,
     link_entity: str | None = None,
     link_id: Any | None = None,
+    link_page: str | None = None,
     records: Sequence[str] | None = None,
 ) -> NotifyResult:
     """Create notifications for tenant members (issue #54).
@@ -349,7 +354,8 @@ async def notify(
     required. At most :data:`MAX_RECIPIENTS_PER_CALL` recipients per
     call. In-app rows are created in this transaction; email rows are
     queued with a ``notifications.send_email`` job each, sent later by
-    the worker. ``link_id`` accepts any UUID-like value.
+    the worker. ``link_id`` accepts any UUID-like value. ``link_page`` leads
+    to a page of the app (such as ``/app/files``) instead of a record.
 
     ``records`` names the records that the text may quote
     (``erp_core.sdk.record_name``): the text goes when one of them is
@@ -415,6 +421,11 @@ async def notify(
             f"Invalid link_entity: {entity!r} is not an entity key",
             field_errors=[{"field": "link_entity", "message": "must be an entity key"}],
         )
+    if link_page is not None and _LINK_PAGE_PATTERN.fullmatch(link_page) is None:
+        raise errors.ValidationError(
+            f"Invalid link_page: {link_page!r} is not a page of the app",
+            field_errors=[{"field": "link_page", "message": "must be a path such as /app/files"}],
+        )
     parsed_link_id: UUID | None = None
     if link_id is not None:
         try:
@@ -459,6 +470,7 @@ async def notify(
                 "body_html": body_html,
                 "link_entity": entity,
                 "link_id": parsed_link_id,
+                "link_page": link_page,
                 "records": list(records),
                 "created_at": NOW,
             }

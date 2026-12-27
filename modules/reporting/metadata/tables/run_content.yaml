@@ -1,0 +1,21 @@
+# yaml-language-server: $schema=../../../../schemas/table.schema.json
+# Apart from the run, because the change history keeps every column of a run
+# for ever. The row is deleted when the run expires or a person is anonymized.
+table: reporting.run_content
+description: What a report run was asked for and what its file shows; never audited
+primary_key: [run_id]
+columns:
+  - { name: run_id, type: uuid, required: true } # of `reporting.report_run`
+  - { name: params, type: json, default: {} }
+  - { name: definition, type: json, default: {} }
+  # The report as it was written, and the rule its rows were chosen by.
+  - { name: shown, type: json, default: {} }
+  # Why it failed, as `{code, params}`; can quote the parameters.
+  - { name: failure, type: json }
+checks:
+  - name: ck_run_content_params_object
+    expression: jsonb_typeof(params) = 'object'
+  - name: ck_run_content_definition_object
+    expression: jsonb_typeof(definition) = 'object'
+  - name: ck_run_content_shown_object
+    expression: jsonb_typeof(shown) = 'object'
