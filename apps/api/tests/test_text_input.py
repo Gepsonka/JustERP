@@ -379,16 +379,19 @@ async def test_a_small_body_nested_too_deep_is_refused(length: FastAPI) -> None:
     assert refused_field(await ask(length, "POST", "/length", content=bad)) == "body"
 
 
-async def test_a_long_name_is_not_copied_for_every_value(length: FastAPI) -> None:
-    rows = b",".join([b"{}"] * 10_000)
+async def test_a_long_name_is_not_copied_for_every_value(
+    length: FastAPI, parsed: list[int]
+) -> None:
+    rows = b",".join([b"{}"] * 490)  # about as many as are parsed
     bad = b'{"' + b"x" * 30_000 + b'":[' + rows + rb',{"a":"\u0000"}]}'
     assert len(bad) < 64 * 1024
     tracemalloc.start()
     try:
         assert refused_field(await ask(length, "POST", "/length", content=bad)) == "body"
-        assert tracemalloc.get_traced_memory()[1] < 20_000_000
+        assert tracemalloc.get_traced_memory()[1] < 5_000_000
     finally:
         tracemalloc.stop()
+    assert parsed == [len(bad)]
 
 
 async def test_the_message_is_in_the_language_of_the_reader(echo: FastAPI) -> None:
