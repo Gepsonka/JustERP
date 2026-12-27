@@ -228,6 +228,26 @@ async def test_a_default_override_of_a_link_is_checked(companies: Companies) -> 
     await _applied(a, _file(customizations=[_default(mine)]))
 
 
+async def test_a_default_that_does_not_fit_its_type_is_refused(companies: Companies) -> None:
+    a = companies.a
+    count = {"name": "x_count", "type": "int", "label": "Count", "default": "three"}
+    item = {"target": SETTINGS, "kind": "custom_field", "payload": count}
+    await _refused(a, _file(customizations=[item]), "x_count", "default")
+    override = {"field": "income_account", "property": "default", "value": 5}
+    item = {"target": SETTINGS, "kind": "property_override", "payload": override}
+    await _refused(a, _file(customizations=[item]), "income_account")
+
+
+async def test_the_default_of_a_custom_link_field_on_rows_is_checked(companies: Companies) -> None:
+    a = companies.a
+    theirs, mine = await _customer(companies.b), await _customer(a)
+    item = _field("x_for", default=theirs)
+    item["target"] = "invoicing.SalesInvoiceLine"
+    await _refused(a, _file(customizations=[item]), "x_for")
+    item["payload"]["default"] = mine
+    await _applied(a, _file(customizations=[item]))
+
+
 async def test_a_record_the_person_may_not_use_is_refused(companies: Companies) -> None:
     a = companies.a
     await _applied(a, _file(customizations=[_field("x_buyer")]))

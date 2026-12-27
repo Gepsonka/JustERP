@@ -20,6 +20,12 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
+  Label,
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
   Tabs,
   TabsContent,
   TabsList,
@@ -34,11 +40,13 @@ import {
   useDeleteCustomField,
   useUpdateCustomField,
 } from "../engine/customFields.js";
+import { useEntityMeta } from "../engine/metadata.js";
 import { keepMovedFocus } from "../views/keepMovedFocus.js";
 import { CustomFieldForm, type CustomFieldSubmit } from "./CustomFieldForm.js";
 import { FieldManager } from "./FieldManager.js";
 import { FormLayoutEditor } from "./FormLayoutEditor.js";
 import { OrphanPanel } from "./OrphanPanel.js";
+import { rowTypes } from "./rowTypes.js";
 import { WorkflowNotice } from "./WorkflowNotice.js";
 
 export interface CustomizeDialogProps {
@@ -53,7 +61,9 @@ export interface CustomizeDialogProps {
  * "Add field" hosts the create/edit form; "Fields" lists the tenant's
  * custom fields with edit and deactivate actions. Writes invalidate the
  * entity's metadata queries, so the form, list columns, and filter bar
- * pick the field up at once.
+ * pick the field up at once. A document with tables offers their row types
+ * too: a field of one is a column of its tables. Rows have no layout,
+ * overrides or workflow of their own.
  */
 export function CustomizeDialog({
   entity,
@@ -62,15 +72,20 @@ export function CustomizeDialog({
   onOpenChange,
 }: CustomizeDialogProps): JSX.Element {
   const { t } = useI18n();
-  const fieldsQuery = useCustomFields(entity);
+  const meta = useEntityMeta(entity);
+  const rows = rowTypes(meta.data?.data.fields ?? []);
+  /** Whose fields are shown: the entity, or one of its row types. */
+  const [target, setTarget] = useState(entity);
+  const ofRows = target !== entity;
+  const fieldsQuery = useCustomFields(target);
   const [tab, setTab] = useState("add");
   const [editing, setEditing] = useState<CustomField | null>(null);
   const [deleting, setDeleting] = useState<CustomField | null>(null);
   const deleteButton = useRef<HTMLButtonElement | null>(null);
-  const createField = useCreateCustomField(entity);
-  const updateField = useUpdateCustomField(entity);
-  const deleteField = useDeleteCustomField(entity);
-  const stored = useCustomFieldValues(entity, deleting?.name ?? null);
+  const createField = useCreateCustomField(target, entity);
+  const updateField = useUpdateCustomField(target, entity);
+  const deleteField = useDeleteCustomField(target, entity);
+  const stored = useCustomFieldValues(target, deleting?.name ?? null);
   const fields = fieldsQuery.data ?? [];
 
   function submit(values: CustomFieldSubmit, patch: CustomFieldPatch): Promise<unknown> {
@@ -89,6 +104,12 @@ export function CustomizeDialog({
     setTab("add");
   }
 
+  function choose(next: string): void {
+    setTarget(next);
+    setEditing(null);
+    if (tab !== "add" && tab !== "fields") setTab("add");
+  }
+
   const pending = createField.isPending || updateField.isPending;
 
   return (
@@ -105,6 +126,32 @@ export function CustomizeDialog({
             <DialogTitle>{t("custom.dialog.title", { label: entityLabel })}</DialogTitle>
             <DialogDescription>{t("custom.dialog.hint")}</DialogDescription>
           </DialogHeader>
+          {rows.writable.length > 0 && (
+            <div className="grid gap-1.5">
+              <Label htmlFor="custom-target">{t("custom.dialog.target")}</Label>
+              <Select value={target} onValueChange={choose}>
+                <SelectTrigger id="custom-target" aria-describedby="custom-target-hint">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={entity}>{entityLabel}</SelectItem>
+                  {rows.writable.map((row) => (
+                    <SelectItem key={row.entity} value={row.entity}>
+                      {t("custom.dialog.target_rows", { label: row.label })}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p id="custom-target-hint" className="text-xs text-muted-foreground">
+                {t("custom.dialog.target_hint")}
+              </p>
+            </div>
+          )}
+          {rows.locked.length > 0 && (
+            <p className="text-xs text-muted-foreground">
+              {t("custom.dialog.target_locked", { label: rows.locked.join(", ") })}
+            </p>
+          )}
           <Tabs value={tab} onValueChange={setTab} className="min-w-0">
             <TabsList>
               <TabsTrigger value="add">
@@ -113,13 +160,17 @@ export function CustomizeDialog({
               <TabsTrigger value="fields">
                 {t("custom.dialog.fields_tab", { count: fields.length })}
               </TabsTrigger>
-              <TabsTrigger value="layout">{t("custom.dialog.layout_tab")}</TabsTrigger>
-              <TabsTrigger value="overrides">{t("custom.dialog.overrides_tab")}</TabsTrigger>
+              {!ofRows && (
+                <>
+                  <TabsTrigger value="layout">{t("custom.dialog.layout_tab")}</TabsTrigger>
+                  <TabsTrigger value="overrides">{t("custom.dialog.overrides_tab")}</TabsTrigger>
+                </>
+              )}
             </TabsList>
             <TabsContent value="add">
               <CustomFieldForm
-                key={editing?.name ?? "new"}
-                entity={entity}
+                key={`${target}:${editing?.name ?? "new"}`}
+                entity={target}
                 editing={editing}
                 pending={pending}
                 onSubmit={submit}

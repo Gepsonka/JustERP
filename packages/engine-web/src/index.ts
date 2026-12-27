@@ -3,6 +3,7 @@ export type {
   ConflictDetails,
   CustomField,
   CustomFieldCreate,
+  CustomFieldDefault,
   CustomFieldPatch,
   CustomFieldValues,
   CustomizationItem,
