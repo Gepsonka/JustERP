@@ -1250,6 +1250,7 @@
   "auth.session.input_removed": "Más felhasználó jelentkezett be. Az itt beírt adatok nem lettek mentve, és eltávolítottuk őket.",
   "write.unanswered": "A kiszolgáló nem válaszolt, ezért nem tudni, hogy a művelet megtörtént-e. Próbálja újra: semmi sem történik meg kétszer.",
   "write.collided": "Ugyanebben a pillanatban más is mentett, ezért itt semmi sem lett mentve. Próbálja újra.",
+  "write.already_done": "Ez már az első próbálkozásra megtörtént, most nem történt meg újra.",
   "write.earlier_done": "Az első próbálkozás már sikerült, az azóta tett módosítások nélkül. Kérjük, ellenőrizze az eredményt.",
   "form.lock.unsettled": "Zárolva, amíg ki nem derül, hogy az utolsó művelet megtörtént-e."
 }

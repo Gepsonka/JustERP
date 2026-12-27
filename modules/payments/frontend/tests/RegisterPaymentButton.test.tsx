@@ -43,11 +43,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): {
       const payload = handler(url, init);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return { calls, bodies };

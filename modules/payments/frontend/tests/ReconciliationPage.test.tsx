@@ -123,11 +123,7 @@ describe("ReconciliationPage", () => {
           didMatch = true;
           body = { line: { ...LINE, status: "Matched" } };
         }
-        return Promise.resolve({
-          ok: true,
-          status: 200,
-          json: () => Promise.resolve(body),
-        });
+        return Promise.resolve(Response.json(body, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -149,18 +145,10 @@ describe("ReconciliationPage", () => {
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (url.includes("payments.BankAccount")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ items: [ACCOUNT] }),
-          });
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve(reconciliation("Unmatched", null)),
-          });
+          return Promise.resolve(Response.json(reconciliation("Unmatched", null), { status: 200 }));
         }
         if (url.includes("/match") && init?.method === "POST") {
           return new Promise((resolve) => {
@@ -171,7 +159,7 @@ describe("ReconciliationPage", () => {
             };
           });
         }
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        return Promise.resolve(Response.json({}, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -198,28 +186,22 @@ describe("ReconciliationPage", () => {
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (url.includes("payments.BankAccount")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ items: [ACCOUNT] }),
-          });
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
           const body = didUnmatch
             ? reconciliation("Unmatched", null)
             : reconciliation("Matched", "pay-1");
           if (body.lines[0] !== undefined) body.lines[0].payment_name = "PAY-2026-00001";
-          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+          return Promise.resolve(Response.json(body, { status: 200 }));
         }
         if (url.includes("/unmatch") && init?.method === "POST") {
           didUnmatch = true;
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ line: { ...LINE, status: "Unmatched" } }),
-          });
+          return Promise.resolve(
+            Response.json({ line: { ...LINE, status: "Unmatched" } }, { status: 200 }),
+          );
         }
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        return Promise.resolve(Response.json({}, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -236,16 +218,12 @@ describe("ReconciliationPage", () => {
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (url.includes("payments.BankAccount")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ items: [ACCOUNT] }),
-          });
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
           const body = reconciliation("Matched", "pay-1");
           if (body.lines[0] !== undefined) body.lines[0].payment_name = "PAY-2026-00001";
-          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+          return Promise.resolve(Response.json(body, { status: 200 }));
         }
         if (url.includes("/unmatch") && init?.method === "POST") {
           return new Promise((resolve) => {
@@ -256,7 +234,7 @@ describe("ReconciliationPage", () => {
             };
           });
         }
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        return Promise.resolve(Response.json({}, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -284,11 +262,7 @@ describe("ReconciliationPage", () => {
         // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
         if (init?.body !== undefined) bodies.push(JSON.parse(String(init.body)));
         if (url.includes("payments.BankAccount")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ items: [ACCOUNT] }),
-          });
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
           return Promise.resolve({
@@ -302,13 +276,9 @@ describe("ReconciliationPage", () => {
         }
         if (url.includes("/create-payment") && init?.method === "POST") {
           didCreate = true;
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ payment: PAYMENT, line: LINE }),
-          });
+          return Promise.resolve(Response.json({ payment: PAYMENT, line: LINE }, { status: 200 }));
         }
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        return Promise.resolve(Response.json({}, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -334,7 +304,7 @@ describe("ReconciliationPage", () => {
           : url.includes("/create-payment")
             ? { payment: { id: "pay-9", name: "PAY-00009", version: 1, docstatus: 0 }, line: LINE }
             : reconciliation("Unmatched", null);
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+        return Promise.resolve(Response.json(body, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -351,11 +321,7 @@ describe("ReconciliationPage", () => {
       "fetch",
       vi.fn().mockImplementation((url: string) => {
         if (url.includes("payments.BankAccount")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ items: [ACCOUNT] }),
-          });
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
           const body = reconciliation("Unmatched", null);
@@ -372,9 +338,9 @@ describe("ReconciliationPage", () => {
             version: 1,
             suggestions: [],
           });
-          return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
+          return Promise.resolve(Response.json(body, { status: 200 }));
         }
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        return Promise.resolve(Response.json({}, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -399,29 +365,19 @@ describe("ReconciliationPage", () => {
       "fetch",
       vi.fn().mockImplementation((url: string, init?: RequestInit) => {
         if (url.includes("payments.BankAccount")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ items: [ACCOUNT] }),
-          });
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }, { status: 200 }));
         }
         if (url.includes("/reconciliation")) {
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve(reconciliation("Unmatched", null)),
-          });
+          return Promise.resolve(Response.json(reconciliation("Unmatched", null), { status: 200 }));
         }
         if (url.includes("/statements/import") && init?.method === "POST") {
           // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
           bodies.push(JSON.parse(String(init.body)));
-          return Promise.resolve({
-            ok: true,
-            status: 200,
-            json: () => Promise.resolve({ statement: {}, created: true, line_count: 1 }),
-          });
+          return Promise.resolve(
+            Response.json({ statement: {}, created: true, line_count: 1 }, { status: 200 }),
+          );
         }
-        return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve({}) });
+        return Promise.resolve(Response.json({}, { status: 200 }));
       }),
     );
     render(wrap(<ReconciliationPage />));

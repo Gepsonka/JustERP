@@ -209,7 +209,9 @@ describe("postOnce", () => {
       }
       lost -= 1;
       if (lost >= 0) return Promise.reject(new TypeError("Failed to fetch"));
-      return Promise.resolve(json(201, { id: stored.get(key)?.id }));
+      const answer = json(201, { id: stored.get(key)?.id });
+      if (before !== undefined) answer.headers.set("Idempotent-Replay", "true");
+      return Promise.resolve(answer);
     });
     return created;
   }
@@ -223,6 +225,11 @@ describe("postOnce", () => {
     expect(refused.message).toMatch(/not known whether this went through/);
     expect(await postOnce(PATH, { lines: [1] })).toEqual({ id: 1 });
     expect(created).toHaveLength(1);
+    // They may have wanted a second one.
+    expect(useUiStore.getState().toasts.map((item) => item.title)).toEqual([
+      expect.stringMatching(/It was not done again/),
+    ]);
+    useUiStore.getState().clearToasts();
 
     expect(await postOnce(PATH, { lines: [1] })).toEqual({ id: 2 });
     expect(created).toHaveLength(2);

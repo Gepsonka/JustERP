@@ -5,7 +5,13 @@
  * viewer's permissions; layout edits save through the generic API
  * with the document version (409 on a stale edit).
  */
-import { useI18n } from "@justerp/engine";
+import {
+  callModuleRoute,
+  isRetryableConflict,
+  isVersionConflict,
+  postOnce,
+  useI18n,
+} from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
 import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
 import { useEffect, useState, type JSX } from "react";
@@ -59,12 +65,14 @@ export function DashboardsPage(): JSX.Element {
   }, []);
 
   async function create(): Promise<void> {
-    const response = await apiFetch("/api/v1/resource/reporting.Dashboard", {
-      method: "POST",
-      body: JSON.stringify({ title: title.trim(), layout: { widgets: [] }, allowed_roles: [] }),
-    });
-    if (!response.ok) {
-      setError(`Create failed: HTTP ${response.status}`);
+    try {
+      await postOnce("/api/v1/resource/reporting.Dashboard", {
+        title: title.trim(),
+        layout: { widgets: [] },
+        allowed_roles: [],
+      });
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : "Create failed");
       return;
     }
     setTitle("");
@@ -181,20 +189,23 @@ export function DashboardPage(): JSX.Element {
     setSaving(true);
     setError(null);
     try {
-      const response = await apiFetch(`/api/v1/resource/reporting.Dashboard/${dashboard.id}`, {
-        method: "PATCH",
-        body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
-      });
-      if (response.status === 409) {
+      const saved = await callModuleRoute<Dashboard>(
+        `/api/v1/resource/reporting.Dashboard/${dashboard.id}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
+        },
+      );
+      setDashboard(saved);
+    } catch (err) {
+      if (isVersionConflict(err)) {
         setError("Dashboard changed elsewhere — reloading.");
         await load(dashboard.id);
-        return;
+      } else if (isRetryableConflict(err)) {
+        setError(t("write.collided"));
+      } else {
+        setError(err instanceof Error ? err.message : "Save failed");
       }
-      if (!response.ok) throw new Error(`save: HTTP ${response.status}`);
-      const body = (await response.json()) as Dashboard;
-      setDashboard(body);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Save failed");
     } finally {
       setSaving(false);
     }

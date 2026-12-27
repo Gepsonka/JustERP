@@ -1250,6 +1250,7 @@
   "auth.session.input_removed": "Another user signed in. What was typed here was not saved and has been removed.",
   "write.unanswered": "The server did not answer, so it is not known whether this went through. Try again: nothing is done twice.",
   "write.collided": "Somebody else was saving at the same moment, so nothing was saved here. Please try again.",
+  "write.already_done": "This had already gone through at the first attempt. It was not done again.",
   "write.earlier_done": "The first attempt had already gone through, without what you changed afterwards. Please check the result.",
   "form.lock.unsettled": "Locked until it is known whether the last action went through."
 }

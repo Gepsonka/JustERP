@@ -95,7 +95,10 @@ Every error response is `application/problem+json` with the same shape:
 
 `POST` endpoints under `/api/v1/resource/...` (single create, bulk,
 lifecycle actions, comment create) accept an `Idempotency-Key` header: a
-client-chosen unique value per operation (a UUID is a good default).
+client-chosen unique value per operation (a UUID is a good default). So do
+the module routes that make a document out of another one, such as an
+invoice from an order, a payment for an invoice or the conversion of a
+lead; the OpenAPI document lists the header at each route that takes it.
 
 - No header: the request runs normally. Headers are opt-in, never required.
 - Fresh key: the request runs and the success response is stored.

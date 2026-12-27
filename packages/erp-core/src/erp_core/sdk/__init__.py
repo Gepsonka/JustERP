@@ -78,7 +78,7 @@ Surface:
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
-  something since 1.15.0).
+  something since 1.18.0).
 
 The API app implements the engine half (:mod:`erp_core.sdk.backend`);
 unit tests swap the documents half for the in-memory double in
@@ -233,7 +233,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.15.0"
+SDK_VERSION = "1.18.0"
 
 
 # ---------------------------------------------------------------------------

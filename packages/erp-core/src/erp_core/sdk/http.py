@@ -11,7 +11,7 @@ import functools
 import inspect
 import json
 from collections.abc import Awaitable, Callable
-from typing import Annotated, Any
+from typing import Annotated, Any, cast
 
 from fastapi import Header, Request, Response
 from fastapi.responses import JSONResponse
@@ -75,7 +75,7 @@ async def require_rate_limit(request: Request, ctx: CurrentContext, response: Re
 
 
 def repeat_safe[**P, T](route: Callable[P, Awaitable[T]]) -> Callable[P, Awaitable[T]]:
-    """Let callers repeat a ``POST`` that creates something (since SDK 1.15.0).
+    """Let callers repeat a ``POST`` that creates something (since SDK 1.18.0).
 
     Goes between the router's decorator and the route::
 
@@ -131,11 +131,11 @@ def repeat_safe[**P, T](route: Callable[P, Awaitable[T]]) -> Callable[P, Awaitab
     }
     keyword = inspect.Parameter.KEYWORD_ONLY
     parameters = [item.replace(kind=keyword) for item in signature.parameters.values()]
-    parameters += [
+    parameters.extend(
         inspect.Parameter(name, keyword, annotation=kind) for name, kind in added.items()
-    ]
+    )
     parameters.append(
         inspect.Parameter("idempotency_key", keyword, default=None, annotation=key),
     )
     once.__signature__ = signature.replace(parameters=parameters)  # type: ignore[attr-defined]
-    return once
+    return cast("Callable[P, Awaitable[T]]", once)

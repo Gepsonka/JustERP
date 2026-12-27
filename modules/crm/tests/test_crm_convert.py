@@ -269,3 +269,20 @@ async def test_the_event_names_what_was_created_and_the_final_version(
     }
     assert last["docstatus"] == 0
     assert last["actor"] == str(crm_tenants["users"]["admin"]["user_id"])
+
+
+async def test_a_conversion_whose_answer_got_lost_can_be_sent_again(
+    crm_tenants: dict[str, Any],
+) -> None:
+    app = app_for(crm_tenants["users"]["admin"], ("Tenant Admin",))
+    lead = await _seed_lead(app)
+    path = CONVERT.format(id=lead["id"])
+
+    first, again = [
+        await api_request(app, "POST", path, json={}, headers={"Idempotency-Key": "convert-once"})
+        for _ in range(2)
+    ]
+
+    assert first.status_code == again.status_code == 201, again.text
+    assert again.json() == first.json()
+    assert (await _convert(app, lead["id"])).status_code == 409

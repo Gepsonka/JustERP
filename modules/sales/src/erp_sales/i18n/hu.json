@@ -89,7 +89,7 @@
   "sales.SalesOrder.fields.status.options.Draft": "Piszkozat",
   "sales.SalesOrder.fields.status.options.To Deliver": "Szállításra vár",
   "sales.SalesOrder.fields.status.options.Completed": "Befejezve",
-  "sales.SalesOrder.fields.status.options.Cancelled": "Törölve",
+  "sales.SalesOrder.fields.status.options.Cancelled": "Érvénytelenítve",
   "sales.SalesOrder.fields.lines.label": "Tételek",
   "sales.SalesOrder.fields.subtotal.label": "Részösszeg",
   "sales.SalesOrder.fields.discount_total.label": "Kedvezmény összege",

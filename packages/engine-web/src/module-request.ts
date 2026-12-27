@@ -46,36 +46,53 @@ export async function callModuleRoute<T = unknown>(path: string, init?: RequestI
   return (typeof body === "object" && body !== null ? body : {}) as T;
 }
 
+interface KeyedAnswer {
+  body: unknown;
+  /** An earlier request with this key did it; this one did nothing. */
+  replayed: boolean;
+}
+
 /** By user and route, so that a dialog that was closed and opened again goes on. */
-const openPosts = new Map<string, RepeatSafeWrite<string, unknown>>();
+const openPosts = new Map<string, RepeatSafeWrite<string, KeyedAnswer>>();
+
+async function postWithKey(path: string, body: string, key: string): Promise<KeyedAnswer> {
+  const response = await fetchModuleRoute(path, {
+    method: "POST",
+    body,
+    headers: { "Idempotency-Key": key },
+  });
+  return {
+    body: await response.json().catch(() => ({})),
+    replayed: response.headers.get("Idempotent-Replay") === "true",
+  };
+}
 
 /**
  * `POST` to a module route that creates something, for a button that may be
  * pressed again after an error: it is created once. The route must declare
- * `@repeat_safe`. When the answer got lost and the content was changed since,
- * the answer is the one of the first attempt, if that had gone through, and a
- * message says so.
+ * `@repeat_safe`; creating a record (`/api/v1/resource/...`) works as well.
+ * After a lost answer the next press gets the answer of the first attempt, if
+ * that had gone through, and a message says that nothing new was created: the
+ * person may have changed the content since, or want a second one.
  */
 export async function postOnce<T = unknown>(path: string, content: unknown): Promise<T> {
   const { userId, tenantId } = useSessionStore.getState();
   const place = `${userId ?? ""} ${tenantId ?? ""} ${path}`;
   const post =
     openPosts.get(place) ??
-    new RepeatSafeWrite<string, unknown>((body, key) =>
-      callModuleRoute(path, { method: "POST", body, headers: { "Idempotency-Key": key } }),
-    );
+    new RepeatSafeWrite<string, KeyedAnswer>((body, key) => postWithKey(path, body, key));
   openPosts.set(place, post);
   try {
     const { answer, earlier } = await post.run(JSON.stringify(content));
     openPosts.delete(place);
-    if (earlier !== null) {
+    if (answer.replayed) {
       useUiStore.getState().pushToast({
-        title: await kernelText("write.earlier_done"),
+        title: await kernelText(earlier === null ? "write.already_done" : "write.earlier_done"),
         variant: "info",
         stays: true,
       });
     }
-    return answer as T;
+    return answer.body as T;
   } catch (caught) {
     throw await explained(caught);
   }
