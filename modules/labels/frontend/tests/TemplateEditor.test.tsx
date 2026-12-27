@@ -1,4 +1,4 @@
-import { screen, waitFor, within } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { newDefinition } from "../src/definition.js";
@@ -17,6 +17,7 @@ import {
 } from "./testkit.js";
 
 const API = "/api/v1/m/labels";
+const META = "GET /api/v1/meta/labels.LabelTemplate";
 const DETAIL = {
   ...TEMPLATE,
   definition: newDefinition(),
@@ -322,5 +323,27 @@ describe("label templates", () => {
     show(<TemplatesPage />);
     expect(await screen.findByRole("link", { name: "Item label" })).toBeVisible();
     expect(screen.queryByRole("button", { name: /Reset/ })).not.toBeInTheDocument();
+  });
+
+  it("offers a new template and copies to people who may create one", async () => {
+    serve(api({ [META]: { caller_rights: { create: true } } }));
+    const user = userEvent.setup();
+    show(<TemplatesPage />);
+    expect(await screen.findByRole("button", { name: "Copy Item label" })).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "New template" }));
+    expect(screen.getByLabelText("address")).toHaveTextContent("/labels/templates/new");
+  });
+
+  it.each([
+    ["who only read them", { caller_rights: { create: false } }],
+    ["who may not read the record type", new Refusal(403, "Forbidden")],
+  ])("offers neither to people %s", async (_who, meta) => {
+    const calls = serve(api({ [META]: meta }));
+    show(<TemplatesPage />);
+    expect(await screen.findByRole("link", { name: "Item label" })).toBeVisible();
+    await waitFor(() => expect(calls.some((call) => META.endsWith(call.path))).toBe(true));
+    await act(async () => {});
+    expect(screen.queryByRole("button", { name: "New template" })).toBeNull();
+    expect(screen.queryByRole("button", { name: /Copy/ })).toBeNull();
   });
 });

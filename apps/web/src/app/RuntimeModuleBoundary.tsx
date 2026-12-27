@@ -86,7 +86,7 @@ function withBoundary(
  * Wrap a verified runtime module's render surfaces in
  * {@link RuntimeModuleBoundary}. Routes and slot components render
  * inside a boundary naming the module; widgets already render inside
- * per-field boundaries, and actions keep their own error handling.
+ * per-field boundaries.
  */
 export function wrapRuntimeModule(mod: FrontendModule): FrontendModule {
   const wrapped: FrontendModule = { ...mod };

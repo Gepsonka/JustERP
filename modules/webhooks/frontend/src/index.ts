@@ -11,6 +11,5 @@ export default defineFrontendModule({
     "webhooks.WebhookSubscription.form.footer": WebhookDeliveriesPanel,
   },
   routes: [],
-  actions: [],
   navigation: [],
 });

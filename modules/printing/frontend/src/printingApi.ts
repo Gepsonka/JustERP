@@ -1,27 +1,11 @@
 /**
  * Typed client for the printing module API (`/api/v1/m/printing/...`).
  *
- * Requests carry the signed-in person's session token; an embed can pass
- * another token.
- * Errors surface as {@link PrintingApiError} with the HTTP status, so
- * the editor can tell 403 (not an admin) from 404 and 409 apart.
+ * The requests go through the app's own client, so the session's token, its
+ * renewal and signing out work as on the app's pages. A refusal throws
+ * `ApiError` with the status and the server's own words.
  */
-import { useSessionStore } from "@justerp/engine";
-
-/** Plain-object headers only: they are spread into the merged header object. */
-type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
-export class PrintingApiError extends Error {
-  readonly status: number;
-  /** What the API calls this refusal, when the screen has its own words for it. */
-  readonly reason: string | null;
-
-  constructor(status: number, message: string, reason: string | null = null) {
-    super(message);
-    this.name = "PrintingApiError";
-    this.status = status;
-    this.reason = reason;
-  }
-}
+import { callModuleRoute } from "@justerp/engine";
 
 export interface PrintFormat {
   id: string;
@@ -103,6 +87,9 @@ export interface PrintLog {
   created_at: string | null;
 }
 
+/** One PDF with every document, or a ZIP with one PDF each. */
+export type BatchMode = "combined" | "zip";
+
 export interface PrintBatch {
   batch_id: string;
   status: "queued" | "rendering" | "done" | "failed";
@@ -120,6 +107,13 @@ export interface FormatField {
   name: string;
   label: string;
   type: string;
+}
+
+/** One format a person can print with. */
+export interface FormatChoice {
+  id: string;
+  title: string;
+  is_default: boolean;
 }
 
 export interface PreviewResult {
@@ -154,165 +148,85 @@ export interface PrintJob {
 
 const BASE = "/api/v1/m/printing";
 
-async function request(
-  fetchImpl: typeof fetch,
-  givenToken: string | null,
-  path: string,
-  init?: ApiRequestInit,
-): Promise<unknown> {
-  const token = givenToken ?? useSessionStore.getState().accessToken;
-  const response = await fetchImpl(path, {
-    ...init,
-    headers: {
-      "content-type": "application/json",
-      ...(init?.headers ?? {}),
-      ...(token !== null && token.length > 0 ? { authorization: `Bearer ${token}` } : {}),
-    },
-  });
-  if (response.status === 204) return null;
-  let body: unknown = null;
-  try {
-    body = await response.json();
-  } catch {
-    body = null;
-  }
-  if (!response.ok) {
-    // `detail` says what is wrong here; `title` only names the kind of error.
-    const { detail, title, details } = (body ?? {}) as {
-      detail?: unknown;
-      title?: unknown;
-      details?: { reason?: unknown } | null;
-    };
-    const message = [detail, title].find((text) => typeof text === "string" && text !== "");
-    throw new PrintingApiError(
-      response.status,
-      typeof message === "string" ? message : `printing API: HTTP ${response.status}`,
-      typeof details?.reason === "string" ? details.reason : null,
-    );
-  }
-  return body;
+/** The part of a request that sends `body`. */
+function post(body: unknown, method = "POST"): RequestInit {
+  return { method, body: JSON.stringify(body) };
 }
 
-export function createPrintingClient(fetchImpl: typeof fetch = fetch, token: string | null = null) {
+function formatPath(id: string, action = ""): string {
+  return `${BASE}/formats/${encodeURIComponent(id)}${action}`;
+}
+
+/** `path` with the parameters that have a value. */
+function withQuery(path: string, values: Record<string, string | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== undefined && value !== "") query.set(name, value);
+  }
+  const suffix = query.toString();
+  return suffix === "" ? path : `${path}?${suffix}`;
+}
+
+export function createPrintingClient() {
   return {
-    async listFormats(entity?: string, includeDisabled = true): Promise<PrintFormat[]> {
-      const query = new URLSearchParams();
-      if (entity) query.set("entity", entity);
-      if (includeDisabled) query.set("include_disabled", "true");
-      const suffix = query.toString();
-      return (await request(
-        fetchImpl,
-        token,
-        suffix.length > 0 ? `${BASE}/formats?${suffix}` : `${BASE}/formats`,
-      )) as PrintFormat[];
-    },
-    async getFormat(id: string): Promise<PrintFormat> {
-      return (await request(
-        fetchImpl,
-        token,
-        `${BASE}/formats/${encodeURIComponent(id)}`,
-      )) as PrintFormat;
-    },
-    async updateFormat(id: string, patch: PrintFormatPatch): Promise<PrintFormat> {
-      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}`, {
-        method: "PATCH",
-        body: JSON.stringify(patch),
-      })) as PrintFormat;
-    },
-    async previewFormat(
+    listFormats: (entity?: string, includeDisabled = true) =>
+      callModuleRoute<PrintFormat[]>(
+        withQuery(`${BASE}/formats`, {
+          entity,
+          include_disabled: includeDisabled ? "true" : undefined,
+        }),
+      ),
+    /** What the person can print with, the default first; empty without the print right. */
+    formatChoices: (entity: string, documentId?: string, signal?: AbortSignal) =>
+      callModuleRoute<FormatChoice[]>(
+        withQuery(`${BASE}/formats/choices`, { entity, document_id: documentId }),
+        { ...(signal === undefined ? {} : { signal }) },
+      ),
+    getFormat: (id: string) => callModuleRoute<PrintFormat>(formatPath(id)),
+    updateFormat: (id: string, patch: PrintFormatPatch) =>
+      callModuleRoute<PrintFormat>(formatPath(id), post(patch, "PATCH")),
+    previewFormat: (
       id: string,
       input: { entity: string; document_id?: string; sample?: boolean },
       signal?: AbortSignal,
-    ): Promise<PreviewResult> {
-      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/preview`, {
-        method: "POST",
-        body: JSON.stringify(input),
+    ) =>
+      callModuleRoute<PreviewResult>(formatPath(id, "/preview"), {
+        ...post(input),
         ...(signal === undefined ? {} : { signal }),
-      })) as PreviewResult;
-    },
-    async renderDocument(id: string, entity: string, documentId: string): Promise<PrintJob> {
-      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/render`, {
-        method: "POST",
-        body: JSON.stringify({ entity, document_id: documentId }),
-      })) as PrintJob;
-    },
-    async getJob(jobId: string): Promise<PrintJob> {
-      return (await request(
-        fetchImpl,
-        token,
-        `${BASE}/jobs/${encodeURIComponent(jobId)}`,
-      )) as PrintJob;
-    },
-    async formatFields(entity: string): Promise<FormatField[]> {
-      const query = new URLSearchParams({ entity });
-      return (await request(
-        fetchImpl,
-        token,
-        `${BASE}/formats/fields?${query.toString()}`,
-      )) as FormatField[];
-    },
-    async listVersions(id: string): Promise<FormatVersion[]> {
-      return (await request(
-        fetchImpl,
-        token,
-        `${BASE}/formats/${encodeURIComponent(id)}/versions`,
-      )) as FormatVersion[];
-    },
-    async restoreVersion(id: string, version: number): Promise<PrintFormat> {
-      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/restore`, {
-        method: "POST",
-        body: JSON.stringify({ version }),
-      })) as PrintFormat;
-    },
-    async formatHtml(
-      id: string,
-      input: { entity: string; document_id: string },
-    ): Promise<PreviewResult> {
-      return (await request(fetchImpl, token, `${BASE}/formats/${encodeURIComponent(id)}/html`, {
-        method: "POST",
-        body: JSON.stringify(input),
-      })) as PreviewResult;
-    },
-    async listLogs(entity?: string): Promise<PrintLog[]> {
-      const query = new URLSearchParams();
-      if (entity) query.set("entity", entity);
-      const suffix = query.toString();
-      return (await request(
-        fetchImpl,
-        token,
-        suffix.length > 0 ? `${BASE}/logs?${suffix}` : `${BASE}/logs`,
-      )) as PrintLog[];
-    },
-    async renderList(input: {
+      }),
+    renderDocument: (id: string, entity: string, documentId: string) =>
+      callModuleRoute<PrintJob>(
+        formatPath(id, "/render"),
+        post({ entity, document_id: documentId }),
+      ),
+    getJob: (jobId: string) =>
+      callModuleRoute<PrintJob>(`${BASE}/jobs/${encodeURIComponent(jobId)}`),
+    formatFields: (entity: string) =>
+      callModuleRoute<FormatField[]>(withQuery(`${BASE}/formats/fields`, { entity })),
+    listVersions: (id: string) => callModuleRoute<FormatVersion[]>(formatPath(id, "/versions")),
+    restoreVersion: (id: string, version: number) =>
+      callModuleRoute<PrintFormat>(formatPath(id, "/restore"), post({ version })),
+    formatHtml: (id: string, input: { entity: string; document_id: string }) =>
+      callModuleRoute<PreviewResult>(formatPath(id, "/html"), post(input)),
+    listLogs: (entity?: string) =>
+      callModuleRoute<PrintLog[]>(withQuery(`${BASE}/logs`, { entity })),
+    renderList: (input: {
       entity: string;
       filters?: string;
       order_by?: string;
       columns?: string[];
       limit?: number;
       title?: string;
-    }): Promise<PrintBatch> {
-      return (await request(fetchImpl, token, `${BASE}/lists/render`, {
-        method: "POST",
-        body: JSON.stringify(input),
-      })) as PrintBatch;
-    },
-    async renderBatch(input: {
+    }) => callModuleRoute<PrintBatch>(`${BASE}/lists/render`, post(input)),
+    renderBatch: (input: {
       entity: string;
       document_ids: string[];
-      mode?: string;
-    }): Promise<PrintBatch> {
-      return (await request(fetchImpl, token, `${BASE}/batches/render`, {
-        method: "POST",
-        body: JSON.stringify({ mode: "combined", ...input }),
-      })) as PrintBatch;
-    },
-    async getBatch(batchId: string): Promise<PrintBatch> {
-      return (await request(
-        fetchImpl,
-        token,
-        `${BASE}/batches/${encodeURIComponent(batchId)}`,
-      )) as PrintBatch;
-    },
+      mode?: BatchMode;
+      format_id?: string;
+    }) =>
+      callModuleRoute<PrintBatch>(`${BASE}/batches/render`, post({ mode: "combined", ...input })),
+    getBatch: (batchId: string) =>
+      callModuleRoute<PrintBatch>(`${BASE}/batches/${encodeURIComponent(batchId)}`),
   };
 }
 

@@ -6,9 +6,10 @@
  * caller can read that expose a groupable `select` field, fed by the
  * generic aggregate endpoint. Every number on screen comes from that
  * endpoint — no invented data, no placeholders: entities without readable
- * groups settle to a calm empty state instead of a chart.
+ * groups settle to a calm empty state instead of a chart. Below them stand
+ * the cards modules add through the `app.dashboard.widgets` slot.
  */
-import { useI18n } from "@justerp/engine";
+import { Slot, useI18n } from "@justerp/engine";
 import {
   LazyBarChartCard,
   LazyDonutChartCard,
@@ -178,6 +179,17 @@ export function HomePage(): JSX.Element {
           </div>
         )}
       </section>
+
+      {/* What modules add. A card that has nothing to show for this person
+          leaves no gap. */}
+      <div className="grid grid-cols-1 gap-4 empty:hidden xl:grid-cols-2">
+        <ErrorBoundary
+          name="home-widgets"
+          onError={(error) => reportError(error, { route: "/", boundary: "home-widgets" })}
+        >
+          <Slot name="app.dashboard.widgets" />
+        </ErrorBoundary>
+      </div>
     </div>
   );
 }

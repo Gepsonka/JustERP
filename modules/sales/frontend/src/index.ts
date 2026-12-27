@@ -24,6 +24,5 @@ export default defineFrontendModule({
     "sales.SalesOrder.form.actions": MakeDeliveryButton,
   },
   routes: [],
-  actions: [],
   navigation: [],
 });

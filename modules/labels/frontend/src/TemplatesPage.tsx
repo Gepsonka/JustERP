@@ -1,5 +1,5 @@
 /** Label templates: the shipped ones, their changes and the tenant's own. */
-import { useI18n } from "@justerp/engine";
+import { useI18n, useMayCreate } from "@justerp/engine";
 import { Badge, Button, ConfirmDialog, Skeleton } from "@justerp/ui";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Copy, Plus, RotateCcw, Tag, Trash2 } from "lucide-react";
@@ -18,6 +18,7 @@ import {
 export function TemplatesPage(): JSX.Element {
   const { t, language } = useI18n();
   const navigate = useNavigate();
+  const mayCreate = useMayCreate("labels.LabelTemplate");
   const client = useQueryClient();
   const [removing, setRemoving] = useState<TemplateSummary | null>(null);
   const heading = useRef<HTMLHeadingElement>(null);
@@ -59,10 +60,12 @@ export function TemplatesPage(): JSX.Element {
           <Tag className="size-5" aria-hidden="true" />
           {t("labels.templates.title")}
         </h1>
-        <Button type="button" onClick={() => open("new")}>
-          <Plus className="size-4" aria-hidden="true" />
-          {t("labels.templates.new")}
-        </Button>
+        {mayCreate ? (
+          <Button type="button" onClick={() => open("new")}>
+            <Plus className="size-4" aria-hidden="true" />
+            {t("labels.templates.new")}
+          </Button>
+        ) : null}
       </div>
       <p className="max-w-2xl text-sm text-muted-foreground">{t("labels.templates.intro")}</p>
       {error !== null ? (
@@ -105,15 +108,17 @@ export function TemplatesPage(): JSX.Element {
                 {template.disabled ? (
                   <Badge variant="outline">{t("labels.templates.disabled")}</Badge>
                 ) : null}
-                <Button
-                  type="button"
-                  variant="ghost"
-                  size="icon"
-                  aria-label={t("labels.templates.copy", { title })}
-                  onClick={() => open(`new?from=${path}`)}
-                >
-                  <Copy className="size-4" aria-hidden="true" />
-                </Button>
+                {mayCreate ? (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    aria-label={t("labels.templates.copy", { title })}
+                    onClick={() => open(`new?from=${path}`)}
+                  >
+                    <Copy className="size-4" aria-hidden="true" />
+                  </Button>
+                ) : null}
                 {!template.shipped || template.changed ? (
                   <Button
                     type="button"

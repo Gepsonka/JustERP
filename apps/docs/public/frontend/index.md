@@ -8,10 +8,12 @@ sidebar_position: 6
 The `@justerp/engine` API for module UI: `defineFrontendModule`, the
 registry, slots, and the build wiring. Metadata views already render
 standard CRUD from YAML — write a frontend module only for custom
-widgets, injected panels, extra pages, or row actions.
+widgets, injected panels, extra pages, or buttons on documents and lists.
 
 Covered by `packages/engine-web/tests/registry.test.tsx` (registration,
-duplicates, unknown slots) and `apps/web/src/modules/index.test.ts`
+duplicates, unknown slots and keys), `apps/web/src/modules/places.test.ts`
+(the app renders every slot, and what modules register for a record type or
+field names one that exists) and `apps/web/src/modules/index.test.ts`
 (generated index freshness).
 
 ## `defineFrontendModule`
@@ -25,29 +27,17 @@ import { defineFrontendModule } from "@justerp/engine";
 
 export default defineFrontendModule({
   name: "quality",
-  // Custom editor for one field (key is always Entity.field):
+  // Custom editor for one field (the key is always module.Entity.field):
   widgets: {
-    "QualityCheck.result": ({ value, onChange, readOnly, disabled, error }) => null,
+    "quality.QualityCheck.result": ({ value, onChange, readOnly, disabled, error }) => null,
   },
   // Components injected into named regions of any module's views:
   slots: {
-    "QualityCheck.form.header": () => null,
+    "quality.QualityCheck.form.footer": () => null,
   },
   // Extra pages:
   routes: [
     { path: "/quality/board", component: () => null, permission: "quality.QualityCheck.read" },
-  ],
-  // Row and toolbar buttons:
-  actions: [
-    {
-      entity: "QualityCheck",
-      label: "Escalate",
-      placement: "row",
-      visible: (doc, user) => doc.result === "fail",
-      run: async (doc, api) => {
-        api.notify("Escalated to the quality manager");
-      },
-    },
   ],
   // Navigation entries (merged with the manifest navigation):
   navigation: [{ section: "Operations", label: "Quality board", path: "/quality/board" }],
@@ -55,11 +45,12 @@ export default defineFrontendModule({
 ```
 
 Field reference: `WidgetProps` is `{ def, value, onChange, readOnly?,
-disabled?, error? }`; `SlotProps` is `{ doc?, meta?, ... }`; actions
-receive the document and a `FrontendActionApi` with exactly two methods,
-`openDialog` and `notify` — there is no generic REST helper and no
-toasts. Navigation icons are Lucide component names rendered with
-`aria-hidden`; an icon-only button needs an accessible label.
+disabled?, error? }`; `SlotProps` is `{ doc?, meta?, ... }`. A definition
+holds these five keys and no other: the registry refuses the rest, because
+the app would show nothing for it. Buttons on documents and lists are slot
+components, see [Slot names](#slot-names). Navigation icons are Lucide
+component names rendered with `aria-hidden`; an icon-only button needs an
+accessible label.
 
 A widget calls `onChange(null)` when the person empties the field; the form then
 sends `null`. Offer a way to do that, by mouse and by keyboard, unless
@@ -122,17 +113,38 @@ Slots address another module's views without touching its code. The
 standard regions (`packages/engine-web/src/registry.ts`,
 `STANDARD_SLOT_NAMES`):
 
-- `{Entity}.form.header`, `{Entity}.form.sidebar`,
-  `{Entity}.form.footer`, `{Entity}.form.actions`, `{Entity}.form.tab:{tabId}`
-- `{Entity}.list.toolbar`, `{Entity}.list.row_actions`
-- `app.dashboard.widgets`, `app.navbar.right`
-- `app.header.actions` (the shell header, for example the notifications bell) and `app.mobile.tabs`
-  (the bottom bar on narrow screens); an empty slot renders nothing
+| Slot                        | Where                                                                     | Props                                                                              |
+| --------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `{entity}.form.actions`     | Beside Save on a saved document                                           | `RecordActionSlotProps`                                                            |
+| `{entity}.form.footer`      | Below the form of a saved document                                        | `entity`, `documentId`                                                             |
+| `{entity}.list.toolbar`     | Beside New above a list                                                   | `entity`, `entityLabel`, `columns`, `filters`, `orderBy`, `canCreate`, `canExport` |
+| `{entity}.list.row_actions` | In the bar with the number of selected rows, only while rows are selected | `RowActionSlotProps`                                                               |
+| `app.dashboard.widgets`     | Cards on the start page, below the charts                                 | none                                                                               |
+| `app.header.actions`        | The header, for example the notifications bell                            | none                                                                               |
+| `app.mobile.tabs`           | The bar at the bottom of a narrow screen                                  | none                                                                               |
+
+An empty slot renders nothing. Any other name is refused when the module
+registers.
 
 A contribution keyed by the `{entity}.*` template (for example
 `{entity}.list.toolbar`) serves every entity's matching region without
 enumerating entities the module must not know — the import/export list
 buttons work this way. Exact entity keys still win and render first.
+
+## Cards on the start page (`app.dashboard.widgets`)
+
+Render one `Card` that fits half the page, or `null` when it has nothing to
+offer this person: everybody has the start page. `useMayRead("reporting.Report")`
+says whether the person may read a record type, for a link to its page;
+`useMayCreate` is the same for a button that creates one.
+
+## Actions for the selected rows (`{entity}.list.row_actions`)
+
+`RowActionSlotProps` names the `entity` and the selected `documentIds`, in the
+order of the list. The bar is dark in the light theme: use
+`<Button variant="secondary" size="sm">`. The selection is only what is on the
+current page of the list. Module printing uses this slot for printing many
+documents at once.
 
 ## Record actions (`{entity}.form.actions`)
 

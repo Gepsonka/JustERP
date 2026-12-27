@@ -36,8 +36,7 @@ changes must keep.
   rest.
 - `frontend/` — `@justerp/module-crm`: the `ConvertLeadPanel` slot
   component on `crm.Lead.form.footer` (rendered by the kernel form, no
-  kernel change) plus a `form.menu` action sharing the same API helper,
-  gated on `crm.lead_conversion`.
+  kernel change).
 
 ## Conversion route
 

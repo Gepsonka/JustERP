@@ -29,7 +29,6 @@ describe("compliance frontend module", () => {
         icon: "FileDown",
       },
     ]);
-    expect(definition.actions ?? []).toEqual([]);
   });
 
   it("exports the documented admin components", () => {
