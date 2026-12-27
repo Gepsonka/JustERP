@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+from collections.abc import AsyncIterator
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
+import pytest_asyncio
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.testing import hold_rows
 from sales_helpers import ADMIN_DSN, api_request, app_for
@@ -198,28 +200,9 @@ async def test_only_the_drafts_of_that_line_are_named(sales_tenants: dict[str, A
     assert second["name"] not in refused.text
 
 
-async def test_gap_free_delivery_notes_do_not_deadlock(sales_tenants: dict[str, Any]) -> None:
-    """``make-delivery`` queues for the line first, then a note typed by hand.
-
-    If that one had its number by then, ``make-delivery`` would get the line
-    and wait for the number.
-    """
-    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
-    order, warehouse = await _order(app)
-    typed = {
-        "customer": order["customer"],
-        "sales_order": order["id"],
-        "posting_date": "2026-04-02",
-        "warehouse": warehouse,
-        "lines": [
-            {
-                "item": order["lines"][0]["item"],
-                "qty": "1",
-                "rate": "10",
-                "sales_order_line": order["lines"][0]["id"],
-            }
-        ],
-    }
+@pytest_asyncio.fixture
+async def gap_free_notes(sales_tenants: dict[str, Any]) -> AsyncIterator[None]:
+    """Delivery notes take their numbers from a gap-free series."""
     admin = await asyncpg.connect(ADMIN_DSN)
     try:
         await admin.execute(
@@ -230,14 +213,7 @@ async def test_gap_free_delivery_notes_do_not_deadlock(sales_tenants: dict[str, 
             json.dumps({"series": "GF-.YYYY.-.#####", "gap_free": True}),
         )
         invalidate_all_cached()
-        async with hold_rows(ADMIN_DSN, HOLD_LINES, [UUID(order["lines"][0]["id"])]) as queue:
-            made = asyncio.create_task(_deliver(app, order, warehouse, "1"))
-            await queue.waiting(1)
-            by_hand = asyncio.create_task(
-                api_request(app, "POST", f"/api/v1/resource/{DELIVERY}", json=typed)
-            )
-            await queue.waiting(2)
-        responses = await asyncio.wait_for(asyncio.gather(made, by_hand), timeout=30)
+        yield
     finally:
         await admin.execute(
             "DELETE FROM meta.customization WHERE tenant_id = $1", sales_tenants["tenant_id"]
@@ -245,7 +221,70 @@ async def test_gap_free_delivery_notes_do_not_deadlock(sales_tenants: dict[str, 
         invalidate_all_cached()
         await admin.close()
 
-    assert [response.status_code for response in responses] == [201, 201], [
+
+def _typed(order: dict[str, Any], warehouse: str) -> dict[str, Any]:
+    """A note for one piece of the order, as typed by hand."""
+    line = order["lines"][0]
+    return {
+        "customer": order["customer"],
+        "sales_order": order["id"],
+        "posting_date": "2026-04-02",
+        "warehouse": warehouse,
+        "lines": [{"item": line["item"], "qty": "1", "rate": "10", "sales_order_line": line["id"]}],
+    }
+
+
+async def _in_turn(held: str, *requests: Any) -> list[Any]:
+    """Queue ``requests`` one after the other behind the order line ``held``."""
+    async with hold_rows(ADMIN_DSN, HOLD_LINES, [UUID(held)]) as queue:
+        sent = []
+        for waiting, request in enumerate(requests, start=1):
+            sent.append(asyncio.create_task(request))
+            await queue.waiting(waiting)
+    responses = list(await asyncio.wait_for(asyncio.gather(*sent), timeout=30))
+    assert [response.status_code for response in responses] == [201] * len(requests), [
         response.text for response in responses
     ]
+    return responses
+
+
+@pytest.mark.usefixtures("gap_free_notes")
+async def test_gap_free_delivery_notes_do_not_deadlock(sales_tenants: dict[str, Any]) -> None:
+    """``make-delivery`` queues for the line first, then a note typed by hand.
+
+    If that one had its number by then, ``make-delivery`` would get the line
+    and wait for the number.
+    """
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    order, warehouse = await _order(app)
+
+    responses = await _in_turn(
+        order["lines"][0]["id"],
+        _deliver(app, order, warehouse, "1"),
+        api_request(app, "POST", f"/api/v1/resource/{DELIVERY}", json=_typed(order, warehouse)),
+    )
+
     assert sorted(response.json()["name"][-6:] for response in responses) == ["-00001", "-00002"]
+
+
+@pytest.mark.usefixtures("gap_free_notes")
+async def test_bulk_delivery_notes_do_not_deadlock(sales_tenants: dict[str, Any]) -> None:
+    """The request locks the lines of all its notes before it takes a number (#502)."""
+    app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
+    first, warehouse = await _order(app)
+    second = await _order_for(app, first["customer"], first["lines"][0]["item"], "10")
+    earlier, later = sorted((first, second), key=lambda order: UUID(order["lines"][0]["id"]))
+
+    await _in_turn(
+        later["lines"][0]["id"],
+        _deliver(app, later, warehouse, "1"),
+        api_request(
+            app,
+            "POST",
+            f"/api/v1/resource/{DELIVERY}/bulk",
+            json={
+                "mode": "create",
+                "items": [_typed(earlier, warehouse), _typed(later, warehouse)],
+            },
+        ),
+    )

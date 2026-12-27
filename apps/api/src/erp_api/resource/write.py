@@ -587,6 +587,7 @@ async def create_document(
     hooks = engine.registries.hooks
     await hooks.dispatch(entity_key, "before_validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
+    await hooks.dispatch(entity_key, "lock_sources", None, ctx)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
     # Not before the hooks: one of them may fill what was left empty.
     refuse_empty(spec, still_empty(spec, doc, spec.writable))

@@ -146,7 +146,7 @@ def test_hook_registry_orders_by_priority() -> None:
 
 async def test_all_arch_events_accepted_and_dispatchable() -> None:
     """Every section 10.3 event registers and dispatches to its hooks."""
-    assert len(HOOK_EVENTS) == 13
+    assert len(HOOK_EVENTS) == 14
     registry = HookRegistry()
     calls: list[str] = []
 
