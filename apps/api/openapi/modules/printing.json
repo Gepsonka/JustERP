@@ -153,7 +153,7 @@
   "paths": {
     "/api/v1/m/printing/batches/render": {
       "post": {
-        "description": "Queue a batch (many documents to one PDF, or one PDF each as ZIP).\n\nReturns 202 with the batch id immediately; the worker renders in\nchunks with progress (``done``/``total``) and the caller polls\n``GET /batches/{id}`` (toast-style status; an optional\n``notifications.send`` follows with ``fallback=\"skip\"``). Requires\n``read`` and ``print`` on the entity; every snapshot is pinned at\nrequest time, so fields above the caller's level never render —\nincluding in batches. ``format_id`` picks an enabled format of the\nentity; without it the default prints. Bounded by\n``MAX_BATCH_DOCUMENTS`` (500).",
+        "description": "Queue a batch (many documents to one PDF, or one PDF each as ZIP).\n\nReturns 202 with the batch id immediately; the worker renders in\nchunks with progress (``done``/``total``) and the caller polls\n``GET /batches/{id}`` (toast-style status; an optional\n``notifications.send`` follows with ``fallback=\"skip\"``). Requires\n``read`` and ``print`` on the entity; every snapshot is pinned at\nrequest time, so fields above the caller's level never render —\nincluding in batches. ``format_id`` picks an enabled format of the\nentity; without it the default prints. An id given twice prints once.\nBounded by ``MAX_BATCH_DOCUMENTS`` (500).",
         "operationId": "printing_render_batch",
         "requestBody": {
           "content": {
