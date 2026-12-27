@@ -621,16 +621,14 @@ async def release_unwanted_list_indexes(
 ) -> None:
     """Drop the list indexes of ``table`` for columns that need none any more."""
     rows = await conn.fetch(
-        "SELECT column_name, short_name FROM core.managed_index"
+        "SELECT DISTINCT column_name FROM core.managed_index"
         " WHERE kind = 'field' AND schema_name = $1 AND table_name = $2",
         schema,
         table,
     )
-    keep = set(wanted)
-    for row in rows:
-        column = str(row["column_name"])
-        if column not in keep and row["short_name"] == list_index_name(table, column):
-            await _release(conn, _ColumnIndex(schema, table, column, newest_first=True))
+    for column in sorted({str(row["column_name"]) for row in rows} - set(wanted)):
+        # Does nothing for a column that only has a field index.
+        await _release(conn, _ColumnIndex(schema, table, column, newest_first=True))
 
 
 async def drop_field_index(conn: Any, schema: str, table: str, column: str) -> str:

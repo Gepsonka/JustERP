@@ -177,7 +177,9 @@ async def _until_it_waits(conn: asyncpg.Connection) -> None:
 
 @pytest.mark.db
 @pytest.mark.usefixtures("every_table_is_large")
-async def test_people_save_while_a_large_table_gets_its_index(conn: asyncpg.Connection) -> None:
+async def test_people_save_while_a_large_table_gets_its_index(
+    conn: asyncpg.Connection, caplog: pytest.LogCaptureFixture
+) -> None:
     async with conn.transaction():  # like the sync
         assert await ensure_list_index(conn, "tst", TABLE, "status") == STATUS
     assert await _registered(conn) == {STATUS}
@@ -196,6 +198,8 @@ async def test_people_save_while_a_large_table_gets_its_index(conn: asyncpg.Conn
         assert f"tst.{STATUS}" not in await build_waiting_indexes(other)
         assert await ensure_list_index(conn, "tst", TABLE, "status") == STATUS
         assert STATUS in await _indexes(conn)
+        # Nor does it try to drop it: every save would wait behind that.
+        assert STATUS not in caplog.text
 
         await open_save.commit()
         assert f"tst.{STATUS}" in await build
