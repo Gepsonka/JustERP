@@ -98,8 +98,16 @@ describe("a form without the right to save it", () => {
   });
 
   it("concerns settings, which nobody creates", async () => {
+    const asked: string[] = [];
     useBackend({ create: true, write: false });
+    server.use(
+      http.get(`/api/v1/resource/${ENTITY}/:id/rights`, ({ request }) => {
+        asked.push(request.url);
+        return HttpResponse.json({ write: true });
+      }),
+    );
     renderForm(null, true);
     await expectLocked("You can read this, but not change it.");
+    expect(asked).toEqual([]);
   });
 });

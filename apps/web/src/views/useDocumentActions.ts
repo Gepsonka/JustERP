@@ -457,7 +457,8 @@ export function useDocumentActions({
       ),
     [meta],
   );
-  const mayWriteRecord = useMayWrite(meta, documentId);
+  // Settings are the same for everybody: no share or rule concerns them.
+  const mayWriteRecord = useMayWrite(meta, settingsMode ? null : documentId);
   const mayWrite = settingsMode ? (meta.caller_rights?.write ?? true) : mayWriteRecord;
   /** Whether an action was sent and nobody knows what came of it. */
   const unsettled = retry?.what === "ask";
