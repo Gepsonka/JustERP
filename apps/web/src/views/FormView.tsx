@@ -78,6 +78,7 @@ import {
   FormProvider,
   useFormContext,
   useFormState,
+  useWatch,
   type UseFormReturn,
 } from "react-hook-form";
 import { Link, useSearchParams } from "react-router-dom";
@@ -1142,9 +1143,7 @@ function FormBody({
                     entity={entity}
                     documentId={documentId}
                     fields={meta.fields}
-                    {...(typeof doc?.currency_code === "string"
-                      ? { currency: doc.currency_code }
-                      : {})}
+                    {...(doc === undefined ? {} : { doc })}
                   />
                 </ErrorBoundary>
               </CardContent>
@@ -1397,6 +1396,21 @@ function isRedundantLabel(meta: EntityMeta, node: SectionViewProps["node"]): boo
   return fieldLabel(def).trim().toLowerCase() === title;
 }
 
+/** Whether any field of the section shows now; other elements in it always do. */
+function hasShownField(
+  meta: EntityMeta,
+  node: SectionViewProps["node"],
+  values: Record<string, unknown>,
+): boolean {
+  const today = new Date().toISOString().slice(0, 10);
+  return (node.children ?? []).some((child) => {
+    if (!("field" in child)) return true;
+    const def = meta.fields.find((field) => field.name === child.field.field);
+    if (def === undefined || isHiddenNode(child)) return false;
+    return shouldShowField(def.depends_on ?? null, values, { user: null, today });
+  });
+}
+
 function SectionView({
   entity,
   meta,
@@ -1404,7 +1418,10 @@ function SectionView({
   saving,
   form,
   documentId,
-}: SectionViewProps): JSX.Element {
+}: SectionViewProps): JSX.Element | null {
+  const values = useWatch({ control: form.control });
+  // No empty card, for example on a draft for what only the submit fills in.
+  if (!hasShownField(meta, node, values)) return null;
   const hideLabel = isRedundantLabel(meta, node);
   const fields = (
     <FormNodes

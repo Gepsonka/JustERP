@@ -188,6 +188,8 @@ export {
   DecimalWidget,
   PercentWidget,
   QuantityWidget,
+  amountCurrency,
+  inCurrency,
 } from "./widgets/NumberWidget.js";
 export { RichTextWidget } from "./widgets/RichTextWidget.js";
 export { SelectWidget } from "./widgets/SelectWidget.js";
