@@ -9,6 +9,7 @@ entity: Report
 module: reporting
 table: reporting.report
 label: Report
+people_only: true
 submittable: false
 naming:
   series: "RPT-.#####"

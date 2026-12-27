@@ -6,6 +6,7 @@ entity: TaxCategory
 module: tax_hu
 table: tax_hu.tax_category
 label: Tax Category
+people_only: false # a scope may open it to programs
 naming:
   series: "TAXCAT-.#####"
 title_field: name

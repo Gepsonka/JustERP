@@ -3,6 +3,7 @@ entity: UomConversion
 module: masterdata
 table: masterdata.uom_conversion
 label: UOM Conversion
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: UOMC-.#####

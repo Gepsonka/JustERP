@@ -7,6 +7,7 @@ entity: Company
 module: core
 table: core.company
 label: Company
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: COMP-.#####

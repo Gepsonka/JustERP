@@ -269,15 +269,35 @@ CREATE TABLE core.service_account (
     id UUID DEFAULT core.uuid_v7() NOT NULL,
     tenant_id UUID NOT NULL,
     auth_user_id UUID NOT NULL,
-    owner_user_id UUID,
-    scopes TEXT[] DEFAULT '{}' NOT NULL,
-    purpose TEXT,
+    name TEXT NOT NULL,
+    description TEXT,
     enabled BOOLEAN DEFAULT TRUE NOT NULL,
+    scopes JSONB DEFAULT '[]' NOT NULL,
+    limits JSONB DEFAULT '[]' NOT NULL,
+    granted_by UUID,
+    created_by UUID,
     created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
-    last_used_at TIMESTAMP WITH TIME ZONE,
+    version INTEGER DEFAULT 1 NOT NULL,
+    deleted_at TIMESTAMP WITH TIME ZONE,
     CONSTRAINT pk_service_account PRIMARY KEY (id),
-    CONSTRAINT ck_service_account_purpose_length CHECK (char_length(purpose) <= 200),
-    CONSTRAINT uq_service_account_auth_user_id UNIQUE (auth_user_id)
+    CONSTRAINT ck_service_account_description_length CHECK (char_length(description) <= 500),
+    CONSTRAINT ck_service_account_name_length CHECK (char_length(name) BETWEEN 1 AND 100),
+    CONSTRAINT uq_service_account_auth_user_id UNIQUE (auth_user_id),
+    CONSTRAINT uq_service_account_tenant_id_id UNIQUE (tenant_id, id)
+);
+
+CREATE TABLE core.service_account_secret (
+    id UUID DEFAULT core.uuid_v7() NOT NULL,
+    tenant_id UUID NOT NULL,
+    account_id UUID NOT NULL,
+    secret_hash TEXT NOT NULL,
+    hint TEXT NOT NULL,
+    created_by UUID,
+    created_at TIMESTAMP WITH TIME ZONE DEFAULT now() NOT NULL,
+    expires_at TIMESTAMP WITH TIME ZONE,
+    revoked_at TIMESTAMP WITH TIME ZONE,
+    last_used_at TIMESTAMP WITH TIME ZONE,
+    CONSTRAINT pk_service_account_secret PRIMARY KEY (id)
 );
 
 CREATE TABLE core.tax_settings (
@@ -808,9 +828,9 @@ CREATE INDEX ix_platform_job_state_created ON core.platform_job (state, created_
 
 CREATE INDEX ix_role_profile_role_role_id ON core.role_profile_role (role_id);
 
-CREATE INDEX ix_service_account_owner_user_id ON core.service_account (owner_user_id);
+CREATE UNIQUE INDEX uq_service_account_name ON core.service_account (tenant_id, lower(name)) WHERE deleted_at IS NULL;
 
-CREATE INDEX ix_service_account_tenant_id ON core.service_account (tenant_id);
+CREATE INDEX ix_service_account_secret_account ON core.service_account_secret (tenant_id, account_id);
 
 CREATE UNIQUE INDEX ix_tax_settings_tenant_id_id ON core.tax_settings (tenant_id, id);
 
@@ -902,8 +922,6 @@ ALTER TABLE core.doc_share ADD CONSTRAINT fk_doc_share_tenant_id FOREIGN KEY(ten
 
 ALTER TABLE core.idempotency_key ADD CONSTRAINT fk_idempotency_key_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
 
-ALTER TABLE core.idempotency_key ADD CONSTRAINT fk_idempotency_key_user_id FOREIGN KEY(user_id) REFERENCES core."user" (id) ON DELETE CASCADE;
-
 ALTER TABLE core.invitation ADD CONSTRAINT fk_invitation_auth_user_id FOREIGN KEY(auth_user_id) REFERENCES core."user" (id) ON DELETE SET NULL;
 
 ALTER TABLE core.invitation ADD CONSTRAINT fk_invitation_invited_by FOREIGN KEY(invited_by) REFERENCES core."user" (id) ON DELETE SET NULL;
@@ -930,9 +948,17 @@ ALTER TABLE core.role_profile_role ADD CONSTRAINT fk_role_profile_role_role_id F
 
 ALTER TABLE core.role_profile_role ADD CONSTRAINT fk_role_profile_role_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
 
-ALTER TABLE core.service_account ADD CONSTRAINT fk_service_account_owner_user_id FOREIGN KEY(owner_user_id) REFERENCES core."user" (id) ON DELETE SET NULL;
+ALTER TABLE core.service_account ADD CONSTRAINT fk_service_account_created_by FOREIGN KEY(created_by) REFERENCES core."user" (id) ON DELETE SET NULL;
+
+ALTER TABLE core.service_account ADD CONSTRAINT fk_service_account_granted_by FOREIGN KEY(granted_by) REFERENCES core."user" (id) ON DELETE SET NULL;
 
 ALTER TABLE core.service_account ADD CONSTRAINT fk_service_account_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
+
+ALTER TABLE core.service_account_secret ADD CONSTRAINT fk_service_account_secret_account_id FOREIGN KEY(tenant_id, account_id) REFERENCES core.service_account (tenant_id, id) ON DELETE CASCADE;
+
+ALTER TABLE core.service_account_secret ADD CONSTRAINT fk_service_account_secret_created_by FOREIGN KEY(created_by) REFERENCES core."user" (id) ON DELETE SET NULL;
+
+ALTER TABLE core.service_account_secret ADD CONSTRAINT fk_service_account_secret_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;
 
 ALTER TABLE core.tenant_asset ADD CONSTRAINT fk_tenant_asset_company_id FOREIGN KEY(tenant_id, company_id) REFERENCES core.company (tenant_id, id) ON DELETE CASCADE;
 

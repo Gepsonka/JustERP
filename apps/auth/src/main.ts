@@ -8,7 +8,7 @@
  * itself and reads no kernel table: token claims come from the engine's
  * internal API (`ENGINE_INTERNAL_URL`).
  */
-import { createAuth, engineClaims } from "./auth.ts";
+import { createAuth, engineClaims, engineServiceAccounts } from "./auth.ts";
 import { loadSettings } from "./config.ts";
 import { createIdentityPool } from "./database.ts";
 import { createMailer } from "./mailer.ts";
@@ -18,7 +18,8 @@ const settings = loadSettings();
 const pool = createIdentityPool(settings.databaseUrl);
 const mailer = createMailer(settings.smtp);
 const claims = engineClaims(settings.engineInternalUrl, settings.internalSecret);
-const auth = createAuth(settings, { database: pool, claims, mailer });
+const serviceAccounts = engineServiceAccounts(settings.engineInternalUrl, settings.internalSecret);
+const auth = createAuth(settings, { database: pool, claims, serviceAccounts, mailer });
 
 const deps = {
   auth,

@@ -3,6 +3,7 @@ entity: Uom
 module: masterdata
 table: masterdata.uom
 label: Unit of Measure
+people_only: false # a scope may open it to programs
 submittable: false
 naming:
   series: UOM-.#####

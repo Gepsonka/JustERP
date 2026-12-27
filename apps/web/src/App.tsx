@@ -15,6 +15,7 @@ import { MatrixPage } from "./access/MatrixPage.js";
 import { ModuleProfilesPage } from "./access/ModuleProfilesPage.js";
 import { RoleProfilesPage } from "./access/RoleProfilesPage.js";
 import { RolesPage } from "./access/RolesPage.js";
+import { ServiceAccountsPage } from "./access/ServiceAccountsPage.js";
 import { UserPermissionsPage } from "./access/UserPermissionsPage.js";
 import { AppShell } from "./app/AppShell.js";
 import { AuthProvider, RequireAuth } from "./app/auth.js";
@@ -225,6 +226,14 @@ export function AppRoutes(): JSX.Element {
             element={
               <RouteBoundary name="route:access-user-permissions">
                 <UserPermissionsPage />
+              </RouteBoundary>
+            }
+          />
+          <Route
+            path="service-accounts"
+            element={
+              <RouteBoundary name="route:access-service-accounts">
+                <ServiceAccountsPage />
               </RouteBoundary>
             }
           />
