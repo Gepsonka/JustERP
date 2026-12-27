@@ -55,7 +55,7 @@ import {
   type MentionSelection,
   type TimelineCache,
 } from "../engine/activity.js";
-import { failureToRepeat } from "../engine/writeFailure.js";
+import { failureToRepeat, isSuspension } from "../engine/writeFailure.js";
 import { useLinkExtras } from "./linkExtras.js";
 
 const NO_FIELDS: FieldDef[] = [];
@@ -818,6 +818,7 @@ function CommentComposer({
       setBody((current) => (current === body ? "" : current));
       setMentionOpen(false);
     } catch (caught) {
+      if (isSuspension(caught)) return;
       const inline = composerFieldError(caught);
       if (inline !== null) {
         setFieldError(inline);

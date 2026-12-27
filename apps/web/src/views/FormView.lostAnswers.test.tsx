@@ -4,7 +4,9 @@ import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { useLocation } from "react-router-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { endSession, refreshAccessToken } from "../app/session.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { FormView } from "./FormView.js";
@@ -519,17 +521,34 @@ describe("an action whose answer gets lost", () => {
 });
 
 describe("a company that is suspended before the answer is found", () => {
-  it("is named as the reason, and the record is created once after it is reopened", async () => {
+  /** The app's own notice says that it is suspended; the form has nothing to add. */
+  async function waitForSuspension(): Promise<void> {
+    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  }
+
+  async function reopen(): Promise<void> {
+    server.use(
+      ...new FakeAuthSidecar({ signedIn: true }).handlers(),
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" })),
+    );
+    await act(() => refreshAccessToken());
+  }
+
+  afterEach(() => act(endSession));
+
+  it("leaves the question open, and the record is created once after it is reopened", async () => {
     open(null);
     await type(/Customer name/, "Acme");
     backend.fates = ["lost", "suspended"];
     await press("Save");
     await screen.findByText(UNANSWERED);
     await press("Try again");
-    expect(await screen.findByText(SUSPENDED)).toBeInTheDocument();
-    expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument();
+    await waitForSuspension();
     expect(await field(/Customer name/)).toHaveValue("Acme");
 
+    await reopen();
+    await screen.findByText(UNANSWERED);
     await press("Try again");
     await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
     expect(backend.rows).toHaveLength(1);
@@ -542,8 +561,9 @@ describe("a company that is suspended before the answer is found", () => {
     await press("Save");
     await screen.findByText(UNANSWERED);
     await press("Try again");
-    await screen.findByText(SUSPENDED);
+    await waitForSuspension();
     await type(/Customer name/, "Acme Ltd");
+    await reopen();
     await loadAgain();
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
     await press("Save");
@@ -557,8 +577,9 @@ describe("a company that is suspended before the answer is found", () => {
     await press("Submit");
     await screen.findByText(UNANSWERED);
     await press("Try again");
-    expect(await screen.findByText(SUSPENDED)).toBeInTheDocument();
+    await waitForSuspension();
     expect(await field(/Phone/)).toBeDisabled();
+    await reopen();
     await press("Try again");
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
     expect(row.version).toBe(3);
@@ -569,9 +590,12 @@ describe("a company that is suspended before the answer is found", () => {
     backend.fates = ["suspended"];
     await press("Submit");
     await press("Submit");
-    await screen.findByText(SUSPENDED);
+    await waitForSuspension();
+    await reopen();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
     await type(/Phone/, "2");
-    await press("Try again");
+    await press("Submit");
+    await press("Submit");
     await waitFor(() => expect(row).toMatchObject({ phone: "2", docstatus: 1 }));
   });
 });

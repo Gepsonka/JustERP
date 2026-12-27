@@ -40,7 +40,8 @@ import {
 import { useForm } from "react-hook-form";
 import { useNavigate } from "react-router-dom";
 import { getApi } from "../app/api.js";
-import { failureToRepeat } from "../engine/writeFailure.js";
+import { useSessionProblem } from "../app/session.js";
+import { failureToRepeat, isSuspension } from "../engine/writeFailure.js";
 
 /** Lifecycle states (§11): 0 Draft, 1 Submitted, 2 Cancelled. */
 export type DocLifecycleStatus = 0 | 1 | 2;
@@ -400,6 +401,8 @@ export function useDocumentActions({
   const [lifecycleStatus, setLifecycleStatus] = useState<DocLifecycleStatus | null>(docstatus);
   const [announcement, setAnnouncement] = useState<string | null>(null);
   const [retry, setRetry] = useState<Retry | null>(null);
+  // The notice above the form says what is wrong, and when it is over.
+  const isSuspended = useSessionProblem() === "suspended";
   /** An action's answer is still to come: it stands, whatever the form shows meanwhile. */
   const dropRetry = useCallback(
     () => setRetry((current) => (current?.what === "ask" ? current : null)),
@@ -775,10 +778,16 @@ export function useDocumentActions({
         setConflict(true);
         return null;
       }
+      const { isOpen } = actionWrite(attempt.action);
+      if (isSuspension(caught)) {
+        // What came of an earlier attempt is still to be asked.
+        if (isOpen) setRetry({ what: "ask", attempt, text: t("write.unanswered") });
+        return null;
+      }
       const again = failureToRepeat(caught, t);
       if (again !== null) {
         setRetry(
-          actionWrite(attempt.action).isOpen
+          isOpen
             ? { what: "ask", attempt, text: again }
             : { what: "startOver", wish: attempt.startOver, text: again },
         );
@@ -943,6 +952,12 @@ export function useDocumentActions({
         const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
         if (stray.length > 0) setServerError(stray.join(" "));
         else if (caught.fieldErrors.length === 0) setServerError(caught.message);
+        return null;
+      }
+      if (isSuspension(caught)) {
+        const found = createdEarlier.current;
+        const isOpen = creation.isOpen || (found?.updates ?? updates).isOpen;
+        if (isOpen) setRetry({ what: "save", text: t("write.unanswered") });
         return null;
       }
       const again = failureToRepeat(caught, t);
@@ -1130,7 +1145,7 @@ export function useDocumentActions({
     // that still waits for a search has sent nothing, and Discard calls it off.
     canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !transitioning,
     errors,
-    serverError: serverError ?? retry?.text ?? null,
+    serverError: serverError ?? (isSuspended ? null : (retry?.text ?? null)),
     setServerError,
     failures,
     noteFailure,
@@ -1139,7 +1154,7 @@ export function useDocumentActions({
     transitioning,
     lifecycleStatus,
     announcement,
-    tryAgain: retry === null ? null : tryAgain,
+    tryAgain: retry === null || isSuspended ? null : tryAgain,
     tryAgainLabel: t(retry?.what === "open" ? "write.open_record" : "form.lifecycle.retry"),
     unsettled,
     refreshNonce,
