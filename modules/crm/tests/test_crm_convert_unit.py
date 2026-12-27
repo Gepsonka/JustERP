@@ -18,6 +18,7 @@ import pytest
 from erp_core import errors, sdk
 from erp_core.sdk import EngineHandle
 from erp_core.testing import InMemoryDocuments, memory_engine
+from erp_crm import conversion
 from erp_crm.conversion import (
     CONTACT,
     CUSTOMER,
@@ -29,8 +30,20 @@ from erp_crm.conversion import (
 
 
 @pytest.fixture
-def docs() -> Iterator[InMemoryDocuments]:
+def docs(monkeypatch: pytest.MonkeyPatch) -> Iterator[InMemoryDocuments]:
     """An empty in-memory engine, installed behind ``erp_core.sdk``."""
+
+    async def update(
+        connection: Any, table: Any, key: UUID, values: dict[str, Any], *, tenant_id: UUID
+    ) -> None:
+        """What the write layer does to the lead's row, on its document."""
+        [lead] = [doc for doc in backend.documents(tenant_id, LEAD) if doc["id"] == str(key)]
+        stored = backend._table(tenant_id, LEAD)[lead["id"]]
+        stored.update(
+            {name: None if value is None else str(value) for name, value in values.items()}
+        )
+
+    monkeypatch.setattr(conversion, "update", update)
     backend = InMemoryDocuments(
         name_prefixes={LEAD: "LEAD", CUSTOMER: "CUST", CONTACT: "CONT", OPPORTUNITY: "OPP"}
     )

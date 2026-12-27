@@ -13,16 +13,18 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Any
+from typing import Any, Final
 from uuid import UUID
 
 from erp_core import errors
 from erp_core.sdk import (
     EngineHandle,
+    Table,
     create_document,
     ensure_document_right,
     patch_document,
     read_document,
+    update,
 )
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -30,6 +32,9 @@ CUSTOMER = "crm.Customer"
 CONTACT = "crm.Contact"
 LEAD = "crm.Lead"
 OPPORTUNITY = "crm.Opportunity"
+LEAD_TABLE: Final = Table(
+    "crm.lead", columns=("converted_customer", "converted_contact", "converted_opportunity")
+)
 
 __all__ = [
     "CONTACT",
@@ -211,17 +216,20 @@ async def convert_lead_documents(
         ),
     )
 
-    stamped = await patch_document(
-        engine,
-        LEAD,
+    # Read-only for people and the API, so they do not go through the document.
+    await update(
+        engine.tx.connection,
+        LEAD_TABLE,
         lead_id,
         {
-            "version": lead["version"],
-            "status": "Qualified",
-            "converted_customer": customer["id"] if customer is not None else None,
-            "converted_contact": contact["id"] if contact is not None else None,
-            "converted_opportunity": opportunity["id"],
+            "converted_customer": UUID(customer["id"]) if customer is not None else None,
+            "converted_contact": UUID(contact["id"]) if contact is not None else None,
+            "converted_opportunity": UUID(opportunity["id"]),
         },
+        tenant_id=engine.tenant_id,
+    )
+    stamped = await patch_document(
+        engine, LEAD, lead_id, {"version": lead["version"], "status": "Qualified"}
     )
     return ConvertLeadResponse(
         lead=ConvertedRef(id=stamped["id"], name=stamped["name"]),

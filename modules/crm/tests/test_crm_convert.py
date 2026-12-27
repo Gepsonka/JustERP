@@ -58,6 +58,16 @@ async def test_convert_creates_opportunity_customer_and_contact(
     assert updated["converted_customer"] == body["customer"]["id"]
     assert updated["converted_contact"] == body["contact"]["id"]
 
+    for field in ("converted_opportunity", "converted_customer", "converted_contact"):
+        emptied = await api_request(
+            app,
+            "PATCH",
+            f"/api/v1/resource/crm.Lead/{lead['id']}",
+            json={"version": updated["version"], field: None},
+        )
+        assert emptied.status_code == 400, emptied.text
+        assert [error["field"] for error in emptied.json()["errors"]] == [field]
+
     customer = await api_request(
         app, "GET", f"/api/v1/resource/crm.Customer/{body['customer']['id']}"
     )
