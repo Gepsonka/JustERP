@@ -37,7 +37,7 @@ from sqlalchemy.sql.elements import ColumnClause, ColumnElement
 if TYPE_CHECKING:
     from erp_core.filters import FieldType
 
-__all__ = ["custom_value", "custom_value_sql", "fitting_values"]
+__all__ = ["custom_value", "custom_value_sql", "fitting_values", "json_value_sql"]
 
 _POSTGRES: Final[Dialect] = postgresql.dialect()  # type: ignore[no-untyped-call]
 
@@ -90,11 +90,27 @@ def custom_value(
         sa.table(table, custom, owner)  # qualifies both columns
     if fieldtype == "text":
         return custom.op("->>")(sa.literal(key))
-    sql_type = _SQL_TYPES[fieldtype]
-    path = f"'strict $.\"{key}\"{_ONLY.get(fieldtype, '')}'"
-    returning = sql_type.compile(dialect=_POSTGRES)
-    argument = custom.op(",")(sa.literal_column(f"{path} RETURNING {returning}"))
-    return sa.case((owner == tenant, sa.func.JSON_VALUE(argument, type_=sql_type)))
+    argument = custom.op(",")(sa.literal_column(_path(key, fieldtype)))
+    value = sa.func.JSON_VALUE(argument, type_=_SQL_TYPES[fieldtype])
+    return sa.case((owner == tenant, value))
+
+
+def _path(key: str, fieldtype: FieldType) -> str:
+    """What ``JSON_VALUE`` takes after the document: the path to the value, and its type."""
+    returning = _SQL_TYPES[fieldtype].compile(dialect=_POSTGRES)
+    return f"'strict $.\"{key}\"{_ONLY.get(fieldtype, '')}' RETURNING {returning}"
+
+
+def json_value_sql(document: str, key: str, fieldtype: FieldType) -> str:
+    """The value under ``key`` of the JSON that the SQL ``document`` is, like :func:`custom_value`.
+
+    For a document the statement brings itself, which is of one tenant anyway.
+    """
+    if _KEY.fullmatch(key) is None:
+        raise ValueError(f"invalid custom field name {key!r}")
+    if fieldtype == "text":
+        return f"({document} ->> '{key}')"
+    return f"JSON_VALUE({document}, {_path(key, fieldtype)})"
 
 
 def custom_value_sql(

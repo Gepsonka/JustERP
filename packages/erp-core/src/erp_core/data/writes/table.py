@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import enum
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
 from typing import Any, Final, Literal
+from uuid import UUID
 
-from erp_core.data.tenant_sql import is_tenant_table
+from erp_core.data.tenant_sql import ENTITY_COLUMNS, is_tenant_table
 from erp_core.data.writes.expressions import WriteError, identifier
 
-__all__ = ["TENANT_TABLE", "ColumnDefault", "Table"]
+__all__ = ["TENANT_TABLE", "ColumnDefault", "SharedEntity", "Table"]
 
 #: ``core.tenant`` is a tenant table keyed by its own ``id``: the platform
 #: and the CLI write it before any tenant exists, so it has no tenant column
@@ -34,6 +36,14 @@ class _Unset(enum.Enum):
 type ColumnDefault = Any | Callable[[], Any]
 
 _registry: dict[str, tuple[Any, ...]] = {}
+
+
+@dataclass(frozen=True, slots=True)
+class SharedEntity:
+    """The entity whose rows a write to a shared table is about (ADR 0016)."""
+
+    id: UUID
+    key: str
 
 
 class Table:
@@ -55,11 +65,22 @@ class Table:
         defaults: Column defaults for the in-memory double (a value,
             :data:`~erp_core.data.NOW`, or a zero-argument callable). Postgres
             applies its own defaults and ignores this.
+        entity: Whose rows of a shared table (``core.record``) this stands for.
+            Every statement is then confined to them, like to the tenant.
         register: ``False`` keeps the table out of the process-wide registry
             (tables built at runtime from metadata).
     """
 
-    __slots__ = ("columns", "defaults", "key", "name", "qualified", "tenant_column", "unique")
+    __slots__ = (
+        "columns",
+        "defaults",
+        "entity",
+        "key",
+        "name",
+        "qualified",
+        "tenant_column",
+        "unique",
+    )
 
     def __init__(
         self,
@@ -70,6 +91,7 @@ class Table:
         tenant_column: str | Literal[_Unset.UNSET] | None = _Unset.UNSET,
         unique: Iterable[Sequence[str]] = (),
         defaults: Mapping[str, ColumnDefault] | None = None,
+        entity: SharedEntity | None = None,
         register: bool = True,
     ) -> None:
         schema, dot, relation = name.partition(".")
@@ -86,12 +108,21 @@ class Table:
             identifier("tenant column", tenant_column)
         if not key:
             raise WriteError(f"table {name} needs a key")
+        if (name.lower() in ENTITY_COLUMNS) != (entity is not None):
+            raise WriteError(
+                f"{name} is shared by many entities: say which one"
+                if entity is None
+                else f"{name} is not shared by many entities"
+            )
+        if entity is not None and register:
+            raise WriteError(f"the entities that share {name} are not registered")
+        self.entity: SharedEntity | None = entity
         self.name: str = name
         self.qualified: str = f'"{schema}"."{relation}"'
         self.key: tuple[str, ...] = tuple(identifier("key column", column) for column in key)
         self.tenant_column: str | None = tenant_column
         declared = {identifier("column", column) for column in columns}
-        self.columns: frozenset[str] = frozenset(declared | set(self.key))
+        self.columns: frozenset[str] = frozenset(declared | set(self.key) | set(self.fixed))
         self.unique: tuple[tuple[str, ...], ...] = tuple(
             tuple(self._known(column) for column in constraint) for constraint in unique
         )
@@ -100,6 +131,11 @@ class Table:
         }
         if register:
             self._register()
+
+    @property
+    def fixed(self) -> dict[str, UUID]:
+        """What every row of this table has: its entity, in a shared table."""
+        return {} if self.entity is None else {ENTITY_COLUMNS[self.name]: self.entity.id}
 
     def _known(self, name: str) -> str:
         if name != self.tenant_column:

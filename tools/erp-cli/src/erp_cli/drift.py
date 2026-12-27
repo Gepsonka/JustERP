@@ -208,7 +208,7 @@ async def expected_schemas(
             {
                 **snapshot.items,
                 **{
-                    _default_partition(table): "DEFAULT"
+                    _partition_key(table): _wanted_partitions(table)
                     for table in _partitioned(metadata)
                     if table.schema == schema
                 },
@@ -339,20 +339,24 @@ def _with_schema(lines: Iterable[str], schema: str) -> Iterable[str]:
 def without_partitions(schemas: Snapshots, metadata: sa.MetaData) -> Snapshots:
     """``schemas`` without the partitions of the tables that ``metadata`` partitions.
 
-    The migrations and the worker create them, by month. Two things stay: what
-    a partition has of its own (settings, another default or index), and
-    whether the table has a DEFAULT partition, without which an insert fails
-    once no month matches. :func:`expected_schemas` asks for that one.
+    The migrations and the worker create them. Two things stay: what a
+    partition has of its own (settings, another default or index), and whether
+    every row has a partition. :func:`expected_schemas` asks for that: a table
+    partitioned by month needs its DEFAULT partition, one partitioned by hash
+    all of its partitions.
     """
     parents = {f"partition of {table.fullname}": table for table in _partitioned(metadata)}
     kept = {schema: dict[tuple[str, str, str], str]() for schema in schemas}
+    bounds = {name: set[str]() for name in parents}
     for schema, snapshot in schemas.items():
         for key, text in snapshot.items.items():
-            parent = parents.get(key[2])
-            if parent is None:
+            if key[2] in parents:
+                bounds[key[2]].add(text)
+            else:
                 kept[schema][key] = text
-            elif text == "DEFAULT":
-                kept[str(parent.schema)][_default_partition(parent)] = text
+    for name, table in parents.items():
+        if found := _found_partitions(table, bounds[name]):
+            kept[str(table.schema)][_partition_key(table)] = found
     return {schema: SchemaSnapshot(items) for schema, items in kept.items()}
 
 
@@ -364,9 +368,29 @@ def _partitioned(metadata: sa.MetaData) -> list[sa.Table]:
     ]
 
 
-def _default_partition(table: sa.Table) -> tuple[str, str, str]:
-    """The snapshot key that stands for the DEFAULT partition of ``table``."""
-    return ("object", table.name, "default partition")
+def _partition_key(table: sa.Table) -> tuple[str, str, str]:
+    """The snapshot key that stands for the partitions ``table`` cannot do without."""
+    return ("object", table.name, "partitions" if _hash_count(table) else "default partition")
+
+
+def _hash_count(table: sa.Table) -> int:
+    """How many hash partitions ``table`` has; 0 when it is partitioned by a range."""
+    return int(table.info.get("partitions", 0))
+
+
+def _wanted_partitions(table: sa.Table) -> str:
+    count = _hash_count(table)
+    return f"all {count}" if count else "DEFAULT"
+
+
+def _found_partitions(table: sa.Table, bounds: set[str]) -> str:
+    count = _hash_count(table)
+    if not count:
+        return "DEFAULT" if "DEFAULT" in bounds else ""
+    wanted = {
+        f"FOR VALUES WITH (modulus {count}, remainder {remainder})" for remainder in range(count)
+    }
+    return _wanted_partitions(table) if bounds == wanted else f"{len(bounds & wanted)} of {count}"
 
 
 async def _outside_changes(

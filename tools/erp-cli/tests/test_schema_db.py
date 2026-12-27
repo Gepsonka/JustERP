@@ -1081,6 +1081,10 @@ KERNEL_CHANGES = {
         "DROP TABLE audit.change_log_default",
         "+ object audit.change_log.default partition: DEFAULT",
     ),
+    "a missing partition of the records": (
+        "DROP TABLE core.record_p07",
+        "- object core.record.partitions: 31 of 32",
+    ),
     "a default of one partition": (
         "ALTER TABLE audit.change_log_default ALTER action SET DEFAULT 'x'",
         "- column audit.change_log_default.action: text NOT NULL DEFAULT 'x'::text",
@@ -1144,10 +1148,16 @@ def test_the_kernel_can_be_regenerated_from_its_definitions(repo: Repo) -> None:
         if not path.name.startswith("0001_"):
             path.unlink()
     result = repo.run("revision", "core", "-m", "kernel_tables")
-    # Only the default partition is left: partitions are written by hand.
+    # Only the partitions are left: they are written by hand.
     assert result.exit_code == 1
     left = result.output.partition("'+' metadata):")[2]
-    assert left.strip() == "+ object audit.change_log.default partition: DEFAULT"
+    assert [line.strip() for line in left.strip().splitlines()] == [
+        "+ object audit.change_log.default partition: DEFAULT",
+        "+ object core.record.partitions: all 32",
+        "- object core.record.partitions: 0 of 32",
+        "+ object core.record_row.partitions: all 32",
+        "- object core.record_row.partitions: 0 of 32",
+    ]
 
 
 def test_the_notes_example_matches_its_metadata(

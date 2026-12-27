@@ -21,7 +21,7 @@ means for the rest of the kernel is written next to each table.
 
 from __future__ import annotations
 
-from erp_core.kernel.schema import audit, core, events, meta, queue
+from erp_core.kernel.schema import audit, core, events, meta, queue, records
 from erp_core.kernel.schema.base import KERNEL_METADATA, KERNEL_SCHEMAS, UUID_V7_SQL
 
 __all__ = [
@@ -33,4 +33,5 @@ __all__ = [
     "events",
     "meta",
     "queue",
+    "records",
 ]

@@ -78,7 +78,7 @@ from typing import TYPE_CHECKING, Any, Literal
 from uuid import UUID
 
 if TYPE_CHECKING:
-    from erp_core.data.writes import Table
+    from erp_core.data.writes import SharedEntity, Table
 
 __all__ = [
     "HookRegistration",
@@ -114,7 +114,8 @@ class WriteEvent:
     :class:`~erp_core.data.TenantConnection` scoped to ``tenant_id`` (the
     layer wraps a plain connection the caller passed with ``tenant_id=``);
     for a global table the caller's connection, and ``tenant_id`` is
-    ``None``. ``assignments`` is the ``SET`` of an update or the ``DO
+    ``None``. ``entity`` says whose rows of a shared table the write is about
+    (``None`` for every other table). ``assignments`` is the ``SET`` of an update or the ``DO
     UPDATE SET`` of an upsert (empty for inserts and deletes); a before hook
     may add or change entries (see the module docs).
     """
@@ -125,6 +126,7 @@ class WriteEvent:
     changes: list[RowChange]
     connection: Any
     tenant_id: UUID | None = None
+    entity: SharedEntity | None = None
     raw: bool = False
     assignments: dict[str, Any] = field(default_factory=dict)
 
