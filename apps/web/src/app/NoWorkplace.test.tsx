@@ -187,7 +187,10 @@ describe("a suspended tenant", () => {
   it("covers the page that is open, and gives it back as it was", async () => {
     const user = open();
     const field = await nameField();
-    await user.type(await screen.findByRole("textbox", { name: "Write a comment" }), "Call them back");
+    await user.type(
+      await screen.findByRole("textbox", { name: "Write a comment" }),
+      "Call them back",
+    );
     const comment = screen.getByRole("textbox", { name: "Write a comment" });
     suspended.add(ACME.id);
     server.use(http.get(RECORD, () => (suspended.has(ACME.id) ? refusal() : undefined)));

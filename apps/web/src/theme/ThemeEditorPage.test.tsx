@@ -468,9 +468,7 @@ describe("ThemeEditorPage", () => {
 
     // Once Berlin's document lands the switch completes and a save goes to
     // the company scope with the company draft (no tenant colors).
-    await waitFor(() =>
-      expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument());
     expect(screen.getByRole("button", { name: "Save theme" })).toBeEnabled();
     await user.click(screen.getByRole("button", { name: "Save theme" }));
     await waitFor(() => expect(writes.length).toBe(1));
@@ -513,9 +511,7 @@ describe("ThemeEditorPage", () => {
     expect(await screen.findByText(/Editing the Berlin layer/)).toBeInTheDocument();
     // Wait for the document to land (the loading status clears) before
     // editing: while it loads the grid is inert in a real browser.
-    await waitFor(() =>
-      expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument(),
-    );
+    await waitFor(() => expect(screen.queryByText(/Loading the theme/)).not.toBeInTheDocument());
     // Focus returns to the scope control once the document lands.
     await waitFor(() => expect(screen.getByRole("combobox", { name: "Scope" })).toHaveFocus());
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

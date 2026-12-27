@@ -98,7 +98,9 @@ describe("TenantSwitcher", () => {
     await user.click(screen.getByRole("button", { name: "Switch company" }));
     expect(await screen.findByRole("dialog", { name: "Switch company" })).toBeVisible();
     await user.keyboard("{Escape}");
-    await waitFor(() => expect(screen.queryByRole("dialog", { name: "Switch company" })).toBeNull());
+    await waitFor(() =>
+      expect(screen.queryByRole("dialog", { name: "Switch company" })).toBeNull(),
+    );
   });
 
   it("keeps the session on a 403 and explains the failure", async () => {

@@ -487,10 +487,7 @@ connectSession({
       if (isWrite) refusedWrites -= 1;
     }
     const { accessToken } = useSessionStore.getState();
-    if (
-      isPageOfAnotherTenant() ||
-      (accessToken !== null && !isSameSession(accessToken, refused))
-    ) {
+    if (isPageOfAnotherTenant() || (accessToken !== null && !isSameSession(accessToken, refused))) {
       throw await sessionMoved(isWrite, refused);
     }
     if (isUnanswered(failure) && accessToken === refused) {

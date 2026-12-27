@@ -25,7 +25,11 @@ audit log, **where its administrators can read it**.
   accounts get no new token.
 - **The app** shows a page that says so. Whoever works in another company too
   can switch to it there, and everybody can sign out. What was typed and not yet
-  saved stays on the page until it is discarded.
+  saved stays: a changed record in sight, everything else, such as a comment or an
+  open dialog, under that page until the company is reopened. Reloading, switching
+  the company or signing out discards it. A save whose answer got lost is not
+  made twice when it is repeated after reopening, provided that is within 7 days:
+  requests are remembered that long.
 - **Background work** waits. A job that is already running finishes, no other
   one starts. Emails and webhooks that were on their way go out after the company
   is reopened. A print, report or import that has waited too long by then has
