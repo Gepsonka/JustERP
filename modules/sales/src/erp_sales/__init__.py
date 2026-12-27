@@ -67,9 +67,7 @@ class SalesModule(Module):
         ctx.hooks.register(
             DELIVERY_NOTE, "before_insert", sales_hooks.guard_delivery_link_on_insert
         )
-        ctx.hooks.register(
-            DELIVERY_NOTE, "before_insert", sales_hooks.lock_delivered_lines_on_insert
-        )
+        ctx.hooks.register(DELIVERY_NOTE, "lock_sources", sales_hooks.lock_delivered_lines)
         ctx.hooks.register(
             DELIVERY_NOTE, "before_update", sales_hooks.guard_delivery_link_on_update
         )

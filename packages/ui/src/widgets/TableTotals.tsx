@@ -15,6 +15,11 @@ export interface TableTotalsProps {
   stale: boolean;
 }
 
+/** `1 026,90 USD` may put its currency in the next line where it is too narrow, never its digits. */
+function breakBeforeCurrency(amount: string): string {
+  return amount.replace(/\u00a0(?=\D+$)/, " ");
+}
+
 /**
  * The document's amounts next to its rows, so nobody has to scroll to a
  * later section. The server computes them, so edited rows say that the
@@ -51,7 +56,7 @@ export function TableTotals({
                 <Text>{fieldLabel(field)}</Text>
               </dt>
               <dd className="tabular-nums">
-                <Text>{amount === "" ? "—" : amount}</Text>
+                <Text>{amount === "" ? "—" : breakBeforeCurrency(amount)}</Text>
               </dd>
             </div>
           );

@@ -88,7 +88,13 @@ export function TableCards(props: TableCardsProps): JSX.Element {
         </ol>
       )}
       {locked ? null : (
-        <Button type="button" variant="outline" ref={addButton} onClick={actions.addRow}>
+        <Button
+          type="button"
+          variant="outline"
+          ref={addButton}
+          onClick={actions.addRow}
+          className="h-auto max-w-full whitespace-normal"
+        >
           <Plus className="size-4" aria-hidden="true" />
           {t("ui.table.add")}
         </Button>

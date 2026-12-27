@@ -112,6 +112,8 @@ def _validate_cells(
             needs_value=frozenset(still_empty(child_spec, empty, emptied)),
         )
         values |= empty
+        if not partial:
+            refuse_empty(child_spec, still_empty(child_spec, values, child_spec.writable))
     except errors.UnprocessableError as exc:
         for problem in exc.field_errors:
             problem["field"] = f"{where}.{problem['field']}"
@@ -210,7 +212,8 @@ def _validate_child_rows(
             child_spec,
             body,
             where=where,
-            partial=partial,
+            # A row the update adds is as new as one of a new document.
+            partial=row_id is not None,
         )
         validated.append((row_id, validated_row))
     return validated

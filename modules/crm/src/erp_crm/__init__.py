@@ -13,6 +13,7 @@ from erp_core.modules.registration import Module, RegistrationContext
 
 from erp_crm.api import CustomerSummary, router
 from erp_crm.conversion import CUSTOMER
+from erp_crm.hooks import ADDRESS, validate_address
 from erp_crm.service import CUSTOMERS_SERVICE, CustomersService
 
 __all__ = ["CUSTOMER", "CrmModule", "CustomerSummary", "module", "router"]
@@ -33,6 +34,7 @@ class CrmModule(Module):
         # through it instead of the customer table (issue #348).
         ctx.features.provide(CUSTOMERS_SERVICE)
         ctx.services.provide(CUSTOMERS_SERVICE, CustomersService())
+        ctx.hooks.register(ADDRESS, "validate", validate_address)
         ctx.routers.add(router)
 
 

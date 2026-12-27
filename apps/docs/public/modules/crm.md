@@ -61,7 +61,8 @@ opportunities across the **Kanban board** grouped by stage.
 Open a lead and press **Convert to opportunity** in the **Lead
 conversion** panel below the form. The conversion:
 
-- marks the lead `Qualified` and records what was created on it;
+- marks the lead `Qualified` and records what was created on it (these fields
+  are read-only);
 - creates an **Opportunity** for the deal;
 - creates a **Customer** (named after the company, or the person) and a
   **Contact** (marked primary), unless you convert into an existing

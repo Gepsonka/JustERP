@@ -117,6 +117,14 @@ async def test_validation_rejects_bad_values(crm_tenants: dict[str, Any]) -> Non
         json={"kind": "Billing", "address_line1": "Nowhere"},
     )
     assert orphan_address.status_code == 400
+    assert orphan_address.json()["errors"] == [
+        {
+            "field": field,
+            "code": "crm.error.address_owner",
+            "message": "Choose a customer or a contact.",
+        }
+        for field in ("customer", "contact")
+    ]
 
 
 async def test_primary_contact_is_unique_per_customer(

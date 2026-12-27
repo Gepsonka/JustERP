@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
@@ -110,3 +111,31 @@ async def test_a_file_looser_than_the_module_fails(env: SimpleNamespace, loosen:
     report, stored = await _apply(env, "wf-loose", _order_config(workflow))
     assert not report.ok
     assert stored == 0
+
+
+@pytest.mark.parametrize("file_type", ["attachment", "image"])
+async def test_a_file_field_on_a_row_fails_in_the_dry_run(
+    env: SimpleNamespace, file_type: str
+) -> None:
+    """Applied, it made every order with such rows answer 400."""
+
+    def config(target: str) -> dict[str, Any]:
+        field = {"name": "x_scan", "type": file_type, "label": "Scan"}
+        item = {"target": target, "kind": "custom_field", "payload": field}
+        return {"format_version": 1, "kinds": {"customizations": [item]}}
+
+    tenant_id = await env.make_tenant("row-file")
+    desired = parse_desired(config("purchasing.PurchaseOrderLine"))
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=desired, secrets={})
+    assert "files belong to a document, not to one of its rows" in str(plan.errors)
+    assert not any(action.will_apply for action in plan.actions)
+
+    # Also where the plan was made before the check was there.
+    unchecked = replace(
+        plan, errors=(), actions=tuple(replace(step, will_apply=True) for step in plan.actions)
+    )
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=unchecked, secrets={})
+    assert "files belong to a document" in str(report.errors)
+
+    report, _stored = await _apply(env, "file-ok", config(ORDER))
+    assert report.ok, report.errors

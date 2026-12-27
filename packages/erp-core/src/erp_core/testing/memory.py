@@ -290,6 +290,12 @@ class InMemoryDocuments(DocumentBackend):
         return copy.deepcopy(document)
 
     @override
+    async def lock_new_documents(
+        self, engine: EngineHandle, entity_key: str, documents: Sequence[Mapping[str, Any]]
+    ) -> None:
+        """Nothing to lock in memory."""
+
+    @override
     async def patch_document(
         self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
     ) -> dict[str, Any]:

@@ -211,9 +211,10 @@ decimals and dates as strings).
 | Function                                                                                             | What it does                                                                                                                                 |
 | ---------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `read_document(engine, entity, id, *, fields=None)`                                                  | One visible document; `NotFound` when absent, another tenant's or hidden by a record rule                                                    |
-| `read_documents(engine, entity, ids, *, max_rows=None)`                                              | The same for many at once, in the order of `ids` and in a few queries; the first one that cannot be read raises its error (since SDK 1.15.0) |
+| `read_documents(engine, entity, ids, *, max_rows=None)`                                              | The same for many at once, in the order of `ids` and in a few queries; the first one that cannot be read raises its error (since SDK 1.16.0) |
 | `list_documents(engine, entity, *, filters=None, fields=None, order_by=None, limit=20, cursor=None)` | One keyset page `{"items": [...], "next_cursor": ...}`; `filters` is the JSON filter DSL                                                     |
 | `create_document(engine, entity, values)`                                                            | Create through the full write lifecycle; returns the stored document                                                                         |
+| `lock_new_documents(engine, entity, documents)`                                                      | Before several creates in one request: take all their locks at once (since SDK 1.15.0)                                                       |
 | `patch_document(engine, entity, id, body)`                                                           | Update; `body["version"]` is the optimistic lock (`ConflictError` when stale)                                                                |
 | `submit_document(engine, entity, id, body)` / `cancel_document(...)`                                 | Lifecycle transitions; `body` carries `version`                                                                                              |
 
@@ -272,6 +273,8 @@ repository, not for yours.
 [Lifecycle hooks](../extensions/lifecycle-hooks.md#defaults-for-new-documents).
 Since SDK 1.13.0 it also declares `emptied_fields`; see
 [Emptied or not sent](../extensions/lifecycle-hooks.md#emptied-or-not-sent).
+SDK 1.15.0 adds the event `lock_sources` and `lock_new_documents`; see
+[Locks before a new document](../extensions/lifecycle-hooks.md#locks-before-a-new-document).
 
 ### SQL building blocks (`erp_core.sdk.query`)
 
