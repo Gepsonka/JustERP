@@ -320,6 +320,8 @@ permissions:
     delete: true
     submit: true
     cancel: true
+    export: true
+    print: true
   - entity: quality.QualityCheck
     role: Quality Inspector
     permlevel: 0
@@ -327,7 +329,13 @@ permissions:
     read: true
     write: true
     submit: true
+    print: true
 ```
+
+Give `print` to every role that works with a document. Printing asks for `read`
+and `print` on the document and for no right on print formats, so without it
+such a role has no Print button. `export` is for taking many records away at
+once, and only for those who should.
 
 Keep grants minimal: every right is a flat boolean on the permission
 (`create`, `read`, `write`, `delete`, `submit`, `cancel`, `export`,

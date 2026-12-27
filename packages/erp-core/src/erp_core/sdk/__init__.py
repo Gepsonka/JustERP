@@ -92,6 +92,7 @@ Surface:
   refusal in their words;
 - **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
   and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
+- **many documents at once** (since 1.21.0) — :func:`read_documents`;
 - **numbers and dates from a file** (since 1.24.0) — :mod:`erp_core.sdk.written`:
   read as the person says that they are written, or refused, never guessed;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
@@ -106,7 +107,7 @@ unit tests swap the documents half for the in-memory double in
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import AsyncIterator, Mapping, Sequence
 from typing import TYPE_CHECKING, Any
 
 from erp_core import errors
@@ -244,6 +245,7 @@ __all__ = [
     "queue_send",
     "raw_write",
     "read_document",
+    "read_documents",
     "register_document_rules",
     "reject_singleton_resource",
     "submit_document",
@@ -273,6 +275,32 @@ async def read_document(
     query parameter (dot paths allowed).
     """
     return await document_backend().read_document(engine, entity_key, document_id, fields=fields)
+
+
+def read_documents(
+    engine: EngineHandle,
+    entity_key: str,
+    document_ids: Sequence[UUID],
+    *,
+    max_rows: int | None = None,
+) -> AsyncIterator[list[dict[str, Any]]]:
+    """Read many documents the caller may see, in pages.
+
+    Since 1.21.0::
+
+        async for page in read_documents(engine, "sales.SalesOrder", ids):
+            for order in page: ...
+
+    Each document is what :func:`read_document` returns, table rows included,
+    but a page takes a few queries however many documents it has. A page has up
+    to 200 documents and about 20,000 rows, so only that much is in memory. The
+    order is that of ``document_ids``; an id given twice is read once, and no
+    ids give no page, whatever the caller may read. The first document that
+    cannot be read raises what reading it alone would. More table rows than
+    ``max_rows`` in all are a ``ValidationError`` with the code
+    ``too_many_rows``; they are counted before they are read.
+    """
+    return document_backend().read_documents(engine, entity_key, document_ids, max_rows=max_rows)
 
 
 async def list_documents(
