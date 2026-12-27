@@ -106,6 +106,21 @@ async def test_an_expired_export_stays_on_the_page_without_its_file(
     assert (await _request(app, "POST", f"{base}/repeat")).status_code == 404
 
 
+async def test_an_export_that_an_anonymization_took_is_gone_and_no_error(
+    seed: dict[str, Any],
+    catalog: asyncpg.Connection,
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    job_id = await _export(app)
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    async with catalog.transaction():
+        await service.forget_files(TenantConnection(catalog, tenant_id), tenant_id=tenant_id)
+    [file] = await _files(app)
+    assert (file["state"], file["problem"], file["repeatable"]) == ("expired", None, False)
+    base = f"{MY_FILES}/import_export/{job_id}"
+    assert (await _request(app, "GET", f"{base}/download")).status_code == 404
+
+
 async def test_a_job_is_only_found_under_its_record_type(
     seed: dict[str, Any],
 ) -> None:

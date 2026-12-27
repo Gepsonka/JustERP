@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import csv
 import io
+import json
 from collections.abc import AsyncIterator
 from datetime import date, timedelta
 from decimal import Decimal
 from typing import Any
-from uuid import UUID
+from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
@@ -145,6 +146,85 @@ async def test_the_largest_groups_have_a_line_and_the_others_are_added_up(
     file = await _file_of(monkeypatch, shelf.member, definition, "csv")
     assert [row[0] for row in file.cells[1:]] == ["s00", "s01", "Other"]
     assert sum(int(row[2]) for row in file.cells[1:]) == 54
+
+
+async def test_a_value_that_does_not_fit_its_field_counts_as_empty(
+    shelf: Shelf, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """In a line of its own, in "Other", in the total and in the file (#482)."""
+    await shelf.put("New", "a", "5.50", date(2026, 3, 1))
+    await shelf.put("Newer", "a", "gold", date(2026, 3, 1))
+    await shelf.put("Old", "b", "2.25", date(2026, 1, 1))
+    await shelf.put("Older", "b", "gold", date(2026, 1, 1))
+    await shelf.put("Someday", "c", "1")
+    await shelf.db.execute(
+        'UPDATE t99.widget SET custom = custom || \'{"due": "soon"}\''
+        " WHERE tenant_id = $1 AND widget_name = 'Someday'",
+        shelf.member["tenant_id"],
+    )
+    twin = uuid4()
+    for name, payload, value in (
+        ("kept", {"type": "check"}, "true"),
+        ("twin", {"type": "link", "target": WIDGET}, str(twin)),
+    ):
+        await shelf.db.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'custom_field', $3::jsonb)",
+            shelf.member["tenant_id"],
+            WIDGET,
+            json.dumps({"name": name, "label": name, **payload}),
+        )
+        await shelf.db.execute(
+            "UPDATE t99.widget SET custom = custom || jsonb_build_object($2::text,"
+            " CASE widget_name WHEN 'New' THEN $3::text ELSE 'perhaps' END) WHERE tenant_id = $1",
+            shelf.member["tenant_id"],
+            name,
+            value,
+        )
+    invalidate_all_cached()
+    measures = [_COUNT, _SUM, _AVG]
+
+    by_day = _definition(group_by="due", bucket="day", measures=measures)
+    screen = await _screen(shelf.member, by_day)
+    assert _lines(screen) == [
+        ["2026-01-01", 2, "2.25", "2.25"],
+        ["2026-03-01", 2, "5.5", "5.5"],
+        ["Not set", 1, "1", "1"],
+    ]
+    assert screen["total_rows"] == 5
+
+    async def cells(definition: dict[str, Any]) -> list[list[str]]:
+        return (await _file_of(monkeypatch, shelf.member, definition, "csv")).cells[1:]
+
+    # With one line only, the rest is in "Other".
+    monkeypatch.setattr(builder, "FILE", builder.Bounds(usual_rows=9, rows=9, groups=1))
+    assert await cells(by_day) == [
+        ["2026-03-01", "2", "5.5", "5.5"],
+        ["Not set", "1", "1", "1"],
+        ["Other", "2", "2.25", "2.25"],
+    ]
+    # A flag that is none, and a link that is no id.
+    for group_by, line in (("kept", "Yes"), ("twin", str(twin))):
+        flagged = _definition(group_by=group_by, measures=[_SUM, _COUNT])
+        lines = _lines(await _screen(shelf.member, flagged))
+        assert lines == [[line, "5.5", 1], ["Not set", "3.25", 4]]
+        assert await cells(flagged) == [[line, "5.5", "1"], ["Other", "3.25", "4"]]
+
+    # A filter on the field, in the lines, in "Other" and in the count.
+    filters = {"field": "score", "op": ">", "value": 0}
+    filtered = _definition(group_by="shade", measures=[_SUM, _COUNT], filters=filters)
+    assert await cells(filtered) == [["a", "5.5", "1"], ["Other", "3.25", "2"]]
+    assert (await _screen(shelf.member, filtered))["total_rows"] == 3
+    table = {"fields": ["score", "due"]}
+    screen = await _screen(shelf.member, {**table, "limit": 2, "filters": filters})
+    assert (len(screen["rows"]), screen["total_rows"]) == (2, 3)
+    assert sorted(await cells(table)) == [
+        ["", "2026-01-01"],
+        ["", "2026-03-01"],
+        ["1", ""],
+        ["2.25", "2026-01-01"],
+        ["5.50", "2026-03-01"],
+    ]
 
 
 @pytest.mark.parametrize(("amount", "last"), [("9", ["Not set", "9"]), ("-9", ["Other", "-9"])])

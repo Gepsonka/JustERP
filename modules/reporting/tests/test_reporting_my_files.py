@@ -10,8 +10,9 @@ from uuid import UUID
 import asyncpg
 import pytest
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.sdk import TenantConnection
 from erp_core.storage import S3Settings
-from erp_reporting import exports, runs
+from erp_reporting import exports, runs, service
 from fastapi import FastAPI
 from reporting_helpers import WIDGET, app_for, make_widget
 from test_reporting_files import (
@@ -126,6 +127,25 @@ async def test_a_report_file_goes_with_the_right_to_export(
     finally:
         await db.execute(revoke, True, WIDGET)
         invalidate_all_cached()
+
+
+async def test_a_report_that_an_anonymization_took_is_gone_and_no_error(
+    seed: dict[str, Any], db: asyncpg.Connection, storage: Storage
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    await _enable(db, tenant_id)
+    app = _app(seed["tenant_a"])
+    done = await _order(app, entity_key=WIDGET, definition=_definition())
+    assert (await _run_handler(db, tenant_id, done))[0]["status"] == "done"
+    waiting = await _order(app, entity_key=WIDGET, definition=_definition())
+    async with db.transaction():
+        await service.forget_files(TenantConnection(db, tenant_id), tenant_id=tenant_id)
+    files = await _files(app)
+    assert {file["id"] for file in files} == {str(done), str(waiting)}
+    for file in files:
+        assert (file["state"], file["problem"], file["repeatable"]) == ("expired", None, False)
+        answer = await _request(app, "GET", f"{MY_FILES}/reporting/{file['id']}/download")
+        assert answer.status_code == 404
 
 
 async def test_an_expired_or_failed_report_says_so(

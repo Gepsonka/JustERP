@@ -31,12 +31,13 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
+from functools import partial
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_core.data.writes import upsert
+from erp_core.data.writes import delete, upsert
 from erp_core.filters import FieldType, FilterField, compile_filter, compile_to_sql
 from erp_core.metadata import indexes
 from erp_core.metadata.indexes import (
@@ -45,6 +46,7 @@ from erp_core.metadata.indexes import (
     custom_field_index_name,
     custom_field_stats_name,
     drop_custom_field_index,
+    drop_custom_field_index_if_unused,
     drop_field_index,
     drop_orphan_custom_field_indexes,
     ensure_custom_field_index,
@@ -294,7 +296,7 @@ async def test_custom_index_accepts_a_module_field_flagged_in_filter(
     )
     name = await ensure_custom_field_index(conn, "tst", TABLE, "grade", "int", tenant)
     definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
-    assert "((custom ->> 'grade'::text))::bigint" in definition
+    assert """JSON_VALUE(custom, 'strict $."grade"' RETURNING bigint)""" in definition
 
 
 async def test_custom_index_is_partial_registered_and_has_statistics(
@@ -1050,3 +1052,160 @@ async def test_proposals_are_written_once_per_pending_candidate(
         tenant,
         TABLE,
     )
+
+
+# ---------------------------------------------------------------------------
+# A field that is deleted, or created again with another type (issue #482)
+# ---------------------------------------------------------------------------
+async def test_the_index_of_a_deleted_field_goes_at_once(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    drop = partial(drop_custom_field_index_if_unused, conn, "tst", TABLE, "tier", tenant)
+    assert await drop() is None  # the field is there
+    assert await _has_index(conn, name)
+    await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    assert await drop() == name
+    assert await _leftovers(conn) == []
+    assert await _managed(conn) == []
+    assert await drop() is None
+
+
+async def test_an_index_of_another_type_is_replaced(conn: asyncpg.Connection, tenant: UUID) -> None:
+    """It was returned as it is, and no filter could use it."""
+    await _register_entity(conn)
+    await _flag(conn, tenant, "tier", "int")
+    await ensure_custom_field_index(conn, "tst", TABLE, "tier", "int", tenant)
+    await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    await _flag(conn, tenant, "tier", "data")
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    definition = await conn.fetchval("select pg_get_indexdef(to_regclass($1))", f"tst.{name}")
+    assert "bigint" not in definition
+    listed = await list_custom_field_indexes(conn, tenant)
+    assert [(item["name"], item["fieldtype"]) for item in listed] == [(name, "data")]
+    assert sorted(await _leftovers(conn)) == sorted(
+        [f"tst.{name}", custom_field_stats_name(TABLE, "tier")]
+    )
+    # The clean-up of the old field's index comes late and leaves the new one.
+    assert await drop_custom_field_index_if_unused(conn, "tst", TABLE, "tier", tenant) is None
+
+
+# ---------------------------------------------------------------------------
+# Waiting for a busy table, and two clean-ups at once (issue #505)
+# ---------------------------------------------------------------------------
+@asynccontextmanager
+async def _analyzed() -> AsyncIterator[None]:
+    """Hold the lock on the scratch table that a running ANALYZE has."""
+    other = await asyncpg.connect(_database_url())
+    try:
+        async with other.transaction():
+            await other.execute(f"lock table tst.{TABLE} in share update exclusive mode")
+            yield
+    finally:
+        await other.close()
+
+
+async def test_a_field_index_that_is_there_does_not_wait_for_the_table(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    async with _analyzed():
+        assert await ensure_field_index(conn, "tst", TABLE, "colour") == name
+
+
+async def test_a_field_index_gives_up_on_a_busy_table(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    async with _analyzed(), conn.transaction():
+        with pytest.raises(TableBusyError, match="in use by other transactions"):
+            await ensure_field_index(conn, "tst", TABLE, "colour")
+        # The caller's transaction is usable, and waits as long as it did before.
+        assert await conn.fetchval("show lock_timeout") == "0"
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    async with _analyzed():
+        with pytest.raises(TableBusyError):
+            await drop_field_index(conn, "tst", TABLE, "colour")
+    assert await _managed(conn) == [(name, "field", None)]
+
+
+async def test_a_new_field_index_leaves_the_callers_limit_alone(conn: asyncpg.Connection) -> None:
+    async with conn.transaction():
+        await conn.execute("set local lock_timeout = '7s'")
+        await ensure_field_index(conn, "tst", TABLE, "colour")
+        assert await conn.fetchval("show lock_timeout") == "7s"
+        await drop_field_index(conn, "tst", TABLE, "colour")
+        assert await conn.fetchval("show lock_timeout") == "7s"
+
+
+async def test_the_clean_up_goes_on_after_a_busy_table(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    monkeypatch.setattr(indexes, "_LOCK_TIMEOUT", "50ms")
+    async with _analyzed():
+        assert name not in await drop_orphan_custom_field_indexes(conn)
+    assert name in await drop_orphan_custom_field_indexes(conn)
+
+
+@pytest.mark.parametrize("kind", ["custom", "field"])
+async def test_two_clean_ups_at_once_both_succeed(
+    conn: asyncpg.Connection, tenant: UUID, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The second one waited, found the index gone and failed."""
+    if kind == "custom":
+        await _register_entity(conn)
+        await _flag(conn, tenant, "tier")
+        name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+        await conn.execute("delete from meta.customization where tenant_id = $1", tenant)
+    else:
+        name = await ensure_field_index(conn, "tst", TABLE, "colour")
+    reached, go_on = asyncio.Event(), asyncio.Event()
+
+    async def delete_and_wait(*args: Any, **options: Any) -> Any:
+        row = await delete(*args, **options)
+        monkeypatch.setattr(indexes, "delete", delete)
+        reached.set()
+        await go_on.wait()
+        return row
+
+    monkeypatch.setattr(indexes, "delete", delete_and_wait)
+    second = await asyncpg.connect(_database_url())
+    observer = await asyncpg.connect(_database_url())
+    try:
+        async with asyncio.timeout(60):
+            first_run = asyncio.create_task(drop_orphan_custom_field_indexes(conn))
+            await reached.wait()  # the index is dropped, not yet committed
+            second_run = asyncio.create_task(drop_orphan_custom_field_indexes(second))
+            while not await observer.fetchval(  # noqa: ASYNC110 a waiting backend raises no event
+                "select cardinality(pg_blocking_pids($1)) > 0", second.get_server_pid()
+            ):
+                await asyncio.sleep(0.02)
+            go_on.set()
+            dropped = [*await first_run, *await second_run]
+    finally:
+        go_on.set()
+        await second.close()
+        await observer.close()
+    assert dropped.count(name) == 1
+    assert await _managed(conn) == []
+
+
+async def test_the_clean_up_drops_a_module_fields_index_of_a_deleted_tenant(
+    conn: asyncpg.Connection, tenant: UUID
+) -> None:
+    """The module's field is still there; only the tenant is gone."""
+    await _register_entity(conn)
+    await conn.execute(
+        "insert into meta.field"
+        " (entity_key, module, fieldname, fieldtype, label, storage, in_filter)"
+        " values ($1, 'tst', 'tier', 'data', 'Tier', 'custom', true)",
+        ENTITY,
+    )
+    name = await ensure_custom_field_index(conn, "tst", TABLE, "tier", "data", tenant)
+    assert name not in await drop_orphan_custom_field_indexes(conn)
+    await conn.execute("delete from core.tenant where id = $1", tenant)
+    assert name in await drop_orphan_custom_field_indexes(conn)

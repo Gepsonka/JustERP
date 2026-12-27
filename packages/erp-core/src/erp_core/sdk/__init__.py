@@ -77,6 +77,13 @@ Surface:
   how an anonymization finds the files;
 - **several documents in one request** (since 1.15.0) — the hook
   ``lock_sources`` (:mod:`erp_core.hooks`) and :func:`lock_new_documents`;
+- **stored custom values** (since 1.16.0) —
+  :func:`erp_core.sdk.query.row_to_document` takes the entity's spec as its
+  second argument, because a value that does not fit its field's type is
+  ``None``; and :func:`live_custom_fields` tells which stored values and which
+  history still belong to a field (a deleted field leaves its values behind);
+- **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
+  before you read what you will write back, in the order in which people save;
 - **the page "My files"** (since 1.17.0) — ``ctx.files.provide`` in
   ``Module.register`` with a :class:`erp_core.sdk.files.FileSource`: the
   module's finished files, offered to the people who asked for them;
@@ -143,6 +150,8 @@ from erp_core.kernel.audit import audit_scrub, audit_table, unaudit_table
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import member_emails
 from erp_core.kernel.document_guards import register_document_rules
+from erp_core.kernel.record_locks import lock_records
+from erp_core.metadata.custom_fields import live_custom_fields
 from erp_core.modules.features import FeaturesView
 from erp_core.queue import QueueError
 from erp_core.queue import send as queue_send
@@ -220,7 +229,9 @@ __all__ = [
     "insert",
     "insert_many",
     "list_documents",
+    "live_custom_fields",
     "lock_new_documents",
+    "lock_records",
     "member_emails",
     "patch_document",
     "permission_bundle",

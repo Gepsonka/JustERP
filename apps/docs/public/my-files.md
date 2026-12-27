@@ -26,5 +26,8 @@ the file shows, the page says that the file is no longer available to you; what
 closes a file is described for [exports](modules/import-export.md) and
 [reports](modules/reporting.md).
 
+When personal data is anonymized, all list exports and report files of the tenant
+expire at once, because any of them can show the person.
+
 What appears here depends on the modules your tenant uses. Label prints have
 their own print log.

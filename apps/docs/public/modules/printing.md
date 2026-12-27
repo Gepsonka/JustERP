@@ -38,6 +38,10 @@ Where no PDF can be made (see [Limits](#limits)), the window offers **Print in
 the browser** instead: the same page opens in the print window of your
 browser, which can usually save it as a PDF too.
 
+The file is named after the type and the name of the record, in the language of
+the document: `Sales Invoice INV-2026-00012.pdf`. Characters that a file system
+refuses become spaces.
+
 Every print ends, one way or the other:
 
 | What you read                               | What happened, and what helps                                                                                                                                        |
@@ -68,8 +72,9 @@ You find your finished prints later under [My files](../my-files.md).
 
 A finished file is for the person who printed it, and for Tenant Admins. When
 you ask for it later, your rights are checked again: after you lose access to
-the document, to one of the fields on it, or the `print` right, the file is no
-longer found.
+the document, to one of the fields on it, to a linked record it names, or the
+`print` right, the file is no longer found. The same happens when a linked record
+it names is deleted: print the document again.
 
 ## Managing formats (Tenant Admin)
 
@@ -96,6 +101,21 @@ update adds formats that are new in the module and changes none you have,
 renamed ones included. When you already use the title of a new one, it arrives
 as "Title (2)".
 
+The formats of the modules share one look and print in the language of the
+document's company, else the workspace's (English or Hungarian; other languages
+get English texts). Amounts are the stored ones with all their digits, nothing
+is calculated while printing, and a value that is missing or that you may not
+see takes its label with it. A linked customer, item or order is printed with its
+title, and is left out when you may not read that record. Taxes are listed from
+the lowest rate to the highest.
+
+| Module     | Formats                                                                         |
+| ---------- | ------------------------------------------------------------------------------- |
+| Invoicing  | [Sales invoice, purchase invoice (internal)](./invoicing.md#printing)           |
+| Payments   | [Payment receipt](./payments.md#print-a-receipt), or voucher for a payment made |
+| Sales      | [Quotation, sales order, delivery note](./sales.md#printing)                    |
+| Purchasing | Purchase order, purchase receipt                                                |
+
 Creating a format needs only an entity and a title; the template starts
 blank. A Tenant Admin alone can create, edit, and delete formats —
 members can read and, with read access to the record, print.
@@ -106,10 +126,11 @@ Select rows in a list and choose **Print** in the bar that appears. The window
 previews the first of them. Choose the format and what to download: one PDF
 with all documents, or a ZIP file with one PDF each. The print goes on when you
 clear the selection or open another page: the file downloads when it is ready,
-and a message says so, or why it failed. A notice in your language, which leads to [My files](../my-files.md), tells you too when the notifications module is on. A PDF in the ZIP looks like
-the print of that document alone, in the same language and with its own header
-and footer; a combined PDF has the header and footer of its first document. The
-window counts the
+and a message says so, or why it failed. A notice in your language, which leads to
+[My files](../my-files.md), tells you too when the notifications module is on. The files in the ZIP have the names of
+their records; a second one with the same name gets `(2)`. Both ways each document
+looks like the print of that document alone: its own language, header, footer and
+page numbers, and `DRAFT` or `CANCELLED` on each of its pages. The window counts the
 finished documents while the worker makes them. If you may not print one of
 the selected records, nothing is printed and the window says so.
 
@@ -118,7 +139,8 @@ Print button. One request takes at most 500 documents.
 
 The API can also print a list itself, with its filters, sort and columns, as a
 table with repeating headers (`POST /api/v1/m/printing/lists/render`, at most
-500 rows). The app has no button for it.
+500 rows). A column with links shows the titles of the records you may read.
+The app has no button for it.
 
 ## Versions
 
@@ -146,8 +168,9 @@ automatically; **Refresh** re-renders on demand.
 
 The **Variables** card lists every `{{ doc.* }}` field the entity
 offers — click one to insert it at the caret. Besides `doc`, templates
-see `format` (title, entity, template version), `tenant` (id, name),
-and `theme`: the tenant — or the document company's — brand tokens
+see `format` (title, entity, template version), `tenant` (id, name), `texts`
+(the words of the shipped formats in the language of the document, such as
+`texts.due_date`), `titles` (the titles of the linked records), and `theme`: the tenant — or the document company's — brand tokens
 (`theme.colors.primary`, `theme.colors.primary-foreground`,
 `theme.colors.highlight`, `theme.colors.highlight-foreground`) plus
 the logo as a `theme.logo` data URI (`null` when no logo is uploaded),
@@ -155,12 +178,21 @@ so letterheads stay consistent with the screen. Useful filters:
 
 - `{{ doc.posting_date|format_date }}` — dates in `YYYY-MM-DD` (pass a
   second argument for another shape, for example `"%d.%m.%Y"`).
-- `{{ doc.total|format_number(2) }}` — thousands separators.
-- `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol.
-- `{{ doc.notes|default('') }}` — optional fields. Misspelled names
-  fail loudly in the preview instead of printing blank, so wrap
-  optional fields with `default` and guard blocks with
-  `{% if doc.notes|default('') %}…{% endif %}`.
+- `{{ doc.total|format_number(2) }}` — thousands separators, two decimals;
+  `format_number(none)` keeps the digits of the value.
+- `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol. A
+  stored amount keeps all its digits (a price of `0.0035` stays that); a number
+  the template calculated is rounded to the currency.
+- `{{ titles[doc.customer] }}` — the title of a linked record; `{{ doc.customer }}`
+  is only its internal id. `titles` has no entry for a record that you may not read,
+  so write `{% if doc.customer|default('') in titles %}…{% endif %}` around it.
+- `{{ doc.notes|default('') }}` — a field that the person who prints may not
+  see. An empty field prints nothing by itself, but a name that does not exist or
+  is hidden stops the print, so that a misspelled field is noticed. Guard a block
+  with `{% if doc.notes|default('') %}…{% endif %}`; `{{ doc.notes|default('–', true) }}`
+  prints a dash for an empty field.
+- `{% for tax in doc.tax_breakdown|by_number('rate') %}` — rows in the order of a
+  number. `sort` compares the stored numbers as text and puts 27 before 5.
 - `{{ doc.name|barcode }}` — a real Code 128 barcode (ISO/IEC 15417,
   automatic subsets, check digit) as inline SVG. Printable ASCII only.
 - `{{ doc.url|qrcode }}` — a real QR Model 2 code as inline SVG
@@ -185,8 +217,11 @@ flows between them. Table headers repeat and rows stay together across
 page breaks. Page numbers read “Page X of Y” through CSS paged media
 (toggle per format). First-page header/footer variants act as the
 letterhead: set them once per format and every later page falls back to
-the running header/footer. Draft documents watermark `DRAFT` and
-cancelled ones `CANCELLED` from `docstatus` (toggle per format).
+the running header/footer. Drafts of documents that can be submitted
+watermark `DRAFT` and cancelled ones `CANCELLED` (toggle per format); a customer
+or an item has no draft. The page number and the watermark are in the language of
+the document. The shipped formats also say in a line of text that a document is
+a draft or cancelled, with the watermark switched off too.
 Letterhead colours should come from the tenant
 [theme](../administration/themes.md) tokens (and `theme.logo` for the
 mark) so print and screen stay consistent.
@@ -209,7 +244,10 @@ is the whole mechanism.
 - One render per person, document, format, and version: asking twice reuses
   your running or finished job instead of rendering twice. Editing the record
   or the template starts a fresh job, and so does a change of the fields you
-  may read.
+  may read or of the title of a linked record.
+- A document may have about 2,000 lines, and the documents of one request 100 MB
+  together. Above that you are asked to split the document or to select fewer. A
+  record selected twice prints once.
 - Finished PDFs download from a link that expires after five minutes; asking
   for the job again gives a new one.
 - What a print shows is kept only until the print ends, and never in the change
@@ -238,7 +276,7 @@ is the whole mechanism.
 - Three of these processes run at once in each worker and each API container, and
   one for each tenant. A preview that finds no place within 3 seconds says so;
   a print waits for its turn.
-- A normal document takes about 200 MiB, a batch of 500 invoices over 1 GiB. The
+- A normal document takes about 200 MiB, a batch of 500 invoices about 1 GiB. The
   worker makes one print at a time, so give its container room for one PDF. The
   API needs up to 512 MiB for each place. On a small server, lower
   `PRINTING_PDF_MEMORY_MB` or `CHILD_PROCESSES`
@@ -266,12 +304,41 @@ await service.ensure_defaults(
             "key": "sales.quotation.standard",
             "entity_key": "sales.Quotation",
             "title": "Standard Quotation",
-            "template": "<h1>{{ doc.name }}</h1>",
-            "header_html": "",
-            "footer_html": "",
+            "layout": {
+                "heading": "texts.quotation",
+                "party": {"label": "texts.customer", "field": "customer", "kind": "link"},
+                "facts": [
+                    {"label": "texts.valid_until", "field": "valid_until", "kind": "date"},
+                ],
+                "lines": {
+                    "field": "lines",
+                    "columns": [
+                        {"label": "texts.item", "field": "item", "kind": "link"},
+                        {"label": "texts.quantity", "field": "qty", "kind": "number"},
+                    ],
+                },
+                "totals": [
+                    {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},
+                ],
+            },
         }
     ],
 )
+```
+
+A `layout` says what the document shows; Printing makes the template from it, so
+your document looks like all others. A field with `"kind": "link"` prints the title
+of the linked record, never its id. Its texts are Printing's own and the
+`<module>.print.*` keys of your module's catalog (`sales.print.quotation` is
+`texts.quotation`). Give `template`, `header_html` and `footer_html` instead of
+`layout` for a page of your own, for example one that your country prescribes.
+
+Call it in `on_install` and `on_upgrade`, and provide the same list as
+`print_formats.<module>`, so that a tenant who enables Printing later gets the
+formats too:
+
+```python
+ctx.services.provide("print_formats.sales", DEFAULT_FORMATS)
 ```
 
 Prints can also be asked for through the API:

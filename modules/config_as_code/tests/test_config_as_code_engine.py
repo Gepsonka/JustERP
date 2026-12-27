@@ -18,7 +18,9 @@ export.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import json
 import os
 import uuid
 from collections.abc import AsyncIterator
@@ -656,3 +658,207 @@ async def test_export_directory_round_trip(env: SimpleNamespace, tmp_path: Path)
     assert not plan.has_changes, [
         (action.kind, action.identifier, action.action) for action in plan.actions
     ]
+
+
+# ---------------------------------------------------------------------------
+# Custom fields that change their type (issue #482)
+# ---------------------------------------------------------------------------
+def _grade(fieldtype: str | None) -> dict[str, Any]:
+    items = []
+    if fieldtype is not None:
+        payload = {"name": "x_grade", "type": fieldtype, "label": "Grade"}
+        items = [{"target": "crm.Customer", "kind": "custom_field", "payload": payload}]
+    return {"format_version": 1, "kinds": {"customizations": items}}
+
+
+async def _apply_grade(env: SimpleNamespace, tenant_id: UUID, fieldtype: str | None) -> Any:
+    plan = await plan_for_apply(
+        env.engine, tenant_id=tenant_id, desired=parse_desired(_grade(fieldtype)), prune=True
+    )
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan, prune=True)
+    stored = await env.owner.fetchval(
+        "SELECT payload ->> 'type' FROM meta.customization"
+        " WHERE tenant_id = $1 AND kind = 'custom_field'",
+        tenant_id,
+    )
+    return report, stored
+
+
+async def test_an_apply_changes_a_type_only_when_no_record_has_a_value(
+    env: SimpleNamespace,
+) -> None:
+    tenant_id = await env.make_tenant("retype")
+    report, stored = await _apply_grade(env, tenant_id, "data")
+    assert (report.ok, stored) == (True, "data"), report.errors
+    report, stored = await _apply_grade(env, tenant_id, "int")
+    assert (report.ok, stored) == (True, "int"), report.errors
+
+    await env.owner.execute(
+        "INSERT INTO crm.customer (tenant_id, name, customer_name, custom)"
+        " VALUES ($1, 'C-1', 'Graded', '{\"x_grade\": 5}')",
+        tenant_id,
+    )
+    report, stored = await _apply_grade(env, tenant_id, "data")
+    assert (report.ok, stored) == (False, "int")
+    assert "1 record(s)" in report.errors[0]
+    # Deleted and created again is no way around it, and the same type is an undo.
+    report, stored = await _apply_grade(env, tenant_id, None)
+    assert (report.ok, stored) == (True, None), report.errors
+    report, stored = await _apply_grade(env, tenant_id, "data")
+    assert (report.ok, stored) == (False, None)
+    report, stored = await _apply_grade(env, tenant_id, "int")
+    assert (report.ok, stored) == (True, "int"), report.errors
+
+
+async def test_an_apply_keeps_the_age_of_a_field_unless_its_type_changes(
+    env: SimpleNamespace,
+) -> None:
+    """An anonymization judges by it which values in the history are the field's own."""
+    tenant_id = await env.make_tenant("age")
+    await _apply_grade(env, tenant_id, "data")
+    await env.owner.execute(
+        "UPDATE meta.customization SET created_at = '2020-01-01' WHERE tenant_id = $1", tenant_id
+    )
+    year = (
+        "SELECT extract(year FROM created_at)::int FROM meta.customization"
+        " WHERE tenant_id = $1 AND payload ->> 'label' = $2"
+    )
+    desired = _grade("data")
+    desired["kinds"]["customizations"][0]["payload"]["label"] = "Renamed"
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=parse_desired(desired))
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert report.ok, report.errors
+    assert await env.owner.fetchval(year, tenant_id, "Renamed") == 2020
+    report, stored = await _apply_grade(env, tenant_id, "int")
+    assert (report.ok, stored) == (True, "int"), report.errors
+    assert await env.owner.fetchval(year, tenant_id, "Grade") > 2020
+
+
+async def test_an_apply_never_leaves_two_fields_of_one_name(env: SimpleNamespace) -> None:
+    """Twice in the file: the last one counts. Added by somebody else meanwhile: refused."""
+    tenant_id = await env.make_tenant("twice")
+    fields = "SELECT count(*) FROM meta.customization WHERE tenant_id = $1"
+    twice = _grade("data")
+    twice["kinds"]["customizations"] += _grade("int")["kinds"]["customizations"]
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=parse_desired(twice))
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert report.ok, report.errors
+    assert await env.owner.fetchval(fields, tenant_id) == 1
+
+    tenant_id = await env.make_tenant("meanwhile")
+    plan = await plan_for_apply(
+        env.engine, tenant_id=tenant_id, desired=parse_desired(_grade("data"))
+    )
+    async with env.owner.transaction():
+        await env.owner.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 'crm.Customer', 'custom_field',"
+            ' \'{"name": "x_grade", "type": "int", "label": "Grade"}\')',
+            tenant_id,
+        )
+        applying = asyncio.create_task(apply_plan(env.engine, tenant_id=tenant_id, plan=plan))
+        waits = (
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity"
+            " WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        )
+        while not applying.done() and not await env.owner.fetchval(waits):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    report = await applying
+    assert not report.ok
+    assert "'x_grade' already exists" in report.errors[0]
+    assert await env.owner.fetchval(fields, tenant_id) == 1
+
+
+async def test_an_apply_refuses_a_custom_field_on_a_ledger(env: SimpleNamespace) -> None:
+    tenant_id = await env.make_tenant("ledger")
+    desired = _grade("data")
+    desired["kinds"]["customizations"][0]["target"] = "accounting.GLEntry"
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=parse_desired(desired))
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert not report.ok
+    assert "is a ledger" in report.errors[0]
+
+
+async def test_values_of_deleted_fields_are_no_settings(env: SimpleNamespace) -> None:
+    """An export leaves them out, and an apply does not throw them away."""
+    tenant_id = await env.make_tenant("gone")
+    await env.owner.execute(
+        "INSERT INTO cfg.settings (tenant_id, name, site_name, custom)"
+        ' VALUES ($1, \'CFG\', \'Old\', \'{"x_gone": "kept", "x_live": "a"}\')',
+        tenant_id,
+    )
+    await env.owner.execute(
+        "INSERT INTO meta.deleted_custom_field (tenant_id, target, name, fieldtype)"
+        " VALUES ($1, 'cfg.Settings', 'x_gone', 'data')",
+        tenant_id,
+    )
+    await env.owner.execute(
+        "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+        " VALUES ($1, 'cfg.Settings', 'custom_field',"
+        ' \'{"name": "x_live", "type": "data", "label": "Live"}\')',
+        tenant_id,
+    )
+    exported = await export_tenant(env.engine, tenant_id=tenant_id)
+    values = next(
+        item.data["values"]
+        for item in exported.kinds["settings"]
+        if item.data["entity"] == "cfg.Settings"
+    )
+    assert values["custom"] == {"x_live": "a"}
+
+    item = {"entity": "cfg.Settings", "values": {"site_name": "New", "custom": {"x_live": "b"}}}
+    desired = parse_desired({"format_version": 1, "kinds": {"settings": [item]}})
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=desired)
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert report.ok, report.errors
+    stored = await env.owner.fetchrow(
+        "SELECT site_name, custom::text AS custom FROM cfg.settings WHERE tenant_id = $1",
+        tenant_id,
+    )
+    assert stored["site_name"] == "New"
+    assert json.loads(stored["custom"]) == {"x_gone": "kept", "x_live": "b"}
+
+
+@pytest.mark.parametrize("fieldtype", ["data", "int"])
+async def test_a_file_that_does_not_say_personal_data_leaves_it_as_it_is(
+    env: SimpleNamespace, fieldtype: str
+) -> None:
+    """Silent: on stays on, also for a field that is retyped or comes back. ``false`` holds."""
+    tenant_id = await env.make_tenant("personal")
+
+    async def apply(kind: str | None, **says: bool) -> Any:
+        desired = _grade(kind)
+        for item in desired["kinds"]["customizations"]:
+            item["payload"].update(says)
+        plan = await plan_for_apply(
+            env.engine, tenant_id=tenant_id, desired=parse_desired(desired), prune=True
+        )
+        report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan, prune=True)
+        assert report.ok, report.errors
+        again = await plan_for_apply(
+            env.engine, tenant_id=tenant_id, desired=parse_desired(desired), prune=True
+        )
+        assert not again.has_changes
+        return await env.owner.fetchval(
+            "SELECT (payload ->> 'personal_data')::boolean FROM meta.customization"
+            " WHERE tenant_id = $1 AND kind = 'custom_field'",
+            tenant_id,
+        )
+
+    assert await apply("data", personal_data=True) is True
+    assert await apply("data") is True
+    assert await apply(fieldtype) is True  # no record has a value yet
+    await env.owner.execute(
+        "INSERT INTO crm.customer (tenant_id, name, customer_name, custom)"
+        " VALUES ($1, 'C-1', 'Graded', '{\"x_grade\": 5}')",
+        tenant_id,
+    )
+    await apply(None)
+    assert await apply(fieldtype) is True
+    assert await apply(fieldtype, personal_data=False) is False
+    assert await apply(fieldtype) is False
+    await apply(None)
+    assert not await apply(fieldtype)
+    assert await apply(fieldtype, personal_data=True) is True
+    await apply(None)
+    assert await apply(fieldtype, personal_data=False) is False

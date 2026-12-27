@@ -16,6 +16,7 @@ semantics:
   not the transaction time, so it expires even inside a long transaction;
 - :func:`extend` renews the lease of a claimed message and tells whether the
   claim still holds;
+- :func:`holds` tells whether a message is still there;
 - :func:`release` gives claimed messages up before their lease runs out,
   unless somebody else has claimed them since;
 - :func:`archive` moves a message to the archive table, :func:`delete`
@@ -283,6 +284,20 @@ async def release(connection: Any, queue: str, messages: Sequence[QueueMessage])
             op="update",
         )
     return len(rows)
+
+
+async def holds(connection: Any, queue: str, message: Mapping[str, Any]) -> bool:
+    """Whether a message with these parts is on the queue: waiting, or claimed and not done."""
+    _allowed(connection, "holds")
+    messages, _ = _tables(_checked(queue))
+    with _known(queue):
+        return bool(
+            await connection.fetchval(
+                f"SELECT EXISTS (SELECT 1 FROM {messages.qualified}"  # noqa: S608 quoted name of a checked queue
+                " WHERE message @> $1::jsonb)",
+                _json_text(message),
+            )
+        )
 
 
 async def archive(connection: Any, queue: str, msg_id: int) -> bool:

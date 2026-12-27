@@ -7,10 +7,17 @@ failed can be deleted without anything in the database pointing to it.
 from __future__ import annotations
 
 from collections.abc import Sequence
+from pathlib import PurePosixPath
 from typing import Final
 from uuid import UUID
 
-from erp_core.storage import S3Settings, attachment_key, get_s3_client, presigned_get_url
+from erp_core.storage import (
+    S3Settings,
+    attachment_disposition,
+    attachment_key,
+    get_s3_client,
+    presigned_get_url,
+)
 
 from erp_printing.pdf import PdfUnavailableError
 
@@ -32,6 +39,7 @@ LINK_SECONDS: Final = 300
 SILENCE_SECONDS: Final = 30.0
 #: S3 deletes at most this many objects at once.
 _DELETE_AT_ONCE: Final = 1000
+_CONTENT_TYPES: Final = {".pdf": "application/pdf", ".zip": "application/zip"}
 
 
 def _key(tenant_id: UUID, print_id: UUID, filename: str) -> str:
@@ -53,15 +61,23 @@ def batch_zip_key(tenant_id: UUID, batch_id: UUID) -> str:
     return _key(tenant_id, batch_id, "batch.documents.zip")
 
 
-def store_file(settings: S3Settings, key: str, data: bytes, *, content_type: str) -> None:
-    """Upload a finished file; :class:`PdfUnavailableError` without a storage."""
+def store_file(settings: S3Settings, key: str, data: bytes, *, filename: str) -> None:
+    """Upload a finished file; :class:`PdfUnavailableError` without a storage.
+
+    ``filename`` is what a browser saves it as. It is kept with the file, not in
+    the database: a record's name may be personal data, and goes with the file.
+    """
     if not settings.endpoint_url or not settings.bucket:
         raise PdfUnavailableError(
             "PDF storage is not configured (S3_ENDPOINT_URL/S3_BUCKET are empty):"
             " the print cannot be stored."
         )
     get_s3_client(settings, timeout_seconds=SILENCE_SECONDS).put_object(
-        Bucket=settings.bucket, Key=key, Body=data, ContentType=content_type
+        Bucket=settings.bucket,
+        Key=key,
+        Body=data,
+        ContentType=_CONTENT_TYPES[PurePosixPath(filename).suffix],
+        ContentDisposition=attachment_disposition(filename),
     )
 
 
@@ -80,4 +96,10 @@ def delete_files(settings: S3Settings, keys: Sequence[str]) -> None:
 
 def download_url(settings: S3Settings, key: str) -> str:
     """A link to a finished file (the API returns it, never bytes)."""
-    return presigned_get_url(get_s3_client(settings), settings.bucket, key, expires_in=LINK_SECONDS)
+    return presigned_get_url(
+        get_s3_client(settings),
+        settings.bucket,
+        key,
+        expires_in=LINK_SECONDS,
+        stored_disposition=True,
+    )

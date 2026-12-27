@@ -168,23 +168,32 @@ def presigned_get_url(
     expires_in: int = 3600,
     content_type: str | None = None,
     download_filename: str | None = None,
+    stored_disposition: bool = False,
 ) -> str:
     """URL the browser GETs bytes from (short-lived, permission-checked first).
 
     Files always download as attachments (never inline): the disposition
     forces a download and the stored bytes come from the storage origin,
     never the app origin, so HTML/SVG uploads cannot run as our pages.
+
+    ``stored_disposition`` leaves the name to the one the file was stored with.
+    Only for a file the server itself stored with :func:`attachment_disposition`.
     """
     params: dict[str, Any] = {"Bucket": bucket, "Key": key}
     if content_type is not None:
         params["ResponseContentType"] = content_type
-    if download_filename is not None:
-        params["ResponseContentDisposition"] = "attachment; filename*=UTF-8''" + _quote_filename(
-            download_filename
-        )
+    if stored_disposition:
+        pass
+    elif download_filename is not None:
+        params["ResponseContentDisposition"] = attachment_disposition(download_filename)
     else:
         params["ResponseContentDisposition"] = "attachment"
     return client.generate_presigned_url("get_object", Params=params, ExpiresIn=expires_in)
+
+
+def attachment_disposition(filename: str) -> str:
+    """``Content-Disposition`` of a download that is saved as ``filename``."""
+    return "attachment; filename*=UTF-8''" + _quote_filename(filename)
 
 
 def _quote_filename(filename: str) -> str:

@@ -23,70 +23,66 @@ __all__ = ["DEFAULT_FORMATS", "ensure_default_formats"]
 #: Printing's format seeding service (and feature).
 FORMATS_SERVICE: Final = "printing.formats"
 
-DEFAULT_ORDER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
-<p>Purchase Order {{ doc.name }} &mdash; {{ doc.status }}</p>
-<p>Printed {{ now()|format_datetime }}</p>
-<table>
-  <tr><th>Field</th><th>Value</th></tr>
-  <tr><td>Order date</td><td>{{ doc.order_date }}</td></tr>
-  <tr><td>Required by</td><td>{{ doc.required_by_date|default('') }}</td></tr>
-  <tr><td>Currency</td><td>{{ doc.currency_code|default('') }}</td></tr>
-  <tr><td>Grand total</td><td>{{ doc.grand_total }}</td></tr>
-</table>
-{% if doc.lines|default([]) %}<h2>Lines</h2>
-<table>
-  <tr><th>Item</th><th>Qty</th><th>Rate</th><th>Amount</th></tr>
-  {% for line in doc.lines %}<tr><td>{{ line.item }}</td><td>{{ line.qty }}</td>
-  <td>{{ line.rate }}</td><td>{{ line.amount }}</td></tr>
-  {% endfor %}
-</table>{% endif %}
-"""
+#: Links print the title of the record, for those who may read it.
+_SUPPLIER: Final = {"label": "texts.supplier", "field": "supplier", "kind": "link"}
 
-DEFAULT_ORDER_HEADER: Final[str] = """<p>{{ tenant.name }} &mdash; {{ format.title }}</p>"""
+#: What the documents show; Printing makes the page, the same for all modules.
+#: ``texts`` are its texts and this module's ``purchasing.print.*``.
+ORDER_LAYOUT: Final[dict[str, Any]] = {
+    "heading": "texts.purchase_order",
+    "party": _SUPPLIER,
+    "facts": [
+        {"label": "texts.order_date", "field": "order_date", "kind": "date"},
+        {"label": "texts.required_by", "field": "required_by_date", "kind": "date"},
+        {"label": "texts.status", "field": "status", "kind": "option"},
+    ],
+    "lines": {
+        "field": "lines",
+        "columns": [
+            {"label": "texts.item", "field": "item", "kind": "link"},
+            {"label": "texts.quantity", "field": "qty", "kind": "number"},
+            {"label": "texts.unit_price", "field": "rate", "kind": "money"},
+            {"label": "texts.tax_rate", "field": "tax_rate", "kind": "percent"},
+            {"label": "texts.line_amount", "field": "amount", "kind": "money"},
+        ],
+    },
+    "totals": [
+        {"label": "texts.subtotal", "field": "subtotal", "kind": "money"},
+        {"label": "texts.tax", "field": "tax_total", "kind": "money"},
+        {"label": "texts.grand_total", "field": "grand_total", "kind": "money"},
+    ],
+}
 
-DEFAULT_ORDER_FOOTER: Final[str] = (
-    """<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"""
-)
-
-DEFAULT_RECEIPT_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>
-<p>Purchase Receipt {{ doc.name }} &mdash; printed {{ now()|format_datetime }}</p>
-<table>
-  <tr><th>Field</th><th>Value</th></tr>
-  <tr><td>Purchase order</td><td>{{ doc.purchase_order }}</td></tr>
-  <tr><td>Posting date</td><td>{{ doc.posting_date }}</td></tr>
-  <tr><td>Warehouse</td><td>{{ doc.warehouse }}</td></tr>
-</table>
-{% if doc.lines|default([]) %}<h2>Lines</h2>
-<table>
-  <tr><th>Item</th><th>Qty</th></tr>
-  {% for line in doc.lines %}<tr><td>{{ line.item }}</td><td>{{ line.qty }}</td></tr>
-  {% endfor %}
-</table>{% endif %}
-"""
-
-DEFAULT_RECEIPT_HEADER: Final[str] = """<p>{{ tenant.name }} &mdash; {{ format.title }}</p>"""
-
-DEFAULT_RECEIPT_FOOTER: Final[str] = (
-    """<p>Page generated {{ now()|format_datetime }} &middot; {{ doc.name }}</p>"""
-)
+RECEIPT_LAYOUT: Final[dict[str, Any]] = {
+    "heading": "texts.purchase_receipt",
+    "party": _SUPPLIER,
+    "facts": [
+        {"label": "texts.date", "field": "posting_date", "kind": "date"},
+        {"label": "texts.purchase_order", "field": "purchase_order", "kind": "link"},
+        {"label": "texts.warehouse", "field": "warehouse", "kind": "link"},
+    ],
+    "lines": {
+        "field": "lines",
+        "columns": [
+            {"label": "texts.item", "field": "item", "kind": "link"},
+            {"label": "texts.quantity", "field": "qty", "kind": "number"},
+        ],
+    },
+}
 
 #: The shipped formats, as Printing's service takes them.
-DEFAULT_FORMATS: Final[tuple[dict[str, str], ...]] = (
+DEFAULT_FORMATS: Final[tuple[dict[str, Any], ...]] = (
     {
         "key": "purchasing.purchase_order.standard",
         "entity_key": "purchasing.PurchaseOrder",
         "title": "Standard Purchase Order",
-        "template": DEFAULT_ORDER_TEMPLATE,
-        "header_html": DEFAULT_ORDER_HEADER,
-        "footer_html": DEFAULT_ORDER_FOOTER,
+        "layout": ORDER_LAYOUT,
     },
     {
         "key": "purchasing.purchase_receipt.standard",
         "entity_key": "purchasing.PurchaseReceipt",
         "title": "Standard Purchase Receipt",
-        "template": DEFAULT_RECEIPT_TEMPLATE,
-        "header_html": DEFAULT_RECEIPT_HEADER,
-        "footer_html": DEFAULT_RECEIPT_FOOTER,
+        "layout": RECEIPT_LAYOUT,
     },
 )
 

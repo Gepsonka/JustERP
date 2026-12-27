@@ -63,7 +63,14 @@ export interface AnonymizationScope {
 export interface AnonymizationPreview {
   entities: Record<
     string,
-    { rows: number; fields: Record<string, number>; personal_fields: string[]; skipped: string[] }
+    {
+      rows: number;
+      fields: Record<string, number>;
+      /** Records with a value of each deleted custom field. */
+      deleted_fields?: Record<string, number>;
+      personal_fields: string[];
+      skipped: string[];
+    }
   >;
   total_rows: number;
 }

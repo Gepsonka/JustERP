@@ -3,12 +3,17 @@
 from __future__ import annotations
 
 import io
+import json
 import zipfile
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from typing import Any
 from uuid import UUID
 
 import pytest
+from erp_printing import api, service
 from erp_printing.files import batch_pdf_key, batch_zip_key, pdf_key
-from printing_helpers import Shop, work
+from printing_helpers import API, CUSTOMER, Shop, work
 
 pytestmark = pytest.mark.db
 
@@ -31,7 +36,8 @@ async def _dressed_format(shop: Shop) -> str:
 
 async def test_a_zip_holds_what_single_prints_make(shop: Shop) -> None:
     format_id = await _dressed_format(shop)
-    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
+    customers = [await shop.customer(name) for name in ("Alma", "Barack", "Citrom")]
+    ids, numbers = ([made[key] for made in customers] for key in ("id", "name"))
     single = []
     for document_id in ids:
         job = await shop.print(shop.admin, format_id, document_id)
@@ -43,25 +49,118 @@ async def test_a_zip_holds_what_single_prints_make(shop: Shop) -> None:
     with zipfile.ZipFile(io.BytesIO(stored)) as archive:
         names = archive.namelist()
         assert [archive.read(name) for name in names] == single
-    assert [name[:5] for name in names] == ["0001-", "0002-", "0003-"]
+    # The names of the records, without a double.
+    assert names == [f"Ügyfél {name}.pdf" for name in numbers]
     # And that is not because both lack something.
     for text in (b"Header Barack", b"Footer 0,50", b"First header Barack", b"First footer"):
         assert text in single[1]
 
 
-async def test_a_combined_pdf_has_the_header_of_its_first_document(shop: Shop) -> None:
+async def test_a_combined_pdf_has_the_pages_of_the_single_prints(shop: Shop) -> None:
+    """Each document with its own header and footer: it goes to its own customer."""
     await _dressed_format(shop)
     ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack")]
+    pdf = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
+    for name in (b"Alma", b"Barack"):
+        for text in (b"Header %s", b"First header %s", b"%s owes"):
+            assert pdf.count(text % name) == 1
+    assert pdf.count(b"Footer 0,50") == 2
+
+
+@asynccontextmanager
+async def _submittable_customers(shop: Shop) -> AsyncIterator[None]:
+    """Customers as a document that has drafts, for as long as the test runs."""
+    change = "UPDATE meta.entity SET is_submittable = $1 WHERE key = $2"
+    await shop.db.execute(change, True, CUSTOMER)
+    try:
+        yield
+    finally:
+        await shop.db.execute(change, False, CUSTOMER)
+
+
+async def _batch_pdf(shop: Shop, ids: list[str]) -> bytes:
     batch = await shop.render_batch(shop.admin, ids)
     await work(shop.tenant_id, batch["batch_id"], batch=True)
-    pdf = await shop.printed(batch_pdf_key(shop.tenant_id, UUID(batch["batch_id"])))
-    pdf = pdf.replace(b") Tj T* (", b"")  # the test double breaks lines inside a word
-    for text in (
-        b"Header Alma",
-        b"First header Alma",
-        b"Footer 0,50",
-        b"Alma owes",
-        b"Barack owes",
+    return await shop.printed(batch_pdf_key(shop.tenant_id, UUID(batch["batch_id"])))
+
+
+async def test_only_a_document_that_can_be_submitted_is_a_draft(shop: Shop) -> None:
+    made = await shop.format(is_default=True)
+    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack")]
+    job = await shop.print(shop.admin, made["id"], ids[0])
+    await work(shop.tenant_id, job["job_id"])
+    assert b"DRAFT" not in await shop.printed(pdf_key(shop.tenant_id, UUID(job["job_id"])))
+    body = {"entity": CUSTOMER, "document_id": ids[0]}
+    preview = f"{API}/formats/{made['id']}/preview"
+    page = await shop.call(shop.admin, "POST", preview, status=200, json=body)
+    assert "DRAFT" not in page["html"]
+    assert b"DRAFT" not in await _batch_pdf(shop, ids)
+
+    async with _submittable_customers(shop):
+        page = await shop.call(shop.admin, "POST", preview, status=200, json=body)
+        assert ">DRAFT<" in page["html"]
+        job = await shop.print(shop.admin, made["id"], ids[1])
+        await work(shop.tenant_id, job["job_id"])
+        assert b"DRAFT" in await shop.printed(pdf_key(shop.tenant_id, UUID(job["job_id"])))
+
+
+async def test_a_combined_pdf_marks_only_the_documents_it_is_true_for(shop: Shop) -> None:
+    """A valid document next to a cancelled one must not look cancelled."""
+    await shop.format(is_default=True)
+    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
+    async with _submittable_customers(shop):
+        alike = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
+        assert alike.count(b"DRAFT") == 3
+        async with shop.db.transaction():
+            await shop.db.execute("SET LOCAL session_replication_role = 'replica'")
+            for document_id, status in zip(ids, (1, 2, 0), strict=True):
+                await shop.db.execute(
+                    "UPDATE crm.customer SET docstatus = $1, version = version + 1 WHERE id = $2",
+                    status,
+                    UUID(document_id),
+                )
+        mixed = (await _batch_pdf(shop, ids)).replace(b") Tj T* (", b"")
+    marks = [mixed.index(text) for text in (b"Alma", b"CANCELLED", b"Barack", b"DRAFT", b"Citrom")]
+    assert marks == sorted(marks)
+    assert mixed.count(b"CANCELLED") == mixed.count(b"DRAFT") == 1
+
+
+async def test_a_batch_stops_reading_at_the_first_document_too_many(
+    shop: Shop, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    made = await shop.format(is_default=True)
+    ids = [(await shop.customer(name))["id"] for name in ("Alma", "Barack", "Citrom")]
+    read: list[dict[str, Any]] = []
+    really_read = api._read_document_snapshot
+
+    async def _counted(engine: Any, entity: str, document_id: UUID) -> dict[str, Any]:
+        read.append(await really_read(engine, entity, document_id))
+        return read[-1]
+
+    monkeypatch.setattr(api, "_read_document_snapshot", _counted)
+    await shop.render_batch(shop.admin, ids[:1])
+    size = len(json.dumps(read[0], default=str))
+    batch = {"entity": CUSTOMER, "document_ids": ids}
+    for limit, value, reads, message in (
+        ("MAX_SNAPSHOT_BYTES", size // 2, 1, "has too many lines"),
+        ("MAX_REQUEST_BYTES", size + size // 2, 2, "Select fewer"),
     ):
-        assert text in pdf
-    assert b"Header Barack" not in pdf
+        with monkeypatch.context() as patched:
+            patched.setattr(service, limit, value)
+            read.clear()
+            refused = await shop.call(
+                shop.admin, "POST", f"{API}/batches/render", status=400, json=batch
+            )
+            assert message in refused["detail"]
+            assert len(read) == reads
+            if limit == "MAX_SNAPSHOT_BYTES":
+                refused = await shop.print(shop.admin, made["id"], ids[0], status=400)
+                assert message in refused["detail"]
+    assert await shop.waiting_input() == 1
+
+
+async def test_a_record_selected_twice_prints_once(shop: Shop) -> None:
+    await shop.format(is_default=True)
+    first, second = [(await shop.customer(name))["id"] for name in ("Alma", "Barack")]
+    batch = await shop.render_batch(shop.admin, [second, first, second])
+    assert batch["total"] == 2

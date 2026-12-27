@@ -193,6 +193,7 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       });
     if (path === "/api/v1/meta/navigation") return json(route, 200, navigationBody);
     if (path === "/api/v1/meta/test.Customer/orphans") return json(route, 200, []);
+    if (path === "/api/v1/meta/test.Customer/custom-fields") return json(route, 200, []);
     if (path === "/api/v1/meta/test.Customer/customizations/preview") {
       const body = route.request().postDataJSON() as {
         kind: string;

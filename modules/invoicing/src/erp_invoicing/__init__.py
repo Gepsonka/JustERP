@@ -24,6 +24,7 @@ from erp_core.services import get_service_registry
 from erp_invoicing import api as invoicing_api
 from erp_invoicing import hooks as invoicing_hooks
 from erp_invoicing import ledger_currency
+from erp_invoicing.fixtures import DEFAULT_FORMATS, ensure_default_formats
 from erp_invoicing.hooks import entity_hooks
 from erp_invoicing.kinds import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
 from erp_invoicing.service import INVOICE_SERVICE, InvoiceService
@@ -43,6 +44,8 @@ class InvoicingModule(Module):
         """Wire the availability flag, lifecycle hooks and conversion routes."""
         ctx.features.provide("invoicing.invoices")
         ctx.services.provide(INVOICE_SERVICE, InvoiceService())
+        # Printing asks for them when a tenant enables it after this module.
+        ctx.services.provide("print_formats.invoicing", DEFAULT_FORMATS)
         for entity in (SALES_INVOICE, PURCHASE_INVOICE):
             for event, hook in entity_hooks(entity).items():
                 ctx.hooks.register(entity, event, hook)
@@ -55,8 +58,9 @@ class InvoicingModule(Module):
         ctx.routers.add(invoicing_api.router)
 
     async def on_install(self, tenant_ctx: TenantContext) -> None:
-        """Fix a chosen base currency of a ledger that already has entries (#443)."""
+        """Ship the print formats; fix a chosen base currency of a used ledger (#443)."""
         connection, tenant_id = tenant_ctx.connection, tenant_ctx.tenant_id
+        await ensure_default_formats(connection, tenant_id=tenant_id)
         services = get_service_registry()
         ledger = services.optional("accounting.posting")
         if ledger is None or not await ledger.has_entries(connection, tenant_id=tenant_id):
@@ -68,6 +72,11 @@ class InvoicingModule(Module):
             features=await ledger_currency.stored_features(connection, tenant_id=tenant_id),
             only_chosen=True,
         )
+
+    async def on_upgrade(self, tenant_ctx: TenantContext, from_version: str) -> None:
+        """Insert print formats a newer version ships (existing rows untouched)."""
+        del from_version
+        await ensure_default_formats(tenant_ctx.connection, tenant_id=tenant_ctx.tenant_id)
 
 
 module = InvoicingModule()
