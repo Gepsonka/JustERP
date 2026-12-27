@@ -309,6 +309,24 @@ the engine's own), `require_rate_limit` (the per-user rate limit, as
 `field_labels(request, engine, entity)` (the field labels by name as the
 caller's screens show them: their language, the tenant's own names).
 
+A route that creates something should bear being called twice, because an
+answer can get lost on the way. Since SDK 1.15.0 `repeat_safe` makes it accept
+an `Idempotency-Key`, by the [rules of the generic
+API](../api/conventions.md#idempotency):
+
+```python
+@router.post("/orders/{order_id}/make-invoice", status_code=201)
+@repeat_safe
+async def make_invoice(order_id: UUID, body: MakeInvoice, tx: TransactionContext) -> MadeInvoice:
+    ...
+```
+
+The route must do its writes in the request's transaction. Its answer is what
+the return type says, or a `JSONResponse`. On the web side call it with
+`postOnce(path, content)` from `@justerp/engine`: it keeps the key until there
+is an answer, also when the dialog was closed in between, and says so when an
+earlier attempt had gone through.
+
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 
 For a module that writes records into a file somebody downloads later:

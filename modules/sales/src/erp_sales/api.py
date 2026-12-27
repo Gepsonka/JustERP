@@ -43,6 +43,7 @@ from erp_core.sdk import (
     get_engine_registries,
     read_document,
 )
+from erp_core.sdk.http import repeat_safe
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -149,6 +150,7 @@ router = APIRouter()
         409: {"description": "Quotation already converted to a sales order"},
     },
 )
+@repeat_safe
 async def make_order(
     quotation_id: UUID,
     body: MakeOrderRequest,
@@ -246,6 +248,7 @@ async def _read_order(engine: EngineHandle, order_id: UUID) -> dict[str, Any]:
         409: {"description": "Order is fully delivered"},
     },
 )
+@repeat_safe
 async def make_delivery(
     order_id: UUID,
     body: MakeDeliveryRequest,

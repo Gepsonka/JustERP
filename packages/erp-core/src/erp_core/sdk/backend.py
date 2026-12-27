@@ -20,7 +20,7 @@ listed here.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from functools import cache
 from importlib.metadata import entry_points
 from typing import TYPE_CHECKING, Any, Protocol
@@ -457,6 +457,21 @@ class EngineBackend(DocumentBackend, Protocol):
         self, request: Request, ctx: RequestContext, response: Response
     ) -> None:
         """The per-user request rate limit (429 problem when exceeded)."""
+        ...
+
+    async def run_once[T](
+        self,
+        request: Request,
+        ctx: RequestContext,
+        tx: EngineTransaction,
+        run: Callable[[], Awaitable[T]],
+        stored: Callable[[T], tuple[int, Any]],
+    ) -> T | JSONResponse:
+        """Run the request unless its ``Idempotency-Key`` has an answer already.
+
+        ``stored`` turns the result into the status and JSON body to answer
+        repeats with.
+        """
         ...
 
     async def field_labels(
