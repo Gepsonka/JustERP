@@ -29,7 +29,7 @@ REFUSED = "This is not a line of the linked document, or you do not have access 
 REFUSED_HU = "Ez nem a kapcsolt bizonylat sora, vagy Önnek nincs hozzáférése."
 
 
-def _note(order: dict[str, Any], warehouse: str, qty: str, line: str) -> dict[str, Any]:
+def _note(order: dict[str, Any], warehouse: str, qty: str, line: str | None) -> dict[str, Any]:
     """A delivery note written by hand."""
     return {
         "customer": order["customer"],
@@ -219,14 +219,20 @@ async def test_an_update_leaves_alone_what_is_linked_already(
     assert (await _create(app, _note(order, warehouse, "1", line))).status_code == 400
 
 
-async def test_a_blank_id_is_none(sales_tenants: dict[str, Any]) -> None:
+async def test_null_is_no_order_line_and_a_blank_is_refused(
+    sales_tenants: dict[str, Any],
+) -> None:
+    """Like every link (issue #449)."""
     app = app_for(sales_tenants["users"]["admin"], ("Tenant Admin",))
     order, warehouse = await _order(app)
 
-    created = await _create(app, _note(order, warehouse, "1", " "))
+    created = await _create(app, _note(order, warehouse, "1", None))
+    blank = await _create(app, _note(order, warehouse, "1", " "))
 
     assert created.status_code == 201, created.text
     assert created.json()["lines"][0]["sales_order_line"] is None
+    assert blank.status_code == 400, blank.text
+    assert [problem["field"] for problem in blank.json()["errors"]] == ["lines[0].sales_order_line"]
 
 
 async def test_lists_find_the_line_by_any_spelling(sales_tenants: dict[str, Any]) -> None:
