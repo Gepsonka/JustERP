@@ -3,6 +3,7 @@ entity: WebhookSubscription
 module: webhooks
 table: webhooks.webhook_subscription
 label: Webhook subscription
+people_only: true
 submittable: false
 naming:
   series: "WH-.#####"

@@ -7,8 +7,9 @@ Anything an operator can do with the `erp` CLI can be done through the
 platform API, and anything a tenant admin can do in the Apps catalog can
 be scripted per tenant from here too. The CLI keeps working when the API
 is down (same engine, direct database path); the API is for automation —
-onboarding scripts, CI jobs, and external tooling with a service-account
-token.
+onboarding scripts, CI jobs, and external tooling. It needs the token of a
+platform admin; a [service account](../administration/service-accounts.md)
+belongs to one tenant and cannot call it.
 
 All routes live under `/api/v1/platform/...` and need a JWT with the
 `platform_admin` claim (a Tenant Admin is not a platform admin: without

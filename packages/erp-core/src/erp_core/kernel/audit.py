@@ -94,7 +94,8 @@ __all__ = [
 AUDIT_TABLE: Final = "audit.change_log"
 
 #: Kernel tables audited outside the entity catalogue, with the keys their
-#: diffs leave out (``core.tenant_asset`` stores up to 256 KiB of bytes).
+#: diffs leave out (``core.tenant_asset`` stores up to 256 KiB of bytes; the
+#: hash of a secret is nobody's business).
 #: ``meta.permission`` and ``meta.record_rule`` hold global rows too: only
 #: their tenant rows are audited.
 KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
@@ -110,6 +111,9 @@ KERNEL_AUDITED_TABLES: Final[Mapping[str, frozenset[str]]] = {
     "core.tenant_member": frozenset(),
     "core.invitation": frozenset(),
     "core.tenant_asset": frozenset({"data"}),
+    "core.service_account": frozenset({"version"}),
+    # The hash never reaches the trail, and using a secret is no change to it.
+    "core.service_account_secret": frozenset({"secret_hash", "last_used_at"}),
     "meta.customization": frozenset(),
     "meta.permission": frozenset(),
     "meta.record_rule": frozenset(),

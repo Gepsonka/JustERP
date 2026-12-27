@@ -292,6 +292,80 @@ export interface UserPermission {
   created_at: string;
 }
 
+/** What a service account may do with one record type. */
+export interface ServiceAccountScope {
+  entity: string;
+  actions: string[];
+  field_levels: number[];
+}
+
+/** The only records of one type a service account works with. */
+export interface ServiceAccountLimit {
+  entity: string;
+  values: string[];
+}
+
+/** A secret that works now; the secret itself is never sent again. */
+export interface ServiceAccountSecret {
+  id: string;
+  hint: string;
+  created_at: string;
+  created_by: string | null;
+  created_by_name: string | null;
+  /** Whoever issued it is deactivated or deleted. */
+  created_by_left: boolean;
+  /** Like {@link ServiceAccount.not_in_effect}, because of whoever issued the secret. */
+  not_in_effect: Record<string, string[]>;
+  expires_at: string | null;
+  last_used_at: string | null;
+}
+
+export interface ServiceAccount {
+  id: string;
+  user_id: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  scopes: ServiceAccountScope[];
+  limits: ServiceAccountLimit[];
+  granted_by: string | null;
+  granted_by_name: string | null;
+  /** Whoever answers for the scopes is deactivated or deleted. */
+  granted_by_left: boolean;
+  /** Per record type, what the scopes name but whoever answers for them may not do. */
+  not_in_effect: Record<string, string[]>;
+  secrets: ServiceAccountSecret[];
+  created_at: string;
+  version: number;
+}
+
+/** What an administrator sets on a service account. */
+export interface ServiceAccountInput {
+  name: string;
+  description: string | null;
+  scopes: ServiceAccountScope[];
+  limits: ServiceAccountLimit[];
+}
+
+/** The only answer that carries the secret: show it once and forget it. */
+export interface IssuedServiceAccountSecret {
+  id: string;
+  client_id: string;
+  client_secret: string;
+  expires_at: string | null;
+}
+
+/** A record type and what the caller may give a service account on it. */
+export interface ServiceAccountRecordType {
+  entity: string;
+  module: string;
+  label: string;
+  actions: string[];
+  field_levels: number[];
+  /** Record types it links to: a limit on one of them narrows this type too. */
+  links: string[];
+}
+
 export interface UserPermissionBulkResult {
   created: number;
   updated: number;
@@ -1933,6 +2007,62 @@ export function createApiClient(opts: ApiClientOptions) {
       request<UserPermissionBulkResult>("/api/v1/access/user-permissions/bulk", {
         method: "POST",
         body: JSON.stringify(payload),
+      }),
+
+    /** Every service account that is not deleted. */
+    listServiceAccounts: async (options?: RequestOptions): Promise<ServiceAccount[]> =>
+      (
+        await request<{ items: ServiceAccount[] }>("/api/v1/access/service-accounts", {
+          signal: options?.signal,
+        })
+      ).items,
+
+    /** The record types a scope can name, with the actions the caller holds. */
+    listServiceAccountRecordTypes: async (
+      options?: RequestOptions,
+    ): Promise<ServiceAccountRecordType[]> =>
+      (
+        await request<{ items: ServiceAccountRecordType[] }>(
+          "/api/v1/access/service-accounts/record-types",
+          { signal: options?.signal },
+        )
+      ).items,
+
+    /** Create a service account; it can't sign in before it has a secret. */
+    createServiceAccount: (payload: ServiceAccountInput): Promise<ServiceAccount> =>
+      request<ServiceAccount>("/api/v1/access/service-accounts", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Change a service account at the version that was read. */
+    updateServiceAccount: (
+      accountId: string,
+      payload: { version: number; enabled?: boolean } & Partial<ServiceAccountInput>,
+    ): Promise<ServiceAccount> =>
+      request<ServiceAccount>(`/api/v1/access/service-accounts/${accountId}`, {
+        method: "PATCH",
+        body: JSON.stringify(payload),
+      }),
+
+    /** Delete a service account and its secrets for good. */
+    deleteServiceAccount: (accountId: string): Promise<void> =>
+      request<undefined>(`/api/v1/access/service-accounts/${accountId}`, { method: "DELETE" }),
+
+    /** Issue a secret; the one before it ends after `overlap_hours`. */
+    issueServiceAccountSecret: (
+      accountId: string,
+      payload: { overlap_hours: number },
+    ): Promise<IssuedServiceAccountSecret> =>
+      request<IssuedServiceAccountSecret>(`/api/v1/access/service-accounts/${accountId}/secrets`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+
+    /** End a secret and every token made with it, at once. */
+    revokeServiceAccountSecret: (accountId: string, secretId: string): Promise<void> =>
+      request<undefined>(`/api/v1/access/service-accounts/${accountId}/secrets/${secretId}`, {
+        method: "DELETE",
       }),
 
     /** Lift one restriction; the member's next request sees every record. */

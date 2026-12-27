@@ -11,6 +11,7 @@ entity: LabelTemplate
 module: labels
 table: labels.label_template
 label: Label Template
+people_only: true
 submittable: false
 naming:
   series: "LTP-.#####"

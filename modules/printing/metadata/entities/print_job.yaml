@@ -3,6 +3,7 @@ entity: PrintJob
 module: printing
 table: printing.print_job
 label: Print Job
+people_only: true
 submittable: false
 naming:
   series: "PRINTJOB-.#####"

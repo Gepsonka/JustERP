@@ -3,6 +3,7 @@ entity: PrintFormat
 module: printing
 table: printing.print_format
 label: Print Format
+people_only: true
 submittable: false
 naming:
   series: "PRINTF-.#####"

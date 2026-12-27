@@ -3,6 +3,7 @@ entity: NotificationTemplate
 module: notifications
 table: notifications.notification_template
 label: Notification template
+people_only: true
 submittable: false
 naming:
   series: NT-.#####
