@@ -226,7 +226,7 @@ A modern ERP where **every business object is described by metadata**, rendered 
 
 ### 6.3 Generated table definitions
 
-The entity YAML (7.3) is the only description of a module's tables, and `erp_core.kernel.schema` that of the kernel's own (ADR 0013). `erp_core.schema.compiler` turns it into SQLAlchemy Core tables under `MetaData(schema="<module>")`, with no ORM classes and no database, and `erp db revision <module>` writes the difference to the committed migrations as the next SQL file:
+The entity definition (7.3) is the only description of a module's tables, and `erp_core.kernel.schema` that of the kernel's own (ADR 0013). `erp_core.schema.compiler` turns it into SQLAlchemy Core tables under `MetaData(schema="<module>")`, with no ORM classes and no database, and `erp db revision <module>` writes the difference to the committed migrations as the next SQL file:
 
 ```bash
 erp db revision sales -m add_currency   # modules/sales/migrations/0002_add_currency.sql, for review
@@ -236,13 +236,13 @@ erp db check                            # CI: metadata and migrations must agree
 
 - **Every entity table** gets the standard columns (6.2), `unique (tenant_id, name)` (parents only), a unique `(tenant_id, id)` index and the default access paths. Child tables add the parent linkage and a foreign key to their parent with `ON DELETE CASCADE`.
 - **Fields** give the column type (7.2), `NOT NULL` (`required`, or a default), `DEFAULT`, a `CHECK` for `options.choices` and a tenant-scoped unique index for `unique`. Every `numeric` column refuses NaN and Infinity. A field's `column` block states where the database differs from the form; the entity's `checks` and `indexes` hold the rest.
-- **Columns no user sees** are listed under the entity's `internal_columns`; **tables without an entity** (job records, logs, secrets) are declared in `metadata/tables/*.yaml`. Both use one column grammar (`schemas/table.schema.json`).
+- **Columns no user sees** are listed under the entity's `internal_columns`; **tables without an entity** (job records, logs, secrets) are `Table` classes next to the entities. Both use one column grammar (`erp_core.definitions.column`).
 - **Ledgers** (Section 20): the `ledger` block generates the posting-link columns and the `<table>_balance` cache.
 - **Links** follow the dependency between the modules (9.12): the module itself, the kernel and `depends` get a composite foreign key `(tenant_id, <field>)` with an explicit `on_delete` (`restrict` by default) and an index `(tenant_id, <field>, id)` that also serves filters and paging (or a declared one that starts with the field), `uses` gets none, and anything else fails the build.
 - **The drift check** builds both sides, the migrated schema and the compiled one, on a scratch database and compares what Postgres prints for every column, constraint and index, so CHECK and default changes count. Database objects the metadata does not know (functions, triggers, policies, views, extra columns) fail it too, compared by their full definition, and so does a module that changes anything outside its own schema except the columns its patches add. A patch column is compiled like a field of its own table and must match exactly: type, `NOT NULL`, default, checks, foreign key and indexes.
 - **Custom fields** stay in the `custom` JSONB column (6.5): tenants never change the DDL.
 
-**The kernel follows the same rules.** Its tables (`core`, `meta`, `events`, `queue`, `audit`) are SQLAlchemy Core definitions in `erp_core.kernel.schema`, one file per schema, and its entities (Company, Comment, Tax Settings, User View Settings) are YAML that goes through the module compiler. `erp db revision core` writes the platform migrations and `erp db check` compares them. The write layer (`erp_core.data.Table`) takes its columns and keys from the same definitions, so no column list exists twice. What a definition cannot express is in four short hand-written files in `db/migrations`, marked `HAND-WRITTEN`: the schemas, extension and id function (`0001`), the audit partitions (`0003`), the first rows (`0004`) and the privileges (`0005`).
+**The kernel follows the same rules.** Its tables (`core`, `meta`, `events`, `queue`, `audit`) are SQLAlchemy Core definitions in `erp_core.kernel.schema`, one file per schema, and its entities (Company, Comment, Tax Settings, User View Settings) are definitions in `erp_core.kernel.definitions` that go through the module compiler. `erp db revision core` writes the platform migrations and `erp db check` compares them. The write layer (`erp_core.data.Table`) takes its columns and keys from the same definitions, so no column list exists twice. What a definition cannot express is in four short hand-written files in `db/migrations`, marked `HAND-WRITTEN`: the schemas, extension and id function (`0001`), the audit partitions (`0003`), the first rows (`0004`) and the privileges (`0005`).
 
 ### 6.4 Tenant isolation in the engine
 
@@ -308,7 +308,7 @@ Every `INSERT`, `UPDATE` and `DELETE` on kernel and module tables goes through o
 - **No hooks, no cost.** A table without hooks pays nothing: no pre-read, one statement per batch. With hooks, the old rows come from one locked `SELECT` per batch (`FOR NO KEY UPDATE`, the lock of the `UPDATE` itself; `FOR UPDATE` for a delete). Hot paths stay set-based: ledger posting is one entry insert and one balance upsert per posting, and tests pin those statement counts.
 - **One escape hatch.** Statements the API cannot express (`INSERT ... SELECT`, a sub-select purge, a deliberate write across all tenants with `all_tenants=True`) go through `raw_write(conn, table, sql, ..., op=..., pre_read=...)`. It returns whatever the statement returns; when the table has hooks it requires `RETURNING *` and a pre-read predicate and still fires them (raw inserts and upserts run in a savepoint, so a raising hook undoes them). Every use is listed with a reason in `tools/ci/raw_write_allowlist.toml`.
 - **CI guard.** `tools/ci/check_raw_writes.py` reuses the tenant guard's SQL folding and fails on `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `TRUNCATE` and `COPY ... FROM` literals (and the asyncpg COPY helpers) outside `erp_core.data`; migrations are `.sql` files and out of scope.
-- **Modules and tests.** Modules reach the layer through `erp_core.sdk` (SDK 1.1.0; 1.2.0 adds `register_document_rules`; 1.3.0 adds `audit_table`, `unaudit_table`, `audit_scrub`; 1.4.0 adds `queue_send`, `QueueError`, `publishing_transaction`; 1.5.0 adds `member_emails`, the only sign-in data modules read: modules never import `erp_core.identity`, which also ends sessions; 1.6.0 adds `skip_workflow` to `submit_document` and `cancel_document`, section 16; 1.7.0 adds `provided_fields`, `amended_from`, `features` and `services` to `HookContext`, section 10.3; 1.8.0 adds `sees_every_row` to `erp_core.sdk.query`, section 15.3; 1.9.0 adds the `before_transition` document hook, section 16; 1.10.0 adds `order_sql` to `SortPlan`; 1.11.0 adds `new_rows` to `HookContext`, section 10.3; 1.12.0 adds `alias` to `read_spec` and `resolve_link_column`; 1.13.0 adds `emptied_fields` to `HookContext`, section 11; 1.14.0 adds `erp_core.sdk.files` and `field_labels`, section 15.4; 1.16.0 makes `row_to_document` take the entity's spec, so that a custom value that does not fit its field is empty, and adds `live_custom_fields`, section 6.5, and `lock_records`; 1.17.0 adds `FileSource` with `ctx.files.provide` for the page "My files", and `erp_core.sdk.language`; 1.18.0 adds `repeat_safe` to `erp_core.sdk.http`; 1.20.0 adds `amount_currency` and `places_sql` to `erp_core.sdk.query`, section 18; 1.21.0 adds `read_documents`). `erp_core.testing.InMemoryTables` is the in-memory double: the same write functions, validation, tenant scoping, hook batches and rollback on failure without Postgres, checked against Postgres by a parity test. It models the key, declared `unique` sets and `defaults`, not types, CHECK or foreign keys.
+- **Modules and tests.** Modules reach the layer through `erp_core.sdk` (SDK 1.1.0; 1.2.0 adds `register_document_rules`; 1.3.0 adds `audit_table`, `unaudit_table`, `audit_scrub`; 1.4.0 adds `queue_send`, `QueueError`, `publishing_transaction`; 1.5.0 adds `member_emails`, the only sign-in data modules read: modules never import `erp_core.identity`, which also ends sessions; 1.6.0 adds `skip_workflow` to `submit_document` and `cancel_document`, section 16; 1.7.0 adds `provided_fields`, `amended_from`, `features` and `services` to `HookContext`, section 10.3; 1.8.0 adds `sees_every_row` to `erp_core.sdk.query`, section 15.3; 1.9.0 adds the `before_transition` document hook, section 16; 1.10.0 adds `order_sql` to `SortPlan`; 1.11.0 adds `new_rows` to `HookContext`, section 10.3; 1.12.0 adds `alias` to `read_spec` and `resolve_link_column`; 1.13.0 adds `emptied_fields` to `HookContext`, section 11; 1.14.0 adds `erp_core.sdk.files` and `field_labels`, section 15.4; 1.16.0 makes `row_to_document` take the entity's spec, so that a custom value that does not fit its field is empty, and adds `live_custom_fields`, section 6.5, and `lock_records`; 1.17.0 adds `FileSource` with `ctx.files.provide` for the page "My files", and `erp_core.sdk.language`; 1.18.0 adds `repeat_safe` to `erp_core.sdk.http`; 1.20.0 adds `amount_currency` and `places_sql` to `erp_core.sdk.query`, section 18; 1.21.0 adds `read_documents`; 1.25.0 adds `erp_core.definitions`, section 7.3). `erp_core.testing.InMemoryTables` is the in-memory double: the same write functions, validation, tenant scoping, hook batches and rollback on failure without Postgres, checked against Postgres by a parity test. It models the key, declared `unique` sets and `defaults`, not types, CHECK or foreign keys.
 - **Audit (#357).** The audit trail is a kernel after-write hook on every audited table (`erp_core.kernel.audit`), its catalogue part a catalog loader; foreign-key cascades are audited from the parent's delete hook.
 - **Module guards (#359).** The accounting, payments and webhooks triggers are module-owned after-write hooks, registered in each module's `register()`: balanced vouchers, posting guards and the account, fiscal-year and period guards (`erp_accounting.guards`), the allocation guard and the matched statement line lock (`erp_payments.guards`), and the subscription cleanup (`erp_webhooks.cleanup`). Each checks its batch with a few set-based queries, takes row locks where the trigger relied on statement atomicity (payments `FOR UPDATE` before summing allocations, fiscal-year rows before period checks, periods `FOR SHARE` before posting; the fiscal-year overlap check locks the tenant's `core.tenant` row `FOR NO KEY UPDATE`, because the year rows it races with may not exist yet; no advisory locks), reads other modules only through their services, and refuses with the same API error the trigger produced. The base currency (#443) is guarded on the tenant's `invoicing.invoice_settings` row: accounting's before-insert hook on `gl_entry` asks Invoicing, through its service, to store the currency in force, and Invoicing's own hook on the settings (`erp_invoicing.ledger_currency`, for every tenant, because a configuration apply writes the settings of a disabled module too) refuses a change once the ledger has entries. A posting holds the row `FOR SHARE` (the one that stores the currency `FOR NO KEY UPDATE`), before any ledger lock, and a change holds it `FOR NO KEY UPDATE`, so each sees what the other did. The USD default counts as nobody's choice: only invoices and payments, which show their base currency, store it.
 - **Kernel access and tenancy guards (#360).** Kernel write hooks (`module=None`) in `erp_core.kernel.access_guards`, registered by `register_kernel_guards()` at API, worker and CLI startup and when `erp_core.tables` is imported (every guarded table is declared there), replace the former triggers: a tenant gets `Administrator` and `System Manager` on creation; the first grant creates the `core.tenant_member` row; a changed role-profile bundle or assignment resyncs the profile-derived grants (set-based, through the write layer); grants, bundles, assignments and document shares reference their own tenant's roles, profiles and users; the `Administrator` role cannot be removed or renamed; one rule holds for every administrator role (`Administrator`, legacy `Tenant Admin`): a change that removes or moves a grant, deactivates a holder, or deletes a role profile or user (whose foreign keys cascade their grants) must leave the role, if it had an active holder, a grant held by an active member, checked under a lock on the tenant's administrator role rows that membership routes take first, so concurrent changes serialize (a deadlock or serialization failure that still reaches the API answers a retryable 409); and no `meta.tenant_module` row may name `core`. Cascaded rows never reach the hooks, so the deleted parent is guarded instead; deleting a tenant stays unguarded.
@@ -328,7 +328,7 @@ Postgres holds one application role and no per-component grants (#362). The API,
 
 ## 7. Metadata System
 
-Metadata is authored as **YAML files inside modules**, synced into `meta.*` tables on install or upgrade, layered with tenant customizations, and **compiled** into a single resolved definition per tenant and entity.
+Metadata is authored **inside modules**: entities and tables as Python classes that only describe (7.3, ADR 0015), views, permissions, workflows and reports as YAML files. It is synced into `meta.*` tables on install or upgrade, layered with tenant customizations, and **compiled** into a single resolved definition per tenant and entity.
 
 ### 7.1 Metadata tables (simplified)
 
@@ -344,7 +344,7 @@ create table meta.entity (
   title_field    text,
   search_fields  text[],
   track_changes  boolean default true,
-  definition     jsonb not null             -- full raw definition from YAML
+  definition     jsonb not null             -- the full definition as the module ships it
 );
 
 create table meta.field (
@@ -408,53 +408,35 @@ Also: `meta.workflow`, `meta.permission`, `meta.record_rule`, `meta.report`, `me
 | `computed`                                   | virtual (Python or SQL expression) | Read-only display                       |
 | `section`, `tab`, `column`                   | layout only                        | Layout containers                       |
 
-### 7.3 Entity definition (YAML)
+### 7.3 Entity definition (Python)
 
-```yaml
-# modules/sales/metadata/entities/sales_order.yaml
-entity: SalesOrder
-module: sales
-table: sales.sales_order
-label: Sales Order
-submittable: true
-naming:
-  series: "SO-.YYYY.-.#####"
-title_field: customer
-search_fields: [name, customer]
+```python
+# modules/sales/src/erp_sales/definitions/sales_order.py
+from erp_core.definitions import Currency, Data, Date, Entity, Link, Naming, Rows, Select
 
-fields:
-  - name: customer
-    type: link
-    target: crm.Customer
-    required: true
-    in_list_view: true
-    in_filter: true
 
-  - name: order_date
-    type: date
-    required: true
-    default: "today"
+class SalesOrder(Entity):
+    """What a customer ordered."""
 
-  - name: currency_code
-    type: data
-    required: true
+    table = "sales.sales_order"
+    submittable = True
+    naming = Naming(series="SO-.YYYY.-.#####")
+    title_field = "customer"
+    search_fields = ["name", "customer"]
 
-  - name: items
-    type: table
-    target: sales.SalesOrderItem
-    required: true
-
-  - name: grand_total
-    type: currency
-    read_only: true
-    options: { currency_field: currency_code } # reports add up per currency (18)
-    in_list_view: true
-
-  - name: status
-    type: select
-    options: { choices: [Draft, To Deliver, To Bill, Completed, Cancelled] }
-    read_only: true
+    customer = Link("crm.Customer", required=True, in_list_view=True, in_filter=True)
+    order_date = Date(required=True, default="today")
+    currency_code = Data(required=True)
+    items = Rows("sales.SalesOrderItem", required=True)
+    # Reports add up per currency (18).
+    grand_total = Currency(read_only=True, in_list_view=True, currency_field="currency_code")
+    status = Select("Draft", "To Deliver", "To Bill", "Completed", "Cancelled", read_only=True)
 ```
+
+- **The class is only the way to write it.** It becomes an `EntityDefinition` that holds the JSON of `meta.entity`, without loss in either direction; definitions made in the app use the same model. Its options are declared once, in `erp_core.definitions.options`: for mypy, for the check when it is loaded, and as JSON Schema.
+- **It only describes.** A definition file may import nothing but `erp_core.definitions` and its neighbours, and holds no condition and no function. The loader refuses anything else (`erp_core.definitions.purity`), and so does `tools/ci/check_definitions.py`.
+- **One loader** (`erp_core.definitions.loader`) serves the sync, the schema compiler, the drift check, the build, the translations and the MCP server. It never imports the module's own package.
+- **YAML entities** (`metadata/entities`, `metadata/tables`) still work until every module is converted (epic #567). They have the same keys as the JSON, and a module uses one of the two.
 
 ### 7.4 View definition (YAML, stable element IDs)
 
@@ -487,7 +469,7 @@ layout:
 ### 7.5 Metadata compilation
 
 ```
-Module YAML  ->  meta.* tables  ->  + module patches (dependency order)
+Module files ->  meta.* tables  ->  + module patches (dependency order)
                                 ->  + tenant customizations (creation order)
                                 ->  Compiled definition (per tenant, per entity)
                                 ->  Cached in memory, invalidated by NOTIFY
@@ -504,12 +486,12 @@ Module YAML  ->  meta.* tables  ->  + module patches (dependency order)
 
 This is the mechanism that makes upgrades safe. Each layer only stores **its own changes**.
 
-| Layer                    | Who                         | Stored in                              | Example                                              |
-| ------------------------ | --------------------------- | -------------------------------------- | ---------------------------------------------------- |
-| 1. Base                  | Module that owns the entity | Module YAML → `meta.entity/field/view` | Sales defines SalesOrder                             |
-| 2. Module patches        | Other installed modules     | Module YAML → `meta.patch`             | Loyalty module adds `loyalty_tier` field             |
-| 3. Tenant customizations | Tenant admins via UI        | `meta.customization`                   | Tenant renames "Customer" to "Client", hides a field |
-| 4. User preferences      | Individual users            | `core.user_view_settings`              | Column order, saved filters                          |
+| Layer                    | Who                         | Stored in                               | Example                                              |
+| ------------------------ | --------------------------- | --------------------------------------- | ---------------------------------------------------- |
+| 1. Base                  | Module that owns the entity | Module files → `meta.entity/field/view` | Sales defines SalesOrder                             |
+| 2. Module patches        | Other installed modules     | Module files → `meta.patch`             | Loyalty module adds `loyalty_tier` field             |
+| 3. Tenant customizations | Tenant admins via UI        | `meta.customization`                    | Tenant renames "Customer" to "Client", hides a field |
+| 4. User preferences      | Individual users            | `core.user_view_settings`               | Column order, saved filters                          |
 
 **Resolution order:** 1 → 2 → 3 → 4. Later layers win.
 
@@ -544,9 +526,10 @@ This is the mechanism that makes upgrades safe. Each layer only stores **its own
 ```
 modules/inventory/
   module.yaml                       # manifest
-  backend/
+  src/
     erp_inventory/
       __init__.py                   # exports `module` (Module subclass)
+      definitions/*.py              # entities, tables, patches of other modules' entities (7.3)
       controllers/
         stock_entry.py
         item.py
@@ -555,15 +538,13 @@ modules/inventory/
       jobs.py                       # background and scheduled jobs
       services.py                   # public Python API other modules may call
   metadata/
-    entities/*.yaml
-    tables/*.yaml                   # tables without an entity: job records, logs, secrets
     views/*.yaml
     workflows/*.yaml
     reports/*.yaml
     print_formats/*.html
     roles.yaml
     permissions.yaml
-    patches/*.yaml                  # changes to other modules' metadata
+    patches/*.yaml                  # changes to other modules' views
   migrations/
     0001_init.sql
     0002_add_batches.sql
@@ -667,7 +648,7 @@ discover -> resolve dependencies -> migrate -> sync metadata -> register -> enab
 | **Discover**          | Load entry points, read manifests                                                                                                                         |
 | **Resolve**           | Topological sort on `depends`; fail fast on missing modules, version conflicts, or cycles                                                                 |
 | **Migrate**           | Run new SQL files in `migrations/` (6.3), tracked in `meta.module_migrations (module, filename, checksum, applied_at)`. Once per database, not per tenant |
-| **Sync metadata**     | Upsert YAML into `meta.*`; mark removed items; bump metadata version; `NOTIFY`                                                                            |
+| **Sync metadata**     | Upsert the metadata into `meta.*`; mark removed items; bump metadata version; `NOTIFY`                                                                    |
 | **Register**          | At process start, in dependency order: controllers, hooks, routers, jobs, services                                                                        |
 | **Enable per tenant** | `meta.tenant_module` row; run `on_install` (fixtures, defaults); tenant now sees the module's entities and menus                                          |
 | **Disable**           | Hidden from tenant; data kept. Removing schema is a database-level uninstall, allowed only when no tenant has the module enabled (9.7)                    |
@@ -818,7 +799,7 @@ In Frappe/ERPNext, an app cannot run without a bench that someone assembles by h
 
 A module repository depends on the platform only through these artifacts, by version range (`platform: ">=0.4,<0.5"` in `module.yaml`). It never needs the JustERP monorepo.
 
-**The backend module API.** A module backend reaches the engine only through the module SDK, `erp_core.sdk` (documents, the engine handle, registries, field validation, errors, the SQL building blocks in `erp_core.sdk.query` and the HTTP helpers in `erp_core.sdk.http`), plus the public `erp_core` modules. Its surface is versioned with semver (`SDK_VERSION`) and documented in the public module-authoring pages. Modules never import the API app (`erp_api`) or a `_private` kernel name; CI enforces both for module sources and tests (`tools/ci/check_module_imports.py`). The API app implements the SDK and advertises it through the `erp.sdk` entry points, so the kernel never imports the app, and `erp_core.testing` provides an in-memory double so most module tests run without a database. Module frontends have the same boundary: they import only `@justerp/engine` and `@justerp/ui`.
+**The backend module API.** A module backend reaches the engine only through the module SDK, `erp_core.sdk` (documents, the engine handle, registries, field validation, errors, the SQL building blocks in `erp_core.sdk.query` and the HTTP helpers in `erp_core.sdk.http`), plus the public `erp_core` modules; its definition files import only `erp_core.definitions` (7.3). The SDK's surface is versioned with semver (`SDK_VERSION`) and documented in the public module-authoring pages. Modules never import the API app (`erp_api`) or a `_private` kernel name; CI enforces both for module sources and tests (`tools/ci/check_module_imports.py`). The API app implements the SDK and advertises it through the `erp.sdk` entry points, so the kernel never imports the app, and `erp_core.testing` provides an in-memory double so most module tests run without a database. Module frontends have the same boundary: they import only `@justerp/engine` and `@justerp/ui`.
 
 **Layout of a module repository** (created by `erp module new`; same as 9.1, plus the dev and CI files):
 
@@ -916,7 +897,7 @@ Directive: `core` is **not a module**. It is the registry: the platform itself, 
 - the module system itself: discovery, loading, dependency and feature resolution, the Apps catalog, the Platform API and module install, upgrade and uninstall jobs;
 - jobs, the outbox and events; the API conventions (problem+json, idempotency, rate limits, ETag, the OpenAPI contract).
 
-The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the `core` schema, are defined by the kernel's YAML, and have no manifest; its other tables are defined in `erp_core.kernel.schema` (6.3). They cannot be enabled, disabled or uninstalled, and `core` is never listed in `modules:` of a distribution or counted among the installed modules. Every module may rely on the kernel; the kernel never imports, mentions or requires a module.
+The kernel's own entities (Company, Comment, UserViewSettings, ...) live in the `core` schema, are defined in `erp_core.kernel.definitions`, and have no manifest; its other tables are defined in `erp_core.kernel.schema` (6.3). They cannot be enabled, disabled or uninstalled, and `core` is never listed in `modules:` of a distribution or counted among the installed modules. Every module may rely on the kernel; the kernel never imports, mentions or requires a module.
 
 **What is a module.** Webhooks, notifications, import and export, configuration as code, reporting, printing, integrations and the business applications (CRM, sales, inventory, accounting, HR, ...) are modules, as is shared master data (Currency, UOM, Country in a `masterdata` module).
 
@@ -999,18 +980,13 @@ Ten ways a module can extend the system, from least to most powerful. **Prefer t
 
 ### 10.1 Entity patches
 
-```yaml
-# modules/loyalty/metadata/patches/customer.yaml
-target: crm.Customer
-add_fields:
-  - name: loyalty_tier
-    type: select
-    options: { choices: [Bronze, Silver, Gold] }
-    default: Bronze
-    in_list_view: true
-modify_fields:
-  - name: email
-    required: true # tightening only
+```python
+# modules/loyalty/src/erp_loyalty/definitions/customer.py
+class LoyalCustomer(EntityPatch):
+    target = "crm.Customer"
+
+    loyalty_tier = Select("Bronze", "Silver", "Gold", default="Bronze", in_list_view=True)
+    email = Change(required=True)  # tightening only
 ```
 
 Patched fields from modules are **real columns**, added by the patching module's migration. `erp db revision` prints the statements and `erp db check` compares the column with the patch:
@@ -1448,7 +1424,7 @@ permissions, record rules, workflows, versions and hooks apply exactly as for a 
 | --------------------------------------- | ------------------- | ----------------------------------------- |
 | `ping`                                  | —                   | liveness                                  |
 | `list_modules` / `get_module_manifest`  | `module?`           | `modules/*/module.yaml`                   |
-| `list_entities` / `get_entity_metadata` | `module`, `entity?` | `modules/*/metadata/entities/*.yaml`      |
+| `list_entities` / `get_entity_metadata` | `module`, `entity?` | the module's definitions (7.3)            |
 | `get_install_status`                    | `module`            | `meta.module_migrations` (`DATABASE_URL`) |
 | `api_health`                            | —                   | `GET {ERP_API_URL}/health`                |
 
@@ -1942,8 +1918,8 @@ All documentation is written in **Docusaurus**: one site in `apps/docs` with an 
 
 ### Adding a field to a module (developer)
 
-1. Add the field to the entity YAML.
-2. Run `erp db revision inventory -m <what>`, review the generated migration and commit it with the YAML.
+1. Add the field to the entity's class in `definitions/`.
+2. Run `erp db revision inventory -m <what>`, review the generated migration and commit it with the definition.
 3. Optionally place it in the view YAML.
 4. Run `erp modules upgrade inventory`. Form, list, API, filters, and reports update automatically.
 
@@ -2042,26 +2018,18 @@ depends:
 
 ### Step 2: Entity
 
-```yaml
-# modules/quality/metadata/entities/quality_inspection.yaml
-entity: QualityInspection
-module: quality
-table: quality.quality_inspection
-label: Quality Inspection
-submittable: true
-naming: { series: "QI-.YYYY.-.#####" }
-fields:
-  - { name: item, type: link, target: inventory.Item, required: true, in_list_view: true }
-  - { name: reference, type: link, target: inventory.StockEntry, required: true }
-  - { name: inspected_by, type: link, target: core.User, default: "$user.id" }
-  - {
-      name: result,
-      type: select,
-      options: { choices: [Pending, Accepted, Rejected] },
-      default: Pending,
-      in_list_view: true,
-    }
-  - { name: remarks, type: text }
+```python
+# modules/quality/src/erp_quality/definitions/quality_inspection.py
+class QualityInspection(Entity):
+    table = "quality.quality_inspection"
+    submittable = True
+    naming = Naming(series="QI-.YYYY.-.#####")
+
+    item = Link("inventory.Item", required=True, in_list_view=True)
+    reference = Link("inventory.StockEntry", required=True)
+    inspected_by = Link("core.User", default="$user.id")
+    result = Select("Pending", "Accepted", "Rejected", default="Pending", in_list_view=True)
+    remarks = Text()
 ```
 
 ### Step 3: Patch inventory's Item entity and Stock Entry form
@@ -2095,7 +2063,7 @@ operations:
 
 ### Step 4: Migration
 
-The tables come from the entity YAML of step 2:
+The tables come from the entity of step 2:
 
 ```bash
 erp db revision quality   # writes modules/quality/migrations/0001_init.sql
@@ -2306,7 +2274,8 @@ Settled decisions come first, with the ADR where there is one. Open decisions fo
 | Public API auth         | Personal API keys vs OAuth client credentials            | Personal API keys now (per user, tenant and permission scoped, revocable, hashed at rest); OAuth client credentials may come later (15.1; issue #104)     |
 | API versioning          | `/api/v1` vs a new major or date-based versions          | Stay on `/api/v1` with no stability promise until production use; no v2 or date-based scheme yet (12)                                                     |
 | Primary key type        | UUID v7 vs bigint                                        | UUID v7 (safe across tenants and remote modules; ADR 0005)                                                                                                |
-| Module schemas          | Hand-written SQL vs generated from metadata              | Generated from the entity YAML, reviewed as SQL files, applied by the checksummed runner (6.3; ADR 0013). Issue #365                                      |
+| Module schemas          | Hand-written SQL vs generated from metadata              | Generated from the entity definitions, reviewed as SQL files, applied by the checksummed runner (6.3; ADR 0013). Issue #365                               |
+| Shape of definitions    | YAML files vs Python classes                             | Python classes that only describe, with a lossless JSON form for `meta.*` and for definitions made in the app (7.3; ADR 0015). Issue #560                 |
 | Identity data storage   | Schema of the main database vs its own database          | Its own database on the same instance, reached at run time by the sign-in service only, as `erp_auth` (15.1; ADR 0012). Decided 22 Dec 2026, issue #362   |
 
 ### Open

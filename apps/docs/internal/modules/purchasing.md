@@ -17,7 +17,7 @@ changes must keep.
   `depends` (`inventory >=0.1`, never `core`: the kernel is not a
   module); no frontend package (the generic list/form/kanban views need
   no custom UI).
-- `metadata/entities/` — `Supplier`, `PurchaseOrder` (submittable)
+- Entities — `Supplier`, `PurchaseOrder` (submittable)
   plus the `is_child` `PurchaseOrderLine` (written only through the
   parent's `lines` field), `PurchaseReceipt` (submittable) plus the
   `is_child` `PurchaseReceiptLine`. Money columns are plain numerics

@@ -44,7 +44,6 @@ A module is a directory with a fixed shape. The CRM module
 quality/
   module.yaml                  # manifest: name, version, dependencies
   metadata/
-    entities/quality_check.yaml
     views/quality_check.form.yaml
     views/quality_check.list.yaml
     permissions.yaml
@@ -53,17 +52,18 @@ quality/
   backend/                     # installable Python package (entry point)
     pyproject.toml
     src/erp_quality/__init__.py
+    src/erp_quality/definitions/quality_check.py   # entities and tables
     src/erp_quality/api.py
   frontend/                    # optional UI package
     package.json
     src/index.ts
 ```
 
-`metadata/entities`, `metadata/views`, `metadata/permissions.yaml` (and the
-optional `metadata/record_rules.yaml`) are the authoring format the
-metadata compiler reads (`packages/erp-core/src/erp_core/metadata/sync.py`).
-Views are structurally checked; entities validate against
-`schemas/entity.schema.json`, permissions and record rules against
+The definitions in `src/<package>/definitions/`, `metadata/views` and
+`metadata/permissions.yaml` (and the optional `metadata/record_rules.yaml`) are
+what the metadata compiler reads (`packages/erp-core/src/erp_core/metadata/sync.py`).
+Entities check themselves, views are structurally checked, permissions and record
+rules validate against
 `schemas/permissions.schema.json` and `schemas/record_rules.schema.json`.
 
 ## 2. The manifest
@@ -137,44 +137,29 @@ EOF
 
 ## 3. The entity
 
-`metadata/entities/quality_check.yaml`:
+`backend/src/erp_quality/definitions/quality_check.py`:
 
-```yaml
-entity: QualityCheck
-module: quality
-table: quality.check
-label: Quality check
-submittable: true
-naming:
-  series: "QC-.#####"
-title_field: title
-search_fields: [title, result]
-fields:
-  - name: title
-    type: data
-    label: Title
-    required: true
-    in_list_view: true
-    in_filter: true
-  - name: inspection_date
-    type: date
-    label: Inspection date
-    required: true
-    in_list_view: true
-    in_filter: true
-  - name: result
-    type: select
-    label: Result
-    required: true
-    options: { choices: [pass, fail, hold] }
-    in_list_view: true
-    in_filter: true
-  - name: notes
-    type: long_text
-    label: Notes
+```python
+from erp_core.definitions import Date, Entity, LongText, Naming, Select, Text
+
+
+class QualityCheck(Entity):
+    """One inspection of incoming goods."""
+
+    table = "quality.check"
+    label = "Quality check"
+    submittable = True
+    naming = Naming(series="QC-.#####")
+    title_field = "title"
+    search_fields = ["title", "result"]
+
+    title = Text(required=True, in_list_view=True, in_filter=True)
+    inspection_date = Date(required=True, in_list_view=True, in_filter=True)
+    result = Select("pass", "fail", "hold", required=True, in_list_view=True, in_filter=True)
+    notes = LongText()
 ```
 
-- `entity` is the document type; the platform addresses it as the entity
+- The class is the document type; the platform addresses it as the entity
   key `quality.QualityCheck` (`Module.Entity`).
 - `table` is the physical table as `schema.table`. The schema is
   conventionally the module name; the migration creates it.
@@ -182,21 +167,16 @@ fields:
   with exactly one `#...#` counter run, optional `.YYYY.` / `.MM.` date
   tokens, and `{field}` interpolation (see
   `packages/erp-core/src/erp_core/naming.py`); `gap_free` is optional.
-- `submittable: true` enables the draft → submitted lifecycle
+- `submittable = True` enables the draft → submitted lifecycle
   (`submit` / `cancel` actions with optimistic locking).
-- Field types are the platform vocabulary from
-  `packages/erp-core/src/erp_core/metadata/patches.py`: `data`, `text`,
-  `long_text`, `rich_text`, `int`, `decimal`, `currency`, `percent`,
-  `quantity`, `check`, `date`, `datetime`, `time`, `select`,
-  `multi_select`, `link`, `dynamic_link`, `table`, `attachment`, `image`,
-  `json`, `computed`. Use `select` with `options: { choices: [...] }` for
-  a fixed vocabulary like the result above. See the
+- Every field is an attribute, and its class is its type. [Entities and tables in
+  Python](entities.md) lists the types and how to write everything else; see the
   [module definition reference](definition.md) for every field flag
   (`required`, `read_only`, `unique`, `default`, `depends_on`,
   `permlevel`, `allow_on_submit`, `in_list_view`, `in_filter`).
 
 Tenant admins can add their own custom fields to this entity later without
-any code change (the customization layer); your YAML is the base they
+any code change (the customization layer); your definition is the base they
 extend. Custom fields appear in the per-tenant API document, not in your
 module.
 
@@ -360,7 +340,7 @@ one entity, or nobody can read its rows.
 ## 6. The migration
 
 The migration creates the module's tables. You do not write it: generate it
-from the entity YAML, then read it and commit it. The command needs a Postgres
+from the entity, then read it and commit it. The command needs a Postgres
 server on which your role may create databases (it compares on a temporary
 one):
 
@@ -957,7 +937,7 @@ There is no `erp test`. Modules are tested the way the platform tests
 itself — with pytest:
 
 - **Offline metadata tests** (no database): validate the manifest against
-  `schemas/module.schema.json`, load the entity YAML through
+  `schemas/module.schema.json`, load the entities through
   `load_module_metadata`, compile it with `compile_module`, and assert on
   fields, views and permissions. The CRM module's
   `test_customer_meta.py` is the pattern to copy.
@@ -1035,7 +1015,7 @@ installer refuses anything the lock does not know.
   and existing installations already applied the old content.
 - Changes without a column (labels, views, permissions) need no migration —
   `erp modules upgrade quality` re-syncs them. Metadata sync is
-  authoritative: entities, views or permissions removed from YAML are
+  authoritative: entities, views or permissions removed from the module are
   deactivated for every tenant.
 - `depends` ranges (e.g. `crm >=0.3`) are resolved at install time; widen a
   range only after testing against the newer dependency.

@@ -15,7 +15,7 @@ changes must keep.
   navigation for the four record types. No `depends` at all (the kernel is implicit), no
   `uses`: the country code stays a plain text field until the optional
   masterdata module exists.
-- `metadata/entities/` — `Customer`, `Contact`, `Address`, `Lead`,
+- Entities — `Customer`, `Contact`, `Address`, `Lead`,
   `Opportunity`. All tenant-scoped with the engine's standard fields;
   ownership is the standard `owner_id` column (no link field: there is
   no User entity to target).

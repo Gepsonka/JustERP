@@ -15,7 +15,7 @@ changes must keep.
 skip}]`, `api_prefix: /api/v1/inventory`, navigation for the five
   entities under **Inventory**. One hard `depends` (`core >=0.1`); no
   frontend package (the generic list/form views need no custom UI).
-- `metadata/entities/` — `Item`, `Warehouse`, `StockEntry`
+- Entities — `Item`, `Warehouse`, `StockEntry`
   (submittable), `StockEntryLine` (`is_child`, written only through the
   parent's `lines` field), `StockLedgerEntry` (the `ledger` block:
   dimensions `[warehouse, item]`, amounts `[qty]`, `allow_negative:
@@ -35,7 +35,7 @@ false`), `Bin` (the read-only cache over
   API lists and inspects but never writes them.
 - `migrations/0001_init.sql` — generated from the entities, the
   `ledger` block of `StockLedgerEntry` (posting links and balance cache) and
-  `metadata/tables/reorder_state.yaml` (engine-internal: no entity, no
+  the table `inventory.reorder_state` (engine-internal: no entity, no
   generic API surface).
 - `demo/` — items, one warehouse and one draft receipt. The loader
   inserts parent rows only (no lines, no submit), so the receipt is an
