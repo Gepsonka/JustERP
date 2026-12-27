@@ -119,6 +119,8 @@ export function DateWidget(props: WidgetProps & { locale?: string }): JSX.Elemen
                   }}
                   className={cn(
                     "h-auto min-h-9 min-w-0 flex-1 justify-start px-3 py-1 font-normal",
+                    // As tall as the inputs beside it, also with large text.
+                    "max-md:min-h-[max(2.25rem,44px)]",
                     // Large text in a narrow column: another line, not a wider page.
                     "whitespace-normal break-words text-start",
                     text.length === 0 && "text-muted-foreground",

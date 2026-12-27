@@ -194,7 +194,11 @@ async def test_validate_document_runs_the_pre_insert_checks(
     compiled, spec = (
         object(),
         SimpleNamespace(
-            writable={"a"}, not_null=frozenset(), writable_child_targets={}, child_targets={}
+            writable={"a"},
+            not_null=frozenset(),
+            no_blank=frozenset(),
+            writable_child_targets={},
+            child_targets={},
         ),
     )
     steps: list[str] = []

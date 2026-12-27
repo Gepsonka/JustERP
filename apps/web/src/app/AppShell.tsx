@@ -644,7 +644,7 @@ export function AppShell(): JSX.Element {
       <NavigationGuard />
       <Toaster
         position="bottom-right"
-        mobileOffset={{ bottom: "calc(var(--shell-bottom) + 1rem)" }}
+        mobileOffset={{ bottom: "calc(var(--shell-bottom) + var(--form-action-bar, 0px) + 1rem)" }}
       />
     </div>
   );

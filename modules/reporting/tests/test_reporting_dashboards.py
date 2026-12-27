@@ -371,3 +371,24 @@ async def test_saved_report_allowed_roles_gate(seed: dict[str, Any]) -> None:
         ).status_code == 404
     finally:
         await admin.close()
+
+
+async def test_a_dashboard_and_a_report_without_roles_are_open_to_nobody_in_particular(
+    seed: dict[str, Any],
+) -> None:
+    app = app_for(seed["tenant_a"])
+    for entity, values in (
+        ("reporting.Dashboard", {"title": "Empty", "layout": {"widgets": []}}),
+        (
+            "reporting.Report",
+            {
+                "title": "Plain",
+                "kind": "builder",
+                "entity_key": WIDGET,
+                "definition": {"fields": ["widget_name"], "limit": 5},
+            },
+        ),
+    ):
+        created = await _request(app, "POST", f"{RESOURCE}/{entity}", values)
+        assert created.status_code == 201, created.text
+        assert created.json()["allowed_roles"] == []

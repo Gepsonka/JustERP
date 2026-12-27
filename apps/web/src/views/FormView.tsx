@@ -1415,7 +1415,7 @@ function SectionView({
         </CardHeader>
       )}
       <CardContent className="pt-4">
-        <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(240px,1fr))]">
+        <div className="grid grid-cols-1 gap-x-4 gap-y-6 sm:grid-cols-[repeat(auto-fit,minmax(min(240px,100%),1fr))]">
           {hideLabel ? <HideFieldLabels>{fields}</HideFieldLabels> : fields}
         </div>
       </CardContent>

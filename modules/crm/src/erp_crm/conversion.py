@@ -18,6 +18,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.sdk import (
+    NOW,
     EngineHandle,
     Table,
     create_document,
@@ -33,7 +34,14 @@ CONTACT = "crm.Contact"
 LEAD = "crm.Lead"
 OPPORTUNITY = "crm.Opportunity"
 LEAD_TABLE: Final = Table(
-    "crm.lead", columns=("converted_customer", "converted_contact", "converted_opportunity")
+    "crm.lead",
+    columns=(
+        "converted_customer",
+        "converted_contact",
+        "converted_opportunity",
+        "modified_at",
+        "version",
+    ),
 )
 
 __all__ = [
@@ -216,6 +224,10 @@ async def convert_lead_documents(
         ),
     )
 
+    # First, because it refuses a lead that somebody changed in the meantime.
+    stamped = await patch_document(
+        engine, LEAD, lead_id, {"version": lead["version"], "status": "Qualified"}
+    )
     # Read-only for people and the API, so they do not go through the document.
     await update(
         engine.tx.connection,
@@ -225,11 +237,9 @@ async def convert_lead_documents(
             "converted_customer": UUID(customer["id"]) if customer is not None else None,
             "converted_contact": UUID(contact["id"]) if contact is not None else None,
             "converted_opportunity": UUID(opportunity["id"]),
+            "modified_at": NOW,
         },
         tenant_id=engine.tenant_id,
-    )
-    stamped = await patch_document(
-        engine, LEAD, lead_id, {"version": lead["version"], "status": "Qualified"}
     )
     return ConvertLeadResponse(
         lead=ConvertedRef(id=stamped["id"], name=stamped["name"]),

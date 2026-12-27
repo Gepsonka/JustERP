@@ -140,8 +140,9 @@ def _change_entries(
     Inserts and deletes carry the full row (old ``None`` / new ``None``
     respectively); updates carry ``{field: {old, new}}`` pairs. ``custom``
     is expanded to its own keys. System columns stay out, and so do fields
-    that were empty and still are, and record ids that are no links: a client
-    can show the title of a link, but only the id of the others.
+    that were empty and still are, custom fields that stayed the same, and
+    record ids that are no links: a client can show the title of a link, but
+    only the id of the others.
     """
 
     def visible(field: str) -> bool:
@@ -159,7 +160,8 @@ def _change_entries(
 
     def telling(change: dict[str, Any]) -> bool:
         old, new = change["old"], change["new"]
-        if _is_empty(old) and _is_empty(new):
+        # ``custom`` is one column: its diff has every custom field.
+        if old == new or (_is_empty(old) and _is_empty(new)):
             return False
         field = fields.get(change["field"])
         return (field is not None and field.type == "link") or not (_is_id(old) or _is_id(new))
