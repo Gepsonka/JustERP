@@ -12,7 +12,7 @@ import json
 from pathlib import Path
 from typing import Any, Final
 
-import yaml
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.testing import create_app
 from pydantic import BaseModel
 from test_service_account_routes import _routes
@@ -20,8 +20,9 @@ from test_service_account_routes import _routes
 SNAPSHOTS = Path(__file__).resolve().parents[1] / "openapi" / "modules"
 
 ENTITIES = {
-    "{module}.{entity}".format_map(yaml.safe_load(path.read_text()))
-    for path in SNAPSHOTS.parents[3].glob("modules/*/metadata/entities/*.yaml")
+    shipped.definition.key
+    for manifest in SNAPSHOTS.parents[3].glob("modules/*/module.yaml")
+    for shipped in load_definitions(module_folders(manifest.parent.name, manifest.parent)).entities
 }
 
 #: Repeating these makes no second document, by the reason they stand under.
