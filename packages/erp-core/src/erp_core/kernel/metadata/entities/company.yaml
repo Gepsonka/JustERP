@@ -36,8 +36,21 @@ fields:
         Default currency of documents. Until the first posting it also decides the
         currency of the books. If you only bill in another currency, set the base
         currency in Invoice Settings first. Empty follows the country pack.
+
+  - name: time_zone
+    type: data
+    label: Time zone
+    description: >-
+      IANA name; for everybody who has not set their own in the profile, and for
+      work that nobody starts, such as schedules
+    options:
+      help: >-
+        A name such as Europe/Budapest. It applies to everybody who has not set
+        their own time zone in the profile.
 checks:
   - name: ck_company_language_shape
     expression: language IS NULL OR language ~ '^[A-Za-z]{2,3}(-[A-Za-z]{2,4})?$'
   - name: ck_company_currency_shape
     expression: currency IS NULL OR currency ~ '^[A-Z]{3}$'
+  - name: ck_company_time_zone_length
+    expression: char_length(time_zone) BETWEEN 1 AND 64

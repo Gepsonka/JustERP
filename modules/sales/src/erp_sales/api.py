@@ -44,6 +44,7 @@ from erp_core.sdk import (
     read_document,
 )
 from erp_core.sdk.http import repeat_safe
+from erp_core.time_zones import today
 from fastapi import APIRouter, Depends
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
@@ -193,7 +194,7 @@ async def make_order(
         {
             "customer": quotation["customer"],
             "source_quotation": str(quotation_id),
-            "order_date": (body.order_date or date.today()).isoformat(),
+            "order_date": (body.order_date or today()).isoformat(),
             **(
                 {"delivery_date": body.delivery_date.isoformat()}
                 if body.delivery_date is not None
@@ -367,7 +368,7 @@ async def make_delivery(
         {
             "customer": order["customer"],
             "sales_order": str(order_id),
-            "posting_date": (body.posting_date or date.today()).isoformat(),
+            "posting_date": (body.posting_date or today()).isoformat(),
             "warehouse": str(body.warehouse),
             "currency_code": order.get("currency_code") or "USD",
             **({"notes": body.notes} if body.notes is not None else {}),

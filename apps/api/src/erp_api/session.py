@@ -37,6 +37,9 @@ class TenantMembership(BaseModel):
     #: shell resolves the company theme and brand layers from it, so no
     #: second boot request is needed. Null when the caller never picked one.
     default_company_id: UUID | None = None
+    #: The time zone that applies to the caller in this tenant: from their
+    #: profile, else from their company. Null: the browser's.
+    time_zone: str | None = None
 
 
 @router.get(
@@ -45,8 +48,9 @@ class TenantMembership(BaseModel):
     summary="List the caller's tenant memberships",
     description=(
         "Returns the tenants the calling user holds a role in (tenant id, "
-        "name and slug, plus which one is active and the caller's default "
-        "company in it), so the tenant switcher can offer a pick list "
+        "name and slug, plus which one is active, the caller's default "
+        "company in it and the time zone that applies to them: their own, else "
+        "the company's, else null), so the tenant switcher can offer a pick list "
         "instead of a raw UUID input."
     ),
     responses={
@@ -74,6 +78,7 @@ async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
             slug=row["slug"],
             current=str(row["id"]) == ctx.tenant_id,
             default_company_id=row["default_company_id"],
+            time_zone=row["time_zone"],
         )
         for row in memberships
     ]

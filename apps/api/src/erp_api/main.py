@@ -72,6 +72,7 @@ from erp_api.tax import router as tax_router
 from erp_api.tenants import router as tenants_router
 from erp_api.text_input import refuse_unstorable_text
 from erp_api.theme import router as theme_router
+from erp_api.time_zone import TimeZoneMiddleware
 from erp_api.users import invitation_router as users_invitation_router
 from erp_api.users import router as users_router
 
@@ -256,6 +257,8 @@ def create_app(
             allow_methods=["*"],
             allow_headers=["*"],
         )
+
+    app.add_middleware(TimeZoneMiddleware)
 
     # Outermost: every request, rate-limited or not, carries a request id
     # into its audit rows and its response (``X-Request-ID``).

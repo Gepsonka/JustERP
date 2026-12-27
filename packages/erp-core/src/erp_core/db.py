@@ -39,6 +39,7 @@ from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
+from erp_core.time_zones import ZONE_SQL, person_time_zone, use_time_zone
 
 if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
     from erp_core.modules.features import FeaturesView
@@ -530,9 +531,12 @@ async def engine_transaction_for_job(
         try:
             await ensure_catalog_hooks(connection)
             tx = EngineTransaction(connection, tenant_id=UUID(str(tenant_id)))
+            person = UUID(user_id) if user_id else None
             # A job transaction is engine work, even inside the worker process.
             with audit_actor(user_id), acting_as(Component.ENGINE):
-                yield tx
+                zone = await person_time_zone(tx.connection, tenant_id=tx.tenant_id, user_id=person)
+                with use_time_zone(zone):
+                    yield tx
         except BaseException:
             publishes.rolled_back()
             # On a closed connection there is nothing left to roll back. The
@@ -626,16 +630,18 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     cross-tenant read of a request: every row is keyed by the caller's own
     ``user_id`` (``core.user_role`` / ``core.tenant_member``), so it reveals
     exactly the caller's own memberships — one row per membership with
-    ``{"id", "name", "slug", "default_company_id"}`` ordered by name. Only
-    id/name/slug and the caller's own default company cross the tenant
-    boundary, never tenant data. Deactivated memberships (issue #215)
-    are hidden, so switching back requires reactivation.
+    ``{"id", "name", "slug", "default_company_id", "time_zone"}`` ordered by
+    name. Only id/name/slug, the caller's own default company and the time zone
+    that applies to them cross the tenant boundary, never tenant data.
+    Deactivated memberships (issue #215) are hidden, so switching back requires
+    reactivation.
     """
     pool = await get_pool()
     async with pool.acquire() as connection, connection.transaction():
         rows = await connection.fetch(
-            "SELECT t.id, t.name, t.slug, c.id AS default_company_id"
-            " FROM core.tenant t"
+            "SELECT t.id, t.name, t.slug, c.id AS default_company_id, "  # noqa: S608 a constant
+            + ZONE_SQL
+            + " AS time_zone FROM core.tenant t"
             " LEFT JOIN core.tenant_member tm"
             " ON tm.tenant_id = t.id AND tm.user_id = $1"
             # The caller's own default company, only while it is a live
@@ -655,6 +661,7 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
             "name": row["name"],
             "slug": row["slug"],
             "default_company_id": row["default_company_id"],
+            "time_zone": row["time_zone"],
         }
         for row in rows
     ]

@@ -75,6 +75,7 @@ from erp_core.i18n.formats import (
 from erp_core.i18n.formats import (
     format_time as _kernel_time,
 )
+from erp_core.time_zones import current_zone, local_now, use_time_zone
 from jinja2 import StrictUndefined, Undefined, nodes
 from jinja2.exceptions import (
     SecurityError as JinjaSecurityError,
@@ -215,22 +216,22 @@ def _capped_range(*args: int) -> range:
     return result
 
 
-def _utcnow() -> datetime:
-    """Current UTC time for ``{{ now().strftime(...) }}`` and ``format_date``."""
-    from datetime import UTC
-
-    return datetime.now(UTC)
+def _in_own_zone(value: date | datetime) -> date | datetime:
+    """A point in time on the clock of whoever prints; a day stays that day."""
+    if isinstance(value, datetime) and value.tzinfo is not None:
+        return value.astimezone(current_zone())
+    return value
 
 
 def _as_date(value: Any) -> date | datetime | None:
     if isinstance(value, (datetime, date)):
-        return value
+        return _in_own_zone(value)
     if isinstance(value, str):
         text = value.strip()
         if not text:
             return None
         try:
-            return datetime.fromisoformat(text)
+            return _in_own_zone(datetime.fromisoformat(text))
         except ValueError:
             try:
                 return date.fromisoformat(text)
@@ -937,7 +938,7 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
         if name not in ALLOWED_GLOBALS:
             del env.globals[name]
     env.globals["range"] = _capped_range
-    env.globals["now"] = _utcnow
+    env.globals["now"] = local_now
     return env
 
 
@@ -972,7 +973,8 @@ def _render_in_process(
     env = build_environment(locale)
     template = _compile(source, env)
     try:
-        rendered = template.render(dict(context))
+        with use_time_zone(context.get("time_zone")):
+            rendered = template.render(dict(context))
     except JinjaSyntaxError as exc:
         raise TemplateSyntaxError(f"invalid template: {exc}") from exc
     except JinjaSecurityError as exc:

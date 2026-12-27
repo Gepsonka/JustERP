@@ -56,7 +56,7 @@ type DefaultFormat = Mapping[str, Any]
 #: Under every page of a :class:`~erp_printing.layout.Layout` format. The page
 #: number and the number of the document stand beside it.
 DOCUMENT_FOOTER: Final = (
-    '<p class="print-printed-at">{{ texts.printed_at }}: {{ now()|format_datetime }} UTC</p>'
+    '<p class="print-printed-at">{{ texts.printed_at }}: {{ now()|format_datetime }}</p>'
 )
 
 DEFAULT_CUSTOMER_TEMPLATE: Final[str] = """<h1>{{ tenant.name }}</h1>

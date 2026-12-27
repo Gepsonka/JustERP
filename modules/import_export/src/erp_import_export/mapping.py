@@ -15,6 +15,8 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from uuid import UUID
 
+from erp_core.time_zones import read_moment
+
 _TEXT_TYPES: frozenset[str] = frozenset(
     {"data", "text", "long_text", "rich_text", "attachment", "image"}
 )
@@ -96,7 +98,7 @@ def coerce_value(field: dict[str, Any], text: str | None) -> Any:
             raise ValueError(f"{name!r} must be a date (YYYY-MM-DD), got {text!r}") from exc
     if kind == "datetime":
         try:
-            return datetime.fromisoformat(text.strip())
+            return read_moment(text)
         except ValueError as exc:
             raise ValueError(
                 f"{name!r} must be a datetime (YYYY-MM-DD HH:MM:SS), got {text!r}"

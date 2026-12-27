@@ -88,7 +88,7 @@
   "profile.card_description": "Anzeigename, Sprache und Zeitzone.",
   "profile.name_label": "Anzeigename",
   "profile.language_label": "Sprache",
-  "profile.timezone_label": "Zeitzone (IANA, z. B. Europe/Berlin)",
+  "profile.timezone_label": "Zeitzone",
   "profile.save": "Profil speichern",
   "profile.saved": "Profil gespeichert.",
   "profile.loading": "Dein Profil wird geladen…",

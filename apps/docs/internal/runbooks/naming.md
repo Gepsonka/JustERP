@@ -25,12 +25,15 @@ are never rendered. Each part is one of:
 | Part          | Meaning                                                                           | Example                                  |
 | ------------- | --------------------------------------------------------------------------------- | ---------------------------------------- |
 | `#`, `#####`  | Counter: the zero-padded sequence number (exactly one per series)                 | `#####` → `00042`                        |
-| `YYYY`        | Four-digit UTC year                                                               | `2026`                                   |
-| `YY`          | Two-digit UTC year                                                                | `26`                                     |
-| `MM`          | Two-digit UTC month                                                               | `03`                                     |
-| `DD`          | Two-digit UTC day                                                                 | `07`                                     |
+| `YYYY`        | Four-digit year                                                                   | `2026`                                   |
+| `YY`          | Two-digit year                                                                    | `26`                                     |
+| `MM`          | Two-digit month                                                                   | `03`                                     |
+| `DD`          | Two-digit day                                                                     | `07`                                     |
 | `{field}`     | The document's own field, rendered into the name                                  | `SO-{customer}-.#####` → `SO-ACME-00001` |
 | anything else | Literal text (only a whole part counts as a date token, so `COMM-` stays literal) | `SO-`                                    |
+
+Year, month and day are those of the day it is in the person's time zone, like
+the default date of the document.
 
 More examples:
 

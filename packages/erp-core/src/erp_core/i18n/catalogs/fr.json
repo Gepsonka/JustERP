@@ -88,7 +88,7 @@
   "profile.card_description": "Nom affiché, langue et fuseau horaire.",
   "profile.name_label": "Nom affiché",
   "profile.language_label": "Langue",
-  "profile.timezone_label": "Fuseau horaire (IANA, p. ex. Europe/Paris)",
+  "profile.timezone_label": "Fuseau horaire",
   "profile.save": "Enregistrer le profil",
   "profile.saved": "Profil enregistré.",
   "profile.loading": "Chargement de votre profil…",

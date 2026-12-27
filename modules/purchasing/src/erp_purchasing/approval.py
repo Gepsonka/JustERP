@@ -27,7 +27,6 @@ from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from decimal import ROUND_CEILING, ROUND_HALF_UP, Decimal
 from typing import Any, Final
 from uuid import UUID
@@ -36,6 +35,7 @@ from erp_core import errors
 from erp_core.countries import country_pack_for_tenant
 from erp_core.metadata.compiler import get_compiled_entity
 from erp_core.sdk import EngineTransaction
+from erp_core.time_zones import today
 
 from erp_purchasing.totals import CURRENCY_SERVICE, compute_order_totals, to_decimal
 
@@ -180,7 +180,7 @@ async def _latest_quote(
         tenant_id=tenant_id,
         from_code=currency,
         to_code=base,
-        on_date=datetime.now(UTC).date(),
+        on_date=today(),
     )
     return None if quote is None else to_decimal(quote)
 

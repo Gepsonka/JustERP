@@ -441,9 +441,7 @@ def evaluate_transition_condition(
     from erp_core.expressions import evaluate, is_truthy
 
     context: dict[str, Any] = {"doc": dict(doc), "user": dict(user or {})}
-    context["today"] = (
-        today.isoformat() if isinstance(today, date) else (today or date.today().isoformat())
-    )
+    context["today"] = today  # ``None``: the person's day
     try:
         return bool(is_truthy(evaluate(condition, context)))
     except Exception:

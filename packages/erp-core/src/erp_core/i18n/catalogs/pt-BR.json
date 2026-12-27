@@ -88,7 +88,7 @@
   "profile.card_description": "Nome de exibição, idioma e fuso horário.",
   "profile.name_label": "Nome de exibição",
   "profile.language_label": "Idioma",
-  "profile.timezone_label": "Fuso horário (IANA, ex. America/Sao_Paulo)",
+  "profile.timezone_label": "Fuso horário",
   "profile.save": "Salvar perfil",
   "profile.saved": "Perfil salvo.",
   "profile.loading": "Carregando seu perfil…",

@@ -31,6 +31,7 @@ from erp_core.competing_drafts import competing_drafts
 from erp_core.line_amounts import LineAmounts, LinePart, part_amounts
 from erp_core.sdk import NOW, EngineHandle, Table, update
 from erp_core.services import get_service_registry
+from erp_core.time_zones import today
 
 from erp_sales.pricing import PRICING_SERVICE, DefaultPricingService
 from erp_sales.totals import (
@@ -323,7 +324,7 @@ async def recalculate_totals(
     )
     pricing = await _pricing_service(services)
     priced_on = parent[kind.date_field] if kind.date_field else None
-    pricing_date = priced_on if isinstance(priced_on, date) else (on_date or date.today())
+    pricing_date = priced_on if isinstance(priced_on, date) else (on_date or today())
     try:
         customer_id = UUID(str(parent["customer"]))
     except ValueError:  # no customer

@@ -28,6 +28,7 @@ from erp_core.events import WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.sdk.files import hold_off_erasure
 from erp_core.storage import s3_settings_from_env
+from erp_core.time_zones import use_time_zone
 
 from erp_reporting import access as _access
 from erp_reporting import service as _service
@@ -67,7 +68,8 @@ async def render_export(event: WorkerEvent, ctx: Any) -> dict[str, Any]:
         )
         return {"skipped": "already_claimed"}
     try:
-        return await _render_claimed(ctx, claimed)
+        with use_time_zone(event.payload.get("time_zone")):
+            return await _render_claimed(ctx, claimed)
     except (ValueError, RuntimeError, errors.DomainError) as exc:
         # Deterministic failure (unknown report, bad definition, missing
         # storage, disabled printing feature): record it and return — the

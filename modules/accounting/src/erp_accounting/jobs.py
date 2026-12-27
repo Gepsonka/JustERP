@@ -16,6 +16,7 @@ from uuid import UUID
 
 from erp_core.jobs import JobRegistry, ScheduleRegistry, scheduled
 from erp_core.outbox import emit_event
+from erp_core.time_zones import today
 
 from erp_accounting.service import generate_periods
 
@@ -86,9 +87,10 @@ async def period_check(ctx: Any) -> dict[str, Any]:
     closing = await connection.fetch(
         "SELECT id, period_name, end_date FROM accounting.fiscal_period"
         " WHERE tenant_id = $1 AND deleted_at IS NULL AND NOT is_closed"
-        " AND end_date - CURRENT_DATE BETWEEN 0 AND $2",
+        " AND end_date - $3::date BETWEEN 0 AND $2",
         tenant_id,
         PERIOD_WARNING_DAYS,
+        today(),
     )
     warned = 0
     for row in closing:

@@ -31,6 +31,7 @@ from erp_core.sdk import (
     validate_document,
 )
 from erp_core.sdk.files import hold_off_erasure, read_at_once, wait_for_files
+from erp_core.time_zones import iso_text, short_text
 
 from erp_import_export import access, limits, parse, tables
 from erp_import_export.mapping import build_values, suggest_mapping
@@ -597,8 +598,8 @@ def _export_cell(value: Any) -> str:
         return ""
     if isinstance(value, bool):
         return "true" if value else "false"
-    if isinstance(value, (datetime,)):
-        return value.isoformat()
+    if isinstance(value, datetime):
+        return iso_text(value)
     if isinstance(value, (UUID,)):
         return str(value)
     if isinstance(value, (dict, list)):
@@ -679,7 +680,9 @@ def _jsonable(values: dict[str, Any]) -> dict[str, Any]:
 
     out: dict[str, Any] = {}
     for key, value in values.items():
-        if isinstance(value, (Decimal, UUID, datetime)):
+        if isinstance(value, datetime):
+            out[key] = short_text(value)
+        elif isinstance(value, (Decimal, UUID)):
             out[key] = str(value)
         elif isinstance(value, (date, time)):
             out[key] = value.isoformat()
