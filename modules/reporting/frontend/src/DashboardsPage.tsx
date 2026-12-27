@@ -19,11 +19,28 @@ import {
 } from "./reportingApi.js";
 import { ReportResultTable } from "./ReportResultTable.js";
 
-interface Dashboard {
+interface DashboardEntry {
   id: string;
   title: string;
+}
+
+interface Dashboard extends DashboardEntry {
   version?: number;
   layout: { widgets: DashboardWidget[] };
+}
+
+/**
+ * The API answers a JSON field as text. A layout that can't be read is an
+ * error, never an empty one: the next save would delete its widgets.
+ */
+function asDashboard(body: unknown): Dashboard {
+  const { layout, ...rest } = body as Omit<Dashboard, "layout"> & { layout?: unknown };
+  const read: unknown = typeof layout === "string" ? JSON.parse(layout) : layout;
+  const widgets = (read as { widgets?: unknown } | null | undefined)?.widgets ?? [];
+  if (typeof read !== "object" || read === null || !Array.isArray(widgets)) {
+    throw new Error("Dashboard layout can't be read");
+  }
+  return { ...rest, layout: { ...read, widgets: widgets as DashboardWidget[] } };
 }
 
 interface RenderedWidget {
@@ -37,7 +54,7 @@ interface RenderedWidget {
 export function DashboardsPage(): JSX.Element {
   const { t } = useI18n();
   const navigate = useNavigate();
-  const [dashboards, setDashboards] = useState<Dashboard[]>([]);
+  const [dashboards, setDashboards] = useState<DashboardEntry[]>([]);
   const [title, setTitle] = useState("");
   const [error, setError] = useState<string | null>(null);
 
@@ -46,7 +63,7 @@ export function DashboardsPage(): JSX.Element {
     try {
       const response = await apiFetch("/api/v1/resource/reporting.Dashboard?limit=100");
       if (!response.ok) throw new Error(`dashboards: HTTP ${response.status}`);
-      const body = (await response.json()) as { items?: Dashboard[] };
+      const body = (await response.json()) as { items?: DashboardEntry[] };
       setDashboards(Array.isArray(body.items) ? body.items : []);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Load failed");
@@ -129,6 +146,17 @@ export function DashboardsPage(): JSX.Element {
   );
 }
 
+/** Every widget of the stored dashboard, run with the viewer's rights. */
+async function runWidgets(id: string): Promise<RenderedWidget[]> {
+  const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
+    method: "POST",
+    body: JSON.stringify({}),
+  });
+  if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
+  const payload = (await run.json()) as { widgets?: RenderedWidget[] };
+  return Array.isArray(payload.widgets) ? payload.widgets : [];
+}
+
 const WIDGET_KINDS: ReportChartKind[] = ["bar", "line", "pie"];
 
 export function DashboardPage(): JSX.Element {
@@ -143,20 +171,17 @@ export function DashboardPage(): JSX.Element {
   const [newSource, setNewSource] = useState<"report_id" | "query_name">("report_id");
   const [newRef, setNewRef] = useState("");
 
-  async function load(id: string): Promise<void> {
+  /** Loads and renders the dashboard, unless another one was opened meanwhile. */
+  async function load(id: string, left: () => boolean = () => false): Promise<void> {
     const response = await apiFetch(
       `/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`,
     );
     if (!response.ok) throw new Error(`dashboard: HTTP ${response.status}`);
-    const body = (await response.json()) as Dashboard;
+    const body = asDashboard(await response.json());
+    if (left()) return;
     setDashboard(body);
-    const run = await apiFetch(`/api/v1/reporting/dashboards/${encodeURIComponent(id)}/run`, {
-      method: "POST",
-      body: JSON.stringify({}),
-    });
-    if (!run.ok) throw new Error(`dashboard run: HTTP ${run.status}`);
-    const payload = (await run.json()) as { widgets?: RenderedWidget[] };
-    setRendered(Array.isArray(payload.widgets) ? payload.widgets : []);
+    const widgets = await runWidgets(id);
+    if (!left()) setRendered(widgets);
   }
 
   useEffect(() => {
@@ -164,7 +189,9 @@ export function DashboardPage(): JSX.Element {
     void (async () => {
       try {
         setError(null);
-        await load(params.id ?? "");
+        setDashboard(null);
+        setRendered([]);
+        await load(params.id ?? "", () => cancelled);
       } catch (err) {
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- `cancelled` is flipped by the effect cleanup; TypeScript narrows it to its initial value
         if (!cancelled) setError(err instanceof Error ? err.message : "Load failed");
@@ -183,7 +210,10 @@ export function DashboardPage(): JSX.Element {
     try {
       const response = await apiFetch(`/api/v1/resource/reporting.Dashboard/${dashboard.id}`, {
         method: "PATCH",
-        body: JSON.stringify({ layout: { widgets }, version: dashboard.version }),
+        body: JSON.stringify({
+          layout: { ...dashboard.layout, widgets },
+          version: dashboard.version,
+        }),
       });
       if (response.status === 409) {
         setError("Dashboard changed elsewhere — reloading.");
@@ -191,8 +221,8 @@ export function DashboardPage(): JSX.Element {
         return;
       }
       if (!response.ok) throw new Error(`save: HTTP ${response.status}`);
-      const body = (await response.json()) as Dashboard;
-      setDashboard(body);
+      setDashboard(asDashboard(await response.json()));
+      setRendered(await runWidgets(dashboard.id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Save failed");
     } finally {
@@ -202,8 +232,7 @@ export function DashboardPage(): JSX.Element {
 
   function move(id: string, direction: -1 | 1): void {
     if (dashboard === null) return;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    const widgets = [...(dashboard.layout.widgets ?? [])];
+    const widgets = [...dashboard.layout.widgets];
     const index = widgets.findIndex((widget) => widget.id === id);
     const target = index + direction;
     if (index < 0 || target < 0 || target >= widgets.length) return;
@@ -214,8 +243,7 @@ export function DashboardPage(): JSX.Element {
 
   function remove(id: string): void {
     if (dashboard === null) return;
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    void saveLayout((dashboard.layout.widgets ?? []).filter((widget) => widget.id !== id));
+    void saveLayout(dashboard.layout.widgets.filter((widget) => widget.id !== id));
   }
 
   function addWidget(): void {
@@ -229,8 +257,7 @@ export function DashboardPage(): JSX.Element {
     };
     setNewTitle("");
     setNewRef("");
-    // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- runtime guard: API payloads and metadata are cast, not parsed, so the value can be missing at runtime
-    void saveLayout([...(dashboard.layout.widgets ?? []), widget]);
+    void saveLayout([...dashboard.layout.widgets, widget]);
   }
 
   return (
