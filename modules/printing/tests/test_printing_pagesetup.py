@@ -50,6 +50,9 @@ def test_page_numbers_use_paged_media_counters() -> None:
     assert "counter(page)" in html
     assert "counter(pages)" in html
     assert "Page " in html
+    hungarian = PageOptions(page_number_text='{page}. oldal, "összesen" {pages}</style>')
+    expected = 'content: counter(page) ". oldal, összesen " counter(pages) "/style>"'
+    assert expected in hungarian.page_css
     assert PageOptions(show_page_numbers=False).page_css.count("counter(page)") == 0
 
 
@@ -83,10 +86,14 @@ def test_watermark_follows_docstatus() -> None:
     assert watermark_for_snapshot({"docstatus": 1}) == ""
     assert watermark_for_snapshot({}) == ""
     assert watermark_for_snapshot({"docstatus": 0}, show=False) == ""
+    # Nobody can submit a customer, so it is no draft.
+    assert watermark_for_snapshot({"docstatus": 0}, submittable=False) == ""
+    assert watermark_for_snapshot({"docstatus": 2}, submittable=False) == "CANCELLED"
     html = wrap_document_html("<p>body</p>", watermark="DRAFT")
     assert "DRAFT" in html
     assert "print-watermark" in html
     assert "aria-hidden" in html
+    assert "&lt;b&gt;" in wrap_document_html("", watermark="<b>")
 
 
 def test_barcode_and_qrcode_filters_are_allowlisted() -> None:

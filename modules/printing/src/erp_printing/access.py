@@ -21,7 +21,8 @@ from erp_core.sdk import (
     permission_bundle,
     read_document,
 )
-from erp_core.sdk.query import read_spec, readable_names
+
+from erp_printing.links import MARK, readable_fields, titles_still_readable
 
 __all__ = ["may_still_see", "require_print", "shown_fields"]
 
@@ -67,19 +68,12 @@ async def _readable(engine: EngineHandle, entity_key: str) -> set[str]:
     names: set[str] = set()
     todo = [("", entity_key)]
     for prefix, key in todo:
-        read, _ = await read_spec(engine.tx, engine.tenant_id, key)
-        found = readable_names(
-            await permission_bundle(engine, key),
-            engine=engine,
-            entity_key=key,
-            spec=read.spec,
-            compiled=read.entity,
-        )
+        entity, found = await readable_fields(engine, key)
         names |= {f"{prefix}{name}" for name in found}
         if not prefix:
             todo += [
                 (f"{field.name}.", field.target)
-                for field in read.entity.fields
+                for field in entity.fields
                 if field.type == "table" and field.target and field.name in found
             ]
     return names
@@ -125,6 +119,10 @@ async def may_still_see(
                 return False
         else:
             documents = [await read_document(engine, entity_key, item) for item in ids]
-        return set(shown) <= set(shown_fields(documents)) | await _readable(engine, entity_key)
+        titles = [item for item in shown if MARK in item]
+        fields = set(shown).difference(titles)
+        return fields <= set(shown_fields(documents)) | await _readable(
+            engine, entity_key
+        ) and await titles_still_readable(engine, titles)
     except errors.DomainError:  # hidden, deleted, no right, or the module is off
         return False

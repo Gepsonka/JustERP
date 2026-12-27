@@ -16,7 +16,7 @@ columns:
   - { name: total, type: int, default: 0 }
   - { name: done_count, type: int, default: 0 }
   - { name: document_ids, type: uuid_list, required: true } # of `entity_key`
-  - { name: shown_fields, type: json, default: [] } # names only: the file needs a right to each
+  - { name: shown_fields, type: json, default: [] } # no values: the file needs a right to each
   - { name: list_columns, type: json, default: [] }
   - { name: result_key, type: data }
   - { name: result_size, type: int }

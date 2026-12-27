@@ -14,7 +14,7 @@ import importlib.resources
 import json
 import re
 from datetime import date, datetime, time
-from decimal import Decimal
+from decimal import Decimal, InvalidOperation
 from typing import Any, Final, cast
 from zoneinfo import ZoneInfo
 
@@ -39,6 +39,7 @@ from erp_core.i18n.registry import DEFAULT_LANGUAGE, canonical_tag
 
 __all__ = [
     "RenderContext",
+    "decimal_places",
     "first_weekday",
     "format_currency",
     "format_date",
@@ -177,11 +178,18 @@ def _number(value: Any, *, name: str) -> float | Decimal:
     if isinstance(value, (int, float, Decimal)):
         return value
     if isinstance(value, str):
+        # Not a float: that loses the last digits of a large amount.
         try:
-            return float(value)
-        except ValueError:
+            return Decimal(value)
+        except InvalidOperation:
             raise ValueError(f"{name} must be a number") from None
     raise ValueError(f"{name} must be a number")
+
+
+def decimal_places(value: Any) -> int:
+    """How many decimals ``value`` needs to show every digit it has (``12.50`` needs one)."""
+    exponent = Decimal(str(value)).normalize().as_tuple().exponent
+    return max(0, -exponent) if isinstance(exponent, int) else 0
 
 
 def format_number(value: Any, *, locale: str, decimals: int | None = None) -> str:
@@ -235,13 +243,16 @@ def _currency_pattern(locale: str, places: int) -> str:
     return re.sub(r"\.0+", replacement, pattern, count=1)
 
 
-def format_currency(value: Any, currency: str, *, locale: str, display: str = "symbol") -> str:
+def format_currency(
+    value: Any, currency: str, *, locale: str, display: str = "symbol", exact: bool = False
+) -> str:
     """Money amount (``Intl.NumberFormat(locale, {style: "currency"})``).
 
     Uses CLDR's display scale, not always ISO's storage scale: HUF keeps
     two minor units in the database but renders as whole forint. ``display``
     is accepted for call-site compatibility; ``"code"`` uses the ISO code
-    as the currency affix.
+    as the currency affix. ``exact`` never rounds: a unit price of 0.0035
+    keeps its four decimals.
     """
     code = currency.upper()
     number = _number(value, name="value")
@@ -251,6 +262,8 @@ def format_currency(value: Any, currency: str, *, locale: str, display: str = "s
     # Never hide stored fillér: a whole amount may drop trailing zeros, a
     # fractional one keeps the currency's full storage scale.
     places = display_places if integral else stored_places
+    if exact:
+        places = max(places, decimal_places(number))
     pattern = _currency_pattern(locale, places)
     if display == "code":
         pattern = pattern.replace("¤", "¤¤")

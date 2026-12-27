@@ -24,7 +24,10 @@ own places:
 
 - **Discount** is that percentage of `quantity × rate`.
 - **Amount** is what is left after the discount, before tax.
-- **Tax** is the line's tax on that amount.
+- **Tax** is the line's tax on that amount, and **Applied tax rate %** the rate
+  behind it, also when it came from a tax category or your country's default.
+  **Reverse charge** says that the buyer accounts for the tax, so it is not in the
+  total.
 
 The document shows the subtotal before discounts, the discount total, the
 tax total and the grand total. A value a client sends for any of these
@@ -116,6 +119,27 @@ submitted. It keeps the currency and exchange rate. If the tenant's base
 currency has changed since, the old rate no longer applies: the rate comes
 from **Currency Rate** again, and without one the amendment is refused until
 you add it.
+
+## Printing
+
+With [Printing](./printing.md) enabled, a sales invoice prints with the format
+**Standard Sales Invoice**: customer, tax number, dates, the lines with quantity,
+price, discount and tax rate, a table of the taxes with the reason for 0 % where
+there is one, the totals, and what is still due once the invoice is submitted. A line
+under reverse charge says so in place of the rate, because the rate is not charged. An
+invoice in a foreign currency shows the exchange rate. A purchase invoice has
+**Internal Purchase Invoice**, for your own files.
+
+A draft is marked `DRAFT`. A cancelled invoice is marked `CANCELLED` and says that
+it is no longer valid; it is not a credit note, which JustERP does not have yet.
+
+:::caution Check what your country asks for
+The standard format does not claim to be a complete invoice in any country. It
+cannot show what JustERP does not store: your company's address, tax number and
+bank account, the customer's address, the date of delivery and the unit of a line.
+Add your company's own details to the template or to its header (**Administration /
+Print Formats**).
+:::
 
 ## Multi-currency
 
