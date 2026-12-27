@@ -17,9 +17,9 @@ import { Table, TableBody, TableHead, TableHeader, TableRow } from "../component
 import { useUiText } from "../text.js";
 import { type RowCommand, arrowsLeaveControl, opensMenu, rowCommand } from "./grid-keys.js";
 import { usePendingLinks } from "./PendingLinksScope.js";
-import { ColumnTitle } from "./TableColumnTitle.js";
 import type { GridColumn } from "./table-columns.js";
 import type { RowErrors } from "./TableCards.js";
+import { ColumnTitle } from "./TableColumnTitle.js";
 import { type CellContext, isNarrowColumn, isNumberColumn } from "./TableGridCell.js";
 import { type GridView, TableGridRow } from "./TableGridRow.js";
 import type { ChildRow, TableRows } from "./useTableRows.js";
