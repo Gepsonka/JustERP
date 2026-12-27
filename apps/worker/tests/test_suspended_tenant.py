@@ -395,18 +395,19 @@ async def test_it_is_tried_again_however_long_the_sign_in_service_is_away(
 ) -> None:
     user_id = uuid.uuid4()
     directory.away = True
-    later = (
-        f"SELECT count(*) FROM queue.q_{world.queue}"  # noqa: S608 own name
-        f" WHERE vt > clock_timestamp() + interval '{RETRY_SECONDS // 2} seconds'"
+    # Never read: the worker puts it back as a new message. The one it holds is not meant.
+    put_back = (
+        f"SELECT count(*) FROM queue.q_{world.queue} WHERE read_ct = 0"  # noqa: S608 own name
+        f" AND vt > clock_timestamp() + interval '{RETRY_SECONDS // 2} seconds'"
     )
     async with _asked_to_end(world, user_id):
-        for _ in range(8):  # more often than a job may fail
+        for failed in range(1, 9):  # more often than a job may fail
             async with asyncio.timeout(PATIENCE):
-                while not await world.admin.fetchval(later):  # noqa: ASYNC110
+                while not await world.admin.fetchval(put_back):  # noqa: ASYNC110
                     await asyncio.sleep(0.02)
+            directory.away = failed < 8
             await world.admin.execute(
                 f"UPDATE queue.q_{world.queue} SET vt = clock_timestamp()"  # noqa: S608
             )
-        directory.away = False
         await _until(directory.ended, 1)
     assert directory.ended == [user_id]
