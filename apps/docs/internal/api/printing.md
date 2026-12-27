@@ -272,7 +272,7 @@ print shows.
   database connection. So a print request gives up after two seconds
   (`_LOCK_WAIT`) with a 409, `details.reason` = `anonymizing`, which the print
   button words in the person's language.
-- A worker that claims a held print does not wait at all (`_CLAIM_WAIT`), so held
+- A worker that claims a held print does not wait at all (`NOWAIT`), so held
   prints take no place from other tenants. It raises `TryLaterError`, which is no
   failed attempt: the print looks again after a quarter of the time it has waited,
   between 2 and 60 seconds, until the run has ended it or it has waited too long.

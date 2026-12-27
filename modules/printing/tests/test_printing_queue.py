@@ -23,7 +23,16 @@ from erp_printing import jobs, prints
 from erp_printing.batches import MAX_BATCH_DOCUMENTS, most_rows_in_time
 from erp_printing.prints import end_waiting
 from erp_worker.runner import consume_in_places, run_job_handler
-from printing_helpers import ADMIN_DSN, API, CUSTOMER, Shop, close_shop, open_shop
+from printing_helpers import (
+    ADMIN_DSN,
+    API,
+    CUSTOMER,
+    Shop,
+    attempt,
+    close_shop,
+    open_shop,
+    waits_for_a_lock,
+)
 
 pytestmark = pytest.mark.db
 
@@ -207,6 +216,21 @@ async def test_prints_held_by_an_anonymization_hold_up_nobody_else(
     async with _worker():
         for job_id in held:
             assert await _ended(shop, job_id) == "done"
+
+
+async def test_a_claim_waits_for_everything_but_the_print_itself(shop: Shop) -> None:
+    """The audit trail can be busy for a moment, which is no anonymization."""
+    made, customer = await shop.format(), await shop.customer()
+    job = await shop.print(shop.admin, made["id"], customer["id"])
+    async with asyncio.timeout(PATIENCE):
+        async with shop.db.transaction():
+            await shop.db.execute("LOCK TABLE audit.change_log IN SHARE MODE")
+            printing = asyncio.create_task(attempt(shop.tenant_id, job["job_id"]))
+            assert await waits_for_a_lock(printing)
+            # Longer than anybody would wait for a print's row.
+            await asyncio.sleep(0.2)
+        assert await printing == "ok"
+    assert (await shop.job(shop.admin, job["job_id"]))["status"] == "done"
 
 
 @pytest.mark.parametrize(

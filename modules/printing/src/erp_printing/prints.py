@@ -162,8 +162,6 @@ _GATE_SQL: Final = "SELECT 1 FROM meta.tenant_module WHERE tenant_id = $1 AND mo
 #: Whoever waits longer for a lock gives up: it holds a database connection
 #: meanwhile, and a run lasts as long as its slowest storage call.
 _LOCK_WAIT: Final = "2s"
-#: The worker does not wait at all: others need its place (issue #513).
-_CLAIM_WAIT: Final = "10ms"
 
 
 class AnonymizingError(Exception):
@@ -171,7 +169,7 @@ class AnonymizingError(Exception):
 
 
 @asynccontextmanager
-async def _short_lock_wait(connection: Any, wait: str) -> AsyncIterator[None]:
+async def _short_lock_wait(connection: Any) -> AsyncIterator[None]:
     """Inside, a statement that waits too long for a lock raises :class:`AnonymizingError`.
 
     That undoes what happened inside, and the setting with it.
@@ -180,7 +178,7 @@ async def _short_lock_wait(connection: Any, wait: str) -> AsyncIterator[None]:
         async with connection.transaction():
             before = await connection.fetchval("SELECT current_setting('lock_timeout')")
             set_wait = "SELECT set_config('lock_timeout', $1, true)"
-            await connection.execute(set_wait, wait)
+            await connection.execute(set_wait, _LOCK_WAIT)
             yield
             await connection.execute(set_wait, before)
     except asyncpg.LockNotAvailableError as exc:
@@ -196,7 +194,7 @@ async def hold_off_anonymization(connection: Any, *, tenant_id: UUID) -> None:
     each other.
     """
     try:
-        async with _short_lock_wait(connection, _LOCK_WAIT):
+        async with _short_lock_wait(connection):
             await connection.execute(f"{_GATE_SQL} FOR SHARE", tenant_id)
     except AnonymizingError as exc:
         busy = errors.ConflictError(
@@ -227,15 +225,26 @@ async def claim_print(
     cut off leaves the print ``queued``. An anonymization may hold the row:
     :class:`AnonymizingError` then, at once, instead of keeping the worker busy.
     """
-    async with _short_lock_wait(connection, _CLAIM_WAIT):
-        row = await update(
-            connection,
-            table,
-            print_id,
-            {"status": "rendering", "modified_at": NOW},
-            where={"status": "queued", "deleted_at": None},
-            tenant_id=tenant_id,
-        )
+    try:
+        # Only the row: what else the update waits for, such as the audit trail,
+        # says nothing of an anonymization. A savepoint, for the pause to be read.
+        async with connection.transaction():
+            await connection.execute(
+                f"SELECT 1 FROM {table.name}"  # noqa: S608 - one of the two tables above
+                " WHERE tenant_id = $1 AND id = $2 FOR NO KEY UPDATE NOWAIT",
+                tenant_id,
+                print_id,
+            )
+    except asyncpg.LockNotAvailableError as exc:
+        raise AnonymizingError from exc
+    row = await update(
+        connection,
+        table,
+        print_id,
+        {"status": "rendering", "modified_at": NOW},
+        where={"status": "queued", "deleted_at": None},
+        tenant_id=tenant_id,
+    )
     if row is None:
         return None
     content = await connection.fetchval(
@@ -284,7 +293,7 @@ async def take_input(connection: Any, *, tenant_id: UUID, print_id: UUID) -> Non
     the worker holds, but once it took the input, no file may appear any more.
     Until its run has ended nobody knows whether it did: :class:`AnonymizingError`.
     """
-    async with _short_lock_wait(connection, _LOCK_WAIT):
+    async with _short_lock_wait(connection):
         taken = await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
     if taken is None:
         raise PrintStoppedError
@@ -307,7 +316,7 @@ async def end_print(
         tenant_id=tenant_id,
     )
     with contextlib.suppress(AnonymizingError):
-        async with _short_lock_wait(connection, _LOCK_WAIT):
+        async with _short_lock_wait(connection):
             await delete(connection, PRINT_INPUT, print_id, tenant_id=tenant_id)
 
 
