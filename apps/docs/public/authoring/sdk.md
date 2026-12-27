@@ -379,8 +379,8 @@ Events, webhook deliveries, notifications and the answers of repeatable requests
 copies of records. A copy must go when its record is anonymized.
 
 **If your module keeps copies** in a table that is no entity, give the table the
-columns `records` (`type: multi_select`, `default: []`) and `emptied_at` (`type: datetime`), and say next
-to its definition what stands in place of a copy that is gone:
+columns `records = column.MultiSelect(default=[])` and `emptied_at = column.DateTime()`.
+Say next to its write declaration what stands in place of a copy that is gone:
 
 ```python
 from erp_core import sdk
