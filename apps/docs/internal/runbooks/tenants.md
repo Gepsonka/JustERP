@@ -69,36 +69,40 @@ until the build ends. With large tables, run an upgrade whose migrations add
 indexes in a quiet hour.
 
 The metadata sync does so only for tables up to 16 MB. For a larger one it
-registers the index, and the worker's nightly job `core.build_waiting_indexes`
-(02:15 UTC) builds it while people go on working. The upgrade is complete before that;
-the lists the index is for are only slower until the next morning. The build
-waits for transactions that are open when it starts, so a connection that sits
-`idle in transaction` holds it up. This shows what is still missing:
+registers the index, and the worker builds it from the next night on (02:15 UTC),
+one index at a time, while people go on working. The upgrade is complete before
+that; only the lists the index is for stay slower until then. This shows what is
+still missing:
 
 ```sql
-SELECT m.index_name, i.indisvalid -- NULL: not built yet, false: being built or broken
+SELECT m.index_name, m.build_after, m.build_attempts, m.build_claimed_until,
+       m.build_error, i.indisvalid -- NULL: not there, false: being built or broken
   FROM core.managed_index m
   LEFT JOIN pg_index i ON i.indexrelid = to_regclass(m.index_name)
- WHERE i.indisvalid IS NOT TRUE;
+ WHERE m.build_after IS NOT NULL OR (m.kind = 'field' AND i.indisvalid IS NOT TRUE);
 ```
 
-An index that stays in this list has its reason in the worker's log
-(`was not built`). To build now instead of at night, run this with
-`DATABASE_URL` set; a second run beside the worker's does no harm:
+The build waits for transactions that are open when it starts. If one stays open
+for an hour (a forgotten `idle in transaction` connection, a long backup), or the
+table needs more than an hour, the worker logs the error `index ... was not
+built`, writes it to `build_error`, and tries again after 2 nights, then after 4,
+8 and so on. Look for the open transaction in `pg_stat_activity`. To build now,
+or with more time than an hour, run this with `DATABASE_URL` set. It does nothing
+while a worker builds, and the worker does nothing while this runs:
 
 ```python
 import asyncio, os
 
 import asyncpg
 from erp_core.data import Component, acting_as
-from erp_core.metadata.indexes import build_waiting_indexes
+from erp_core.metadata.index_builds import build_waiting_indexes
 
 
 async def main() -> None:
     connection = await asyncpg.connect(os.environ["DATABASE_URL"])
     try:
         with acting_as(Component.PLATFORM):
-            print(await build_waiting_indexes(connection))
+            print(await build_waiting_indexes(connection, at_once=True, seconds=4 * 3600))
     finally:
         await connection.close()
 
@@ -108,7 +112,7 @@ asyncio.run(main())
 
 Do not build the index of a list or search column by hand under the engine's
 name: the sync stops at an index that it did not make (`already exists and is
-not engine-managed`).
+not engine-managed`) or that has other columns (`is not on the columns`).
 
 ### Custom-field indexes
 

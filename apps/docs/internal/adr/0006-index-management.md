@@ -365,6 +365,12 @@ decision 3.
 - **No index is replaced.** `(tenant_id, status, id)` looks covered, but a list
   sorted by status orders equal values by `id`. Without it that sort read 22,005
   pages instead of 12.
+- **Not solved: several values, and "is not".** An index in the order of the list
+  for one value has no common order for two. `status in (Inactive, Lead)` and
+  `status is not Active` read as many pages as before when the matches are not
+  among the newest documents (249,327 in the review's data with 400,000
+  customers, in random order on disk). The list query would have to read one
+  page per value and merge them.
 - **Not solved:** own documents _or_ documents shared with the user. The `OR`
   hides the order of both halves from Postgres: 23,154 pages with and without the
   index. The list query would have to read the halves separately. As soon as
@@ -416,21 +422,36 @@ default-sort index, so none of 21,823 updates had it before either.
 **Large tables are built by the worker.** `CREATE INDEX` in the sync's
 transaction blocks every write to the table until the sync ends. So the sync
 builds an index at once only if the table is at most 16 MB (about 70,000
-customers). For a larger one it registers the index in `core.managed_index`, and
-the nightly job `core.build_waiting_indexes` (02:15) builds it with
-`CREATE INDEX CONCURRENTLY`, outside a transaction, while people go on writing.
-This holds for the field indexes of decision 1 too. Until then lists work as
-before, only slower.
+customers). For a larger one it registers the index in `core.managed_index`,
+and the worker builds it from the next night on (02:15 UTC, `build_after`) with
+`CREATE INDEX CONCURRENTLY`, while people go on writing. This holds for the
+field indexes of decision 1 too. Until then lists work as before, only slower.
 
-- A build that is stopped leaves an index that Postgres maintains but does not
-  use. The next run drops it (waiting 5 seconds at most) and builds it again.
-- An index that another run is building is left alone: Postgres lists it in
-  `pg_stat_progress_create_index`.
-- The job builds what is registered and missing or unusable. So it also repairs
-  an index somebody dropped by hand.
+- **Not a job.** A build waits for every transaction that is open, a nightly
+  backup too. In a queue it would hold up the jobs behind it, and the scheduler
+  sends a job once for each tenant, while an index belongs to none. So each
+  worker has a loop of its own for it, which looks every five minutes.
+- **One index at a time in the whole installation.** Two builds on one table wait
+  for each other, and Postgres ends one of them with a deadlock. A run claims an
+  index in its registry row (`build_claimed_until`), and no run starts while a
+  claim holds. Taking a claim is a short transaction that only one run can be in.
+- **A claim is not renewed.** Postgres itself ends each statement of a build
+  after an hour (`statement_timeout`), even if the worker is gone, and the claim
+  holds for longer than the two statements can take. After a crash the other
+  indexes wait for at most two hours and five minutes.
+- **A build that fails** is reported as an error in the worker's log and in
+  `build_error`. It is tried again after 2 nights, then after 4, 8, 16 and at
+  most 32, so a table that needs more than the hour doesn't cost it every night.
+  The runbook shows how to build it with more time.
+- **What a stopped build leaves** is an index that Postgres maintains but does not
+  use. The next try drops it with `DROP INDEX CONCURRENTLY`, which no save waits
+  for. If Postgres finished the index without the worker, it is kept.
+- **A worker that stops** gives its index back, and the next one goes on.
+- **An index with other columns under the engine's name** is not accepted: the
+  sync stops with an error, and the worker reports it and leaves it alone.
 
-An existing database gets the indexes with the next metadata sync, without a
-migration.
+An existing database gets the indexes with the next metadata sync. An index that
+was dropped by hand comes back the same way.
 
 `apps/api/tests/test_list_sorts.py` checks that every shipped entity with such a
 list reads its index, and `tools/bench/tests/test_pages_read.py` that the lists
@@ -450,7 +471,7 @@ of the oldest 1% read at most 100 pages, and more without the indexes.
 
 - New tables automatically carry the three index families.
 - Metadata sync creates the missing index of each flagged field on small tables;
-  the worker builds those of large ones at night (decision 7).
+  the worker builds those of large ones at night, one at a time (decision 7).
 - The worker proposes, the admin disposes: custom-field index coverage
   grows through an auditable proposal table, never implicitly.
 - `packages/erp-core/tests/test_index_management.py` and
