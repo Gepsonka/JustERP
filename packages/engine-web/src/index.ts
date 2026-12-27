@@ -217,7 +217,14 @@ export { buildZodSchema, needsValue } from "./schema.js";
 export { fromLocalInput, parseMoment, startOfLocalDay, toLocalInput } from "./moments.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
 export { ApiError, createApiClient, newIdempotencyKey } from "./api-client.js";
-export { isOutcomeUnknown, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
+export {
+  isAnswerMissing,
+  isOutcomeUnknown,
+  isRetryableConflict,
+  isVersionConflict,
+  RepeatSafeUpdate,
+  RepeatSafeWrite,
+} from "./repeat-safe.js";
 export type { RepeatSafeAnswer } from "./repeat-safe.js";
 export type {
   AggregateGroup,

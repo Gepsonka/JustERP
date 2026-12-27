@@ -7,7 +7,7 @@
 import { useEffect, useState } from "react";
 import { ApiError, createApiClient, moduleRouteError, type ApiClient } from "./api-client.js";
 import { kernelText } from "./i18n/catalog.js";
-import { isOutcomeUnknown, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
+import { isAnswerMissing, isRetryableConflict, RepeatSafeWrite } from "./repeat-safe.js";
 import { useSessionStore } from "./store/session.js";
 import { useUiStore } from "./store/ui.js";
 
@@ -84,7 +84,7 @@ export async function postOnce<T = unknown>(path: string, content: unknown): Pro
 /** The error with a text for the person, where the server has none that helps. */
 async function explained(caught: unknown): Promise<unknown> {
   if (isRetryableConflict(caught)) return new ApiError(409, await kernelText("write.collided"));
-  if (!isOutcomeUnknown(caught)) return caught;
+  if (!isAnswerMissing(caught)) return caught;
   const status = caught instanceof ApiError ? caught.status : 503;
   return new ApiError(status, await kernelText("write.unanswered"));
 }

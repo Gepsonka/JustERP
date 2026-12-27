@@ -914,9 +914,7 @@
   "form.lifecycle.amend_confirm_body": "A módosítás javított piszkozatot hoz létre és megnyitja. Az érvénytelenített dokumentum csak olvasható marad.",
   "form.lifecycle.amend_confirm": "Módosítás létrehozása",
   "form.lifecycle.dialog_cancel": "Vissza",
-  "form.lifecycle.retry": "Újra",
-  "form.lifecycle.save_failed": "A mentés nem sikerült.",
-  "form.lifecycle.network_failed": "A kérés nem érte el a kiszolgálót. A módosítások megmaradnak — próbálja újra ugyanazzal a művelettel.",
+  "form.lifecycle.retry": "Újrapróbálás",
   "form.lifecycle.submitted": "Benyújtva.",
   "form.lifecycle.cancelled": "Érvénytelenítve.",
   "form.lifecycle.amended": "A módosítás elkészült.",
@@ -1150,5 +1148,6 @@
   "auth.session.input_removed": "Más felhasználó jelentkezett be. Az itt beírt adatok nem lettek mentve, és eltávolítottuk őket.",
   "write.unanswered": "A kiszolgáló nem válaszolt, ezért nem tudni, hogy a művelet megtörtént-e. Próbálja újra: semmi sem történik meg kétszer.",
   "write.collided": "Ugyanebben a pillanatban más is mentett, ezért itt semmi sem lett mentve. Próbálja újra.",
-  "write.earlier_done": "Az első próbálkozás már sikerült, az azóta tett módosítások nélkül. Kérjük, ellenőrizze az eredményt."
+  "write.earlier_done": "Az első próbálkozás már sikerült, az azóta tett módosítások nélkül. Kérjük, ellenőrizze az eredményt.",
+  "form.lock.unsettled": "Zárolva, amíg ki nem derül, hogy az utolsó művelet megtörtént-e."
 }

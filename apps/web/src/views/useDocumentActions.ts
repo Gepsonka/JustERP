@@ -8,8 +8,13 @@ import {
   canEditInState,
   editRolesOfState,
   fieldLabel,
+  isAnswerMissing,
+  isOutcomeUnknown,
+  isRetryableConflict,
+  isVersionConflict,
   lockedFieldsForState,
-  newIdempotencyKey,
+  RepeatSafeUpdate,
+  RepeatSafeWrite,
   resourceKeys,
   settingsKeys,
   useI18n,
@@ -113,6 +118,11 @@ function wireValue(field: FieldDef, value: unknown): unknown {
   if (field.type === "image") return storedIds(value)[0];
   if (field.type === "table") return editableRows(field, value);
   return value;
+}
+
+/** A value as the API gets it, to compare: a file and its id are the same. */
+function wireText(field: FieldDef, value: unknown): string {
+  return JSON.stringify(wireValue(field, value) ?? null);
 }
 
 /** The rows of a table field without its read-only columns. */
@@ -283,16 +293,63 @@ export interface DocumentActionsOptions {
   reloadDocument: () => Promise<{ data: Document | undefined }>;
 }
 
-/** One confirmed action, fully replayable on retry with the same key. */
+/** What an action on the document sends. */
+interface ActionContent {
+  version: number;
+  comment?: string;
+}
+
+/** One confirmed action. */
 interface ActionAttempt {
   action: string;
-  version: number;
-  key: string;
-  comment?: string;
+  content: ActionContent;
   successMessage: string;
   /** Amend answers a different document: adopt nothing, only navigate. */
   adopt: boolean;
   afterSuccess?: (saved: Document) => Promise<void>;
+  /** The same wish once more, from the start: with whatever was edited since. */
+  startOver: StartOver;
+}
+
+type LifecycleAction = "submit" | "cancel" | "amend";
+type StartOver =
+  | { kind: "lifecycle"; action: LifecycleAction; reason?: string }
+  | { kind: "transition"; action: string; comment?: string };
+
+/** What "Try again" does after a failure, and why it is offered. */
+type Retry = { text: string } & (
+  | { what: "save" }
+  /** Nothing was done. */
+  | { what: "startOver"; wish: StartOver }
+  /** Nobody knows whether it was done: asks for the answer, and changes nothing else until then. */
+  | { what: "ask"; attempt: ActionAttempt }
+);
+
+/** Changes to a saved record, or to the settings. */
+function updatesOf(
+  entity: string,
+  id: string | null,
+): RepeatSafeUpdate<Record<string, unknown>, Document> {
+  const { userId } = useSessionStore.getState();
+  return id === null
+    ? new RepeatSafeUpdate(
+        (values, version) => getApi().patchSettings(entity, { ...values, version }),
+        () => getApi().getSettings(entity),
+        userId,
+      )
+    : new RepeatSafeUpdate(
+        (values, version) => getApi().updateDocument(entity, id, { ...values, version }),
+        () => getApi().getDocument(entity, id),
+        userId,
+      );
+}
+
+/** A new record, of which an earlier attempt without an answer had gone through after all. */
+interface CreatedEarlier {
+  record: Document;
+  sent: Record<string, unknown>;
+  updates: RepeatSafeUpdate<Record<string, unknown>, Document>;
+  told: boolean;
 }
 
 /** What the form holds read-only right now. The server enforces the same. */
@@ -344,7 +401,23 @@ export function useDocumentActions({
   const [transitioning, setTransitioning] = useState(false);
   const [lifecycleStatus, setLifecycleStatus] = useState<DocLifecycleStatus | null>(docstatus);
   const [announcement, setAnnouncement] = useState<string | null>(null);
-  const [retryAction, setRetryAction] = useState<(() => Promise<void>) | null>(null);
+  const [retry, setRetry] = useState<Retry | null>(null);
+  /** An action's answer is still to come: it stands, whatever the form shows meanwhile. */
+  const dropRetry = useCallback(
+    () => setRetry((current) => (current?.what === "ask" ? current : null)),
+    [],
+  );
+  // One wish, one key: whatever is repeated or changed until there is an
+  // answer, it takes effect once.
+  const [creation] = useState(
+    () =>
+      new RepeatSafeWrite<Record<string, unknown>, Document>((values, idempotencyKey) =>
+        getApi().createDocument(entity, values, { idempotencyKey }),
+      ),
+  );
+  const createdEarlier = useRef<CreatedEarlier | null>(null);
+  const [updates] = useState(() => updatesOf(entity, settingsMode ? null : documentId));
+  const actionWrites = useRef(new Map<string, RepeatSafeWrite<ActionContent, Document>>());
   // Double clicks never double-submit: the ref guards the race between
   // the first click and the re-render that disables the buttons.
   const actionInFlight = useRef(false);
@@ -405,6 +478,50 @@ export function useDocumentActions({
   const hasTypedLinks = useSyncExternalStore(links.subscribe, links.all).size > 0;
   const [settlingLinks, setSettlingLinks] = useState(false);
 
+  /**
+   * Take over what the server has stored. `isEdit` tells which fields hold
+   * edits that are not part of it; those stay in the form.
+   */
+  const adoptSaved = useCallback(
+    (
+      saved: Document,
+      fallbackVersion: number,
+      isEdit: (field: FieldDef, value: unknown) => boolean = () => false,
+    ): void => {
+      const nextVersion: unknown = saved.version;
+      const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
+      const values = documentValues(meta, saved);
+      syncedVersion.current = resolved;
+      takeHeld.current = true;
+      // NOTE: lastServerDoc intentionally still tracks the *cache* identity
+      // (not `saved`): the query cache keeps the pre-save document until the
+      // next refetch, and pointing the ref at `saved` would make this very
+      // effect immediately re-adopt the stale cache. The content baseline
+      // below is what recognizes our own save when it lands again.
+      serverBaseline.current = JSON.stringify(values);
+      setCurrentVersion(resolved);
+      const nextStatus = docStatusOf(saved);
+      if (nextStatus !== null) setLifecycleStatus(nextStatus);
+      const edits = meta.fields
+        .filter(isEditableField)
+        .map((field) => ({ field, value: form.getValues<string>(field.name) }))
+        .filter(({ field, value }) => isEdit(field, value));
+      reset(values);
+      for (const { field, value } of edits) {
+        form.setValue(field.name, value, { shouldDirty: true });
+      }
+      clearLinkLabelCache();
+    },
+    [form, meta, reset],
+  );
+  /** {@link adoptSaved}'s `isEdit` for what is changed from now on, while a request is under way. */
+  function editsFromNowOn(): (field: FieldDef, value: unknown) => boolean {
+    const sent = new Map(
+      meta.fields.map((field) => [field.name, wireText(field, form.getValues(field.name))]),
+    );
+    return (field, value) => wireText(field, value) !== sent.get(field.name);
+  }
+
   // Server-state adoption (issues 274, 287): refetches land here through
   // the query cache — after our own actions, realtime-hint invalidations
   // and window-focus refetches alike. One decision point for version moves
@@ -431,7 +548,7 @@ export function useDocumentActions({
     if (doc === undefined) {
       syncedVersion.current = version;
       setCurrentVersion(version);
-      setRetryAction(null);
+      dropRetry();
       return;
     }
     if (!versionMoved && (settingsMode || documentId === null)) {
@@ -459,11 +576,28 @@ export function useDocumentActions({
       // tracking silently, keep the form (dirty edits stay untouched).
       syncedVersion.current = version;
       setCurrentVersion(version);
-      setRetryAction(null);
+      dropRetry();
       // The held-back change was taken back, or was the user's own save.
       if (heldBack) setConflict(false);
       const nextStatus = docStatusOf(doc);
       if (nextStatus !== null) setLifecycleStatus(nextStatus);
+      return;
+    }
+    if (updates.isOwn(doc)) {
+      // The user's own save, whose answer got lost. What is in the form may
+      // be newer: an edit that is not in the stored record stays.
+      updates.forget();
+      dropRetry();
+      setConflict(false);
+      const before = form.formState.defaultValues ?? {};
+      const stored = documentValues(meta, doc);
+      adoptSaved(doc, currentVersion ?? 0, (field, value) => {
+        const text = wireText(field, value);
+        return (
+          text !== wireText(field, before[field.name]) &&
+          text !== wireText(field, stored[field.name])
+        );
+      });
       return;
     }
     if (isDirty || (heldBack && !takeHeld.current)) {
@@ -478,7 +612,7 @@ export function useDocumentActions({
     }
     syncedVersion.current = version;
     setCurrentVersion(version);
-    setRetryAction(null);
+    dropRetry();
     reset(documentValues(meta, doc));
     // Their state is on screen now, also when it arrived after a Discard.
     setConflict(false);
@@ -488,7 +622,22 @@ export function useDocumentActions({
     // Same-version adopts leave `currentVersion` unchanged, so bump the
     // nonce so attachment widgets rehydrate the adopted raw ids.
     if (!versionMoved) setRefreshNonce((nonce) => nonce + 1);
-  }, [version, doc, settingsMode, documentId, isDirty, rowOpen, hasTypedLinks, meta, reset]);
+  }, [
+    version,
+    doc,
+    settingsMode,
+    documentId,
+    isDirty,
+    rowOpen,
+    hasTypedLinks,
+    meta,
+    reset,
+    updates,
+    currentVersion,
+    form,
+    adoptSaved,
+    dropRetry,
+  ]);
 
   // Workflow framing (§16): transitions the caller may take now plus the
   // field locks of the current state. The server re-checks everything —
@@ -514,6 +663,8 @@ export function useDocumentActions({
       ),
     [meta],
   );
+  /** Whether an action was sent and nobody knows what came of it. */
+  const unsettled = retry?.what === "ask";
   const lock = useMemo<FormLock>(() => {
     const open: FormLock = {
       fields: new Set(),
@@ -523,6 +674,10 @@ export function useDocumentActions({
     };
     if (documentId === null) return open;
     const all = new Set(meta.fields.map((field) => field.name));
+    if (unsettled) {
+      // The action may have closed the document: an edit might never be saved.
+      return { ...open, fields: all, reason: t("form.lock.unsettled"), closed: true };
+    }
     if (isSubmittable && lifecycleStatus === 2) {
       return {
         ...open,
@@ -562,6 +717,7 @@ export function useDocumentActions({
     lifecycleStatus,
     meta,
     allowOnSubmit,
+    unsettled,
     t,
   ]);
   // Caller rights from entity metadata (issue #272): absent on older
@@ -575,24 +731,6 @@ export function useDocumentActions({
     (workflow === null || !cancelsByTransition(workflow)) &&
     (callerRights?.cancel ?? true);
   const canAmend = callerRights?.create ?? true;
-
-  function adoptSaved(saved: Document, fallbackVersion: number): void {
-    const nextVersion: unknown = saved.version;
-    const resolved = typeof nextVersion === "number" ? nextVersion : fallbackVersion;
-    syncedVersion.current = resolved;
-    takeHeld.current = true;
-    // NOTE: lastServerDoc intentionally still tracks the *cache* identity
-    // (not `saved`): the query cache keeps the pre-save document until the
-    // next refetch, and pointing the ref at `saved` would make this very
-    // effect immediately re-adopt the stale cache. The content baseline
-    // below is what recognizes our own save when it lands again.
-    serverBaseline.current = JSON.stringify(documentValues(meta, saved));
-    setCurrentVersion(resolved);
-    const nextStatus = docStatusOf(saved);
-    if (nextStatus !== null) setLifecycleStatus(nextStatus);
-    reset(documentValues(meta, saved));
-    clearLinkLabelCache();
-  }
 
   async function invalidateAfterAction(): Promise<void> {
     // Every resource list/detail (linked documents included) plus this
@@ -608,31 +746,32 @@ export function useDocumentActions({
     }
   }
 
+  /** One key per action until it has an answer. */
+  function actionWrite(action: string): RepeatSafeWrite<ActionContent, Document> {
+    const write =
+      actionWrites.current.get(action) ??
+      new RepeatSafeWrite<ActionContent, Document>((content, idempotencyKey) =>
+        getApi().runTransition(entity, documentId ?? "", action, content, { idempotencyKey }),
+      );
+    actionWrites.current.set(action, write);
+    return write;
+  }
+
   /**
-   * The shared runner: one idempotency key per user-confirmed attempt,
-   * 409 reuses the conflict banner and changes nothing, 400 and a 422 with
-   * field errors show the server message and map them onto the form, other
-   * API errors show the server message, and
-   * only a real network failure offers a retry — replaying the whole
-   * confirmed attempt (version, key, reason, post-step) with the SAME key.
+   * The shared runner. A 409 reuses the conflict banner and changes nothing,
+   * 400 and a 422 with field errors show the server message and map them
+   * onto the form. After a write at the same moment nothing was done, and
+   * "Try again" starts over; without an answer it asks for that answer.
    */
   async function performAction(attempt: ActionAttempt): Promise<Document | null> {
     if (documentId === null) return null;
     setTransitioning(true);
     setServerError(null);
-    setRetryAction(null);
+    setRetry(null);
+    const isEdit = editsFromNowOn();
     try {
-      const saved = await getApi().runTransition(
-        entity,
-        documentId,
-        attempt.action,
-        {
-          version: attempt.version,
-          ...(attempt.comment !== undefined ? { comment: attempt.comment } : {}),
-        },
-        { idempotencyKey: attempt.key },
-      );
-      if (attempt.adopt) adoptSaved(saved, attempt.version);
+      const { answer: saved } = await actionWrite(attempt.action).run(attempt.content);
+      if (attempt.adopt) adoptSaved(saved, attempt.content.version, isEdit);
       await invalidateAfterAction();
       pushToast({ title: attempt.successMessage, variant: "success" });
       setAnnouncement(attempt.successMessage);
@@ -641,64 +780,62 @@ export function useDocumentActions({
       return saved;
     } catch (caught) {
       noteFailure();
-      if (caught instanceof ApiError) {
-        const hasFieldErrors = caught.fieldErrors.length > 0;
-        if (caught.status === 409 && !hasFieldErrors) {
-          setConflict(true);
-          return null;
-        }
-        if (isInvalidInput(caught) || (caught.status === 409 && hasFieldErrors)) {
-          const refusal = refusalText(meta, caught, t);
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t, refusal ?? "");
-          // Also for a field error: the layout may not show the field. Without
-          // a text of its own the form names such a field itself, as after a save.
-          const texts = [refusal, ...stray].filter((text) => text !== null);
-          setServerError(texts.length === 0 ? null : texts.join(" "));
-          return null;
-        }
-        // 403 without the right (record rules, shares), 404, 5xx:
-        // the server message stands, and there is nothing to retry.
-        setServerError(
-          refusalText(meta, caught, t) ??
-            caught.fieldErrors.map((item) => nameFieldError(meta, item, t)).join(" "),
+      if (isVersionConflict(caught)) {
+        setConflict(true);
+        return null;
+      }
+      const again = failureToRepeat(caught);
+      if (again !== null) {
+        setRetry(
+          isAnswerMissing(caught)
+            ? { what: "ask", attempt, text: again }
+            : { what: "startOver", wish: attempt.startOver, text: again },
         );
         return null;
       }
-      setServerError(t("form.lifecycle.network_failed"));
-      const retry = async (): Promise<void> => {
-        await runGuarded(attempt);
-      };
-      setRetryAction(() => retry);
+      const refused = caught as ApiError;
+      const refusal = refusalText(meta, refused, t);
+      if (isInvalidInput(refused) || refused.status === 409) {
+        const stray = applyFieldErrors(meta, refused.fieldErrors, setError, t, refusal ?? "");
+        // Also for a field error: the layout may not show the field. Without
+        // a text of its own the form names such a field itself, as after a save.
+        const texts = [refusal, ...stray].filter((text) => text !== null);
+        setServerError(texts.length === 0 ? null : texts.join(" "));
+        return null;
+      }
+      // 403 without the right (record rules, shares), 404, 5xx: the server
+      // message stands, and there is nothing to retry.
+      setServerError(
+        refusal ?? refused.fieldErrors.map((item) => nameFieldError(meta, item, t)).join(" "),
+      );
       return null;
     } finally {
       setTransitioning(false);
     }
   }
 
-  async function runGuarded(attempt: ActionAttempt): Promise<Document | null> {
-    if (actionInFlight.current) return null;
+  /** What to say about a failure that the next try may not meet, or null. */
+  function failureToRepeat(caught: unknown): string | null {
+    if (isRetryableConflict(caught)) return t("write.collided");
+    return isAnswerMissing(caught) ? t("write.unanswered") : null;
+  }
+
+  async function tryAgain(): Promise<void> {
+    if (retry === null) return;
+    if (retry.what === "save") return save();
+    if (retry.what === "startOver") {
+      const { wish } = retry;
+      return wish.kind === "lifecycle"
+        ? onLifecycleAction(wish.action, wish)
+        : onTransition(wish.action, wish.comment);
+    }
+    if (actionInFlight.current) return;
     actionInFlight.current = true;
     try {
-      return await performAction(attempt);
+      await performAction(retry.attempt);
     } finally {
       actionInFlight.current = false;
     }
-  }
-
-  function attemptFor(
-    action: string,
-    overrides?: Partial<ActionAttempt> & { afterSuccess?: (saved: Document) => Promise<void> },
-  ): ActionAttempt | null {
-    if (documentId === null || currentVersion === null) return null;
-    return {
-      action,
-      version: overrides?.version ?? currentVersion,
-      key: overrides?.key ?? newIdempotencyKey(),
-      ...(overrides?.comment !== undefined ? { comment: overrides.comment } : {}),
-      successMessage: overrides?.successMessage ?? t("form.lifecycle.transition_done", { action }),
-      adopt: overrides?.adopt ?? true,
-      ...(overrides?.afterSuccess !== undefined ? { afterSuccess: overrides.afterSuccess } : {}),
-    };
   }
 
   async function onTransition(action: string, comment?: string): Promise<void> {
@@ -707,11 +844,13 @@ export function useDocumentActions({
     try {
       const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
       if (version === null) return;
-      const attempt = attemptFor(action, {
-        version,
-        ...(comment !== undefined ? { comment } : {}),
+      await performAction({
+        action,
+        content: { version, ...(comment !== undefined ? { comment } : {}) },
+        successMessage: t("form.lifecycle.transition_done", { action }),
+        adopt: true,
+        startOver: { kind: "transition", action, ...(comment !== undefined ? { comment } : {}) },
       });
-      if (attempt !== null) await performAction(attempt);
     } finally {
       actionInFlight.current = false;
     }
@@ -783,6 +922,7 @@ export function useDocumentActions({
    */
   async function saveDocument(values: Record<string, unknown>): Promise<Document | null> {
     setServerError(null);
+    setRetry(null);
     const changes = submitPayload(meta, values, startedFrom ?? initial);
     const payload =
       isSubmittable && lifecycleStatus === 1
@@ -790,7 +930,7 @@ export function useDocumentActions({
         : changes;
     try {
       if (!settingsMode && documentId === null) {
-        const created = await getApi().createDocument(entity, payload);
+        const created = await createOnce(payload, values);
         pushToast({ title: t("form.lifecycle.saved"), variant: "success" });
         return created;
       }
@@ -802,13 +942,9 @@ export function useDocumentActions({
         setServerError(t("form.lifecycle.readonly_cancelled_hint"));
         return null;
       }
-      const saved = settingsMode
-        ? await getApi().patchSettings(entity, { ...payload, version: currentVersion })
-        : await getApi().updateDocument(entity, documentId as string, {
-            ...payload,
-            version: currentVersion,
-          });
-      adoptSaved(saved, currentVersion);
+      const isEdit = editsFromNowOn();
+      const saved = await updates.run(payload, currentVersion);
+      adoptSaved(saved, currentVersion, isEdit);
       // Only now: a save that fails leaves a held-back update to warn about.
       setConflict(false);
       if (settingsMode) {
@@ -824,17 +960,49 @@ export function useDocumentActions({
         else if (caught.fieldErrors.length === 0) setServerError(caught.message);
         return null;
       }
-      if (caught instanceof ApiError && caught.status === 409) {
-        if (caught.fieldErrors.length > 0) {
-          const stray = applyFieldErrors(meta, caught.fieldErrors, setError, t);
-          if (stray.length > 0) setServerError(stray.join(" "));
-          return null;
-        }
-        setConflict(true);
+      const again = failureToRepeat(caught);
+      if (again !== null) {
+        setRetry({ what: "save", text: again });
         return null;
       }
-      setServerError(caught instanceof Error ? caught.message : t("form.lifecycle.save_failed"));
+      const refused = caught as ApiError;
+      if (refused.status === 409 && refused.fieldErrors.length > 0) {
+        const stray = applyFieldErrors(meta, refused.fieldErrors, setError, t);
+        if (stray.length > 0) setServerError(stray.join(" "));
+        return null;
+      }
+      // A record that is not there yet was changed by nobody.
+      if (isVersionConflict(refused) && (settingsMode || documentId !== null)) setConflict(true);
+      else setServerError(refused.message);
       return null;
+    }
+  }
+
+  /**
+   * Create the record, or bring it up to date if an earlier attempt without
+   * an answer turns out to have created it: never a second one.
+   */
+  async function createOnce(
+    payload: Record<string, unknown>,
+    values: Record<string, unknown>,
+  ): Promise<Document> {
+    if (createdEarlier.current === null) {
+      const { answer: record, earlier } = await creation.run(payload);
+      if (earlier === null) return record;
+      const updates = updatesOf(entity, String(record.id));
+      createdEarlier.current = { record, sent: earlier, updates, told: false };
+    }
+    const found = createdEarlier.current;
+    try {
+      const changes = submitPayload(meta, values, found.sent);
+      return await found.updates.run(changes, Number(found.record.version));
+    } catch (caught) {
+      // Whoever gives up now should know that there is a record.
+      if (!found.told) {
+        pushToast({ title: t("write.earlier_done"), variant: "info", stays: true });
+      }
+      found.told = true;
+      throw caught;
     }
   }
 
@@ -862,7 +1030,7 @@ export function useDocumentActions({
    * without touching this document's form.
    */
   async function onLifecycleAction(
-    action: "submit" | "cancel" | "amend",
+    action: LifecycleAction,
     options?: { reason?: string },
   ): Promise<void> {
     if (documentId === null || currentVersion === null) {
@@ -877,51 +1045,35 @@ export function useDocumentActions({
         // Also without edits: a draft may lack what submitting requires.
         const version = await saveEdits();
         if (version === null) return;
-        const attempt = attemptFor("submit", {
-          version,
+        await performAction({
+          action,
+          content: { version },
           successMessage: t("form.lifecycle.submitted"),
+          adopt: true,
+          startOver: { kind: "lifecycle", action },
         });
-        if (attempt === null) return;
-        await performAction(attempt);
         return;
       }
       if (action === "cancel") {
         const reason = options?.reason?.trim() ?? "";
         const version = isDirty || hasTypedLinks ? await saveEdits() : currentVersion;
         if (version === null) return;
-        const attempt = attemptFor("cancel", {
-          version,
+        await performAction({
+          action,
+          content: { version },
           successMessage: t("form.lifecycle.cancelled"),
-          ...(reason === ""
-            ? {}
-            : {
-                afterSuccess: async () => {
-                  try {
-                    await getApi().createComment(entity, documentId, { body: reason });
-                    await queryClient.invalidateQueries({
-                      queryKey: activityKeys.comments(entity, documentId),
-                    });
-                    await queryClient.invalidateQueries({
-                      queryKey: activityKeys.timeline(entity, documentId),
-                    });
-                  } catch {
-                    // The cancel already succeeded: say so, and say the
-                    // reason was lost instead of toasting success twice.
-                    pushToast({
-                      title: t("form.lifecycle.reason_failed"),
-                      variant: "error",
-                    });
-                  }
-                },
-              }),
+          adopt: true,
+          startOver: { kind: "lifecycle", action, reason },
+          ...(reason === "" ? {} : { afterSuccess: () => postReason(documentId, reason) }),
         });
-        if (attempt === null) return;
-        await performAction(attempt);
         return;
       }
-      const attempt = attemptFor("amend", {
+      await performAction({
+        action,
+        content: { version: currentVersion },
         successMessage: t("form.lifecycle.amended"),
         adopt: false,
+        startOver: { kind: "lifecycle", action },
         afterSuccess: (saved) => {
           const nextId: unknown = saved.id;
           if (typeof nextId === "string" && nextId !== "") {
@@ -930,27 +1082,48 @@ export function useDocumentActions({
           return Promise.resolve();
         },
       });
-      if (attempt === null) return;
-      await performAction(attempt);
     } finally {
       actionInFlight.current = false;
+    }
+  }
+
+  /** Why a document was cancelled, as a comment. The cancel itself is already through. */
+  async function postReason(id: string, reason: string): Promise<void> {
+    const comment = new RepeatSafeWrite((body: string, idempotencyKey) =>
+      getApi().createComment(entity, id, { body }, { idempotencyKey }),
+    );
+    try {
+      await comment.run(reason).catch((caught: unknown) => {
+        if (!isOutcomeUnknown(caught)) throw caught;
+        return comment.run(reason);
+      });
+      await queryClient.invalidateQueries({ queryKey: activityKeys.comments(entity, id) });
+      await queryClient.invalidateQueries({ queryKey: activityKeys.timeline(entity, id) });
+    } catch {
+      // Say so instead of toasting success twice.
+      pushToast({ title: t("form.lifecycle.reason_failed"), variant: "error" });
     }
   }
 
   /** For Discard: the edits are given up, so a held-back update may come in. */
   function takeHeldUpdate(): void {
     takeHeld.current = true;
+    dropRetry();
+    // What is entered next is another record.
+    creation.forget();
+    createdEarlier.current = null;
   }
 
   async function onReload(): Promise<void> {
     // The edits go as soon as the answer is here: too late to save them.
     links.stopWaiting();
     setServerError(null);
-    setRetryAction(null);
+    setRetry(null);
     const { data } = await reloadDocument();
     // A failed reload keeps the edits and the banner.
     if (data !== undefined) {
       setConflict(false);
+      updates.forget();
       adoptSaved(data, data.version as number);
     }
   }
@@ -966,7 +1139,7 @@ export function useDocumentActions({
     // that still waits for a search has sent nothing, and Discard calls it off.
     canDiscard: (isDirty || hasTypedLinks) && !isSubmitting && !transitioning,
     errors,
-    serverError,
+    serverError: serverError ?? retry?.text ?? null,
     setServerError,
     failures,
     noteFailure,
@@ -975,7 +1148,8 @@ export function useDocumentActions({
     transitioning,
     lifecycleStatus,
     announcement,
-    retryAction,
+    tryAgain: retry === null ? null : tryAgain,
+    unsettled,
     refreshNonce,
     userId,
     roles,
@@ -988,7 +1162,6 @@ export function useDocumentActions({
     canSubmit,
     canCancel,
     canAmend,
-    runGuarded,
     onTransition,
     onLifecycleAction,
     onReload,

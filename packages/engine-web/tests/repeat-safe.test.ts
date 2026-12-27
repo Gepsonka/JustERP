@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { ApiError } from "../src/api-client.js";
-import { isOutcomeUnknown, RepeatSafeWrite } from "../src/repeat-safe.js";
+import { isAnswerMissing, isOutcomeUnknown, RepeatSafeUpdate, RepeatSafeWrite } from "../src/repeat-safe.js";
 
 const LOST = new TypeError("Failed to fetch");
 const REFUSED = new ApiError(400, "invalid");
@@ -88,15 +88,99 @@ describe("RepeatSafeWrite", () => {
   });
 });
 
-describe("isOutcomeUnknown", () => {
-  it("tells a clear answer from none", () => {
-    expect([LOST, TROUBLE, new DOMException("x", "AbortError")].map(isOutcomeUnknown)).toEqual([
-      true,
-      true,
-      true,
-    ]);
-    expect([REFUSED, new ApiError(409, "x"), new Error("bug"), null].map(isOutcomeUnknown)).toEqual(
-      [false, false, false, false],
+describe("RepeatSafeUpdate", () => {
+  const CONFLICT = new ApiError(409, "changed");
+
+  /** One record with its version, and what happens to each change. */
+  function record(...fate: (Error | "lost" | "fine")[]) {
+    const stored = { version: 1, modified_by: "me", content: "" };
+    const update = new RepeatSafeUpdate<string, typeof stored>(
+      (content, version) => {
+        const next = fate.shift() ?? "fine";
+        if (next instanceof Error) return Promise.reject(next);
+        if (version !== stored.version) return Promise.reject(CONFLICT);
+        Object.assign(stored, { version: version + 1, modified_by: "me", content });
+        return next === "lost" ? Promise.reject(LOST) : Promise.resolve({ ...stored });
+      },
+      () => Promise.resolve({ ...stored }),
+      "me",
     );
+    const other = (): void => {
+      Object.assign(stored, {
+        version: stored.version + 1,
+        modified_by: "somebody else",
+        content: "theirs",
+      });
+    };
+    return { stored, update, other };
+  }
+
+  it("goes on from its own change, also when several answers in a row get lost", async () => {
+    // The form knows only version 1 all the time.
+    const { stored, update } = record("lost", "fine", "lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    expect(update.isOwn(stored)).toBe(true);
+    await expect(update.run("b", 1)).rejects.toBe(LOST);
+    expect(await update.run("c", 1)).toMatchObject({ version: 4, content: "c" });
+  });
+
+  it("goes on from its own change when the next one never arrived", async () => {
+    const { update } = record("lost", CONFLICT, LOST);
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    await expect(update.run("b", 1)).rejects.toBe(LOST);
+    expect(await update.run("c", 1)).toMatchObject({ version: 3, content: "c" });
+  });
+
+  it("keeps the content that was sent last", async () => {
+    const { stored, update } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    expect(await update.run("b", 1)).toMatchObject({ version: 3, content: "b" });
+    expect(stored.content).toBe("b");
+  });
+
+  it("does not take somebody else's change for its own", async () => {
+    const { stored, update, other } = record(LOST);
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    other();
+    await expect(update.run("a", 1)).rejects.toBe(CONFLICT);
+    expect(stored.content).toBe("theirs");
+  });
+
+  it("nor one that followed its own", async () => {
+    const { stored, update, other } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    other();
+    await expect(update.run("b", 1)).rejects.toBe(CONFLICT);
+    expect(stored.content).toBe("theirs");
+  });
+
+  it("nor a second change of the same user when every answer arrived", async () => {
+    const { stored, update } = record();
+    await update.run("a", 1);
+    await expect(update.run("from an old tab", 1)).rejects.toBe(CONFLICT);
+    expect(stored.content).toBe("a");
+  });
+});
+
+describe("what an error says about the write", () => {
+  const LOST_AT_GATEWAY = new ApiError(504, "x");
+  const BROKEN = new SyntaxError("half an answer");
+
+  it("tells a clear answer from none", () => {
+    for (const caught of [LOST, TROUBLE, LOST_AT_GATEWAY, BROKEN]) {
+      expect(isOutcomeUnknown(caught)).toBe(true);
+    }
+    for (const caught of [REFUSED, new ApiError(409, "x"), new ApiError(401, "x")]) {
+      expect(isOutcomeUnknown(caught)).toBe(false);
+    }
+  });
+
+  it("believes the API that its own error undid everything", () => {
+    expect([LOST, LOST_AT_GATEWAY, BROKEN].map(isAnswerMissing)).toEqual([true, true, true]);
+    expect([TROUBLE, new ApiError(503, "x"), REFUSED].map(isAnswerMissing)).toEqual([
+      false,
+      false,
+      false,
+    ]);
   });
 });

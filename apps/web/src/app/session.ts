@@ -10,7 +10,6 @@
  */
 import {
   ApiError,
-  isOutcomeUnknown,
   kernelText,
   useSessionStore,
   useUiStore,
@@ -45,7 +44,9 @@ export type SessionProblem = "ended" | "tenant" | "unavailable";
 
 /** Whether nobody judged the request: no connection, or a server in trouble. */
 export function isUnanswered(caught: unknown): boolean {
-  return caught instanceof AuthServiceError ? caught.status >= 500 : isOutcomeUnknown(caught);
+  if (caught instanceof ApiError || caught instanceof AuthServiceError) return caught.status >= 500;
+  // What `fetch` rejects with, and an own time limit that has passed.
+  return caught instanceof TypeError || (caught instanceof Error && caught.name === "AbortError");
 }
 
 /** Thrown when the account signs in but belongs to no tenant yet. */

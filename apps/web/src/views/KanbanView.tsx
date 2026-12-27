@@ -1,6 +1,7 @@
 import {
   ApiError,
   choiceLabel,
+  isRetryableConflict,
   resourceKeys,
   useI18n,
   useUiStore,
@@ -126,7 +127,7 @@ export function KanbanView({ entity }: KanbanViewProps): JSX.Element {
         delete next[input.id];
         return next;
       });
-      if (error instanceof ApiError && error.status === 409) {
+      if (error instanceof ApiError && error.status === 409 && !isRetryableConflict(error)) {
         setConflict(true);
         setAnnouncement("This record was changed by someone else. Reload to see their version.");
       } else if (error instanceof ApiError && error.status === 403) {

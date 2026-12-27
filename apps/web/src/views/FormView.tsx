@@ -682,7 +682,8 @@ function FormBody({
     transitioning,
     lifecycleStatus,
     announcement,
-    retryAction,
+    tryAgain,
+    unsettled,
     refreshNonce,
     userId,
     workflowProblem,
@@ -865,14 +866,14 @@ function FormBody({
           docstatus={lifecycleStatus}
           isDirty={isDirty}
           hasValidationErrors={Object.keys(errors).length > 0}
-          busy={transitioning || isSubmitting}
+          busy={transitioning || isSubmitting || unsettled}
           onAction={(action, options) => void onLifecycleAction(action, options)}
         />
       )}
       {transitions.length > 0 && (
         <TransitionBar
           transitions={transitions}
-          disabled={transitioning || isSubmitting}
+          disabled={transitioning || isSubmitting || unsettled}
           onRun={(action, comment) => void onTransition(action, comment)}
         />
       )}
@@ -1058,8 +1059,14 @@ function FormBody({
           className="mb-3 flex flex-wrap items-center gap-2 text-sm text-destructive focus:outline-none"
         >
           <p className="min-w-0 flex-1 basis-48">{serverError}</p>
-          {retryAction !== null && (
-            <Button type="button" variant="outline" size="sm" onClick={() => void retryAction()}>
+          {tryAgain !== null && (
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isSubmitting || transitioning}
+              onClick={() => void tryAgain()}
+            >
               {t("form.lifecycle.retry")}
             </Button>
           )}

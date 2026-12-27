@@ -914,9 +914,7 @@
   "form.lifecycle.amend_confirm_body": "Amend creates a corrected draft copy and opens it. The cancelled document stays read-only.",
   "form.lifecycle.amend_confirm": "Create amendment",
   "form.lifecycle.dialog_cancel": "Back",
-  "form.lifecycle.retry": "Retry",
-  "form.lifecycle.save_failed": "Save failed.",
-  "form.lifecycle.network_failed": "The request did not reach the server. Your edits are kept — retry with the same action.",
+  "form.lifecycle.retry": "Try again",
   "form.lifecycle.submitted": "Submitted.",
   "form.lifecycle.cancelled": "Cancelled.",
   "form.lifecycle.amended": "Amendment created.",
@@ -1150,5 +1148,6 @@
   "auth.session.input_removed": "Another user signed in. What was typed here was not saved and has been removed.",
   "write.unanswered": "The server did not answer, so it is not known whether this went through. Try again: nothing is done twice.",
   "write.collided": "Somebody else was saving at the same moment, so nothing was saved here. Please try again.",
-  "write.earlier_done": "The first attempt had already gone through, without what you changed afterwards. Please check the result."
+  "write.earlier_done": "The first attempt had already gone through, without what you changed afterwards. Please check the result.",
+  "form.lock.unsettled": "Locked until it is known whether the last action went through."
 }
