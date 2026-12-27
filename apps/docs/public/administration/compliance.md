@@ -75,7 +75,9 @@ found — even for a Tenant Admin. Child rows come from tenant-scoped raw SQL
 document and to the linked rows, but not to children; rows of a table
 the document hides from you are left out. `deleted_fields` lists the values
 these records still hold of deleted custom fields, by record type, record and
-field name. Larger histories
+field name. Invoices of a customer or supplier are included, with the name and
+address that they store; deleted records are not. With Invoicing switched off they are
+missing, and the manifest names the module under `modules_off`. Larger histories
 belong to a full export (subject files are capped at 10 MB on purpose
 — see [Tuning](#tuning) for the cap and its hard backstop).
 
@@ -89,6 +91,8 @@ from the `audit.change_log` diffs the version history reads from.
 
 1. **Scope** — one document, a filtered set of one entity, or a data
    subject (the document, its child rows, the rows that link to it).
+   The subject scope also finds its invoices, and what the history still
+   holds of linked drafts that were deleted.
 2. **Preview** — dry-run counts per entity and field, the number and
    title of the record for a document or subject scope, plus the typed
    confirmation. The preview changes nothing and binds the execute:
@@ -104,6 +108,49 @@ scope and from their history, whether they were personal or not: nobody can tell
 any more, and a new field of the same name would show them again. This includes
 history from before a field of that name was added again. The preview gives the
 fields and the number of values, and the result what was removed.
+
+### Invoices that the law makes you keep
+
+An invoice has its own copy of the customer's or supplier's name, address and
+tax number. What a run does with it depends on the invoice:
+
+| Invoice                                 | Its copy                                                                       |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| Draft, also one amended from an old one | Goes at once                                                                   |
+| Deleted draft                           | Goes from the history, which is all that is left of it                         |
+| Issued, also when cancelled or deleted  | Stays until the retention time is over, together with the files attached to it |
+| Issued, and the retention time is over  | Goes at once                                                                   |
+
+How long issued invoices are kept is your decision:
+[Years to keep issued invoices](./invoicing.md#keeping-issued-invoices) in
+Invoice Settings, 10 at first. The preview and the result name the invoices that
+stay (the first 100 of each kind, and how many there are), until when and why.
+The number of rows you confirm does not include them.
+
+**After that time the copy goes by itself.** A job looks every night at the
+invoices that finished runs left, with the years that are set on that day. It also finds
+invoices that were amended and issued after the run. It leaves drafts alone: a
+draft you make by amending a kept invoice has the old name again, so issue it or
+delete it. If the run was asked to delete attachments, those of the invoice go now
+too. The run's result lists what was done (`erased_later`), and
+`anonymization_log` has a row for it. Like every run, it also deletes the
+export and report files of the tenant.
+
+**What a kept invoice shows, and where.** The invoice keeps its copy, so its own page,
+the invoice list and the data-subject export show it. The customer record,
+the customer list and search, and links to the customer have the placeholder. The
+history of the invoice keeps the values that the invoice still has, and no
+others: a name or address that was corrected before it was issued goes.
+
+**Not reached:** invoices without a customer or supplier record, because nothing
+says whose they are. Choose such an invoice with the document scope. With
+Invoicing switched off a run does not reach any invoice; the preview and
+the result say so. Kept invoices then wait until the module is on again.
+
+There is no separate legal hold. If an audit or a court case needs invoices for
+longer, raise the years before the time is over. That applies to all invoices.
+
+### What else a run does
 
 Submitted documents and ledger entries are otherwise immutable, and the
 anonymization path is the ONLY exception: a transaction-local setting
@@ -141,18 +188,18 @@ personal data, review them by hand when a data subject asks:
 - `webhooks.delivery_log` payloads already delivered,
 - audit rows outside the executed scope (only in-scope documents are
   scrubbed),
-- the customer's name, address and tax number on invoices: an invoice stores its
-  own copy, which the retention rules for accounting documents cover. Drafts
-  are included in this, so delete or edit them,
+- the name of the customer or supplier on payments, ledger entries, journal
+  entries and bank statement lines, which don't say which record it belongs to,
+- the history of a draft invoice that was first made out to the person and then
+  to somebody else,
 - comment and free-text bodies (no field flag can mark prose),
 - notification deliveries,
 - rendered PDFs in the file storage: a finished print shows the person as
   they were. What a print shows is kept nowhere else, and prints that wait are
   ended by the run,
 - outbox event payloads and pending uploads,
-- soft-deleted rows: the scope only sees live documents, so personal
-  data in soft-deleted rows is out of scope — hard-delete (or restore
-  and re-run) when a request covers them.
+- deleted records and their history, except those linked to a data subject: the
+  other scopes only see live documents.
 
 ## Tuning
 

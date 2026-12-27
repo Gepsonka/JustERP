@@ -254,5 +254,8 @@
   "invoicing.hint.tax_number": "Az ügyfél adószáma {number}, de a számlán nem szerepel. Az adót is megváltoztathatja, ezért kérjük, írja be kézzel.",
   "invoicing.hint.other_country": "A vevő címe szerinti ország {address}, az adó viszont {country} országbeli vevőre van kiszámítva. Ellenőrizze a fél országát.",
   "invoicing.hint.no_party_country": "A vevő címe szerinti ország {address}, az adó viszont belföldi vevőre van kiszámítva. Ha ez nem helyes, adja meg a fél országát.",
-  "invoicing.customer.record": "Ügyfél"
+  "invoicing.customer.record": "Ügyfél",
+  "invoicing.InvoiceSettings.fields.retention_years.label": "Kiállított számlák megőrzése (év)",
+  "invoicing.InvoiceSettings.views.form.sec_retention.label": "Számlák megőrzése",
+  "invoicing.retention.reason": "a kiállított számlákat a törvény szerint meg kell őrizni"
 }

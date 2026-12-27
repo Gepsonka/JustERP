@@ -254,5 +254,8 @@
   "invoicing.hint.tax_number": "The customer has the tax number {number}, but the invoice doesn't show it. It can change the tax, so please enter it yourself.",
   "invoicing.hint.other_country": "The customer's address is in {address}, but the tax is calculated for a customer in {country}. Check the party country.",
   "invoicing.hint.no_party_country": "The customer's address is in {address}, but the tax is calculated as for a customer in your own country. If that is wrong, enter the party country.",
-  "invoicing.customer.record": "Customer record"
+  "invoicing.customer.record": "Customer record",
+  "invoicing.InvoiceSettings.fields.retention_years.label": "Years to keep issued invoices",
+  "invoicing.InvoiceSettings.views.form.sec_retention.label": "Keeping invoices",
+  "invoicing.retention.reason": "issued invoices must be kept by law"
 }

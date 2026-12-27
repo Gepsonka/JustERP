@@ -21,6 +21,7 @@ search_fields: [name, supplier, source_reference]
 fields:
   - name: supplier
     type: data
+    personal_data: true
     label: Supplier
     required: true
     in_list_view: true
@@ -81,23 +82,28 @@ fields:
 
   - name: tax_number
     type: data
+    personal_data: true
     label: Tax number
     description: Party VAT/tax registration number shown on the invoice
 
   - name: party_address_line1
     type: data
+    personal_data: true
     label: Address line 1
 
   - name: party_address_line2
     type: data
+    personal_data: true
     label: Address line 2
 
   - name: party_postal_code
     type: data
+    personal_data: true
     label: Postal code
 
   - name: party_city
     type: data
+    personal_data: true
     label: City
 
   - name: party_address_country

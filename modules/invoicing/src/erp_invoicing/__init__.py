@@ -27,6 +27,7 @@ from erp_invoicing import ledger_currency
 from erp_invoicing.fixtures import DEFAULT_FORMATS, ensure_default_formats
 from erp_invoicing.hooks import entity_hooks
 from erp_invoicing.kinds import INVOICE_SETTINGS, PURCHASE_INVOICE, SALES_INVOICE
+from erp_invoicing.personal import PERSONAL_COPIES_SERVICE, InvoiceCopies
 from erp_invoicing.service import INVOICE_SERVICE, InvoiceService
 
 __all__ = ["InvoicingModule", "module"]
@@ -46,6 +47,7 @@ class InvoicingModule(Module):
         ctx.services.provide(INVOICE_SERVICE, InvoiceService())
         # Printing asks for them when a tenant enables it after this module.
         ctx.services.provide("print_formats.invoicing", DEFAULT_FORMATS)
+        ctx.services.provide(PERSONAL_COPIES_SERVICE, InvoiceCopies())
         for entity in (SALES_INVOICE, PURCHASE_INVOICE):
             for event, hook in entity_hooks(entity).items():
                 ctx.hooks.register(entity, event, hook)

@@ -17,6 +17,9 @@ fields:
   - name: supplier_name
     type: data
     label: Supplier name
+    # A supplier can be a sole trader, and nothing here says who is one (issue
+    # #527): the name and the tax number count as personal data.
+    personal_data: true
     required: true
     unique: true
     in_list_view: true
@@ -25,12 +28,11 @@ fields:
   - name: tax_id
     type: data
     label: Tax ID
+    personal_data: true
 
   - name: email
     type: data
     label: Email
-    # Contact details of the supplier (issue #71): anonymized on request.
-    # The business name above is not personal data and stays untouched.
     personal_data: true
     in_list_view: true
 
