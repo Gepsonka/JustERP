@@ -93,7 +93,7 @@ __all__ = [
 #: The audit trail itself (§19); never audited, append-only.
 AUDIT_TABLE: Final = "audit.change_log"
 
-#: Kernel tables audited outside the entity catalogue, with the keys their
+#: Kernel tables audited outside the entity catalogue, or with keys that their
 #: diffs leave out (``core.tenant_asset`` stores up to 256 KiB of bytes; the
 #: hash of a secret is nobody's business).
 #: ``meta.permission`` and ``meta.record_rule`` hold global rows too: only

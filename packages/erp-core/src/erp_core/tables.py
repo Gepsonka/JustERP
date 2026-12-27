@@ -28,6 +28,7 @@ __all__ = [
     "ATTACHMENT",
     "CHANGE_LOG",
     "CUSTOMIZATION",
+    "DEAD_LETTERS",
     "DELETED_CUSTOM_FIELD",
     "DOC_SHARE",
     "IDEMPOTENCY_KEY",
@@ -39,6 +40,7 @@ __all__ = [
     "SERVICE_ACCOUNT",
     "SERVICE_ACCOUNT_SECRET",
     "TENANT",
+    "TENANT_ERASURES",
     "TENANT_MEMBER",
     "TENANT_MODULE",
     "USER",
@@ -116,6 +118,8 @@ ATTACHMENT: Final = kernel_table("core.attachment")
 # ---------------------------------------------------------------------------
 #: The transactional outbox: written with the change, stamped by the dispatcher.
 OUTBOX: Final = kernel_table("events.outbox")
+#: Messages whose handler failed for good, with its error.
+DEAD_LETTERS: Final = kernel_table("events.dead_letters")
 #: The audit trail (§19). Partitioned by ``created_at``, which is part of the key.
 #: Append-only: :mod:`erp_core.kernel.audit` writes it and guards it.
 CHANGE_LOG: Final = kernel_table("audit.change_log")

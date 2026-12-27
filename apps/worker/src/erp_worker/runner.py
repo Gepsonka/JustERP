@@ -100,6 +100,7 @@ from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.erasures import ANY_RECORD, no_erasure_since
 from erp_core.kernel.record_copies import ERROR_REMOVED
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.tables import DEAD_LETTERS
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -125,7 +126,6 @@ SETTLE_PAUSE_SECONDS: Final = 1.0
 SCHEDULER_LOCK_KEY: Final[int] = 939472
 
 HANDLER_DELIVERIES: Final = kernel_table("events.handler_deliveries")
-DEAD_LETTERS: Final = kernel_table("events.dead_letters")
 
 
 class RunnerSettings(BaseSettings):

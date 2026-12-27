@@ -31,8 +31,7 @@ from erp_core.data import NOW, In, Table, update_where
 from erp_core.kernel import stored_answers
 from erp_core.kernel.erasures import ANY_RECORD, count_erasure, record_name
 from erp_core.kernel.record_locks import documents_of
-from erp_core.kernel.schema.writes import kernel_table
-from erp_core.tables import OUTBOX
+from erp_core.tables import DEAD_LETTERS, OUTBOX
 
 __all__ = [
     "ERROR_REMOVED",
@@ -84,7 +83,7 @@ def copies() -> tuple[RecordCopies, ...]:
 
 
 keeps_copies(OUTBOX, instead={"payload": "{}"})
-keeps_copies(kernel_table("events.dead_letters"), instead={"last_error": ERROR_REMOVED})
+keeps_copies(DEAD_LETTERS, instead={"last_error": ERROR_REMOVED})
 
 
 async def forget_copies(
