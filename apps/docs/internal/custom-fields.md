@@ -36,6 +36,14 @@ behind the dialog, and the limits.
 - Deactivating a field deletes the customization row: the field disappears
   from metadata, forms, lists, and filters, but stored values stay in the
   JSONB. The next section says what happens when the name is used again.
+- A field's `description` (the dialog's help text) is compiled into
+  `options.help`, where a module field has its help text, so forms, grids and
+  string overrides treat both the same way. It wins over an `options.help` that
+  a file wrote; an edit of the help text removes that one.
+- `ignore_user_permissions` of a link field is honoured, as on a module's field.
+  Only a Tenant Admin can set it (configuration apply), and a Tenant Admin can
+  delete any User Permission and change any service account limit, so refusing
+  it would protect nothing.
 - A stored value that does not fit the field's type reads as empty, in every
   query (`custom_value`) and every record (`fitting_values`, both in
   `erp_core.custom_values`), and stays stored. A new value that would not fit

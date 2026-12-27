@@ -26,7 +26,7 @@ from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_field, 
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionBundle, forbidden_document
-from erp_core.sdk.backend import EngineBackend, ReadSpec, SortPlan, WriteSpec
+from erp_core.sdk.backend import AmountCurrency, EngineBackend, ReadSpec, SortPlan, WriteSpec
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
@@ -60,6 +60,7 @@ from erp_api.resource.compiled import (
     _strip_unreadable,
     right_held,
 )
+from erp_api.resource.currencies import amount_currency, places_sql
 from erp_api.resource.emptying import refuse_empty, still_empty
 from erp_api.resource.filters import (
     _compile_list_filter,
@@ -376,6 +377,16 @@ class ApiEngineBackend(EngineBackend):
         self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
     ) -> tuple[str, list[Any]]:
         return await _resolve_link_column(engine, bundle=_request(bundle), grants=grants, name=name)
+
+    @override
+    async def amount_currency(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> AmountCurrency | None:
+        return await amount_currency(engine, bundle=_request(bundle), grants=grants, name=name)
+
+    @override
+    def places_sql(self, lines: str, *, by_date: bool, measure: str, split: bool) -> str:
+        return places_sql(lines, by_date=by_date, measure=measure, split=split)
 
     @override
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:
