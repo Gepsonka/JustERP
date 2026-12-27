@@ -68,6 +68,8 @@ async def test_an_account_drafts_an_order_and_can_not_submit_it(world: AccountWo
     for action in ("submit", "cancel", "amend"):
         refused = await account.call("POST", f"{path}/actions/{action}", json=version)
         assert refused.status_code == 403, (action, refused.text)
+        # A program can say which scope it needs without reading the sentence.
+        assert refused.json()["details"] == {"entity": ORDER, "right": action}
     changed = await account.call("PATCH", path, json={**version, "notes": "changed"})
     assert changed.status_code == 403
     assert (await account.call("DELETE", path, json=version)).status_code == 403
