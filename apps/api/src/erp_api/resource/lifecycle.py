@@ -681,11 +681,23 @@ async def delete_document(
                 {"field": "docstatus", "message": "submitted documents cannot be deleted"}
             ],
         )
+    ctx = RequestHookContext(
+        tenant_id=engine.tenant_id,
+        user_id=engine.user_id,
+        engine=engine,
+        document_id=document_id,
+    )
+    doc = dict(current)
+    controller = _build_controller(
+        engine.registries, entity_key, doc, features=engine.features, services=engine.services
+    )
+    hooks = engine.registries.hooks
     if status == 0:
         # Lock first: the child guard refuses once the draft is submitted.
         await _lock_version_for_action(
             engine, bundle, entity_key, document_id, expected=expected, for_delete=True
         )
+        await hooks.dispatch(entity_key, "before_delete", doc, ctx, controller=controller)
         try:
             for child_key in bundle.spec.child_targets.values():
                 child_bundle = await _child_request(engine, child_key)
@@ -719,12 +731,7 @@ async def delete_document(
             )
             conflict.details["current_version"] = int(reread["version"])
             raise conflict
-        ctx = RequestHookContext(
-            tenant_id=engine.tenant_id,
-            user_id=engine.user_id,
-            engine=engine,
-            document_id=document_id,
-        )
+        await hooks.dispatch(entity_key, "after_delete", doc, ctx, controller=controller)
         await _flush_hook_side_effects(
             engine,
             ctx,
@@ -735,6 +742,7 @@ async def delete_document(
             version=expected,
         )
         return None
+    await hooks.dispatch(entity_key, "before_delete", doc, ctx, controller=controller)
     try:
         stamped = await update(
             engine.tx.connection,
@@ -765,12 +773,7 @@ async def delete_document(
         )
         conflict.details["current_version"] = int(reread["version"])
         raise conflict
-    ctx = RequestHookContext(
-        tenant_id=engine.tenant_id,
-        user_id=engine.user_id,
-        engine=engine,
-        document_id=document_id,
-    )
+    await hooks.dispatch(entity_key, "after_delete", doc, ctx, controller=controller)
     await _flush_hook_side_effects(
         engine,
         ctx,

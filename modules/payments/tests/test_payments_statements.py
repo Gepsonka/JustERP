@@ -207,7 +207,7 @@ async def test_matching_is_directional_bounded_and_locks_the_line(
         json={"version": matched_line["version"]},
     )
     assert deleted.status_code == 400, deleted.text
-    assert "Matched bank statement lines are locked" in deleted.text
+    assert "a matched line is locked" in deleted.text
 
     unmatched = await api_request(
         app, "POST", f"/api/v1/payments/statement-lines/{incoming['id']}/unmatch"
