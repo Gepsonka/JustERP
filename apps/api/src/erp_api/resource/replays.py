@@ -18,7 +18,7 @@ names the records (:func:`require_kept`).
 
 from __future__ import annotations
 
-from collections.abc import Collection, Iterator
+from collections.abc import Collection, Iterator, Mapping
 from dataclasses import replace
 from typing import Any, Final
 from uuid import UUID
@@ -72,12 +72,17 @@ async def require_readable_documents(
     return bundle
 
 
-def records_in(entity_key: str, body: dict[str, Any]) -> set[str]:
-    """The names of the records in the answer of a create, a bulk or an action.
+def records_in(entities: str | Mapping[str, str], body: dict[str, Any]) -> set[str]:
+    """The names of the records in an answer, to store beside it.
 
-    The messages about failed items of a bulk may quote any record.
+    ``entities`` is the type of the document or of the items of a bulk, or, for
+    an answer that holds one record under each of several names, their types. The
+    messages about failed items of a bulk may quote any record.
     """
-    names = {record_name(entity_key, document["id"]) for document in _documents(body)}
+    if not isinstance(entities, str):
+        parts = [(entity_key, body[name]) for name, entity_key in entities.items()]
+        return {name for entity_key, part in parts if part for name in records_in(entity_key, part)}
+    names = {record_name(entities, document["id"]) for document in _documents(body)}
     if _is_bulk(body) and body.get("errors"):
         names.add(ANY_RECORD)
     return names

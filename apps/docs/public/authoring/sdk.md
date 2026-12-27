@@ -326,6 +326,12 @@ read values that you write back later, or you overwrite what somebody saves in
 between. It locks documents before child rows, as a save does, so the two do not
 wait for each other. Lock everything with one call.
 
+`await sdk.forget_erased_answers(connection, tenant_id=..., records={"crm.Customer": ids})`
+(since SDK 1.22.0) is for a module that erases personal data from records. The API
+keeps the answers to requests with an `Idempotency-Key`, which are copies of
+records; this empties those that hold one of `records`. Call it in the same
+transaction, after your last change to a record.
+
 ### Files of records (`erp_core.sdk.files`, since SDK 1.14.0)
 
 For a module that writes records into a file somebody downloads later:

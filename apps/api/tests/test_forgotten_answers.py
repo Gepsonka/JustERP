@@ -17,6 +17,8 @@ import pytest_asyncio
 from account_world import ORDER, AccountWorld, account_world
 from erp_api import idempotency
 from erp_api.idempotency import StoredReplay, claim_idempotency_key, complete_idempotency_key
+from erp_api.resource.replays import records_in
+from erp_core import data
 from erp_core.kernel.stored_answers import ANY_RECORD, forget_erased_answers, record_name
 from pilot_fixture import ADMIN_DSN, api_request, create
 
@@ -39,7 +41,7 @@ class Request:
 
     def __init__(self, world: AccountWorld, connection: asyncpg.Connection) -> None:
         self.connection = connection
-        self.who = {
+        self.who: dict[str, Any] = {
             "tenant_id": world.tenant_id,
             "user_id": UUID(str(world.user_id())),
             "key": uuid.uuid4().hex,
@@ -131,7 +133,7 @@ async def test_a_key_that_expires_while_it_is_claimed_is_claimed_again(
     storing, cleaning = connections
     request = Request(world, storing)
     await request.claim()
-    real = idempotency.upsert
+    real = data.upsert
 
     async def deleted_meanwhile(*args: Any, **kwargs: Any) -> Any:
         inserted = await real(*args, **kwargs)
@@ -210,3 +212,9 @@ async def test_every_answer_names_its_records(world: AccountWorld) -> None:
     items = {"mode": "create", "items": [good, {"notes": "no customer"}]}
     named, partly = await names("/bulk?atomic=false", items)
     assert named == {record_name(ORDER, partly["items"][0]["id"]), ANY_RECORD}
+
+
+async def test_an_answer_with_several_records_names_them_all() -> None:
+    body = {"invoice": {"id": "1", "order": {"id": "3"}}, "order": {"id": "2"}, "contact": None}
+    types = {"invoice": "a.Invoice", "order": "a.Order", "contact": "a.Contact"}
+    assert records_in(types, body) == {"a.Invoice:1", "a.Order:2"}

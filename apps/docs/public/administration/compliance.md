@@ -75,7 +75,9 @@ found — even for a Tenant Admin. Child rows come from tenant-scoped raw SQL
 document and to the linked rows, but not to children; rows of a table
 the document hides from you are left out. `deleted_fields` lists the values
 these records still hold of deleted custom fields, by record type, record and
-field name. Larger histories
+field name. The answers that the API keeps for repeated requests are left out:
+they are copies of records, made in the last 7 days, and the records themselves are in the
+export. Larger histories
 belong to a full export (subject files are capped at 10 MB on purpose
 — see [Tuning](#tuning) for the cap and its hard backstop).
 
@@ -126,6 +128,14 @@ export, uploaded import file, error report and report file of the tenant, for
 the same reason. Whoever still needs one exports again. The files of a module
 that is switched off stay until it is switched on again, and are deleted then.
 The wizard says so before the start and names such a module there and in the result.
+
+The API keeps the **answers to requests that may be repeated** for 7 days (see
+[Idempotency](../api/conventions.md#idempotency)); the web app and other programs use
+them when a connection breaks. The run empties every such answer that holds a
+record in scope, whoever sent the request, also if it holds other records. A
+request that is repeated later is not carried out a second time. It is told that it went
+through and which record it made. The comments on a record in scope stay (see
+below), but their copies in such answers go too.
 
 Attachments are deleted only when the scope explicitly asks. Scopes
 must not filter on personal data (the preview refuses personal filter

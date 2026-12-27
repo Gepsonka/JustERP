@@ -35,6 +35,10 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- A repeated request with an `Idempotency-Key` answers `410` (`answer_gone`,
+  `details.records`) when its stored answer is no longer kept, for example
+  after an anonymization (issue #550).
+
 - The row columns in `options.fields` of a table field have `default`, and show
   what the tenant changed on the row's fields (issue #514).
 - Entity metadata has `needs_value` on a field: it is not `required`, and the

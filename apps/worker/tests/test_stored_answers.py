@@ -13,6 +13,7 @@ import pytest
 import pytest_asyncio
 from erp_core.data import Component, acting_as
 from erp_core.db import CheckedConnection
+from erp_core.kernel.stored_answers import delete_expired_answers
 from erp_worker import stored_answers
 from erp_worker.stored_answers import delete_expired, run_forever_cleanup
 
@@ -65,7 +66,7 @@ async def test_expired_keys_go_in_portions_also_of_a_suspended_tenant(
     connection: asyncpg.Connection, tenants: list[UUID], monkeypatch: pytest.MonkeyPatch
 ) -> None:
     portions = []
-    real = stored_answers.delete_expired_answers
+    real = delete_expired_answers
 
     async def counted(current: asyncpg.Connection, *, limit: int) -> int:
         portions.append(await real(current, limit=limit))
