@@ -6,6 +6,7 @@ transaction, so a record that is in use holds up neither the others nor itself.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import os
 import uuid
@@ -18,13 +19,13 @@ import pytest
 import pytest_asyncio
 from erp_core import errors
 from erp_core.db import engine_transaction_for_job
-from erp_core.jobs import get_jobs
+from erp_core.jobs import get_jobs, get_schedules
 from erp_core.kernel.catalog_hooks import mark_catalog_hooks_stale
 from erp_core.metadata import custom_fields as service
 from erp_core.metadata.indexes import ensure_custom_field_index
 from erp_core.testing.schema import create_entity_table
 from erp_worker import custom_fields as jobs
-from erp_worker.runner import DetachedContext
+from erp_worker.runner import DetachedContext, HandlerContext
 
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 ENTITY = "tcf.Item"
@@ -228,3 +229,152 @@ async def test_a_field_created_again_meanwhile_keeps_its_values(
     with pytest.raises(errors.ValidationError, match="delete it first"):
         await _start(ctx, 2)
     assert await _with_value(admin, ctx.tenant_id) == 2
+
+
+async def _restart(ctx: DetachedContext) -> list[str]:
+    async with engine_transaction_for_job(tenant_id=ctx.tenant_id, pool=ctx.engine_pool) as tx:
+        result: dict[str, list[str]] = await jobs.restart_lost_clearings(
+            HandlerContext(tenant_id=ctx.tenant_id, event_id=None, connection=tx.connection)
+        )
+    return result["restarted"]
+
+
+async def test_a_clearing_whose_job_is_gone_goes_on_at_night(
+    admin: asyncpg.Connection, ctx: DetachedContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    schedules = get_schedules()
+    spec, _ = schedules.get(jobs.RESTART_SCHEDULE)
+    assert spec.cron == jobs.RESTART_CRON
+    assert jobs.RESTART_SCHEDULE in get_jobs().names
+
+    monkeypatch.setattr(service, "PORTION", 1)
+    await _items(admin, ctx.tenant_id, 3)
+    await _delete_field(ctx)
+    assert await _restart(ctx) == []  # nobody asked for a clearing
+    assert await _start(ctx, 3) == 2
+    assert await _restart(ctx) == []  # its job waits
+    await admin.execute(
+        "UPDATE queue.q_default SET vt = now() + interval '1 hour'"
+        " WHERE message ->> 'tenant_id' = $1",
+        str(ctx.tenant_id),
+    )
+    assert await _restart(ctx) == []  # its job is at work
+
+    assert await _next_job(admin, ctx, service.CLEAR_VALUES_JOB) is not None  # lost
+    assert await _restart(ctx) == [f"{ENTITY}.grade"]
+    assert await _restart(ctx) == []
+    await jobs.clear_custom_field_values(
+        ctx, **await _next_job(admin, ctx, service.CLEAR_VALUES_JOB)
+    )
+    assert await _with_value(admin, ctx.tenant_id) == 0
+
+
+async def test_lines_of_a_document_that_is_being_saved_come_later(
+    admin: asyncpg.Connection, ctx: DetachedContext
+) -> None:
+    """Whoever holds the document may write its lines next: waiting for it is a deadlock."""
+    await create_entity_table(admin, "tcf", "line", parent="item")
+    await admin.execute(
+        "INSERT INTO meta.entity (key, module, table_name, label, is_child)"
+        " VALUES ('tcf.Line', 'tcf', 'tcf.line', 'Line', TRUE)"
+    )
+    try:
+        await admin.execute(
+            "UPDATE meta.entity SET definition ="
+            ' \'{"fields": [{"name": "rows", "type": "table", "target": "tcf.Line"}]}\''
+            " WHERE key = $1",
+            ENTITY,
+        )
+        mark_catalog_hooks_stale()
+        saved, idle = await _items(admin, ctx.tenant_id, 2)
+        for parent in (saved, idle):
+            await admin.execute(
+                "INSERT INTO tcf.line (tenant_id, parent_id, parent_field, idx, custom)"
+                " VALUES ($1, $2, 'rows', 0, '{\"grade\": \"a\"}')",
+                ctx.tenant_id,
+                parent,
+            )
+        left = "SELECT array_agg(parent_id) FROM tcf.line WHERE tenant_id = $1 AND custom ? 'grade'"
+
+        async def clear() -> UUID | None:
+            async with engine_transaction_for_job(
+                tenant_id=ctx.tenant_id, pool=ctx.engine_pool
+            ) as tx:
+                # Only so that a clearing that does wait fails, instead of hanging.
+                await tx.connection.execute("SET LOCAL lock_timeout = '3s'")
+                return await service.clear_portion(
+                    tx.connection, tenant_id=ctx.tenant_id, entity_key="tcf.Line", name="grade"
+                )
+
+        async with engine_transaction_for_job(tenant_id=ctx.tenant_id, pool=ctx.engine_pool) as tx:
+            await service.field_deleted(
+                tx.connection,
+                tenant_id=ctx.tenant_id,
+                entity_key="tcf.Line",
+                name="grade",
+                fieldtype="data",
+                actor=None,
+            )
+        await admin.execute(
+            "UPDATE meta.deleted_custom_field SET clearing_records = 2 WHERE tenant_id = $1",
+            ctx.tenant_id,
+        )
+        async with admin.transaction():
+            await admin.execute("UPDATE tcf.item SET name = 'busy' WHERE id = $1", saved)
+            assert await clear() is not None
+            assert await admin.fetchval(left, ctx.tenant_id) == [saved]
+            await admin.execute("UPDATE tcf.line SET idx = 1 WHERE parent_id = $1", saved)
+        assert await clear() is None
+        assert await admin.fetchval(left, ctx.tenant_id) is None
+    finally:
+        await admin.execute("DELETE FROM meta.entity WHERE key = 'tcf.Line'")
+
+
+async def test_a_field_created_during_a_portion_keeps_its_values(
+    admin: asyncpg.Connection, ctx: DetachedContext, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The portion has seen the field deleted; the new field waits until it is done."""
+    (item,) = await _items(admin, ctx.tenant_id, 1)
+    await _delete_field(ctx)
+    await admin.execute(
+        "UPDATE meta.deleted_custom_field SET clearing_records = 1 WHERE tenant_id = $1",
+        ctx.tenant_id,
+    )
+    await admin.execute("UPDATE tcf.item SET custom = '{}' WHERE id = $1", item)
+
+    async def create_field_and_save() -> None:
+        async with engine_transaction_for_job(tenant_id=ctx.tenant_id, pool=ctx.engine_pool) as tx:
+            await service.check_new_field(
+                tx.connection,
+                tenant_id=ctx.tenant_id,
+                entity_key=ENTITY,
+                name="grade",
+                fieldtype="int",
+            )
+            await tx.connection.execute(
+                "UPDATE tcf.item SET custom = '{\"grade\": 5}' WHERE id = $1 AND tenant_id = $2",
+                item,
+                ctx.tenant_id,
+            )
+
+    creating: list[asyncio.Task[None]] = []
+    table = service._Name.table
+
+    async def table_after_the_creation_started(field: service._Name) -> str:
+        """Between the portion's look at the deleted field and its look for records."""
+        if not creating:
+            portion = await field.connection.fetchval("SELECT pg_backend_pid()")
+            creating.append(asyncio.create_task(create_field_and_save()))
+            blocked = (
+                "SELECT EXISTS (SELECT 1 FROM pg_stat_activity"
+                " WHERE $1 = ANY(pg_blocking_pids(pid)))"
+            )
+            while not creating[0].done() and not await admin.fetchval(blocked, portion):  # noqa: ASYNC110
+                await asyncio.sleep(0.01)
+        return await table(field)
+
+    monkeypatch.setattr(service._Name, "table", table_after_the_creation_started)
+    await jobs.clear_custom_field_values(ctx, ENTITY, "grade", str(UUID(int=0)))
+    await creating[0]
+    stored = await admin.fetchval("SELECT custom FROM tcf.item WHERE id = $1", item)
+    assert json.loads(stored) == {"grade": 5}

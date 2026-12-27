@@ -916,18 +916,16 @@ def _child_writes(event: WriteEvent) -> list[_ChildWrite]:
     return writes
 
 
-async def _parent_tables(
-    event: WriteEvent, spec: DocumentTable, fields: Sequence[str]
-) -> dict[str, str]:
+async def parent_tables(connection: Any, child: str, fields: Sequence[str]) -> dict[str, str]:
     """The parent entity table per ``parent_field``: the ``table`` field targeting the child."""
-    rows = await event.connection.fetch(
+    rows = await connection.fetch(
         "SELECT DISTINCT ON (fld->>'name') fld->>'name' AS field, e.table_name"
         " FROM meta.entity e,"
         " jsonb_array_elements(coalesce(e.definition->'fields', '[]'::jsonb)) AS fld"
         " WHERE coalesce(e.is_child, false) IS NOT TRUE AND fld->>'type' = 'table'"
         " AND fld->>'target' = $1 AND fld->>'name' = ANY($2::text[])"
         " ORDER BY fld->>'name', e.key",
-        spec.entity,
+        child,
         list(fields),
     )
     return {str(row["field"]): str(row["table_name"]) for row in rows}
@@ -943,7 +941,7 @@ async def _check_children(event: WriteEvent, spec: DocumentTable) -> None:
     if not writes:
         return
     fields = sorted({str(write.parent_field) for write in writes if write.parent_field is not None})
-    parents = await _parent_tables(event, spec, fields)
+    parents = await parent_tables(event.connection, spec.entity, fields)
     # Unmapped parent fields stay permissive (a module mid-install), as the trigger.
     writes = [write for write in writes if str(write.parent_field) in parents]
     statuses = await _parent_statuses(event, writes, parents)

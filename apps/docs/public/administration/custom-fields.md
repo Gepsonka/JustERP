@@ -55,7 +55,8 @@ When you add a field with the name of a deactivated one, the form tells you
 what it found:
 
 - **Same type:** the old values come back with the field. This is how you undo
-  a deactivation.
+  a deactivation. In a select field some old values may not be among the new
+  options: those records keep their old value until somebody chooses another one.
 - **Another type:** you cannot add the field while records still have an old
   value, cancelled documents included. Choose the old type, another name, or
   **Clear the old values**.
@@ -64,10 +65,23 @@ what it found:
 cancelled documents included. You confirm the field and the number of records
 first, and the change is in each record's history. (To take the old values out of
 the history too, [anonymize](compliance.md#anonymization) the records.) With many records it goes on
-in the background; you can add the field when it is done.
+in the background; you can add the field when it is done. If it stands still, the
+form offers the button again, and it also goes on by itself during the night.
+
+Clearing gives each record a new version. If somebody has such a record open at
+that moment, saving it says that the record has changed: they reload it and
+save again.
+
+## When a module brings the same name
+
+A module that you enable or upgrade can have a field with the name of one of
+yours. The module's field is shown then. Yours is hidden, the **Fields** tab says
+so, and its values are kept: deactivate it, and add a field with another name.
 
 ## Limits
 
+- Ledgers, such as G/L entries and stock ledger entries, cannot have custom
+  fields: their entries come from postings and never change.
 - A field name must start with a letter, use only lowercase letters,
   digits, and underscores, and must not clash with a standard field or a
   reserved name.

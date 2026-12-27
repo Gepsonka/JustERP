@@ -349,6 +349,15 @@ sa.Table(
         unique=True,
         postgresql_where=sa.text("kind = 'theme' AND target LIKE 'theme/company/%'"),
     ),
+    # Two fields of one name would break every request for the entity.
+    sa.Index(
+        "uq_customization_custom_field_name",
+        "tenant_id",
+        "target",
+        sa.text("(payload ->> 'name')"),
+        unique=True,
+        postgresql_where=sa.text("kind = 'custom_field'"),
+    ),
     schema="meta",
 )
 

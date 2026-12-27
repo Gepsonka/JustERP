@@ -12,21 +12,28 @@ remembers the field's type, and the name can be used again:
 cancelled documents, those in the trash, child rows. Empty values do not count.
 
 Every path that creates, changes or deletes a field keeps to this: the API and
-the configuration apply call :func:`field_deleted` and :func:`check_new_field`.
+the configuration apply call :func:`field_deleted` and :func:`check_new_field`,
+and store the field in :func:`one_field_per_name`.
 
 Clearing runs in portions of :data:`PORTION` records, each in a transaction of
 its own, so nobody waits for the whole table. The first one runs in the
 administrator's request, the others in the worker job
 :data:`CLEAR_VALUES_JOB`. Every record's change is in the audit trail. A field
-of that name can be created again when all are done.
+of that name can be created again when all are done. If the job is lost (it
+failed too often), :func:`restart_clearings` sends it again at night, and the
+administrator can clear again at any time.
 """
 
 from __future__ import annotations
 
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, NoReturn
 from uuid import UUID
+
+import asyncpg
 
 from erp_core import errors, queue
 from erp_core.data.writes import (
@@ -39,7 +46,7 @@ from erp_core.data.writes import (
     update_where,
     upsert,
 )
-from erp_core.db import EngineConnection
+from erp_core.db import EngineConnection, EngineTransaction
 from erp_core.store import _qualified, _split_table
 from erp_core.tables import DELETED_CUSTOM_FIELD
 
@@ -54,7 +61,9 @@ __all__ = [
     "field_deleted",
     "live_custom_fields",
     "old_values",
+    "one_field_per_name",
     "refuse_existing",
+    "restart_clearings",
     "start_clearing",
 ]
 
@@ -64,6 +73,10 @@ DROP_INDEX_JOB: Final = "core.drop_custom_field_index"
 
 #: Records one transaction clears.
 PORTION: Final = 500
+
+_QUEUE: Final = "default"
+#: Allows a tenant one field of a name per entity.
+_NAME_INDEX: Final = "uq_customization_custom_field_name"
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,14 +98,20 @@ class _Name:
     entity_key: str
     name: str
 
-    async def table(self) -> str:
-        """The entity's table, quoted."""
-        found = await self.connection.fetchval(
-            "SELECT table_name FROM meta.entity WHERE key = $1", self.entity_key
+    async def entity(self) -> Any:
+        """The entity's row in the catalog."""
+        found = await self.connection.fetchrow(
+            "SELECT table_name, is_child, definition ? 'ledger' AS ledger"
+            " FROM meta.entity WHERE key = $1",
+            self.entity_key,
         )
         if found is None:
             raise errors.NotFound(f"Unknown entity {self.entity_key!r}")
-        return _qualified(*_split_table(str(found)))
+        return found
+
+    async def table(self) -> str:
+        """The entity's table, quoted."""
+        return _qualified(*_split_table(str((await self.entity())["table_name"])))
 
     async def records(self) -> int:
         """How many records have a value."""
@@ -106,7 +125,11 @@ class _Name:
         )
 
     async def deleted_field(self) -> Any:
-        """The deleted field of this name, locked: creating and clearing take turns."""
+        """The deleted field of this name, locked: creating and clearing take turns.
+
+        A clearing that has seen the field deleted must not go on to remove the
+        values of one that was created meanwhile.
+        """
         return await self.connection.fetchrow(
             "SELECT id, fieldtype, clearing_records FROM meta.deleted_custom_field"
             " WHERE tenant_id = $1 AND target = $2 AND name = $3 FOR UPDATE",
@@ -163,7 +186,7 @@ class _Name:
             "payload": {"entity_key": self.entity_key, "name": self.name, **payload},
             "attempts": 0,
         }
-        await queue.send(self.connection, "default", body, delay_seconds=delay)
+        await queue.send(self.connection, _QUEUE, body, delay_seconds=delay)
 
 
 async def live_custom_fields(
@@ -173,17 +196,26 @@ async def live_custom_fields(
 
     A stored value under any other name belongs to a deleted field, and so does
     one in the history that is older than the field of its name. ``None`` is a
-    field of a module, which was there from the start.
+    field of a module, which was there from the start. A tenant's field whose
+    name a module took is not among them: nothing shows its values.
     """
+    from erp_core.metadata.compiler import get_compiled_entity
+
+    document, _etag = await get_compiled_entity(
+        EngineTransaction(connection), tenant_id=tenant_id, entity_key=entity_key
+    )
     rows = await connection.fetch(
-        "SELECT fieldname AS name, NULL::timestamptz AS since FROM meta.field"
-        " WHERE entity_key = $2 AND storage = 'custom' AND is_active"
-        " UNION ALL SELECT payload ->> 'name', created_at FROM meta.customization"
+        "SELECT payload ->> 'name' AS name, created_at FROM meta.customization"
         " WHERE target = $2 AND kind = 'custom_field' AND tenant_id = $1",
         tenant_id,
         entity_key,
     )
-    return {str(row["name"]): row["since"] for row in rows}
+    since = {str(row["name"]): row["created_at"] for row in rows}
+    return {
+        field.name: since.get(field.name) if field.module == "tenant" else None
+        for field in document.fields
+        if field.storage == "custom"
+    }
 
 
 async def old_values(
@@ -222,13 +254,42 @@ async def field_deleted(
 async def check_new_field(
     connection: EngineConnection, *, tenant_id: UUID, entity_key: str, name: str, fieldtype: str
 ) -> None:
-    """Refuse a new field that would read old values as another type (400)."""
+    """Refuse a new field that would read old values as another type (400).
+
+    A ledger takes no custom field at all: only postings write its entries, they
+    know no custom fields, and an entry never changes.
+    """
     field = _Name(connection, tenant_id, entity_key, name)
+    if (await field.entity())["ledger"]:
+        message = f"{entity_key!r} is a ledger: its entries cannot have custom fields"
+        raise errors.ValidationError(
+            message,
+            field_errors=[{"field": "name", "message": message}],
+            code="custom_field_ledger",
+        )
     row = await field.deleted_field()
     old = _old_values(await field.records(), row)
     if old.records and (old.clearing or old.fieldtype != fieldtype):
         _refuse(name, old)
     await field.forget(row)
+
+
+@contextmanager
+def one_field_per_name(name: str) -> Iterator[None]:
+    """Store a new field here: if somebody else has just added one of the name, refuse (400).
+
+    Nobody sees the other's field before it is committed, so only the index
+    knows. Two fields of one name would break every request for the entity.
+    """
+    try:
+        yield
+    except asyncpg.UniqueViolationError as exc:
+        if exc.constraint_name != _NAME_INDEX:
+            raise
+        message = f"field {name!r} already exists"
+        raise errors.ValidationError(
+            message, field_errors=[{"field": "name", "message": message}]
+        ) from exc
 
 
 def _refuse(name: str, old: OldValues) -> NoReturn:
@@ -339,6 +400,37 @@ async def continue_clearing(
     )
 
 
+async def restart_clearings(connection: EngineConnection, *, tenant_id: UUID) -> list[str]:
+    """Send the job again for every clearing of the tenant that has none; the names.
+
+    A job that failed too often is gone from the queue, and its clearing would
+    never end. The caller acts as the worker, which alone may read the queue.
+    """
+    rows = await connection.fetch(
+        "SELECT target, name FROM meta.deleted_custom_field"
+        " WHERE clearing_records IS NOT NULL AND tenant_id = $1 ORDER BY target, name",
+        tenant_id,
+    )
+    restarted: list[str] = []
+    for row in rows:
+        message = {
+            "handler": CLEAR_VALUES_JOB,
+            "tenant_id": str(tenant_id),
+            "payload": {"entity_key": row["target"], "name": row["name"]},
+        }
+        if not await queue.holds(connection, _QUEUE, message):
+            await continue_clearing(
+                connection,
+                tenant_id=tenant_id,
+                entity_key=row["target"],
+                name=row["name"],
+                actor=None,
+                after=_START,
+            )
+            restarted.append(f"{row['target']}.{row['name']}")
+    return restarted
+
+
 #: Where a pass through the records starts.
 _START: Final = UUID(int=0)
 
@@ -353,29 +445,42 @@ async def clear_portion(
 ) -> UUID | None:
     """Clear the next :data:`PORTION` records; where to go on, or ``None`` when all are done.
 
-    A record somebody is just saving is left out and comes with another pass, so
-    a portion never waits. The record keeps its "modified" stamp: nothing that it
-    shows has changed, and the lists sort by it.
+    A record somebody is just saving is left out and comes with another pass, and
+    so are the child rows of such a document: writing them needs a lock on the
+    document, and whoever has it may be about to write the same rows. So a
+    portion waits for no record. The record keeps its "modified" stamp: nothing
+    that it shows has changed, and the lists sort by it.
     """
     field = _Name(connection, tenant_id, entity_key, name)
     row = await field.deleted_field()
     if row is None or row["clearing_records"] is None:
         return None  # done by another run
     table = await field.table()
+    child = bool((await field.entity())["is_child"])
     found = await connection.fetch(
-        f"SELECT id FROM {table}"  # noqa: S608 quoted table name
-        " WHERE tenant_id = $1 AND custom ? $2 AND id > $3"
-        f" ORDER BY id LIMIT {PORTION} FOR NO KEY UPDATE SKIP LOCKED",
+        f"SELECT id{', parent_id, parent_field' if child else ''} FROM {table}"  # noqa: S608 quoted
+        f" WHERE tenant_id = $1 AND custom ? $2 AND id > $3 ORDER BY id LIMIT {PORTION}",
         tenant_id,
         name,
         after,
     )
-    if found:
+    ids = [item["id"] for item in found]
+    if child:
+        ids = await _with_free_parents(field, found)
+    free = await connection.fetch(
+        f"SELECT id FROM {table}"  # noqa: S608 quoted table name
+        " WHERE tenant_id = $1 AND custom ? $2 AND id = ANY($3::uuid[])"
+        " ORDER BY id FOR NO KEY UPDATE SKIP LOCKED",
+        tenant_id,
+        name,
+        ids,
+    )
+    if free:
         await update_where(
             connection,
             Table(table.replace('"', ""), columns=("custom", "version"), register=False),
             {"custom": JsonbWithout(name), "version": Increment(1)},
-            {"id": In([item["id"] for item in found])},
+            {"id": In([item["id"] for item in free])},
             tenant_id=tenant_id,
         )
     if len(found) == PORTION:
@@ -384,3 +489,32 @@ async def clear_portion(
         return _START
     await field.forget(row)
     return None
+
+
+async def _with_free_parents(field: _Name, rows: Sequence[Any]) -> list[UUID]:
+    """The child rows whose document nobody is writing; the documents are locked now.
+
+    With the lock the child rule takes (:mod:`erp_core.kernel.document_guards`),
+    but before the rows, as everybody who saves a document does.
+    """
+    from erp_core.kernel.document_guards import parent_tables
+
+    connection = field.connection
+    wanted: dict[str, list[Any]] = {}
+    for row in rows:
+        wanted.setdefault(str(row["parent_field"]), []).append(row)
+    tables = await parent_tables(connection, field.entity_key, sorted(wanted))
+    ids: list[UUID] = []
+    for parent_field, items in sorted(wanted.items()):
+        parents = {item["parent_id"] for item in items}
+        if parent_field in tables:
+            table = _qualified(*_split_table(tables[parent_field]))
+            locked = await connection.fetch(
+                f"SELECT id FROM {table}"  # noqa: S608 quoted table name
+                " WHERE tenant_id = $1 AND id = ANY($2::uuid[]) ORDER BY id FOR SHARE SKIP LOCKED",
+                field.tenant_id,
+                list(parents),
+            )
+            parents = {row["id"] for row in locked}
+        ids += [item["id"] for item in items if item["parent_id"] in parents]
+    return ids

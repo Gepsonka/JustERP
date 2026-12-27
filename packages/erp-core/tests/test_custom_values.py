@@ -17,6 +17,7 @@ import asyncpg
 import pytest
 from erp_core.custom_values import custom_value_sql, fitting_values
 from erp_core.filters import FieldType
+from erp_core.store import _row_to_record
 
 #: The metadata type that stands for each value type of the filters.
 _FIELD_TYPES: dict[FieldType, str] = {
@@ -106,3 +107,9 @@ def test_values_of_no_field_and_of_open_types_stay_as_they_are() -> None:
 def test_a_field_name_that_is_no_identifier_never_reaches_the_statement(key: str) -> None:
     with pytest.raises(ValueError, match="invalid custom field name"):
         custom_value_sql(key, "int", tenant="$1")
+
+
+def test_a_column_wins_over_a_custom_value_of_its_name() -> None:
+    """The value is from before a module brought the column."""
+    row = {"grade": None, "custom": '{"grade": 5, "hobby": "chess"}'}
+    assert _row_to_record(row, {"grade": "int"}) == {"grade": None, "hobby": "chess"}

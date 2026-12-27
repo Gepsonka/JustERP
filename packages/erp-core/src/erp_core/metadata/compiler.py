@@ -948,12 +948,16 @@ def compile_entity_document(
                 str(exc), entity_key=entity_key, layer="customization:custom_field"
             ) from exc
         if definition_entry["name"] in {field["name"] for field in working["fields"]}:
-            raise MetadataCompileError(
-                f"{source}: custom_field {definition_entry['name']!r} "
-                f"already exists on {entity_key!r}",
-                entity_key=entity_key,
-                layer="customization:custom_field",
+            # A module that was enabled or upgraded later brings a field of this
+            # name. It wins, as the entity must stay usable; the tenant's field
+            # is listed as orphaned and keeps its values.
+            logger.warning(
+                "%s: custom_field %r is hidden, a module's field on %s has that name",
+                source,
+                definition_entry["name"],
+                entity_key,
             )
+            continue
         tenant_adds.append(definition_entry)
     if tenant_adds:
         working = apply_entity_patch(

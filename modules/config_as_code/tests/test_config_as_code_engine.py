@@ -18,6 +18,7 @@ export.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import json
 import os
@@ -733,6 +734,51 @@ async def test_an_apply_keeps_the_age_of_a_field_unless_its_type_changes(
     report, stored = await _apply_grade(env, tenant_id, "int")
     assert (report.ok, stored) == (True, "int"), report.errors
     assert await env.owner.fetchval(year, tenant_id, "Grade") > 2020
+
+
+async def test_an_apply_never_leaves_two_fields_of_one_name(env: SimpleNamespace) -> None:
+    """Twice in the file: the last one counts. Added by somebody else meanwhile: refused."""
+    tenant_id = await env.make_tenant("twice")
+    fields = "SELECT count(*) FROM meta.customization WHERE tenant_id = $1"
+    twice = _grade("data")
+    twice["kinds"]["customizations"] += _grade("int")["kinds"]["customizations"]
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=parse_desired(twice))
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert report.ok, report.errors
+    assert await env.owner.fetchval(fields, tenant_id) == 1
+
+    tenant_id = await env.make_tenant("meanwhile")
+    plan = await plan_for_apply(
+        env.engine, tenant_id=tenant_id, desired=parse_desired(_grade("data"))
+    )
+    async with env.owner.transaction():
+        await env.owner.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, 'crm.Customer', 'custom_field',"
+            ' \'{"name": "x_grade", "type": "int", "label": "Grade"}\')',
+            tenant_id,
+        )
+        applying = asyncio.create_task(apply_plan(env.engine, tenant_id=tenant_id, plan=plan))
+        waits = (
+            "SELECT EXISTS (SELECT 1 FROM pg_stat_activity"
+            " WHERE pg_backend_pid() = ANY(pg_blocking_pids(pid)))"
+        )
+        while not applying.done() and not await env.owner.fetchval(waits):  # noqa: ASYNC110
+            await asyncio.sleep(0.01)
+    report = await applying
+    assert not report.ok
+    assert "'x_grade' already exists" in report.errors[0]
+    assert await env.owner.fetchval(fields, tenant_id) == 1
+
+
+async def test_an_apply_refuses_a_custom_field_on_a_ledger(env: SimpleNamespace) -> None:
+    tenant_id = await env.make_tenant("ledger")
+    desired = _grade("data")
+    desired["kinds"]["customizations"][0]["target"] = "accounting.GLEntry"
+    plan = await plan_for_apply(env.engine, tenant_id=tenant_id, desired=parse_desired(desired))
+    report = await apply_plan(env.engine, tenant_id=tenant_id, plan=plan)
+    assert not report.ok
+    assert "is a ledger" in report.errors[0]
 
 
 async def test_values_of_deleted_fields_are_no_settings(env: SimpleNamespace) -> None:

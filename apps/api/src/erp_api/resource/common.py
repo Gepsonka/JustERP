@@ -236,8 +236,14 @@ def _stored_custom(row: Any) -> dict[str, Any]:
 
 
 def _row_to_document(row: Any, spec: WriteSpec) -> dict[str, Any]:
-    """A stored row as an API document; a custom value that does not fit its field is empty."""
-    return serialize_document(dict(row), fitting_values(_stored_custom(row), spec.field_types))
+    """A stored row as an API document; a custom value that does not fit its field is empty.
+
+    A column wins over a custom value of its name, which is from before a module
+    brought the column.
+    """
+    values = dict(row)
+    custom = {name: value for name, value in _stored_custom(row).items() if name not in values}
+    return serialize_document(values, fitting_values(custom, spec.field_types))
 
 
 def _custom_changes(values: Mapping[str, Any], shown: Mapping[str, Any]) -> dict[str, Any]:

@@ -59,7 +59,19 @@ the routes below, _Discard_ for a customization, and the configuration apply.
 - `live_custom_fields` (in the module SDK) says which fields own a stored value,
   and since when. The compliance module removes all other values, and older ones
   from the history, when it anonymizes a record.
-- While a clearing runs, no field of that name can be created.
+- While a clearing runs, no field of that name can be created. A clearing whose job
+  failed too often is sent again at night (`core.restart_custom_field_clearings`),
+  and `clear-values` starts it again at any time.
+- A portion waits for no record. For child rows it locks the documents first, and
+  leaves out the rows of a document somebody is saving: that person has the
+  document and may want the same rows next, which would be a deadlock.
+- The unique index `uq_customization_custom_field_name` allows one field of a name
+  per tenant and entity. `one_field_per_name` turns its violation into the usual 400.
+- A module's field wins over a tenant's field of the same name: the compiler
+  leaves the tenant's out, and the list of fields marks it `orphaned`. A column also
+  wins over a value of its name in `custom`.
+- An entity with a `ledger` block takes no custom fields: `post_entries` knows none,
+  and entries are never updated, so values could be neither set nor cleared.
 
 ## API
 

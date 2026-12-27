@@ -10,6 +10,8 @@ transaction of the request that asked for them:
   write waits long. After :data:`PORTIONS_PER_RUN` the job makes room for the
   others in the queue and sends itself again. A retry after a failure goes on
   where the message says and finds nothing left to do in the part that is done.
+
+A clearing whose job failed too often is sent again every night.
 """
 
 from __future__ import annotations
@@ -19,23 +21,27 @@ from typing import Final
 from uuid import UUID
 
 from erp_core.data import Component, acting_as
-from erp_core.jobs import job
+from erp_core.jobs import job, scheduled
 from erp_core.kernel.audit import audit_actor
 from erp_core.metadata.custom_fields import (
     CLEAR_VALUES_JOB,
     DROP_INDEX_JOB,
     clear_portion,
     continue_clearing,
+    restart_clearings,
 )
 
 from erp_worker.indexes import drop_index_of_deleted_field
-from erp_worker.runner import DetachedContext
+from erp_worker.runner import DetachedContext, HandlerContext
 
 logger = logging.getLogger(__name__)
 
 PORTIONS_PER_RUN: Final = 20
 #: Seconds before a pass that starts over, for the records that were in use.
 RETRY_DELAY: Final = 30
+
+RESTART_CRON: Final = "30 3 * * *"
+RESTART_SCHEDULE: Final = "core.restart_custom_field_clearings"
 
 
 @job(name=DROP_INDEX_JOB, timeout=60.0, retries=5, base_delay_seconds=10.0, transaction=False)
@@ -86,3 +92,13 @@ async def clear_custom_field_values(
             after=position,
             delay=RETRY_DELAY if starts_over else 0,
         )
+
+
+@scheduled(RESTART_CRON, name=RESTART_SCHEDULE, queue="default", timeout=60.0, retries=1)
+async def restart_lost_clearings(ctx: HandlerContext) -> dict[str, list[str]]:
+    """Go on with the tenant's clearings whose job is gone."""
+    with acting_as(Component.WORKER):
+        restarted = await restart_clearings(ctx.connection, tenant_id=ctx.tenant_id)
+    for name in restarted:
+        logger.warning("clearing the old values of %s had stopped; it goes on", name)
+    return {"restarted": restarted}

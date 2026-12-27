@@ -6,13 +6,16 @@ refused until an administrator has cleared them, told how many records change.
 
 from __future__ import annotations
 
+import asyncio
 import json
 from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
 import pytest_asyncio
+from erp_api import customization
 from erp_core.metadata import custom_fields
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
@@ -300,3 +303,95 @@ async def test_every_deletion_remembers_the_type_and_drops_the_index(
     assert count.json() == {"records": 1, "deleted_type": "data", "clearing": False}
     jobs = await _jobs(seed, custom_fields.DROP_INDEX_JOB)
     assert jobs == [{"entity_key": ENTITY, "name": "grade"}]
+
+
+async def test_two_people_create_the_same_field_at_once(
+    app: FastAPI, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two fields of one name would break every request for the record type."""
+    both = asyncio.Barrier(2)
+    check = custom_fields.check_new_field
+
+    async def checked_by_both(*args: Any, **kwargs: Any) -> None:
+        await check(*args, **kwargs)
+        await both.wait()
+
+    monkeypatch.setattr(customization, "check_new_field", checked_by_both)
+    first, second = sorted(
+        await asyncio.gather(_create(app, "int"), _create(app, "data")),
+        key=lambda answer: answer.status_code,
+    )
+    assert (first.status_code, second.status_code) == (201, 400), second.text
+    assert second.json()["errors"] == [{"field": "name", "message": "field 'grade' already exists"}]
+    fields = await _request(app, "GET", FIELDS)
+    assert [field["type"] for field in fields.json()] == [first.json()["type"]]
+    assert (await _request(app, "GET", RESOURCE)).status_code == 200
+
+
+async def test_a_module_that_brings_the_name_takes_it_over(
+    app: FastAPI, seed: dict[str, Any]
+) -> None:
+    """The record type stays usable; the tenant's field is hidden and can be deleted."""
+    await _field(app, "int")
+    document = await _widget(app, "Older", grade=5)
+    admin = await _admin()
+    try:
+        await admin.execute("ALTER TABLE t99.widget ADD COLUMN grade text")
+        await admin.execute(
+            "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label, storage)"
+            " VALUES ($1, 'grade', 't99', 'data', 'Grade', 'column')",
+            ENTITY,
+        )
+        await admin.execute("UPDATE meta.metadata_version SET version = version + 1")
+        invalidate_all_cached()
+        shown = await _request(app, "GET", f"{RESOURCE}/{document['id']}")
+        assert shown.status_code == 200, shown.text
+        assert shown.json()["grade"] is None
+        assert (await _request(app, "GET", FIELDS)).json()[0]["orphaned"] is True
+        owned = await custom_fields.live_custom_fields(
+            admin, tenant_id=UUID(str(seed["tenant_a"]["tenant_id"])), entity_key=ENTITY
+        )
+        assert owned == {}  # nothing shows the value, so an anonymization removes it
+        assert (await _create(app, "int")).status_code == 400
+        await _delete(app)
+        assert (await _request(app, "GET", FIELDS)).json() == []
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.field WHERE entity_key = $1 AND fieldname = 'grade'", ENTITY
+        )
+        await admin.execute("ALTER TABLE t99.widget DROP COLUMN IF EXISTS grade")
+        await admin.execute("UPDATE meta.metadata_version SET version = version + 1")
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def test_a_ledger_takes_no_custom_field(app: FastAPI) -> None:
+    """Only postings write its entries, and they know no custom fields."""
+    admin = await _admin()
+    ledger = json.dumps({"ledger": {"dimensions": ["email"], "amounts": ["amount"]}})
+    try:
+        await admin.execute(
+            "UPDATE meta.entity SET is_submittable = FALSE, definition = definition || $2::jsonb"
+            " WHERE key = $1",
+            ENTITY,
+            ledger,
+        )
+        await admin.execute(
+            "INSERT INTO meta.field (entity_key, fieldname, module, fieldtype, label, storage)"
+            " VALUES ($1, 'amount', 't99', 'decimal', 'Amount', 'column')",
+            ENTITY,
+        )
+        invalidate_all_cached()
+        refused = await _create(app, "int")
+        assert refused.status_code == 400, refused.text
+        assert "ledger" in refused.json()["detail"]
+        assert "napló" in (await _create(app, "int", "hu")).json()["detail"]
+    finally:
+        await admin.execute(
+            "UPDATE meta.entity SET definition = definition - 'ledger' WHERE key = $1", ENTITY
+        )
+        await admin.execute(
+            "DELETE FROM meta.field WHERE entity_key = $1 AND fieldname = 'amount'", ENTITY
+        )
+        invalidate_all_cached()
+        await admin.close()

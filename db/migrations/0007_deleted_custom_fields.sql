@@ -19,6 +19,8 @@ CREATE TABLE meta.deleted_custom_field (
     CONSTRAINT uq_deleted_custom_field_tenant_id_target_name UNIQUE (tenant_id, target, name)
 );
 
+CREATE UNIQUE INDEX uq_customization_custom_field_name ON meta.customization (tenant_id, target, (payload ->> 'name')) WHERE kind = 'custom_field';
+
 ALTER TABLE meta.deleted_custom_field ADD CONSTRAINT fk_deleted_custom_field_deleted_by FOREIGN KEY(deleted_by) REFERENCES core."user" (id) ON DELETE SET NULL;
 
 ALTER TABLE meta.deleted_custom_field ADD CONSTRAINT fk_deleted_custom_field_tenant_id FOREIGN KEY(tenant_id) REFERENCES core.tenant (id) ON DELETE CASCADE;

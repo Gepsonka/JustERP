@@ -363,7 +363,8 @@ def _row_to_record(row: Mapping[str, Any], fieldtypes: Mapping[str, str]) -> dic
             custom = parsed
     elif raw_custom is None:
         custom = {}
-    return record | fitting_values(custom, fieldtypes)
+    # A column wins over a custom value from before a module brought it.
+    return fitting_values(custom, fieldtypes) | record
 
 
 _ORDER_PART: Final = re.compile(

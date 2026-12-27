@@ -560,6 +560,8 @@ async def _custom_field_type_changed(
 
 
 async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], action: str) -> str:
+    from erp_core.metadata.custom_fields import one_field_per_name
+
     target = str(data["target"])
     kind = str(data["kind"])
     payload = data["payload"]
@@ -647,18 +649,19 @@ async def _apply_customization(ctx: ApplyContext, data: Mapping[str, Any], actio
         for row in matched:
             if _coerce_json(row["payload"]).get("type") == payload.get("type"):
                 since["created_at"] = row["created_at"]
-    await insert(
-        ctx.connection,
-        CUSTOMIZATION,
-        {
-            "target": target,
-            "kind": kind,
-            "payload": json.dumps(payload, sort_keys=True, default=str),
-            "created_by": ctx.actor,
-            **since,
-        },
-        tenant_id=ctx.tenant_id,
-    )
+    with one_field_per_name(str(payload.get("name"))):
+        await insert(
+            ctx.connection,
+            CUSTOMIZATION,
+            {
+                "target": target,
+                "kind": kind,
+                "payload": json.dumps(payload, sort_keys=True, default=str),
+                "created_by": ctx.actor,
+                **since,
+            },
+            tenant_id=ctx.tenant_id,
+        )
     from erp_core.metadata.compiler import invalidate_cached_entity
 
     entity_key = _resolve_entity(target, catalog.entities)

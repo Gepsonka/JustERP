@@ -36,6 +36,7 @@ from erp_core.metadata.custom_fields import (
     check_new_field,
     field_deleted,
     old_values,
+    one_field_per_name,
     refuse_existing,
     start_clearing,
 )
@@ -343,8 +344,9 @@ async def list_custom_fields(
     entity: str, ctx: CurrentContext, tx: TransactionContext
 ) -> list[CustomFieldResponse]:
     """Return this tenant's custom fields for ``entity`` (§6.5, §8)."""
-    await _compiled_for_customization(entity, ctx, tx)
+    document = await _compiled_for_customization(entity, ctx, tx)
     await _require_read(entity, ctx, tx)
+    taken = {field.name for field in document.fields if field.module != "tenant"}
     rows = await tx.connection.fetch(
         "select payload, is_orphaned from meta.customization"
         " where tenant_id = $3::uuid and target = $1 and kind = $2 order by created_at, id",
@@ -356,7 +358,9 @@ async def list_custom_fields(
     for row in rows:
         payload = _coerce_payload(row["payload"])
         if payload is not None:
-            fields.append(_payload_to_response(payload, orphaned=bool(row["is_orphaned"])))
+            # A module that brings a field of this name has taken its place.
+            orphaned = bool(row["is_orphaned"]) or payload.get("name") in taken
+            fields.append(_payload_to_response(payload, orphaned=orphaned))
     return fields
 
 
@@ -417,16 +421,17 @@ async def create_custom_field(
         name=name,
         fieldtype=field_type,
     )
-    await insert(
-        tx.connection,
-        CUSTOMIZATION,
-        {
-            "target": entity,
-            "kind": _CUSTOMIZATION_KIND,
-            "payload": json.dumps(stored),
-            "created_by": _created_by(ctx),
-        },
-    )
+    with one_field_per_name(name):
+        await insert(
+            tx.connection,
+            CUSTOMIZATION,
+            {
+                "target": entity,
+                "kind": _CUSTOMIZATION_KIND,
+                "payload": json.dumps(stored),
+                "created_by": _created_by(ctx),
+            },
+        )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
     return response
 
