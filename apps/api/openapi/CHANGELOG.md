@@ -35,6 +35,9 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- `PATCH /api/v1/resource/{entity}/{id}` and `PATCH /api/v1/settings/{entity}`
+  take an `Idempotency-Key`, as the creates do: a repeated change gets the
+  answer to the first instead of a `409` (issue #421).
 - The row columns in `options.fields` of a table field have `default`, and show
   what the tenant changed on the row's fields (issue #514).
 - Entity metadata has `needs_value` on a field: it is not `required`, and the
