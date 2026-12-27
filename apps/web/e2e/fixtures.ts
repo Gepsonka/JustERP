@@ -220,15 +220,16 @@ export async function stubShellBoot(page: Page): Promise<void> {
 }
 
 /**
- * The server's answer to what the user may do with a record. Every spec has
+ * The server's answer to what the user may do with a record; `recordRights`
+ * says what it is without the right to write. Every spec has
  * one: a form without an answer stays closed. `stubEmptyActivity` registers it
  * again, for the specs that answer every address of their records.
  */
 export async function stubRecordRights(
   page: Page,
-  rights: Partial<DocumentRights> = {},
+  rights: DocumentRights = { write: true, read_only_fields: [] },
 ): Promise<void> {
   await page.route(/\/api\/v1\/resource\/[^/]+\/[^/]+\/rights$/, (route) =>
-    route.fulfill({ json: { write: true, read_only_fields: [], ...rights } }),
+    route.fulfill({ json: rights }),
   );
 }

@@ -1300,5 +1300,6 @@
   "form.workflow.comment_cancel": "‫Ćâñc̄e̅l̆‬",
   "form.workflow.comment_confirm": "‫Ćôñf̄i̅r̆ṁ‬",
   "write.forbidden": "‫Ńôt̃ s̄a̅v̆ėd̈: {reason} Ẃĥãt̄ y̅ŏu̇ ẗỷp̊e̋ď ȉs̽ śt̂ĩl̄l̅ h̆ėr̈ẻ, s̊ő y̌ȍu̽ ćâñ c̄o̅p̆ẏ ït̉.‬",
-  "write.saved_without_later": "‫T́ĥẽ f̄i̅r̆ṡẗ ảt̊t̋ěm̏p̽t́ ĥãd̄ a̅l̆ṙëảd̊y̋ ǧȍn̽é t̂h̃r̄o̅ŭġḧ. W̉h̊a̋ť y̏o̽ú ĉh̃ān̅ğėd̈ ảf̊t̋ěȑw̽ár̂d̃s̄ i̅s̆ ṅöt̉ s̊a̋v̌ȅd̽, b́ût̃ īt̅ ĭṡ s̈t̉i̊l̋ľ h̏e̽ŕê, s̃ō y̅ŏu̇ c̈ản̊ c̋ǒp̏y̽ ít̂.‬"
+  "write.saved_without_later": "‫T́ĥẽ f̄i̅r̆ṡẗ ảt̊t̋ěm̏p̽t́ ĥãd̄ a̅l̆ṙëảd̊y̋ ǧȍn̽é t̂h̃r̄o̅ŭġḧ. W̉h̊a̋ť y̏o̽ú ĉh̃ān̅ğėd̈ ảf̊t̋ěȑw̽ár̂d̃s̄ i̅s̆ ṅöt̉ s̊a̋v̌ȅd̽, b́ût̃ īt̅ ĭṡ s̈t̉i̊l̋ľ h̏e̽ŕê, s̃ō y̅ŏu̇ c̈ản̊ c̋ǒp̏y̽ ít̂.‬",
+  "write.saved_without_closed": "‫Śâṽēd̅, ĕẋc̈ẻp̊t̋ f̌ȍr̽ {fields}: t́ĥãt̄ c̅ăṅ n̈ỏ l̊őňg̏e̽ŕ b̂ẽ c̄h̅ăṅg̈ẻd̊. W̋ȟȁt̽ ýôũ t̄y̅p̆ėd̈ t̉h̊e̋řȅ i̽ś ŝt̃īl̅l̆ ḣër̉e̊, s̋ǒ y̏o̽ú ĉãn̄ c̅ŏṗÿ ỉt̊.‬"
 }

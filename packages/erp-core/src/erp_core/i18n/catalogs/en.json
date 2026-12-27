@@ -1300,5 +1300,6 @@
   "form.workflow.comment_cancel": "Cancel",
   "form.workflow.comment_confirm": "Confirm",
   "write.forbidden": "Not saved: {reason} What you typed is still here, so you can copy it.",
-  "write.saved_without_later": "The first attempt had already gone through. What you changed afterwards is not saved, but it is still here, so you can copy it."
+  "write.saved_without_later": "The first attempt had already gone through. What you changed afterwards is not saved, but it is still here, so you can copy it.",
+  "write.saved_without_closed": "Saved, except for {fields}: that can no longer be changed. What you typed there is still here, so you can copy it."
 }

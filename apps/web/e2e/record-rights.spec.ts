@@ -3,7 +3,8 @@
  * works on it (issue #538).
  */
 import type { Page } from "@playwright/test";
-import { ORDER } from "../src/test/orderFixtures.js";
+import { ORDER, orderMeta } from "../src/test/orderFixtures.js";
+import { recordRights } from "../src/test/rights.js";
 import { stubRecordRights } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
 import {
@@ -16,6 +17,9 @@ import {
 } from "./order-backend.js";
 
 const RIGHTS = /\/api\/v1\/resource\/[^/]+\/[^/]+\/rights$/;
+
+/** What the server says when a share is withdrawn. */
+const NO_SHARE = recordRights(orderMeta, "share");
 
 const reference = (page: Page) => page.getByRole("textbox", { name: "Reference" });
 
@@ -37,7 +41,7 @@ async function loseFirstSave(page: Page, id: string, arrives: boolean): Promise<
         const saved = { ...(request.postDataJSON() as object), id, version: 2, docstatus: 0 };
         answer = { key, body, json: saved };
       }
-      await stubRecordRights(page, { write: false });
+      await stubRecordRights(page, NO_SHARE);
       return route.abort("connectionreset");
     }
     if (answer?.key === key) {
@@ -64,6 +68,8 @@ async function lookAgain(page: Page): Promise<void> {
 for (const language of ["en", "hu"] as const) {
   const text = {
     en: {
+      later: /What you changed afterwards is not saved, but it is still here/,
+      discard: "Discard",
       save: "Save",
       again: "Try again",
       saved: "Saved",
@@ -73,6 +79,9 @@ for (const language of ["en", "hu"] as const) {
       unknown: "It is not known yet whether you can change this.",
     },
     hu: {
+      later:
+        "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja.",
+      discard: "Elvetés",
       save: "Mentés",
       again: "Újrapróbálás",
       saved: "Mentve",
@@ -111,6 +120,37 @@ for (const language of ["en", "hu"] as const) {
       expect(bodies[1]).toBe(bodies[0]);
       await expectNoSideScroll(page);
     });
+
+    for (const heard of [true, false]) {
+      const when = heard ? "the form knows" : "the form does not know yet";
+      test(`text typed after a save that went through is not called saved, ${when}`, async ({
+        page,
+      }) => {
+        await page.clock.install();
+        const backend = await installOrders(page);
+        await speak(page, language);
+        const id = String(backend.orders[0]?.id);
+        await loseFirstSave(page, id, true);
+        await signInTo(page, `/app/${ORDER}/${id}`);
+        await reference(page).fill("PO-77");
+        await page.getByRole("button", { name: text.save, exact: true }).tap();
+        await expect(page.getByRole("button", { name: text.again })).toBeVisible();
+        await reference(page).fill("PO-78");
+        if (heard) {
+          await lookAgain(page);
+          await expect(page.getByText(text.locked)).toBeVisible();
+        }
+        await page.getByRole("button", { name: text.again }).tap();
+        await expect(page.getByText(text.later)).toBeInViewport();
+        await expect(page.getByText(text.locked)).toBeVisible();
+        await expect(reference(page)).toHaveValue("PO-78");
+        await expectNoSideScroll(page);
+        await expectAccessible(page);
+        await page.getByRole("button", { name: text.discard }).tap();
+        await expect(reference(page)).toHaveValue("PO-77");
+        await expect(page.getByText(text.later)).toBeHidden();
+      });
+    }
 
     test("what could not be saved any more can be copied", async ({ page }) => {
       await page.clock.install();
@@ -157,7 +197,7 @@ for (const language of ["en", "hu"] as const) {
 
 test("a reader goes through the fields with the keyboard", async ({ page }) => {
   const backend = await installOrders(page);
-  await stubRecordRights(page, { write: false });
+  await stubRecordRights(page, NO_SHARE);
   await signInTo(page, `/app/${ORDER}/${String(backend.orders[0]?.id)}`);
   await expect(page.getByTestId("form-lock-reason")).toBeVisible();
   const fields = page.locator("main form [readonly], main [readonly]");
@@ -181,7 +221,7 @@ test("the focus stays on the page when one's own save closes the form", async ({
   const backend = await installOrders(page);
   const id = String(backend.orders[0]?.id);
   await page.route(`**/api/v1/resource/${ORDER}/${id}`, async (route) => {
-    if (route.request().method() === "PATCH") await stubRecordRights(page, { write: false });
+    if (route.request().method() === "PATCH") await stubRecordRights(page, NO_SHARE);
     return route.fallback();
   });
   await signInTo(page, `/app/${ORDER}/${id}`);

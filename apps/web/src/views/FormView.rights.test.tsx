@@ -5,15 +5,22 @@ import {
   type RecordActionSlotProps,
   resourceKeys,
 } from "@justerp/engine";
-import { act, screen, waitFor } from "@testing-library/react";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { delay, http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
+import { type NoWrite, recordRights } from "../test/rights.js";
 import { FormView } from "./FormView.js";
 
 const ENTITY = "test.Note";
+const FIELDS: EntityMeta["fields"] = [
+  { name: "title", type: "data", label: "Title", required: true },
+  { name: "memo", type: "data", label: "Memo" },
+];
+/** The server's answer for a record without the right to change it. */
+const readOnly = (cause: NoWrite): DocumentRights => recordRights({ fields: FIELDS }, cause);
 const RECORD = { id: "n-1", name: "NOTE-1", title: "Milk", version: 1 };
 
 type Rights = Record<"create" | "write", boolean>;
@@ -33,7 +40,7 @@ function useBackend(
 ): Backend {
   const backend: Backend = {
     saved: [],
-    rights: { write: true, read_only_fields: [], ...record },
+    rights: { ...recordRights({ fields: FIELDS }), ...record },
     row: { ...RECORD },
   };
   const meta: EntityMeta = {
@@ -43,10 +50,7 @@ function useBackend(
     label: "Note",
     metadata_version: 1,
     caller_rights: roles,
-    fields: [
-      { name: "title", type: "data", label: "Title", required: true },
-      { name: "memo", type: "data", label: "Memo" },
-    ],
+    fields: FIELDS,
     views: {},
     ...more,
   };
@@ -105,7 +109,7 @@ describe("a form without the right to save it", () => {
   const all: Rights = { create: true, write: true };
 
   it("can be read, and says why nothing can be typed", async () => {
-    useBackend(nothing, { write: false });
+    useBackend(nothing, readOnly("role"));
     renderForm("n-1");
     await expectLocked("You can read this, but not change it.");
     expect(await title()).toHaveValue("Milk");
@@ -123,7 +127,7 @@ describe("a form without the right to save it", () => {
   });
 
   it("closes for a record that a rule keeps from the user", async () => {
-    useBackend(all, { write: false });
+    useBackend(all, readOnly("rule"));
     renderForm("n-1");
     await expectLocked("You can read this, but not change it.");
   });
@@ -140,7 +144,7 @@ describe("a form without the right to save it", () => {
     server.use(
       http.get(`/api/v1/resource/${ENTITY}/:id/rights`, ({ request }) => {
         asked.push(request.url);
-        return HttpResponse.json({ write: true });
+        return HttpResponse.json(recordRights({ fields: FIELDS }));
       }),
     );
     renderForm(null, true);
@@ -149,10 +153,20 @@ describe("a form without the right to save it", () => {
   });
 
   it("says that the document is cancelled first: nobody could change that", async () => {
-    const backend = useBackend(nothing, { write: false }, { is_submittable: true });
+    const backend = useBackend(nothing, readOnly("role"), { is_submittable: true });
     backend.row.docstatus = 2;
     renderForm("n-1");
     await expectLocked("Cancelled — this document is read-only.");
+    // Only who may amend it is told to.
+    expect(screen.queryByText(/Amend/)).not.toBeInTheDocument();
+  });
+
+  it("tells who may do it that a cancelled document can be amended", async () => {
+    const backend = useBackend({ create: true, write: true }, {}, { is_submittable: true });
+    backend.row.docstatus = 2;
+    renderForm("n-1");
+    await expectLocked("Amend to correct it.");
+    expect(screen.getByRole("button", { name: "Amend" })).toBeEnabled();
   });
 
   it("keeps the buttons of modules to the same answer", async () => {
@@ -161,7 +175,7 @@ describe("a form without the right to save it", () => {
     frontendRegistry.registerModule(mod);
     try {
       // The roles would allow it, the record does not, and the other way round.
-      useBackend(all, { write: false });
+      useBackend(all, readOnly("rule"));
       renderForm("n-1");
       expect(await screen.findByText("module: false")).toBeInTheDocument();
       useBackend(nothing, { write: true });
@@ -182,7 +196,7 @@ describe("a form while nobody knows whether it can be saved", () => {
     useBackend(roles);
     answerRights(async () => {
       await new Promise<void>((resolve) => (arrive = resolve));
-      return HttpResponse.json({ write: true, read_only_fields: [] });
+      return HttpResponse.json(recordRights({ fields: FIELDS }));
     });
     renderForm("n-1");
     expect(await title()).toHaveAttribute("readonly");
@@ -211,7 +225,7 @@ describe("a form while nobody knows whether it can be saved", () => {
     answerRights(() => HttpResponse.json({ title: "x" }, { status: 500 }));
     renderForm("n-1");
     const again = await screen.findByRole("button", { name: "Try again" });
-    answerRights(() => HttpResponse.json({ write: true, read_only_fields: [] }));
+    answerRights(() => HttpResponse.json(recordRights({ fields: FIELDS })));
     await user.click(again);
     await waitFor(async () => expect(await title()).not.toHaveAttribute("readonly"));
   });
@@ -223,7 +237,7 @@ describe("a form while nobody knows whether it can be saved", () => {
       answerRights(() => HttpResponse.json({ title: "x" }, { status: 500 }));
       renderForm("n-1");
       await screen.findByRole("button", { name: "Try again" });
-      answerRights(() => HttpResponse.json({ write: true, read_only_fields: [] }));
+      answerRights(() => HttpResponse.json(recordRights({ fields: FIELDS })));
       await vi.advanceTimersByTimeAsync(11_000);
       await waitFor(async () => expect(await title()).not.toHaveAttribute("readonly"));
     } finally {
@@ -255,10 +269,10 @@ describe("rights that change while the form is open", () => {
     // What a live update invalidates.
     const refresh = () =>
       act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.detail(ENTITY, "n-1") }));
-    backend.rights = { write: false, read_only_fields: [] };
+    backend.rights = readOnly("share");
     await refresh();
     await expectLocked(READ_ONLY);
-    backend.rights = { write: true, read_only_fields: [] };
+    backend.rights = recordRights({ fields: FIELDS });
     await refresh();
     await waitFor(async () => expect(await title()).not.toHaveAttribute("readonly"));
   });
@@ -269,12 +283,36 @@ describe("rights that change while the form is open", () => {
     renderForm("n-1");
     await waitFor(async () => expect(await title()).not.toHaveAttribute("readonly"));
     await user.type(await title(), "!");
-    backend.rights = { write: false, read_only_fields: [] };
+    backend.rights = readOnly("share");
     await user.click(screen.getByRole("button", { name: "Save" }));
     expect(await screen.findByText(/^Not saved: You do not have write access\./)).toBeVisible();
     await expectLocked(READ_ONLY);
     expect(await title()).toHaveValue("Milk!");
     expect(await title()).toBeEnabled();
+  });
+
+  it.each([
+    ["Submit", 0],
+    ["Cancel", 1],
+  ])("close it after a refused %s", async (action, docstatus) => {
+    const user = userEvent.setup();
+    const submittable = { is_submittable: true };
+    const backend = useBackend(roles, {}, submittable);
+    backend.row.docstatus = docstatus;
+    server.use(
+      http.post(`/api/v1/resource/${ENTITY}/:id/actions/:action`, () =>
+        HttpResponse.json({ title: "Forbidden", detail: "No longer yours." }, { status: 403 }),
+      ),
+    );
+    renderForm("n-1");
+    await user.click(await screen.findByRole("button", { name: action }));
+    const confirm = action === "Submit" ? "Submit" : "Cancel document";
+    const dialog = await screen.findByRole("dialog");
+    backend.rights = readOnly("share");
+    server.use(http.patch(`/api/v1/resource/${ENTITY}/:id`, () => HttpResponse.json(backend.row)));
+    await user.click(within(dialog).getByRole("button", { name: confirm }));
+    expect(await screen.findByText("No longer yours.")).toBeInTheDocument();
+    await expectLocked(READ_ONLY);
   });
 
   it("close it after one's own save that gave the record away, and keep the focus", async () => {
@@ -283,7 +321,7 @@ describe("rights that change while the form is open", () => {
     server.use(
       http.patch(`/api/v1/resource/${ENTITY}/:id`, async () => {
         await delay(20);
-        backend.rights = { write: false, read_only_fields: [] };
+        backend.rights = readOnly("share");
         Object.assign(backend.row, { title: "Milk!", version: 2 });
         return HttpResponse.json(backend.row);
       }),
@@ -307,7 +345,7 @@ describe("rights that change while the form is open", () => {
     const refresh = () => act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
     await refresh();
     expect(await screen.findByText(/re-apply yours/)).toBeInTheDocument();
-    backend.rights = { write: false, read_only_fields: [] };
+    backend.rights = readOnly("share");
     await refresh();
     expect(await screen.findByText(/Copy what you typed/)).toBeInTheDocument();
     expect(screen.queryByText(/re-apply yours/)).not.toBeInTheDocument();

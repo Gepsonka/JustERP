@@ -211,6 +211,28 @@ describe("RepeatSafeUpdate", () => {
     expect(await update.run("c", 1)).toEqual({ version: 7, content: "c" });
   });
 
+  it("tells of the earlier change before the next one is refused", async () => {
+    const REFUSAL = new ApiError(403, "no right any more");
+    const { stored, update } = record("lost", "fine", "fine", REFUSAL);
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    const found: unknown[] = [];
+    const run = update.run("b", 1, (answer, sent) => {
+      found.push([answer, sent]);
+      return "rest of b";
+    });
+    await expect(run).rejects.toBe(REFUSAL);
+    expect(found).toEqual([[{ version: 3, content: "a" }, "a"]]);
+    expect(await update.run("rest of b", 1)).toEqual({ version: 5, content: "rest of b" });
+    expect(stored.version).toBe(5);
+  });
+
+  it("sends nothing more when the earlier change was all of it", async () => {
+    const { stored, update } = record("lost");
+    await expect(update.run("a", 1)).rejects.toBe(LOST);
+    expect(await update.run("a again", 1, () => null)).toEqual({ version: 3, content: "a" });
+    expect(stored).toEqual({ version: 3, content: "a" });
+  });
+
   it("goes on from its own change when the next one never arrived", async () => {
     const { update } = record("lost", "fine", "fine", LOST);
     await expect(update.run("a", 1)).rejects.toBe(LOST);

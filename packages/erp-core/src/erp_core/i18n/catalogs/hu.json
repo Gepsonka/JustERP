@@ -1300,5 +1300,6 @@
   "form.workflow.comment_cancel": "Mégse",
   "form.workflow.comment_confirm": "Megerősítés",
   "write.forbidden": "Nincs mentve: {reason} Amit beírt, még itt van, így kimásolhatja.",
-  "write.saved_without_later": "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja."
+  "write.saved_without_later": "Az első próbálkozás már sikerült. Amit azóta módosított, nincs mentve, de még itt van, így kimásolhatja.",
+  "write.saved_without_closed": "Mentve, ennek kivételével: {fields}. Ezt már nem módosíthatja. Amit oda írt, még itt van, így kimásolhatja."
 }
