@@ -5,28 +5,39 @@ routes, the two companies, and how one attack is judged. It names no module.
 Each module keeps its own requests in ``modules/<name>/tests/<name>_attacks.py``:
 
 ``ROUTES``
-    One :class:`Attack` or :class:`NoIds` per route the module mounts.
+    One :class:`Attack`, :class:`NoIds` or :class:`SharedNames` per route the
+    module mounts.
 ``DOCUMENTS``
     One :class:`Submittable` per record type that is submitted and cancelled.
-``ENVIRONMENT`` and ``CACHES``
-    Optional: the environment variables the routes need, and the cached
-    functions (settings) that must forget what another test read before.
+``JOBS``
+    One :class:`Job` or :class:`IdlessJob` per worker job and event handler
+    (``@scheduled`` ones aside: their messages name nothing).
+``ENVIRONMENT``, ``CACHES`` and ``PATCHES``
+    Optional: the environment variables the routes need, the cached functions
+    (settings) that must forget what another test read before, and what to
+    put in place of code that would leave the machine.
+
+The two companies have the same administrator: a check of the user does not
+hide a missing check of the company.
 
 An attack builds the same documents in both companies. Company A then sends the
 route's own request with company B's ids in it, one id at a time and all at
-once. Each answer has to be the one a made-up id gets, and B's rows have to be
-as they were. Afterwards the same request with A's own ids has to succeed: a
-request that is refused whoever owns the documents would prove nothing.
+once. Each answer has to be the one a made-up id gets, B's rows have to be as
+they were, and nothing of A's may point at B. Afterwards the same request with
+A's own ids has to succeed: a request that is refused whoever owns the
+documents would prove nothing. Files an answer hands out are opened.
 """
 
 from __future__ import annotations
 
 import copy
 import inspect
+import io
 import json
 import os
 import re
 import uuid
+import zipfile
 from collections import Counter
 from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
@@ -37,12 +48,18 @@ from uuid import UUID
 import asyncpg
 import httpx
 from erp_api.ratelimit import require_rate_limit
+from erp_core.db import get_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.events import HANDLER_SPEC_ATTRIBUTE, WorkerEvent
+from erp_core.jobs import RetryPolicy
 from erp_core.modules.activation import plan_enable
 from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.lifecycle import apply_enable_plan
+from erp_core.storage import s3_settings_from_env
 from erp_core.testing import create_app, create_identity_user, delete_identity_user
+from erp_worker.runner import run_event_handler, run_job_handler
 from fastapi import FastAPI
+from pypdf import PdfReader
 
 MODULES = Path(__file__).resolve().parents[3] / "modules"
 
@@ -67,6 +84,13 @@ SUCCESS = frozenset({200, 201, 202, 204})
 
 _UUID = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 _TIME = re.compile(r"\d{4}-\d\d-\d\d[T ]\d\d:\d\d:\d\d(\.\d+)?(Z|[+-]\d\d:\d\d)?")
+_THEIRS = "B's"
+#: The audit trail and the event outbox.
+_JOURNALS = ("audit.", "events.outbox")
+#: A configuration plan's hashes of what was sent and what is there.
+_FINGERPRINT = re.compile(r'(_fingerprint":")[0-9a-f]{64}')
+#: What a signed file link adds to the file's address, new on every call.
+_SIGNATURE = re.compile(r"(https?://[^\s\"?]+)\?[^\s\"]*")
 
 Ids = Mapping[str, str]
 
@@ -85,6 +109,8 @@ class Call:
     files: Mapping[str, Any] | None = None
     #: What an earlier request sent for this one to work on (an uploaded file).
     planted: str | None = None
+    #: A name made anew for every request, which its answer may repeat.
+    varies: str | None = None
 
     def sent(self) -> str:
         """Everything that leaves the client, to see which ids are in it."""
@@ -111,6 +137,18 @@ Prepare = Callable[["Company"], Awaitable[Prepared]]
 
 
 @dataclass(frozen=True)
+class Known:
+    """A hole an open ticket describes: the walk reports it until it is closed.
+
+    ``problem`` matches the problems of the attack that are expected. When
+    none is found any more, the walk fails: the exception has to go.
+    """
+
+    ticket: int
+    problem: str
+
+
+@dataclass(frozen=True)
 class Attack:
     """A route that takes ids (or names) of documents.
 
@@ -129,6 +167,13 @@ class Attack:
     #: A table of A's in which the route writes down what it was asked, so B's
     #: id may stand there. Say what keeps the id from reaching B's record.
     keeps: str | None = None
+    #: For a route with a free-form body (read from the request, or a ``dict``
+    #: field): where in it an id can stand, ``()`` when nowhere. The walk
+    #: fails unless some attack of the route sends each, as it does for the
+    #: ``uuid`` fields a route declares. ``"json.filters.value[]"``: in the
+    #: JSON body, ``filters``, its ``value``, one of the list.
+    holds: tuple[str, ...] | None = None
+    known: Known | None = None
 
 
 @dataclass(frozen=True)
@@ -136,9 +181,9 @@ class NoIds:
     """A route that takes no id, so there is nothing to swap.
 
     Only for a route without a path parameter and without a ``uuid`` in its
-    query or body; the walk checks that. It is still called, as company A, and
-    the answer must show nothing of company B. ``prepare`` gives both
-    companies something such a list could show.
+    query or body, and with ``holds`` empty; the walk checks that. It is still
+    called, as company A, and the answer must show nothing of company B.
+    ``prepare`` gives both companies something such a list could show.
     """
 
     route: str
@@ -146,6 +191,7 @@ class NoIds:
     prepare: Prepare | None = None
     status: frozenset[int] = SUCCESS
     done: Callable[[Any], bool] | None = None
+    holds: tuple[str, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -162,6 +208,31 @@ class SharedNames:
     why: str
     prepare: Prepare
     status: frozenset[int] = SUCCESS
+    holds: tuple[str, ...] | None = None
+
+
+@dataclass(frozen=True)
+class Job:
+    """A worker job or event handler that finds its record by its message.
+
+    ``prepare`` leaves a record waiting for the job and returns what the
+    message names it by. ``names`` is the key of an event's payload; empty
+    for a ``@job``, which takes it as its argument.
+    """
+
+    handler: Callable[..., Awaitable[object]]
+    prepare: Callable[[Company], Awaitable[str]]
+    names: str = ""
+    #: What the job sent out of the system, as far as ``PATCHES`` records it.
+    outbox: list[Any] | None = None
+
+
+@dataclass(frozen=True)
+class IdlessJob:
+    """A job or handler whose message names no record for it to look up."""
+
+    handler: Callable[..., Awaitable[object]]
+    why: str
 
 
 @dataclass(frozen=True)
@@ -188,6 +259,7 @@ class Company:
         self.tenant_id = tenant_id
         self.user_id = user_id
         #: In the names of its documents, so a leak into another company shows.
+        self.tag = tag
         self.marker = f"{tag}mark{tenant_id.hex[:6]}"
         self.app = _app(
             RequestContext(
@@ -265,20 +337,29 @@ def app_as(context: RequestContext) -> FastAPI:
     return _app(context)
 
 
-async def make_company(admin: asyncpg.Connection, tag: str, modules: Sequence[str]) -> Company:
-    """A new tenant with ``modules`` and what they depend on enabled."""
+async def make_company(
+    admin: asyncpg.Connection, tag: str, modules: Sequence[str], user_id: UUID | None = None
+) -> Company:
+    """A new tenant with ``modules`` and what they depend on enabled.
+
+    ``user_id`` is the administrator of another company, who then is this
+    one's too.
+    """
     tenant_id = uuid.uuid4()
-    user_id = uuid.uuid4()
-    await create_identity_user(admin, user_id, f"iso458-{tag}-{user_id.hex}@test.example")
+    newcomer = user_id is None
+    user_id = user_id or uuid.uuid4()
+    if newcomer:
+        await create_identity_user(admin, user_id, f"iso458-{user_id.hex}@test.example")
     await admin.execute(
         "INSERT INTO core.tenant (id, name, slug) VALUES ($1, $2, $3)",
         tenant_id,
         f"Isolation {tag}",
         f"iso458-{tag}-{tenant_id.hex[:12]}",
     )
-    await admin.execute(
-        'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
-    )
+    if newcomer:
+        await admin.execute(
+            'INSERT INTO core."user" (id, active_tenant_id) VALUES ($1, $2)', user_id, tenant_id
+        )
     for role in ROLES:
         role_id = uuid.uuid4()
         await admin.execute(
@@ -357,12 +438,13 @@ def _record_ids(rows: Counter[tuple[str, str]]) -> set[str]:
 async def ids_of_b_only(world: World) -> set[str]:
     """The ids that are company B's alone.
 
-    B and its administrator, every record B has, and what an attack was
-    prepared with (some routes name a record by another column than ``id``).
+    B itself, every record B has, and what an attack was prepared with (some
+    routes name a record by another column than ``id``). Their administrator
+    is A's too.
     """
     theirs = _record_ids(await world.rows.read(world.b)) | world.prepared
-    theirs |= {str(world.b.tenant_id), str(world.b.user_id)}
-    return theirs - _record_ids(await world.rows.read(world.a))
+    theirs |= {str(world.b.tenant_id)}
+    return theirs - _record_ids(await world.rows.read(world.a)) - {str(world.a.user_id)}
 
 
 def _difference(before: Counter[tuple[str, str]], after: Counter[tuple[str, str]]) -> str | None:
@@ -376,9 +458,9 @@ def _difference(before: Counter[tuple[str, str]], after: Counter[tuple[str, str]
 
 
 async def drop_companies(admin: asyncpg.Connection, companies: Sequence[Company]) -> None:
-    """Delete everything the two companies hold."""
+    """Delete everything the companies hold, and their people."""
     tenants = [company.tenant_id for company in companies]
-    users = [company.user_id for company in companies]
+    users = list({company.user_id for company in companies})
     tables = await _tenant_tables(admin)
     async with admin.transaction():
         await admin.execute("SET LOCAL session_replication_role = replica")
@@ -414,6 +496,95 @@ class World:
     prepared: set[str] = field(default_factory=set)
     #: B's ids A has put in a request: A may be shown those again.
     sent: set[str] = field(default_factory=set)
+    #: Route -> where its requests named a document.
+    places: dict[str, set[str]] = field(default_factory=dict)
+    #: Requests of A that only read, to be sent again.
+    reads: list[Read] = field(default_factory=list)
+    #: Further companies of the same administrator, dropped at the end.
+    others: list[Company] = field(default_factory=list)
+
+
+@dataclass(frozen=True)
+class Read:
+    """A request of A's that changed nothing."""
+
+    label: str
+    company: Company
+    method: str
+    url: str
+    kwargs: Mapping[str, Any]
+
+
+# -- What an answer says --------------------------------------------------------
+
+
+def _unpacked(data: bytes) -> Iterator[str]:
+    """The text of a file: a ZIP's entries by name, a PDF's pages."""
+    if zipfile.is_zipfile(io.BytesIO(data)):
+        with zipfile.ZipFile(io.BytesIO(data)) as archive:
+            for name in sorted(archive.namelist()):
+                yield name
+                yield from _unpacked(archive.read(name))
+        return
+    yield data.decode("utf-8", "replace")
+    if data.startswith(b"%PDF"):
+        try:
+            yield from [page.extract_text() for page in PdfReader(io.BytesIO(data)).pages]
+        except Exception:  # noqa: BLE001 - the test double writes no real PDF
+            return
+
+
+def _file_links(value: Any) -> Iterator[str]:
+    """The addresses in an answer that point into the file storage."""
+    storage = s3_settings_from_env().endpoint_url
+    if storage:
+        yield from (text for text in _values(value) if text.startswith(storage))
+
+
+async def contents(response: httpx.Response) -> str:
+    """The answer's text, with the files it is or points at."""
+    texts = list(_unpacked(response.content))
+    if response.content and response.headers.get("content-type", "").startswith("application/json"):
+        async with httpx.AsyncClient() as client:
+            for url in _file_links(response.json()):
+                file = await client.get(url)
+                file.raise_for_status()
+                texts += _unpacked(file.content)
+    return "\n".join(texts)
+
+
+def _headers(response: httpx.Response) -> str:
+    """The headers two equal answers share. The body is compared by itself."""
+    own = ("x-request-id", "content-length")
+    return _TIME.sub(
+        "<time>",
+        repr(sorted((name, value) for name, value in response.headers.items() if name not in own)),
+    )
+
+
+def places(call: Call, ids: set[str]) -> set[str]:
+    """Where ``call`` names one of ``ids``, as ``holds`` writes it.
+
+    JSON inside a string (filters, a configuration document) is looked into.
+    """
+
+    def leaves(value: Any, where: str) -> Iterator[str]:
+        if isinstance(value, Mapping):
+            for name, item in value.items():
+                yield from leaves(item, f"{where}.{name}")
+        elif isinstance(value, list | tuple):
+            for item in value:
+                yield from leaves(item, f"{where}[]")
+        elif isinstance(value, str) and value.startswith(("{", "[")):
+            yield from leaves(json.loads(value), where)
+        elif any(one in str(value) for one in ids):  # "company:<id>"
+            yield where
+
+    return {
+        where
+        for part in ("path", "query", "json", "content")
+        for where in leaves(getattr(call, part), part)
+    }
 
 
 def _made_up(own: str) -> str:
@@ -423,19 +594,23 @@ def _made_up(own: str) -> str:
     return f"{own[: max(0, len(own) - 8)]}{uuid.uuid4().hex[:8]}"
 
 
-def _plain(response: httpx.Response, sent: Mapping[str, str], theirs: set[str]) -> tuple[int, str]:
-    """Status and body without what two equal answers may differ in.
+def _plain(
+    response: httpx.Response, body: str, sent: Mapping[str, str], theirs: set[str]
+) -> tuple[int, str, str]:
+    """Status, headers and ``body`` without what two equal answers may differ in.
 
     The ids of the request become their names, times and the ids of records the
     request made (never one of B's) become placeholders.
     """
-    text = response.text
-    for name, value in sent.items():
-        text = text.replace(value, f"<{name}>")
-    text = _TIME.sub("<time>", text)
-    return response.status_code, _UUID.sub(
-        lambda found: found[0] if found[0] in theirs else "<new>", text
-    )
+
+    def plain(text: str) -> str:
+        for name, value in sent.items():
+            text = text.replace(value, f"<{name}>")
+        text = _FINGERPRINT.sub(r"\1<hash>", _TIME.sub("<time>", text))
+        text = _SIGNATURE.sub(r"\1", text)
+        return _UUID.sub(lambda found: found[0] if found[0] in theirs else "<new>", text)
+
+    return response.status_code, plain(_headers(response)), plain(body)
 
 
 def _url(route: str, call: Call) -> tuple[str, str]:
@@ -509,6 +684,7 @@ async def _send_foreign(
     theirs: Prepared,
     swap: tuple[str, ...],
     b_only: set[str],
+    keeps: frozenset[str],
 ) -> list[str]:
     """Send B's ids in the places of ``swap``: the answer must be that of made-up ids."""
     problems: list[str] = []
@@ -516,6 +692,7 @@ async def _send_foreign(
     foreign = {**mine.ids, **{name: theirs.ids[name] for name in swap}}
     missing = {**mine.ids, **{name: _made_up(mine.ids[name]) for name in swap}}
     answers = []
+    held = await world.rows.read(world.a)
     for ids in (missing, foreign):
         call = await build_call(mine, ids)
         world.sent.update(set(theirs.ids.values()) & set(ids.values()))
@@ -523,16 +700,23 @@ async def _send_foreign(
         response = await world.a.send(method, url, **_request_kwargs(call))
         if response.status_code >= 500:
             problems.append(f"{label}: {response.status_code} {response.text[:300]}")
-        leak = _leaks(world, b_only, response.text, [ids[name] for name in swap])
+        body = await contents(response)
+        leak = _leaks(world, b_only, body, [ids[name] for name in swap])
         if leak:
             problems.append(f"{label}: the answer shows {leak}")
-        answers.append(_plain(response, {name: ids[name] for name in swap}, b_only))
+        replaced = {name: ids[name] for name in swap}
+        if call.varies is not None:
+            replaced["varies"] = call.varies
+        answers.append(_plain(response, body, replaced, b_only))
     if answers[0] != answers[1]:
+        missing_answer, foreign_answer = (repr(answer) for answer in answers)
         problems.append(
             f"{label}: not answered like an id that does not exist:\n"
-            f"  made up: {answers[0][0]} {answers[0][1][:300]}\n"
-            f"  B's:     {answers[1][0]} {answers[1][1][:300]}"
+            f"{_difference_of(missing_answer, foreign_answer, ('made up', _THEIRS))}"
         )
+    # Here, not only at the end: the next request may write over it.
+    new = (await world.rows.read(world.a)) - held
+    problems += [f"{label}: {found}" for found in _pointing_at_b(new, b_only, keeps)]
     return problems
 
 
@@ -548,14 +732,18 @@ async def _control(
     """A's own request does the work; also the only call of a route that takes no id."""
     problems: list[str] = []
     call = await build_call(mine, mine.ids)
+    world.places.setdefault(route, set()).update(places(call, set(mine.ids.values())))
     method, url = _url(route, call)
+    held = await world.rows.read(world.a)
     response = await world.a.send(method, url, **_request_kwargs(call))
+    if held == await world.rows.read(world.a):
+        world.reads.append(Read(route, world.a, method, url, _request_kwargs(call)))
     if response.status_code not in status or (done and not done(response.json())):
         problems.append(
             f"{route}: A's own request answers {response.status_code} without doing the"
             f" work, so the attacks prove nothing: {response.text[:400]}"
         )
-    leak = _leaks(world, b_only, response.text, [])
+    leak = _leaks(world, b_only, await contents(response), [])
     if leak:
         problems.append(f"{route}: the answer to A's own request shows {leak}")
     return problems
@@ -569,6 +757,7 @@ async def run_attack(
     *,
     aliases: Sequence[str] = (),
     done: Callable[[Any], bool] | None = None,
+    keeps: frozenset[str] = frozenset(),
 ) -> list[str]:
     """Attack one route; the problems found, empty when it holds.
 
@@ -584,7 +773,7 @@ async def run_attack(
     for swap in swaps:
         for path in (route, *aliases):
             problems += await _send_foreign(
-                world, path, mine=mine, theirs=theirs, swap=swap, b_only=b_only
+                world, path, mine=mine, theirs=theirs, swap=swap, b_only=b_only, keeps=keeps
             )
             after = await world.rows.read(world.b)
             changed = _difference(before, after)
@@ -599,16 +788,181 @@ async def run_attack(
     return problems
 
 
-async def held_by_a(world: World, keeps: frozenset[str] = frozenset()) -> list[str]:
-    """B's ids stored in A's rows: a link across companies that was accepted.
+def without_known(problems: list[str], known: Known | None, route: str) -> list[str]:
+    """``problems`` but for the ones ``known`` expects; it must expect some."""
+    if known is None:
+        return problems
+    rest = [problem for problem in problems if not re.search(known.problem, problem)]
+    if len(rest) == len(problems):
+        rest.append(
+            f"{route}: #{known.ticket} no longer happens: remove this `known` from the attack"
+        )
+    return rest
+
+
+def _pointing_at_b(
+    rows: Counter[tuple[str, str]], theirs: set[str], keeps: frozenset[str]
+) -> list[str]:
+    """The rows of A among ``rows`` that hold an id of B's.
 
     Only a value that is the id counts. A filter A typed, kept as text, may
-    name it, and so may the ``keeps`` tables of the attacks.
+    name it, and so may the ``keeps`` tables. The journals are left out: what
+    they copy is a row that is looked at itself.
     """
-    theirs = await ids_of_b_only(world)
     problems = []
-    for table, row in await world.rows.read(world.a):
+    for table, row in rows:
         found = theirs.intersection(_values(json.loads(row)))
-        if found and table not in keeps:
+        if found and table not in keeps and not table.startswith(_JOURNALS):
             problems.append(f"A's row in {table} names B's {sorted(found)}: {row[:400]}")
+    return problems
+
+
+async def held_by_a(world: World, keeps: frozenset[str] = frozenset()) -> list[str]:
+    """B's ids stored in A's rows: a link across companies that was accepted."""
+    rows = await world.rows.read(world.a)
+    return _pointing_at_b(rows, await ids_of_b_only(world), keeps)
+
+
+# -- Another company's records ----------------------------------------------------
+
+
+async def add_records(
+    company: Company,
+    routes: Sequence[tuple[str, Prepare]],
+    documents: Sequence[Submittable],
+) -> list[str]:
+    """Let ``company`` make what the attacks make, its own requests included."""
+    problems = []
+    for route, prepare in routes:
+        try:
+            made = await prepare(company)
+            call = await build_call(made, made.ids)
+            method, url = _url(route, call)
+            await company.send(method, url, **_request_kwargs(call))
+        except Exception as exc:  # noqa: BLE001 - one broken preparation hides no other
+            problems.append(f"{route}: a further company could not prepare: {exc!r}")
+    for document in documents:
+        doc = await document.draft(company)
+        for step in document.steps:
+            doc = await company.act(document.entity, doc, step)
+    return problems
+
+
+async def _answer(read: Read) -> tuple[int, str, str]:
+    """What a read answers, without what changes by itself."""
+    response = await read.company.send(read.method, read.url, **read.kwargs)
+    text = _SIGNATURE.sub(r"\1", _TIME.sub("<time>", await contents(response)))
+    return response.status_code, _headers(response), text
+
+
+def _difference_of(one: str, other: str, names: tuple[str, str] = ("was", "now")) -> str:
+    """Both texts around the first character they differ in."""
+    at = next((i for i, (a, b) in enumerate(zip(one, other, strict=False)) if a != b), len(one))
+    return "\n".join(
+        f"  {name}: {text[:40]} ...{text[max(40, at - 80) : at + 160]}"
+        for name, text in zip(names, (one, other), strict=True)
+    )
+
+
+async def unaffected_by(
+    reads: Sequence[Read], add: Callable[[], Awaitable[list[str]]]
+) -> list[str]:
+    """Send each read, let another company ``add`` records, send it again.
+
+    A count or a sum over every company's records names no id: only its
+    value gives it away.
+    """
+    before = [await _answer(read) for read in reads]
+    problems = await add()
+    for read, was in zip(reads, before, strict=True):
+        now = await _answer(read)
+        if now != was:
+            problems.append(
+                f"{read.label}: A's answer changed when another company added records:\n"
+                f"{_difference_of(repr(was), repr(now))}"
+            )
+    return problems
+
+
+# -- Worker jobs -------------------------------------------------------------------
+
+#: What the worker writes about any message it handled.
+_DELIVERIES = "events.handler_deliveries"
+
+
+async def _run_job(job: Job, company: Company, value: str) -> tuple[str, str]:
+    """One attempt of the real runner at a message of ``company`` naming ``value``."""
+    handler: Any = job.handler
+    pool = await get_pool()
+    spec = getattr(handler, HANDLER_SPEC_ATTRIBUTE, None)
+    if spec is None:
+        spec = handler.__job_spec__
+        outcome = await run_job_handler(
+            pool,
+            handler_name=spec.name,
+            fn=handler,
+            tenant_id=company.tenant_id,
+            event_id=uuid.uuid4(),
+            payload={"args": [value]},
+            attempts_made=0,
+            policy=spec.retry_policy,
+            timeout_seconds=spec.timeout_seconds,
+            transaction=spec.transaction,
+        )
+    else:
+        outcome = await run_event_handler(
+            pool,
+            handler_name=f"{handler.__module__}.{handler.__qualname__}",
+            fn=handler,
+            event=WorkerEvent(
+                event_id=uuid.uuid4(),
+                tenant_id=company.tenant_id,
+                event_type=spec.event_type,
+                entity_key=None,
+                document_id=UUID(value) if _UUID.fullmatch(value) else None,
+                payload={job.names: value},
+                attempts=0,
+            ),
+            policy=RetryPolicy(max_attempts=spec.max_attempts),
+            timeout_seconds=spec.timeout_seconds,
+        )
+    return outcome.disposition, outcome.last_error.replace(value, "<id>")
+
+
+def _work(rows: Counter[tuple[str, str]]) -> Counter[tuple[str, str]]:
+    return Counter({key: count for key, count in rows.items() if key[0] != _DELIVERIES})
+
+
+async def run_job_attack(world: World, job: Job) -> list[str]:
+    """A message of A with B's record does what one with a made-up one does: nothing."""
+    name = f"job {job.handler.__module__}.{job.handler.__name__}"
+    mine = await job.prepare(world.a)
+    theirs = await job.prepare(world.b)
+    assert mine != theirs, f"{name}: the message cannot name B's record and no record of A's"
+    problems: list[str] = []
+    outbox = job.outbox if job.outbox is not None else []
+    before_a = _work(await world.rows.read(world.a))
+    before_b = await world.rows.read(world.b)
+    outcomes = []
+    for label, value in (("a made-up id", _made_up(mine)), ("B's id", theirs)):
+        sent = len(outbox)
+        outcomes.append(await _run_job(job, world.a, value))
+        changed = _difference(before_b, await world.rows.read(world.b))
+        if changed:
+            problems.append(f"{name} with {label}: B's rows changed:\n{changed}")
+        changed = _difference(before_a, _work(await world.rows.read(world.a)))
+        if changed:
+            problems.append(f"{name} with {label}: it did something for A:\n{changed}")
+        if len(outbox) != sent:
+            problems.append(f"{name} with {label}: it sent {outbox[sent:]!r:.300}")
+    if outcomes[0] != outcomes[1]:
+        problems.append(f"{name}: a made-up id ends {outcomes[0]}, B's {outcomes[1]}")
+
+    # The control: the same message with A's own record does the work.
+    before_b = await world.rows.read(world.b)
+    outcome = await _run_job(job, world.a, mine)
+    if outcome[0] != "ok" or before_a == _work(await world.rows.read(world.a)):
+        problems.append(f"{name}: with A's own record it does nothing ({outcome}): proves nothing")
+    if _difference(before_b, await world.rows.read(world.b)):
+        problems.append(f"{name}: A's own message changed B's rows")
     return problems

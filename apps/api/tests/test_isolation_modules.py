@@ -2,23 +2,28 @@
 
 The routes come from the app, not from a list: every route a module mounts
 needs a request in ``modules/<name>/tests/<name>_attacks.py`` (an
-``Attack``), or a ``NoIds`` entry that the walk checks. Every record type that
-is submitted needs a ``Submittable`` there. ``isolation_kit`` says what those
-are and how an attack is judged. The generic routes are attacked in
-``test_isolation_entities.py``.
+``Attack``), or a ``NoIds`` entry that the walk checks. Every id a route
+declares, and every one its ``holds`` states, has to be sent. Every record
+type that is submitted needs a ``Submittable`` there, and every worker job a
+``Job``. ``isolation_kit`` says what those are and how an attack is judged.
+The generic routes are attacked in ``test_isolation_entities.py``.
+
+After a module's attacks a third company makes the same records, and A's
+reading requests have to answer as before.
 """
 
 from __future__ import annotations
 
 import importlib
+import pkgutil
+import re
 import sys
 import traceback
-import typing
 import uuid
-from collections.abc import AsyncIterator, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from dataclasses import dataclass, replace
 from functools import cache
-from typing import Any
+from typing import Any, get_args, get_origin
 from uuid import UUID
 
 import asyncpg
@@ -27,12 +32,14 @@ import pytest_asyncio
 import yaml
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, service_accounts_allowed
+from erp_core.events import HANDLER_SPEC_ATTRIBUTE
 from erp_core.metadata.compiler import invalidate_all_cached
-from erp_core.modules.discovery import load_repo_manifests
+from erp_core.modules.discovery import discover_modules, load_repo_manifests
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.service_accounts import AccountAccess, Guarantor, Scope
 from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from erp_core.testing import clear_module_enabled_cache, create_app
+from erp_worker.custom_fields import clear_custom_field_values, drop_custom_field_index
 from fastapi.routing import APIRoute
 from isolation_kit import (
     ADMIN_DSN,
@@ -42,6 +49,9 @@ from isolation_kit import (
     Attack,
     Call,
     Company,
+    IdlessJob,
+    Job,
+    Known,
     NoIds,
     Prepare,
     Prepared,
@@ -49,12 +59,16 @@ from isolation_kit import (
     SharedNames,
     Submittable,
     World,
+    add_records,
     app_as,
     build_call,
     drop_companies,
     held_by_a,
     make_company,
     run_attack,
+    run_job_attack,
+    unaffected_by,
+    without_known,
 )
 from pydantic import BaseModel
 
@@ -120,29 +134,66 @@ def _specs(module: str) -> list[tuple[Entry, Route]]:
     return [(spec, by_key[spec.route]) for spec in _attacks(module).ROUTES if spec.route in by_key]
 
 
-def _uuids_in(annotation: Any, seen: set[type]) -> bool:
-    if annotation is UUID:
+def _dependants(dependant: Any) -> Iterator[Any]:
+    yield dependant
+    for sub in dependant.dependencies:
+        yield from _dependants(sub)
+
+
+def _declared(route: Route) -> set[str]:
+    """Where the endpoint declares a ``uuid``, as ``holds`` writes places."""
+
+    def leaves(annotation: Any, where: str, seen: frozenset[type]) -> Iterator[str]:
+        if annotation is UUID:
+            yield where
+        elif isinstance(annotation, type) and issubclass(annotation, BaseModel):
+            if annotation not in seen:
+                for name, field in annotation.model_fields.items():
+                    place = f"{where}.{field.alias or name}"
+                    yield from leaves(field.annotation, place, seen | {annotation})
+        else:
+            mark = "[]" if get_origin(annotation) in (list, tuple, set) else ""
+            for part in get_args(annotation):
+                yield from leaves(part, where + mark, seen)
+
+    places: set[str] = set()
+    for dependant in _dependants(route.route.dependant):
+        for part, parameters in (
+            ("path", dependant.path_params),
+            ("query", dependant.query_params),
+            ("json", dependant.body_params),
+        ):
+            for parameter in parameters:
+                annotation = parameter.field_info.annotation
+                alone = part == "json" and len(dependant.body_params) == 1
+                where = (
+                    part if alone and isinstance(annotation, type) else f"{part}.{parameter.alias}"
+                )
+                places.update(leaves(annotation, where, frozenset()))
+    return places
+
+
+def _free(annotation: Any, seen: frozenset[type] = frozenset()) -> bool:
+    """Whether a value of this type can have keys nobody declared."""
+    if annotation is Any or annotation is dict or get_origin(annotation) in (dict, Mapping):
         return True
     if isinstance(annotation, type) and issubclass(annotation, BaseModel):
-        if annotation in seen:
-            return False
-        seen.add(annotation)
-        return any(_uuids_in(f.annotation, seen) for f in annotation.model_fields.values())
-    return any(_uuids_in(part, seen) for part in typing.get_args(annotation))
+        return annotation not in seen and any(
+            _free(field.annotation, seen | {annotation})
+            for field in annotation.model_fields.values()
+        )
+    return any(_free(part, seen) for part in get_args(annotation))
 
 
-def _parameters(dependant: Any) -> Iterator[Any]:
-    yield from dependant.query_params
-    yield from dependant.body_params
-    for sub in dependant.dependencies:
-        yield from _parameters(sub)
-
-
-def _takes_a_uuid(route: Route) -> bool:
-    """In the path, the query or the body, as far as the endpoint declares them."""
+def _takes_free_json(route: Route) -> bool:
+    """A body read from the request, or with a ``dict`` in it: types say nothing."""
     dependant = route.route.dependant
-    declared = [*dependant.path_params, *_parameters(dependant)]
-    return any(_uuids_in(parameter.field_info.annotation, set()) for parameter in declared)
+    read = route.method != "GET" and dependant.request_param_name and not dependant.body_params
+    return bool(read) or any(
+        _free(parameter.field_info.annotation)
+        for one in _dependants(dependant)
+        for parameter in one.body_params
+    )
 
 
 def _shipped_names() -> set[str]:
@@ -174,11 +225,18 @@ def test_every_module_route_is_attacked() -> None:
                 " when it takes none; isolation_kit.py says what each needs."
             )
             continue
-        excused = [spec for spec in specs if isinstance(spec, NoIds)]
-        if excused and ("{" in route.paths[0] or _takes_a_uuid(route)):
+        takes_an_id = bool(_declared(route)) or any(spec.holds for spec in specs)
+        if any(isinstance(spec, NoIds) for spec in specs) and (
+            "{" in route.paths[0] or takes_an_id
+        ):
             problems.append(f"{name}: NoIds, but the route takes an id: it needs an Attack")
-        if any(isinstance(spec, SharedNames) for spec in specs) and _takes_a_uuid(route):
+        if any(isinstance(spec, SharedNames) for spec in specs) and takes_an_id:
             problems.append(f"{name}: SharedNames, but the route takes an id: it needs an Attack")
+        if _takes_free_json(route) and all(spec.holds is None for spec in specs):
+            problems.append(
+                f"{name}: the body is free-form: state on its entry where it can hold ids,"
+                ' as holds=("json.report_id",), or holds=() when it can hold none'
+            )
         if service_accounts_allowed(route.endpoint) and not any(
             isinstance(spec, Attack) and spec.account for spec in specs
         ):
@@ -213,6 +271,52 @@ def test_every_submittable_record_type_is_attacked() -> None:
     )
 
 
+#: The kernel's own jobs that take something from their message.
+KERNEL_JOBS = (
+    IdlessJob(drop_custom_field_index, "takes the names of a record type and a field"),
+    IdlessJob(
+        clear_custom_field_values,
+        "takes names, and a position in the company's own records to go on from",
+    ),
+)
+
+
+def _jobs(module: str) -> list[Job | IdlessJob]:
+    return list(getattr(_attacks(module), "JOBS", []))
+
+
+def _worker_functions() -> set[Callable[..., Any]]:
+    """Every job and event handler in the module and worker packages.
+
+    ``@scheduled`` ones aside: the scheduler's messages name no record.
+    """
+    packages = ["erp_worker"]
+    for module in discover_modules().values():
+        packages.append(type(module).__module__.split(".")[0])
+    found: set[Callable[..., Any]] = set()
+    for package in packages:
+        for info in pkgutil.walk_packages(importlib.import_module(package).__path__, f"{package}."):
+            if info.name.endswith("__main__"):
+                continue
+            for value in vars(importlib.import_module(info.name)).values():
+                if (
+                    hasattr(value, "__job_spec__") or hasattr(value, HANDLER_SPEC_ATTRIBUTE)
+                ) and not hasattr(value, "__schedule_spec__"):
+                    found.add(value)
+    return found
+
+
+def test_every_worker_job_is_attacked() -> None:
+    listed = {job.handler for module in ATTACKED for job in _jobs(module)}
+    listed |= {job.handler for job in KERNEL_JOBS}
+    missing = sorted(f"{fn.__module__}.{fn.__name__}" for fn in _worker_functions() - listed)
+    assert not missing, (
+        "no attack sends these jobs another company's record. Add a Job to JOBS in the"
+        " module's modules/<module>/tests/<module>_attacks.py, or an IdlessJob with the"
+        f" reason when the message names none: {missing}"
+    )
+
+
 # -- The attacks ----------------------------------------------------------------
 
 
@@ -227,18 +331,23 @@ async def world() -> AsyncIterator[World]:
         settings = s3_settings_from_env()
         if settings.endpoint_url and settings.bucket:
             ensure_bucket(get_s3_client(settings), settings.bucket)
+        for module in ATTACKED:
+            for target, name, value in getattr(_attacks(module), "PATCHES", ()):
+                patch.setattr(target, name, value)
         admin = await asyncpg.connect(ADMIN_DSN)
-        companies = []
+        companies: list[Company] = []
+        made = None
         try:
-            for tag in ("A", "B"):
-                companies.append(
-                    await make_company(admin, tag, sorted(load_repo_manifests(MODULES)))
-                )
+            modules = sorted(load_repo_manifests(MODULES))
+            companies.append(await make_company(admin, "A", modules))
+            # The same administrator: a check of the user hides nothing.
+            companies.append(await make_company(admin, "B", modules, companies[0].user_id))
             _forget_caches()
-            yield World(companies[0], companies[1], await Rows.of(admin), admin)
+            made = World(companies[0], companies[1], await Rows.of(admin), admin)
+            yield made
         finally:
             await close_pool()
-            await drop_companies(admin, companies)
+            await drop_companies(admin, [*companies, *(made.others if made else [])])
             await admin.close()
             _forget_caches()
 
@@ -313,6 +422,51 @@ def _failure(route: str) -> str:
     return f"{route}: could not be attacked:\n{traceback.format_exc(limit=-4)}"
 
 
+def _known() -> list[Known]:
+    return [
+        spec.known
+        for module in ATTACKED
+        for spec, _route in _specs(module)
+        if isinstance(spec, Attack) and spec.known
+    ]
+
+
+async def _links_to_b(world: World) -> list[str]:
+    """``held_by_a``, but for the rows the known holes leave."""
+    known = [one.problem for one in _known()]
+    return [
+        problem
+        for problem in await held_by_a(world, _kept())
+        if not any(re.search(pattern, problem) for pattern in known)
+    ]
+
+
+def _never_sent(world: World, module: str) -> list[str]:
+    """Ids the routes take that no attack of the module put in a request."""
+    problems = []
+    specs: dict[str, list[tuple[Entry, Route]]] = {}
+    for spec, route in _specs(module):
+        specs.setdefault(route.keys[-1], []).append((spec, route))
+    for name, entries in specs.items():
+        route = entries[0][1]
+        needed = _declared(route).union(*(spec.holds or () for spec, _ in entries))
+        sent = set().union(*(world.places.get(spec.route, set()) for spec, _ in entries))
+        if needed - sent:
+            problems.append(f"{name}: no attack sends {sorted(needed - sent)}")
+    return problems
+
+
+async def _others_add(world: World, module: str) -> list[str]:
+    """A third company of the same administrator makes what the module's attacks make."""
+    company = await make_company(
+        world.admin, "C", sorted(load_repo_manifests(MODULES)), world.a.user_id
+    )
+    world.others.append(company)
+    routes = [(spec.route, spec.prepare) for spec, _ in _specs(module) if spec.prepare]
+    documents = getattr(_attacks(module), "DOCUMENTS", [])
+    return await add_records(company, routes, documents)
+
+
 @pytest.mark.db
 @pytest.mark.asyncio(loop_scope="module")
 @pytest.mark.parametrize("module", ATTACKED)
@@ -320,6 +474,7 @@ async def test_the_routes_of_a_module_hold_against_another_company(
     world: World, module: str
 ) -> None:
     problems: list[str] = []
+    first_read = len(world.reads)
     for spec, route in _specs(module):
         aliases = [key for key in route.keys if key != spec.route]
         prepare = spec.prepare
@@ -328,19 +483,45 @@ async def test_the_routes_of_a_module_hold_against_another_company(
         attackers = [world]
         if isinstance(spec, Attack) and spec.account:
             attackers.append(await _as_service_account(world, dict(spec.account)))
+        found: list[str] = []
         for attacker in attackers:
             try:
-                problems += await run_attack(
+                found += await run_attack(
                     attacker,
                     spec.route,
                     prepare,
                     spec.status,
                     aliases=aliases,
                     done=None if isinstance(spec, SharedNames) else spec.done,
+                    keeps=_kept(),
                 )
             except Exception:  # noqa: BLE001 - one broken preparation hides no other route
-                problems.append(_failure(spec.route))
-    problems += await held_by_a(world, _kept())
+                found.append(_failure(spec.route))
+        known = spec.known if isinstance(spec, Attack) else None
+        problems += without_known(found, known, spec.route)
+    problems += _never_sent(world, module)
+
+    async def add() -> list[str]:
+        return await _others_add(world, module)
+
+    if world.reads[first_read:]:
+        problems += await unaffected_by(world.reads[first_read:], add)
+    problems += await _links_to_b(world)
+    assert not problems, "\n\n".join(problems)
+
+
+@pytest.mark.db
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize("module", [name for name in ATTACKED if _jobs(name)])
+async def test_the_jobs_of_a_module_hold_against_another_company(world: World, module: str) -> None:
+    problems: list[str] = []
+    for job in _jobs(module):
+        if isinstance(job, Job):
+            try:
+                problems += await run_job_attack(world, job)
+            except Exception:  # noqa: BLE001 - one broken preparation hides no other job
+                problems.append(_failure(f"job {job.handler.__name__}"))
+    problems += await _links_to_b(world)
     assert not problems, "\n\n".join(problems)
 
 
@@ -369,5 +550,5 @@ async def test_submit_cancel_and_amend_hold_against_another_company(
             problems += await run_attack(world, route, prepare, SUCCESS)
         except Exception:  # noqa: BLE001 - one broken step hides no other
             problems.append(_failure(route))
-    problems += await held_by_a(world, _kept())
+    problems += await _links_to_b(world)
     assert not problems, "\n\n".join(problems)
