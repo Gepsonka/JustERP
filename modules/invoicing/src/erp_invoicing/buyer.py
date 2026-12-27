@@ -130,12 +130,11 @@ class _Request:
 async def follow_party(
     doc: dict[str, Any], ctx: Any, *, kind: InvoiceKind, stored: Mapping[str, Any] | None
 ) -> None:
-    """Keep the party's details with the party of a new (``stored`` None) or changed draft."""
-    if ctx.amended_from is not None:  # The details of the original stay.
-        return
-    # An empty field of a new draft is one that nobody filled in, as everywhere.
-    emptied = ctx.emptied_fields if stored is not None else frozenset()
-    request = _Request(doc, stored or {}, ctx.sent_fields, emptied)
+    """Keep the party's details with the party of a new (``stored`` None) or changed draft.
+
+    An amendment names no field, so it keeps the details of the original.
+    """
+    request = _Request(doc, stored or {}, ctx.sent_fields, ctx.emptied_fields)
     id_field = kind.party_id_field
     parsed = _parsed_id(doc.get(id_field))
     if parsed is not None:  # One spelling, so that the record is found by its id.

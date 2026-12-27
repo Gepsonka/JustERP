@@ -22,6 +22,7 @@ from erp_core.testing import clear_module_enabled_cache
 from invoicing_helpers import (
     api_request,
     app_for,
+    cancel_doc,
     connect_admin,
     create_doc,
     patch_doc,
@@ -389,6 +390,25 @@ async def _switch_off(tenant_id: UUID, modules: Sequence[str]) -> None:
         await admin.close()
     invalidate_feature_cache(str(tenant_id))
     clear_module_enabled_cache()
+
+
+async def test_an_amendment_keeps_the_details_of_the_original(world: dict[str, Any]) -> None:
+    app = world["app"]
+    bare = await create_doc(app, CUSTOMER, {"customer_name": "Bare"})
+    invoice = await _invoice(app, bare)
+    submitted = await submit_doc(app, SALES, invoice)
+    await create_doc(app, ADDRESS, {"customer": bare["id"], "address_line1": "x", "city": "New"})
+    cancelled = await cancel_doc(app, SALES, submitted.json())
+
+    amended = await api_request(
+        app,
+        "POST",
+        f"/api/v1/resource/{SALES}/{invoice['id']}/actions/amend",
+        json={"version": cancelled.json()["version"]},
+    )
+
+    assert amended.status_code == 200, amended.text
+    assert _party(amended.json()) == _party(invoice)
 
 
 async def test_a_too_long_address_names_the_field(world: dict[str, Any]) -> None:
