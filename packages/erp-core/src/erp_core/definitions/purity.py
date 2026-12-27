@@ -20,9 +20,12 @@ __all__ = ["DEFINITIONS_PACKAGE", "impurities"]
 
 DEFINITIONS_PACKAGE: Final = "erp_core.definitions"
 _COLUMN_MODULE: Final = f"{DEFINITIONS_PACKAGE}.column"
+#: What a class of a definition file is.
+_BASES: Final = ("Entity", "Table", "EntityPatch")
 
 #: Expressions that only combine what the file holds. A set is not among them:
-#: its order differs from process to process.
+#: its order differs from process to process. Nor is a generator, which says
+#: nothing but its address when it lands in a text.
 _PLAIN: Final = (
     ast.Constant,
     ast.List,
@@ -34,7 +37,6 @@ _PLAIN: Final = (
     ast.keyword,
     ast.ListComp,
     ast.DictComp,
-    ast.GeneratorExp,
     ast.UnaryOp,
     ast.USub,
     ast.expr_context,
@@ -46,6 +48,7 @@ _NAMES_OF_STATEMENTS: Final = {
     ast.While: "a loop statement",
     ast.FunctionDef: "a function",
     ast.AsyncFunctionDef: "a function",
+    ast.AnnAssign: "an annotation",
     ast.Import: "'import' (write 'from erp_core.definitions import ...')",
     ast.Try: "'try'",
     ast.With: "'with'",
@@ -63,13 +66,19 @@ class _File:
 
     #: Definition classes and helpers: the only things that may be called.
     callable: set[str] = field(default_factory=set)
+    #: Those of them that a class of the file can be based on.
+    bases: set[str] = field(default_factory=set)
     #: Imported modules whose attributes may be called (``column``).
     modules: set[str] = field(default_factory=set)
     #: Everything else that has a name.
     values: set[str] = field(default_factory=set)
 
     def check(self, tree: ast.Module) -> Iterator[tuple[int, str]]:
+        yield from _repeated_names(tree.body)
         for statement in tree.body:
+            for name in _names_given(statement):
+                if name.startswith("__"):
+                    yield statement.lineno, f"{name!r} belongs to Python"
             if isinstance(statement, ast.ImportFrom):
                 yield from self._import(statement)
             elif isinstance(statement, ast.ClassDef):
@@ -82,6 +91,9 @@ class _File:
         if "*" in names:
             yield statement.lineno, "import each name, not '*'"
         elif statement.level == 1 and statement.module and "." not in statement.module:
+            for alias in statement.names:
+                if alias.name.startswith("_"):
+                    yield statement.lineno, f"{alias.name!r} is private"
             self.values.update(names)
         elif statement.level == 0 and statement.module == "__future__":
             pass
@@ -105,19 +117,24 @@ class _File:
                 self.modules.add(name)
             else:
                 self.callable.add(name)
+                if alias.name in _BASES:
+                    self.bases.add(name)
 
     def _class(self, statement: ast.ClassDef) -> Iterator[tuple[int, str]]:
         if statement.decorator_list or statement.keywords or statement.type_params:
             yield statement.lineno, "a definition class has a base class and nothing else"
-        for base in statement.bases:
-            if not isinstance(base, ast.Name) or base.id not in self.callable:
-                yield base.lineno, "the base class must come from the definitions package"
+        bases = [base.id if isinstance(base, ast.Name) else "" for base in statement.bases]
+        if len(bases) != 1 or bases[0] not in self.bases:
+            yield (
+                statement.lineno,
+                "a definition class has one base class, Entity, Table or EntityPatch",
+            )
+        yield from _repeated_names(statement.body)
         own: set[str] = set()
         for part in statement.body:
-            if isinstance(part, ast.Assign):
-                for target in part.targets:
-                    if isinstance(target, ast.Name) and target.id in own:
-                        yield part.lineno, f"{target.id!r} is assigned twice"
+            for name in _names_given(part):
+                if name.startswith("_"):
+                    yield part.lineno, f"{name!r}: a name in a class cannot start with '_'"
             yield from self._assignment(part, own)
         self.values.add(statement.name)
 
@@ -141,7 +158,7 @@ class _File:
             yield from self._name(node, names)
             return
         if isinstance(node, ast.Attribute):
-            yield from self._attribute(node, names)
+            yield from self._attribute(node)
             return
         if isinstance(node, ast.Call):
             yield from self._call(node, names)
@@ -150,7 +167,7 @@ class _File:
             yield from self._expression(node.left, names)
             yield from self._expression(node.right, names)
             return
-        if isinstance(node, ast.ListComp | ast.DictComp | ast.GeneratorExp):
+        if isinstance(node, ast.ListComp | ast.DictComp):
             yield from self._comprehension(node, names)
             return
         if isinstance(node, ast.Dict):
@@ -168,13 +185,12 @@ class _File:
         origin = "a builtin" if hasattr(builtins, node.id) else "not known"
         yield node.lineno, f"{node.id!r} is {origin}; use what the file imports or writes itself"
 
-    def _attribute(self, node: ast.Attribute, names: set[str]) -> Iterator[tuple[int, str]]:
+    def _attribute(self, node: ast.Attribute) -> Iterator[tuple[int, str]]:
+        """Only modules have attributes: those of a field know the path of the file."""
         if node.attr.startswith("_"):
             yield node.lineno, f"{node.attr!r} is private"
-        if not isinstance(node.value, ast.Name):
-            yield node.lineno, "only an attribute of an imported or written name is possible"
-        elif node.value.id not in self.modules:
-            yield from self._name(node.value, names)
+        if not isinstance(node.value, ast.Name) or node.value.id not in self.modules:
+            yield node.lineno, f"only 'column' has attributes, not {ast.unparse(node.value)}"
 
     def _call(self, node: ast.Call, names: set[str]) -> Iterator[tuple[int, str]]:
         called = node.func
@@ -191,7 +207,7 @@ class _File:
             yield from self._expression(argument, names)
 
     def _comprehension(
-        self, node: ast.ListComp | ast.DictComp | ast.GeneratorExp, names: set[str]
+        self, node: ast.ListComp | ast.DictComp, names: set[str]
     ) -> Iterator[tuple[int, str]]:
         inner = set(names)
         for generator in node.generators:
@@ -202,6 +218,27 @@ class _File:
         results = [node.key, node.value] if isinstance(node, ast.DictComp) else [node.elt]
         for result in results:
             yield from self._expression(result, inner)
+
+
+def _names_given(statement: ast.stmt) -> list[str]:
+    """The names that a statement binds."""
+    if isinstance(statement, ast.ImportFrom):
+        return [alias.asname or alias.name for alias in statement.names]
+    if isinstance(statement, ast.ClassDef):
+        return [statement.name]
+    if isinstance(statement, ast.Assign):
+        return [target.id for target in statement.targets if isinstance(target, ast.Name)]
+    return []
+
+
+def _repeated_names(body: list[ast.stmt]) -> Iterator[tuple[int, str]]:
+    """The first of two things with one name would vanish without a word."""
+    seen: set[str] = set()
+    for statement in body:
+        for name in _names_given(statement):
+            if name in seen:
+                yield statement.lineno, f"{name!r} is assigned twice"
+            seen.add(name)
 
 
 def _is_docstring(statement: ast.stmt) -> bool:

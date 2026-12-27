@@ -26,10 +26,11 @@ from pathlib import Path
 from types import CodeType, ModuleType
 from typing import Final, override
 
-from erp_core.definitions.classes import Declared
+from erp_core.definitions.classes import LINES, Declared, Lines
 from erp_core.definitions.entity import Entity, EntityDefinition
 from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.model import Definition
+from erp_core.definitions.parts import Origin, origin_of
 from erp_core.definitions.patch import EntityPatch, EntityPatchDefinition
 from erp_core.definitions.purity import impurities
 from erp_core.definitions.table import Table, TableDefinition
@@ -45,6 +46,7 @@ __all__ = [
     "kernel_folders",
     "load_definitions",
     "module_folders",
+    "read_source",
 ]
 
 type _Class = type[Entity | Table | EntityPatch]
@@ -180,14 +182,29 @@ def _check_names(module: str, found: Definitions) -> None:
         seen[key] = source
 
 
+def read_source(text: str) -> Definition:
+    """The one definition that the ``text`` of a file describes; nothing is written."""
+    package = f"_erp_definitions_{next(_counter)}"
+    file = Path("<source>") / "definition.py"
+    found = _classes_of(package, {f"{package}.definition": _checked(text, str(file))}, file.parent)
+    if len(found) != 1:
+        raise DefinitionError(f"{file}: must have one definition, not {len(found)}")
+    definition: Definition = found[0]._declared.definition  # noqa: SLF001 one package
+    return definition
+
+
 # -- Running the files ---------------------------------------------------------
 def _run(folder: Path, files: Sequence[Path]) -> list[_Class]:
     """Run the files under a package name of their own; their classes, file by file."""
     package = f"_erp_definitions_{next(_counter)}"
-    codes = {f"{package}.{path.stem}": _compiled(path) for path in files}
+    checked = {f"{package}.{path.stem}": _checked(_text_of(path), str(path)) for path in files}
+    return _classes_of(package, checked, folder)
+
+
+def _classes_of(package: str, files: dict[str, _Checked], folder: Path) -> list[_Class]:
     classes: list[_Class] = []
-    with _importable(package, folder, codes):
-        for name in codes:
+    with _importable(package, files):
+        for name in files:
             module = _import(name, folder)
             classes += [
                 value
@@ -199,16 +216,99 @@ def _run(folder: Path, files: Sequence[Path]) -> list[_Class]:
     return classes
 
 
-def _compiled(path: Path) -> CodeType:
+@dataclass(frozen=True, slots=True)
+class _Checked:
+    """A file that only describes, ready to run."""
+
+    code: CodeType
+    lines: Lines
+
+
+def _text_of(path: Path) -> str:
     try:
-        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
-    except (SyntaxError, ValueError) as error:
+        return path.read_text(encoding="utf-8")
+    except ValueError as error:
+        raise DefinitionError(f"{path}:1: not valid Python: {error}") from error
+
+
+def _checked(text: str, file: str) -> _Checked:
+    """Check and compile the ``text`` of ``file``."""
+    try:
+        tree = ast.parse(text, filename=file)
+        problems = impurities(tree)
+        lines = _lines(tree)
+        # Docstrings describe tables, so they stay even with `python -OO`.
+        guarded = ast.fix_missing_locations(_PlainTexts().visit(tree))
+        code = compile(guarded, file, "exec", dont_inherit=True, optimize=0)
+    except (SyntaxError, ValueError, RecursionError, MemoryError) as error:
         line = getattr(error, "lineno", None) or 1
-        raise DefinitionError(f"{path}:{line}: not valid Python: {error}") from error
-    if problems := impurities(tree):
-        raise DefinitionError("\n".join(f"{path}:{line}: {message}" for line, message in problems))
-    # Docstrings describe tables, so they stay even with `python -OO`.
-    return compile(tree, str(path), "exec", dont_inherit=True, optimize=0)
+        raise DefinitionError(f"{file}:{line}: not valid Python: {error}") from error
+    if problems:
+        raise DefinitionError("\n".join(f"{file}:{line}: {message}" for line, message in problems))
+    return _Checked(code, lines)
+
+
+def _lines(tree: ast.Module) -> Lines:
+    """Where the attributes of the classes are, and each of their checks and indexes."""
+    lines: dict[tuple[str | int, ...], int] = {}
+    attributes = (
+        (owner.name, target.id, statement)
+        for owner in tree.body
+        if isinstance(owner, ast.ClassDef)
+        for statement in owner.body
+        if isinstance(statement, ast.Assign)
+        for target in statement.targets
+        if isinstance(target, ast.Name)
+    )
+    for owner, name, statement in attributes:
+        lines[owner, name] = statement.lineno
+        for index, line in enumerate(_entry_lines(statement.value)):
+            lines[owner, name, index] = line
+    return lines
+
+
+def _entry_lines(value: ast.expr) -> list[int]:
+    """The lines of the entries of a list or a dict, if each entry is written there."""
+    entries: Sequence[ast.expr | None] = ()
+    if isinstance(value, ast.Dict):
+        entries = value.keys
+    elif isinstance(value, ast.List):
+        entries = value.elts
+    written = [entry for entry in entries if isinstance(entry, ast.Constant | ast.Call)]
+    # With `*SHARED` the positions are not those of the list.
+    return [entry.lineno for entry in written] if len(written) == len(entries) else []
+
+
+class _PlainTexts(ast.NodeTransformer):
+    """Lets an f-string hold only plain values.
+
+    Everything else, such as a class or a list of fields, has a text that can
+    differ from process to process.
+    """
+
+    @override
+    def visit_FormattedValue(self, node: ast.FormattedValue) -> ast.AST:
+        self.generic_visit(node)
+        check = ast.Name(_PLAIN, ast.Load())
+        node.value = ast.copy_location(ast.Call(check, [node.value], []), node.value)
+        return node
+
+
+#: The global name of :func:`_plain`, which no file can use itself.
+_PLAIN: Final = "__plain__"
+
+
+def _plain(value: object) -> object:
+    if not isinstance(value, str | int | float):
+        raise DefinitionError(
+            f"{_caller_line()}: only text and numbers are possible in an f-string,"
+            f" not a {type(value).__name__}"
+        )
+    return value
+
+
+def _caller_line() -> Origin:
+    return origin_of(sys._getframe(2))  # noqa: SLF001 the line that is running
 
 
 def _import(name: str, folder: Path) -> ModuleType:
@@ -233,36 +333,39 @@ def _line_in(folder: Path, error: BaseException) -> str:
 
 
 @contextmanager
-def _importable(package: str, folder: Path, codes: dict[str, CodeType]) -> Iterator[None]:
+def _importable(package: str, files: dict[str, _Checked]) -> Iterator[None]:
     """Let the files import each other (``from .customer import ...``) while they run."""
     parent = ModuleType(package)
-    parent.__path__ = [str(folder)]
-    finder = _Finder(codes)
+    # Without a path: Python's own finder would run what is in a subfolder, unchecked.
+    parent.__path__ = []
+    finder = _Finder(files)
     sys.modules[package] = parent
     sys.meta_path.insert(0, finder)
     try:
         yield
     finally:
         sys.meta_path.remove(finder)
-        for name in (package, *codes):
+        for name in (package, *files):
             sys.modules.pop(name, None)
 
 
 class _Finder(MetaPathFinder, Loader):
     """Finds the files of one folder, already checked and compiled.
 
-    Python's own finder would take them from ``__pycache__``, unchecked.
+    It is asked first, so that nothing else on this machine can answer for them.
     """
 
-    def __init__(self, codes: dict[str, CodeType]) -> None:
-        self._codes = codes
+    def __init__(self, files: dict[str, _Checked]) -> None:
+        self._files = files
 
     @override
     def find_spec(
         self, fullname: str, path: Sequence[str] | None, target: ModuleType | None = None
     ) -> ModuleSpec | None:
-        return ModuleSpec(fullname, self) if fullname in self._codes else None
+        return ModuleSpec(fullname, self) if fullname in self._files else None
 
     @override
     def exec_module(self, module: ModuleType) -> None:
-        exec(self._codes[module.__name__], vars(module))  # noqa: S102 checked by impurities()
+        file = self._files[module.__name__]
+        vars(module).update({LINES: file.lines, _PLAIN: _plain})
+        exec(file.code, vars(module))  # noqa: S102 checked by impurities()

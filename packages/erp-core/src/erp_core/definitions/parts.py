@@ -42,7 +42,7 @@ class Origin:
         return f"{self.file}:{self.line}"
 
 
-@dataclass(frozen=True, slots=True, init=False)
+@dataclass(frozen=True, slots=True, init=False, repr=False)
 class Part:
     """A field or column of a definition. Immutable, so several classes may share one.
 
@@ -75,6 +75,11 @@ class Part:
         options = {key: value for key, value in data.items() if key in nested}
         own = {key: value for key, value in data.items() if key not in nested}
         self._set("", {**own, **({"options": options} if options else {})}, origin)
+
+    @override
+    def __repr__(self) -> str:
+        # Without the origin: that is a path on this machine.
+        return f"{type(self).__name__}({self.text})"
 
     def _set(self, name: str, data: Mapping[str, Any], origin: Origin) -> None:
         object.__setattr__(self, "text", frozen_text(data, origin))
@@ -145,7 +150,7 @@ def frozen_text(data: Mapping[str, Any], origin: Origin | None = None) -> str:
     """The data as text, so that a list passed in cannot be changed later."""
     try:
         return json.dumps(data, ensure_ascii=False)
-    except TypeError as error:
+    except (TypeError, ValueError, RecursionError) as error:
         where = origin or _caller()
         raise DefinitionError(f"{where}: only plain values are possible: {error}") from error
 

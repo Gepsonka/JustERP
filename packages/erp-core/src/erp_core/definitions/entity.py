@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import keyword
 import re
+from collections.abc import Mapping
 from functools import cache
 from typing import Annotated, Any, ClassVar, Required, override
 
@@ -10,10 +12,24 @@ from pydantic import Field as Rule
 
 from erp_core.definitions.classes import Declared, class_options, read_class
 from erp_core.definitions.column import COLUMN_TYPES, Column
+from erp_core.definitions.contradictions import (
+    repeated_names,
+    unfit_defaults,
+    unknown_fields,
+)
 from erp_core.definitions.fields import FIELD_TYPES, Field
 from erp_core.definitions.index import Index
-from erp_core.definitions.model import Definition, closed
-from erp_core.definitions.options import CheckData, IndexData, Ledger, Naming, TableName, Tree
+from erp_core.definitions.model import Definition, Problem, closed
+from erp_core.definitions.options import (
+    MAX_LABEL,
+    MAX_PARTS,
+    CheckData,
+    IndexData,
+    Ledger,
+    Naming,
+    TableName,
+    Tree,
+)
 from erp_core.definitions.parts import list_of
 
 __all__ = ["Entity", "EntityDefinition", "derived_entity_label"]
@@ -47,7 +63,11 @@ class Entity:
     label: ClassVar[
         Annotated[
             str,
-            Rule(pattern=r"\S", description="Derived from the name of the class when left out"),
+            Rule(
+                pattern=r"\S",
+                max_length=MAX_LABEL,
+                description="Derived from the name of the class when left out",
+            ),
         ]
     ]
     module: ClassVar[
@@ -146,6 +166,24 @@ class EntityDefinition(Definition):
 
     @classmethod
     @override
+    def contradictions(cls, data: Mapping[str, Any]) -> list[Problem]:
+        parts = ("fields", "internal_columns")
+        name = data["entity"]
+        return [
+            *(
+                [Problem(("entity",), f"{name!r} is a word of Python")]
+                if keyword.iskeyword(name)
+                else []
+            ),
+            *repeated_names(data, *parts),
+            *repeated_names(data, "checks"),
+            *repeated_names(data, "indexes"),
+            *unfit_defaults(data, *parts),
+            *unknown_fields(data),
+        ]
+
+    @classmethod
+    @override
     @cache
     def schema(cls) -> type:
         options = {
@@ -155,19 +193,22 @@ class EntityDefinition(Definition):
             "EntityDefinition",
             {
                 "entity": Required[
-                    Annotated[str, Rule(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$", max_length=63)]
+                    Annotated[str, Rule(pattern=r"^[A-Za-z][A-Za-z0-9_]*$", max_length=63)]
                 ],
                 **options,
                 **{key: Required[options[key]] for key in ("module", "table", "label")},
-                "fields": Required[list_of(FIELD_TYPES.values())],
+                "fields": Required[
+                    Annotated[list_of(FIELD_TYPES.values()), Rule(max_length=MAX_PARTS)]
+                ],
                 "internal_columns": Annotated[
                     list_of(COLUMN_TYPES.values()),
                     Rule(
+                        max_length=MAX_PARTS,
                         description="Columns of the table that no user sees and only the"
-                        " module's own code uses"
+                        " module's own code uses",
                     ),
                 ],
-                "checks": list[CheckData],
-                "indexes": list[IndexData],
+                "checks": Annotated[list[CheckData], Rule(max_length=MAX_PARTS)],
+                "indexes": Annotated[list[IndexData], Rule(max_length=MAX_PARTS)],
             },
         )

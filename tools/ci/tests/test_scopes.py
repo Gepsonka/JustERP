@@ -103,6 +103,7 @@ def test_migrations_and_modules_run_db() -> None:
     assert "mcp" not in selected
     assert "mcp" in run("modules/crm/metadata/entities/customer.yaml")
     assert "mcp" in run("modules/webhooks/src/erp_webhooks/definitions/delivery_log.py")
+    assert "mcp" in run("modules/crm/backend/src/erp_crm/definitions/customer.py")
 
 
 def test_the_mcp_server_runs_db() -> None:
@@ -680,9 +681,10 @@ MODULES_BEFORE = {
 }
 
 
-def test_a_ledger_is_found_in_both_kinds_of_definitions(tmp_path: Path) -> None:
+@pytest.mark.parametrize("package", ["src", "backend/src"])
+def test_a_ledger_is_found_in_both_kinds_of_definitions(tmp_path: Path, package: str) -> None:
     old = tmp_path / "old/metadata/entities/entry.yaml"
-    new = tmp_path / "new/src/erp_new/definitions/entry.py"
+    new = tmp_path / "new" / package / "erp_new/definitions/entry.py"
     plain = tmp_path / "plain/src/erp_plain/definitions/note.py"
     for path, text in (
         (old, "entity: Entry\nledger:\n  x: 1\n"),

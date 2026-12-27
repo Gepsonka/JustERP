@@ -12,8 +12,24 @@ from typing import Any, Final, get_args, get_type_hints
 from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.model import Definition, Problem, suggestion
 from erp_core.definitions.parts import Origin, Part, origin_of
+from erp_core.definitions.plain import readable
 
-__all__ = ["Body", "Declared", "attribute_name", "class_options", "read_class"]
+__all__ = [
+    "LINES",
+    "Body",
+    "Declared",
+    "Lines",
+    "attribute_name",
+    "class_options",
+    "read_class",
+]
+
+#: Lines of a file by what stands there: ``("Task", "title")`` is an attribute of
+#: the class ``Task``, ``("Task", "indexes", 0)`` its first index.
+type Lines = Mapping[tuple[str | int, ...], int]
+
+#: The global name under which the loader gives a file its :data:`Lines`.
+LINES: Final = "__lines__"
 
 #: Lower-case names of the authoring API that a class body may still need after a field.
 _AUTHORING_NAMES: Final = frozenset({"column", "descending", "expression"})
@@ -62,6 +78,7 @@ class Body:
 
     owner: type
     origin: Origin
+    lines: Lines
     options: dict[str, Any] = field(default_factory=dict)
     parts: list[Part] = field(default_factory=list)
 
@@ -74,16 +91,32 @@ class Body:
         text = inspect.cleandoc(self.owner.__doc__ or "")
         return " ".join(text.partition("\n\n")[0].split()).removesuffix(".") or None
 
+    def line_of(self, *place: str | int) -> Origin:
+        """Where an attribute of the class, or an entry of it, is written."""
+        line = self.lines.get((self.owner.__name__, *place))
+        return self.origin if line is None else Origin(self.origin.file, line)
+
     def locate(self, problem: Problem, lists: Mapping[str, list[Part]]) -> str:
         """Where a problem is written; ``lists`` says which parts are under which key."""
-        path = [str(step) for step in problem.path]
-        if len(path) > 1 and path[0] in lists:
-            part = lists[path[0]][int(path[1])]
-            start = f"{part.origin}: {self.owner.__name__}.{part.name}"
-            path = [step for step in path[2:] if step != "options"]
-        else:
-            start = f"{self.origin}: {self.owner.__name__}"
-        return ": ".join([start, ".".join(path)] if path else [start])
+        owner = self.owner.__name__
+        match problem.path:
+            case (str() as key, int() as index, *rest) if key in lists:
+                part = lists[key][index]
+                start = f"{part.origin}: {owner}.{part.name}"
+                rest = [step for step in rest if step != "options"]
+            case ("checks" | "indexes" as key, int() as index, *rest):
+                start = f"{self.line_of(key, index)}: {owner}.{key}: {self._entry(key, index)}"
+            case (str() as key, *_) as rest:
+                start = f"{self.line_of(key)}: {owner}"
+            case rest:
+                start = f"{self.origin}: {owner}"
+        return ": ".join([start, ".".join(map(str, rest))] if rest else [start])
+
+    def _entry(self, key: str, index: int) -> str:
+        """The name of a check or an index; its number when it has none."""
+        entry = list(self.options[key])[index]
+        name = entry if isinstance(entry, str) else getattr(entry, "name", None)
+        return str(index) if name is None else readable(name)[1:-1]
 
 
 def read_class(owner: type, base: type, *accepts: type[Part]) -> Body:
@@ -91,15 +124,16 @@ def read_class(owner: type, base: type, *accepts: type[Part]) -> Body:
 
     Each part gets the name of its attribute, also on the class itself.
     """
-    body = Body(owner, _class_statement())
+    origin, lines = _class_statement()
+    body = Body(owner, origin, lines)
     where = f"{body.origin}: {owner.__name__}"
     if owner.__bases__ != (base,):
         raise DefinitionError(f"{where}: must be a subclass of {base.__name__} and nothing else")
     known = class_options(base)
     problems: list[str] = []
     for attribute, value in list(vars(owner).items()):
-        if attribute.startswith("_"):
-            continue
+        if attribute.startswith("_") and not isinstance(value, Part):
+            continue  # what Python gives every class; the loader refuses all others
         if isinstance(value, Part):
             if problem := _misplaced(attribute, value, known, accepts):
                 problems.append(f"{value.origin}: {owner.__name__}.{attribute}: {problem}")
@@ -110,15 +144,27 @@ def read_class(owner: type, base: type, *accepts: type[Part]) -> Body:
         elif attribute in known:
             body.options[attribute] = value
         else:
-            problems.append(f"{where}: {attribute}: unknown option{suggestion(attribute, known)}")
+            here = f"{body.line_of(attribute)}: {owner.__name__}"
+            problems.append(f"{here}: {attribute}: {_no_option(attribute, value, known)}")
     if problems:
         raise DefinitionError("\n".join(problems))
     return body
 
 
+def _no_option(attribute: str, value: object, known: Mapping[str, Any]) -> str:
+    """What to say about an attribute that is neither an option nor a part."""
+    if isinstance(value, type) and issubclass(value, Part):
+        return f"write {value.__name__}() with brackets"
+    if isinstance(value, tuple) and len(value) == 1 and isinstance(value[0], Part):
+        return "delete the comma at the end of the line"
+    return f"unknown option{suggestion(attribute, known)}"
+
+
 def _misplaced(
     attribute: str, part: Part, known: Mapping[str, Any], accepts: tuple[type[Part], ...]
 ) -> str | None:
+    if attribute.startswith("_"):
+        return "a name cannot start with an underscore"
     if attribute in known:
         return (
             f"this is an option of the class; write a field of that name as '{attribute}_',"
@@ -130,9 +176,9 @@ def _misplaced(
     return None
 
 
-def _class_statement() -> Origin:
-    """The line of the ``class`` statement: the first frame outside this package."""
+def _class_statement() -> tuple[Origin, Lines]:
+    """The ``class`` statement, in the first frame outside this package, and what is in it."""
     frame = inspect.currentframe()
     while frame is not None and frame.f_globals.get("__package__") == __package__:
         frame = frame.f_back
-    return origin_of(frame)
+    return origin_of(frame), frame.f_globals.get(LINES, {}) if frame is not None else {}

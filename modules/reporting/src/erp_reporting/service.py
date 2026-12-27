@@ -66,7 +66,7 @@ RUN = "reporting.ReportRun"
 KINDS: frozenset[str] = frozenset({"run", "export"})
 FORMATS: frozenset[str] = frozenset({"csv", "xlsx", "pdf"})
 
-#: Naming series for run rows (mirrors ``metadata/entities/report_run.yaml``).
+#: Naming series for run rows (the one of the entity ``ReportRun``).
 RUN_NAMING_SERIES = "RPTR-.#####"
 
 #: How long a run and its file can be downloaded.
