@@ -146,6 +146,47 @@ describe("<KanbanView>", () => {
     },
   );
 
+  it("knows its own move when the board was loaded again before the move arrived", async () => {
+    const records = customerRecords.map((record) => ({ ...record }));
+    // The lists don't show the moves yet.
+    useBackend();
+    const answers = new Map<string | null, { sent: string; answer: object }>();
+    server.use(
+      http.patch(`/api/v1/resource/${ENTITY}/:id`, async ({ request, params }) => {
+        const key = request.headers.get("Idempotency-Key");
+        const sent = await request.text();
+        const before = answers.get(key);
+        if (before !== undefined) {
+          const errors = [{ field: "Idempotency-Key", message: "used" }];
+          if (before.sent !== sent) return HttpResponse.json({ errors }, { status: 422 });
+          return HttpResponse.json(before.answer);
+        }
+        const { version, ...values } = JSON.parse(sent) as { version: number };
+        const row = records.find((record) => record.id === params.id);
+        if (row?.version !== version) return HttpResponse.json({ title: "x" }, { status: 409 });
+        Object.assign(row, values, { version: version + 1 });
+        answers.set(key, { sent, answer: { ...row } });
+        return answers.size === 1 ? HttpResponse.error() : HttpResponse.json(row);
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<KanbanView entity={ENTITY} />);
+    await screen.findByText("Globex");
+    const moveTo = async (column: string) => {
+      await user.click(screen.getByRole("button", { name: "Move Globex to another column" }));
+      await user.click(screen.getByRole("menuitem", { name: `Move to ${column}` }));
+    };
+    await moveTo("Active");
+    expect(await screen.findByText(/not known whether the card was moved/)).toBeInTheDocument();
+    await moveTo("Inactive");
+    await waitFor(() => expect(answers.size).toBe(2));
+    expect(await screen.findByText("Moved Globex to Inactive.")).toBeInTheDocument();
+    expect(screen.queryByText(/changed by someone else/)).not.toBeInTheDocument();
+    expect(records.find((record) => record.customer_name === "Globex")).toMatchObject({
+      status: "Inactive",
+    });
+  });
+
   it("groups by the workflow state, which no field lists, and moves nothing", async () => {
     server.use(
       ...fakeBackend(ENTITY, {

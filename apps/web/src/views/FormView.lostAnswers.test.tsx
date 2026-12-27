@@ -163,6 +163,15 @@ function openStored(docstatus = 0): Row {
   return backend.rows[0] as Row;
 }
 
+/** The stored record is loaded again, and the form has seen it. */
+async function loadAgain(): Promise<void> {
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: resourceKeys.all });
+    // The query tells its readers a moment later.
+    await new Promise((resolve) => setTimeout(resolve, 0));
+  });
+}
+
 const field = (label: RegExp) => screen.findByLabelText<HTMLInputElement>(label);
 const press = async (name: string) => user.click(await screen.findByRole("button", { name }));
 const UNANSWERED = /not known whether this went through/;
@@ -308,7 +317,7 @@ describe("a change whose answer gets lost", () => {
     await press("Save");
     await screen.findByText(UNANSWERED);
     await type(/Customer name/, "Acme Ltd");
-    await act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
+    await loadAgain();
     // Whose change was loaded is not guessed: the next save finds out.
     expect(screen.getByText(UNANSWERED)).toBeInTheDocument();
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
@@ -320,6 +329,22 @@ describe("a change whose answer gets lost", () => {
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
   });
 
+  it("is over once the stored record is in the form: a colleague's change shows at once", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    // Taken back by hand, so nothing keeps the stored record out.
+    await type(/Phone/, "1");
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveValue("2"));
+    await type(/Phone/, "3");
+    Object.assign(row, { phone: "theirs", version: row.version + 1 });
+    await loadAgain();
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+  });
+
   it("is not confused with one from the same person's other tab", async () => {
     const row = openStored();
     await type(/Phone/, "2");
@@ -327,7 +352,7 @@ describe("a change whose answer gets lost", () => {
     await press("Save");
     await screen.findByText(UNANSWERED);
     Object.assign(row, { phone: "from the other tab", version: 2, modified_by: "user-1" });
-    await act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
+    await loadAgain();
     await press("Try again");
     expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
     expect(row.phone).toBe("from the other tab");
@@ -342,7 +367,7 @@ describe("a change whose answer gets lost", () => {
     await press("Save");
     await screen.findByText(UNANSWERED);
     await type(/Phone/, "3");
-    await act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
+    await loadAgain();
     await press("Discard");
     await waitFor(async () => expect(await field(/Phone/)).toHaveValue("2"));
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
@@ -458,7 +483,7 @@ describe("an action whose answer gets lost", () => {
 
   it("still asks for the answer after the record was loaded again", async () => {
     await submitAndLoseAnswer();
-    await act(() => queryClient.invalidateQueries({ queryKey: resourceKeys.all }));
+    await loadAgain();
     await press("Try again");
     expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
     expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
