@@ -63,7 +63,9 @@ export function TenantSwitcherDialog({
       return;
     }
     if (tenantsQuery.data === undefined || selected !== null) return;
-    const first = tenantsQuery.data.find((member) => !member.current) ?? tenantsQuery.data[0];
+    const first =
+      tenantsQuery.data.find((member) => !member.current && member.status !== "suspended") ??
+      tenantsQuery.data[0];
     setSelected(first?.id ?? null);
   }, [open, tenantsQuery.data, selected]);
 
@@ -107,7 +109,11 @@ export function TenantSwitcherDialog({
   }
 
   const selectedMembership = memberships.find((member) => member.id === selected);
-  const switchDisabled = pending || selected === null || selectedMembership?.current === true;
+  const switchDisabled =
+    pending ||
+    selected === null ||
+    selectedMembership?.current === true ||
+    selectedMembership?.status === "suspended";
 
   return (
     <Dialog
@@ -161,7 +167,7 @@ export function TenantSwitcherDialog({
                       <RadioGroupItem
                         id={`tenant-${member.id}`}
                         value={member.id}
-                        disabled={pending || member.current}
+                        disabled={pending || member.current || member.status === "suspended"}
                       />
                       <span>
                         {member.name}{" "}
@@ -169,6 +175,11 @@ export function TenantSwitcherDialog({
                         {member.current && (
                           <span className="ml-1 text-xs text-muted-foreground">
                             {t("shell.nav.tenant_current")}
+                          </span>
+                        )}
+                        {member.status === "suspended" && (
+                          <span className="ml-1 text-xs text-muted-foreground">
+                            {t("shell.nav.tenant_suspended")}
                           </span>
                         )}
                       </span>

@@ -13,6 +13,8 @@ let apiLanguage: string | null = null;
 interface SessionLink {
   /** A newer token for the same user and tenant, or null; rejects when either changed. */
   renewToken: (refused: string, isWrite: boolean) => Promise<string | null>;
+  /** The tenant is suspended: every request in it is refused. */
+  tenantSuspended: () => void;
   /** True when the page must stay although the API refuses its token. */
   keepsPage: () => boolean;
 }
@@ -57,6 +59,7 @@ export function getApi(): ApiClient {
     getLanguage: () => apiLanguage,
     renewToken: (refused, isWrite) =>
       session?.renewToken(refused, isWrite) ?? Promise.resolve(null),
+    onTenantSuspended: () => session?.tenantSuspended(),
     onUnauthorized: () => {
       if (session?.keepsPage() === true) return;
       void getAuthClient()

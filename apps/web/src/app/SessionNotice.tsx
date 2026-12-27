@@ -7,11 +7,15 @@ const TITLES = {
   ended: "auth.session.ended_title",
   tenant: "auth.session.tenant_title",
   unavailable: "auth.session.unavailable_title",
+  suspended: "auth.session.suspended_title",
+  no_tenant: "auth.session.no_tenant_title",
 } as const satisfies Record<SessionProblem, string>;
 const BODIES = {
   ended: "auth.session.ended_body",
   tenant: "auth.session.tenant_body",
   unavailable: "auth.session.unavailable_body",
+  suspended: "auth.session.suspended_unsaved",
+  no_tenant: "auth.session.no_tenant_unsaved",
 } as const satisfies Record<SessionProblem, string>;
 
 /** A quick refusal would otherwise look as if the button did nothing. */
@@ -22,7 +26,7 @@ const SHORTEST_TRY_MS = 600;
  * button keeps the focus while it works, and its new text is read out: it is
  * inside an alert.
  */
-function TryAgain(): JSX.Element {
+export function TryAgain(): JSX.Element {
   const { t } = useI18n();
   const [trying, setTrying] = useState(false);
 
@@ -82,7 +86,9 @@ export function SessionNotice(): JSX.Element | null {
         <strong className="block font-semibold">{t(TITLES[problem])}</strong>
         {t(BODIES[problem])}
       </p>
-      {problem === "unavailable" && <TryAgain />}
+      {(problem === "unavailable" || problem === "suspended" || problem === "no_tenant") && (
+        <TryAgain />
+      )}
       {problem === "tenant" && (
         // Loading the page again starts it in the session's own tenant.
         <Button variant="outline" size="sm" onClick={() => window.location.reload()}>

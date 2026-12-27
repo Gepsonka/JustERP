@@ -10,6 +10,7 @@
  */
 import {
   ApiError,
+  TENANT_SUSPENDED,
   loadMessages,
   useSessionStore,
   useUiStore,
@@ -36,11 +37,13 @@ const MIN_REFRESH_DELAY_MS = 5_000;
 const MAX_RETRY_DELAY_MS = 60_000;
 
 /**
- * What stands between this tab and its session. While input keeps the tab from
+ * What stands between this tab and its work. While input keeps the tab from
  * simply signing out: the session is over, or it moved to another tenant. Or
- * nobody can say, because the sign-in service or the API does not answer.
+ * nobody can say, because the sign-in service or the API does not answer. Or
+ * somebody is signed in and can't work: their tenant is suspended, or they
+ * have none (any more).
  */
-export type SessionProblem = "ended" | "tenant" | "unavailable";
+export type SessionProblem = "ended" | "tenant" | "unavailable" | "suspended" | "no_tenant";
 
 /** Whether nobody judged the request: no connection, or a server in trouble. */
 export function isUnanswered(caught: unknown): boolean {
@@ -90,6 +93,11 @@ export function useSessionProblem(): SessionProblem | null {
     },
     () => problem,
   );
+}
+
+/** Whether somebody is signed in and has no tenant to work in. */
+export function isWithoutTenant(): boolean {
+  return problem === "no_tenant";
 }
 
 /** Any clear answer ends the outage, also a refusal: "you stay signed in" must not outlive it. */
@@ -159,12 +167,43 @@ function keepPage(reason: SessionProblem): void {
   scheduleRefresh(MAX_RETRY_DELAY_MS);
 }
 
+/** Nobody can work here now. Look again from time to time: it may be reopened. */
+function tenantSuspended(): void {
+  setProblem("suspended");
+  scheduleRefresh(MAX_RETRY_DELAY_MS);
+}
+
+/**
+ * Somebody was put out of the tenant they last chose, and the session went on
+ * in another. Say so once: choosing that one makes it the stored one, which
+ * also keeps them there when the first lets them in again.
+ */
+async function settleIn(tenantId: string, left: string): Promise<void> {
+  const [tenants] = await Promise.all([
+    getApi()
+      .listTenants()
+      .catch(() => []),
+    getApi()
+      .switchTenant(tenantId)
+      .catch(() => undefined),
+  ]);
+  const current = tenants.find((tenant) => tenant.id === tenantId)?.name ?? tenantId;
+  const text = await kernelText(
+    "auth.session.left_tenant",
+    "You no longer have access to {left}. You are now working in {current}.",
+  );
+  useUiStore.getState().pushToast({
+    title: text.replace("{left}", () => left).replace("{current}", () => current),
+    variant: "info",
+  });
+}
+
 /**
  * Mirror the sidecar session into the engine session store for API calls:
  * fetch an access token (JWT with the kernel claims), then `/me`. A user
- * without any membership (a brand-new invitee) keeps the token with an
- * empty tenant: enough for the invitation endpoints, never signed in to
- * the shell.
+ * without any membership (a brand-new invitee, or somebody every tenant has
+ * put out) keeps the token with an empty tenant: enough for the invitation
+ * endpoints, never signed in to the shell.
  */
 async function syncSession(
   user: AuthUser | null,
@@ -195,11 +234,12 @@ async function syncSession(
   const tenant = tokenTenant(token);
   const signedIn = current.userId === user.id && (current.tenantId ?? "") !== "";
   const sameTenant = signedIn && current.tenantId === tenant;
-  const holdsInput = hasUnsavedChanges() || refusedWrites > 0 || problem === "tenant";
+  const holdsInput =
+    hasUnsavedChanges() || refusedWrites > 0 || problem === "tenant" || problem === "no_tenant";
   if (signedIn && !sameTenant && !leavingTenant && holdsInput) {
     // Another tab switched the tenant, or this one was withdrawn; the input
     // here belongs to the old one.
-    keepPage("tenant");
+    keepPage(tenant === null ? "no_tenant" : "tenant");
     return;
   }
   // The API client reads the token from the store, so it goes in before
@@ -215,9 +255,12 @@ async function syncSession(
   const failedBefore = failedRefreshes;
   failedRefreshes = 0;
   scheduleRefresh(Math.max(expiresAt - Date.now() - REFRESH_MARGIN_MS, MIN_REFRESH_DELAY_MS));
-  // An outage is over when the API has answered too.
-  if (problem !== "unavailable" || tenant === null) setProblem(null);
-  if (tenant === null) return;
+  if (tenant === null) {
+    setProblem("no_tenant");
+    return;
+  }
+  // An outage, or a suspension, is over when the API has answered too.
+  if (problem !== "unavailable" && problem !== "suspended") setProblem(null);
   tokenOnTrial = token;
   try {
     const me = await getApi().getMe();
@@ -231,7 +274,12 @@ async function syncSession(
       roles: Array.isArray(me.roles) ? me.roles : [],
       platformAdmin: me.platform_admin,
     });
+    if (typeof me.left_tenant === "string") void settleIn(me.tenant_id, me.left_tenant);
   } catch (caught) {
+    if (caught instanceof ApiError && caught.type === TENANT_SUSPENDED) {
+      if (run.session === endedSessions) tenantSuspended();
+      return;
+    }
     // Counts on, so that a server in trouble is asked less and less often.
     failedRefreshes = failedBefore;
     throw caught;
@@ -401,7 +449,7 @@ async function sessionMoved(isWrite: boolean): Promise<SessionMovedError> {
     "Not saved: another user signed in or the tenant changed.",
   );
   // The page that would show the error is gone, unless it was kept for its input.
-  if (isWrite && problem !== "tenant") {
+  if (isWrite && problem !== "tenant" && problem !== "no_tenant") {
     useUiStore.getState().pushToast({ title: text, variant: "error" });
   }
   return new SessionMovedError(text);
@@ -421,7 +469,11 @@ connectSession({
       if (isWrite) refusedWrites -= 1;
     }
     const { accessToken } = useSessionStore.getState();
-    if (problem === "tenant" || (accessToken !== null && !isSameSession(accessToken, refused))) {
+    if (
+      problem === "tenant" ||
+      problem === "no_tenant" ||
+      (accessToken !== null && !isSameSession(accessToken, refused))
+    ) {
       throw await sessionMoved(isWrite);
     }
     if (isUnanswered(failure) && accessToken === refused) {
@@ -434,6 +486,7 @@ connectSession({
     }
     return accessToken;
   },
+  tenantSuspended,
   keepsPage: () => {
     // The sidecar could not be asked: that is no reason to sign out.
     if (failedRefreshes > 0) return true;

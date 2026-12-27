@@ -12,7 +12,7 @@ describe("module requests in the app", () => {
   it("renews a refused token the way the app's pages do", async () => {
     useSessionStore.getState().setSession({ tenantId: "t", userId: "u", accessToken: "expired" });
     const renewToken = vi.fn(() => Promise.resolve("fresh"));
-    connectSession({ renewToken, keepsPage: () => true });
+    connectSession({ renewToken, keepsPage: () => true, tenantSuspended: () => undefined });
     const sent: (string | null)[] = [];
     vi.stubGlobal("fetch", (_url: string, init?: RequestInit) => {
       const authorization = new Headers(init?.headers).get("authorization");

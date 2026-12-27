@@ -216,7 +216,7 @@ export { choiceLabel, choiceList } from "./choices.js";
 export { buildZodSchema, needsValue } from "./schema.js";
 export { fromLocalInput, parseMoment, startOfLocalDay, toLocalInput } from "./moments.js";
 export { fieldLabel, humanizeFieldName, recordTitle } from "./labels.js";
-export { ApiError, createApiClient, newIdempotencyKey } from "./api-client.js";
+export { ApiError, TENANT_SUSPENDED, createApiClient, newIdempotencyKey } from "./api-client.js";
 export type {
   AggregateGroup,
   AggregateParams,
