@@ -46,6 +46,7 @@ from erp_reporting import builder as _builder
 from erp_reporting import query_reports as _queries
 from erp_reporting import service as _service
 from erp_reporting.exports import CONTENT_TYPES, download_url_for_run
+from erp_reporting.language import reader_language
 from erp_reporting.service import DASHBOARD
 from erp_reporting.sources import REPORT
 
@@ -71,6 +72,16 @@ def _engine(
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         roles=tuple(ctx.roles),
+    )
+
+
+async def _language(request: Request, ctx: CurrentContext, tx: TransactionContext) -> str:
+    """The language the caller reads (see :func:`reader_language`)."""
+    return await reader_language(
+        tx.connection,
+        tenant_id=UUID(ctx.tenant_id),
+        user_id=UUID(ctx.user_id),
+        accept_language=request.headers.get("accept-language"),
     )
 
 
@@ -192,7 +203,10 @@ async def run_builder_report(
         )
     engine = _engine(ctx, tx, registries)
     payload = await _service.run_now(
-        engine, entity_key=entity_key, definition=body.get("definition")
+        engine,
+        entity_key=entity_key,
+        definition=body.get("definition"),
+        language=await _language(request, ctx, tx),
     )
     return JSONResponse(content=payload)
 
@@ -208,7 +222,12 @@ async def run_query_report(
     """Run a query report inline as the caller (wrapper applies)."""
     body = await json_body(request)
     engine = _engine(ctx, tx, registries)
-    payload = await _service.run_now(engine, query_name=key, params=body.get("params"))
+    payload = await _service.run_now(
+        engine,
+        query_name=key,
+        params=body.get("params"),
+        language=await _language(request, ctx, tx),
+    )
     return JSONResponse(content=payload)
 
 
@@ -223,7 +242,12 @@ async def run_saved_report(
     """Run a saved report inline as the caller (viewer permissions apply)."""
     body = await json_body(request)
     engine = _engine(ctx, tx, registries)
-    payload = await _service.run_now(engine, report_id=report_id, params=body.get("params"))
+    payload = await _service.run_now(
+        engine,
+        report_id=report_id,
+        params=body.get("params"),
+        language=await _language(request, ctx, tx),
+    )
     return JSONResponse(content=payload)
 
 
@@ -252,6 +276,7 @@ async def create_report_run(
         entity_key=str(body.get("entity_key", "")),
         params=body.get("params") if isinstance(body.get("params"), dict) else {},
         definition=body.get("definition") if isinstance(body.get("definition"), dict) else None,
+        language=await _language(request, ctx, tx),
     )
     return JSONResponse(
         status_code=202,
@@ -301,6 +326,8 @@ async def report_run_status(
 ) -> JSONResponse:
     """Poll one report run (status, size, error when failed).
 
+    ``found_rows`` is more than ``total_rows`` when the file was cut off.
+
     ``available`` says whether the caller can fetch the file now: not once it
     expired, or shows something they may not have any more.
     """
@@ -314,6 +341,7 @@ async def report_run_status(
             "kind": row["kind"],
             "format": row["format"],
             "total_rows": row["total_rows"],
+            "found_rows": row["found_rows"],
             "result_size": row["result_size"] if not row["expired"] else None,
             "error": row["error"],
             "expired": row["expired"],
@@ -378,6 +406,7 @@ async def get_dashboard(
 @router.post("/dashboards/{dashboard_id}/run")
 async def run_dashboard(
     dashboard_id: UUID,
+    request: Request,
     ctx: ReadDashboard,
     tx: TransactionContext,
     registries: RegistriesContext,
@@ -393,5 +422,7 @@ async def run_dashboard(
 
     engine = _engine(ctx, tx, registries)
     dashboard = await read_document(engine, DASHBOARD, dashboard_id)
-    rendered = await _service.run_dashboard_widgets(engine, dashboard)
+    rendered = await _service.run_dashboard_widgets(
+        engine, dashboard, language=await _language(request, ctx, tx)
+    )
     return JSONResponse(content={"dashboard_id": str(dashboard_id), "widgets": rendered})

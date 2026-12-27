@@ -147,6 +147,7 @@ export function ReportViewerPage(): JSX.Element {
   const [error, setError] = useState<string | null>(null);
   const [running, setRunning] = useState(false);
   const [exporting, setExporting] = useState(false);
+  const [fileNote, setFileNote] = useState<string | null>(null);
   const abortRef = useRef<AbortController | null>(null);
 
   useEffect(() => {
@@ -206,6 +207,7 @@ export function ReportViewerPage(): JSX.Element {
   async function exportFile(format: "csv" | "xlsx"): Promise<void> {
     setExporting(true);
     setError(null);
+    setFileNote(null);
     try {
       const parsed: Record<string, unknown> = {};
       for (const parameter of catalog?.parameters ?? []) {
@@ -224,6 +226,14 @@ export function ReportViewerPage(): JSX.Element {
         if (status.status === "done") {
           const { download_url } = await fetchRunDownload(started.run_id);
           downloadHref(download_url);
+          if ((status.found_rows ?? 0) > status.total_rows) {
+            setFileNote(
+              t("reporting.viewer.export_cut_off", {
+                shown: status.total_rows,
+                total: status.found_rows ?? 0,
+              }),
+            );
+          }
           return;
         }
         if (status.status === "failed") {
@@ -354,6 +364,7 @@ export function ReportViewerPage(): JSX.Element {
           {error}
         </p>
       )}
+      {fileNote !== null && <p role="status">{fileNote}</p>}
       {payload !== null && chartKind === null && (
         <ReportResultTable
           payload={payload}

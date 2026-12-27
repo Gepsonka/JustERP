@@ -23,6 +23,7 @@ import csv
 import io
 from collections.abc import Sequence
 from dataclasses import dataclass
+from decimal import Decimal
 from typing import Any, Final
 from uuid import UUID
 
@@ -38,6 +39,7 @@ __all__ = [
     "EXPORT_EVENT_TYPE",
     "EXPORT_MAX_ROWS",
     "ExportFile",
+    "decimal_text",
     "delete_result_files",
     "download_url_for_run",
     "export_storage_key",
@@ -86,11 +88,18 @@ def render_csv(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
     return ExportFile(data=data, filename="report.csv", content_type="text/csv")
 
 
+def decimal_text(value: Decimal) -> str:
+    """All digits of an amount, never ``1E-7``."""
+    return format(value, "f")
+
+
 def _csv_cell(value: Any) -> Any:
     if value is None:
         return ""
     if isinstance(value, bool):
         return "TRUE" if value else "FALSE"
+    if isinstance(value, Decimal):
+        value = decimal_text(value)
     return safe_cell(str(value))
 
 
@@ -121,6 +130,8 @@ def render_xlsx(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
                 cell.quotePrefix = True
             else:
                 cell.value = value
+                if isinstance(value, Decimal) and (places := _places(value)):
+                    cell.number_format = "0." + "0" * places
     for index in range(1, len(columns) + 1):
         sheet.column_dimensions[sheet.cell(row=1, column=index).column_letter].width = 22
     buffer = io.BytesIO()
@@ -132,12 +143,28 @@ def render_xlsx(columns: list[str], rows: list[dict[str, Any]]) -> ExportFile:
     )
 
 
+#: How many digits of a number a spreadsheet keeps.
+_XLSX_DIGITS: Final = 15
+
+
 def _xlsx_cell(value: Any) -> Any:
     if value is None:
         return None
-    if isinstance(value, bool | int | float):
+    if isinstance(value, Decimal) and _digits(value) > _XLSX_DIGITS:
+        return decimal_text(value)  # Text is exact, the number would become another one.
+    if isinstance(value, bool | int | float | Decimal):
         return value
     return str(value)
+
+
+def _digits(value: Decimal) -> int:
+    return len("".join(map(str, value.as_tuple().digits)).strip("0"))
+
+
+def _places(value: Decimal) -> int:
+    """The decimals of a number, as many as a spreadsheet can show."""
+    exponent = value.as_tuple().exponent
+    return min(max(-exponent, 0), 30) if isinstance(exponent, int) else 0
 
 
 def export_storage_key(tenant_id: UUID, run_id: UUID, suffix: str) -> str:
