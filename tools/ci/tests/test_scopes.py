@@ -539,6 +539,16 @@ def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -
     assert {"webhooks", "tax_hu", "invoicing"} <= both
 
 
+def test_the_isolation_walks_attack_files_tie_no_modules_together(tmp_path: Path) -> None:
+    for name, test_file in (("shop", "shop_attacks.py"), ("till", "test_till.py")):
+        tests = tmp_path / "modules" / name / "tests"
+        tests.mkdir(parents=True)
+        (tests / test_file).write_text('ENTITY = "crm.Customer"\n')
+
+    references = ci.module_references(tmp_path, {"crm", "shop", "till"})
+    assert references == {"crm": set(), "shop": set(), "till": {"crm"}}
+
+
 def test_module_features_match_the_manifests() -> None:
     # scopes.py reads module.yaml without a YAML library (it runs before any install).
     yaml = pytest.importorskip("yaml")
