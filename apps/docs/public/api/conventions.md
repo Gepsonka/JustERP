@@ -71,7 +71,8 @@ Every error response is `application/problem+json` with the same shape:
   the HTTP status; `title` is the human-readable summary.
 - Optional members: `detail` (one-line extra), `errors` (per-field
   problems on `400`/`422`), `details` (conflict extras such as
-  `current_version` on `409`), `retry_after` (seconds on `429` and
+  `current_version` on `409`, the missing `right` and its `entity` on a
+  `403`), `retry_after` (seconds on `429` and
   `503`).
 - No endpoint returns a different body shape: request-shape failures
   (`422`), unknown routes (`404`), wrong methods (`405`), auth failures
