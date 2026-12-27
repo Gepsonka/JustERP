@@ -21,7 +21,7 @@ from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.identity import get_identity_directory
 from erp_core.kernel import account_admin
-from erp_core.metadata.compiler import get_compiled_entity
+from erp_core.metadata.compiler import get_compiled_entities
 from erp_core.permissions import ADMIN_ROLES, PermissionStore, granted_permlevels
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.service_accounts import (
@@ -330,10 +330,7 @@ async def list_record_types(
     """The record types a scope can name, each with the actions you hold yourself."""
     tenant_id, person = _administer(ctx)
     entities = await account_admin.open_record_types(tx.connection, tenant_id)
-    compiled = {
-        key: (await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=key))[0]
-        for key in entities
-    }
+    compiled = await get_compiled_entities(tx, tenant_id=tenant_id, entity_keys=entities)
     levels = {
         key: frozenset(item.permlevel for item in entity.fields) - {0}
         for key, entity in compiled.items()
@@ -346,6 +343,7 @@ async def list_record_types(
         guarantors=(await load_guarantor(tx.connection, tenant_id=tenant_id, user_id=person),),
     )
     store = PermissionStore(account=everything)
+    await store.read_ahead(tx.connection, tenant_id=tenant_id, entity_keys=entities)
     items = []
     for key, row in entities.items():
         bundle = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=key)
