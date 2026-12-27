@@ -33,7 +33,8 @@ export function ReportChart({
     return <DonutChartCard title={title} data={data} />;
   }
   if (kind === "line") {
-    return <LineChartCard title={title} data={data} />;
+    // The sum of all older periods is no point in time.
+    return <LineChartCard title={title} data={data.filter((item) => item.other !== true)} />;
   }
   return <BarChartCard title={title} data={data} />;
 }

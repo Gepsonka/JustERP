@@ -5,6 +5,7 @@
  * the HTTP status so pages can render 403/404 states.
  */
 import { problemMessage, sendModuleRequest } from "@justerp/engine";
+import type { ChartDatum } from "@justerp/ui";
 
 /** Headers as a plain object. */
 type ApiRequestInit = Omit<RequestInit, "headers"> & { headers?: Record<string, string> };
@@ -63,6 +64,7 @@ export interface ReportPayload {
   measures?: ReportMeasure[];
   truncated?: boolean;
   total?: number;
+  /** All records the report found, the ones cut off included. */
   total_rows?: number;
   /** Whether the caller may have it as a file (the server decides again on ordering one). */
   can_export?: boolean;
@@ -111,6 +113,8 @@ export interface ReportRunStatus {
   kind: string;
   format: string;
   total_rows: number;
+  /** More than `total_rows` when the file was cut off. */
+  found_rows?: number | null;
   result_size: number | null;
   error: string | null;
 }
@@ -197,15 +201,32 @@ export async function fetchRunDownload(runId: string): Promise<{ download_url: s
   return readJson(response, "run download");
 }
 
-/** Groups plus the report's own total, for chart cards and number cards. */
-export function toChartData(
-  payload: ReportPayload,
-): { key: string | null; label: string; value: number }[] {
-  return (payload.groups ?? []).map((group) => ({
-    key: group.key,
-    label: group.label,
-    value: typeof group.value === "number" ? group.value : Number(group.value ?? 0),
-  }));
+/**
+ * The groups for a chart card. A group without a value has nothing to draw.
+ * Amounts arrive as text; `text` keeps them exact where the card lists them.
+ */
+export function toChartData(payload: ReportPayload): ChartDatum[] {
+  return (payload.groups ?? []).flatMap((group) =>
+    group.value === null
+      ? []
+      : [
+          {
+            key: group.key,
+            label: group.label,
+            value: Number(group.value),
+            ...(typeof group.value === "string" ? { text: group.value } : {}),
+            ...(group.other === true ? { other: true } : {}),
+          },
+        ],
+  );
+}
+
+/** `[shown, all]` for a table that ends before the report does. */
+export function cutOff(payload: ReportPayload): [number, number] | null {
+  const all = payload.total_rows ?? 0;
+  const shown = payload.rows.length;
+  // The other records of a grouped report are in its line "Other".
+  return payload.groups === undefined && all > shown ? [shown, all] : null;
 }
 
 /** First value of the first row/group: the number-card figure. */
