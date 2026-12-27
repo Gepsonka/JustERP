@@ -718,6 +718,36 @@ describe("a field the person empties", () => {
     expect(saved.map((body) => body.reference)).toEqual(["Summer", null]);
   });
 
+  it("goes out as null for the id of another document and of its line (issue #501)", async () => {
+    usePhoneViewport();
+    const user = userEvent.setup();
+    const id = "01a2b3f6-aacb-72ea-8a06-b47ec7c62c57";
+    const idField = { type: "data", holds_id: true };
+    const meta = {
+      ...orderMeta,
+      fields: orderMeta.fields.map((f) => {
+        if (f.name === "reference") return { ...f, ...idField };
+        if (f.name !== "lines") return f;
+        const cells = [
+          { name: "source_line", label: "Source line", ...idField },
+          ...(f.options as { fields: object[] }).fields,
+        ];
+        return { ...f, options: { fields: cells } };
+      }),
+    } as EntityMeta;
+    stored = { ...stored, reference: id, lines: [{ ...LINES[0], source_line: id }, LINES[1]] };
+    openOrder({ meta });
+    await user.clear(await screen.findByRole("textbox", { name: /Reference/ }));
+    const sheet = await openRow(user, 1);
+    await user.clear(within(sheet).getByRole("textbox", { name: /Source line/ }));
+    await user.click(within(sheet).getByRole("button", { name: "Done" }));
+    await save(user);
+
+    await waitFor(() => expect(saved).toHaveLength(1));
+    expect(saved[0]).toMatchObject({ reference: null });
+    expect((saved[0]?.lines as Doc[])[0]).toMatchObject({ id: "line-1", source_line: null });
+  });
+
   it("may stay blank on a new document though the server needs a value", async () => {
     const user = userEvent.setup();
     let made: Doc | null = null;

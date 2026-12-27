@@ -35,10 +35,12 @@ hook re-checks it under the same lock, so nothing is ever invoiced twice.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+import json
+from collections.abc import Collection, Mapping
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any, Literal
+from itertools import batched
+from typing import Annotated, Any, Final, Literal
 from uuid import UUID
 
 from erp_core import errors
@@ -51,6 +53,7 @@ from erp_core.sdk import (
     create_document,
     ensure_document_right,
     get_engine_registries,
+    list_documents,
     read_document,
 )
 from fastapi import APIRouter, Depends
@@ -81,6 +84,9 @@ RegistriesContext = Annotated[EngineRegistries, Depends(get_engine_registries)]
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md`` §10.6).
 router = APIRouter()
+
+#: Rows a list answers at most.
+_PAGE: Final = 200
 
 
 def _engine(
@@ -162,14 +168,33 @@ def _source_date(document: Mapping[str, Any], field: str) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value))
 
 
+async def _readable(engine: EngineHandle, entity_key: str, ids: Collection[str]) -> set[str]:
+    """Which of the documents or lines ``ids`` the caller may read."""
+    found: set[str] = set()
+    for some in batched(sorted(ids), _PAGE):
+        try:
+            page = await list_documents(
+                engine,
+                entity_key,
+                filters=json.dumps({"field": "id", "op": "in", "value": some}),
+                fields="id",
+                order_by="id",
+                limit=_PAGE,
+            )
+        except errors.PermissionDenied:
+            return set()
+        found.update(str(item["id"]) for item in page["items"])
+    return found
+
+
 def _line_payload(
-    spec: SourceSpec, row: Mapping[str, Any], names: Mapping[str, str]
+    spec: SourceSpec, row: Mapping[str, Any], names: Mapping[str, str], order_lines: set[str]
 ) -> dict[str, Any]:
     """Turn one open source line into an invoice line payload.
 
     An order conversion links the order line itself; a delivery/receipt
-    conversion links the document line and the order line it fulfils, so
-    the stored invoice is explicit about both levels.
+    conversion links the document line, and the order line it fulfils if that
+    is one of ``order_lines``.
     """
     item_id = str(row["item"])
     payload: dict[str, Any] = {
@@ -189,7 +214,7 @@ def _line_payload(
     document = spec.document
     if document is not None:
         payload[document.line_field] = str(row["id"])
-        if row.get("linked_order") is not None:
+        if str(row.get("linked_order")) in order_lines:
             payload[spec.order_line_field] = str(row["linked_order"])
     else:
         payload[spec.order_line_field] = str(row["id"])
@@ -306,11 +331,22 @@ async def _make_invoice(
         "posting_date": body.posting_date or _source_date(source, spec.date_field),
         "currency_code": currency or DEFAULT_CURRENCY,
         "source_reference": source["name"],
-        spec.order_header_field: str(order_id),
-        "lines": [_line_payload(spec, row, names) for row in chosen],
     }
-    if document is not None:
+    order_lines: set[str] = set()
+    if document is None:
+        values[spec.order_header_field] = str(order_id)
+    else:
         values[document.header_field] = str(source_id)
+        # Whoever may not read the order gets an invoice that does not name it.
+        # The delivery or receipt line alone counts against the order as well.
+        if await _readable(engine, spec.order_key, {str(order_id)}):
+            values[spec.order_header_field] = str(order_id)
+            order_lines = await _readable(
+                engine,
+                spec.order_line_key,
+                {str(row["linked_order"]) for row in chosen if row.get("linked_order")},
+            )
+    values["lines"] = [_line_payload(spec, row, names, order_lines) for row in chosen]
     if party_id is not None:
         values[spec.party_id_field] = str(party_id)
     if body.due_date is not None:
