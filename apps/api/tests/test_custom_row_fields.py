@@ -8,12 +8,17 @@ The scratch ``t99.Gauge`` has a table ``lines`` (and a read-only
 from __future__ import annotations
 
 import json
-from typing import Any
+from typing import Any, cast
 from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.db import EngineTransaction
+from erp_core.metadata.compiler import (
+    get_compiled_entities,
+    get_compiled_entity,
+    invalidate_all_cached,
+)
 from fastapi import FastAPI
 from test_readonly_fields import PARENT, _app_for, _close_engine_pool, _fields, _request, gauge
 
@@ -228,17 +233,39 @@ async def test_a_row_type_that_marks_its_table_columns_marks_the_new_ones(
     assert _columns(await _meta(app))["zone"]["options"]["in_grid"] is True
 
 
+async def test_many_entities_at_once_have_the_row_fields_too(gauge: dict[str, Any]) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    await _add(_admin_app(gauge), name="zone")
+    tx = EngineTransaction(cast("Any", admin), tenant_id=tenant_id)
+    invalidate_all_cached()
+    many = await get_compiled_entities(tx, tenant_id=tenant_id, entity_keys=[PARENT])
+    lines = next(field for field in many[PARENT].fields if field.name == "lines")
+    assert [column["name"] for column in (lines.options or {})["fields"]][-1] == "zone"
+    alone, _ = await get_compiled_entity(tx, tenant_id=tenant_id, entity_key=PARENT)
+    assert alone is many[PARENT]  # one place in the cache for both ways
+
+
+async def test_a_default_stored_before_it_was_checked_is_left_out(gauge: dict[str, Any]) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    app = _admin_app(gauge)
+    payload = {"name": "count", "type": "int", "default": "many"}
+    await _customize(admin, tenant_id, payload, target=ROW, kind="custom_field")
+    assert "default" not in _columns(await _meta(app))["count"]
+    document = await _create(app, lines=[{}])
+    assert document["lines"][0].get("count") is None
+
+
 async def test_new_rows_take_the_default_and_old_ones_stay(gauge: dict[str, Any]) -> None:
     app = _admin_app(gauge)
     old = await _create(app, lines=[{"label": "old"}])
     await _add(app, name="zone", default="north")
     await _add(app, name="count", type="int", default=3)
-    await _add(app, name="price", type="decimal", default="1.50")
+    await _add(app, name="price", type="decimal", default=1.5)
     await _add(app, name="done", type="check", default=False)
     await _add(app, name="day", type="date", default="2027-01-31")
 
     # The same values as when they are sent.
-    sent = {"zone": "north", "count": 3, "price": "1.50", "done": False, "day": "2027-01-31"}
+    sent = {"zone": "north", "count": 3, "price": "1.5", "done": False, "day": "2027-01-31"}
     document = await _create(app, lines=[{"label": "bare"}, {"label": "sent", **sent}])
     bare, given = document["lines"]
     assert {name: bare.get(name) for name in sent} == {name: given.get(name) for name in sent}
