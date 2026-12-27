@@ -265,7 +265,7 @@ async def test_months_keep_the_newest_with_all_their_currencies(
 async def test_the_file_has_a_column_for_the_currency(
     filled: Books, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    asked = {"group_by": "shop", "measures": [_SUM, _COUNT]}
+    asked: dict[str, Any] = {"group_by": "shop", "measures": [_SUM, _COUNT]}
     header = ["shop", "currency_code", "sum(total)", "count"]
     cells = await filled.file(monkeypatch, **asked)
     assert cells[:5] == [

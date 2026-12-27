@@ -91,8 +91,8 @@ async def test_the_limit_counts_groups_and_the_rest_is_added_up_per_currency(boo
 async def test_the_newest_months_come_with_all_their_currencies(books: Books) -> None:
     await money.fill(books.db, books.tenant_id)
     params = {"group_by": "day", "measure": "sum", "field": "total"}
-    newest = [("Feb 2026", "HUF", 90000), ("Feb 2026", "EUR", 7), ("Feb 2026", None, 3)]
-    newest.append(("Mar 2026", "EUR", 20.25))
+    february = [("Feb 2026", "HUF", 90000), ("Feb 2026", "EUR", 7), ("Feb 2026", None, 3)]
+    newest = [*february, ("Mar 2026", "EUR", 20.25)]
     assert _lines(await books.ask(**params, limit=2)) == newest
     everything = [("Jan 2026", "HUF", 1500.5), *newest]
     assert _lines(await books.ask(**params, limit=3)) == everything
