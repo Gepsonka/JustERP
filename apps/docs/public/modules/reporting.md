@@ -63,12 +63,16 @@ export (CSV, XLSX) becomes a **job**: the viewer polls its status
 while the worker renders the file into storage, then downloads it
 from a short-lived link. Only the requester (or a Tenant Admin) can
 download a finished run; everyone else reads the id as not found.
-Result links stop working after 7 days. PDF export is rejected when
+The file is deleted after 7 days. It also stops being available when the person
+loses a right to something it shows, or to linked records and fields it was filtered or sorted by, when the saved report is deleted or closed
+to them, and when a person is anonymized (every report file of the tenant goes
+then). More access doesn't close it, and neither does a record that changed so
+that a rule now hides it from the person: the file keeps no list of its records. Run the export again to get what you may see now. PDF export is rejected when
 enqueued in this slice (wiring it to the printing module is a
 follow-up).
 
 A completion notice is sent through the notifications module when it is
-installed; without it the run still works, only the notice is skipped.
+installed (template `file_ready`, in the person's language); without it the run still works, only the notice is skipped.
 Results are never cached across viewers: a shared dashboard shows each
 viewer only the rows they may read.
 

@@ -230,6 +230,10 @@ export function ReportViewerPage(): JSX.Element {
           setError(status.error ?? t("reporting.viewer.export_failed"));
           return;
         }
+        if (status.status === "expired") {
+          setError(t("reporting.viewer.export_gone"));
+          return;
+        }
       }
       setError(t("reporting.viewer.export_timeout"));
     } catch (err) {

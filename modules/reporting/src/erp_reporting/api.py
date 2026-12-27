@@ -282,6 +282,16 @@ async def _visible_run(engine: EngineHandle, run_id: UUID) -> dict[str, Any]:
     return {**dict(row), "expired": _service.run_expired(dict(row))}
 
 
+async def _available(engine: EngineHandle, row: dict[str, Any]) -> bool:
+    """Whether the run has a finished file that the caller may still have."""
+    return (
+        not row["expired"]
+        and row["status"] == "done"
+        and bool(row["result_key"])
+        and await _access.may_still_see(engine, row)
+    )
+
+
 @router.get("/runs/{run_id}")
 async def report_run_status(
     run_id: UUID,
@@ -289,9 +299,14 @@ async def report_run_status(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> JSONResponse:
-    """Poll one report run (status, size, error when failed)."""
+    """Poll one report run (status, size, error when failed).
+
+    ``available`` says whether the caller can fetch the file now: not once it
+    expired, or shows something they may not have any more.
+    """
     engine = _engine(ctx, tx, registries)
     row = await _visible_run(engine, run_id)
+    available = await _available(engine, row)
     return JSONResponse(
         content={
             "run_id": str(row["id"]),
@@ -302,6 +317,7 @@ async def report_run_status(
             "result_size": row["result_size"] if not row["expired"] else None,
             "error": row["error"],
             "expired": row["expired"],
+            "available": available,
         }
     )
 
@@ -322,14 +338,7 @@ async def download_report_run(
 
     engine = _engine(ctx, tx, registries)
     row = await _visible_run(engine, run_id)
-    # NOTE: result links stop working after the 7-day expiry (runs table
-    # keeps the row; a maintenance job may delete the bytes afterwards).
-    if (
-        row["expired"]
-        or row["status"] != "done"
-        or not row["result_key"]
-        or not await _access.may_still_see(engine, row)
-    ):
+    if not await _available(engine, row):
         raise errors.NotFound(
             f"Unknown report run {run_id}", code="not_found", params={"run": str(run_id)}
         )

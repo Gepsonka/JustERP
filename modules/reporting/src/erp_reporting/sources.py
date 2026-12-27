@@ -12,7 +12,13 @@ from erp_core.sdk import EngineHandle, read_document
 
 from erp_reporting import query_reports
 
-__all__ = ["REPORT", "ReportSource", "check_allowed_roles", "resolve_source"]
+__all__ = [
+    "REPORT",
+    "ReportSource",
+    "check_allowed_roles",
+    "open_saved_report",
+    "resolve_source",
+]
 
 REPORT = "reporting.Report"
 
@@ -24,6 +30,17 @@ class ReportSource:
     entity_key: str
     query: query_reports.QueryReport | None = None
     definition: dict[str, Any] = field(default_factory=dict)
+
+
+async def open_saved_report(engine: EngineHandle, report_id: UUID) -> dict[str, Any]:
+    """A saved report the caller may open (404 otherwise).
+
+    The generic read enforces the read grant and shares. Which rows the report
+    shows is decided when it runs, as the caller.
+    """
+    saved = await read_document(engine, REPORT, report_id)
+    check_allowed_roles(engine, saved)
+    return saved
 
 
 async def resolve_source(
@@ -41,10 +58,7 @@ async def resolve_source(
     if definition:
         return ReportSource(_require_entity_key(entity_key), definition=definition)
     if report_id is not None:
-        # The generic read enforces the read grant and shares. Which rows the
-        # report shows is decided when it runs, as the caller.
-        saved = await read_document(engine, REPORT, report_id)
-        check_allowed_roles(engine, saved)
+        saved = await open_saved_report(engine, report_id)
         if saved.get("kind") == "query":
             query = query_reports.load_query_report(str(saved.get("query_name", "")))
             return ReportSource(query.entity, query=query)
