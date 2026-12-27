@@ -2,38 +2,28 @@
 
 Every call carries the caller's own access token, so the API applies the same
 permissions, record rules, workflows and hooks as it does for a person. The
-token comes from the environment and is checked against the ``tenant_id`` the
-agent names before anything is sent. It is never logged or returned.
+token (:mod:`erp_mcp.sign_in`) is checked against the ``tenant_id`` the agent
+names before anything is sent. It is never logged or returned.
 """
 
 from __future__ import annotations
 
-import base64
-import binascii
+import asyncio
 import json
-import os
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from dataclasses import dataclass
 from http import HTTPStatus
-from ipaddress import ip_address
-from pathlib import Path
 from typing import Any, Final
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote
 from uuid import UUID
 
 import httpx
 
-URL_VARIABLE: Final = "ERP_API_URL"
-TOKEN_VARIABLE: Final = "ERP_API_TOKEN"  # noqa: S105 a variable name, not a token
-TOKEN_FILE_VARIABLE: Final = "ERP_API_TOKEN_FILE"  # noqa: S105 a variable name
-TIMEOUT_VARIABLE: Final = "ERP_API_TIMEOUT_SECONDS"
-ALLOW_HTTP_VARIABLE: Final = "ERP_API_ALLOW_HTTP"
-
-DEFAULT_TIMEOUT_SECONDS: Final = 30.0
-MAX_TIMEOUT_SECONDS: Final = 600.0
-CONNECT_TIMEOUT_SECONDS: Final = 5.0
+from erp_mcp import connection
+from erp_mcp.errors import ErpApiError
+from erp_mcp.settings import URL_VARIABLE, ConnectionSettings
+from erp_mcp.sign_in import Tokens, claims
 
 #: Most field problems listed in one error message.
 MAX_FIELD_PROBLEMS: Final = 25
@@ -43,22 +33,14 @@ MAX_MESSAGE_CHARS: Final = 500
 
 _UNSENDABLE: Final = "The call contains text that is not valid Unicode. Nothing was sent."
 
-#: Three base64url parts. Anything else never becomes a header: the HTTP
-#: library quotes illegal header values in its errors, token included.
-_JWT: Final = re.compile(r"[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+")
+#: Answers of a proxy or an API that is starting: worth another try for a read.
+_AWAY: Final = frozenset(
+    {HTTPStatus.BAD_GATEWAY, HTTPStatus.SERVICE_UNAVAILABLE, HTTPStatus.GATEWAY_TIMEOUT}
+)
 
 
-class ErpApiError(Exception):
-    """A document tool failed; the message tells the agent what to do next."""
-
-
-@dataclass(frozen=True, slots=True)
-class ConnectionSettings:
-    """Where the API is and the access token to call it with."""
-
-    base_url: str
-    token: str = field(repr=False)
-    timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS
+#: The rights the document tools need that a scope can give.
+_SCOPE_ACTIONS: Final = frozenset({"read", "create", "write", "submit", "cancel"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,116 +51,20 @@ class ApiReply:
     replayed: bool
 
 
-def load_settings(environ: Mapping[str, str] | None = None) -> ConnectionSettings:
-    """Read the settings; called per tool call, so a renewed token file is picked up."""
-    env = os.environ if environ is None else environ
-    return ConnectionSettings(
-        base_url=_base_url(
-            env.get(URL_VARIABLE, "").strip(),
-            allow_http=env.get(ALLOW_HTTP_VARIABLE, "").strip().lower(),
-        ),
-        token=_token(env),
-        timeout_seconds=_timeout(env.get(TIMEOUT_VARIABLE, "").strip()),
-    )
+@dataclass(frozen=True, slots=True)
+class _Call:
+    """One request, without the token it is sent with."""
 
-
-def _base_url(raw: str, *, allow_http: str) -> str:
-    if not raw:
-        raise ErpApiError(f"{URL_VARIABLE} is not set: the document tools need the API's address.")
-    try:
-        parts = urlsplit(raw)
-        # Reading the port checks it.
-        valid = parts.scheme in {"http", "https"} and bool(parts.hostname) and parts.port != 0
-    except ValueError:
-        valid = False
-    # The address may hold a password, so it is not repeated in the message.
-    if not valid or "@" in parts.netloc or re.search(r"[?#\\\s]", raw):
-        raise ErpApiError(
-            f"{URL_VARIABLE} must be a plain http(s) address such as https://erp.example.com,"
-            " without a user name, password, query or fragment."
-        )
-    if allow_http not in {"", "true", "false"}:
-        raise ErpApiError(f"{ALLOW_HTTP_VARIABLE} must be true or false.")
-    if parts.scheme == "http" and allow_http != "true" and not _is_loopback(raw):
-        raise ErpApiError(
-            f"{URL_VARIABLE} uses http, which would send the access token unencrypted. Use https,"
-            f" or set {ALLOW_HTTP_VARIABLE}=true if the network in between is trusted."
-        )
-    return raw.rstrip("/")
-
-
-def _is_loopback(url: str) -> bool:
-    """Whether ``url`` stays on this machine."""
-    host = urlsplit(url).hostname or ""
-    try:
-        return ip_address(host).is_loopback
-    except ValueError:
-        return host == "localhost"
-
-
-def _token(env: Mapping[str, str]) -> str:
-    token = env.get(TOKEN_VARIABLE, "").strip()
-    file_name = env.get(TOKEN_FILE_VARIABLE, "").strip()
-    if token and file_name:
-        raise ErpApiError(f"Set only one of {TOKEN_VARIABLE} and {TOKEN_FILE_VARIABLE}.")
-    if file_name:
-        return _well_formed(_token_from_file(file_name), f"the file named by {TOKEN_FILE_VARIABLE}")
-    if not token:
-        raise ErpApiError(
-            f"No access token: set {TOKEN_VARIABLE} or {TOKEN_FILE_VARIABLE} for the MCP server."
-        )
-    return _well_formed(token, TOKEN_VARIABLE)
-
-
-def _token_from_file(file_name: str) -> str:
-    try:
-        token = Path(file_name).read_text(encoding="utf-8").strip()
-    except (OSError, ValueError):
-        raise ErpApiError(f"Cannot read the file named by {TOKEN_FILE_VARIABLE}.") from None
-    if not token:
-        raise ErpApiError(
-            f"The file named by {TOKEN_FILE_VARIABLE} is empty. The token may be being renewed:"
-            " try again in a moment, and tell the user if it stays empty. Nothing was sent."
-        )
-    return token
-
-
-def _well_formed(token: str, source: str) -> str:
-    if _JWT.fullmatch(token) is None:
-        raise ErpApiError(f"The access token in {source} is malformed.")
-    return token
-
-
-def _timeout(raw: str) -> float:
-    if not raw:
-        return DEFAULT_TIMEOUT_SECONDS
-    try:
-        seconds = float(raw)
-    except ValueError:
-        seconds = 0.0
-    if not 0 < seconds <= MAX_TIMEOUT_SECONDS:
-        raise ErpApiError(
-            f"{TIMEOUT_VARIABLE} must be a number of seconds, more than 0 and at most"
-            f" {MAX_TIMEOUT_SECONDS:.0f}."
-        )
-    return seconds
-
-
-def _claims(token: str) -> dict[str, Any]:
-    """The token's claims, unverified: the API checks the signature, not this server."""
-    payload = token.split(".")[1]
-    try:
-        claims = json.loads(base64.urlsafe_b64decode(payload + "=" * (-len(payload) % 4)))
-    except (binascii.Error, ValueError):
-        claims = None
-    if not isinstance(claims, dict):
-        raise ErpApiError("The access token is malformed: it carries no readable claims.")
-    return claims
+    method: str
+    path: str
+    params: Mapping[str, str | int] | None
+    content: str | None
+    headers: Mapping[str, str]
 
 
 def _require_tenant(token: str, tenant_id: UUID) -> None:
     """Refuse a ``tenant_id`` other than the token's own."""
-    claim = _claims(token).get("tenant_id")
+    claim = claims(token).get("tenant_id")
     try:
         token_tenant = UUID(str(claim))
     except ValueError:
@@ -190,7 +76,7 @@ def _require_tenant(token: str, tenant_id: UUID) -> None:
         raise ErpApiError(
             f"Wrong tenant: the access token belongs to tenant {token_tenant}, not {tenant_id}."
             " Nothing was sent. Use the token's tenant only if that is the one you were asked to"
-            " work in; for another tenant the user has to configure a token for it."
+            " work in; for another tenant the user has to set up a server of its own."
         )
 
 
@@ -209,17 +95,19 @@ def api_path(*segments: str) -> str:
 
 
 class ErpApi:
-    """Calls the API for one tenant with one token."""
+    """Calls the API for one tenant as one user or service account."""
 
     def __init__(
         self,
         settings: ConnectionSettings,
+        tokens: Tokens,
         tenant_id: UUID,
         *,
         transport: httpx.AsyncBaseTransport | None = None,
     ) -> None:
-        _require_tenant(settings.token, tenant_id)
         self._settings = settings
+        self._tokens = tokens
+        self._tenant_id = tenant_id
         self._transport = transport
 
     async def get(self, path: str, params: Mapping[str, str | int] | None = None) -> dict[str, Any]:
@@ -251,10 +139,7 @@ class ErpApi:
         if_unknown: str | None = None,
         idempotency_key: str | None = None,
     ) -> ApiReply:
-        headers = {
-            "Authorization": f"Bearer {self._settings.token}",
-            "Accept": "application/json",
-        }
+        headers = {"Accept": "application/json"}
         content = None
         if body is not None:
             headers["Content-Type"] = "application/json"
@@ -262,26 +147,22 @@ class ErpApi:
             content = json.dumps(body, sort_keys=True)
         if idempotency_key is not None:
             headers["Idempotency-Key"] = idempotency_key
-        timeout = httpx.Timeout(
-            self._settings.timeout_seconds,
-            connect=min(CONNECT_TIMEOUT_SECONDS, self._settings.timeout_seconds),
-        )
+        call = _Call(method, path, params, content, headers)
+        token = await self._tokens.current()
+        response = await self._answer(call, token, if_unknown)
+        if response.status_code == HTTPStatus.UNAUTHORIZED:
+            # The API refuses a token before it does anything, so any call can be repeated.
+            newer = await self._tokens.instead_of(token)
+            if newer is not None:
+                token = newer
+                response = await self._answer(call, token, if_unknown)
+        return self._reply(response, token, if_unknown)
+
+    async def _answer(self, call: _Call, token: str, if_unknown: str | None) -> httpx.Response:
+        """The API's answer, or what it means that there is none."""
+        _require_tenant(token, self._tenant_id)
         try:
-            async with httpx.AsyncClient(
-                transport=self._transport,
-                timeout=timeout,
-                # A redirect could lead to another host: never follow one.
-                follow_redirects=False,
-                # Proxy variables must not send a token for this machine elsewhere.
-                trust_env=not _is_loopback(self._settings.base_url),
-            ) as client:
-                response = await client.request(
-                    method,
-                    self._settings.base_url + path,
-                    params=params,
-                    content=content,
-                    headers=headers,
-                )
+            return await self._patiently(call, token)
         except (httpx.ConnectError, httpx.ConnectTimeout) as exc:
             raise ErpApiError(
                 f"The JustERP API cannot be reached ({type(exc).__name__}). Nothing was changed."
@@ -297,11 +178,36 @@ class ErpApi:
             raise ErpApiError(
                 f"The JustERP API gave no answer ({type(exc).__name__}). {_after(if_unknown)}"
             ) from None
-        return self._reply(response, if_unknown)
 
-    def _reply(self, response: httpx.Response, if_unknown: str | None) -> ApiReply:
+    async def _patiently(self, call: _Call, token: str) -> httpx.Response:
+        """Send, and again after a short wait if the call never arrived or only reads."""
+        for wait in connection.RETRY_WAITS:
+            try:
+                response = await self._once(call, token)
+            except (httpx.ConnectError, httpx.ConnectTimeout):
+                pass
+            else:
+                if call.method != "GET" or response.status_code not in _AWAY:
+                    return response
+            await asyncio.sleep(wait)
+        return await self._once(call, token)
+
+    async def _once(self, call: _Call, token: str) -> httpx.Response:
+        settings = self._settings
+        async with connection.open_client(
+            settings.base_url, settings.timeout_seconds, self._transport
+        ) as client:
+            return await client.request(
+                call.method,
+                settings.base_url + call.path,
+                params=call.params,
+                content=call.content,
+                headers={**call.headers, "Authorization": f"Bearer {token}"},
+            )
+
+    def _reply(self, response: httpx.Response, token: str, if_unknown: str | None) -> ApiReply:
         # A misconfigured proxy or debug page may echo the request's headers.
-        text = response.text.replace(self._settings.token, "[access token]")
+        text = response.text.replace(token, "[access token]")
         try:
             body = json.loads(text)
         except ValueError:
@@ -320,9 +226,10 @@ class ErpApi:
                 f" {_after(if_unknown)}"
             )
         problem = body if isinstance(body, dict) else {}
-        raise ErpApiError(self._problem_message(response.status_code, problem, if_unknown))
+        advice = self._advice(response.status_code, problem, token, if_unknown)
+        raise ErpApiError(self._problem_message(response.status_code, problem, advice))
 
-    def _problem_message(self, status: int, problem: dict[str, Any], if_unknown: str | None) -> str:
+    def _problem_message(self, status: int, problem: dict[str, Any], advice: str) -> str:
         """Problem details (RFC 9457) as text: what failed, which fields, what next."""
         title = _shorten(str(problem.get("title") or "no details given"))
         kind = _shorten(str(problem.get("type") or "error"))
@@ -337,12 +244,16 @@ class ErpApi:
                 lines.append(f"- {_shorten(str(item.get('field')))}: {message}")
         if len(errors) > MAX_FIELD_PROBLEMS:
             lines.append(f"- and {len(errors) - MAX_FIELD_PROBLEMS} more")
-        lines.append(f"Next: {self._advice(status, problem, if_unknown)}")
+        lines.append(f"Next: {advice}")
         return "\n".join(lines)
 
-    def _advice(self, status: int, problem: dict[str, Any], if_unknown: str | None) -> str:
+    def _advice(
+        self, status: int, problem: dict[str, Any], token: str, if_unknown: str | None
+    ) -> str:
         if status == HTTPStatus.UNAUTHORIZED:
-            return self._token_advice()
+            return self._tokens.give_up(token)
+        if status == HTTPStatus.FORBIDDEN and claims(token).get("principal_type") == "service":
+            return _scope_advice(problem)
         if status == HTTPStatus.CONFLICT:
             return _conflict_advice(problem)
         if status == HTTPStatus.TOO_MANY_REQUESTS:
@@ -352,17 +263,6 @@ class ErpApi:
         if status >= HTTPStatus.INTERNAL_SERVER_ERROR:
             return _after(if_unknown)
         return _ADVICE.get(status, "correct the call; repeating it unchanged fails again.")
-
-    def _token_advice(self) -> str:
-        expires = _claims(self._settings.token).get("exp")
-        why = "it is invalid, or the user no longer has access to this tenant"
-        if isinstance(expires, int | float) and expires <= datetime.now(UTC).timestamp():
-            why = "it has expired"
-        return (
-            f"the API refused the access token: {why}. You cannot fix this yourself; ask the user"
-            f" to renew the token in {TOKEN_VARIABLE} or {TOKEN_FILE_VARIABLE}. Nothing was"
-            " changed."
-        )
 
 
 _ADVICE: Final[Mapping[int, str]] = {
@@ -387,6 +287,25 @@ def _after(if_unknown: str | None) -> str:
     if if_unknown is None:
         return "Try again later; if it keeps failing, tell the user."
     return f"The change may or may not have been saved. {if_unknown}"
+
+
+def _scope_advice(problem: dict[str, Any]) -> str:
+    """What a service account lacks. Its rights are scopes, never roles."""
+    details = problem.get("details")
+    missing = details if isinstance(details, dict) else {}
+    if missing.get("right") not in _SCOPE_ACTIONS:
+        return (
+            "the service account may not do this, and the message above says why; another scope"
+            " would not change it. Do not look for a way around it; tell the user. It may be a"
+            " step that only a person may take, or outside the account's limits."
+        )
+    scope = _shorten(f"{missing.get('entity')}:{missing['right']}")
+    return (
+        f"the service account needs the scope {scope}. Do not look for a way around it; tell the"
+        " user. An administrator adds it under Access control > Service accounts. If the account"
+        " has it already, a person who answers for the account has lost the right themselves; the"
+        " page says so."
+    )
 
 
 def _conflict_advice(problem: dict[str, Any]) -> str:

@@ -7,7 +7,8 @@ sidebar_position: 5
 
 A program signs in with a **service account**: a client ID and a secret that an
 administrator [creates in Access control](../administration/service-accounts.md).
-It exchanges them for an access token and calls the API with it.
+It exchanges them for an access token and calls the API with it. The
+[MCP server for AI agents](ai-agents.md) does this by itself.
 
 ## Get a token
 
@@ -82,7 +83,8 @@ echo "$ORDER" | jq '{version}' |
   "type": "forbidden",
   "title": "Forbidden",
   "status": 403,
-  "detail": "You do not have submit access to sales.SalesOrder."
+  "detail": "You do not have submit access to sales.SalesOrder.",
+  "details": { "entity": "sales.SalesOrder", "right": "submit" }
 }
 ```
 
