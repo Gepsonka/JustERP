@@ -168,6 +168,13 @@ class WriteSpec:
         self.not_null: frozenset[str] = frozenset(
             item.name for item in entity.fields if item.not_null
         )
+        #: Text fields in which an empty text is no value.
+        self.no_blank: frozenset[str] = frozenset(
+            item.name
+            for item in entity.fields
+            if item.type in ("data", "text", "long_text", "rich_text")
+            and (item.required or (item.needs_value and item.default is not None))
+        )
         for item in entity.fields:
             if item.type == "computed":
                 # Virtual with no storage (derived by controllers): never

@@ -562,7 +562,7 @@ async def create_document(
     await hooks.dispatch(entity_key, "validate", doc, ctx, controller=controller)
     await hooks.dispatch(entity_key, "before_insert", doc, ctx, controller=controller)
     # Not before the hooks: one of them may fill what was left empty.
-    refuse_empty(spec, still_empty(spec, doc, emptied))
+    refuse_empty(spec, still_empty(spec, doc, spec.writable))
     if "name" in doc:
         raise errors.ValidationError(
             f"A hook or controller of {entity_key} set the name of a new document;"

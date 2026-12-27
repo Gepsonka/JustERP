@@ -188,7 +188,7 @@ class ApiEngineBackend(EngineBackend):
         await hooks.dispatch(entity_key, "validate", document, hook_ctx, controller=None)
         # A ``before_insert`` hook may write, so it does not run here: what only
         # such a hook would fill counts as empty.
-        refuse_empty(spec, still_empty(spec, document, emptied))
+        refuse_empty(spec, still_empty(spec, document, spec.writable))
         return validated
 
     # -- metadata and permissions --------------------------------------------------

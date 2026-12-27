@@ -22,6 +22,12 @@ be adapted:
   the label of the field, on documents, settings and rows (issue #449). **In a
   row this was a `400`**, or, for a column with a default, the default was
   stored without a word.
+- A text of nothing but spaces in a required text field answers `422`, code
+  `required`, on documents and rows (issue #514). It was stored before.
+- A row that a `PATCH` adds gets the defaults of its fields, and a required field
+  that is missing in it is refused, as in a new document (issue #514).
+- Leaving out a field that needs a value and has no default answers `422`, code
+  `required`, instead of a `400` "This value is not valid." (issue #514).
 - `null` empties an optional field on every write of a document or of
   settings; most types answered `400` before.
 

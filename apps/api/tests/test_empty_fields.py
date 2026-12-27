@@ -111,6 +111,12 @@ def _fields(*, child: bool) -> list[dict[str, Any]]:
             "default": "Open",
             "sql": "text NOT NULL DEFAULT 'Open'",
         },
+        {
+            "name": "coin",
+            "type": "data",
+            "default": "USD",
+            "sql": "text NOT NULL DEFAULT 'USD'",
+        },
         {"name": "mood", "type": "data", "default": "calm", "storage": "custom"},
         {"name": "secret", "type": "data", "permlevel": 1},
     ]
@@ -398,9 +404,9 @@ async def test_null_empties_every_field_type_of_a_row(world: World) -> None:
 async def test_null_on_a_new_document_leaves_the_default_out(world: World) -> None:
     """``null`` says "nothing", on documents and rows; a field left out gets its default."""
     blank = {field["name"]: None for field in _fields(child=False)} | {"must": "x"}
-    blank.pop("stage")
+    del blank["stage"], blank["coin"]
     row = {field["name"]: None for field in _fields(child=True)} | {"must": "x"}
-    row.pop("stage")
+    del row["stage"], row["coin"]
     made = await world.create(**{**blank, "f_table": [row, {"must": "y"}]})
     assert (made["mood"], made["zero"], made["f_data"]) == (None, "0", None)
     emptied, left_out = made["f_table"]
@@ -517,7 +523,7 @@ async def test_the_metadata_says_which_fields_need_a_value(world: World) -> None
     # A column may need a value although its field has no default.
     for table in ("sheet", "sheet_row"):
         await world.admin.execute(f"ALTER TABLE t449.{table} ALTER COLUMN f_time SET NOT NULL")
-    needing = ["f_time", "stage"]
+    needing = ["f_time", "stage", "coin"]
     served = (await world.request("GET", f"/api/v1/meta/{SHEET}")).json()["fields"]
     fields = {field["name"]: field for field in served}
     columns = {column["name"]: column for column in fields["f_table"]["options"]["fields"]}
@@ -530,6 +536,66 @@ async def test_the_metadata_says_which_fields_need_a_value(world: World) -> None
 async def test_a_field_that_needs_a_value_may_be_left_out_of_a_new_document(world: World) -> None:
     document = await world.create(f_table=[{"must": "r"}])
     assert (document["stage"], document["f_table"][0]["stage"]) == ("Open", "Open")
+
+
+async def test_a_row_added_by_an_update_is_as_new_as_one_of_a_new_document(world: World) -> None:
+    document = await world.create(f_table=[{"must": "first", "mood": "wild"}])
+    first = {"id": document["f_table"][0]["id"]}
+    refused = await world.patch(document, f_table=[first, {"f_data": "x"}])
+    assert refused.status_code == 400, refused.text
+    [problem] = refused.json()["errors"]
+    assert (problem["field"], problem["code"]) == ("f_table[1].must", "required")
+    after = await world.patched(
+        document, f_table=[first, {"must": "x"}, {"must": "y", "mood": None}]
+    )
+    kept, new, without = after["f_table"]
+    assert (new["mood"], new["stage"], new["zero"]) == ("calm", "Open", "0")
+    assert (without["mood"], without["stage"]) == (None, "Open")
+    # The defaults are for new rows only.
+    assert (kept["mood"], kept["must"]) == ("wild", "first")
+
+
+@pytest.mark.parametrize("text", ["", "   ", "\n\t"])
+async def test_a_blank_text_is_no_value_where_one_is_needed(world: World, text: str) -> None:
+    document = await world.create(f_data="x", f_table=[{"must": "r"}])
+    row = {"id": document["f_table"][0]["id"]}
+    for values, field in (
+        ({"must": text}, "must"),
+        ({"coin": text}, "coin"),
+        ({"f_table": [{**row, "must": text}]}, "f_table[0].must"),
+        ({"f_table": [row, {"must": text}]}, "f_table[1].must"),
+    ):
+        refused = await world.patch(document, **values)
+        assert refused.status_code == 422, (values, refused.text)
+        assert [(e["field"], e["code"]) for e in refused.json()["errors"]] == [(field, "required")]
+    new = await world.request("POST", URL, json={"must": text})
+    assert new.status_code == 422, new.text
+    # Elsewhere it is a text like any other.
+    assert (await world.patched(document, f_data=text))["f_data"] == text
+
+
+async def test_a_needed_field_without_a_default_is_named_when_it_is_left_out(world: World) -> None:
+    for table in ("sheet", "sheet_row"):
+        await world.admin.execute(f"ALTER TABLE t449.{table} ALTER COLUMN f_time SET NOT NULL")
+
+    async def fill(doc: Any, ctx: Any) -> None:
+        doc["f_time"] = "10:00"
+
+    time = {"must": "x", "f_time": "09:00"}
+    for body, field in (
+        ({"must": "x"}, "f_time"),
+        ({**time, "f_table": [{"must": "r"}]}, "f_table[0].f_time"),
+    ):
+        refused = await world.request("POST", URL, json=body)
+        assert refused.status_code == 422, refused.text
+        [problem] = refused.json()["errors"]
+        assert problem == {"field": field, "code": "required", "message": problem["message"]}
+        assert problem["message"] == "This field is required."
+    with pytest.raises(errors.UnprocessableError, match="f_time"):
+        await world.check()
+    app = world.app(hooks={"before_insert": fill})
+    made = await world.request("POST", URL, app=app, json={"must": "x"})
+    assert (made.status_code, made.json()["f_time"]) == (201, "10:00:00")
 
 
 async def test_a_required_table_cannot_be_emptied(world: World) -> None:
