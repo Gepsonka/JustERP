@@ -222,6 +222,12 @@ def test_a_shipped_label_runs_the_checks_that_draw_it() -> None:
     assert "module-labels" not in run("modules/inventory/metadata/entities/item.yaml")
 
 
+def test_shipped_rights_run_the_check_that_everybody_can_print() -> None:
+    assert "module-printing" in run("modules/purchasing/metadata/permissions.yaml")
+    assert "module-printing" in run("modules/purchasing/metadata/entities/supplier.yaml")
+    assert "module-printing" not in run("modules/purchasing/metadata/views/supplier.yaml")
+
+
 def test_module_backend_detected_from_pyproject(tmp_path: Path) -> None:
     (tmp_path / "modules" / "plain").mkdir(parents=True)
     (tmp_path / "modules" / "plain" / "module.yaml").write_text("name: plain\n")
@@ -529,6 +535,16 @@ def test_a_module_change_runs_the_platform_suites_and_the_modules_it_affects() -
 
     both = modules_of(db_dirs("modules/webhooks/x.py", "modules/tax_hu/x.py"))
     assert {"webhooks", "tax_hu", "invoicing"} <= both
+
+
+def test_the_isolation_walks_attack_files_tie_no_modules_together(tmp_path: Path) -> None:
+    for name, test_file in (("shop", "shop_attacks.py"), ("till", "test_till.py")):
+        tests = tmp_path / "modules" / name / "tests"
+        tests.mkdir(parents=True)
+        (tests / test_file).write_text('ENTITY = "crm.Customer"\n')
+
+    references = ci.module_references(tmp_path, {"crm", "shop", "till"})
+    assert references == {"crm": set(), "shop": set(), "till": {"crm"}}
 
 
 def test_module_features_match_the_manifests() -> None:

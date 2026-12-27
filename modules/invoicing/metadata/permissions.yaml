@@ -35,6 +35,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: invoicing.SalesInvoice
     role: Invoicing User
     permlevel: 0
@@ -94,6 +95,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: invoicing.PurchaseInvoice
     role: Invoicing User
     permlevel: 0
