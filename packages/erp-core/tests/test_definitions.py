@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from erp_core.definitions import source as source_writer
 from erp_core.definitions.entity import EntityDefinition
 from erp_core.definitions.errors import DefinitionError
 from erp_core.definitions.loader import (
@@ -455,6 +456,16 @@ def test_the_class_of_any_table_has_a_valid_name(table: str) -> None:
 def test_a_long_word_of_a_description_stays_whole(tmp_path: Path) -> None:
     description = f"See https://example.com/{'a-b/' * 40} for more"
     test_any_table_description_survives(tmp_path, description)
+
+
+def test_a_source_that_says_something_else_is_not_given_out(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    definition = EntityDefinition.from_json(ENTITY_DATA)
+    # A writer that takes every label for a derived one, and so leaves it out.
+    monkeypatch.setattr(source_writer, "derived_label", lambda _name: "Notes")
+    with pytest.raises(DefinitionError, match=r"shop\.SalesOrder: cannot be written as Python"):
+        python_source(definition)
 
 
 def test_empty_blocks_are_not_written() -> None:
