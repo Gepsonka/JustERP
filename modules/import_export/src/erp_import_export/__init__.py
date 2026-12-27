@@ -24,10 +24,12 @@ class ImportExportModule(Module):
         """Register the module's routes, jobs and services."""
         from erp_import_export import api as transfer_api
         from erp_import_export import jobs
+        from erp_import_export.my_files import ExportFiles
         from erp_import_export.service import forget_files
 
         ctx.routers.add(transfer_api.router)
         ctx.jobs.load(jobs)
+        ctx.files.provide(ExportFiles())
         ctx.features.provide("import.csv")
         ctx.features.provide("import.xlsx")
         ctx.features.provide("export.csv")

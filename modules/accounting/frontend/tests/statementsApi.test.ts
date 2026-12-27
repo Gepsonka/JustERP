@@ -93,6 +93,7 @@ describe("statement request parameters", () => {
   });
 
   it("downloads the CSV through a blob link", async () => {
+    vi.useFakeTimers();
     const createObjectURL = vi.fn(() => "blob:statement");
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, "createObjectURL", { value: createObjectURL, configurable: true });
@@ -121,8 +122,12 @@ describe("statement request parameters", () => {
       "/api/v1/accounting/statements/profit_loss/export?from_date=2026-01-01&to_date=2026-01-31",
     ]);
     expect(createObjectURL).toHaveBeenCalledOnce();
-    expect(revokeObjectURL).toHaveBeenCalledWith("blob:statement");
     expect(click).toHaveBeenCalledOnce();
+    // The browser may still be reading the file right after the click.
+    expect(revokeObjectURL).not.toHaveBeenCalled();
+    vi.runAllTimers();
+    expect(revokeObjectURL).toHaveBeenCalledWith("blob:statement");
+    vi.useRealTimers();
   });
 });
 

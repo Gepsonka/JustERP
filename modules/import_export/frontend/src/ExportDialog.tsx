@@ -4,7 +4,7 @@
  * checks the export right at the start and again at the download, where a
  * right lost since reads as 404: the file is gone for this person.
  */
-import { ApiError, useI18n, type I18nContextValue } from "@justerp/engine";
+import { ApiError, saveFile, useI18n, type I18nContextValue } from "@justerp/engine";
 import {
   Button,
   Checkbox,
@@ -20,13 +20,7 @@ import {
 } from "@justerp/ui";
 import { Download, Loader2 } from "lucide-react";
 import { useEffect, useMemo, useState, type JSX } from "react";
-import {
-  downloadExport,
-  isAnonymizing,
-  saveDownloadedFile,
-  useStartExport,
-  useTransferJob,
-} from "./transfer.js";
+import { downloadExport, isAnonymizing, useStartExport, useTransferJob } from "./transfer.js";
 
 export interface ExportColumn {
   name: string;
@@ -121,8 +115,7 @@ export function ExportDialog({
     setDownloadError(null);
     try {
       const file = await downloadExport(entity, id);
-      const url = saveDownloadedFile(file.blob, file.filename);
-      window.setTimeout(() => URL.revokeObjectURL(url), 30_000);
+      saveFile(file.blob, file.filename);
     } catch (error) {
       const gone = error instanceof ApiError && error.status === 404;
       setRefused(gone);

@@ -2141,6 +2141,29 @@
         "title": "FeaturesResponse",
         "type": "object"
       },
+      "FileState": {
+        "enum": [
+          "waiting",
+          "ready",
+          "failed",
+          "expired"
+        ],
+        "type": "string"
+      },
+      "FileUrl": {
+        "description": "Where the browser fetches a stored file; the link works for a few minutes.",
+        "properties": {
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url"
+        ],
+        "title": "FileUrl",
+        "type": "object"
+      },
       "FiscalPeriodStatus": {
         "description": "One period with its closing state (read-only fields included).",
         "properties": {
@@ -3410,7 +3433,7 @@
       },
       "MatrixCellSave": {
         "additionalProperties": false,
-        "description": "Save one cell: the full 14-right grant for a role x level x owner.",
+        "description": "Save one cell: the full 12-right grant for a role x level x owner.",
         "properties": {
           "entity": {
             "title": "Entity",
@@ -3841,6 +3864,169 @@
         "title": "ModuleSummaryOut",
         "type": "object"
       },
+      "MyFile": {
+        "description": "One file; ``module`` and ``id`` name it in the other routes.",
+        "properties": {
+          "available_until": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Available Until"
+          },
+          "document_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Document Id"
+          },
+          "entity_key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Entity Key"
+          },
+          "format": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Format"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "kind": {
+            "title": "Kind",
+            "type": "string"
+          },
+          "made_at": {
+            "format": "date-time",
+            "title": "Made At",
+            "type": "string"
+          },
+          "module": {
+            "title": "Module",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "note": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Note"
+          },
+          "problem": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Problem"
+          },
+          "record_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Record Type"
+          },
+          "repeatable": {
+            "default": false,
+            "title": "Repeatable",
+            "type": "boolean"
+          },
+          "state": {
+            "$ref": "#/components/schemas/FileState"
+          }
+        },
+        "required": [
+          "module",
+          "id",
+          "made_at",
+          "kind",
+          "state"
+        ],
+        "title": "MyFile",
+        "type": "object"
+      },
+      "MyFiles": {
+        "description": "One page of the list, the newest first.",
+        "properties": {
+          "incomplete": {
+            "default": false,
+            "title": "Incomplete",
+            "type": "boolean"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/MyFile"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "next_cursor": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Next Cursor"
+          }
+        },
+        "required": [
+          "items"
+        ],
+        "title": "MyFiles",
+        "type": "object"
+      },
       "NavigationEntryOut": {
         "description": "One menu row the shell renders (matches engine-web's schema).\n\nSingleton settings entities (issue #180) set ``singleton`` to ``True``\nand link straight to their form at ``/app/settings/<entity>``; the\nfield stays ``None`` (and serializes away via ``exclude_none``) for\nevery other row so older readers see an unchanged shape.",
         "properties": {
@@ -3961,6 +4147,17 @@
               }
             ],
             "title": "Link Id"
+          },
+          "link_page": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Link Page"
           },
           "read_at": {
             "anyOf": [
@@ -12557,7 +12754,7 @@
             "description": "Unknown import"
           },
           "409": {
-            "description": "A row conflicts (atomic import), or data is being anonymized"
+            "description": "A row conflicts (atomic import), the import is running already, or data is being anonymized"
           },
           "422": {
             "content": {
@@ -16176,6 +16373,196 @@
         "summary": "Enable Module",
         "tags": [
           "modules"
+        ]
+      }
+    },
+    "/api/v1/my-files": {
+      "get": {
+        "description": "The caller's own list exports, report files and prints, the newest first.\n\n``next_cursor`` continues the list with older ones.",
+        "operationId": "list_my_files",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "cursor",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Cursor"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 30,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MyFiles"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "My finished files",
+        "tags": [
+          "my files"
+        ]
+      }
+    },
+    "/api/v1/my-files/{module}/{file_id}/download": {
+      "get": {
+        "description": "The file, checked like every download of the module that made it.",
+        "operationId": "download_my_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "module",
+            "required": true,
+            "schema": {
+              "title": "Module",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FileUrl"
+                }
+              },
+              "application/octet-stream": {}
+            },
+            "description": "A link to the file, or the file itself with a Content-Disposition"
+          },
+          "404": {
+            "description": "Not theirs, not there any more, or rights lost since"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Download one of my files",
+        "tags": [
+          "my files"
+        ]
+      }
+    },
+    "/api/v1/my-files/{module}/{file_id}/repeat": {
+      "post": {
+        "description": "Make the file anew, from the records and with the rights of now.",
+        "operationId": "repeat_my_file",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "module",
+            "required": true,
+            "schema": {
+              "title": "Module",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "File Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not export this any more"
+          },
+          "404": {
+            "description": "Not theirs, or not there any more"
+          },
+          "409": {
+            "description": "Personal data is being anonymized; try again"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Make one of my files again",
+        "tags": [
+          "my files"
         ]
       }
     },

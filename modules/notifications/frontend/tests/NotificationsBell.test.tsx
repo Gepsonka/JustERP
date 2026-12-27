@@ -1,0 +1,81 @@
+/** A notice about a finished file makes an open page "My files" read its list again. */
+import { MY_FILES_KEY, useFeatureStore, useSessionStore } from "@justerp/engine";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import { act, render, screen, waitFor } from "@testing-library/react";
+import userEvent from "@testing-library/user-event";
+import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { UNREAD_POLL_MS } from "../src/notifications.js";
+import { NotificationsBell } from "../src/NotificationsBell.js";
+
+const NOTICE = {
+  id: "n1",
+  subject: "Your report is ready",
+  body_text: "The CSV file is finished.",
+  link_entity: null,
+  link_id: null,
+  link_page: "/app/files",
+  read_at: null,
+  created_at: "2026-05-04T12:00:00Z",
+};
+
+let count = 0;
+
+beforeEach(() => {
+  count = 1;
+  useSessionStore.setState({ tenantId: "tenant-1", accessToken: "test" });
+  useFeatureStore.setState({ availableIds: ["notifications.inbox"] });
+  vi.stubGlobal(
+    "fetch",
+    vi.fn((url: string) =>
+      Promise.resolve(
+        new Response(
+          JSON.stringify(
+            url.includes("unread") ? { count } : { items: [NOTICE], next_cursor: null },
+          ),
+        ),
+      ),
+    ),
+  );
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+});
+
+/** The bell beside a list of files that was just read; returns whether that is out of date. */
+function showBell(): () => boolean | undefined {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  client.setQueryData(MY_FILES_KEY, { pages: [] });
+  render(
+    <QueryClientProvider client={client}>
+      <MemoryRouter initialEntries={["/app/files"]}>
+        <NotificationsBell />
+      </MemoryRouter>
+    </QueryClientProvider>,
+  );
+  return () => client.getQueryState(MY_FILES_KEY)?.isInvalidated;
+}
+
+it("reads the files again when a notice arrives, not when one was read", async () => {
+  vi.useFakeTimers({ shouldAdvanceTime: true });
+  const outdated = showBell();
+  await screen.findByRole("button", { name: "Notifications, 1 unread" });
+  count = 0;
+  await act(() => vi.advanceTimersByTimeAsync(UNREAD_POLL_MS));
+  await screen.findByRole("button", { name: "Notifications" });
+  expect(outdated()).toBe(false);
+  count = 1;
+  await act(() => vi.advanceTimersByTimeAsync(UNREAD_POLL_MS));
+  await screen.findByRole("button", { name: "Notifications, 1 unread" });
+  await waitFor(() => expect(outdated()).toBe(true));
+});
+
+it("reads the files again when somebody follows a notice to the page they are on", async () => {
+  const outdated = showBell();
+  await userEvent.click(await screen.findByRole("button", { name: "Notifications, 1 unread" }));
+  expect(outdated()).toBe(false);
+  await userEvent.click(await screen.findByRole("menuitem", { name: /Your report is ready/ }));
+  await waitFor(() => expect(outdated()).toBe(true));
+});

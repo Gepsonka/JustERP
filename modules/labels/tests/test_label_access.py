@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.storage import get_s3_client, s3_settings_from_env
 from labels_helpers import API, Shop, add_member, call, pdf_text, print_file, run_job, scan
 from PIL import Image
 
@@ -255,6 +256,18 @@ async def test_file_is_for_the_person_who_printed(shop: Shop) -> None:
     seen = await call(shop.boss, "GET", f"{API}/jobs", status=200)
     assert [(entry["id"], entry["own"]) for entry in seen] == [(job, False)]
     await call(shop.boss, "GET", f"{API}/jobs/{job}/file", status=404)
+
+
+async def test_a_file_the_storage_lost_is_told_in_the_app(shop: Shop) -> None:
+    job = await queued(shop)
+    await run_job(shop.tenant_id, job)
+    settings = s3_settings_from_env()
+    key = await shop.admin_connection.fetchval(
+        "SELECT result_key FROM labels.print_job WHERE id = $1", uuid.UUID(job)
+    )
+    get_s3_client(settings).delete_object(Bucket=settings.bucket, Key=key)
+    lost = await call(shop.worker, "GET", f"{API}/jobs/{job}/file", status=404)
+    assert lost["details"] == {"reason": "file_missing"}
 
 
 async def test_log_names_only_readable_documents(shop: Shop) -> None:

@@ -146,8 +146,6 @@ sa.Table(
     flag("can_export"),
     flag("can_print"),
     flag("can_email"),
-    flag("can_report"),
-    flag("can_import"),
     flag("can_share"),
     flag("can_set_user_permissions"),
     flag("if_owner"),
