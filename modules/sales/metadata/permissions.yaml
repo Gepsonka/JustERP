@@ -44,6 +44,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: sales.Quotation
     role: Sales User
     permlevel: 0
@@ -115,6 +116,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: sales.SalesOrder
     role: Sales User
     permlevel: 0
@@ -188,6 +190,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: sales.DeliveryNote
     role: Sales User
     permlevel: 0
@@ -199,6 +202,7 @@ permissions:
     read: true
     create: true
     submit: true
+    print: true
   - entity: sales.DeliveryNote
     role: Stock User
     permlevel: 0
@@ -271,6 +275,7 @@ permissions:
     permlevel: 0
     read: true
     create: true
+    print: true
   - entity: sales.ItemPrice
     role: Sales User
     permlevel: 0
