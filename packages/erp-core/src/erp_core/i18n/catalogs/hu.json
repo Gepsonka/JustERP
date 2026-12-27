@@ -132,6 +132,7 @@
   "error.code.required": "Ez a mező kötelező.",
   "error.code.must_not_be_empty": "Nem lehet üres: {fields}.",
   "error.code.invalid": "Ez az érték nem érvényes.",
+  "error.code.unstorable_text": "Ez a szöveg olyan karaktert tartalmaz, amely nem tárolható. Másolás helyett gépelje be újra.",
   "error.code.not_found": "Nem található.",
   "error.code.forbidden": "Nincs {right} jogosultsága ehhez: {entity}.",
   "error.code.forbidden_document": "Ehhez a dokumentumhoz nincs {right} jogosultsága ({entity}).",

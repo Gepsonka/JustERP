@@ -132,6 +132,7 @@
   "error.code.required": "‫T́ĥĩs̄ f̅ĭėl̈d̉ i̊s̋ řȅq̽úîr̃ēd̅.‬",
   "error.code.must_not_be_empty": "‫Ḿûs̃t̄ n̅ŏṫ b̈ẻ e̊m̋p̌t̏y̽: {fields}.‬",
   "error.code.invalid": "‫T́ĥĩs̄ v̅ăl̇üẻ i̊s̋ ňȍt̽ v́âl̃īd̅.‬",
+  "error.code.unstorable_text": "‫T́ĥĩs̄ c̅ŏṅẗải̊n̋š ȁ c̽h́âr̃āc̅t̆ėr̈ t̉h̊a̋ť c̏a̽ń't̂ b̃ē s̅t̆ȯr̈ẻd̊. T̋y̌p̏e̽ t́ĥẽ t̄e̅x̆ṫ äg̉åi̋ň ȉn̽śt̂ẽād̅ ŏḟ p̈ảs̊t̋ǐn̏g̽ ít̂.‬",
   "error.code.not_found": "‫Ńôt̃ f̄o̅ŭṅd̈.‬",
   "error.code.forbidden": "‫Ýôũ d̄o̅ n̆ȯẗ h̉åv̋ě {right} áĉc̃ēs̅s̆ ṫö {entity}.‬",
   "error.code.forbidden_document": "‫Ýôũ d̄o̅ n̆ȯẗ h̉åv̋ě {right} áĉc̃ēs̅s̆ ṫö t̉h̊i̋š d̏o̽ćûm̃ēn̅t̆ ){entity}(.‬",

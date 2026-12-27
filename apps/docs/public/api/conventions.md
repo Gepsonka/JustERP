@@ -91,6 +91,10 @@ Every error response is `application/problem+json` with the same shape:
 | `500`  | `internal_error`      | Server failure; report it, then retry without changing the request                                                                                              |
 | `503`  | `service_unavailable` | A service the API needs does not answer, such as the sign-in service; nothing is wrong with the token. Retry after `retry_after` seconds (`Retry-After` header) |
 
+A NUL character (`\u0000`) or half of a Unicode surrogate pair can't be stored.
+Every endpoint answers `400` with the code `unstorable_text` for the field that
+contains one, wherever it was sent: body, query, path, header or file name.
+
 ## Idempotency
 
 `POST` endpoints under `/api/v1/resource/...` (single create, bulk,
