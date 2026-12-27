@@ -598,6 +598,44 @@ async def test_a_needed_field_without_a_default_is_named_when_it_is_left_out(wor
     assert (made.status_code, made.json()["f_time"]) == (201, "10:00:00")
 
 
+async def test_the_check_refuses_a_link_in_a_row_that_a_create_refuses(world: World) -> None:
+    rows = [{"must": "r"}, {"must": "s", "f_link": str(uuid.uuid4())}]
+    refused = await world.request("POST", URL, json={"must": "x", "f_table": rows})
+    with pytest.raises(errors.ValidationError) as raised:
+        await world.check(f_table=rows)
+    assert refused.status_code == 400, refused.text
+    assert [e["field"] for e in refused.json()["errors"]] == ["f_table[1].f_link"]
+    assert [e["field"] for e in raised.value.field_errors] == ["f_table[1].f_link"]
+    checked = await world.check(f_table=rows[:1])
+    assert (checked["f_table"][0]["must"], checked["f_table"][0]["mood"]) == ("r", "calm")
+
+
+async def test_a_tenants_change_to_a_row_field_reaches_the_grid(world: World) -> None:
+    async def columns() -> dict[str, dict[str, Any]]:
+        response = await world.request("GET", f"/api/v1/meta/{SHEET}")
+        assert response.status_code == 200, response.text
+        fields = {field["name"]: field for field in response.json()["fields"]}
+        return {column["name"]: column for column in fields["f_table"]["options"]["fields"]}
+
+    before = await columns()
+    assert (before["f_data"]["required"], before["mood"]["default"]) == (False, "calm")
+    for payload in (
+        {"field": "f_data", "property": "required", "value": True},
+        {"field": "mood", "property": "default", "value": "bright"},
+    ):
+        await world.admin.execute(
+            "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+            " VALUES ($1, $2, 'property_override', $3::jsonb)",
+            world.tenant_id,
+            ROW,
+            json.dumps(payload),
+        )
+    after = await columns()
+    assert (after["f_data"]["required"], after["mood"]["default"]) == (True, "bright")
+    refused = await world.request("POST", URL, json={"must": "x", "f_table": [{"must": "r"}]})
+    assert [e["field"] for e in refused.json()["errors"]] == ["f_table[0].f_data"]
+
+
 async def test_a_required_table_cannot_be_emptied(world: World) -> None:
     await world.admin.execute(
         "UPDATE meta.field SET required = TRUE WHERE entity_key = $1 AND fieldname = 'f_table'",

@@ -109,7 +109,9 @@ virtual: no column is created and the form reads/writes attachment ids
 themselves live in `core.attachment` on RustFS/S3 (see the [storage and
 security notes](/internal/api/attachments)). Pictures are
 verified as real PNG/JPEG/GIF/WebP images at upload — anything else,
-including SVG, is refused for `image` fields.
+including SVG, is refused for `image` fields. A child entity cannot have
+either: files belong to a document, not to one of its rows, so loading such
+metadata fails.
 
 ### Personal data (`personal_data: true`)
 

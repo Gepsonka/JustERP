@@ -437,6 +437,25 @@ def provided_fields(values: Mapping[str, Any]) -> frozenset[str]:
     return frozenset(name for name, value in values.items() if value is not None and value != "")
 
 
+@dataclass(frozen=True)
+class NewValues:
+    """The validated values of a new document."""
+
+    #: The document's own fields, defaults included, without its tables.
+    fields: dict[str, Any]
+    #: The fields the caller empties, tables included.
+    emptied: frozenset[str]
+    #: The rows of each table that was sent.
+    children: dict[str, tuple[CompiledRequest, list[tuple[UUID | None, dict[str, Any]]]]]
+
+    def new_rows(self) -> dict[str, tuple[Mapping[str, Any], ...]]:
+        """The rows as hooks see them: copies, because they are stored as they are."""
+        return {
+            name: tuple(MappingProxyType(copy.deepcopy(row)) for _, row in rows)
+            for name, (_, rows) in self.children.items()
+        }
+
+
 async def prepare_new_values(
     engine: EngineHandle,
     *,
@@ -444,15 +463,16 @@ async def prepare_new_values(
     compiled: CompiledEntity,
     spec: WriteSpec,
     values: Mapping[str, Any],
-) -> tuple[dict[str, Any], frozenset[str]]:
-    """What a new document holds before its hooks run, and which fields ``values`` empties.
+) -> NewValues:
+    """What a new document holds before its hooks run.
 
     Creating a document and checking one without a write share this, so the
     check never refuses what a create accepts, or the other way round.
     """
-    validated = validate_write_values(entity_key, spec, dict(values))
+    own = {key: value for key, value in values.items() if key not in spec.writable_child_targets}
+    validated = validate_write_values(entity_key, spec, own)
     emptied = emptied_fields(spec, values)
-    validated |= empty_values(spec, emptied)
+    validated |= empty_values(spec, emptied_fields(spec, own))
     await validate_kernel_document(
         entity_key, validated, services=engine.services, features=engine.features
     )
@@ -465,7 +485,24 @@ async def prepare_new_values(
     await _validate_link_values(
         engine, entity_key=entity_key, compiled=compiled, spec=spec, values=validated
     )
-    return validated, emptied
+    children = await _prepare_child_rows(
+        engine,
+        entity_key=entity_key,
+        parent_spec=spec,
+        raw={key: value for key, value in values.items() if key in spec.writable_child_targets},
+        partial=False,
+    )
+    for field_name, (child, rows) in children.items():
+        for index, (_, row) in enumerate(rows):
+            with _naming_row(field_name, index):
+                await _validate_link_values(
+                    engine,
+                    entity_key=child.entity.key,
+                    compiled=child.entity,
+                    spec=child.spec,
+                    values=row,
+                )
+    return NewValues(validated, emptied, children)
 
 
 async def create_document(
@@ -505,27 +542,10 @@ async def create_document(
         ),
         known={name for name, _ in levels},
     )
-    parent_values = {
-        key: value for key, value in values.items() if key not in spec.writable_child_targets
-    }
-    child_raw = {key: value for key, value in values.items() if key in spec.writable_child_targets}
-    validated, emptied = await prepare_new_values(
-        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=parent_values
+    new = await prepare_new_values(
+        engine, entity_key=entity_key, compiled=compiled, spec=spec, values=values
     )
-    emptied |= emptied_fields(spec, child_raw)
-    prepared_children = await _prepare_child_rows(
-        engine, entity_key=entity_key, parent_spec=spec, raw=child_raw, partial=False
-    )
-    for field_name, (child_bundle, rows) in prepared_children.items():
-        for index, (_, row_values) in enumerate(rows):
-            with _naming_row(field_name, index):
-                await _validate_link_values(
-                    engine,
-                    entity_key=child_bundle.entity.key,
-                    compiled=child_bundle.entity,
-                    spec=child_bundle.spec,
-                    values=row_values,
-                )
+    validated, prepared_children = new.fields, new.children
     columns, custom = spec.split_storage(validated)
 
     rule = compiled.naming if isinstance(compiled.naming, dict) else {}
@@ -548,12 +568,8 @@ async def create_document(
     # Blank/null is the UI's "untouched" form value: country-pack defaults
     # may fill it exactly as if the client had omitted the field.
     ctx.provided_fields = provided_fields(values)
-    ctx.emptied_fields = emptied
-    # Copies: the rows themselves are validated and stored as they are.
-    ctx.new_rows = {
-        name: tuple(MappingProxyType(copy.deepcopy(row_values)) for _, row_values in rows)
-        for name, (_, rows) in prepared_children.items()
-    }
+    ctx.emptied_fields = new.emptied
+    ctx.new_rows = new.new_rows()
     controller = _build_controller(
         engine.registries, entity_key, doc, features=engine.features, services=engine.services
     )

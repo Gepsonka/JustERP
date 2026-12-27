@@ -33,6 +33,8 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
+- The row columns in `options.fields` of a table field have `default`, and show
+  what the tenant changed on the row's fields (issue #514).
 - Entity metadata has `needs_value` on a field: it is not `required`, and the
   API still refuses to empty it (issue #449). A column in the `options.fields`
   of a table carries it only when it is true.

@@ -403,6 +403,17 @@ def test_load_rejects_singleton_child(tmp_path: Path) -> None:
         load_module_metadata("testmod", tmp_path)
 
 
+@pytest.mark.parametrize("field_type", ["attachment", "image"])
+def test_load_rejects_files_in_rows(tmp_path: Path, field_type: str) -> None:
+    module_dir = _make_module(tmp_path, "testmod")
+    (module_dir / "metadata" / "entities" / "line.yaml").write_text(
+        "entity: Line\nmodule: testmod\ntable: testmod.line\nlabel: Line\nis_child: true\n"
+        f"fields:\n  - {{ name: scan, type: {field_type}, label: Scan }}\n"
+    )
+    with pytest.raises(MetadataValidationError, match=r"\(scan\).*belong to a document"):
+        load_module_metadata("testmod", tmp_path)
+
+
 def test_load_rejects_singleton_counter_series(tmp_path: Path) -> None:
     module_dir = _make_module(tmp_path, "testmod")
     (module_dir / "metadata" / "entities" / "thing.yaml").write_text(

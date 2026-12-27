@@ -137,6 +137,10 @@ VIEW_OPS: Final[tuple[str, ...]] = (
 
 _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
+#: Field types that hold files. A child entity cannot have them: a file belongs
+#: to a document, and the rights to it come from there (issue #514).
+FILE_FIELD_TYPES: Final = frozenset({"attachment", "image"})
+
 _ENTITY_PATCH_KEYS: Final[frozenset[str]] = frozenset({"target", "add_fields", "modify_fields"})
 
 #: Keys a ``modify_fields`` entry may touch. Direction is enforced per

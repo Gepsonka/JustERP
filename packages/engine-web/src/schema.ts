@@ -25,7 +25,7 @@ const ENGLISH: SchemaMessages = {
  * `computed`) pass through as unknown so the renderer never blocks a field
  * it cannot validate.
  *
- * Required text-like fields reject the empty string; optional fields accept
+ * Required text-like fields reject a text of nothing but spaces; optional fields accept
  * `null` because widgets report a cleared control as `null`. Read-only and
  * computed fields are optional: the form never submits them, but saved
  * documents carry them back.
@@ -112,7 +112,9 @@ function buildFieldSchema(f: EntityMeta["fields"][number], text: SchemaMessages)
       const rowShape: Record<string, z.ZodType> = {};
       for (const column of columns) {
         const columnField = buildFieldSchema(column, text);
-        rowShape[column.name] = isRequiredField(column) ? columnField : columnField.nullish();
+        // A new row may leave a cell with a default blank: the server fills it.
+        const needed = isRequiredField(column) && column.default == null;
+        rowShape[column.name] = needed ? columnField : columnField.nullish();
       }
       field = z.array(z.object(rowShape).catchall(z.unknown()));
       break;
@@ -130,7 +132,9 @@ function buildFieldSchema(f: EntityMeta["fields"][number], text: SchemaMessages)
       field = z.unknown();
       break;
     default:
-      field = required ? z.string({ error: message }).min(1, message) : z.string();
+      field = required
+        ? z.string({ error: message }).refine((value) => value.trim() !== "", { error: message })
+        : z.string();
       break;
   }
   return field;

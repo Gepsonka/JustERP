@@ -172,16 +172,17 @@ class ApiEngineBackend(EngineBackend):
             engine.tx, tenant_id=engine.tenant_id, entity_key=entity_key
         )
         spec = models.get_write_spec(str(engine.tenant_id), entity_key, entity, etag)
-        validated, emptied = await write.prepare_new_values(
+        new = await write.prepare_new_values(
             engine, entity_key=entity_key, compiled=entity, spec=spec, values=values
         )
-        document: dict[str, Any] = {"docstatus": 0, **validated}
+        document: dict[str, Any] = {"docstatus": 0, **new.fields}
         hook_ctx = write.RequestHookContext(
             tenant_id=engine.tenant_id,
             user_id=engine.user_id,
             engine=engine,
             provided_fields=write.provided_fields(values),
-            emptied_fields=emptied,
+            emptied_fields=new.emptied,
+            new_rows=new.new_rows(),
         )
         hooks = engine.registries.hooks
         await hooks.dispatch(entity_key, "before_validate", document, hook_ctx, controller=None)
@@ -189,7 +190,8 @@ class ApiEngineBackend(EngineBackend):
         # A ``before_insert`` hook may write, so it does not run here: what only
         # such a hook would fill counts as empty.
         refuse_empty(spec, still_empty(spec, document, spec.writable))
-        return validated
+        rows = {name: [row for _, row in table] for name, (_, table) in new.children.items()}
+        return {**new.fields, **rows}
 
     # -- metadata and permissions --------------------------------------------------
     @override
