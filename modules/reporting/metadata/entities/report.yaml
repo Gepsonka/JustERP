@@ -49,7 +49,7 @@ fields:
   - name: allowed_roles
     type: json
     label: Allowed roles
-    column: { default: [] }
+    default: []
 
 checks:
   - name: ck_report_title_length

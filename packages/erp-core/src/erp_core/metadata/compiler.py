@@ -524,7 +524,9 @@ def _validate_custom_field(payload: Mapping[str, Any], *, source: str) -> dict[s
 
 
 def _needs_value(*, optional: bool, not_null: bool, default: Any) -> bool:
-    """Whether an ``optional`` field (writable, not required) cannot be emptied (issue #449).
+    """Whether an ``optional`` field cannot be emptied (issue #449).
+
+    Optional: writable, not required, and not filled by the server when blank.
 
     A column that always holds a value has no NULL. If its default is the
     empty value of its type (0, off, no text), emptying stores that. Any
@@ -568,7 +570,7 @@ def _child_column_defs(
         if bool(raw.get("server_default", False)):
             entry["server_default"] = True
         if _needs_value(
-            optional=not (row["required"] or row["read_only"]),
+            optional=not (row["required"] or row["read_only"] or raw.get("server_default")),
             not_null=name in not_null,
             default=_coerce_json(row.get("default_val")),
         ):
@@ -998,7 +1000,9 @@ def compile_entity_document(
             personal_data=bool(item.get("personal_data", False)),
             server_default=bool(item.get("server_default", False)),
             needs_value=_needs_value(
-                optional=not (item.get("required") or item.get("read_only")),
+                optional=not (
+                    item.get("required") or item.get("read_only") or item.get("server_default")
+                ),
                 not_null=str(item["name"]) in not_null,
                 default=defaults[str(item["name"])],
             ),
