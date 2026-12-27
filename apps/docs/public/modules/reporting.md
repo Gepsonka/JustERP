@@ -53,6 +53,9 @@ stores it as a `reporting.Report` row you can re-run and share.
 The viewer shows the table plus a **table / chart toggle** (bar, line,
 pie) and a **number card** for single totals. Every chart ships with
 its data table, so screen readers and exports get the same numbers.
+The file of a grouped report has a row per group and a column per measure
+(`count`, `sum(total)`), as the table on the screen. When there are more than
+50 groups, both end with a row **Other** without numbers.
 For query reports a parameter form renders from the declared types
 before the run.
 

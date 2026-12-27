@@ -387,20 +387,49 @@ async def _run_grouped(
         f' WHERE "_base".tenant_id = $1 AND {where}',
         *params,
     )
+    measures = [
+        {
+            "measure": measure,
+            "field": cleaned["measures"][i].get("field") if cleaned["measures"] else None,
+        }
+        for i, (measure, _) in enumerate(resolved)
+    ]
     return {
         "entity": entity_key,
         "group_by": cleaned["group_by"],
-        "measures": [
-            {
-                "measure": measure,
-                "field": cleaned["measures"][i].get("field") if cleaned["measures"] else None,
-            }
-            for i, (measure, _) in enumerate(resolved)
-        ],
+        "measures": measures,
         "groups": groups,
+        **_as_table(str(cleaned["group_by"]), measures, groups),
         "truncated": overflow,
         "total_rows": int(total_rows or 0),
     }
+
+
+def _as_table(
+    group_by: str, measures: list[dict[str, Any]], groups: list[dict[str, Any]]
+) -> dict[str, Any]:
+    """The groups as ``columns`` and ``rows``, the shape of every other report.
+
+    Files are written from it. A measure is called as on the screen (``sum(total)``).
+    """
+    names = [group_by]
+    for item in measures:
+        name = f"{item['measure']}({item['field']})" if item["field"] else str(item["measure"])
+        while name in names:  # A field may be called ``count``, a measure be asked for twice.
+            name += "_"
+        names.append(name)
+    return {
+        "columns": [{"name": name, "label": name} for name in names],
+        "rows": [
+            dict(zip(names, [group["label"], *map(_plain, group["values"])], strict=True))
+            for group in groups
+        ],
+    }
+
+
+def _plain(value: float | None) -> int | float | None:
+    """``3`` instead of ``3.0``, as a browser shows it."""
+    return int(value) if isinstance(value, float) and value.is_integer() else value
 
 
 def _number_or_none(value: Any) -> int | float | None:

@@ -562,8 +562,10 @@ async def execute_run_payload(
 ) -> tuple[list[str], list[dict[str, Any]]]:
     """Run the payload and return ``(columns, rows)`` capped for export."""
     payload = await _payload_for(engine, source, claimed.params)
-    columns = [str(column.get("name", "")) for column in payload.get("columns", [])]
-    rows = list(payload.get("rows", []))
+    if not payload.get("columns") or "rows" not in payload:
+        raise RuntimeError("This report has no table to write into a file")  # Never an empty file.
+    columns = [str(column["name"]) for column in payload["columns"]]
+    rows = list(payload["rows"])
     if len(rows) > EXPORT_MAX_ROWS:
         rows = rows[:EXPORT_MAX_ROWS]
     return columns, rows

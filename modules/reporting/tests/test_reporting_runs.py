@@ -10,15 +10,20 @@ reads the id as 404. Formula-injection cells stay inert in CSV.
 
 from __future__ import annotations
 
+import csv
+import io
 import json
+from collections.abc import AsyncIterator
 from datetime import timedelta
 from decimal import Decimal
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
 import asyncpg
 import httpx
 import pytest
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_reporting import exports as reporting_exports
 from erp_reporting import service as reporting_service
 from reporting_helpers import (
@@ -49,8 +54,8 @@ async def _request(
         return await client.request(method, path, json=payload or {})
 
 
-def _definition() -> dict[str, Any]:
-    return {"fields": ["widget_name", "status"], "limit": 50}
+def _definition(**more: Any) -> dict[str, Any]:
+    return {"fields": ["widget_name", "status"], "limit": 50, **more}
 
 
 async def test_create_run_and_status_flow(seed: dict[str, Any]) -> None:
@@ -206,6 +211,132 @@ async def _run_handler(connection: Any, tenant_id: UUID, run_id: UUID) -> dict[s
         outcome = await reporting_jobs.render_export(_event(tenant_id, run_id), ctx)  # type: ignore[arg-type]
     assert isinstance(outcome, dict)
     return outcome, ctx.features
+
+
+async def _file_of(
+    monkeypatch: pytest.MonkeyPatch, member: dict[str, Any], definition: dict[str, Any], kind: str
+) -> tuple[int, list[list[Any]]]:
+    """Order the report, let the worker write the file, and read its cells."""
+    from erp_reporting import jobs as reporting_jobs
+    from openpyxl import load_workbook
+
+    written: list[bytes] = []
+    monkeypatch.setattr(
+        reporting_jobs, "upload_result_bytes", lambda _s, _k, data, **_: written.append(data)
+    )
+    app = app_for(member)
+    order = {"kind": "export", "format": kind, "entity_key": WIDGET, "definition": definition}
+    created = await _request(app, "POST", RUNS, order)
+    assert created.status_code == 202, created.text
+    admin = await _admin()
+    try:
+        outcome, _ = await _run_handler(admin, member["tenant_id"], UUID(created.json()["run_id"]))
+    finally:
+        await admin.close()
+    assert outcome["status"] == "done", outcome
+    status = await _request(app, "GET", f"{RUNS}/{created.json()['run_id']}")
+    if kind == "csv":
+        cells = list(csv.reader(io.StringIO(written[0].decode("utf-8-sig"))))
+    else:
+        sheet = load_workbook(io.BytesIO(written[0])).active
+        assert sheet is not None
+        cells = [list(row) for row in sheet.iter_rows(values_only=True)]
+    return status.json()["total_rows"], cells
+
+
+@pytest.fixture
+async def scored(seed: dict[str, Any]) -> AsyncIterator[dict[str, Any]]:
+    """Widgets of tenant A with a status, a custom number and a custom date."""
+    member: dict[str, Any] = seed["tenant_a"]
+    admin = await _admin()
+    try:
+        for name, fieldtype in (("score", "decimal"), ("due", "date")):
+            await admin.execute(
+                "INSERT INTO meta.customization (tenant_id, target, kind, payload)"
+                " VALUES ($1, $2, 'custom_field',"
+                " jsonb_build_object('name', $3::text, 'type', $4::text, 'label', $3::text))",
+                member["tenant_id"],
+                WIDGET,
+                name,
+                fieldtype,
+            )
+        for name, status, custom in (
+            ("A", "Active", {"score": "1.50", "due": "2026-01-10"}),
+            ("B", "Active", {"score": "2.50", "due": "2026-01-20"}),
+            ("C", "Lead", {"due": "2026-03-01"}),
+            ("D", "Lead", {}),
+            ("E", "Inactive", {"score": "7.25"}),
+        ):
+            widget_id = await make_widget(admin, member["tenant_id"], name, status=status)
+            await admin.execute(
+                "UPDATE t99.widget SET custom = $2::jsonb WHERE id = $1",
+                widget_id,
+                json.dumps(custom),
+            )
+        invalidate_all_cached()
+        yield member
+    finally:
+        await admin.execute(
+            "DELETE FROM meta.customization WHERE tenant_id = $1", member["tenant_id"]
+        )
+        invalidate_all_cached()
+        await admin.close()
+
+
+async def _screen(member: dict[str, Any], definition: dict[str, Any]) -> dict[str, Any]:
+    order = {"entity": WIDGET, "definition": definition}
+    answer = await _request(app_for(member), "POST", "/api/v1/reporting/run/builder", order)
+    assert answer.status_code == 200, answer.text
+    payload: dict[str, Any] = answer.json()
+    return payload
+
+
+async def test_a_grouped_report_has_its_groups_in_the_file(
+    scored: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Issue #524: the file had neither columns nor rows. It shows what the screen shows."""
+    definition = _definition(
+        group_by="status",
+        measures=[{"measure": "count"}, {"measure": "sum", "field": "score"}],
+    )
+    header = ["status", "count", "sum(score)"]
+    total, cells = await _file_of(monkeypatch, scored, definition, "csv")
+    assert cells == [header, ["Active", "2", "4"], ["Inactive", "1", "7.25"], ["Lead", "2", "0"]]
+    assert total == 3
+    _, cells = await _file_of(monkeypatch, scored, definition, "xlsx")
+    assert cells == [header, ["Active", 2, 4], ["Inactive", 1, 7.25], ["Lead", 2, 0]]
+
+    # No group: the columns are there, in the file and on the screen.
+    nothing = {**definition, "filters": {"field": "widget_name", "op": "=", "value": "None"}}
+    assert await _file_of(monkeypatch, scored, nothing, "csv") == (0, [header])
+    screen = await _screen(scored, nothing)
+    assert screen["groups"] == screen["rows"] == []
+    assert [column["name"] for column in screen["columns"]] == header
+
+
+async def test_a_report_grouped_by_date_has_the_periods_in_the_file(
+    scored: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """Two measures of the same name keep a column each."""
+    definition = _definition(group_by="due", bucket="month", measures=[{"measure": "count"}] * 2)
+    labels = [group["label"] for group in (await _screen(scored, definition))["groups"]]
+    assert len(labels) == 3
+    assert labels[-1] == "Not set"
+    _, cells = await _file_of(monkeypatch, scored, definition, "csv")
+    counts = ["2", "1", "2"]
+    assert cells == [
+        ["due", "count", "count_"],
+        *([label, count, count] for label, count in zip(labels, counts, strict=True)),
+    ]
+
+
+async def test_a_report_without_columns_gets_no_empty_file(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def _another_shape(*_args: Any) -> dict[str, Any]:
+        return {"series": [1, 2, 3]}
+
+    monkeypatch.setattr(reporting_service, "_payload_for", _another_shape)
+    with pytest.raises(RuntimeError, match="no table"):
+        await reporting_service.execute_run_payload(None, SimpleNamespace(params={}), None)  # type: ignore[arg-type]
 
 
 async def test_run_download_is_requester_only(seed: dict[str, Any]) -> None:
