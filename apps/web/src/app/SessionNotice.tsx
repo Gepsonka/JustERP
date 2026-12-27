@@ -1,35 +1,95 @@
 import { useI18n } from "@justerp/engine";
 import { Button, buttonVariants } from "@justerp/ui";
-import type { JSX } from "react";
-import { useSessionProblem } from "./session.js";
+import { useState, type JSX } from "react";
+import { refreshAccessToken, useSessionProblem, type SessionProblem } from "./session.js";
+
+const TITLES = {
+  ended: "auth.session.ended_title",
+  tenant: "auth.session.tenant_title",
+  unavailable: "auth.session.unavailable_title",
+} as const satisfies Record<SessionProblem, string>;
+const BODIES = {
+  ended: "auth.session.ended_body",
+  tenant: "auth.session.tenant_body",
+  unavailable: "auth.session.unavailable_body",
+} as const satisfies Record<SessionProblem, string>;
+
+/** A quick refusal would otherwise look as if the button did nothing. */
+const SHORTEST_TRY_MS = 600;
 
 /**
- * Shown while input keeps a page open whose session can not save it:
- * what happened, and how to get back to saving without losing the input.
+ * Asks at once; the session itself asks again after ever longer pauses. The
+ * button keeps the focus while it works, and its new text is read out: it is
+ * inside an alert.
+ */
+function TryAgain(): JSX.Element {
+  const { t } = useI18n();
+  const [trying, setTrying] = useState(false);
+
+  async function tryAgain(): Promise<void> {
+    if (trying) return;
+    setTrying(true);
+    await Promise.all([
+      refreshAccessToken().catch(() => undefined),
+      new Promise((resolve) => setTimeout(resolve, SHORTEST_TRY_MS)),
+    ]);
+    setTrying(false);
+  }
+
+  return (
+    <Button
+      variant="outline"
+      size="sm"
+      aria-disabled={trying}
+      className="aria-disabled:opacity-50"
+      onClick={() => void tryAgain()}
+    >
+      {trying ? t("auth.session.unavailable_retrying") : t("auth.session.unavailable_retry")}
+    </Button>
+  );
+}
+
+/** Instead of the sign-in page while nobody can say whether there is a session. */
+export function SessionUnavailable(): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <main className="flex min-h-screen items-center justify-center bg-background px-4">
+      <div role="alert" className="flex max-w-sm flex-col items-start gap-3">
+        <h1 className="text-xl font-semibold text-foreground">
+          {t("auth.session.unavailable_title")}
+        </h1>
+        <p className="text-sm text-muted-foreground">{t("auth.session.unavailable_start")}</p>
+        <TryAgain />
+      </div>
+    </main>
+  );
+}
+
+/**
+ * Shown while the page can not save, or may not be able to soon: what
+ * happened, and how to get back to saving without losing the input.
  */
 export function SessionNotice(): JSX.Element | null {
   const { t } = useI18n();
   const problem = useSessionProblem();
   if (problem === null) return null;
-  const ended = problem === "ended";
   return (
     <div
       role="alert"
       className="sticky top-[calc(3.5rem+env(safe-area-inset-top)+1px)] z-20 flex flex-wrap items-center justify-between gap-2 border-b border-border bg-warning-soft px-4 py-3 text-sm text-warning-soft-foreground md:top-0"
     >
       <p className="min-w-0 flex-1 basis-60">
-        <strong className="block font-semibold">
-          {ended ? t("auth.session.ended_title") : t("auth.session.tenant_title")}
-        </strong>
-        {ended ? t("auth.session.ended_body") : t("auth.session.tenant_body")}
+        <strong className="block font-semibold">{t(TITLES[problem])}</strong>
+        {t(BODIES[problem])}
       </p>
-      {!ended && (
+      {problem === "unavailable" && <TryAgain />}
+      {problem === "tenant" && (
         // Loading the page again starts it in the session's own tenant.
         <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
           {t("auth.session.tenant_continue")}
         </Button>
       )}
-      {ended && (
+      {problem === "ended" && (
         <a
           href="/login"
           target="_blank"

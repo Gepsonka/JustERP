@@ -1754,7 +1754,15 @@ RUN pnpm --filter @justerp/web build
 
 FROM nginx:alpine AS runtime
 COPY --from=builder /src/apps/web/dist /usr/share/nginx/html
-COPY apps/web/nginx.conf /etc/nginx/conf.d/default.conf
+# The image's start script writes the configuration from this template with the
+# name servers of /etc/resolv.conf, and fills in nothing else. It goes to /run,
+# which nginx writes to anyway, so the rest may be read-only. Tested here, so
+# that an nginx too old for it fails the build.
+ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$ \\
+  NGINX_ENVSUBST_OUTPUT_DIR=/run
+COPY apps/web/nginx.conf /etc/nginx/templates/justerp.conf.template
+RUN echo 'include /run/justerp.conf;' > /etc/nginx/conf.d/default.conf \\
+  && /docker-entrypoint.sh nginx -t && rm -f /run/justerp.conf /run/nginx.pid
 EXPOSE 80
 """
 

@@ -1136,7 +1136,10 @@ export function createApiClient(opts: ApiClientOptions) {
         const body = await parseBody(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
       }
-      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+      if (!res.ok) {
+        const body = await parseBody(res);
+        throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
+      }
       const etag = res.headers.get("etag");
       return { data: (await res.json()) as EntityMeta, etag, notModified: false };
     },
@@ -1167,7 +1170,10 @@ export function createApiClient(opts: ApiClientOptions) {
         const body = await parseBody(res);
         throw new ApiError(403, errorMessage(body, "Request failed: 403"));
       }
-      if (!res.ok) throw new ApiError(res.status, `Request failed: ${res.status}`);
+      if (!res.ok) {
+        const body = await parseBody(res);
+        throw new ApiError(res.status, errorMessage(body, `Request failed: ${res.status}`));
+      }
       const etag = res.headers.get("etag");
       return { data: (await res.json()) as CompiledView, etag, notModified: false };
     },
