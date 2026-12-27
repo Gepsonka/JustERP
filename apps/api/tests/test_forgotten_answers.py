@@ -185,10 +185,11 @@ async def test_a_comment_that_was_taken_back_is_not_answered(
 
 
 async def test_every_answer_names_its_records(world: AccountWorld) -> None:
+    """In the order of the answer: a client opens the first one."""
     app = world.person()
     good = world.order_values()
 
-    async def names(path: str, body: Any, method: str = "POST") -> tuple[set[str], Any]:
+    async def names(path: str, body: Any, method: str = "POST") -> tuple[list[str], Any]:
         key = uuid.uuid4().hex
         answer = await api_request(
             app, method, f"{RESOURCE}/{ORDER}{path}", json=body, headers={"Idempotency-Key": key}
@@ -197,24 +198,24 @@ async def test_every_answer_names_its_records(world: AccountWorld) -> None:
         stored = await world.admin.fetchval(
             "SELECT records FROM core.idempotency_key WHERE key = $1", key
         )
-        return set(stored), answer.json()
+        return list(stored), answer.json()
 
     named, order = await names("", good)
     own = record_name(ORDER, order["id"])
-    assert named == {own}
+    assert named == [own]
     named, comment = await names(f"/{order['id']}/comments", {"body": "Hello"})
-    assert named == {own, record_name("core.Comment", comment["id"])}
+    assert named == [own, record_name("core.Comment", comment["id"])]
     change = {"version": order["version"], "notes": "Call first"}
     named, order = await names(f"/{order['id']}", change, "PATCH")
-    assert named == {own}
+    assert named == [own]
     named, _ = await names(f"/{order['id']}/actions/submit", {"version": order["version"]})
-    assert named == {own}
+    assert named == [own]
     named, bulk = await names("/bulk", {"mode": "create", "items": [good, good]})
-    assert named == {record_name(ORDER, item["id"]) for item in bulk["items"]}
+    assert named == [record_name(ORDER, item["id"]) for item in bulk["items"]]
     # The message about the second item may quote any record.
     items = {"mode": "create", "items": [good, {"notes": "no customer"}]}
     named, partly = await names("/bulk?atomic=false", items)
-    assert named == {record_name(ORDER, partly["items"][0]["id"]), ANY_RECORD}
+    assert named == [record_name(ORDER, partly["items"][0]["id"]), ANY_RECORD]
 
 
 async def test_an_answer_with_several_records_names_them_all() -> None:
