@@ -149,7 +149,7 @@ class Office:
 async def office() -> AsyncIterator[Office]:
     queue = f"tq_places_{uuid.uuid4().hex[:12]}"
     async with asyncpg.create_pool(
-        DSN, min_size=1, max_size=20, statement_cache_size=0, connection_class=CheckedConnection
+        DSN, min_size=1, max_size=12, statement_cache_size=0, connection_class=CheckedConnection
     ) as pool:
         await job_queue.create_queue(pool, queue)
         try:
