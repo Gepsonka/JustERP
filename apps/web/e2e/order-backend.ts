@@ -167,9 +167,9 @@ export async function expectAccessible(
   page: Page,
   { part, except = [] }: { part?: string; except?: string[] } = {},
 ): Promise<void> {
-  // Axe measures colours: wait out the sheets' and dialogs' fade-in.
+  // Axe measures colours: wait out the sheets' and dialogs' fade-in. A cancelled one is over too.
   await page.evaluate(() =>
-    Promise.all(document.getAnimations().map((animation) => animation.finished)),
+    Promise.allSettled(document.getAnimations().map((animation) => animation.finished)),
   );
   const axe = new AxeBuilder({ page }).disableRules(except);
   const { violations } = await (part === undefined ? axe : axe.include(part)).analyze();
