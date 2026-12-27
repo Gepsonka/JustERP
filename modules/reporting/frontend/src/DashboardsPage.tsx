@@ -16,7 +16,7 @@ import {
 } from "@justerp/engine";
 import { Button, Card, CardContent, CardHeader, CardTitle, Input, Label } from "@justerp/ui";
 import { LayoutDashboard, Plus, Trash2 } from "lucide-react";
-import { useEffect, useMemo, useRef, useState, type JSX } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type JSX } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { NumberCard, ReportChart, type ReportChartKind } from "./ReportChart.js";
 import {
@@ -187,6 +187,10 @@ export function DashboardPage(): JSX.Element {
   return <OpenDashboard key={id} id={id} />;
 }
 
+function loadFailure(caught: unknown): string {
+  return caught instanceof Error ? caught.message : "Load failed";
+}
+
 function OpenDashboard({ id }: { id: string }): JSX.Element {
   const { t } = useI18n();
   const [dashboard, setDashboard] = useState<Dashboard | null>(null);
@@ -203,12 +207,8 @@ function OpenDashboard({ id }: { id: string }): JSX.Element {
   const layoutSaves = useMemo(() => layoutSavesOf(id), [id]);
   const latestRun = useRef(0);
 
-  function showFailure(caught: unknown): void {
-    setError(caught instanceof Error ? caught.message : "Load failed");
-  }
-
   /** Runs the stored widgets; what comes of a run that a later one overtook is dropped. */
-  async function showWidgets(): Promise<void> {
+  const showWidgets = useCallback(async (): Promise<void> => {
     latestRun.current += 1;
     const run = latestRun.current;
     const isLatest = (): boolean => run === latestRun.current;
@@ -216,23 +216,28 @@ function OpenDashboard({ id }: { id: string }): JSX.Element {
       const widgets = await runWidgets(id);
       if (isLatest()) setRendered(widgets);
     } catch (caught) {
-      if (isLatest()) showFailure(caught);
+      if (isLatest()) setError(loadFailure(caught));
     }
-  }
+  }, [id]);
 
-  async function load(): Promise<void> {
+  const load = useCallback(async (): Promise<void> => {
     const response = await apiFetch(
       `/api/v1/resource/reporting.Dashboard/${encodeURIComponent(id)}`,
     );
     if (!response.ok) throw new Error(`dashboard: HTTP ${response.status}`);
     setDashboard(asDashboard(await response.json()));
     await showWidgets();
-  }
+  }, [id, showWidgets]);
 
   useEffect(() => {
-    void load().catch(showFailure);
-    // Once: another dashboard is another component.
-  }, []);
+    void (async () => {
+      try {
+        await load();
+      } catch (caught) {
+        setError(loadFailure(caught));
+      }
+    })();
+  }, [load]);
 
   /** Whether the layout is stored now. */
   async function saveLayout(widgets: DashboardWidget[]): Promise<boolean> {
