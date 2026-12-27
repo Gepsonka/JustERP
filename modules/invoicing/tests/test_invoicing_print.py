@@ -156,10 +156,11 @@ def _assert_printed_as_stored(
             assert numbers[2] == Decimal(line["discount_percent"])
         assert numbers[-2] == Decimal(line["tax_rate"] or 0)
     taxes = [row for row in rows if len(row) == 3 and "%" in row[0]]
-    assert [[_number(cell, decimal=decimal) for cell in row] for row in taxes] == [
+    # The lowest rate first, in whatever order they are stored.
+    assert [[_number(cell, decimal=decimal) for cell in row] for row in taxes] == sorted(
         [Decimal(tax[name]) for name in ("rate", "taxable_base", "tax_amount")]
         for tax in stored["tax_breakdown"]
-    ]
+    )
     fields = ("subtotal", "tax_total", "grand_total")
     for label, field in zip(labels, fields, strict=True):
         assert _total(page, label, decimal=decimal) == Decimal(stored[field]), field

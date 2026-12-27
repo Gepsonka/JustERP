@@ -55,7 +55,7 @@ async def _create(app: Any, entity: str, values: dict[str, Any]) -> dict[str, An
 async def test_an_order_names_what_its_reader_may_read(
     purchasing_tenants: dict[str, Any],
 ) -> None:
-    """The supplier for every buyer, the items for those who may also see the stock."""
+    """The supplier for every purchaser, the items for those who may also see the stock."""
     admin = app_for(purchasing_tenants["users"]["admin"], ("Tenant Admin",))
     supplier = await _create(admin, "purchasing.Supplier", {"supplier_name": "Timber Ltd"})
     item = await _create(admin, "inventory.Item", {"item_code": "OAK", "item_name": "Oak board"})
@@ -65,7 +65,7 @@ async def test_an_order_names_what_its_reader_may_read(
     [shipped] = (await api_request(admin, "GET", FORMATS, params={"entity": ORDER})).json()
 
     async def printed(*roles: str) -> str:
-        reader = app_for(purchasing_tenants["users"]["buyer"], (*roles, "All"))
+        reader = app_for(purchasing_tenants["users"]["manager"], (*roles, "All"))
         answer = await api_request(
             reader,
             "POST",
@@ -75,8 +75,8 @@ async def test_an_order_names_what_its_reader_may_read(
         assert answer.status_code == 200, answer.text
         return re.sub(r"\s+", " ", re.sub(r"<[^>]*>", " ", answer.json()["html"]))
 
-    with_stock = await printed("Purchase User", "Stock User")
-    without = await printed("Purchase User")
+    with_stock = await printed("Purchase Manager", "Stock User")
+    without = await printed("Purchase Manager")
     for text in (with_stock, without):
         assert "Supplier Timber Ltd" in text
         assert order["grand_total"] in text

@@ -169,5 +169,5 @@ Director neither: exporting has its own right. See
 [Importing and exporting](import-export.md).
 Standard print formats ship with the module: **Standard Purchase
 Order** and **Standard Purchase Receipt**. They name the supplier, the items, the
-order and the warehouse for whoever may read those records: a buyer without the
-role Stock User prints no items.
+order and the warehouse for whoever may read those records: without the role
+Stock User the items are left out.
