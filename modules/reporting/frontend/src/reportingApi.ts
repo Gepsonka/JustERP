@@ -61,6 +61,8 @@ export interface ReportPayload {
   rows: Record<string, unknown>[];
   groups?: ReportGroup[];
   group_by?: string | null;
+  /** The period of a report by date. */
+  bucket?: string | null;
   measures?: ReportMeasure[];
   truncated?: boolean;
   total?: number;
@@ -75,7 +77,9 @@ export interface ReportGroup {
   label: string;
   value: number | string | null;
   values?: (number | string | null)[];
+  /** The line "Other", which adds up `records` records of all groups without a line. */
   other?: boolean;
+  records?: number;
 }
 
 export interface QueryParameter {
@@ -201,24 +205,15 @@ export async function fetchRunDownload(runId: string): Promise<{ download_url: s
   return readJson(response, "run download");
 }
 
-/**
- * The groups for a chart card. A group without a value has nothing to draw.
- * Amounts arrive as text; `text` keeps them exact where the card lists them.
- */
+/** The groups for a chart card. Amounts arrive as text; `text` keeps them exact in its table. */
 export function toChartData(payload: ReportPayload): ChartDatum[] {
-  return (payload.groups ?? []).flatMap((group) =>
-    group.value === null
-      ? []
-      : [
-          {
-            key: group.key,
-            label: group.label,
-            value: Number(group.value),
-            ...(typeof group.value === "string" ? { text: group.value } : {}),
-            ...(group.other === true ? { other: true } : {}),
-          },
-        ],
-  );
+  return (payload.groups ?? []).map((group) => ({
+    key: group.key,
+    label: group.label,
+    value: group.value === null ? null : Number(group.value),
+    ...(typeof group.value === "string" ? { text: group.value } : {}),
+    ...(group.other === true ? { other: true } : {}),
+  }));
 }
 
 /** `[shown, all]` for a table that ends before the report does. */
