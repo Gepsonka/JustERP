@@ -84,9 +84,12 @@ Surface:
   history still belong to a field (a deleted field leaves its values behind);
 - **locks for long writes** (since 1.16.0) — :func:`lock_records`: hold records
   before you read what you will write back, in the order in which people save;
+- **amounts by currency** (since 1.20.0) — :func:`erp_core.sdk.query.amount_currency`
+  and :func:`erp_core.sdk.query.places_sql`, for a query that adds amounts up;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
-  (``field_labels`` since 1.14.0).
+  (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
+  something since 1.18.0).
 
 The API app implements the engine half (:mod:`erp_core.sdk.backend`);
 unit tests swap the documents half for the in-memory double in
@@ -246,7 +249,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.16.0"
+SDK_VERSION = "1.20.0"
 
 
 # ---------------------------------------------------------------------------

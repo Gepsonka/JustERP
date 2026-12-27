@@ -53,11 +53,10 @@ from erp_api.resource.common import (
 from erp_api.resource.compiled import (
     CompiledRequest,
     _bundle_for,
-    _ensure_any_grant,
     _qualified,
-    _read_spec,
     _record_clause,
 )
+from erp_api.resource.replays import require_readable_documents
 
 _COMMENT_LIMIT_DEFAULT = 50
 _COMMENT_LIMIT_MAX = 200
@@ -89,20 +88,7 @@ async def _assert_comment_target(
     reads and writes are impossible.
     """
     _check_entity_key(entity_key)
-    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
-    grants = await _bundle_for(engine, entity_key)
-    await _ensure_any_grant(grants, engine=engine, entity_key=entity_key, right="read")
-    clause, extra = await _record_clause(engine, grants, bundle.spec, entity_key, "read", offset=2)
-    visibility = (
-        f"SELECT 1 FROM {_qualified(bundle)}"
-        " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL"
-    )
-    params: list[Any] = [document_id, engine.tenant_id, *extra]
-    if clause is not None:
-        visibility += f" AND {clause}"
-    if await engine.tx.connection.fetchval(visibility, *params) is None:
-        raise errors.NotFound(f"Unknown {entity_key} document {document_id}")
-    return bundle
+    return await require_readable_documents(engine, entity_key, [document_id])
 
 
 async def _require_more_than_reading(engine: EngineHandle, entity_key: str) -> None:

@@ -24,6 +24,7 @@ import {
   isUnfinished,
   LimitsEditor,
   NO_DRAFT,
+  RecordTypeOptions,
   SELECT_CLASS,
   toggled,
 } from "./ServiceAccountLimits.js";
@@ -118,10 +119,12 @@ export function ServiceAccountDialog({
   account,
   recordTypes: unsortedTypes,
   onClose,
+  onCloseAutoFocus,
 }: {
   account: ServiceAccount | null;
   recordTypes: ServiceAccountRecordType[];
   onClose: (saved: ServiceAccount | null) => void;
+  onCloseAutoFocus: (event: Event) => void;
 }): JSX.Element {
   const { t, language } = useI18n();
   const save = useSaveServiceAccount();
@@ -136,7 +139,12 @@ export function ServiceAccountDialog({
   const addSelect = useRef<HTMLSelectElement>(null);
   const form = useRef<HTMLFormElement>(null);
   const recordTypes = useMemo(
-    () => [...unsortedTypes].sort((a, b) => a.label.localeCompare(b.label, language)),
+    () =>
+      [...unsortedTypes].sort(
+        (a, b) =>
+          a.module_label.localeCompare(b.module_label, language) ||
+          a.label.localeCompare(b.label, language),
+      ),
     [unsortedTypes, language],
   );
   const typeOf = new Map(recordTypes.map((type) => [type.entity, type]));
@@ -183,7 +191,10 @@ export function ServiceAccountDialog({
 
   return (
     <Dialog open onOpenChange={(open) => !open && onClose(null)}>
-      <DialogContent className="max-h-[90dvh] max-w-2xl overflow-y-auto">
+      <DialogContent
+        className="max-h-[90dvh] max-w-2xl overflow-y-auto"
+        onCloseAutoFocus={onCloseAutoFocus}
+      >
         <DialogHeader>
           <DialogTitle>
             {account === null
@@ -232,13 +243,13 @@ export function ServiceAccountDialog({
             ))}
             <Label htmlFor="scope-add">{t("access.service_accounts.add_scope")}</Label>
             {/* The arrow keys change a select, so a choice alone must not give a right yet. */}
-            <div className="flex gap-2">
+            <div className="flex flex-wrap gap-2">
               <select
                 id="scope-add"
                 ref={addSelect}
                 aria-invalid={notAdded !== undefined}
                 aria-describedby={notAdded === undefined ? undefined : "scope-add-problem"}
-                className={cn(SELECT_CLASS, "min-w-0 flex-1")}
+                className={cn(SELECT_CLASS, "min-w-0 grow basis-56")}
                 value={adding}
                 onChange={(event) => {
                   setAdding(event.target.value);
@@ -246,11 +257,7 @@ export function ServiceAccountDialog({
                 }}
               >
                 <option value="">{t("access.service_accounts.pick_record_type")}</option>
-                {unused.map((type) => (
-                  <option key={type.entity} value={type.entity}>
-                    {type.label}
-                  </option>
-                ))}
+                <RecordTypeOptions types={unused} />
               </select>
               <Button
                 type="button"

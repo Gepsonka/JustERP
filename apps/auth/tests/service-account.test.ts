@@ -99,16 +99,78 @@ describe("POST /auth/service-account/token", () => {
     for (const answer of answers) expect(answer).toEqual(answers[0]);
   });
 
-  it("limits the attempts per client address", async () => {
-    const { auth } = target(engine, "2");
-    const statuses: number[] = [];
-    for (let attempt = 0; attempt < 3; attempt += 1) {
-      const response = await publicCall(auth, PATH, {
-        body: { client_id: ACCOUNT, client_secret: "wrong" },
-      });
-      statuses.push(response.status);
+  describe("counts attempts", () => {
+    const OTHER = { client_id: IDENTITY, client_secret: "another-secret" };
+    const MINE = { client_id: ACCOUNT, client_secret: SECRET };
+    const WRONG = { client_id: ACCOUNT, client_secret: "wrong" };
+    /** An engine with two accounts. */
+    const two: ServiceAccountResolver = async (accountId, secretHash) =>
+      accountId === OTHER.client_id && secretHash === sha256(OTHER.client_secret)
+        ? { subject: ACCOUNT, claims: CLAIMS }
+        : engine(accountId, secretHash);
+
+    async function statuses(auth: ReturnType<typeof target>["auth"], ...bodies: unknown[]) {
+      const found: number[] = [];
+      for (const body of bodies) found.push((await publicCall(auth, PATH, { body })).status);
+      return found;
     }
-    expect(statuses).toEqual([401, 401, 429]);
+
+    afterEach(() => {
+      vi.useRealTimers();
+    });
+
+    it("by address while nobody knows the account", async () => {
+      const { auth } = target(two, "2");
+      expect(await statuses(auth, WRONG, {}, WRONG)).toEqual([401, 401, 429]);
+      // Whoever comes from there has to wait, even with the right secret.
+      const refused = await publicCall(auth, PATH, { body: MINE });
+      expect(refused.status).toBe(429);
+      expect(Number(refused.headers.get("x-retry-after"))).toBeGreaterThan(50);
+      expect(await refused.json()).toEqual({
+        message: "Too many requests. Please try again later.",
+      });
+    });
+
+    it("by account once it is known, so a busy one slows down no other", async () => {
+      const { auth } = target(two, "2");
+      expect(await statuses(auth, MINE, MINE, MINE, MINE)).toEqual([200, 200, 429, 429]);
+      expect(await statuses(auth, OTHER, OTHER, OTHER)).toEqual([200, 200, 429]);
+      // None of these was a wrong secret, so the address still has its attempts.
+      expect(await statuses(auth, WRONG, WRONG, WRONG)).toEqual([401, 401, 429]);
+    });
+
+    it("anew after a minute", async () => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      const { auth } = target(two, "2");
+      expect(await statuses(auth, MINE, MINE, MINE)).toEqual([200, 200, 429]);
+      vi.setSystemTime(Date.now() + 59_000);
+      expect(await statuses(auth, MINE)).toEqual([429]);
+      vi.setSystemTime(Date.now() + 1_000);
+      expect(await statuses(auth, MINE, MINE, MINE)).toEqual([200, 200, 429]);
+    });
+
+    it("exactly, also for requests at the same time", async () => {
+      const { auth } = target(two, "4");
+      // The memory adapter knows no unique keys, so the row must be there first.
+      expect(await statuses(auth, MINE)).toEqual([200]);
+      const answers = await Promise.all(
+        Array.from({ length: 8 }, () => publicCall(auth, PATH, { body: MINE })),
+      );
+      expect(answers.filter((answer) => answer.status === 200)).toHaveLength(3);
+      expect(answers.filter((answer) => answer.status === 429)).toHaveLength(5);
+    });
+
+    it("not when the engine is away: that is nobody's mistake", async () => {
+      vi.spyOn(console, "error").mockImplementation(() => undefined);
+      let away = true;
+      const { auth } = target(async (...asked) => {
+        if (away) throw new ClaimsUnavailableError("engine unreachable");
+        return engine(...asked);
+      }, "1");
+      expect(await statuses(auth, MINE, MINE, MINE)).toEqual([503, 503, 503]);
+      away = false;
+      expect(await statuses(auth, MINE)).toEqual([200]);
+    });
   });
 
   it("says 503 when the engine is away, and logs no secret", async () => {

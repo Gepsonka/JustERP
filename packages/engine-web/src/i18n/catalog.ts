@@ -85,6 +85,13 @@ export async function loadMessages(
   return merged;
 }
 
+/** A kernel text for code outside React, in the page's language. */
+export async function kernelText(key: string): Promise<string> {
+  // A failed download must not hide what the text is about.
+  const messages = await loadMessages(document.documentElement.lang, []).catch((): Catalog => ({}));
+  return messages[key] ?? englishCatalog[key] ?? key;
+}
+
 async function loadKernelFile(language: string): Promise<Catalog> {
   const entry = Object.entries(kernelLoaders).find(([path]) => pathLanguage(path) === language);
   if (entry === undefined) return {};

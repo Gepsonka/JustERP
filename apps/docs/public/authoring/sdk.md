@@ -284,24 +284,33 @@ record rules and field permissions apply. For a child type the clause asks
 the parent documents, so always append it: a query without it needs an
 entry with a reason in `tools/ci/row_access_allowlist.toml`.
 
-| Function                                                                                                                 | What it does                                                                                             |
-| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------- |
-| `read_spec(tx, tenant_id, entity, *, alias=None)`                                                                        | Compiled spec (`entity`, `spec`, `schema`, `table`, `alias`) plus the `SELECT` list                      |
-| `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                                       |
-| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0) |
-| `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                                           |
-| `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan; append its `order_sql` after `ORDER BY` as it is (since SDK 1.10.0)  |
-| `resolve_link_column(engine, *, bundle, grants, name)`                                                                   | The value of `link.field` as a column; `NULL` where the linked document is hidden (since SDK 1.12.0)     |
-| `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                                  |
-| `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                                              |
-| `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)                                   |
-| `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                       |
-| `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                               |
+| Function                                                                                                                 | What it does                                                                                                   |
+| ------------------------------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
+| `read_spec(tx, tenant_id, entity, *, alias=None)`                                                                        | Compiled spec (`entity`, `spec`, `schema`, `table`, `alias`) plus the `SELECT` list                            |
+| `record_clause(engine, bundle, spec, entity, right, *, offset, ...)`                                                     | Record-rule `WHERE` fragment and values (`None` when unrestricted)                                             |
+| `sees_every_row(engine, entity)`                                                                                         | Whether no rule hides a document from the caller, for SQL that cannot carry the clause (since SDK 1.8.0)       |
+| `compile_list_filter(engine, *, bundle, grants, filters)`                                                                | The filter DSL compiled to SQL                                                                                 |
+| `resolve_sort(engine, *, bundle, grants, order_by)`                                                                      | `order_by` resolved to a sort plan; append its `order_sql` after `ORDER BY` as it is (since SDK 1.10.0)        |
+| `resolve_link_column(engine, *, bundle, grants, name)`                                                                   | The value of `link.field` as a column; `NULL` where the linked document is hidden (since SDK 1.12.0)           |
+| `amount_currency(engine, *, bundle, grants, name)`                                                                       | In which currency the amounts of a field are, as SQL to group by; `None` when it holds none (since SDK 1.20.0) |
+| `places_sql(lines, *, by_date, measure, split)`                                                                          | Ranks groups that have one line per currency, so that a limit counts groups (since SDK 1.20.0)                 |
+| `filter_fields(spec, *, table_alias=None)`                                                                               | Filterable fields for `erp_core.filters.compile_filter`                                                        |
+| `readable_names(...)` / `strip_unreadable(document, *, readable)`                                                        | Field-permission projection                                                                                    |
+| `readable_standard_fields()`                                                                                             | Standard columns every document carries (`id`, `name`, `version`, ...)                                         |
+| `split_table`, `qualified`, `check_identifier`, `offset_placeholders`, `row_to_document`                                 | Identifier and placeholder helpers                                                                             |
+| `aggregate_sql`, `date_groups`, `link_labels`, `resolve_group_field`, `resolve_measure_field`, `text_label`, `OTHER_KEY` | Grouped-aggregate helpers (the reporting module's builder)                                                     |
 
 A query that renames the entity's table (`FROM … AS "o"`) passes that name
 once, as `read_spec(..., alias="o")` (since SDK 1.12.0). Filters, sorts and
 link columns made for that spec then use it. `record_clause` takes no read
 spec: give it `table_alias=bundle.alias`.
+
+Amounts in two currencies have no sum, no order and no average. A query that
+reduces an amount asks `amount_currency` first. With `kind == "field"` it groups by
+`sql` (its `$n` start at 1: shift them with `offset_placeholders`, and append
+`params`). `company` amounts are all in the company's currency; for `unknown` ones
+say that the currency is not known. It answers 400 when the caller may not read the
+currency.
 
 ### HTTP helpers (`erp_core.sdk.http`)
 
@@ -311,6 +320,32 @@ the engine's own), `require_rate_limit` (the per-user rate limit, as
 `APIRouter(dependencies=[Depends(require_rate_limit)])`) and, since SDK 1.14.0,
 `field_labels(request, engine, entity)` (the field labels by name as the
 caller's screens show them: their language, the tenant's own names).
+
+A route that creates something should bear being called twice, because an
+answer can get lost on the way. Since SDK 1.18.0 `repeat_safe` makes it accept
+an `Idempotency-Key`, by the [rules of the generic
+API](../api/conventions.md#idempotency):
+
+```python
+@router.post("/orders/{order_id}/make-invoice", status_code=201)
+@repeat_safe({"invoice": SALES_INVOICE, "order": SALES_ORDER})
+async def make_invoice(
+    order_id: UUID, body: MakeInvoice, tx: TransactionContext
+) -> MadeInvoice: ...
+```
+
+The argument names the entity of every record in the answer, by its name there
+(or only the entity, if the answer is itself a record). `"{kind}"` stands for the
+entity in the path parameter `kind`. A repeated request checks them as a read
+does: the caller may have lost a right since. An answer with a record that is not
+named is an error. `erp_core.testing.check_repeated_post` tests all of this.
+
+The route must do its writes in the request's transaction. Its answer is what
+the return type says, or a `JSONResponse`. On the web side call it with
+`postOnce(path, content)` from `@justerp/engine`: it keeps the key until there
+is an answer, also when the dialog was closed in between, and says so when an
+earlier attempt had gone through. It works for creating a record
+(`/api/v1/resource/...`) as well.
 
 `row_to_document(row, spec)` needs the spec since SDK 1.16.0: a stored custom
 value that does not fit its field's type is `None`. A deleted custom field

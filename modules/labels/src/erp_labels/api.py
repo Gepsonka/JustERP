@@ -85,13 +85,7 @@ EntityKey = Annotated[str, Field(min_length=3, max_length=200)]
 
 
 def _engine(ctx: CurrentContext, tx: TransactionContext, registries: Registries) -> EngineHandle:
-    return EngineHandle(
-        tx=tx,
-        registries=registries,
-        tenant_id=UUID(ctx.tenant_id),
-        user_id=UUID(ctx.user_id),
-        roles=tuple(ctx.roles),
-    )
+    return EngineHandle.for_request(ctx, tx, registries)
 
 
 Engine = Annotated[EngineHandle, Depends(_engine)]

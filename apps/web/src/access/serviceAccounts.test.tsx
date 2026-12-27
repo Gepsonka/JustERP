@@ -4,6 +4,7 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { describe, expect, it, vi } from "vitest";
 import { customerMeta } from "../test/fixtures.js";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { ServiceAccountsPage } from "./ServiceAccountsPage.js";
@@ -15,6 +16,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
   {
     entity: "sales.SalesOrder",
     module: "sales",
+    module_label: "Sales",
     label: "Sales orders",
     actions: ["read", "create", "write", "submit", "cancel", "amend"],
     field_levels: [1],
@@ -23,6 +25,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
   {
     entity: "crm.Customer",
     module: "crm",
+    module_label: "CRM",
     label: "Customers",
     actions: ["read", "create"],
     field_levels: [],
@@ -31,6 +34,7 @@ const RECORD_TYPES: ServiceAccountRecordType[] = [
   {
     entity: "inventory.Item",
     module: "inventory",
+    module_label: "Inventory",
     label: "Items",
     actions: ["read"],
     field_levels: [],
@@ -109,7 +113,7 @@ function backend(accounts: ServiceAccount[]): SeenRequest[] {
     }),
     http.delete(`${ACCOUNTS}/:id`, async ({ request }) => {
       await record(request);
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
     http.post(`${ACCOUNTS}/:id/secrets`, async ({ request }) => {
       await record(request);
@@ -120,7 +124,7 @@ function backend(accounts: ServiceAccount[]): SeenRequest[] {
     }),
     http.delete(`${ACCOUNTS}/:id/secrets/:secret`, async ({ request }) => {
       await record(request);
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
   );
   return seen;
@@ -142,9 +146,7 @@ function refuse(method: "patch" | "delete" | "post", path: string, detail: strin
 function customers(...items: { id: string; name: string; customer_name: string }[]): void {
   server.use(
     http.get("/api/v1/meta/crm.Customer", () => HttpResponse.json(customerMeta)),
-    http.get("/api/v1/resource/crm.Customer/search", () =>
-      HttpResponse.json({ items: items.map(({ id, name }) => ({ id, name })) }),
-    ),
+    http.get("/api/v1/resource/crm.Customer/search", () => HttpResponse.json({ items })),
     http.get("/api/v1/resource/crm.Customer", () =>
       HttpResponse.json({ items, next_cursor: null }),
     ),
@@ -632,6 +634,7 @@ describe("ServiceAccountsPage", () => {
     backend([account()]);
     const held: Record<string, () => void> = {};
     server.use(
+      http.get("/api/v1/meta/crm.Customer", () => HttpResponse.json(customerMeta)),
       http.get("/api/v1/resource/crm.Customer/search", async ({ request }) => {
         const query = new URL(request.url).searchParams.get("q") ?? "";
         const { id, name } = query === "ba" ? BLUE : ACME;
@@ -656,6 +659,9 @@ describe("ServiceAccountsPage", () => {
     // An answer that arrives after a later one is thrown away.
     await user.type(search, "k");
     await waitFor(() => expect(held.bak).toBeDefined());
+    // Giving up the earlier one is no failure, and the search still runs.
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     held.bak?.();
     await waitFor(() => expect(screen.queryByText("Searching…")).not.toBeInTheDocument());
     held.ba?.();
@@ -710,6 +716,185 @@ describe("ServiceAccountsPage", () => {
       // `cs` is a letter of its own after `c` in Hungarian.
       expect(shown).toEqual(["Áru", "Cipő", "Cukor", "Csiga", "Zár"]);
     }
+  });
+
+  it("puts the record types under the names of their modules, sorted as well", async () => {
+    backend([account({ scopes: [] })]);
+    const types = [
+      ["Zár", "Csiga"],
+      ["Értékesítés", "Rendelés"],
+      ["Áruház", "Zokni"],
+      ["Áruház", "Áru"],
+    ];
+    server.use(
+      http.get(`${ACCOUNTS}/record-types`, () =>
+        HttpResponse.json({
+          items: types.map(([module_label, label]) => ({
+            ...RECORD_TYPES[1],
+            entity: `any.${label}`,
+            module_label,
+            label,
+          })),
+        }),
+      ),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />, { language: "hu" });
+    await user.click(await screen.findByRole("button", { name: "Web shop szerkesztése" }));
+    for (const id of ["scope-add", "limit-entity"]) {
+      const groups = [...document.querySelectorAll<HTMLOptGroupElement>(`#${id} optgroup`)];
+      expect(
+        groups.map((group) => [
+          group.label,
+          ...[...group.querySelectorAll("option")].map((option) => option.textContent),
+        ]),
+      ).toEqual([
+        ["Áruház", "Áru", "Zokni"],
+        ["Értékesítés", "Rendelés"],
+        ["Zár", "Csiga"],
+      ]);
+    }
+  });
+
+  it("says which record types it can't judge, once there is a limit", async () => {
+    backend([
+      account({
+        scopes: ["sales.SalesOrder", "hr.Payslip"].map((entity) => ({
+          entity,
+          actions: ["read"],
+          field_levels: [],
+        })),
+      }),
+    ]);
+    customers(ACME);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    expect(screen.queryByText(/can't be checked here/)).not.toBeInTheDocument();
+    await user.selectOptions(screen.getByLabelText("Limit to records of"), "Customers");
+    await user.type(screen.getByLabelText("Record"), "Ac");
+    await user.click(await screen.findByRole("button", { name: /Acme/ }));
+    expect(screen.getByText(/can't be checked here/)).toHaveTextContent(
+      "The limits may not narrow hr.Payslip either. This can't be checked here, because you have no rights to this record type.",
+    );
+    await user.click(screen.getByRole("button", { name: "Remove hr.Payslip" }));
+    expect(screen.queryByText(/can't be checked here/)).not.toBeInTheDocument();
+  });
+
+  it("offers records by their title, with the number beside it", async () => {
+    backend([account()]);
+    const twin = { ...BLUE, customer_name: "Acme" };
+    // The server leaves out what the reader may not see: here the name of the third.
+    const nameless = { id: "customer-3", name: "CUST-3" };
+    customers(ACME, twin, nameless as typeof ACME);
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    await user.selectOptions(screen.getByLabelText("Limit to records of"), "Customers");
+    await user.type(screen.getByLabelText("Record"), "Ac");
+    const found = await screen.findByRole("list", { name: "Record options" });
+    expect(
+      within(found)
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label")),
+    ).toEqual(["Pick record Acme (CUST-1)", "Pick record Acme (CUST-2)", "Pick record CUST-3"]);
+    expect(within(found).getByRole("button", { name: /CUST-2/ })).toHaveTextContent("AcmeCUST-2");
+
+    await user.click(within(found).getByRole("button", { name: /CUST-2/ }));
+    expect(screen.getByRole("dialog")).not.toHaveTextContent("customer-");
+  });
+
+  it("stops saying that it searches once a record is picked", async () => {
+    backend([account()]);
+    customers(ACME);
+    server.use(
+      http.get("/api/v1/resource/crm.Customer/search", async ({ request }) => {
+        const query = new URL(request.url).searchParams.get("q");
+        if (query !== "a") await new Promise(() => undefined);
+        return HttpResponse.json({ items: [ACME] });
+      }),
+    );
+    const user = userEvent.setup();
+    renderWithProviders(<ServiceAccountsPage />);
+    await user.click(await screen.findByRole("button", { name: "Edit Web shop" }));
+    await user.selectOptions(screen.getByLabelText("Limit to records of"), "Customers");
+    await user.type(screen.getByLabelText("Record"), "a");
+    const result = await screen.findByRole("button", { name: /Acme/ });
+    await user.type(screen.getByLabelText("Record"), "c");
+    expect(screen.getByText("Searching…")).toBeInTheDocument();
+    await user.click(result);
+    expect(screen.queryByText("Searching…")).not.toBeInTheDocument();
+  });
+
+  describe("gives the focus back", () => {
+    it.each(["New account", "Edit Web shop", "Delete Web shop", "Take over Web shop"])(
+      "to “%s” when its dialog is left",
+      async (name) => {
+        backend([account({ not_in_effect: { "sales.SalesOrder": ["create"] } })]);
+        const user = userEvent.setup();
+        renderWithProviders(<ServiceAccountsPage />);
+        const button = await screen.findByRole("button", { name });
+        button.focus();
+        await user.keyboard("{Enter}");
+        expect(button).not.toHaveFocus();
+        await user.keyboard("{Escape}");
+        await waitFor(() => expect(button).toHaveFocus());
+      },
+    );
+
+    it("to the button that issued the secret, or the list when no more fit", async () => {
+      const accounts = [account()];
+      backend(accounts);
+      const user = userEvent.setup();
+      renderWithProviders(<ServiceAccountsPage />);
+      await user.click(await screen.findByRole("button", { name: "0 secrets" }));
+      const issue = screen.getByRole("button", { name: "Issue a secret" });
+      await user.click(issue);
+      await user.click(await screen.findByRole("button", { name: "I have stored it" }));
+      await waitFor(() => expect(issue).toHaveFocus());
+
+      accounts[0] = account({ secrets: [liveSecret("a", "aaaa"), liveSecret("b", "bbbb")] });
+      await user.click(issue);
+      await user.click(await screen.findByRole("button", { name: "I have stored it" }));
+      expect(issue).toBeDisabled();
+      await waitFor(() => expect(screen.getByRole("button", { name: "2 secrets" })).toHaveFocus());
+    });
+
+    it("to the list of secrets when one is revoked", async () => {
+      const accounts = [account({ secrets: [liveSecret("secret-1", "aaaa")] })];
+      backend(accounts);
+      const user = userEvent.setup();
+      renderWithProviders(<ServiceAccountsPage />);
+      await user.click(await screen.findByRole("button", { name: "1 secret" }));
+      await user.click(screen.getByRole("button", { name: "Revoke the secret ending in aaaa" }));
+      accounts[0] = account();
+      await user.click(screen.getByRole("button", { name: "Revoke" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "0 secrets" })).toHaveFocus());
+    });
+
+    it("to the account when it is taken over", async () => {
+      const accounts = [account({ not_in_effect: { "sales.SalesOrder": ["create"] } })];
+      backend(accounts);
+      const user = userEvent.setup();
+      renderWithProviders(<ServiceAccountsPage />);
+      await user.click(await screen.findByRole("button", { name: "Take over Web shop" }));
+      accounts[0] = account();
+      await user.click(screen.getByRole("button", { name: "Take over" }));
+      await waitFor(() => expect(screen.getByRole("button", { name: "0 secrets" })).toHaveFocus());
+    });
+
+    it("to “New account” when an account is deleted", async () => {
+      const accounts = [account()];
+      backend(accounts);
+      const user = userEvent.setup();
+      renderWithProviders(<ServiceAccountsPage />);
+      await user.click(await screen.findByRole("button", { name: "Delete Web shop" }));
+      accounts.length = 0;
+      await user.click(screen.getByRole("button", { name: "Delete account" }));
+      await waitFor(() =>
+        expect(screen.getByRole("button", { name: "New account" })).toHaveFocus(),
+      );
+    });
   });
 
   it("says when no record is found", async () => {

@@ -31,11 +31,7 @@ function mockFetch(handler: (url: string, init?: RequestInit) => unknown): {
       const payload = handler(url, init);
       const status = typeof payload === "number" ? payload : 200;
       const body = typeof payload === "number" ? {} : payload;
-      return Promise.resolve({
-        ok: status >= 200 && status < 300,
-        status,
-        json: () => Promise.resolve(body),
-      });
+      return Promise.resolve(Response.json(body, { status }));
     }),
   );
   return { calls, bodies };
@@ -126,6 +122,8 @@ describe("MakeReceiptButton", () => {
     fireEvent.change(screen.getByLabelText("Warehouse"), { target: { value: "w1" } });
     fireEvent.click(screen.getByRole("button", { name: "Create receipt" }));
     await waitFor(() => expect(calls).toContain("POST /api/v1/purchasing/orders/o1/make-receipt"));
+    const post = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === "POST");
+    expect(new Headers(post?.[1]?.headers).get("Idempotency-Key")).toBeTruthy();
     // Default mode receives everything: no explicit lines travel.
     expect(JSON.parse(String(bodies[bodies.length - 1]))).toEqual({ warehouse: "w1" });
     await waitFor(() =>

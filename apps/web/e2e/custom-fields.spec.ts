@@ -9,6 +9,7 @@ import { stubEmptyActivity } from "./activity-stubs.js";
 import { stubAuth } from "./auth-stubs.js";
 import { stubSharesGranted, stubShellBoot, stubThemeMode } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
+import { expectNoSideScroll } from "./order-backend.js";
 
 interface CustomFieldState {
   name: string;
@@ -75,7 +76,11 @@ async function installBackend(page: Page, state: FakeState): Promise<void> {
       name: field.name,
       type: field.type,
       label: field.label,
-      options: field.options === null ? undefined : { choices: field.options },
+      // As the compiler does: choices and the help text are options.
+      options: {
+        ...(field.options === null ? {} : { choices: field.options }),
+        ...(field.help_text === null ? {} : { help: field.help_text }),
+      },
       required: field.required,
       in_list_view: field.in_list_view,
       in_filter: field.in_list_view,
@@ -334,6 +339,25 @@ test.describe("custom fields end to end (#13)", () => {
     await expect(page.getByRole("combobox", { name: "Loyalty tier" })).toHaveCount(0);
 
     expect(errors).toEqual([]);
+  });
+
+  test("a long help text is under its field, also on a phone", async ({ page }) => {
+    const help = `First line.\nhttps://example.com/${"a".repeat(200)}`;
+    const field = { name: "badge", type: "data", label: "Badge", options: null };
+    const state = freshState({
+      customFields: [{ ...field, required: false, in_list_view: false, help_text: help }],
+    });
+    await installBackend(page, state);
+    await page.setViewportSize({ width: 375, height: 800 });
+    await signIn(page);
+    await page.goto("/app/test.Customer/new");
+
+    const input = page.getByRole("textbox", { name: "Badge" });
+    await expect(input).toHaveAccessibleDescription(/^First line\. https:/);
+    const text = page.getByText("First line.");
+    const [box, under] = [await input.boundingBox(), await text.boundingBox()];
+    expect(under?.y).toBeGreaterThanOrEqual((box?.y ?? 0) + (box?.height ?? 0));
+    await expectNoSideScroll(page);
   });
 
   test("the Customize dialog fits a phone", async ({ page }) => {

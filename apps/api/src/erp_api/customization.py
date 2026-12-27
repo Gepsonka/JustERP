@@ -259,7 +259,10 @@ def _payload_to_response(payload: dict[str, Any], *, orphaned: bool = False) -> 
         raw_choices = options.get(_choices_key(options))
         if isinstance(raw_choices, list) and all(isinstance(item, str) for item in raw_choices):
             choices = [str(item) for item in raw_choices]
-    description = payload.get("description")
+    # A configuration file may write the help text as a module does.
+    description = payload.get("description") or (
+        options.get("help") if isinstance(options, dict) else None
+    )
     return CustomFieldResponse(
         name=str(payload.get("name")),
         type=str(payload.get("type")),
@@ -315,6 +318,10 @@ def _edited(
         stored["description"] = text
         if text is None:
             del stored["description"]
+        # One help text: else clearing it would bring the other one back.
+        options = stored.get("options")
+        if isinstance(options, dict) and "help" in options:
+            stored["options"] = {key: value for key, value in options.items() if key != "help"}
     return stored
 
 
@@ -324,7 +331,7 @@ async def _require_admin(entity: str, ctx: CurrentContext, tx: TransactionContex
     # Admin rights stop at blocked modules too (issue #92).
     await require_module_allowed(
         tx,
-        PermissionStore(),
+        PermissionStore.for_context(ctx),
         tenant_id=UUID(ctx.tenant_id),
         user_id=UUID(ctx.user_id),
         entity_key=entity,
@@ -347,7 +354,7 @@ async def _compiled_for_customization(
 
 
 async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
-    store = PermissionStore()
+    store = PermissionStore.for_context(ctx)
     await require_module_allowed(
         tx,
         store,

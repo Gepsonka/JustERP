@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, createApiClient } from "../src/api-client.js";
+import { isRetryableConflict } from "../src/repeat-safe.js";
 
 function jsonResponse(body: unknown, init?: { status?: number; etag?: string }): Response {
   const headers = new Headers();
@@ -10,8 +11,70 @@ function jsonResponse(body: unknown, init?: { status?: number; etag?: string }):
   });
 }
 
+/** A 204 as the API sends it: FastAPI names JSON as its type, though it has no body. */
+const noContent = (): Response =>
+  new Response(null, { status: 204, headers: { "content-type": "application/json" } });
+
 afterEach(() => {
   vi.unstubAllGlobals();
+});
+
+describe("two writes at the same moment", () => {
+  const collision = (): Response =>
+    jsonResponse({ title: "conflict", details: { retryable: true } }, { status: 409 });
+
+  function answers(...responses: Response[]): RequestInit[] {
+    const sent: RequestInit[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      sent.push(init);
+      return Promise.resolve(responses[sent.length - 1]);
+    });
+    return sent;
+  }
+  const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+
+  it("sends the one that was undone again by itself, once and unchanged", async () => {
+    const sent = answers(collision(), jsonResponse({ id: "1", version: 2 }));
+    expect(await api.updateDocument("crm.Customer", "1", { version: 1 })).toMatchObject({
+      version: 2,
+    });
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toEqual(sent[0]);
+  });
+
+  it("gives up after that", async () => {
+    const sent = answers(collision(), collision(), jsonResponse({ id: "1" }));
+    const refused = await api
+      .updateDocument("crm.Customer", "1", { version: 1 })
+      .catch((caught: unknown) => caught);
+    expect(isRetryableConflict(refused)).toBe(true);
+    expect(sent).toHaveLength(2);
+  });
+
+  it("does not repeat a write that somebody else's change stands against", async () => {
+    const sent = answers(jsonResponse({ title: "changed" }, { status: 409 }));
+    const refused = await api
+      .updateDocument("crm.Customer", "1", { version: 1 })
+      .catch((caught: unknown) => caught);
+    expect(isRetryableConflict(refused)).toBe(false);
+    expect(sent).toHaveLength(1);
+  });
+});
+
+describe("a key for what is created once", () => {
+  it("goes with new records, comments and transitions", async () => {
+    const sent: (string | null)[] = [];
+    vi.stubGlobal("fetch", (_url: string, init: RequestInit) => {
+      sent.push(new Headers(init.headers).get("Idempotency-Key"));
+      return Promise.resolve(jsonResponse({ id: "1" }));
+    });
+    const api = createApiClient({ baseUrl: "", getToken: () => "token" });
+    await api.createDocument("crm.Customer", {}, { idempotencyKey: "a" });
+    await api.createComment("crm.Customer", "1", { body: "x" }, { idempotencyKey: "b" });
+    await api.runTransition("crm.Customer", "1", "submit", { version: 1 }, { idempotencyKey: "c" });
+    await api.createDocument("crm.Customer", {});
+    expect(sent).toEqual(["a", "b", "c", null]);
+  });
 });
 
 describe("createApiClient", () => {
@@ -372,7 +435,7 @@ describe("createApiClient", () => {
   });
 
   it("posts the tenant switch with no body back", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async () => noContent());
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 
@@ -494,7 +557,7 @@ describe("tenant theme endpoints (issue #109)", () => {
   });
 
   it("deletes the theme with DELETE", async () => {
-    const fetchMock = vi.fn(async () => new Response(null, { status: 204 }));
+    const fetchMock = vi.fn(async () => noContent());
     vi.stubGlobal("fetch", fetchMock);
     const api = createApiClient({ baseUrl: "", getToken: () => "token" });
 

@@ -136,6 +136,24 @@ reason = "Generic aggregate over a dynamic entity table; the clause list starts 
 findings = 4
 
 [[allow]]
+path = "apps/api/src/erp_api/resource/aggregate.py"
+scope = "_by_currency"
+reason = "The groups of aggregate_documents by currency: every statement carries the condition that function built, which starts with tenant_id = $1 (engine.tenant_id)."
+findings = 4
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/currencies.py"
+scope = "_of_document"
+reason = "The document of a row from a dynamic table; the subquery binds its tenant_id to $1, which is engine.tenant_id."
+findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/currencies.py"
+scope = "places_sql"
+reason = "Ranks the lines of its callers' statement and names no table of its own; the runtime guard checks the final statement."
+findings = 2
+
+[[allow]]
 path = "apps/api/src/erp_api/resource/filters.py"
 scope = "_dot_value_sql"
 reason = "Dot-path value subquery over dynamic tables; every hop carries alias.tenant_id = $n bound to engine.tenant_id."
@@ -417,6 +435,12 @@ findings = 2
 path = "modules/config_as_code/src/erp_config_as_code/cli.py"
 scope = "_apply_flow"
 reason = "Operator CLI engine connection, wrapped in a TenantConnection for the plan's tenant by apply_plan()."
+findings = 1
+
+[[allow]]
+path = "modules/reporting/src/erp_reporting/builder.py"
+scope = "_split_lines"
+reason = "Reads the lines that places_sql ranked; the statement inside is written in the same function with _base.tenant_id = $1, and the runtime guard checks the final statement."
 findings = 1
 
 [[allow]]

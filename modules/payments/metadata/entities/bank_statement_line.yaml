@@ -43,6 +43,7 @@ fields:
   - name: amount
     type: currency
     label: Amount
+    options: { currency_field: currency_code }
     description: Deposit positive, withdrawal negative
     required: true
     in_list_view: true
@@ -78,6 +79,7 @@ fields:
   - name: matched_amount
     type: currency
     label: Matched amount
+    options: { currency_field: currency_code }
     read_only: true
     column: { default: 0 }
 

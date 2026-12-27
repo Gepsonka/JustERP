@@ -1,7 +1,8 @@
-"""``Idempotency-Key`` support for POST endpoints (issue #104, slice 1).
+"""``Idempotency-Key`` support for writes (issues #104 and #421).
 
-Covered endpoints (all under ``/api/v1/resource/...``): single create,
-bulk, lifecycle actions, and comment create. The client sends
+Covered endpoints: under ``/api/v1/resource/...`` single create, change,
+bulk, lifecycle actions and comment create; a change of settings; and the
+module routes that declare ``erp_core.sdk.http.repeat_safe``. The client sends
 ``Idempotency-Key: <unique-per-operation>``; the API stores the request
 fingerprint (``sha256`` of method, path and raw body) with the success
 response in ``core.idempotency_key`` (tenant- and user-scoped, 7-day
@@ -13,6 +14,9 @@ Contract:
 * fresh key → the request runs and the 2xx response is stored;
 * same key + same fingerprint → the stored status/body returns with
   ``Idempotent-Replay: true`` and no side effects;
+  — after the checks of a read: an answer whose record the caller may no longer
+  read is a ``403`` or ``404`` (:mod:`erp_api.resource.replays`), and the stored
+  answer stays;
 * same key + different fingerprint → ``422`` (the key already ran a
   different operation);
 * concurrent duplicate → the second request blocks on the claim row until
@@ -90,6 +94,14 @@ def idempotency_key_from(request: Request) -> str | None:
     return key
 
 
+def _in_progress(key: str) -> errors.ConflictError:
+    busy = errors.ConflictError(
+        f"Idempotency-Key {key!r} is already being processed; retry shortly"
+    )
+    busy.details = {"retryable": True}
+    return busy
+
+
 async def claim_idempotency_key(
     connection: Any,
     *,
@@ -139,7 +151,9 @@ async def claim_idempotency_key(
                 conflict=["user_id", "key"],
                 tenant_id=tenant_id,
             )
-            return None if inserted is not None else StoredReplay(409, None)
+            if inserted is None:
+                raise _in_progress(key)
+            return None
     if row["fingerprint"] != fingerprint:
         raise errors.UnprocessableError(
             f"Idempotency-Key {key!r} was already used with a different request body",
@@ -148,9 +162,7 @@ async def claim_idempotency_key(
             ],
         )
     if row["status_code"] is None:
-        raise errors.ConflictError(
-            f"Idempotency-Key {key!r} is already being processed; retry shortly"
-        )
+        raise _in_progress(key)
     import json as _json
 
     body = row["response_body"]

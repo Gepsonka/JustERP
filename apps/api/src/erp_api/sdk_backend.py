@@ -14,7 +14,7 @@ integration tests build the app and reset its caches through it.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from typing import Any, cast, override
 from uuid import UUID
 
@@ -26,11 +26,11 @@ from erp_core.i18n.metadata_labels import label_catalogs, label_path_for_field, 
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.registration import RouterRegistration
 from erp_core.permissions import PermissionBundle, forbidden_document
-from erp_core.sdk.backend import EngineBackend, ReadSpec, SortPlan, WriteSpec
+from erp_core.sdk.backend import AmountCurrency, EngineBackend, ReadSpec, SortPlan, WriteSpec
 from fastapi import FastAPI, Request, Response
 from fastapi.responses import JSONResponse
 
-from erp_api import i18n, models, problem, ratelimit
+from erp_api import i18n, idempotency, models, problem, ratelimit
 from erp_api.resource import batch_locks, lifecycle, read, write
 from erp_api.resource.aggregate import (
     _aggregate_sql,
@@ -60,12 +60,14 @@ from erp_api.resource.compiled import (
     _strip_unreadable,
     right_held,
 )
+from erp_api.resource.currencies import amount_currency, places_sql
 from erp_api.resource.emptying import refuse_empty, still_empty
 from erp_api.resource.filters import (
     _compile_list_filter,
     _resolve_link_column,
     _resolve_sort,
 )
+from erp_api.resource.replays import readable_answer
 from erp_api.resource.row_access import access_rule, sees_every_row
 
 __all__ = ["ApiEngineBackend", "ApiIntegrationHost", "engine", "host"]
@@ -377,6 +379,16 @@ class ApiEngineBackend(EngineBackend):
         return await _resolve_link_column(engine, bundle=_request(bundle), grants=grants, name=name)
 
     @override
+    async def amount_currency(
+        self, engine: EngineHandle, *, bundle: ReadSpec, grants: PermissionBundle, name: str
+    ) -> AmountCurrency | None:
+        return await amount_currency(engine, bundle=_request(bundle), grants=grants, name=name)
+
+    @override
+    def places_sql(self, lines: str, *, by_date: bool, measure: str, split: bool) -> str:
+        return places_sql(lines, by_date=by_date, measure=measure, split=split)
+
+    @override
     def aggregate_sql(self, measure: str, value_expr: str | None) -> tuple[str, str, str | None]:
         return _aggregate_sql(measure, value_expr)
 
@@ -458,6 +470,27 @@ class ApiEngineBackend(EngineBackend):
         self, request: Request, ctx: RequestContext, response: Response
     ) -> None:
         await ratelimit.require_rate_limit(request, ctx, response)
+
+    @override
+    async def run_once[T](
+        self,
+        request: Request,
+        engine: EngineHandle,
+        ctx: RequestContext,
+        *,
+        run: Callable[[], Awaitable[T]],
+        stored: Callable[[T], tuple[int, Any]],
+        records: str | Mapping[str, str],
+    ) -> T | JSONResponse:
+        tx, raw = engine.tx, await request.body()
+        key, replay = await idempotency.claim_for_request(request, ctx, tx, raw)
+        if replay is not None:
+            return idempotency.replay_response(await readable_answer(engine, records, replay))
+        result = await run()
+        if key is not None:
+            status_code, body = stored(result)
+            await idempotency.complete_for_request(tx, ctx, key, status_code=status_code, body=body)
+        return result
 
     @override
     async def field_labels(

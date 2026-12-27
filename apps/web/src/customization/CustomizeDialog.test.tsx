@@ -8,6 +8,7 @@ import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
 import { CustomizeButton, CustomizeDialog } from "./CustomizeDialog.js";
@@ -75,7 +76,7 @@ function useFieldBackend(
     http.delete("/api/v1/meta/:entity/custom-fields/:name", ({ params }) => {
       deleted.push(params.name as string);
       fields = fields.filter((field) => field.name !== params.name);
-      return new HttpResponse(null, { status: 204 });
+      return noContent();
     }),
   );
   return { posted, patched, deleted, cleared };
@@ -266,6 +267,15 @@ describe("editing a field", () => {
     };
     return { user, save };
   }
+
+  it("says where the help text appears, also once one is typed", async () => {
+    const { patched } = useFieldBackend([fromFile]);
+    await open(fromFile, patched);
+
+    expect(screen.getByRole("textbox", { name: /^Help text/ })).toHaveAccessibleDescription(
+      "Shown under the field on the form.",
+    );
+  });
 
   it("shows whether it holds personal data, and what that means", async () => {
     const { patched } = useFieldBackend([tierField]);

@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 from uuid import UUID
 
 from erp_core import errors
@@ -60,12 +60,14 @@ from erp_api.resource.read import (
     read_document,
     search_documents,
 )
+from erp_api.resource.replays import readable_replay, require_readable_documents
 from erp_api.resource.timeline import read_timeline
 from erp_api.resource.write import (
     create_document,
     patch_document,
     reject_singleton_resource,
 )
+from erp_api.text_input import checks_its_items, refuse_unstorable_value
 
 router = APIRouter(
     prefix="/api/v1/resource", tags=["resource"], dependencies=[Depends(require_rate_limit)]
@@ -148,10 +150,10 @@ async def create_resource(
     del idempotency_key  # documented via OpenAPI; read from headers in claim
     raw = await request.body()
     key, replay = await claim_for_request(request, ctx, tx, raw)
-    if replay is not None:
-        return replay_response(replay)
-    body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
+    if replay is not None:
+        return replay_response(await readable_replay(engine, entity, replay))
+    body = await _json_body(request)
     await reject_singleton_resource(engine, entity)
     document = await create_document(engine, entity, body)
     if key is not None:
@@ -169,6 +171,7 @@ async def create_resource(
     },
 )
 @allow_service_accounts
+@checks_its_items
 async def bulk_resources(
     entity: str,
     request: Request,
@@ -188,9 +191,11 @@ async def bulk_resources(
     del idempotency_key  # documented via OpenAPI; read from headers in claim
     raw = await request.body()
     key, replay = await claim_for_request(request, ctx, tx, raw)
+    engine = _engine(ctx, tx, registries)
     if replay is not None:
-        return replay_response(replay)
+        return replay_response(await readable_replay(engine, entity, replay))
     body = await _json_body(request)
+    refuse_unstorable_value({name: value for name, value in body.items() if name != "items"})
     mode = body.get("mode")
     items = body.get("items")
     if not isinstance(mode, str) or not isinstance(items, list):
@@ -201,7 +206,6 @@ async def bulk_resources(
                 {"field": "items", "message": f"expected a list of at most {BULK_MAX_ITEMS} items"},
             ],
         )
-    engine = _engine(ctx, tx, registries)
     await reject_singleton_resource(engine, entity)
     status, result = await bulk_write(engine, entity, mode, items, atomic=atomic)
     if key is not None:
@@ -472,10 +476,12 @@ async def create_resource_comment(
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
     raw = await request.body()
     key, replay = await claim_for_request(request, ctx, tx, raw)
+    engine = _engine(ctx, tx, registries)
     if replay is not None:
+        await require_readable_documents(engine, entity, [wanted])
         return replay_response(replay)
     body = await _json_body(request)
-    document = await create_comment(_engine(ctx, tx, registries), entity, wanted, body)
+    document = await create_comment(engine, entity, wanted, body)
     if key is not None:
         await complete_for_request(tx, ctx, key, status_code=201, body=document)
     return JSONResponse(status_code=201, content=document)
@@ -578,10 +584,10 @@ async def run_lifecycle_action(
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
     raw = await request.body()
     key, replay = await claim_for_request(request, ctx, tx, raw)
-    if replay is not None:
-        return replay_response(replay)
-    body = await _json_body(request)
     engine = _engine(ctx, tx, registries)
+    if replay is not None:
+        return replay_response(await readable_replay(engine, entity, replay))
+    body = await _json_body(request)
     if action == "submit":
         document = await submit_document(engine, entity, wanted, body)
     elif action == "cancel":
@@ -644,6 +650,7 @@ async def patch_resource(
     tx: TransactionContext,
     registries: RegistriesContext,
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
+    idempotency_key: Annotated[str | None, Header(alias=IDEMPOTENCY_KEY_HEADER)] = None,
 ) -> JSONResponse:
     """Patch a document; the body must carry the current ``version`` (§11).
 
@@ -653,15 +660,34 @@ async def patch_resource(
     ``If-Match"`` is accepted as an alias for the body ``version`` (issue
     #104): a lone ``If-Match: "3"`` guards the write, and when both are
     present they must agree. The response carries the new ``ETag``.
+
+    Accepts ``Idempotency-Key`` (issue #421): a repeated change gets the
+    answer of the first one, not a 409 about the version it made itself.
     """
+    del idempotency_key  # documented via OpenAPI; read from headers in claim
     try:
         wanted = UUID(document_id)
     except ValueError as exc:
         raise errors.NotFound(f"Unknown {entity} document {document_id!r}") from exc
+    # A version in the header is as much of the change as one in the body.
+    raw = await request.body() + (if_match or "").encode()
+    key, replay = await claim_for_request(request, ctx, tx, raw)
+    engine = _engine(ctx, tx, registries)
+    if replay is not None:
+        shown = await readable_replay(engine, entity, replay)
+        return _changed(shown.body, replay_response(shown))
     body = await _json_body(request)
     body = apply_if_match(body, parse_if_match(if_match))
-    document = await patch_document(_engine(ctx, tx, registries), entity, wanted, body)
-    return JSONResponse(content=document, headers={"ETag": entity_etag(int(document["version"]))})
+    document = await patch_document(engine, entity, wanted, body)
+    if key is not None:
+        await complete_for_request(tx, ctx, key, status_code=200, body=document)
+    return _changed(document, JSONResponse(content=document))
+
+
+def _changed(document: dict[str, Any], response: JSONResponse) -> JSONResponse:
+    """The answer to a change, with the ``ETag`` of the version it made."""
+    response.headers["ETag"] = entity_etag(int(document["version"]))
+    return response
 
 
 def _attachment_id_or_404(entity: str, attachment_id: str) -> UUID:
