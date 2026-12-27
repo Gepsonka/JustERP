@@ -773,6 +773,11 @@
             ],
             "title": "Depends On"
           },
+          "holds_id": {
+            "default": false,
+            "title": "Holds Id",
+            "type": "boolean"
+          },
           "ignore_user_permissions": {
             "default": false,
             "title": "Ignore User Permissions",
@@ -791,6 +796,16 @@
           "label": {
             "title": "Label",
             "type": "string"
+          },
+          "line_of": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/LineOf"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "module": {
             "title": "Module",
@@ -2897,6 +2912,26 @@
           "amounts"
         ],
         "title": "LedgerConfig",
+        "type": "object"
+      },
+      "LineOf": {
+        "additionalProperties": false,
+        "description": "The other document's line that a field of a child row names (issue #501).",
+        "properties": {
+          "document": {
+            "title": "Document",
+            "type": "string"
+          },
+          "entity": {
+            "title": "Entity",
+            "type": "string"
+          }
+        },
+        "required": [
+          "document",
+          "entity"
+        ],
+        "title": "LineOf",
         "type": "object"
       },
       "MadeInvoiceResponse": {

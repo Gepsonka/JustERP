@@ -89,6 +89,7 @@ Field flags (`_normalize_field`):
 | `ignore_user_permissions`       | boolean | `false`                                            | _(link)_ exempt from User Permission scoping                                      |
 | `on_delete`                     | string  | `restrict`                                         | _(link)_ `restrict`, `cascade` or `set_null` when the linked record is deleted    |
 | `column`                        | mapping | —                                                  | `{default, nullable, type}` where the database column differs from the field      |
+| `line_of`                       | mapping | —                                                  | _(data)_ the id of a line of another document: [below](#line-of-another-document) |
 
 Field types: `data`, `text`, `long_text`, `rich_text`, `int`, `decimal`,
 `currency`, `percent`, `quantity`, `check`, `date`, `datetime`, `time`,
@@ -269,9 +270,50 @@ is deleted with its parent. A field becomes:
 | `link` to a module behind a `uses` feature             | no foreign key: the module may be absent, so only the engine checks the link  |
 
 A link to any other module fails the build, and so does a link to a child table:
-store the row's id in a `data` field with `column: { type: uuid }` instead. `on_delete` says what deleting the
-linked record does: `restrict` (default: refused with a 409), `cascade` or
+store the row's id in a `data` field with `column: { type: uuid }` instead, and
+say with `line_of` which document it comes from. `on_delete` says what deleting
+the linked record does: `restrict` (default: refused with a 409), `cascade` or
 `set_null`.
+
+A `data` field with a uuid column takes an id with capitals, braces, spaces
+around it or without dashes, and stores and returns one form. As with a link,
+`null` empties the field, and anything else is refused at the field, also a
+blank text. Lists filter the
+field like a link: the quick filter starts once the whole id is typed. Compare such ids as `uuid`, never as text.
+
+### Line of another document
+
+An invoice line bills a line of an order; a receipt line receives one. Give the
+field that holds the line's id a `line_of`:
+
+```yaml
+# delivery_note_line.yaml: a child entity, the rows of a delivery note
+- name: sales_order_line
+  type: data
+  column: { type: uuid }
+  line_of:
+    document: sales_order # field of the delivery note that names the order
+    entity: sales.SalesOrderLine # child entity of the line
+```
+
+Every save checks it, drafts included and on every route (API, import, MCP,
+mapped documents):
+
+- The line must belong to the document that `document` names. While that field
+  is empty, any line the user may read is accepted.
+- The user must be able to read the line, which means the document it belongs to.
+- An update checks what it links anew. A line that the row already names stays,
+  also for a user who may not read it. When the update names another document,
+  all rows are checked, also those that were not sent.
+
+Every line that fails gets the same answer (`not_a_linked_line`, at the field of
+the row), so nobody learns whether a document exists that they may not see. The
+same goes for lines of a module that is not installed, so `entity` may name a
+module behind a `uses` feature.
+
+The check does not lock anything. A hook that counts what is billed or received
+still locks the lines first (see
+[Invoicing](./invoicing.md)).
 
 Where the column should differ from what the form shows, a field takes a
 `column` block; rules over several fields and extra indexes go on the entity:

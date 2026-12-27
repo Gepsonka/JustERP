@@ -148,10 +148,12 @@ Required: `name`, `type`, `label`, `storage`, `module`
 | `allow_on_submit` | `boolean` |
 | `default` | `JsonValue` |
 | `depends_on` | `string \| null` |
+| `holds_id` | `boolean` |
 | `ignore_user_permissions` | `boolean` |
 | `in_filter` | `boolean` |
 | `in_list_view` | `boolean` |
 | `label` | `string` |
+| `line_of` | `LineOf \| null` |
 | `module` | `string` |
 | `name` | `string` |
 | `needs_value` | `boolean` |
@@ -608,6 +610,17 @@ Required: `dimensions`, `amounts`
 | `allow_negative` | `boolean` |
 | `amounts` | `array[string]` |
 | `dimensions` | `array[string]` |
+
+## `LineOf`
+
+Type: `object`
+
+Required: `document`, `entity`
+
+| Property | Type |
+| --- | --- |
+| `document` | `string` |
+| `entity` | `string` |
 
 ## `MatrixCellSave`
 
