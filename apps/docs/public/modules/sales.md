@@ -50,8 +50,8 @@ Move orders across the **Kanban board** grouped by status.
 The shipment against a submitted order (`SAL-DN-…`): the customer, the
 source sales order, the posting date, the warehouse the goods leave
 from, and the shipped lines. Each line optionally names the order line
-it delivers; lines without that reference still move stock but never
-count toward the order.
+it delivers, which must be a line of the note's order; lines without that
+reference still move stock but never count toward the order.
 
 Submitting creates and submits a stock **Issue** entry for the lines
 and stamps it back on the note; cancelling the note cancels that entry

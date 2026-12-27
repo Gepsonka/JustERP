@@ -348,6 +348,24 @@
             },
             "minProperties": 1,
             "additionalProperties": false
+          },
+          "line_of": {
+            "type": "object",
+            "description": "The field holds the id of a line of another document (a link may not target a child entity). Checked at every save: the line must belong to the document that 'document' names, and the user must be able to read it. For a 'data' field of a child entity with 'column: { type: uuid }'.",
+            "properties": {
+              "document": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Field of the document this row belongs to that names the other document. While it is empty, any line the user can read is accepted."
+              },
+              "entity": {
+                "type": "string",
+                "pattern": "^[a-z_][a-z0-9_]*\\.[A-Za-z][A-Za-z0-9_]*$",
+                "description": "Child entity of the line, for example sales.SalesOrderLine"
+              }
+            },
+            "required": ["document", "entity"],
+            "additionalProperties": false
           }
         },
         "additionalProperties": false

@@ -106,12 +106,14 @@ fields:
     label: Sales order
     description: UUID of the source Sales Order, when invoiced from one
     in_filter: true
+    column: { type: uuid }
 
   - name: delivery_note
     type: data
     label: Delivery note
     description: UUID of the source Delivery Note, when invoiced from one
     in_filter: true
+    column: { type: uuid }
 
   - name: source_reference
     type: data

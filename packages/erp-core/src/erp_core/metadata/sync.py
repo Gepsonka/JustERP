@@ -55,6 +55,7 @@ from erp_core.metadata.indexes import (
     field_needs_index,
     release_field_index,
 )
+from erp_core.metadata.line_fields import line_field_problems
 from erp_core.naming import is_fixed_series, validate_naming_rule
 from erp_core.permissions import ADMIN_ROLES, RIGHTS, ROW_RIGHTS
 
@@ -840,6 +841,10 @@ def load_module_metadata(module: str, repo_root: Path | None = None) -> ModuleMe
 
     entity_keys = {entity.key for entity in entities}
     _validate_views(views, entities)
+    for problem in line_field_problems(
+        {entity.key: json.loads(entity.definition) for entity in entities}
+    ):
+        raise MetadataValidationError(problem)
     workflows: list[WorkflowRow] = []
     workflows_dir = module_dir / "metadata" / "workflows"
     if workflows_dir.is_dir():

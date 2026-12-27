@@ -210,7 +210,7 @@ async def remaining_for_order(
         " AND rl.parent_field = 'lines' AND r.docstatus = 1"
         " AND rl.deleted_at IS NULL AND r.deleted_at IS NULL"
         " GROUP BY rl.purchase_order_line"
-        " ) t ON t.line_ref = l.id::text"
+        " ) t ON t.line_ref = l.id"
         " WHERE l.tenant_id = $1 AND l.parent_id = $2 AND l.parent_field = 'lines'"
         " AND l.deleted_at IS NULL ORDER BY l.idx ASC, l.id ASC",
         tenant_id,
@@ -743,18 +743,7 @@ async def _claim_receipt_lines(
     claims: list[tuple[UUID, UUID, Decimal]] = []
     for index, line in enumerate(lines):
         where = f"lines[{index}]"
-        try:
-            source_id = UUID(str(line["purchase_order_line"]))
-        except (ValueError, TypeError, AttributeError) as exc:
-            raise errors.ValidationError(
-                f"Invalid {RECEIPT} document: {where}.purchase_order_line is not a valid id",
-                field_errors=[
-                    {
-                        "field": f"{where}.purchase_order_line",
-                        "message": "order line is not a valid id",
-                    }
-                ],
-            ) from exc
+        source_id = line["purchase_order_line"]
         source = order_lines.get(source_id)
         if source is None:
             raise errors.ValidationError(
@@ -939,9 +928,7 @@ async def reverse_receipt_on_cancel(doc: Any, ctx: Any) -> None:
         raise errors.IntegrationError(f"{RECEIPT} {document_id} has no usable order link") from exc
     await lock_order(connection, tenant_id=tenant_id, order_id=order_id)
     lines = await _receipt_lines(connection, tenant_id=tenant_id, receipt_id=document_id)
-    given_back = {
-        UUID(str(line["purchase_order_line"])): -to_decimal(line["qty"]) for line in lines
-    }
+    given_back = {line["purchase_order_line"]: -to_decimal(line["qty"]) for line in lines}
     await _refresh_order_status(
         connection, tenant_id=tenant_id, order_id=order_id, delta=given_back
     )
