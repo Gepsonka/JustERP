@@ -302,3 +302,9 @@ path = "modules/reporting/src/erp_reporting/builder.py"
 scope = "_split_lines"
 reason = "Runs the question that _group builds, and _group puts the record clause into its condition."
 findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/filters.py"
+scope = "_resolve_tree_anchor"
+reason = "Finds the id a tree filter names. The records the filter then selects go through the record clause, and nothing of the anchor is shown."
+findings = 1

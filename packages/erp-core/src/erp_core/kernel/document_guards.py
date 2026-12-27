@@ -1065,12 +1065,14 @@ async def _parent_statuses(
     a submit in flight (and then see the submitted parent).
     """
     scope: list[Any] = []
+    owned = "TRUE"
     if spec.made is not None:
         # The record of another entity is no parent, though it is in the same table.
         owners = await parents_of(
             event.connection, tenant_id=spec.made.tenant_id, child=spec.entity
         )
         scope.append(sorted({owner.id for owner in owners.values()}))
+        owned = "entity_id = ANY($3::uuid[])"
     statuses: dict[tuple[str, UUID | None], int] = {}
     for table in sorted(set(parents.values())):
         ids = sorted(
@@ -1084,8 +1086,7 @@ async def _parent_statuses(
             continue
         rows = await event.connection.fetch(
             f"SELECT id, docstatus FROM {_quoted(table)}"  # noqa: S608 table from the catalog, quoted
-            " WHERE tenant_id = $1 AND id = ANY($2::uuid[])"
-            f"{' AND entity_id = ANY($3::uuid[])' if scope else ''} ORDER BY id FOR SHARE",
+            f" WHERE tenant_id = $1 AND id = ANY($2::uuid[]) AND {owned} ORDER BY id FOR SHARE",
             event.tenant_id,
             ids,
             *scope,
@@ -1240,11 +1241,8 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
     parents, moved = _tree_moves(event, spec, rule)
     if not moved:
         return
-    table = _quoted(spec.table)
-    # A statement calls the table by a name of its own.
-    aliased: Callable[[str], str] = (
-        record_source(spec.made).sql if spec.made is not None else lambda alias: f"{table} {alias}"
-    )
+    made = spec.made
+    table = _quoted(spec.table) if made is None else f"({record_source(made).select})"
     # Serialize this tenant's tree writes: a concurrent re-parenting that
     # would close a cycle with this one waits and then sees it.
     await event.connection.execute(
@@ -1252,7 +1250,7 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
     )
     wanted = sorted({parents[row_id] for row_id in moved}, key=str)
     rows = await event.connection.fetch(
-        f"SELECT t.id FROM {aliased('t')} WHERE t.tenant_id = $1 AND t.id = ANY($2::uuid[])"  # noqa: S608 table from the catalog, quoted
+        f"SELECT t.id FROM {table} t WHERE t.tenant_id = $1 AND t.id = ANY($2::uuid[])"  # noqa: S608 table from the catalog, quoted
         " AND t.deleted_at IS NULL",
         event.tenant_id,
         wanted,
@@ -1264,7 +1262,7 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
         )
     batch = list(parents)
     shapes = await event.connection.fetch(
-        _tree_walk(aliased, f'"{rule.parent}"'),
+        _tree_walk(table, f'"{rule.parent}"'),
         event.tenant_id,
         batch,
         [parents[row_id] for row_id in batch],
@@ -1282,7 +1280,7 @@ async def _check_tree(event: WriteEvent, spec: DocumentTable, rule: TreeRule) ->
             )
 
 
-def _tree_walk(aliased: Callable[[str], str], parent: str) -> str:
+def _tree_walk(table: str, parent: str) -> str:
     """The tree walk of one batch: cycles, ancestor depth and subtree height.
 
     The batch's parents ($2 ids, $3 parents) override the stored ones.
@@ -1291,8 +1289,9 @@ def _tree_walk(aliased: Callable[[str], str], parent: str) -> str:
     towards the depth (as the trigger did); ``down`` measures the subtree
     below it. Both stop past
     ``max_depth`` ($5) and on a revisited node, so a corrupted tree
-    cannot loop. ``aliased`` gives the table under a name, ``parent`` is a quoted
-    identifier from the catalog; every reference is scoped by ``tenant_id = $1``.
+    cannot loop. ``table`` is the quoted table, or a query in brackets for an
+    entity made in the app; ``parent`` is a quoted identifier from the catalog.
+    Every reference is scoped by ``tenant_id = $1``.
     """
     return (
         "WITH RECURSIVE batch(id, parent) AS ("  # noqa: S608 quoted catalog identifiers
@@ -1303,7 +1302,7 @@ def _tree_walk(aliased: Callable[[str], str], parent: str) -> str:
         f" SELECT u.start, CASE WHEN o.id IS NOT NULL THEN o.parent ELSE t.{parent} END,"
         " u.depth + 1, u.path || u.node"
         " FROM up u LEFT JOIN batch o ON o.id = u.node"
-        f" LEFT JOIN {aliased('t')} ON o.id IS NULL AND t.tenant_id = $1 AND t.id = u.node"
+        f" LEFT JOIN {table} t ON o.id IS NULL AND t.tenant_id = $1 AND t.id = u.node"
         " AND t.deleted_at IS NULL"
         " WHERE u.node IS NOT NULL AND u.depth <= $5 AND NOT (u.node = ANY(u.path))"
         "), down(start, node, depth, path) AS ("
@@ -1311,7 +1310,7 @@ def _tree_walk(aliased: Callable[[str], str], parent: str) -> str:
         " UNION ALL"
         " SELECT d.start, c.id, d.depth + 1, d.path || c.id"
         " FROM down d JOIN ("
-        f"  SELECT s.id, s.{parent} AS parent FROM {aliased('s')}"
+        f"  SELECT s.id, s.{parent} AS parent FROM {table} s"
         "  WHERE s.tenant_id = $1 AND s.deleted_at IS NULL AND NOT (s.id = ANY($2::uuid[]))"
         "  UNION ALL SELECT b.id, b.parent FROM batch b"
         " ) c ON c.parent = d.node"
@@ -1320,7 +1319,7 @@ def _tree_walk(aliased: Callable[[str], str], parent: str) -> str:
         " SELECT m.id AS start,"
         " (SELECT bool_or(u.node = u.start) FROM up u WHERE u.start = m.id) AS cycle,"
         " (SELECT max(u.depth) FROM up u LEFT JOIN batch o ON o.id = u.node"
-        f" LEFT JOIN {aliased('a')} ON o.id IS NULL AND a.tenant_id = $1 AND a.id = u.node"
+        f" LEFT JOIN {table} a ON o.id IS NULL AND a.tenant_id = $1 AND a.id = u.node"
         " AND a.deleted_at IS NULL"
         " WHERE u.start = m.id AND (o.id IS NOT NULL OR a.id IS NOT NULL)) AS ancestors,"
         " (SELECT max(d.depth) FROM down d WHERE d.start = m.id) AS height"

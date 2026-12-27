@@ -63,10 +63,9 @@ async def _linked_by_custom_field(
 
 async def _links(connection: Any, entity: CustomEntity, fields: list[str], record_id: UUID) -> bool:
     condition = " OR ".join(f'"{name}" = $2' for name in fields)
-    itself = " AND id <> $2" if not entity.is_child else ""
     found = await connection.fetchval(
         f"SELECT EXISTS (SELECT 1 FROM {record_source(entity).sql()}"  # noqa: S608 the kernel's source and checked field names
-        f" WHERE tenant_id = $1{itself} AND ({condition}))",
+        f" WHERE tenant_id = $1 AND id <> $2 AND ({condition}))",
         entity.tenant_id,
         record_id,
     )

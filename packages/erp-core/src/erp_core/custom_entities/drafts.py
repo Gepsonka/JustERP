@@ -283,7 +283,9 @@ async def apply_draft(
     row = await _locked(connection, tenant_id=tenant_id, key=key, version=version)
     draft = await read_draft(connection, tenant_id=tenant_id, key=key)
     if not draft.is_open:
-        raise errors.ConflictError(f"{key} has no draft to apply", code="custom_entity_no_draft")
+        raise errors.ConflictError(
+            f"{key} has no draft to apply", code="custom_entity_no_draft", params={"entity": key}
+        )
     around = await _surroundings(connection, tenant_id, key, by_admin=by_admin)
     checked = _check(draft, around)
     if checked.problems:
@@ -496,5 +498,5 @@ def _problems_error(key: str, problems: Sequence[Problem]) -> errors.ValidationE
             for problem in problems
         ],
         code="custom_entity_has_problems",
-        params={"entity": key},
+        params={"entity": key, "problems": len(problems)},
     )

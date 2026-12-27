@@ -1151,11 +1151,12 @@ def test_the_kernel_can_be_regenerated_from_its_definitions(repo: Repo) -> None:
     # Only the partitions are left: they are written by hand.
     assert result.exit_code == 1
     left = result.output.partition("'+' metadata):")[2]
-    assert [line.strip() for line in left.strip().splitlines()] == [
+    differences = re.split(r"\s+(?=[+-] object )", left.strip())
+    assert sorted(differences) == [
         "+ object audit.change_log.default partition: DEFAULT",
         "+ object core.record.partitions: all 32",
-        "- object core.record.partitions: 0 of 32",
         "+ object core.record_row.partitions: all 32",
+        "- object core.record.partitions: 0 of 32",
         "- object core.record_row.partitions: 0 of 32",
     ]
 

@@ -393,6 +393,7 @@ def _refuse_made_entity(entity: str) -> None:
             message,
             field_errors=[{"field": "entity", "message": message}],
             code="change_the_definition",
+            params={"entity": entity},
         )
 
 
