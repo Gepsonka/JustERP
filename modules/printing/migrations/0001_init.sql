@@ -243,8 +243,6 @@ CREATE TABLE printing.print_log (
 
 CREATE INDEX ix_print_batch_format_id_fk ON printing.print_batch (tenant_id, format_id, id);
 
-CREATE INDEX ix_print_batch_requester ON printing.print_batch (tenant_id, requested_by, created_at DESC, id DESC);
-
 CREATE INDEX ix_print_batch_tenant_id ON printing.print_batch (tenant_id);
 
 CREATE UNIQUE INDEX ix_print_batch_tenant_id_id ON printing.print_batch (tenant_id, id);
@@ -276,8 +274,6 @@ CREATE INDEX ix_print_format_version_tenant_id_modified ON printing.print_format
 CREATE UNIQUE INDEX uq_print_format_version_format_version ON printing.print_format_version (tenant_id, format_id, version_number) WHERE deleted_at IS NULL;
 
 CREATE INDEX ix_print_job_format_id_fk ON printing.print_job (tenant_id, format_id, id);
-
-CREATE INDEX ix_print_job_requester ON printing.print_job (tenant_id, requested_by, created_at DESC, id DESC);
 
 CREATE INDEX ix_print_job_tenant_id ON printing.print_job (tenant_id);
 
