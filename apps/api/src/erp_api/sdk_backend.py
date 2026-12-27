@@ -209,6 +209,7 @@ class ApiEngineBackend(EngineBackend):
             engine=engine,
             provided_fields=write.provided_fields(values),
             emptied_fields=new.emptied,
+            sent_fields=frozenset(values),
             new_rows=new.new_rows(),
         )
         hooks = engine.registries.hooks

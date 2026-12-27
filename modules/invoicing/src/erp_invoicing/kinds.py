@@ -32,6 +32,7 @@ class InvoiceKind:
     parent_table: str
     line_table: str
     party_field: str
+    party_id_field: str
     party_type: str
     line_account_field: str
     header_sources: tuple[str, ...]
@@ -48,6 +49,7 @@ INVOICE_KINDS: Final = {
         parent_table="invoicing.sales_invoice",
         line_table="invoicing.sales_invoice_line",
         party_field="customer",
+        party_id_field="customer_id",
         party_type="Customer",
         line_account_field="income_account",
         header_sources=("sales_order", "delivery_note"),
@@ -60,6 +62,7 @@ INVOICE_KINDS: Final = {
         parent_table="invoicing.purchase_invoice",
         line_table="invoicing.purchase_invoice_line",
         party_field="supplier",
+        party_id_field="supplier_id",
         party_type="Supplier",
         line_account_field="expense_account",
         header_sources=("purchase_order", "purchase_receipt"),

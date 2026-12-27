@@ -279,10 +279,11 @@ describe("<FormView>", () => {
       layout: [
         {
           section: { id: "sec_main", label: "Main", columns: 1 },
-          children: [
-            { field: { id: "f_status", field: "status" } },
-            { field: { id: "f_vip", field: "vip_code" } },
-          ],
+          children: [{ field: { id: "f_status", field: "status" } }],
+        },
+        {
+          section: { id: "sec_vip", label: "For VIPs", columns: 1 },
+          children: [{ field: { id: "f_vip", field: "vip_code" } }],
         },
       ],
     };
@@ -292,6 +293,8 @@ describe("<FormView>", () => {
 
     await screen.findByLabelText(/Status/);
     expect(screen.queryByLabelText(/VIP code/)).not.toBeInTheDocument();
+    // Without a field the section goes too.
+    expect(screen.queryByText("For VIPs")).not.toBeInTheDocument();
     await user.click(screen.getByRole("combobox", { name: "Status" }));
     await user.click(await screen.findByRole("option", { name: "Active" }));
     expect(await screen.findByLabelText(/VIP code/)).toBeInTheDocument();

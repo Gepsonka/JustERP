@@ -634,6 +634,12 @@ describe("changed values", () => {
   const fields: FieldDef[] = [
     { name: "total", type: "currency", label: "Total" },
     {
+      name: "base_total",
+      type: "currency",
+      label: "Base total",
+      options: { currency_field: "base_currency" },
+    },
+    {
       name: "lines",
       type: "table",
       label: "Lines",
@@ -668,7 +674,10 @@ describe("changed values", () => {
             id: "t-1",
             kind: "updated",
             action: "update",
-            changes: [{ field: "total", label: "total", old: null, new: "1234.5" }],
+            changes: [
+              { field: "total", label: "total", old: null, new: "1234.5" },
+              { field: "base_total", label: "base_total", old: null, new: "9" },
+            ],
           }),
           lineChange("l-1", "created", "insert", "item", "item-bolt"),
           lineChange("l-2", "updated", "update", "unit", "pcs"),
@@ -677,10 +686,16 @@ describe("changed values", () => {
       ],
     });
     renderWithProviders(
-      <ActivityPanel entity={ENTITY} documentId={DOC} fields={fields} currency="USD" />,
+      <ActivityPanel
+        entity={ENTITY}
+        documentId={DOC}
+        fields={fields}
+        doc={{ currency_code: "USD", base_currency: "HUF" }}
+      />,
     );
 
     expect(await screen.findByText("$1,234.50")).toBeInTheDocument();
+    expect(screen.getByText(/^HUF\s9/)).toBeInTheDocument();
     expect(screen.getByText("added a row to Lines")).toBeInTheDocument();
     expect(screen.getAllByText("changed a row in Lines")).toHaveLength(2);
     expect(await screen.findByText("Bolt M8")).toBeInTheDocument();

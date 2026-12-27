@@ -65,7 +65,7 @@ __all__ = [
     "billed_lines",
     "billed_quantities",
     "document_source",
-    "item_names",
+    "item_infos",
     "lock_source",
     "lock_source_lines",
     "open_lines",
@@ -448,26 +448,26 @@ async def party_name(
     return str(name) if name is not None else None
 
 
-async def item_names(
+async def item_infos(
     connection: asyncpg.Connection,
     *,
     tenant_id: UUID,
     item_ids: Sequence[object],
     services: Any = None,
-) -> dict[str, str]:
-    """Display names for inventory items by id, keyed by id text.
+) -> dict[str, Any]:
+    """Name and unit (``ItemInfo``) of inventory items, keyed by id text.
 
     Only called from a Sales/Purchasing conversion, both of which
     hard-depend Inventory, so the ``inventory.items`` service is there;
-    unknown items (or a build without it) fall back to their id in the
-    conversion payload. One service call covers every line.
+    unknown items (or a build without it) fall back to their id, without a
+    unit, in the conversion payload. One service call covers every line.
     """
     registry = services if services is not None else get_service_registry()
     service = registry.optional(ITEMS_SERVICE)
     if service is None:
         return {}
     found = await service.items(connection, tenant_id=tenant_id, ids=item_ids)
-    return {str(item_id): str(info.item_name) for item_id, info in found.items()}
+    return {str(item_id): info for item_id, info in found.items()}
 
 
 @dataclass(slots=True)

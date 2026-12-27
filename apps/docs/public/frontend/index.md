@@ -45,12 +45,17 @@ export default defineFrontendModule({
 ```
 
 Field reference: `WidgetProps` is `{ def, value, onChange, readOnly?,
-disabled?, error? }`; `SlotProps` is `{ doc?, meta?, ... }`. A definition
+disabled?, error?, formValues?, setFormValue?, locale? }`; `SlotProps` is `{ doc?, meta?, ... }`. A definition
 holds these five keys and no other: the registry refuses the rest, because
 the app would show nothing for it. Buttons on documents and lists are slot
 components, see [Slot names](#slot-names). Navigation icons are Lucide
 component names rendered with `aria-hidden`; an icon-only button needs an
 accessible label.
+
+`setFormValue(field, value)` writes another field of the form, for a value that
+brings others along: picking a customer on an invoice fills in the address. Only
+a form passes it, not a table row. Write the other fields in the same moment as
+your own, or a quick save sends half of each.
 
 A widget calls `onChange(null)` when the person empties the field; the form then
 sends `null`. Offer a way to do that, by mouse and by keyboard, unless
@@ -116,6 +121,7 @@ standard regions (`packages/engine-web/src/registry.ts`,
 | Slot                        | Where                                                                     | Props                                                                              |
 | --------------------------- | ------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
 | `{entity}.form.actions`     | Beside Save on a saved document                                           | `RecordActionSlotProps`                                                            |
+| `{entity}.form.notices`     | Above the fields of a saved document                                      | `entity`, `documentId`, `doc`, `docstatus`                                         |
 | `{entity}.form.footer`      | Below the form of a saved document                                        | `entity`, `documentId`                                                             |
 | `{entity}.list.toolbar`     | Beside New above a list                                                   | `entity`, `entityLabel`, `columns`, `filters`, `orderBy`, `canCreate`, `canExport` |
 | `{entity}.list.row_actions` | In the bar with the number of selected rows, only while rows are selected | `RowActionSlotProps`                                                               |
@@ -145,6 +151,12 @@ order of the list. The bar is dark in the light theme: use
 `<Button variant="secondary" size="sm">`. The selection is only what is on the
 current page of the list. Module printing uses this slot for printing many
 documents at once.
+
+## Notices above a form (`{entity}.form.notices`)
+
+For what a record still lacks. Render `<Hints title hints />` from `@justerp/ui`,
+which shows nothing without a hint. Put the version of `doc` in the query key, so
+that a save asks again.
 
 ## Record actions (`{entity}.form.actions`)
 
