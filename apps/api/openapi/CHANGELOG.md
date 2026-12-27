@@ -43,10 +43,9 @@ be adapted:
 
 ## Unreleased (additive, no version bump)
 
-- `GET /api/v1/session/tenants` gives the `status` of each tenant and leaves out
-  those where the caller is deactivated. It and `switch-tenant` also answer when
-  the token's own tenant is suspended or has put the caller out. `GET /api/v1/me`
-  has `left_tenant` (issue #397).
+- `GET /api/v1/session/tenants` gives the `status` of each tenant. It and
+  `switch-tenant` also answer when the token's own tenant is suspended or has put
+  the caller out. `GET /api/v1/me` has `left_tenant` (issue #397).
 - The record types of `GET /api/v1/access/service-accounts/record-types` have `module_label`,
   the name of the module in the caller's language (issue #536).
 - The row columns in `options.fields` of a table field have `default`, and show
