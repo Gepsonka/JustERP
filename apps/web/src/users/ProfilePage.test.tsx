@@ -6,6 +6,7 @@ import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { beforeEach, describe, expect, it } from "vitest";
 import { AuthProvider } from "../app/auth.js";
+import { sessionTenantsKey } from "../app/useTenantMemberships.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
@@ -40,9 +41,9 @@ function stubBackend(seen: { body: Record<string, unknown> | null }): void {
   );
 }
 
-function renderPage(): ReturnType<typeof render> {
+function renderPage(): QueryClient {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  return render(
+  render(
     <QueryClientProvider client={client}>
       <I18nProvider initialLanguage="en" initialMessages={testI18nMessages()}>
         <AuthProvider>
@@ -56,6 +57,7 @@ function renderPage(): ReturnType<typeof render> {
       </I18nProvider>
     </QueryClientProvider>,
   );
+  return client;
 }
 
 beforeEach(() => {
@@ -100,13 +102,16 @@ describe("ProfilePage", () => {
     const seen: { body: Record<string, unknown> | null } = { body: null };
     stubBackend(seen);
     const user = userEvent.setup();
-    renderPage();
+    const client = renderPage();
     const picker = await screen.findByRole("combobox", { name: /Time zone/ });
+    client.setQueryData(sessionTenantsKey, []);
     await user.click(picker);
     await user.keyboard("new york");
     await user.click(await screen.findByRole("option", { name: /America\/New York/ }));
     await user.click(screen.getByRole("button", { name: "Save profile" }));
     await waitFor(() => expect(seen.body?.time_zone).toBe("America/New_York"));
+    // The whole app shows times in the new zone at once: the shell reads it again.
+    await waitFor(() => expect(client.getQueryState(sessionTenantsKey)?.isInvalidated).toBe(true));
 
     stubBackend(seen);
     await user.click(screen.getByRole("button", { name: /Clear/ }));
