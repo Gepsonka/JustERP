@@ -2,8 +2,8 @@
 
 A module describes them in Python, in ``src/<package>/definitions/``. Until the
 last one is converted (epic #567), a module may still have YAML files under
-``metadata/`` instead; both give the same :class:`Definitions`, and nobody else
-opens either.
+``metadata/`` instead, for all of its entities and tables or for all of its
+views. Both give the same :class:`Definitions`, and nobody else opens either.
 
 The files are read where they are, not imported through the module's package:
 that would run its ``__init__`` with its routers and services, which takes
@@ -122,14 +122,14 @@ def load_definitions(folders: DefinitionFolders) -> Definitions:
             entities=tuple(_from_yaml(EntityDefinition, folders.metadata, "entities")),
             tables=tuple(_from_yaml(TableDefinition, folders.metadata, "tables")),
             patches=tuple(_from_yaml(EntityPatchDefinition, folders.metadata, "patches")),
-            views=tuple(_from_yaml(ViewDefinition, folders.metadata, "views")),
+            views=_yaml_views(folders),
         )
     else:
         result = Definitions(
             entities=tuple(_shipped(EntityDefinition, classes)),
             tables=tuple(_shipped(TableDefinition, classes)),
             patches=tuple(_shipped(EntityPatchDefinition, classes)),
-            views=tuple(_shipped(ViewDefinition, classes)),
+            views=tuple(_shipped(ViewDefinition, classes)) or _yaml_views(folders),
         )
     _check_names(folders.module, result)
     return result
@@ -152,13 +152,17 @@ def _classes(folders: DefinitionFolders) -> list[_Class] | None:
     files = sorted(folders.code.glob("*.py"))
     if not files:
         return None
-    for kind in ("entities", "tables", "patches", "views"):
+    classes = _run(folders.code, files)
+    kinds = ["entities", "tables", "patches"]
+    if any(issubclass(item, View) for item in classes):
+        kinds.append("views")
+    for kind in kinds:
         for leftover, _ in yaml_files(folders.metadata, kind):
             raise DefinitionError(
-                f"{leftover}: the module describes its data and its views in {folders.code};"
+                f"{leftover}: the module describes its {kind} in {folders.code};"
                 " convert this file or delete it, both at once are not possible"
             )
-    return _run(folders.code, files)
+    return classes
 
 
 def _shipped[D: Definition](kind: type[D], classes: Sequence[_Class]) -> Iterator[Shipped[D]]:
@@ -167,6 +171,11 @@ def _shipped[D: Definition](kind: type[D], classes: Sequence[_Class]) -> Iterato
         definition = declared.definition
         if isinstance(definition, kind):
             yield Shipped(definition, str(declared.origin))
+
+
+def _yaml_views(folders: DefinitionFolders) -> tuple[Shipped[ViewDefinition], ...]:
+    """The views that are still YAML, also beside entities that are Python already."""
+    return tuple(_from_yaml(ViewDefinition, folders.metadata, "views"))
 
 
 def _from_yaml[D: Definition](kind: type[D], metadata: Path, folder: str) -> Iterator[Shipped[D]]:

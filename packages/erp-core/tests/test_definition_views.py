@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 from typing import Any
 
@@ -310,6 +311,16 @@ def test_yaml_views_beside_python_are_refused(tmp_path: Path) -> None:
         DefinitionError, match=r"order\.form\.yaml: .* convert this file or delete it"
     ):
         _load(tmp_path)
+
+
+def test_yaml_views_are_read_until_the_module_has_one_in_python(tmp_path: Path) -> None:
+    """The entities and the views of a module can be converted one after the other."""
+    left = tmp_path / "metadata" / "views" / "order.list.yaml"
+    left.parent.mkdir(parents=True)
+    left.write_text(json.dumps(_data("list", LAYOUTS["list"])), encoding="utf-8")
+    entity = ORDER[: ORDER.index("class OrderCalendar")]
+    [view] = _load(tmp_path, order=entity).views
+    assert view.definition.key == "shop.Order.list"
 
 
 def test_two_views_of_one_type_are_refused(tmp_path: Path) -> None:
