@@ -461,7 +461,9 @@ describe("an answer that is no longer kept after an anonymization", () => {
     await press("Save");
     expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
     await press("Save");
-    await waitFor(() => expect(backend.writes).toBe(3));
+    expect(await screen.findByText(CONFLICT)).toBeInTheDocument();
+    // The second one is not even sent.
+    expect(backend.writes).toBe(2);
     expect(row).toMatchObject({ customer_name: "Acme", phone: null });
     await press("Reload");
     await waitFor(async () => expect(await field(/Phone/)).toHaveValue(""));
