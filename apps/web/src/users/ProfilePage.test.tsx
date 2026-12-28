@@ -4,7 +4,7 @@ import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
-import { beforeEach, describe, expect, it } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { AuthProvider } from "../app/auth.js";
 import { sessionTenantsKey } from "../app/useTenantMemberships.js";
 import { FakeAuthSidecar } from "../test/msw/auth.js";
@@ -118,6 +118,18 @@ describe("ProfilePage", () => {
     await user.click(screen.getByRole("button", { name: "Save profile" }));
     await waitFor(() => expect(seen.body).not.toBeNull());
     expect(seen.body?.time_zone).toBeNull();
+  });
+
+  it("does not offer the names that the server refuses", async () => {
+    stubBackend({ body: null });
+    vi.spyOn(Intl, "supportedValuesOf").mockReturnValue(["CET", "EET", "Europe/Riga", "MET"]);
+    renderPage();
+    await userEvent.click(await screen.findByRole("combobox", { name: /Time zone/ }));
+    expect(await screen.findByRole("option", { name: "Europe/Riga" })).toBeInTheDocument();
+    for (const name of ["CET", "EET", "MET"]) {
+      expect(screen.queryByRole("option", { name })).not.toBeInTheDocument();
+    }
+    vi.restoreAllMocks();
   });
 
   it("changes the password with the current one through the auth sidecar", async () => {

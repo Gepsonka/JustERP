@@ -1,5 +1,7 @@
 import {
+  dateOfDay,
   dayOf,
+  dayOfDate,
   parseMoment,
   today,
   type CalendarConfig,
@@ -16,7 +18,7 @@ import {
  * `datetime` fields are UTC instants shown in the viewer's time zone;
  * grouping uses the day they fall on there. Tests pin both edges (month
  * boundaries, UTC midnight ± timezone offset). The `Date` of a calendar day is
- * midnight on the device and stands for the day alone.
+ * its midnight in UTC (`dateOfDay`) and stands for the day alone.
  */
 
 function findCalendar(nodes: LayoutNode[]): CalendarConfig | null {
@@ -36,15 +38,24 @@ export function parseCalendarConfig(layout: LayoutNode[] | null): CalendarConfig
   return findCalendar(layout);
 }
 
-/** `YYYY-MM-DD` for a local date (no UTC round-trip, so days never shift). */
-export function dayKeyOf(year: number, month: number, day: number): string {
-  const pad = (value: number): string => String(value).padStart(2, "0");
-  return `${year}-${pad(month + 1)}-${pad(day)}`;
+/** `YYYY-MM-DD` of a calendar day. */
+export function dayKeyOfDate(date: Date): string {
+  return dayOfDate(date);
 }
 
-/** Day key of a calendar day. */
-export function dayKeyOfDate(date: Date): string {
-  return dayKeyOf(date.getFullYear(), date.getMonth(), date.getDate());
+/** The calendar day `days` after `date`. */
+export function addDays(date: Date, days: number): Date {
+  return dateOfDay(dayOfDate(date, days)) ?? date;
+}
+
+/** The same day `months` later; one that this month does not have runs into the next. */
+export function addMonths(date: Date, months: number): Date {
+  return new Date(Date.UTC(date.getUTCFullYear(), date.getUTCMonth() + months, date.getUTCDate()));
+}
+
+/** A calendar day as text in the language of the browser. */
+export function dayLabel(date: Date, style: Intl.DateTimeFormatOptions): string {
+  return new Intl.DateTimeFormat(undefined, { ...style, timeZone: "UTC" }).format(date);
 }
 
 /**
@@ -67,8 +78,7 @@ export function eventDayKey(value: unknown): string | null {
 
 /** Today where the viewer is, as a calendar day. */
 export function currentDay(): Date {
-  const [year = 0, month = 1, day = 1] = today().split("-").map(Number);
-  return new Date(year, month - 1, day);
+  return dateOfDay(today()) ?? new Date();
 }
 
 export interface MonthCell {
@@ -83,16 +93,16 @@ export interface MonthCell {
  * frame so every row is complete.
  */
 export function monthGrid(year: number, month: number): MonthCell[][] {
-  const first = new Date(year, month, 1);
+  const first = new Date(Date.UTC(year, month, 1));
   // Monday-first offset: Sunday (0) trails the row with six leading cells.
-  const lead = (first.getDay() + 6) % 7;
+  const lead = (first.getUTCDay() + 6) % 7;
   const cells: MonthCell[] = [];
   for (let index = 0; index < 42; index += 1) {
-    const date = new Date(year, month, 1 - lead + index);
+    const date = addDays(first, index - lead);
     cells.push({
       key: dayKeyOfDate(date),
       date,
-      inMonth: date.getMonth() === month,
+      inMonth: date.getUTCMonth() === month,
     });
   }
   const weeks: MonthCell[][] = [];
@@ -104,13 +114,8 @@ export function monthGrid(year: number, month: number): MonthCell[][] {
 
 /** Seven days starting Monday of the week holding `anchor`. */
 export function weekDays(anchor: Date): Date[] {
-  const monday = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
-  monday.setDate(monday.getDate() - ((monday.getDay() + 6) % 7));
-  return Array.from({ length: 7 }, (_, index) => {
-    const date = new Date(monday);
-    date.setDate(monday.getDate() + index);
-    return date;
-  });
+  const monday = addDays(anchor, -((anchor.getUTCDay() + 6) % 7));
+  return Array.from({ length: 7 }, (_, index) => addDays(monday, index));
 }
 
 export type CalendarMode = "month" | "week" | "day";
@@ -118,10 +123,10 @@ export type CalendarMode = "month" | "week" | "day";
 /** Visible days for one mode around the anchor date. */
 export function visibleDays(anchor: Date, mode: CalendarMode): Date[] {
   if (mode === "day") {
-    return [new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate())];
+    return [anchor];
   }
   if (mode === "week") return weekDays(anchor);
-  return monthGrid(anchor.getFullYear(), anchor.getMonth()).flatMap((week) =>
+  return monthGrid(anchor.getUTCFullYear(), anchor.getUTCMonth()).flatMap((week) =>
     week.map((cell) => cell.date),
   );
 }

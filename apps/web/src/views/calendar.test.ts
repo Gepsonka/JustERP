@@ -1,9 +1,11 @@
 import { setTimeZone, type CalendarConfig, type EntityMeta } from "@justerp/engine";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  addDays,
+  addMonths,
   currentDay,
-  dayKeyOf,
   dayKeyOfDate,
+  dayLabel,
   eventDayKey,
   eventTitle,
   groupEventsByDay,
@@ -20,6 +22,8 @@ const CONFIG: CalendarConfig = {
   title_field: "title",
   color_by: "priority",
 };
+
+const day = (key: string): Date => new Date(`${key}T00:00:00Z`);
 
 const META = { title_field: "title" } as EntityMeta;
 
@@ -42,9 +46,8 @@ describe("day keys", () => {
   });
 
   it("formats local day keys with zero padding", () => {
-    expect(dayKeyOf(2026, 4, 1)).toBe("2026-05-01");
-    expect(dayKeyOfDate(new Date(2026, 4, 1, 23, 59))).toBe("2026-05-01");
-    expect(prefillForDay(new Date(2026, 4, 1))).toBe("2026-05-01");
+    expect(dayKeyOfDate(day("2026-05-01"))).toBe("2026-05-01");
+    expect(prefillForDay(day("2026-05-01"))).toBe("2026-05-01");
   });
 
   it("keeps plain dates on their calendar day regardless of timezone", () => {
@@ -57,9 +60,9 @@ describe("day keys", () => {
     ["Europe/Budapest", "2026-05-02"],
     ["America/New_York", "2026-05-01"],
     ["Asia/Kolkata", "2026-05-02"],
-  ])("maps timestamps to the day where the viewer is: %s", (zone, day) => {
+  ])("maps timestamps to the day where the viewer is: %s", (zone, key) => {
     setTimeZone(zone);
-    expect(eventDayKey("2026-05-01T22:30:00Z")).toBe(day);
+    expect(eventDayKey("2026-05-01T22:30:00Z")).toBe(key);
     expect(eventDayKey("2026-05-01")).toBe("2026-05-01");
   });
 
@@ -117,8 +120,8 @@ describe("month grid", () => {
 describe("week and visible days", () => {
   it("returns the Monday-to-Sunday week of the anchor", () => {
     // Wednesday 2026-05-06 → Mon 05-04 … Sun 05-10.
-    const days = weekDays(new Date(2026, 4, 6));
-    expect(days.map((day) => dayKeyOfDate(day))).toEqual([
+    const days = weekDays(day("2026-05-06"));
+    expect(days.map(dayKeyOfDate)).toEqual([
       "2026-05-04",
       "2026-05-05",
       "2026-05-06",
@@ -128,15 +131,40 @@ describe("week and visible days", () => {
       "2026-05-10",
     ]);
     // A Sunday anchor still resolves to the week it ends.
-    expect(weekDays(new Date(2026, 4, 10)).map((day) => dayKeyOfDate(day))[6]).toBe("2026-05-10");
+    expect(weekDays(day("2026-05-10")).map(dayKeyOfDate)[6]).toBe("2026-05-10");
   });
 
   it("resolves visible days per mode", () => {
-    const anchor = new Date(2026, 4, 6);
+    const anchor = day("2026-05-06");
     expect(visibleDays(anchor, "day")).toHaveLength(1);
     expect(visibleDays(anchor, "week")).toHaveLength(7);
     expect(visibleDays(anchor, "month")).toHaveLength(42);
   });
+});
+
+describe("moving through the calendar", () => {
+  it.each(["Europe/Budapest", "Africa/Cairo", "Pacific/Apia", "America/New_York"])(
+    "counts days and months without the clocks of the device: %s",
+    (zone) => {
+      vi.stubEnv("TZ", zone);
+      try {
+        expect(dayKeyOfDate(addDays(day("2026-03-28"), 2))).toBe("2026-03-30");
+        expect(dayKeyOfDate(addDays(day("2026-04-23"), 1))).toBe("2026-04-24");
+        // Samoa left this day out.
+        expect(dayKeyOfDate(addDays(day("2011-12-29"), 1))).toBe("2011-12-30");
+        expect(dayLabel(day("2011-12-30"), { day: "numeric" })).toContain("30");
+        expect(dayKeyOfDate(addMonths(day("2026-12-05"), 1))).toBe("2027-01-05");
+        expect(dayKeyOfDate(addMonths(day("2026-01-05"), -1))).toBe("2025-12-05");
+        expect(
+          monthGrid(2026, 9)
+            .flat()
+            .map(({ key }) => key)[30],
+        ).toBe("2026-10-28");
+      } finally {
+        vi.unstubAllEnvs();
+      }
+    },
+  );
 });
 
 describe("events", () => {

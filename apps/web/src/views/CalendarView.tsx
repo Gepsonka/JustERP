@@ -13,8 +13,11 @@ import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import { useDocumentList, useEntityMeta, useEntityView } from "../engine/metadata.js";
 import { useRealtimeInvalidation } from "../engine/realtime.js";
 import {
+  addDays,
+  addMonths,
   currentDay,
   dayKeyOfDate,
+  dayLabel,
   eventTitle,
   groupEventsByDay,
   monthGrid,
@@ -29,25 +32,19 @@ import { useTitledRecords } from "./useTitledRecords.js";
 const PAGE_LIMIT = 200;
 
 function monthLabel(anchor: Date): string {
-  return anchor.toLocaleDateString(undefined, { month: "long", year: "numeric" });
+  return dayLabel(anchor, { month: "long", year: "numeric" });
 }
 
 function shiftAnchor(anchor: Date, mode: CalendarMode, direction: 1 | -1): Date {
-  const next = new Date(anchor.getFullYear(), anchor.getMonth(), anchor.getDate());
-  if (mode === "month") {
-    next.setMonth(next.getMonth() + direction);
-    return next;
-  }
-  next.setDate(next.getDate() + direction * (mode === "week" ? 7 : 1));
-  return next;
+  if (mode === "month") return addMonths(anchor, direction);
+  return addDays(anchor, direction * (mode === "week" ? 7 : 1));
 }
 
 function rangeOf(anchor: Date, mode: CalendarMode): { start: string; end: string } {
   const days = visibleDays(anchor, mode);
   const first = days[0] ?? anchor;
   const last = days[days.length - 1] ?? anchor;
-  const end = new Date(last.getFullYear(), last.getMonth(), last.getDate() + 1);
-  return { start: dayKeyOfDate(first), end: dayKeyOfDate(end) };
+  return { start: dayKeyOfDate(first), end: dayKeyOfDate(addDays(last, 1)) };
 }
 
 export interface CalendarViewProps {
@@ -205,9 +202,7 @@ function CalendarHeader({
           {label}
         </h1>
         <p aria-live="polite" className="text-sm text-muted-foreground">
-          {mode === "month"
-            ? monthLabel(anchor)
-            : anchor.toLocaleDateString(undefined, { dateStyle: "medium" })}
+          {mode === "month" ? monthLabel(anchor) : dayLabel(anchor, { dateStyle: "medium" })}
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-2 md:shrink-0">
@@ -290,7 +285,7 @@ function CalendarBody({ entity, meta, config, anchor, mode, records }: BodyProps
   }
 
   if (mode === "month") {
-    const weeks = monthGrid(anchor.getFullYear(), anchor.getMonth());
+    const weeks = monthGrid(anchor.getUTCFullYear(), anchor.getUTCMonth());
     return (
       <>
         {/* Agenda replaces the grid on narrow screens (375px friendly). */}
@@ -347,7 +342,7 @@ function CalendarBody({ entity, meta, config, anchor, mode, records }: BodyProps
           <li key={key} className="rounded-xl border border-border bg-card p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">
-                {day.toLocaleDateString(undefined, {
+                {dayLabel(day, {
                   weekday: "long",
                   month: "long",
                   day: "numeric",
@@ -399,7 +394,7 @@ function DayCell({
   return (
     <div
       role="gridcell"
-      aria-label={date.toLocaleDateString(undefined, { dateStyle: "medium" })}
+      aria-label={dayLabel(date, { dateStyle: "medium" })}
       className={`min-h-24 rounded-lg border border-border p-1 ${inMonth ? "bg-card" : "bg-muted/40"}`}
     >
       <div className="flex items-center justify-between">
@@ -409,12 +404,12 @@ function DayCell({
           }`}
           aria-current={isToday ? "date" : undefined}
         >
-          {date.getDate()}
+          {date.getUTCDate()}
         </span>
         <button
           type="button"
           data-testid={`create-event-${dayKeyOfDate(date)}`}
-          aria-label={`Create event on ${date.toLocaleDateString(undefined, { dateStyle: "medium" })}`}
+          aria-label={`Create event on ${dayLabel(date, { dateStyle: "medium" })}`}
           onClick={() => onCreate(date)}
           className="inline-flex min-h-[28px] min-w-[28px] max-md:min-h-[44px] max-md:min-w-[44px] items-center justify-center rounded-md text-base leading-none text-muted-foreground hover:bg-accent hover:text-accent-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
@@ -521,7 +516,7 @@ function AgendaList({
           <li key={key} className="rounded-xl border border-border bg-card p-3">
             <div className="mb-2 flex items-center justify-between gap-2">
               <h2 className="text-sm font-semibold">
-                {day.toLocaleDateString(undefined, {
+                {dayLabel(day, {
                   weekday: "short",
                   month: "short",
                   day: "numeric",

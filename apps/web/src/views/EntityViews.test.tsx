@@ -1,5 +1,5 @@
-import { useFeatureStore } from "@justerp/engine";
-import { screen, waitFor, within } from "@testing-library/react";
+import { setTimeZone, useFeatureStore } from "@justerp/engine";
+import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -18,7 +18,7 @@ import {
 import { fakeBackend } from "../test/msw/handlers.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders } from "../test/render.js";
-import { dayKeyOfDate } from "./calendar.js";
+import { addDays, currentDay, dayKeyOfDate } from "./calendar.js";
 import { CalendarView } from "./CalendarView.js";
 import { EntityViews } from "./EntityViews.js";
 
@@ -27,12 +27,11 @@ const CUSTOMER = "test.Customer";
 
 /** Records dated relative to today, clamped to the visible month. */
 function datedTaskRecords(): Record<string, unknown>[] {
-  const now = new Date();
-  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
-  const at = (offset: number): string =>
-    dayKeyOfDate(
-      new Date(now.getFullYear(), now.getMonth(), Math.min(now.getDate() + offset, monthEnd)),
-    );
+  const now = currentDay();
+  const at = (offset: number): string => {
+    const day = addDays(now, offset);
+    return dayKeyOfDate(day.getUTCMonth() === now.getUTCMonth() ? day : now);
+  };
   return [
     { ...taskRecords[0], due_date: at(0) },
     { ...taskRecords[1], due_date: at(2) },
@@ -50,7 +49,10 @@ function useTaskBackend() {
 }
 
 describe("<CalendarView>", () => {
-  afterEach(() => vi.unstubAllEnvs());
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    setTimeZone(null);
+  });
 
   it("renders month cells with the events of the current month", async () => {
     useTaskBackend();
@@ -105,6 +107,9 @@ describe("<CalendarView>", () => {
     );
     renderWithProviders(<CalendarView entity={TASK} />);
     await waitFor(() => expect(asked.at(-1)).toMatch(/T2[23]:00:00\+00:00.*T2[23]:00:00\+00:00/));
+    // The person's zone arrives, or changes, while the calendar is open.
+    act(() => setTimeZone("Asia/Kolkata"));
+    await waitFor(() => expect(asked.at(-1)).toMatch(/T18:30:00\+00:00.*T18:30:00\+00:00/));
   });
 });
 
