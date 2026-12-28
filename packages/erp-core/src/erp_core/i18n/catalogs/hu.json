@@ -22,6 +22,7 @@
   "shell.nav.loading": "Navigáció betöltése…",
   "shell.page.loading": "Oldal betöltése…",
   "shell.page.load_failed": "Ezt az oldalt nem sikerült betölteni.",
+  "shell.page.slow": "Az oldal a szokásosnál lassabban töltődik be.",
   "shell.module.failed": "Ezt a modult nem sikerült betölteni.",
   "shell.module.failed_hint": "A(z) {module} modult kikapcsoltuk, hogy az alkalmazás többi része tovább működjön.",
   "shell.module.details": "Műszaki részletek",

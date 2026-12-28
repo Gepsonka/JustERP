@@ -22,6 +22,7 @@
   "shell.nav.loading": "Loading navigation…",
   "shell.page.loading": "Loading page…",
   "shell.page.load_failed": "This page could not be loaded.",
+  "shell.page.slow": "This page is taking longer than usual to load.",
   "shell.module.failed": "This module failed to load.",
   "shell.module.failed_hint": "Module {module} was disabled so the rest of the app keeps working.",
   "shell.module.details": "Technical details",

@@ -10,6 +10,7 @@ import {
   navigationKeys,
   sha384Sri,
   useI18n,
+  useSessionStore,
   type FrontendModule,
 } from "@justerp/engine";
 import { toast } from "@justerp/ui";
@@ -25,6 +26,7 @@ import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { server } from "../test/msw/server.js";
 import { renderWithProviders, testQueryClient } from "../test/render.js";
 import { AuthProvider } from "./auth.js";
+import { PAGE_WAIT_LIMIT_MS } from "./UnknownPage.js";
 
 const imported: string[] = [];
 let listed = 0;
@@ -329,10 +331,66 @@ describe("a page of a run-time module", () => {
     runtimeBackend({ entry: { depends: ["inventory"], missing_depends: ["inventory"] } })();
     open("/xrt");
 
-    expect(
-      await screen.findByText("Module xrt needs modules that are not installed: inventory."),
-    ).toBeVisible();
+    // The page says it too, not only the message that pops up.
+    const title = await screen.findByText("This module failed to load.");
+    expect(title.closest('[role="alert"]')).toHaveTextContent(
+      "Module xrt needs modules that are not installed: inventory.",
+    );
     expect(imported).toEqual([]);
+  });
+
+  it("offers to ask again when the menu does not answer", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    runtimeBackend()();
+    let asked = 0;
+    server.use(
+      http.get("/api/v1/meta/navigation", async () => {
+        asked += 1;
+        // The first request hangs.
+        if (asked === 1) await new Promise(() => undefined);
+        return HttpResponse.json({ navigation: [], enabled_modules: ["xrt"] });
+      }),
+    );
+    open("/xrt");
+    await waitFor(() => expect(frontendRegistry.hasModule("xrt")).toBe(true));
+    expect(screen.getByText("Loading page…")).toBeVisible();
+
+    await act(() => vi.advanceTimersByTimeAsync(PAGE_WAIT_LIMIT_MS));
+    expect(screen.getByText("This page is taking longer than usual to load.")).toBeVisible();
+    const { default: userEvent } = await import("@testing-library/user-event");
+    const user = userEvent.setup({ advanceTimers: vi.advanceTimersByTime.bind(vi) });
+    await user.click(screen.getByRole("button", { name: "Retry" }));
+    expect(await screen.findByRole("heading", { name: "XRT board" })).toBeVisible();
+    expect(asked).toBe(2);
+    vi.useRealTimers();
+  });
+
+  it("waits for the menu of the company that was switched to", async () => {
+    runtimeBackend()();
+    let company = "tenant-1";
+    let answer = (): void => undefined;
+    const menu = new Promise<void>((resolve) => {
+      answer = resolve;
+    });
+    server.use(
+      http.get("/api/v1/meta/navigation", async () => {
+        if (company === "tenant-1") {
+          return HttpResponse.json({ navigation: [], enabled_modules: ["xrt"] });
+        }
+        await menu;
+        return HttpResponse.json({ navigation: [], enabled_modules: [] });
+      }),
+    );
+    open("/xrt");
+    expect(await screen.findByRole("heading", { name: "XRT board" })).toBeVisible();
+
+    company = "tenant-2";
+    act(() => useSessionStore.setState({ tenantId: company }));
+    // The module is on in the company left behind; this one has not said yet.
+    expect(screen.getByText("Loading page…")).toBeVisible();
+    expect(screen.queryByRole("heading", { name: "XRT board" })).not.toBeInTheDocument();
+    answer();
+    expect(await screen.findByText("Page not found.")).toBeVisible();
   });
 
   it.each([

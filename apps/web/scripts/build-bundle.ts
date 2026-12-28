@@ -245,3 +245,6 @@ async function main(): Promise<void> {
 }
 
 await main();
+// The module was run to read its routes: a timer or a connection it left open must not hold the
+// build. (A failure ends the process without this.)
+process.exit(0);

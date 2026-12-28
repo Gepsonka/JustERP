@@ -51,6 +51,16 @@ describe("build:bundle", () => {
     expect(manifest.routes).toEqual(["/xrt", "/app/xrt/board/:id"]);
   }, 60_000);
 
+  it("ends although the module left a timer running", async () => {
+    // It stops by itself after a while, so that a build that waits for it leaves no process behind.
+    const manifest = await buildBundle(`
+      const timer = setInterval(() => undefined, 1_000);
+      setTimeout(() => clearInterval(timer), 90_000);
+      export default { name: "xrt", routes: [{ path: "/xrt" }] };
+    `);
+    expect(manifest.routes).toEqual(["/xrt"]);
+  }, 60_000);
+
   it("fails, saying why, on a module that only runs in a browser", async () => {
     await expect(
       buildBundle(`
