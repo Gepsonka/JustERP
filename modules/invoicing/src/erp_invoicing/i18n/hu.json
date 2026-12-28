@@ -195,6 +195,8 @@
   "invoicing.print.still_due": "Még fizetendő",
   "invoicing.nav.section.accounting": "Könyvelés",
   "invoicing.nav.section.invoicing": "Számlázás",
+  "invoicing.roles.Invoicing Manager": "Számlázási vezető",
+  "invoicing.roles.Invoicing User": "Számlázó",
   "invoicing.SalesInvoice.fields.delivery_date.label": "Teljesítés dátuma",
   "invoicing.SalesInvoice.fields.party_address_line1.label": "Cím 1. sora",
   "invoicing.SalesInvoice.fields.party_address_line2.label": "Cím 2. sora",
@@ -260,5 +262,8 @@
   "invoicing.hint.too_long.party_postal_code": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: irányítószám. Írjon be rövidebbet.",
   "invoicing.hint.too_long.party_city": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: város. Írjon be rövidebbet.",
   "invoicing.hint.too_long.party_address_country": "Túl hosszú a számlához, ezért kimaradt az ügyfél címéből: ország. Írjon be rövidebbet.",
-  "invoicing.hint.too_long.uom": "Túl hosszú a számlához, ezért kimaradt a sorból ennek a tételnek a mértékegysége: „{item}”. Írjon be rövidebbet."
+  "invoicing.hint.too_long.uom": "Túl hosszú a számlához, ezért kimaradt a sorból ennek a tételnek a mértékegysége: „{item}”. Írjon be rövidebbet.",
+  "invoicing.InvoiceSettings.fields.retention_years.label": "Kiállított számlák megőrzése (év)",
+  "invoicing.InvoiceSettings.views.form.sec_retention.label": "Számlák megőrzése",
+  "invoicing.retention.reason": "a kiállított számlákat a törvény szerint meg kell őrizni"
 }

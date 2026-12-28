@@ -48,5 +48,7 @@
   "inventory.StockEntry.views.form.sec_lines.label": "Lines",
   "inventory.StockEntry.views.form.sec_notes.label": "Notes",
   "inventory.Warehouse.views.form.tab_details.label": "Details",
-  "inventory.nav.section.inventory": "Inventory"
+  "inventory.nav.section.inventory": "Inventory",
+  "inventory.roles.Stock Manager": "Stock Manager",
+  "inventory.roles.Stock User": "Stock User"
 }

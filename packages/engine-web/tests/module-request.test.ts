@@ -139,6 +139,7 @@ describe("module requests on their own", () => {
       json(400, { title: "Invalid", errors: [{ field: "scope", message: "is required" }] }),
       json(400, { title: "Only accepted quotations convert" }),
       new Response("<html>", { status: 502 }),
+      new Response("", { status: 413 }),
     );
     const invalid = await refusal(callModuleRoute("/api/v1/a"));
     expect(invalid.message).toBe("scope: is required");
@@ -147,6 +148,7 @@ describe("module requests on their own", () => {
       "Only accepted quotations convert",
     );
     expect((await refusal(callModuleRoute("/api/v1/a"))).message).toBe("Request failed: 502");
+    expect((await refusal(callModuleRoute("/api/v1/a"))).message).toBe("Request failed: 413");
   });
 
   it("answers an empty object for a success without JSON", async () => {
@@ -161,6 +163,7 @@ describe("module requests on their own", () => {
     ["breaks off as a stream", () => breaksOff(200)],
     ["ends too early", () => new Response('{"id": "ord', { status: 201 })],
     ["is empty where JSON was promised", () => jsonText(200, "")],
+    ["is empty and names no type", () => new Response("", { status: 201 })],
     ["is a page of somebody else", () => new Response("<html>Sign in to the Wi-Fi</html>")],
     ["is a refusal that breaks off", () => breaksOff(409)],
     ["is half a refusal", () => jsonText(422, '{"title": "us')],
@@ -172,6 +175,7 @@ describe("module requests on their own", () => {
       () => null,
       (error: unknown) => error,
     );
+    expect(caught).toBeInstanceOf(Error);
     expect(isAnswerMissing(caught)).toBe(true);
   });
 

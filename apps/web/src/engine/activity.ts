@@ -143,15 +143,15 @@ export interface CreateCommentInput {
 }
 
 /**
- * Posts comments, each once. `onPosted` gets every one the API confirms: after
- * a lost answer that may be the earlier text too, or `null` for one whose text
- * the API no longer keeps. It is there for everybody to
- * read, so a text written since is a comment of its own.
+ * Posts comments, each once. After a lost answer the earlier text may have been
+ * posted too. It is there for everybody to read, so a text written since is a
+ * comment of its own. The earlier one may have been edited or deleted by now, or
+ * the API no longer keeps the answer to it: `timeline.reload` gets the truth.
  */
 function commentPoster(
   entity: string,
   documentId: string,
-  onPosted: (saved: CommentItem | null) => void,
+  timeline: { add: (saved: CommentItem) => void; reload: () => void },
 ): (input: CreateCommentInput) => Promise<void> {
   const write = new RepeatSafeWrite<CreateCommentInput, CommentItem | null>(
     (input, idempotencyKey) =>
@@ -164,17 +164,24 @@ function commentPoster(
     // It may have been changed or deleted since: the timeline shows what there is.
     () => Promise.resolve(null),
   );
-  return async function post(input) {
+  const send = async (input: CreateCommentInput): Promise<CommentItem | null> => {
     try {
       const { answer, earlier } = await write.run(input);
-      onPosted(answer);
-      if (earlier === null) return;
+      if (earlier === null) return answer;
     } catch (caught) {
       if (!isAnswerGone(caught)) throw caught;
-      onPosted(null);
       write.forget();
     }
-    await post(input);
+    return await send(input);
+  };
+  return async function post(input) {
+    const wasOpen = write.isOpen;
+    try {
+      const saved = await send(input);
+      if (saved !== null) timeline.add(saved);
+    } finally {
+      if (wasOpen) timeline.reload();
+    }
   };
 }
 
@@ -185,19 +192,16 @@ function commentPoster(
  */
 export function useCreateComment(entity: string, documentId: string) {
   const queryClient = useQueryClient();
-  const post = useMemo(
-    () =>
-      commentPoster(entity, documentId, (saved) => {
-        const queryKey = activityKeys.timeline(entity, documentId);
-        if (saved === null) void queryClient.invalidateQueries({ queryKey });
-        else {
-          queryClient.setQueryData<TimelineCache | undefined>(queryKey, (previous) =>
-            appendTimelineComment(previous, saved),
-          );
-        }
-      }),
-    [entity, documentId, queryClient],
-  );
+  const post = useMemo(() => {
+    const queryKey = activityKeys.timeline(entity, documentId);
+    return commentPoster(entity, documentId, {
+      add: (saved) =>
+        queryClient.setQueryData<TimelineCache | undefined>(queryKey, (previous) =>
+          appendTimelineComment(previous, saved),
+        ),
+      reload: () => void queryClient.invalidateQueries({ queryKey }),
+    });
+  }, [entity, documentId, queryClient]);
   return useMutation({ mutationFn: post });
 }
 

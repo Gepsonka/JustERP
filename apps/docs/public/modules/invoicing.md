@@ -112,7 +112,8 @@ Without CRM, type them in.
 - **You choose another customer.** Everything of the old one goes: name,
   address and tax number. This also holds for the API and for imports: a request that
   changes only the customer record gets the new details, and one that
-  changes only the name leaves the address and the tax number empty.
+  changes only the name leaves the address and the tax number empty. Empty fields
+  in the same save are filled in; to leave one empty, save the new customer first.
 - **The invoice gets the record of the customer it already names.** An address
   or tax number that you typed stays.
 - **The name on the invoice is not the one of the record.** Then nothing is
