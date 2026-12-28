@@ -280,17 +280,17 @@ async def test_the_shipped_run_report_lists_statuses_newest_first(
     ]
 
 
+#: The words of the clauses where they start none: in a window, a literal, a name.
+_TRICKY = "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset AS fetch FROM t"
+
+
 @pytest.mark.parametrize(
     ("sql", "completed"),
     [
         ("SELECT a FROM t", "SELECT a FROM t ORDER BY 1, 2 "),
         ("SELECT a FROM t ORDER BY a LIMIT 3", "SELECT a FROM t ORDER BY a , 1, 2 LIMIT 3"),
         ("SELECT a FROM t OFFSET 3", "SELECT a FROM t  ORDER BY 1, 2 OFFSET 3"),
-        (
-            "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset AS fetch FROM t",
-            "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset AS fetch FROM t"
-            " ORDER BY 1, 2 ",
-        ),
+        (_TRICKY, f"{_TRICKY} ORDER BY 1, 2 "),
     ],
 )
 def test_the_order_is_completed_at_the_end_of_the_statement(sql: str, completed: str) -> None:
