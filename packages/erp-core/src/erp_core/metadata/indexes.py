@@ -6,19 +6,23 @@ everything else is here, in Python (issue #362, which replaced the
 security-definer SQL functions):
 
 - the naming helpers (deterministic, hash-truncated to fit 63 bytes),
-- the decision helper the metadata sync uses to pick flagged fields,
+- the decision helpers the metadata sync uses to pick flagged fields, and the
+  columns whose lists need the default order (:func:`listed_by`),
 - the index operations themselves: :func:`ensure_field_index`,
-  :func:`drop_field_index`, :func:`ensure_custom_field_index`,
+  :func:`drop_field_index`, :func:`ensure_list_index`,
+  :func:`ensure_custom_field_index`,
   :func:`drop_custom_field_index`, and the worker's
   :func:`propose_custom_field_indexes` and
   :func:`drop_orphan_custom_field_indexes`.
 
 Every operation runs on a plain (platform) connection, never a request's
-tenant connection: the index DDL is admin work. Per-field indexes are
+tenant connection: the index DDL is admin work. Per-field and list indexes are
 (re)ensured by ``sync_module_metadata`` after module migrations add the
-columns, per-tenant custom-field indexes are created explicitly by an
-admin, and the worker's daily job proposes candidates and drops orphans.
-The registry rule holds for every drop: an index the registry does not
+columns. On a large table the sync only registers them, and the worker builds
+them at night while people go on writing (:mod:`erp_core.metadata.index_builds`).
+Per-tenant custom-field indexes are created explicitly by an admin, and the
+worker's daily job proposes candidates and drops orphans. The registry rule
+holds for every drop: an index the registry does not
 list is never dropped.
 """
 
@@ -27,15 +31,17 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from contextlib import asynccontextmanager
+from dataclasses import dataclass
+from datetime import UTC, datetime, time, timedelta
 from typing import Any, Final
 from uuid import UUID
 
 import asyncpg
 
 from erp_core.custom_values import custom_value_sql
-from erp_core.data.writes import NOW, delete, upsert, upsert_many
+from erp_core.data.writes import NOW, delete, update, upsert, upsert_many
 from erp_core.error_text import error_text
 from erp_core.filters import FieldType
 from erp_core.kernel.schema.names import bounded_identifier
@@ -47,6 +53,7 @@ __all__ = [
     "DEFAULT_CUSTOM_INDEX_QUOTA",
     "INDEXABLE_METADATA_TYPES",
     "PROPOSAL_ROW_THRESHOLD",
+    "ColumnIndex",
     "IndexManagementError",
     "TableBusyError",
     "custom_field_expression",
@@ -58,11 +65,15 @@ __all__ = [
     "drop_orphan_custom_field_indexes",
     "ensure_custom_field_index",
     "ensure_field_index",
+    "ensure_list_index",
     "field_index_name",
     "field_needs_index",
     "list_custom_field_indexes",
+    "list_index_name",
+    "listed_by",
     "propose_custom_field_indexes",
     "release_field_index",
+    "release_unwanted_list_indexes",
     "validate_identifier",
 ]
 
@@ -132,6 +143,13 @@ def field_index_name(table: str, column: str) -> str:
     return bounded_identifier(f"ix_{table}_tenant_id_{column}")
 
 
+def list_index_name(table: str, column: str) -> str:
+    """Name of the index for lists of one value, newest first: ``ix_<table>_<column>_list``."""
+    validate_identifier(table, "table")
+    validate_identifier(column, "column")
+    return bounded_identifier(f"ix_{table}_{column}_list")
+
+
 def custom_field_index_name(table: str, field: str, tenant_id: UUID) -> str:
     """Per-tenant custom-field index name: ``<table>_cf_<field>_<digest>_<tenant32>``.
 
@@ -168,6 +186,33 @@ def field_needs_index(
         and fieldtype in INDEXABLE_METADATA_TYPES
         and (in_list_view or in_filter or in_search)
     )
+
+
+#: The field by which people look for the documents that still need something.
+_STATUS: Final = "status"
+_OWNER: Final = "owner_id"
+
+
+def listed_by(
+    *,
+    is_child: bool,
+    is_singleton: bool,
+    filter_selects: Iterable[str],
+    has_own_documents: bool,
+) -> frozenset[str]:
+    """The columns whose lists get an index in the default order (issue #499).
+
+    Postgres knows how many documents have a status, but not that all of them were
+    last changed years ago. Without this index it looks for them from the newest
+    document on and reads the whole tenant. ``filter_selects`` are the choice
+    fields that lists filter by; of these ``status`` gets one, because its rare
+    values are typically old. ``owner_id`` gets one where a grant is for a
+    person's own documents. The rows of a child type follow their document.
+    """
+    if is_child or is_singleton:
+        return frozenset()
+    columns = {_STATUS} & set(filter_selects)
+    return frozenset(columns | {_OWNER} if has_own_documents else columns)
 
 
 #: Column types a per-field access-path index accepts (``format_type`` names).
@@ -221,8 +266,23 @@ INDEX_PROPOSAL: Final = kernel_table("core.custom_field_index_proposal")
 #: How long a change to a table's indexes waits for the table.
 _LOCK_TIMEOUT: Final = "5s"
 
+#: Tables up to this size (about 70,000 customers) get their index in the sync, in a
+#: fraction of a second. On a larger one every write would wait for the build.
+_BUILD_AT_ONCE_BYTES: Final = 16 * 1024 * 1024
+
+#: When the worker starts on the indexes of large tables (UTC).
+_BUILD_TIME: Final = time(2, 15)
+
 #: What Postgres raises when a wait for a table was cut short.
 _GAVE_UP: Final = (asyncpg.LockNotAvailableError, asyncpg.DeadlockDetectedError)
+
+
+def build_night(now: datetime, nights: int = 1) -> datetime:
+    """When the worker may build: the first :data:`_BUILD_TIME` after ``now``, or a later one."""
+    start = datetime.combine(now.astimezone(UTC).date(), _BUILD_TIME, tzinfo=UTC)
+    if start <= now:
+        start += timedelta(days=1)
+    return start + timedelta(days=nights - 1)
 
 
 def custom_field_expression(field: str, fieldtype: str, tenant_id: UUID) -> str:
@@ -291,6 +351,14 @@ async def _short_wait(conn: Any, table: str) -> AsyncIterator[None]:
         raise _table_busy(table) from exc
 
 
+@asynccontextmanager
+async def one_index_request(conn: Any) -> AsyncIterator[None]:
+    """A short transaction on the index registry that no other index request is in."""
+    async with _short_wait(conn, "core.managed_index"):
+        await _wait_for_other_index_requests(conn)
+        yield
+
+
 def _table_busy(table: str) -> TableBusyError:
     return TableBusyError(
         f"table {table} is in use by other transactions; nothing was changed, try again"
@@ -333,36 +401,92 @@ async def _index_exists(conn: Any, schema: str, name: str) -> bool:
     )
 
 
-async def _equivalent_index(conn: Any, relation: int, column: str, own_name: str) -> str | None:
-    """Another index with exactly the keys ``(tenant_id, <column>, id)``, or ``None``.
+@dataclass(frozen=True, slots=True)
+class ColumnIndex:
+    """One of the engine's indexes on a column, shared by all tenants."""
 
-    The migrations create one for every link with a foreign key (ADR 0013); a
-    second one would only cost writes.
-    """
-    found = await conn.fetchval(
+    schema: str
+    table: str
+    column: str
+    #: Whether equal values are in the default order of lists, or in that of ``id``.
+    newest_first: bool
+
+    @property
+    def name(self) -> str:
+        """Its name in the registry and in Postgres."""
+        named = list_index_name if self.newest_first else field_index_name
+        return named(self.table, self.column)
+
+    @property
+    def qualified(self) -> str:
+        """The name with its schema, the key of the registry."""
+        return f"{self.schema}.{self.name}"
+
+    @property
+    def keys(self) -> list[str]:
+        """The indexed columns in their order."""
+        return ["tenant_id", self.column, *(["modified_at"] if self.newest_first else []), "id"]
+
+    @property
+    def options(self) -> str:
+        """``pg_index.indoption``: 0 is ascending with NULLs last, 3 descending with NULLs first."""
+        return "0 0 3 0" if self.newest_first else "0 0 0"
+
+    @property
+    def definition(self) -> str:
+        """What follows ``ON`` in ``CREATE INDEX``."""
+        order = "modified_at DESC, " if self.newest_first else ""
+        return (
+            f"{_quoted(self.schema)}.{_quoted(self.table)}"
+            f" (tenant_id, {_quoted(self.column)} ASC NULLS LAST, {order}id ASC)"
+        )
+
+
+async def indexes_with_keys(conn: Any, index: ColumnIndex) -> list[str]:
+    """The usable indexes of the table that have exactly the keys of ``index``, by name."""
+    rows = await conn.fetch(
         "SELECT c.relname FROM pg_index i"
         " JOIN pg_class c ON c.oid = i.indexrelid"
         " JOIN pg_am am ON am.oid = c.relam"
-        " WHERE i.indrelid = $1 AND c.relname <> $3 AND am.amname = 'btree'"
+        " WHERE i.indrelid = to_regclass($1) AND am.amname = 'btree'"
         " AND i.indisvalid AND i.indpred IS NULL"
-        # Every key ascending, NULLs last.
-        " AND i.indoption::text = '0 0 0'"
+        " AND i.indoption::text = $3"
         " AND (SELECT array_agg(a.attname::text ORDER BY k.position)"
         "        FROM unnest(i.indkey::int2[]) WITH ORDINALITY AS k(attnum, position)"
         "        JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = k.attnum)"
-        "     = ARRAY['tenant_id', $2::text, 'id']"
-        " ORDER BY c.relname LIMIT 1",
-        relation,
-        column,
-        own_name,
+        "     = $2::text[]"
+        " ORDER BY c.relname",
+        f"{index.schema}.{index.table}",
+        index.keys,
+        index.options,
     )
-    return None if found is None else str(found)
+    return [str(row["relname"]) for row in rows]
+
+
+async def index_is_usable(conn: Any, qualified: str) -> bool | None:
+    """Whether Postgres uses the index: not while it is built or broken. ``None``: no such index."""
+    usable: bool | None = await conn.fetchval(
+        "SELECT indisvalid FROM pg_index WHERE indexrelid = to_regclass($1)", qualified
+    )
+    return usable
+
+
+async def column_index_is_usable(conn: Any, index: ColumnIndex) -> bool | None:
+    """Like :func:`index_is_usable`; refuses somebody's index with other keys under the name."""
+    usable = await index_is_usable(conn, index.qualified)
+    # In this order: the worker may have finished the index only a moment ago.
+    if usable and index.name not in await indexes_with_keys(conn, index):
+        raise IndexManagementError(
+            f"index {index.qualified} is not on the columns ({', '.join(index.keys)}) in their"
+            " order; drop it, and the engine makes its own"
+        )
+    return usable
 
 
 async def _managed(conn: Any, qualified: str) -> Any:
     """The registry row of one managed index (any tenant), or ``None``."""
     return await conn.fetchrow(
-        "SELECT kind FROM core.managed_index WHERE index_name = $1",
+        "SELECT kind, build_after FROM core.managed_index WHERE index_name = $1",
         qualified,
     )
 
@@ -381,21 +505,41 @@ async def _managed_custom(conn: Any, schema: str, table: str, field: str, tenant
 
 
 async def ensure_field_index(conn: Any, schema: str, table: str, column: str) -> str:
-    """Create one per-field ``(tenant_id, column, id)`` index; returns the name of the one in use.
+    """Create one ``(tenant_id, column, id)`` index; returns the name of the one in use."""
+    if column in _RESERVED_COLUMNS:
+        raise ValueError(f"column {column} already has a dedicated access-path index")
+    return await _ensure_column_index(conn, ColumnIndex(schema, table, column, newest_first=False))
 
-    When the module's migrations already have an index with the same keys,
-    that one serves and none is created; one created earlier is dropped.
+
+async def ensure_list_index(conn: Any, schema: str, table: str, column: str) -> str:
+    """Create the index for lists of one value of ``column`` in the default order.
+
+    Its keys are ``(tenant_id, column, modified_at DESC, id)``. The index on
+    ``(tenant_id, column, id)`` stays beside it where a field has one: it gives a
+    list sorted by the column in the order of ``id``, which this one can't.
+    """
+    if column in _RESERVED_COLUMNS:
+        raise ValueError(f"column {column} already has a dedicated access-path index")
+    return await _ensure_column_index(conn, ColumnIndex(schema, table, column, newest_first=True))
+
+
+async def _ensure_column_index(conn: Any, index: ColumnIndex) -> str:
+    """Create one of the engine's indexes on a column; returns the name of the one in use.
+
+    When the module's migrations already have an index with the same keys (they
+    create ``(tenant_id, <column>, id)`` for every link with a foreign key, ADR
+    0013), that one serves and none is created; one created earlier is dropped.
     Idempotent; one that is there takes no lock on the table. A busy table is
     given up on after :data:`_LOCK_TIMEOUT` (:class:`TableBusyError`), because
-    every write waits meanwhile. Refuses reserved columns, unknown tables or columns,
-    non-sortable column types, and a same-named index the registry does not
-    list (someone else's index is never adopted).
+    every write waits meanwhile. An index of a large table is only registered:
+    :mod:`erp_core.metadata.index_builds` makes it. Refuses unknown tables or
+    columns, non-sortable column types, and a same-named index that the registry
+    does not list or that has other keys (someone else's index is never adopted).
     """
+    schema, table, column = index.schema, index.table, index.column
     validate_identifier(schema, "schema")
     validate_identifier(table, "table")
     validate_identifier(column, "column")
-    if column in _RESERVED_COLUMNS:
-        raise ValueError(f"column {column} already has a dedicated access-path index")
     relation = await conn.fetchval("SELECT to_regclass($1)::oid", f"{schema}.{table}")
     if relation is None:
         raise IndexManagementError(f"table {schema}.{table} does not exist")
@@ -409,41 +553,70 @@ async def ensure_field_index(conn: Any, schema: str, table: str, column: str) ->
         raise IndexManagementError(f"column {table}.{column} does not exist")
     if coltype not in _SORTABLE_COLUMN_TYPES:
         raise IndexManagementError(f"column {table}.{column} has non-sortable type {coltype}")
-    name = field_index_name(table, column)
-    qualified = f"{schema}.{name}"
+    name, qualified = index.name, index.qualified
+    managed = await _managed(conn, qualified)
     present = await _index_exists(conn, schema, name)
-    if present and await _managed(conn, qualified) is None:
+    if present and managed is None:
         raise IndexManagementError(f"index {qualified} already exists and is not engine-managed")
-    equivalent = await _equivalent_index(conn, relation, column, name)
+    serving = await indexes_with_keys(conn, index)
+    equivalent = next((other for other in serving if other != name), None)
     if equivalent is not None:
-        await release_field_index(conn, schema, table, column)
+        await _release(conn, index)
         return equivalent
-    if present:
+    if name in serving:
         # CREATE INDEX IF NOT EXISTS would wait for the table all the same, and
         # every write behind it.
         return name
+    if await column_index_is_usable(conn, index):
+        return name  # the worker has finished it since the question above
+    size = await conn.fetchval("SELECT pg_relation_size($1::oid)", relation)
+    if present or size > _BUILD_AT_ONCE_BYTES:
+        if managed is None or managed["build_after"] is None:
+            build_after = build_night(datetime.now(UTC))
+            await _register(conn, index, build_after=build_after)
+            logger.info("the worker builds index %s after %s", qualified, build_after)
+        return name
     async with _short_wait(conn, f"{schema}.{table}"):
-        await conn.execute(
-            f"CREATE INDEX IF NOT EXISTS {_quoted(name)} ON {_quoted(schema)}.{_quoted(table)}"
-            f" (tenant_id, {_quoted(column)} ASC NULLS LAST, id ASC)"
-        )
-        await upsert(
-            conn,
-            MANAGED_INDEX,
-            {
-                "index_name": qualified,
-                "short_name": name,
-                "schema_name": schema,
-                "table_name": table,
-                "column_name": column,
-                "kind": "field",
-                "created_at": NOW,
-            },
-            conflict=("index_name",),
-            tenant_in_conflict=False,
-            update=("created_at",),
-        )
+        await conn.execute(f"CREATE INDEX IF NOT EXISTS {_quoted(name)} ON {index.definition}")
+        await _register(conn, index, build_after=None)
     return name
+
+
+async def _register(conn: Any, index: ColumnIndex, *, build_after: datetime | None) -> None:
+    """Note that the engine wants this index, and when the worker may build it if it must."""
+    changes = {"build_after": build_after, "created_at": NOW}
+    if await update(conn, MANAGED_INDEX, index.qualified, changes) is not None:
+        return
+    await upsert(
+        conn,
+        MANAGED_INDEX,
+        {
+            "index_name": index.qualified,
+            "short_name": index.name,
+            "schema_name": index.schema,
+            "table_name": index.table,
+            "column_name": index.column,
+            "kind": "field",
+            **changes,
+        },
+        conflict=("index_name",),
+        tenant_in_conflict=False,
+    )
+
+
+async def release_unwanted_list_indexes(
+    conn: Any, schema: str, table: str, wanted: Iterable[str]
+) -> None:
+    """Drop the list indexes of ``table`` for columns that need none any more."""
+    rows = await conn.fetch(
+        "SELECT DISTINCT column_name FROM core.managed_index"
+        " WHERE kind = 'field' AND schema_name = $1 AND table_name = $2",
+        schema,
+        table,
+    )
+    for column in sorted({str(row["column_name"]) for row in rows} - set(wanted)):
+        # Does nothing for a column that only has a field index.
+        await _release(conn, ColumnIndex(schema, table, column, newest_first=True))
 
 
 async def drop_field_index(conn: Any, schema: str, table: str, column: str) -> str:
@@ -465,16 +638,18 @@ async def release_field_index(conn: Any, schema: str, table: str, column: str) -
 
     Returns the dropped name, or ``None`` if there is none (any more).
     """
-    name = field_index_name(table, column)
-    qualified = f"{schema}.{name}"
-    row = await _managed(conn, qualified)
+    return await _release(conn, ColumnIndex(schema, table, column, newest_first=False))
+
+
+async def _release(conn: Any, index: ColumnIndex) -> str | None:
+    row = await _managed(conn, index.qualified)
     if row is None or row["kind"] != "field":
         return None
-    async with _short_wait(conn, f"{schema}.{table}"):
-        await conn.execute(f"DROP INDEX IF EXISTS {_quoted(schema)}.{_quoted(name)}")
+    async with _short_wait(conn, f"{index.schema}.{index.table}"):
+        await conn.execute(f"DROP INDEX IF EXISTS {_quoted(index.schema)}.{_quoted(index.name)}")
         # Another run can have been faster while this one waited for the table.
-        gone = await delete(conn, MANAGED_INDEX, qualified)
-    return None if gone is None else name
+        gone = await delete(conn, MANAGED_INDEX, index.qualified)
+    return None if gone is None else index.name
 
 
 async def _custom_field_flagged(

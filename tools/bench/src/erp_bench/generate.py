@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import random
+import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
@@ -86,8 +87,19 @@ LAST_NAMES = (
 
 COMPANY_SUFFIXES = ("Ltd", "GmbH", "SARL", "Inc", "Oy", "AB", "BV", "SRL")
 
-#: (status, probability) — must sum to 1.
-STATUSES: tuple[tuple[str, float], ...] = (("Active", 0.5), ("Lead", 0.3), ("Inactive", 0.2))
+#: Share of the customers nobody has touched for longer than all the others. They
+#: are the only ``Inactive`` ones, and all of one owner: Postgres does not know
+#: that a filter for them finds nothing among the newer rows (issue #499).
+DORMANT_FRACTION = 0.01
+DORMANT_STATUS = "Inactive"
+DORMANT_OWNER = uuid.uuid5(uuid.NAMESPACE_URL, "erp-bench:dormant-owner")
+OWNERS = tuple(uuid.uuid5(uuid.NAMESPACE_URL, f"erp-bench:owner:{n}") for n in range(20))
+
+#: (status, probability) of the other customers — must sum to 1.
+STATUSES: tuple[tuple[str, float], ...] = (("Active", 0.99), ("Lead", 0.01))
+
+#: All times lie within the last two years; the dormant customers' before that.
+SPAN_DAYS = 730
 
 #: (tier, probability) for the ``custom.tier`` field — must sum to 1.
 TIERS: tuple[tuple[str, float], ...] = (("gold", 0.2), ("silver", 0.3), ("bronze", 0.5))
@@ -120,6 +132,7 @@ class CustomerRow:
     custom_json: str
     created_at: datetime
     modified_at: datetime
+    owner_id: uuid.UUID
 
 
 def _pick(rng: random.Random, weighted: tuple[tuple[str, float], ...]) -> str:
@@ -171,19 +184,22 @@ def generate_rows(
         custom: dict[str, Any] = {}
         if rng.random() < CUSTOM_TIER_FRACTION:
             custom["tier"] = _pick(rng, TIERS)
-        created = _row_time(rng, base, 730)
-        modified = created + timedelta(seconds=rng.random() * (base - created).total_seconds())
+        dormant = rng.random() < DORMANT_FRACTION
+        end = base - timedelta(days=SPAN_DAYS + 1) if dormant else base
+        created = _row_time(rng, end, SPAN_DAYS)
+        modified = created + timedelta(seconds=rng.random() * (end - created).total_seconds())
         yield CustomerRow(
             tenant_id=tenant_id,
             name=f"CUST-{number:06d}",
             customer_name=customer_name,
             email=email,
             phone=phone,
-            status=_pick(rng, STATUSES),
+            status=DORMANT_STATUS if dormant else _pick(rng, STATUSES),
             notes=notes,
             custom_json=json.dumps(custom),
             created_at=created,
             modified_at=modified,
+            owner_id=DORMANT_OWNER if dormant else rng.choice(OWNERS),
         )
 
 
@@ -201,6 +217,7 @@ def to_copy_records(rows: list[CustomerRow]) -> list[tuple[Any, ...]]:
             row.custom_json,
             row.created_at,
             row.modified_at,
+            row.owner_id,
         )
         for row in rows
     ]
@@ -217,4 +234,5 @@ COPY_COLUMNS = (
     "custom",
     "created_at",
     "modified_at",
+    "owner_id",
 )

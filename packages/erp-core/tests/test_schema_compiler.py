@@ -373,6 +373,11 @@ def test_indexes_lead_with_the_tenant() -> None:
         {"name": "day", "type": "date"},
         indexes=[
             {"name": "ix_doc_day", "columns": ["code", {"column": "day", "descending": True}]},
+            # For the lists of one code, newest first (ADR 0006, decision 7).
+            {
+                "name": "ix_doc_code_newest",
+                "columns": ["code", {"column": "modified_at", "descending": True}, "id"],
+            },
             {
                 "name": "uq_doc_code",
                 "columns": [{"expression": "lower(code)"}],
@@ -382,6 +387,10 @@ def test_indexes_lead_with_the_tenant() -> None:
         ],
     )
     assert "CREATE INDEX ix_doc_day ON shop.doc (tenant_id, code, day DESC)" in statements
+    assert (
+        "CREATE INDEX ix_doc_code_newest ON shop.doc (tenant_id, code, modified_at DESC, id)"
+        in statements
+    )
     assert (
         "CREATE UNIQUE INDEX uq_doc_code ON shop.doc (tenant_id, (lower(code)))"
         " WHERE code IS NOT NULL"
@@ -400,6 +409,7 @@ def test_indexes_lead_with_the_tenant() -> None:
         ({"name": "ix_doc_tenant_id", "columns": ["a"]}, "already exists"),
         # The metadata sync creates this one for list and filter fields.
         ({"name": "ix_doc_tenant_id_a", "columns": ["a"]}, "reserved"),
+        ({"name": "ix_doc_a_list", "columns": ["a"]}, "reserved"),
     ],
 )
 def test_bad_indexes_are_refused(index: dict[str, Any], match: str) -> None:
