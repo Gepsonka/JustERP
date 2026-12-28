@@ -7,6 +7,7 @@ import signal
 import zipfile
 from collections.abc import Iterator
 from contextlib import contextmanager
+from datetime import datetime
 from decimal import Decimal
 
 import pytest
@@ -86,7 +87,8 @@ def numbers(count: int, style: int = 0) -> str:
     )
 
 
-def percent_format(code: str) -> str:
+def style_one(code: str) -> str:
+    """Styles of which the second one shows numbers like this."""
     return (
         f'<numFmts><numFmt numFmtId="200" formatCode="{code}"/></numFmts>'
         '<cellXfs><xf/><xf numFmtId="200"/></cellXfs>'
@@ -103,7 +105,7 @@ def read(data: bytes) -> parse.ParsedFile:
     "code", ["[" * 40_000, "%" + "0" * limits.MAX_IMPORT_ROWS], ids=["brackets", "percent"]
 )
 def test_a_format_longer_than_any_program_writes_is_not_read(code: str) -> None:
-    [(_, [_, cell])] = read(workbook(numbers(1, style=1), styles=percent_format(code))).rows
+    [(_, [_, cell])] = read(workbook(numbers(1, style=1), styles=style_one(code))).rows
     assert cell == Decimal(2)
 
 
@@ -115,8 +117,18 @@ def test_a_format_longer_than_any_program_writes_is_not_read(code: str) -> None:
     ],
 )
 def test_a_format_has_at_most_255_characters(code: str, cell: object) -> None:
-    [(_, cells)] = read(workbook(numbers(1, style=1), styles=percent_format(code))).rows
+    [(_, cells)] = read(workbook(numbers(1, style=1), styles=style_one(code))).rows
     assert cells == [None, cell]
+
+
+def test_a_format_makes_a_number_a_day_or_a_length_of_time() -> None:
+    rows = '<row r="2"><c r="B2" s="1"><v>50000.5</v></c></row>'
+    [(_, [_, moment])] = read(workbook(rows, styles=style_one("yyyy-mm-dd hh:mm"))).rows
+    assert moment == datetime(2036, 11, 21, 12)
+    [(_, [_, hours])] = read(
+        workbook(rows.replace("50000.5", "1.5"), styles=style_one("[h]:mm"))
+    ).rows
+    assert hours == "1 day, 12:00:00"
 
 
 def test_each_format_is_looked_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -129,7 +141,7 @@ def test_each_format_is_looked_at_once(monkeypatch: pytest.MonkeyPatch) -> None:
         return code == "0%"
 
     monkeypatch.setattr(module, "shows_percent", shows_percent)
-    styles = percent_format("0%").replace("</cellXfs>", '<xf numFmtId="200"/>' * 50 + "</cellXfs>")
+    styles = style_one("0%").replace("</cellXfs>", '<xf numFmtId="200"/>' * 50 + "</cellXfs>")
     parsed = read(workbook(numbers(100, style=30), styles=styles))
     assert parsed.rows[-1] == (101, [None, Percentage(Decimal(10_100))])
     assert sorted(seen) == ["0%", "General"]
