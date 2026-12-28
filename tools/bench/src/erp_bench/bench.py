@@ -36,7 +36,7 @@ from erp_core.services import get_service_registry
 from erp_core.testing import LoggedQuery, logged_queries
 
 from erp_bench.config import BenchConfig
-from erp_bench.generate import DORMANT_OWNER, DORMANT_STATUS
+from erp_bench.generate import DORMANT_OWNER, DORMANT_STATUS, OWNERS
 from erp_bench.stats import merge, summarize
 
 ENTITY = "crm.Customer"
@@ -173,6 +173,19 @@ LIST_SCENARIOS: tuple[tuple[str, str, dict[str, Any]], ...] = (
         },
     ),
     (
+        "list_filter_status_of_owner",
+        "All but one status, of one of 20 owners (status not Inactive, owner)",
+        {
+            "limit": 20,
+            "filters": {
+                "and": [
+                    {"field": "status", "op": "!=", "value": DORMANT_STATUS},
+                    {"field": "owner_id", "op": "=", "value": str(OWNERS[0])},
+                ]
+            },
+        },
+    ),
+    (
         "list_filter_like",
         "Text LIKE filter (customer_name like 'son')",
         {
@@ -200,10 +213,13 @@ PAGE_LIMITED = (
     "list_own_dormant",
     "list_filter_status_several",
     "list_filter_status_all_but",
+    "list_filter_status_of_owner",
 )
 #: The list of somebody who sees their own documents, the 1% unchanged for longest,
 #: and those shared with them. Not measured over HTTP, where the caller sees all.
 OWN_OR_SHARED = "list_own_or_shared"
+#: The same without one status, which none of these documents has.
+OWN_OR_SHARED_BY_STATUS = "list_own_or_shared_by_status"
 _SHARED_DOCUMENTS = 30
 
 
@@ -237,11 +253,16 @@ async def pages_read(connection: asyncpg.Connection, tenant_id: uuid.UUID) -> di
     scenarios = {name: params for name, _, params in LIST_SCENARIOS}
     queries = {name: await list_query(tenant_id, scenarios[name]) for name in PAGE_LIMITED}
     queries[OWN_OR_SHARED] = await own_or_shared_query(connection, tenant_id)
+    queries[OWN_OR_SHARED_BY_STATUS] = await own_or_shared_query(
+        connection, tenant_id, {"field": "status", "op": "!=", "value": "Lead"}
+    )
     return {name: await page_count(connection, query) for name, query in queries.items()}
 
 
-async def own_or_shared_query(connection: asyncpg.Connection, tenant_id: uuid.UUID) -> LoggedQuery:
-    """The query of :data:`OWN_OR_SHARED`."""
+async def own_or_shared_query(
+    connection: asyncpg.Connection, tenant_id: uuid.UUID, filters: dict[str, Any] | None = None
+) -> LoggedQuery:
+    """The query of :data:`OWN_OR_SHARED`, with a filter if there is one."""
     shared = await connection.fetch(
         "SELECT id FROM crm.customer WHERE tenant_id = $1 ORDER BY id LIMIT $2",
         tenant_id,
@@ -249,7 +270,7 @@ async def own_or_shared_query(connection: asyncpg.Connection, tenant_id: uuid.UU
     )
     return await list_query(
         tenant_id,
-        {"limit": 20},
+        {"limit": 20, **({"filters": filters} if filters else {})},
         user_id=DORMANT_OWNER,
         permissions=_OwnAndShared([row["id"] for row in shared]),
     )

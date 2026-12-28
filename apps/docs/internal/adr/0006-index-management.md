@@ -472,19 +472,26 @@ the same in each of them. `erp_api.resource.parts` decides on the parts:
   documents that the role doesn't show. Both filters come from the function that
   makes the record clause of every other query (`_reached_documents`), so the rule
   itself stays in one place.
-- **Together:** own or shared with several statuses is a part for each status of
-  their own documents, and one for the shared ones.
+
+**Values divide a list only if they are its one condition**, the filter and the
+role's rule counted together. A page of the whole needs the first row of every part,
+and a value of which no document fits the rest of the filter would be read to the
+end to find that out. "Status not Closed, created this year" would read every old document of
+another status, where the list as one is full after the 20 newest. So own or shared
+with several statuses is still two parts, own and shared, and the statuses filter both.
 
 **The old query stays** where parts would not pay or can't work:
 
-- More than 20 parts (`MAX_PARTS`). Of several conditions, those with the fewest
-  values are divided first. A condition that no longer fits only filters.
+- Several values and any other condition, for the reason above.
+- More than 20 parts (`MAX_PARTS`).
 - Any order but the default one, or a column without an index in that order. The
   engine asks Postgres which columns have a usable one, because on a large table the index
-  may still wait for its night (decision 7).
+  may still wait for its night (decision 7). It remembers the answer for a minute;
+  an old one costs only speed. Entities made in the app share a table whose
+  indexes begin differently, so their lists are not divided.
 - Rows of a child type, and exports, which read more than a page at once.
 - A record rule that says "or", or that names no field with such an index: the
-  rule stays whole, and only the filter can divide the list.
+  list stays whole.
 
 A company with few records gets no rule of its own. Whether a table is small is
 only known after asking Postgres, and that question is a good part of what parts cost there.
@@ -494,30 +501,47 @@ First page of 20, pages of 8 kB and time in Postgres to plan and run it, in the
 bench's data (1,000,000 customers, 400,000 of them in this tenant; the owner and
 the status Inactive are those of the 1% unchanged for longest):
 
-| List                                         | Before           | After          |
-| -------------------------------------------- | ---------------- | -------------- |
-| Own, 1% and old, or 30 shared                | 216,334 / 165 ms | 10 / 0.3 ms    |
-| the page after it                            | 188,008 / 193 ms | 20 / 0.4 ms    |
-| Own, 1% and old, or 450 shared               | 21,968 / 17 ms   | 239 / 2.1 ms   |
-| Own, 1% and old, or 450 shared; two statuses | 3,558 / 8.8 ms   | 4,238 / 5.5 ms |
-| Own, 5%, or 30 shared                        | 404 / 0.5 ms     | 30 / 0.3 ms    |
-| Own, none, or 30 shared                      | 8 / 0.3 ms       | 9 / 0.3 ms     |
-| Status Inactive or Blocked (Blocked: none)   | 399,601 / 371 ms | 27 / 0.2 ms    |
-| Status Active (98%) or Inactive              | 25 / 0.2 ms      | 28 / 0.2 ms    |
-| Status neither Active nor Lead               | 399,601 / 345 ms | 39 / 0.3 ms    |
-| Status not Active                            | 1,919 / 1.7 ms   | 63 / 0.9 ms    |
-| Status not Lead                              | 25 / 0.1 ms      | 63 / 0.3 ms    |
-| 20 owners with 5% each                       | 26 / 0.1 ms      | 100 / 1.7 ms   |
-| 20 owners, 19 of them without a customer     | 399,601 / 311 ms | 81 / 1.6 ms    |
-| 50 owners, if it were divided                | 24 / 0.2 ms      | 191 / 6.4 ms   |
-| 200 owners, if it were divided               | 24 / 0.2 ms      | 641 / 37 ms    |
-| Tenant with 300 customers: own or 30 shared  | 127 / 0.2 ms     | 25 / 0.3 ms    |
-| Tenant with 300 customers: 20 owners         | 23 / 0.1 ms      | 962 / 1.8 ms   |
+| List                                         | Before           | After        |
+| -------------------------------------------- | ---------------- | ------------ |
+| Own, 1% and old, or 30 shared                | 216,334 / 165 ms | 10 / 0.3 ms  |
+| the page after it                            | 188,008 / 193 ms | 20 / 0.4 ms  |
+| Own, 1% and old, or 450 shared               | 21,968 / 17 ms   | 239 / 2.1 ms |
+| Own, 1% and old, or 450 shared; two statuses | 3,558 / 8.8 ms   | 119 / 2.1 ms |
+| Own, 5%, or 30 shared                        | 404 / 0.5 ms     | 30 / 0.3 ms  |
+| Own, none, or 30 shared                      | 8 / 0.3 ms       | 9 / 0.3 ms   |
+| Status Inactive or Blocked (Blocked: none)   | 399,601 / 371 ms | 27 / 0.2 ms  |
+| Status Active (98%) or Inactive              | 25 / 0.2 ms      | 28 / 0.2 ms  |
+| Status neither Active nor Lead               | 399,601 / 345 ms | 39 / 0.3 ms  |
+| Status not Active                            | 1,919 / 1.7 ms   | 63 / 0.9 ms  |
+| Status not Lead                              | 25 / 0.1 ms      | 63 / 0.3 ms  |
+| 20 owners with 5% each                       | 26 / 0.1 ms      | 100 / 1.7 ms |
+| 20 owners, 19 of them without a customer     | 399,601 / 311 ms | 81 / 1.6 ms  |
+| 50 owners, if it were divided                | 24 / 0.2 ms      | 191 / 6.4 ms |
+| 200 owners, if it were divided               | 24 / 0.2 ms      | 641 / 37 ms  |
+| Tenant with 300 customers: own or 30 shared  | 127 / 0.2 ms     | 25 / 0.3 ms  |
+| Tenant with 300 customers: 20 owners         | 23 / 0.1 ms      | 962 / 1.8 ms |
 
-The question for the indexes adds about 0.7 ms to a list with several values, "is
-not" or shares, and to no other. So such a list that was fast before takes about two
-milliseconds longer, with 20 parts about five, and one that read the whole tenant
-takes a few instead of hundreds. The limit of 20 is where planning alone reaches a
+And in a company with 400,000 customers, half of them old and Inactive, 2% Lead, the
+rest new and Active, 5% of one owner, loaded in random order. "If divided" is how the
+first version of this decision read them, measured in the review with 800,000:
+
+| List                                        | Before          | After           | If divided       |
+| ------------------------------------------- | --------------- | --------------- | ---------------- |
+| Status Active or Inactive, created recently | 24 / 0.2 ms     | 24 / 0.2 ms     | 404,773 / 494 ms |
+| Status not Lead, created recently           | 24 / 0.2 ms     | 24 / 0.2 ms     | 404,793 / 511 ms |
+| Status not Lead, of one owner               | 27 / 0.2 ms     | 27 / 0.2 ms     | 40,929 / 51 ms   |
+| Own or 30 shared, status not Lead           | 106 / 0.3 ms    | 43 / 0.8 ms     | 41,049 / 36 ms   |
+| Own or 30 shared, created recently          | 106 / 0.3 ms    | 43 / 0.3 ms     |                  |
+| Inactive or Blocked, created recently: none | 25,624 / 209 ms | 25,624 / 213 ms |                  |
+
+The numbers were the same or better with statistics from before most of the rows. Only a company that
+Postgres' statistics don't know at all, for the first minutes after a large import, can read its
+rows once for each part instead of once: up to 26,446 pages instead of 13,223 with
+two parts.
+
+What it costs in Postgres is planning: a divided list that was fast before takes a
+fraction of a millisecond longer, with 20 parts one to three. The question for the indexes takes one to six
+milliseconds, once a minute for each table. The limit of 20 is where planning alone reaches a
 millisecond or two; it grows faster than the number of parts.
 
 Two things that Postgres does and the query avoids:
@@ -529,14 +553,21 @@ Two things that Postgres does and the query avoids:
   for them (JIT), which took 10 ms. The engine turns that off for the
   transaction of such a list.
 
-Two conditions on different columns still share one index: own documents with a
-rare status read all documents of the owner or of the status, whichever is fewer
-(4,238 pages in the table above).
+**Not solved:** two conditions share one index. Own documents with a rare status read
+all documents of the owner or of the status, whichever is fewer, and rare
+statuses with another condition can read the whole tenant, as before (the last line
+of the second table). In the same way "own or shared" reads all of somebody's own
+documents if the rest of the filter fits none of them.
+
+The query can't lose who may see what. `list_parts` returns the record clause and the
+parts as one value (`Reached`), `page_sql` always asks for it, and refuses a list that
+something else divides as well.
 
 `apps/api/tests/test_list_parts.py` compares the divided list with the undivided one, page
 by page, for people with every kind of access and random documents;
-`tools/bench/tests/test_pages_read.py` holds the three lists to the limit of 100
-pages and checks that they exceed it when read as one.
+`apps/api/tests/test_who_sees_a_list.py` checks in every order that somebody sees all of
+their documents and no others, whatever reads the list; `tools/bench/tests/test_pages_read.py` holds the three lists, and two with
+another condition, to the limit of 100 pages and checks that they exceed it when read as one.
 
 ## Alternatives
 

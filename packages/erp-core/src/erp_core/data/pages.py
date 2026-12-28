@@ -16,7 +16,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 
-__all__ = ["PagePart", "page_sql", "values_sql"]
+__all__ = ["PagePart", "Reached", "page_sql", "values_sql"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,12 +35,29 @@ class PagePart:
     each: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Reached:
+    """Which rows of a list somebody may see.
+
+    The condition and the parts that hold it instead are one value, and
+    :func:`page_sql` always asks for it: nobody can replace the parts, or leave the
+    condition out because of them, and show everybody's rows (issue #573).
+    """
+
+    #: Holds for every row. ``None``: each of ``parts`` says it, or, without
+    #: parts, there is nothing this person may not see.
+    where: str | None
+    #: How the list divides. ``where`` is added to each of them.
+    parts: tuple[PagePart, ...] = ()
+
+
 def page_sql(
     *,
     columns: str,
     source: str,
     name: str,
     where: Sequence[str],
+    reached: Reached,
     parts: Sequence[PagePart] = (),
     order_sql: str,
     limit: str,
@@ -50,7 +67,14 @@ def page_sql(
     ``source`` is what follows ``FROM``, and ``name`` what the conditions call it.
     ``columns`` must have those of ``order_sql`` among them. ``limit`` is a
     placeholder; placeholders may repeat, so ``where`` is bound once for all parts.
+
+    ``parts`` divide a list for its order. It can't be divided by ``reached`` as well.
     """
+    if parts and reached.parts:
+        raise ValueError("a list is divided either by who may see it or by its order")
+    parts = reached.parts or parts
+    if reached.where is not None:
+        where = [*where, reached.where]
 
     def read(part: PagePart | None, *room: str) -> str:
         conditions = [*where, *([] if part is None else [part.where]), *room]

@@ -464,7 +464,7 @@ async def list_documents(
     if filter_sql is not None:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    parts = await list_parts(
+    reached = await list_parts(
         engine,
         bundle=bundle,
         grants=grants,
@@ -473,13 +473,6 @@ async def list_documents(
         limit=limit,
         params=params,
     )
-    if not parts:  # each of them has its share of the record clause
-        record_clause, record_params = await _record_clause(
-            engine, grants, spec, entity_key, "read", offset=len(params)
-        )
-        if record_clause is not None:
-            params.extend(record_params)
-            clauses.append(record_clause)
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
@@ -540,7 +533,7 @@ async def list_documents(
                     f"({quoted} < {value_sql} OR {quoted} IS NULL"
                     f' OR ({quoted} = {value_sql} AND "id" > ${id_pos}))'
                 )
-    if any(part.each is not None for part in parts):
+    if any(part.each is not None for part in reached.parts):
         # Postgres expects a hundred values and would compile the statement for them,
         # which takes longer than all the rest.
         await engine.tx.connection.execute("SET LOCAL jit = off")
@@ -554,7 +547,7 @@ async def list_documents(
             source=_qualified(bundle),
             name=bundle.table_name,
             where=clauses,
-            parts=parts,
+            reached=reached,
             order_sql=order_clause,
             limit=f"${limit_pos}",
         ),
