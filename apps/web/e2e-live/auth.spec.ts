@@ -212,13 +212,13 @@ test.describe("identity through the auth sidecar", () => {
       if (request.url().includes("/api/v1/me") && header !== undefined) tokens.push(header);
     });
     // The shell shows the active tenant's id in full in the title.
-    const activeTenant = page.getByLabel("Active tenant").first();
+    const activeTenant = page.getByLabel("Active company").first();
     await expect(activeTenant).toHaveAttribute("title", /.+/);
     const before = (await activeTenant.getAttribute("title")) ?? "";
-    await page.getByRole("button", { name: "Switch tenant" }).first().click();
+    await page.getByRole("button", { name: "Switch company" }).first().click();
     await page.getByRole("radio", { name: new RegExp(secondTenant.name) }).check();
     await page.getByRole("button", { name: "Switch", exact: true }).click();
-    await expect(page.getByText("Tenant switched")).toBeVisible();
+    await expect(page.getByText("Company switched")).toBeVisible();
     await expect(activeTenant).not.toHaveAttribute("title", before);
     // The fresh access token carries the tenant the shell now shows
     // (the engine's token claims re-read the stored active tenant).

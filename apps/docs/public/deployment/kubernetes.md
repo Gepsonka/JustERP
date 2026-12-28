@@ -98,6 +98,14 @@ kubectl create secret generic justerp-auth \
 For object storage, point `s3` at any S3 endpoint or enable the bundled
 RustFS subchart (`rustfs.enabled: true`).
 
+## Worker health
+
+Each worker pod answers `/health` and `/ready` on port 8004, for the kubelet
+only. While the database is away the pods aren't ready; they wait and go on by
+themselves. A pod that a faulty job blocks for five minutes ends itself, and
+Kubernetes restarts its container. More in
+[When the database is away](self-hosting.md#when-the-database-is-away).
+
 ## Stopping workers
 
 A rollout sends each worker `SIGTERM`. The worker takes no new work and lets

@@ -11,12 +11,12 @@ import {
   RadioGroup,
   RadioGroupItem,
 } from "@justerp/ui";
-import { useQuery } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronsUpDown } from "lucide-react";
 import { useEffect, useState, type SyntheticEvent, type JSX } from "react";
 import { getApi } from "./api.js";
 import { refreshSessionAfterSwitch } from "./session.js";
-import { useTenantMemberships } from "./useTenantMemberships.js";
+import { sessionTenantsKey, useTenantMemberships } from "./useTenantMemberships.js";
 
 export interface TenantSwitcherDialogProps {
   open: boolean;
@@ -39,13 +39,14 @@ export function TenantSwitcherDialog({
   onOpenChange,
 }: TenantSwitcherDialogProps): JSX.Element {
   const pushToast = useUiStore((state) => state.pushToast);
+  const queryClient = useQueryClient();
   const { t } = useI18n();
   const [selected, setSelected] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [pending, setPending] = useState(false);
 
   const tenantsQuery = useQuery({
-    queryKey: ["session", "tenants"],
+    queryKey: sessionTenantsKey,
     queryFn: () => getApi().listTenants(),
     enabled: open,
     staleTime: 30_000,
@@ -61,7 +62,9 @@ export function TenantSwitcherDialog({
       return;
     }
     if (tenantsQuery.data === undefined || selected !== null) return;
-    const first = tenantsQuery.data.find((member) => !member.current) ?? tenantsQuery.data[0];
+    const first =
+      tenantsQuery.data.find((member) => !member.current && member.status !== "suspended") ??
+      tenantsQuery.data[0];
     setSelected(first?.id ?? null);
   }, [open, tenantsQuery.data, selected]);
 
@@ -87,6 +90,8 @@ export function TenantSwitcherDialog({
       onOpenChange(false);
       pushToast({ title: t("shell.nav.tenant_switched"), variant: "success" });
     } catch (caught) {
+      // Suspended, or no longer a member: the list still shows it as open.
+      void queryClient.invalidateQueries({ queryKey: sessionTenantsKey });
       setError(
         caught instanceof ApiError
           ? caught.message
@@ -100,7 +105,11 @@ export function TenantSwitcherDialog({
   }
 
   const selectedMembership = memberships.find((member) => member.id === selected);
-  const switchDisabled = pending || selected === null || selectedMembership?.current === true;
+  const switchDisabled =
+    pending ||
+    selected === null ||
+    selectedMembership?.current === true ||
+    selectedMembership?.status === "suspended";
 
   return (
     <Dialog
@@ -154,7 +163,7 @@ export function TenantSwitcherDialog({
                       <RadioGroupItem
                         id={`tenant-${member.id}`}
                         value={member.id}
-                        disabled={pending || member.current}
+                        disabled={pending || member.current || member.status === "suspended"}
                       />
                       <span>
                         {member.name}{" "}
@@ -162,6 +171,11 @@ export function TenantSwitcherDialog({
                         {member.current && (
                           <span className="ml-1 text-xs text-muted-foreground">
                             {t("shell.nav.tenant_current")}
+                          </span>
+                        )}
+                        {member.status === "suspended" && (
+                          <span className="ml-1 text-xs text-muted-foreground">
+                            {t("shell.nav.tenant_suspended")}
                           </span>
                         )}
                       </span>
@@ -206,9 +220,10 @@ function initials(name: string | null): string {
 }
 
 /**
- * Tenant switcher button + dialog. The button shows the active tenant as a
- * 32px square avatar with the tenant's initials on `primary`, the
- * tenant name and slug, and an up-down icon; it opens the switch dialog.
+ * Tenant switcher button. It shows the active tenant as a 32px square avatar
+ * with the tenant's initials on `primary`, the tenant name and slug, and an
+ * up-down icon. The dialog it opens belongs to the shell: on phones this
+ * button is in a menu that closes, and would take the dialog with it.
  * The raw tenant id stays in the accessible label so automation and tests
  * can assert the switch result.
  */
@@ -216,13 +231,12 @@ export function TenantSwitcher({
   onOpen,
   logoUrl,
 }: {
-  onOpen?: () => void;
+  onOpen: () => void;
   /** Tenant or company logo (issue 109): replaces the initials avatar. */
   logoUrl?: string | null;
 }): JSX.Element {
   const tenantId = useSessionStore((state) => state.tenantId);
   const { t } = useI18n();
-  const [open, setOpen] = useState(false);
   const tenantsQuery = useTenantMemberships();
   const current =
     tenantsQuery.data?.find((member) => member.id === tenantId) ??
@@ -244,10 +258,7 @@ export function TenantSwitcher({
         aria-label={[t("shell.nav.switch_tenant"), current?.name, current?.slug]
           .filter((part) => part !== undefined)
           .join(" ")}
-        onClick={() => {
-          setOpen(true);
-          onOpen?.();
-        }}
+        onClick={onOpen}
         className="flex min-h-[44px] items-center gap-2 rounded-md px-2 py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background"
       >
         {logoUrl != null && logoUrl !== "" ? (
@@ -280,7 +291,6 @@ export function TenantSwitcher({
           aria-hidden="true"
         />
       </button>
-      <TenantSwitcherDialog open={open} onOpenChange={setOpen} />
     </div>
   );
 }

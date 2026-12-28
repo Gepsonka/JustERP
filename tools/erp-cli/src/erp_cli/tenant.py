@@ -47,6 +47,7 @@ from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.kernel.directory import list_tenant_users
 from erp_core.kernel.schema.writes import kernel_table
+from erp_core.kernel.tenant_status import TENANT_ACTIVE, TENANT_SUSPENDED, set_tenant_status
 from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.modules.activation import plan_disable, plan_enable
 from erp_core.modules.errors import ModuleActivationError
@@ -844,11 +845,68 @@ def show(
     database_url: str = typer.Option(
         "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
     ),
+    auth_url: str = typer.Option(
+        "",
+        "--auth-internal-url",
+        envvar="AUTH_INTERNAL_URL",
+        help="Auth sidecar internal listener URL (the users' addresses)",
+    ),
 ) -> None:
     """Show one tenant: modules, users and roles."""
     _validate_slug(slug)
     url = resolve_database_url(database_url)
-    asyncio.run(_show_flow(url, slug))
+    # Only reads, so a sidecar elsewhere needs no extra permission.
+    api_url, api_key = _auth_settings(auth_url, allow_remote=True)
+    asyncio.run(_with_sidecar(api_url, api_key, _show_flow(url, slug)))
+
+
+@tenant_app.command("suspend")
+def suspend(
+    slug: str = typer.Argument(..., help="Tenant slug"),
+    reason: str = typer.Option(
+        ..., "--reason", help="Why; goes to the audit log, which the tenant's administrators read"
+    ),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """Stop all work in a tenant: people, service accounts, jobs and emails. Deletes nothing."""
+    _change_status(slug, TENANT_SUSPENDED, reason, database_url)
+
+
+@tenant_app.command("resume")
+def resume(
+    slug: str = typer.Argument(..., help="Tenant slug"),
+    reason: str = typer.Option(
+        ..., "--reason", help="Why; goes to the audit log, which the tenant's administrators read"
+    ),
+    database_url: str = typer.Option(
+        "", "--database-url", envvar="DATABASE_URL", help="Postgres URL (platform owner)"
+    ),
+) -> None:
+    """Reopen a suspended tenant. Jobs that waited run now; missed schedules are not made up."""
+    _change_status(slug, TENANT_ACTIVE, reason, database_url)
+
+
+def _change_status(slug: str, status: str, reason: str, database_url: str) -> None:
+    _validate_slug(slug)
+    if not reason.strip():
+        raise typer.BadParameter("--reason must not be empty")
+    url = resolve_database_url(database_url)
+    changed = asyncio.run(_status_flow(url, slug, status, reason.strip()))
+    typer.echo(f"tenant {slug!r} is {'now' if changed else 'already'} {status}")
+
+
+async def _status_flow(url: str, slug: str, status: str, reason: str) -> bool:
+    conn = await asyncpg.connect(url, connection_class=CheckedConnection)
+    try:
+        async with publishing_transaction(conn):
+            tenant_id = await _fetch_tenant_id(conn, slug)
+            if tenant_id is None:
+                raise typer.BadParameter(f"unknown tenant: {slug!r}")
+            return await set_tenant_status(conn, tenant_id, status, reason=reason)
+    finally:
+        await conn.close()
 
 
 async def _show_flow(url: str, slug: str) -> None:

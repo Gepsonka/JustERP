@@ -11,9 +11,10 @@ commit rolls both back, so the redelivered message carries the same
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import json
 import logging
-from collections.abc import Collection
+from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass
 from typing import Final
 from uuid import UUID
@@ -21,13 +22,14 @@ from uuid import UUID
 import asyncpg
 from erp_core import queue as job_queue
 from erp_core.data import NOW, In, update_where
-from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection, EngineConnection
+from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection, EngineConnection, cut_after
 from erp_core.outbox import OUTBOX_CHANNEL as PUBLISHED_OUTBOX_CHANNEL
 from erp_core.outbox import is_standard_event_type
 from erp_core.tables import OUTBOX
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_worker.database import CONNECT_SECONDS, Database, DatabaseAwayError, open_pool
 from erp_worker.realtime_hints import publish_hints_for_batch
 from erp_worker.shutdown import first_of
 
@@ -52,11 +54,14 @@ EVENTS_QUEUE: Final[str] = "events"
 DEFAULT_QUEUE: Final[str] = "default"
 #: Queue for slow work (imports, PDFs, month-end). Filled by job producers.
 LONG_QUEUE: Final[str] = "long"
-#: Reserved for outbound webhook deliveries (a later phase fills it).
+#: Queue for outbound webhook deliveries. The webhooks module fills it.
 WEBHOOKS_QUEUE: Final[str] = "webhooks"
 
 #: Every queue the dispatcher may send to.
 DISPATCH_QUEUES: Final[tuple[str, ...]] = (EVENTS_QUEUE, DEFAULT_QUEUE)
+
+#: So long one batch may take.
+BATCH_SECONDS: Final = 120.0
 
 #: The wake-up channel: the engine publishes on it after a transaction that
 #: wrote outbox rows commits (:func:`erp_core.outbox.publish_outbox`).
@@ -111,7 +116,8 @@ async def dispatch_batch(
     dispatchers never take the same row: claimed rows stay locked until
     this transaction commits (``SKIP LOCKED`` skips them elsewhere).
     ``tenant_ids`` scopes the batch to those tenants (targeted redelivery);
-    ``None`` dispatches every tenant.
+    ``None`` dispatches every tenant. The rows of a suspended tenant wait here
+    until it is reopened.
     """
     if batch_size < 1:
         raise ValueError(f"batch_size must be positive, got {batch_size}")
@@ -121,7 +127,8 @@ async def dispatch_batch(
             rows = await connection.fetch(
                 "SELECT id, tenant_id, event_type, entity_key, document_id, payload"
                 " FROM events.outbox"
-                " WHERE dispatched_at IS NULL"
+                " WHERE dispatched_at IS NULL AND tenant_id NOT IN"
+                " (SELECT id FROM core.tenant WHERE status = 'suspended')"
                 " ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
                 batch_size,
             )
@@ -130,6 +137,7 @@ async def dispatch_batch(
                 "SELECT id, tenant_id, event_type, entity_key, document_id, payload"
                 " FROM events.outbox"
                 " WHERE dispatched_at IS NULL AND tenant_id = ANY($2::uuid[])"
+                " AND tenant_id NOT IN (SELECT id FROM core.tenant WHERE status = 'suspended')"
                 " ORDER BY created_at, id LIMIT $1 FOR UPDATE SKIP LOCKED",
                 batch_size,
                 list(tenant_ids),
@@ -181,6 +189,7 @@ async def run_forever(
     *,
     stop_event: asyncio.Event,
     tenant_ids: Collection[UUID] | None = None,
+    database: Database | None = None,
 ) -> None:
     """Poll the outbox until ``stop_event`` is set.
 
@@ -188,23 +197,12 @@ async def run_forever(
     arrive; the poll interval is the fallback, so a missed notify only
     delays delivery. Each iteration runs on its own pooled connection.
     ``tenant_ids`` scopes every batch (targeted redelivery); ``None``
-    dispatches every tenant.
+    dispatches every tenant. While the ``database`` is away the loop waits.
     """
     resolved = settings or DispatcherSettings()
-    pool = await asyncpg.create_pool(
-        resolved.database_url.get_secret_value(),
-        min_size=1,
-        max_size=resolved.pool_max_size,
-        # Same pooler note as the engine (ARCHITECTURE.md §6.6).
-        statement_cache_size=0,
-        connection_class=CheckedConnection,
-    )
-    listener = await asyncpg.connect(
-        resolved.database_url.get_secret_value(), connection_class=CheckedConnection
-    )
-    wake = asyncio.Event()
-    try:
-        await listener.add_listener(OUTBOX_CHANNEL, lambda *args: wake.set())
+    link = (database or Database()).link("outbox dispatcher", stop_event)
+    dsn = resolved.database_url.get_secret_value()
+    async with open_pool(dsn, max_size=resolved.pool_max_size) as pool:
         logger.info(
             "outbox dispatcher started",
             extra={
@@ -213,26 +211,57 @@ async def run_forever(
             },
         )
         while not stop_event.is_set():
-            async with pool.acquire() as connection:
-                dispatched = await dispatch_batch(
-                    connection, batch_size=resolved.batch_size, tenant_ids=tenant_ids
-                )
-            if dispatched:
-                by_queue: dict[str, int] = {}
-                for event in dispatched:
-                    by_queue[event.queue] = by_queue.get(event.queue, 0) + 1
-                logger.info(
-                    "dispatched %d outbox event(s): %s",
-                    len(dispatched),
-                    ", ".join(f"{queue}={count}" for queue, count in sorted(by_queue.items())),
-                    extra={"dispatched": len(dispatched), "by_queue": by_queue},
-                )
-            if len(dispatched) >= resolved.batch_size:
-                continue  # backlog: drain before sleeping
-            wake.clear()
-            # A notify, the stop signal or the poll interval, whichever is first.
-            await first_of(wake.wait(), stop_event.wait(), seconds=resolved.poll_interval_seconds)
+            async with link.trying(), _woken_by_new_rows(dsn) as (listener, wake):
+                while not stop_event.is_set():
+                    if listener.is_closed():
+                        raise DatabaseAwayError("the listening connection was closed")
+                    dispatched = await _dispatch_one_batch(pool, resolved, tenant_ids)
+                    link.reached()
+                    if dispatched >= resolved.batch_size:
+                        continue  # backlog: drain before sleeping
+                    wake.clear()
+                    # A notify, the stop signal or the poll interval, whichever is first.
+                    await first_of(
+                        wake.wait(), stop_event.wait(), seconds=resolved.poll_interval_seconds
+                    )
+    logger.info("outbox dispatcher stopped")
+
+
+@contextlib.asynccontextmanager
+async def _woken_by_new_rows(
+    dsn: str,
+) -> AsyncIterator[tuple[asyncpg.Connection, asyncio.Event]]:
+    """A connection that listens for new outbox rows, and the event it sets."""
+    wake = asyncio.Event()
+    listener = await asyncpg.connect(
+        dsn, timeout=CONNECT_SECONDS, connection_class=CheckedConnection
+    )
+    try:
+        with cut_after(listener, CONNECT_SECONDS):
+            await listener.add_listener(OUTBOX_CHANNEL, lambda *args: wake.set())
+        listener.add_termination_listener(lambda *args: wake.set())
+        yield listener, wake
     finally:
-        await listener.close()
-        await pool.close()
-        logger.info("outbox dispatcher stopped")
+        with contextlib.suppress(OSError, asyncpg.InterfaceError, asyncpg.PostgresError):
+            await listener.close(timeout=CONNECT_SECONDS)
+
+
+async def _dispatch_one_batch(
+    pool: asyncpg.Pool, settings: DispatcherSettings, tenant_ids: Collection[UUID] | None
+) -> int:
+    async with pool.acquire(timeout=CONNECT_SECONDS) as connection:
+        with cut_after(connection, BATCH_SECONDS):
+            dispatched = await dispatch_batch(
+                connection, batch_size=settings.batch_size, tenant_ids=tenant_ids
+            )
+    if dispatched:
+        by_queue: dict[str, int] = {}
+        for event in dispatched:
+            by_queue[event.queue] = by_queue.get(event.queue, 0) + 1
+        logger.info(
+            "dispatched %d outbox event(s): %s",
+            len(dispatched),
+            ", ".join(f"{queue}={count}" for queue, count in sorted(by_queue.items())),
+            extra={"dispatched": len(dispatched), "by_queue": by_queue},
+        )
+    return len(dispatched)

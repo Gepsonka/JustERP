@@ -694,6 +694,115 @@ def test_create_asks_the_sidecar_the_option_names(
     asyncio.run(_tenant_id(admin_dsn, slug))
 
 
+@pytest.mark.usefixtures("installed", "no_test_directory")
+def test_show_asks_the_sidecar_the_option_names(
+    runner: CliRunner,
+    cli_env: dict[str, str],
+    janitor: list[str],
+    fake_sidecar: tuple[str, dict[str, str]],
+) -> None:
+    """Like ``create`` (issue #397): the environment names one that does not answer."""
+    url, _ = fake_sidecar
+    slug = _slug()
+    janitor.append(slug)
+    env = {**cli_env, "AUTH_INTERNAL_URL": "http://127.0.0.1:1", "AUTH_INTERNAL_SECRET": "fake"}
+    created = runner.invoke(
+        app,
+        [
+            *("tenant", "create", slug, "--admin-email", f"{slug}@example.com"),
+            *("--password-stdin", "--auth-internal-url", url),
+        ],
+        input="Test-pw-12345678\n",
+        env=env,
+    )
+    assert created.exit_code == 0, (created.output, created.exception)
+    shown = runner.invoke(app, ["tenant", "show", slug, "--auth-internal-url", url], env=env)
+    assert shown.exit_code == 0, (shown.output, shown.exception)
+    assert f"{slug}@example.com" in shown.output
+
+
+# --- Suspending and reopening (issue #397) ------------------------------------
+
+
+@pytest.fixture
+def bare_tenant(admin_dsn: str) -> Iterator[str]:
+    """A tenant with nobody in it: suspending needs no sign-in service."""
+    slug = _slug()
+
+    async def run(statement: str) -> None:
+        conn = await asyncpg.connect(admin_dsn)
+        try:
+            await conn.execute(statement, slug)
+        finally:
+            await conn.close()
+
+    asyncio.run(run("insert into core.tenant (name, slug) values ($1, $1)"))
+    try:
+        yield slug
+    finally:
+        asyncio.run(
+            run(
+                "delete from audit.change_log where tenant_id ="
+                " (select id from core.tenant where slug = $1)"
+            )
+        )
+        asyncio.run(run("delete from core.tenant where slug = $1"))
+
+
+async def _status_and_log(dsn: str, slug: str) -> tuple[str, list[tuple[str, dict[str, object]]]]:
+    conn = await asyncpg.connect(dsn)
+    try:
+        status = await conn.fetchval("select status from core.tenant where slug = $1", slug)
+        rows = await conn.fetch(
+            "select action, diff from audit.change_log where entity = 'core.tenant'"
+            " and document_id = (select id from core.tenant where slug = $1)"
+            " and action in ('suspend', 'resume') order by created_at, id",
+            slug,
+        )
+    finally:
+        await conn.close()
+    return status, [(row["action"], json.loads(row["diff"])) for row in rows]
+
+
+def test_suspend_and_resume_with_a_reason(
+    runner: CliRunner, cli_env: dict[str, str], bare_tenant: str, admin_dsn: str
+) -> None:
+    def invoke(command: str, *args: str) -> Result:
+        return runner.invoke(app, ["tenant", command, bare_tenant, *args], env=cli_env)
+
+    assert invoke("suspend").exit_code != 0
+    assert invoke("suspend", "--reason", "  ").exit_code != 0
+    assert asyncio.run(_status_and_log(admin_dsn, bare_tenant)) == ("active", [])
+
+    done = invoke("suspend", "--reason", "unpaid since May")
+    assert done.exit_code == 0, done.output
+    assert "now suspended" in done.output
+    again = invoke("suspend", "--reason", "twice")
+    assert again.exit_code == 0
+    assert "already suspended" in again.output
+    assert "suspended" in runner.invoke(app, ["tenant", "list"], env=cli_env).output
+    assert invoke("resume", "--reason", "paid").exit_code == 0
+
+    assert asyncio.run(_status_and_log(admin_dsn, bare_tenant)) == (
+        "active",
+        [
+            (
+                "suspend",
+                {"status": {"old": "active", "new": "suspended"}, "reason": "unpaid since May"},
+            ),
+            ("resume", {"status": {"old": "suspended", "new": "active"}, "reason": "paid"}),
+        ],
+    )
+
+
+def test_an_unknown_tenant_is_not_suspended(runner: CliRunner, cli_env: dict[str, str]) -> None:
+    result = runner.invoke(
+        app, ["tenant", "suspend", _slug(), "--reason", "typing error"], env=cli_env
+    )
+    assert result.exit_code != 0
+    assert "unknown tenant" in result.output
+
+
 # --- Service accounts (issue #412) -------------------------------------------
 
 

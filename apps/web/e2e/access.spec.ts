@@ -431,10 +431,10 @@ test.describe("access management", () => {
     await expect(page.getByRole("heading", { name: "Acme" })).toBeVisible();
     await page.getByRole("button", { name: "More actions" }).click();
     await page.getByRole("menuitem", { name: "Share…" }).click();
-    await page.getByLabel("Share with everyone in the tenant").click();
+    await page.getByLabel("Share with everyone in the company").click();
     await page.getByRole("button", { name: "Share", exact: true }).click();
     // Exact row text: the dialog label also contains "Everyone in the tenant".
-    await expect(page.getByText("Everyone in the tenant — read", { exact: true })).toBeVisible();
+    await expect(page.getByText("Everyone in the company — read", { exact: true })).toBeVisible();
   });
 
   test("mobile dark: roles and module profiles", async ({ page }) => {
