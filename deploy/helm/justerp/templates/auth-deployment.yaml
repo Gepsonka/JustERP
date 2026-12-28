@@ -80,20 +80,7 @@ spec:
               value: {{ printf "%s/auth" (include "justerp.publicUrl" .) | quote }}
             - name: JWT_AUD
               value: {{ .Values.auth.jwtAudience | quote }}
-            {{- with .Values.auth.smtp }}
-            {{- if .host }}
-            - name: JUSTERP_SMTP_HOST
-              value: {{ .host | quote }}
-            - name: JUSTERP_SMTP_PORT
-              value: {{ .port | quote }}
-            - name: JUSTERP_SMTP_USE_STARTTLS
-              value: {{ .useStartTls | quote }}
-            {{- if .fromAddress }}
-            - name: JUSTERP_SMTP_FROM_ADDRESS
-              value: {{ .fromAddress | quote }}
-            {{- end }}
-            {{- end }}
-            {{- end }}
+            {{- include "justerp.mailRelay" . | nindent 12 }}
           # AUTH_SECRET, AUTH_INTERNAL_SECRET (and optional SMTP credentials).
           envFrom:
             - secretRef:

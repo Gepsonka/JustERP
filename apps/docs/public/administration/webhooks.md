@@ -188,6 +188,10 @@ delay everybody's deliveries, though no other work.
 
 - Serve **HTTPS** with a valid certificate. Plain HTTP is refused
   everywhere except explicit development setups.
+- Be reachable under a public address. For a receiver in your own network, whoever
+  runs the server lists its host name in `JUSTERP_WEBHOOK_ALLOW_HOSTS`
+  (comma-separated; an address or a range such as `10.20.0.0/16` works too). Then
+  every administrator who can create a webhook can send to it.
 - Respond within 10 seconds, with the whole answer: a receiver that is still
   sending then counts as a timeout. Redirects are never followed.
 - Answer 2xx on success, 429 or 5xx to ask for a retry, anything else

@@ -1031,25 +1031,110 @@ async def _check_links(
     return checked, controlled
 
 
-async def _tenant_fingerprint(admin: asyncpg.Connection, tenant_id: UUID) -> list[str]:
-    """Every row tenant B owns in any tenant table, as text (change detector)."""
+#: Every row of one company: (table, key) to its columns, as text.
+_Fingerprint = dict[tuple[str, str], dict[str, str]]
+
+#: Columns whose values a failing test does not print.
+_SECRET = re.compile(r"secret|token|password|hash|private|credential|cipher|signature")
+
+
+async def _tenant_fingerprint(admin: asyncpg.Connection, tenant_id: UUID) -> _Fingerprint:
+    """Every row tenant B owns in any tenant table (change detector).
+
+    Each row by its key, never by the order it comes in: an ANALYZE between
+    two reads can change the plan, and with it the order of rows that did not
+    change.
+    """
     tables = await admin.fetch(
-        "SELECT c.table_schema, c.table_name FROM information_schema.columns c"
+        "SELECT format('%I.%I', c.table_schema, c.table_name) AS name,"
+        " (SELECT array_agg(a.attname::text ORDER BY a.attnum) FROM pg_index i"
+        "  JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = ANY(i.indkey)"
+        "  WHERE i.indisprimary"
+        "  AND i.indrelid = format('%I.%I', c.table_schema, c.table_name)::regclass) AS key"
+        " FROM information_schema.columns c"
         " JOIN information_schema.tables t ON t.table_schema = c.table_schema"
         " AND t.table_name = c.table_name AND t.table_type = 'BASE TABLE'"
         " WHERE c.column_name = 'tenant_id' AND c.table_schema NOT IN ('audit', 'events')"
         " AND c.table_schema NOT IN ('pg_catalog', 'information_schema')"
-        " ORDER BY 1, 2"
     )
-    snapshot: list[str] = []
-    for row in tables:
-        rows = await admin.fetch(
-            f'SELECT * FROM "{row["table_schema"]}"."{row["table_name"]}"'  # noqa: S608 catalogue identifiers
-            " WHERE tenant_id = $1 ORDER BY 1",
+    snapshot: _Fingerprint = {}
+    for table in tables:
+        for record in await admin.fetch(
+            f"SELECT * FROM {table['name']} WHERE tenant_id = $1",  # noqa: S608 catalogue identifiers
+            tenant_id,
+        ):
+            row = {column: repr(value) for column, value in record.items()}
+            # A table without a key: the whole row is one, counted when it repeats.
+            key = base = ", ".join(f"{c}={row[c]}" for c in table["key"] or sorted(row))
+            count = 1
+            while (table["name"], key) in snapshot:
+                count += 1
+                key = f"{base} #{count}"
+            snapshot[table["name"], key] = row
+    return snapshot
+
+
+def _changes(before: _Fingerprint, after: _Fingerprint) -> list[str]:
+    """What differs, one line per column of a changed row, or per row that came or went."""
+
+    def shown(column: str, value: str) -> str:
+        return "(not shown)" if _SECRET.search(column) else value[:300]
+
+    lines: list[str] = []
+    for table, key in sorted(before.keys() | after.keys()):
+        old, new = before.get((table, key)), after.get((table, key))
+        row = f"{table} ({key})"
+        if old is None or new is None:
+            columns = ", ".join(f"{c}={shown(c, v)}" for c, v in (old or new or {}).items())
+            lines.append(f"{row} {'added' if old is None else 'removed'}: {columns}")
+            continue
+        lines.extend(
+            f"{row} {column}: {shown(column, old.get(column, ''))} ->"
+            f" {shown(column, new.get(column, ''))}"
+            for column in sorted(old.keys() | new.keys())
+            if old.get(column) != new.get(column)
+        )
+    return lines
+
+
+async def test_the_change_detector_names_what_changed_and_no_mere_order() -> None:
+    admin = await asyncpg.connect(ADMIN_DSN)
+    member = await _make_member(admin, "detector")
+    tenant_id = member["tenant_id"]
+    try:
+        # A new version of a row goes behind the others: table order is not key order.
+        await admin.execute(
+            "UPDATE meta.tenant_module SET state = state WHERE tenant_id = $1"
+            " AND module = 'accounting'",
             tenant_id,
         )
-        snapshot.extend(f"{row['table_name']}:{sorted(dict(r).items())!s}" for r in rows)
-    return snapshot
+        await admin.execute("SET enable_seqscan = off")
+        before = await _tenant_fingerprint(admin, tenant_id)
+        # The same rows in another order, as after an ANALYZE: nothing changed.
+        await admin.execute("RESET enable_seqscan")
+        await admin.execute("SET enable_indexscan = off")
+        await admin.execute("SET enable_bitmapscan = off")
+        assert _changes(before, await _tenant_fingerprint(admin, tenant_id)) == []
+
+        await admin.execute(
+            "UPDATE meta.tenant_module SET state = 'disabled' WHERE tenant_id = $1"
+            " AND module = 'crm'",
+            tenant_id,
+        )
+        changed = _changes(before, await _tenant_fingerprint(admin, tenant_id))
+        state = [line for line in changed if " state: " in line]
+        assert len(state) == 1, changed
+        assert state[0].startswith("meta.tenant_module (")
+        assert "module='crm'" in state[0]
+        assert state[0].endswith("state: 'enabled' -> 'disabled'")
+        secret = _changes({("t", "id=1"): {"token_hash": "'a'"}}, {("t", "id=1"): {}})
+        assert secret == ["t (id=1) token_hash: (not shown) -> (not shown)"]
+    finally:
+        try:
+            await _cleanup(admin, [tenant_id])
+            await delete_identity_user(admin, member["user_id"])
+        finally:
+            await admin.close()
 
 
 async def test_every_entity_is_isolated_between_tenants(linked: dict[str, Any]) -> None:
@@ -1118,8 +1203,11 @@ async def test_every_write_by_id_is_isolated_between_tenants(
                 passed[kind] += attack.possible and controlled
                 if attack.possible and not controlled:
                     failed.append(f"{key}: {attack.action}")
-    if await _tenant_fingerprint(admin, linked["b"]["tenant_id"]) != before:
-        problems.append("tenant B's rows changed during the writes")
+    changed = _changes(before, await _tenant_fingerprint(admin, linked["b"]["tenant_id"]))
+    if changed:
+        problems.append(
+            "tenant B's rows changed during the writes:\n  " + "\n  ".join(changed[:60])
+        )
 
     assert not problems, "tenant isolation broken:\n" + "\n".join(problems)
     # The attacks must not go vacuous. A few entities refuse a write by rules of

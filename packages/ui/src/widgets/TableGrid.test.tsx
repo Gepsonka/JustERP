@@ -161,6 +161,51 @@ describe("entering rows with the keyboard", () => {
     expect(rows()).toEqual([{ qty: "12" }]);
   });
 
+  it("ticks a new row's box that starts ticked, and keeps what is emptied on purpose", async () => {
+    // A box has no empty state: unticked would say the opposite of what is stored.
+    const def: FieldDef = {
+      ...LINES,
+      options: {
+        fields: [
+          ...COLUMNS,
+          { name: "fragile", type: "check", label: "Fragile", default: true },
+          { name: "colour", type: "data", label: "Colour", default: "Green" },
+        ],
+      },
+    };
+    const { user, onRows, rows } = setup([], { def, viewColumns: [] });
+    expect(cell("Fragile", 1)).toBeChecked();
+    expect(cell("Colour", 1)).toHaveValue("Green");
+    expect(onRows).not.toHaveBeenCalled();
+    await user.type(cell("Remark", 1), "x");
+    expect(rows()).toEqual([{ fragile: true, colour: "Green", remark: "x" }]);
+    await user.click(cell("Fragile", 1));
+    await user.clear(cell("Colour", 1));
+    expect(rows()).toEqual([{ fragile: false, colour: null, remark: "x" }]);
+  });
+
+  it("scrolls a cell the keyboard reaches clear of the row actions, but not a clicked one", async () => {
+    // jsdom lays nothing out: what is asked for is all there is to see.
+    const scrolled: Element[] = [];
+    const before = Element.prototype.scrollIntoView;
+    Element.prototype.scrollIntoView = function (this: Element) {
+      scrolled.push(this);
+    };
+    try {
+      const { user } = setup([DESK, CHAIR]);
+      await user.click(cell("Quantity", 1));
+      await user.keyboard("1");
+      // Only Tab moves the table: typing does not, and neither does a click.
+      expect(scrolled).toEqual([]);
+      await user.tab();
+      expect(scrolled.at(-1)).toBe(cell("Rate", 1));
+      await user.keyboard("{Enter}");
+      expect(scrolled.at(-1)).toBe(cell("Rate", 2));
+    } finally {
+      Element.prototype.scrollIntoView = before;
+    }
+  });
+
   it("goes down a row with Enter, up with Shift+Enter, and starts one row only", async () => {
     const { user, onRows } = setup([DESK, CHAIR]);
     await user.click(cell("Quantity", 1));

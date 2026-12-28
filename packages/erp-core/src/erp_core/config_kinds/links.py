@@ -94,15 +94,24 @@ async def check_links(
         tenant_id=ctx.tenant_id,
         user_id=ctx.actor or UUID(int=0),
     )
-    try:
-        await engine_backend().check_links(
-            engine,
-            compiled,
-            values,
-            existing=existing,
-            emptied=frozenset(name for name, value in values.items() if value is None),
-            person=ctx.caller is not None,
-        )
-    except (errors.ValidationError, errors.PermissionDenied) as exc:
-        field_errors = getattr(exc, "field_errors", None)
-        raise errors.ValidationError(f"{source}: {exc}", field_errors=field_errors) from exc
+    # One value at a time, so that every bad one is named and not only the first.
+    # A link whose kind is another value finds it in ``after``.
+    after = {**(existing or {}), **values}
+    refused: list[str] = []
+    field_errors: list[dict[str, str]] = []
+    for name, value in values.items():
+        try:
+            await engine_backend().check_links(
+                engine,
+                compiled,
+                {name: value},
+                existing=after,
+                emptied=frozenset((name,)) if value is None else frozenset(),
+                person=ctx.caller is not None,
+            )
+        except (errors.ValidationError, errors.PermissionDenied) as exc:
+            if str(exc) not in refused:
+                refused.append(str(exc))
+                field_errors.extend(getattr(exc, "field_errors", None) or [])
+    if refused:
+        raise errors.ValidationError(f"{source}: {'; '.join(refused)}", field_errors=field_errors)

@@ -30,8 +30,8 @@ from erp_core.sdk import (
     audit_table,
     delete,
     delete_where,
+    enqueue_job,
     insert,
-    queue_send,
     register_document_rules,
     update,
     update_where,
@@ -299,12 +299,9 @@ async def queue_print(connection: Any, handler: str, *, print_id: UUID, tenant_i
     On the ``long`` queue: there a print waits for its own company's prints of
     the same kind, and for nobody else's work.
     """
-    body = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": {"args": [str(print_id)]},
-    }
-    await queue_send(connection, PRINT_QUEUE, body)
+    await enqueue_job(
+        connection, queue=PRINT_QUEUE, handler=handler, tenant_id=tenant_id, args=[str(print_id)]
+    )
 
 
 class PrintStoppedError(Exception):

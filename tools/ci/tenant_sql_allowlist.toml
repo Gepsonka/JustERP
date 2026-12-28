@@ -47,7 +47,7 @@ findings = 2
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
-scope = "send"
+scope = "_insert"
 reason = "Job queue tables (queue.q_<name>) are global transport, not tenant tables: the table name comes from a checked queue name, and each message carries its own tenant_id for the handler's scoped transaction."
 findings = 1
 

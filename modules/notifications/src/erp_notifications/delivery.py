@@ -37,7 +37,7 @@ from erp_core.sdk import NOW, In, Increment, Lt, NowMinus, delete_where, update
 
 from erp_notifications import service as notify_service
 from erp_notifications.config import get_smtp_settings
-from erp_notifications.queue import enqueue_email_job
+from erp_notifications.queue import SEND_JOB, queue_email
 
 logger = logging.getLogger(__name__)
 
@@ -60,8 +60,6 @@ __all__ = [
     "should_retry_smtp",
 ]
 
-#: ``@job`` performing one email send attempt.
-SEND_JOB: Final[str] = "notifications.send_email"
 #: Total attempts per email (first try + retries) before ``dead``.
 MAX_ATTEMPTS: Final[int] = 6
 #: Full-jitter delay ceilings between attempts (seconds), attempt ``n``
@@ -226,14 +224,8 @@ async def _record_failure(
         error=safe_error,
         next_attempt_at=datetime.now(UTC) + timedelta(seconds=delay),
     )
-    await enqueue_email_job(
-        connection,
-        queue="default",
-        handler=SEND_JOB,
-        tenant_id=ctx.tenant_id,
-        payload={"args": [str(email_id)]},
-        event_id=None,
-        delay_seconds=int(delay),
+    await queue_email(
+        connection, tenant_id=ctx.tenant_id, email_id=email_id, delay_seconds=int(delay)
     )
 
 

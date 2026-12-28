@@ -65,6 +65,8 @@ class S3Settings:
     secret_key: str = field(repr=False)
     bucket: str
     region: str = "us-east-1"
+    #: Where browsers reach the store, when that is not ``endpoint_url``.
+    public_url: str = ""
 
 
 def s3_settings_from_env() -> S3Settings:
@@ -75,6 +77,7 @@ def s3_settings_from_env() -> S3Settings:
         secret_key=os.environ.get("S3_SECRET_KEY", "").strip(),
         bucket=os.environ.get("S3_BUCKET", "").strip(),
         region=os.environ.get("S3_REGION", "us-east-1").strip() or "us-east-1",
+        public_url=os.environ.get("S3_PUBLIC_URL", "").strip(),
     )
 
 
@@ -89,6 +92,10 @@ def get_s3_client(settings: S3Settings, *, timeout_seconds: float | None = None)
     With ``timeout_seconds`` a call that gets no answer for that long fails and
     is not repeated: for a caller that has its own retries. boto3 would
     otherwise try for minutes.
+
+    It signs links for ``settings.public_url``: a browser can't look up the
+    name that the server's network has for the storage, and the signature
+    covers the address, so it can't be exchanged afterwards.
 
     boto3 clients are safe to share between threads; sessions and the making
     of a client are not, hence the lock.
@@ -130,6 +137,9 @@ def _new_s3_client(settings: S3Settings, timeout_seconds: float | None) -> tuple
             )
         )
     client = session.client("s3", endpoint_url=settings.endpoint_url, config=config)
+    if settings.public_url:
+        links = session.client("s3", endpoint_url=settings.public_url, config=config)
+        client.generate_presigned_url = links.generate_presigned_url
     return client, has_credentials
 
 

@@ -174,6 +174,28 @@ describe("TableWidget on a phone", () => {
     expect(onRows).toHaveBeenLastCalledWith([BOLT, { qty: "3", discount: "5" }]);
   });
 
+  it("ticks the box of a new row in the sheet when it starts ticked", async () => {
+    const def: FieldDef = {
+      ...LINES,
+      options: {
+        fields: [
+          ...(LINES.options?.fields ?? []),
+          { name: "fragile", type: "check", label: "Fragile", default: true },
+        ],
+      },
+    };
+    const onRows = vi.fn();
+    const user = userEvent.setup();
+    render(<Harness initial={[BOLT]} onRows={onRows} def={def} />);
+
+    await user.click(screen.getByRole("button", { name: "Add row" }));
+    expect(await screen.findByRole("checkbox", { name: /Fragile/ })).toBeChecked();
+    // Unticked on purpose, it stays unticked and the row counts.
+    await user.click(screen.getByRole("checkbox", { name: /Fragile/ }));
+    await user.click(screen.getByRole("button", { name: "Done" }));
+    expect(onRows).toHaveBeenLastCalledWith([BOLT, { fragile: false }]);
+  });
+
   it("moves rows without losing their identity and announces it", async () => {
     const onRows = vi.fn();
     const user = userEvent.setup();
