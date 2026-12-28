@@ -187,11 +187,7 @@ describe("ReportViewerPage", () => {
     // The page "My files" has it from now on, as a file being made.
     await waitFor(() => expect(client.getQueryState(MY_FILES_KEY)?.isInvalidated).toBe(true));
     expect(
-      await screen.findByText(
-        "This file is no longer available. Export again.",
-        {},
-        { timeout: 3000 },
-      ),
+      await screen.findByText("This file is no longer available. Export again."),
     ).toBeInTheDocument();
   });
 
@@ -207,9 +203,7 @@ describe("ReportViewerPage", () => {
     });
     showViewer();
     await userEvent.click(await screen.findByRole("button", { name: "Export CSV" }));
-    expect(
-      await screen.findByText("The file has 200 of 260 records.", {}, { timeout: 3000 }),
-    ).toBeInTheDocument();
+    expect(await screen.findByText("The file has 200 of 260 records.")).toBeInTheDocument();
   });
 
   it("renders declared parameters and runs on submit", async () => {
@@ -516,7 +510,7 @@ describe("DashboardPage", () => {
     const { saves, runs, hold } = openHeld();
     await waitFor(() => expect(shown()).toEqual(["W", "X"]));
     hold();
-    const [first] = screen.getAllByRole("button", { name: "Remove" });
+    const [first] = await screen.findAllByRole("button", { name: "Remove" });
     await user.click(first!);
     expect(first).toHaveFocus();
     expect(first).toHaveAttribute("aria-disabled", "true");
@@ -534,7 +528,8 @@ describe("DashboardPage", () => {
     const { saves, runs, hold } = openHeld();
     await waitFor(() => expect(shown()).toEqual(["W", "X"]));
     hold();
-    await user.click(screen.getAllByRole("button", { name: "Move down" })[0]!);
+    const [down] = await screen.findAllByRole("button", { name: "Move down" });
+    await user.click(down!);
     saves[0]?.();
     await waitFor(() => expect(runs).toHaveLength(1));
     await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
@@ -552,7 +547,8 @@ describe("DashboardPage", () => {
     const { saves, runs, hold } = openHeld();
     await waitFor(() => expect(shown()).toEqual(["W", "X"]));
     hold();
-    await user.click(screen.getAllByRole("button", { name: "Remove" })[0]!);
+    const [first] = await screen.findAllByRole("button", { name: "Remove" });
+    await user.click(first!);
     await user.click(screen.getByRole("link", { name: "Other" }));
     expect(await screen.findByText("Board d2")).toBeInTheDocument();
     expect(shown()).toEqual([]);

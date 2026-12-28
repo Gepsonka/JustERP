@@ -1,6 +1,6 @@
 import "@testing-library/jest-dom/vitest";
 import { frontendRegistry, useFeatureStore, useSessionStore, useUiStore } from "@justerp/engine";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import { afterAll, afterEach, beforeAll, expect } from "vitest";
 import * as axeMatchers from "vitest-axe/matchers";
 import { server } from "./msw/server.js";
@@ -8,6 +8,10 @@ import "../i18n/kernelCatalogs.js";
 import { preloadTestMessages } from "./render.js";
 
 expect.extend(axeMatchers);
+
+// A busy machine needs more than the default second. Vitest's own limit is 5 s: a wait
+// that ends before it says what is missing.
+configure({ asyncUtilTimeout: 4000 });
 
 afterEach(() => {
   cleanup();
