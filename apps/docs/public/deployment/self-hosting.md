@@ -239,6 +239,11 @@ files and the Helm chart use port 8004 inside the container:
 | `/health` | the worker runs                                                |
 | `/ready`  | the worker runs and has the database; otherwise it answers 503 |
 
+The worker logs the first answer of `/ready` and every change of it: `/ready answers
+503:` comes with the reason. If a container is unhealthy and its worker logged no answer
+at all, the health check itself doesn't get to ask. In a Compose file of your own, write
+the check as `CMD-SHELL`: Podman 4 splits the arguments of a list at their spaces.
+
 Keep the port private. Alert on `/ready`, but don't restart the worker because
 of it.
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -797,12 +798,22 @@ def test_compose_checks_and_restarts_the_worker() -> None:
     dev = yaml.safe_load((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
     for worker in (services["worker"], dev["services"]["worker"]):
         port = worker["environment"]["WORKER_HEALTH_PORT"]
-        command = worker["healthcheck"]["test"]
-        assert command[:3] == ["CMD", "python", "-c"]
-        assert f"http://127.0.0.1:{port}/ready" in command[3]
-        compile(command[3], "healthcheck", "exec")
+        kind, command = worker["healthcheck"]["test"]
+        assert kind == "CMD-SHELL"
+        python, option, program = shlex.split(command)
+        assert (python, option) == ("python", "-c")
+        assert f"http://127.0.0.1:{port}/ready" in program
+        compile(program, "healthcheck", "exec")
         assert worker["restart"] == "on-failure"
         assert "ports" not in worker
+
+
+def test_no_generated_health_check_is_a_list_that_podman_would_split() -> None:
+    """Podman 4 splits the arguments of a list at their spaces."""
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    for name, service in yaml.safe_load(text)["services"].items():
+        kind, *arguments = service.get("healthcheck", {}).get("test", ["NONE"])
+        assert kind != "CMD" or not any(" " in argument for argument in arguments), name
 
 
 def test_compose_passes_the_limits_of_heavy_work_on() -> None:
