@@ -206,7 +206,7 @@ async def test_validate_document_runs_the_pre_insert_checks(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     compiled, spec = (
-        object(),
+        SimpleNamespace(fields=[]),
         SimpleNamespace(
             writable={"a"},
             not_null=frozenset(),
