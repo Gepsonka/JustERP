@@ -30,9 +30,9 @@ only). The dialog has four tabs:
 Fill in the form:
 
 - **Label** — the display name, up to 120 characters (for example
-  `Loyalty tier`). The internal **name** is derived from it automatically
-  (lowercase letters, digits, underscores) and stays editable until you
-  change it by hand. The name can never be changed after creation.
+  `Loyalty tier`). The internal **name** follows it (lowercase letters, digits,
+  underscores) until you type one yourself, for example where the label has
+  accents. The name can never be changed after creation.
 - **Type** — one of `data` (short text), `text` (long text), `int`
   (whole number), `decimal`, `check` (yes/no), `date`, or `select` (a
   fixed list of options). The type can never be changed after creation.

@@ -19,7 +19,7 @@ import {
   Switch,
   Textarea,
 } from "@justerp/ui";
-import { useEffect, useState, type JSX } from "react";
+import { useEffect, useRef, useState, type ChangeEvent, type JSX } from "react";
 import { useForm } from "react-hook-form";
 import { z } from "zod";
 import { DefaultInput, defaultFromText, defaultProblem } from "./CustomFieldDefault.js";
@@ -208,6 +208,7 @@ export function CustomFieldForm({
     register,
     handleSubmit,
     setValue,
+    getValues,
     setError,
     clearErrors,
     watch,
@@ -222,14 +223,16 @@ export function CustomFieldForm({
   // Orders made from a quotation and the like fill no field of yours.
   const warnsNoDefault = ofRows && watch("required") && watch("defaultText") === "";
 
-  // Keep the name derived from the label only until the user edits it.
+  // The name follows the label until somebody types one: it is permanent once saved.
+  const nameTyped = useRef(false);
   useEffect(() => {
-    if (editing !== null) return;
-    setValue("name", deriveFieldName(label), { shouldValidate: name !== "" });
-  }, [label, editing, name, setValue]);
+    if (editing !== null || nameTyped.current) return;
+    setValue("name", deriveFieldName(label), { shouldValidate: getValues("name") !== "" });
+  }, [label, editing, getValues, setValue]);
 
   // Reset when switching between add and edit targets.
   useEffect(() => {
+    nameTyped.current = false;
     reset(initialValues(editing, language));
   }, [editing, language, reset]);
 
@@ -259,9 +262,8 @@ export function CustomFieldForm({
   function submitWithServerErrors(event: React.SyntheticEvent): void {
     event.preventDefault();
     const refused = handleSubmit(submit, (invalid) => {
-      if (invalid.defaultText && !invalid.label && !invalid.name && !invalid.optionsText) {
-        focusDefault();
-      }
+      // The form focuses the first of its own fields with an error after this.
+      if (invalid.defaultText) focusDefault();
     });
     void refused().catch((caught: unknown) => {
       if (!(caught instanceof ApiError)) {
@@ -324,7 +326,12 @@ export function CustomFieldForm({
             autoComplete="off"
             placeholder={t("custom.fields.name_placeholder")}
             disabled={editing !== null}
-            {...register("name")}
+            {...register("name", {
+              onChange: (event: ChangeEvent<HTMLInputElement>) => {
+                // Emptied, it follows the label again.
+                nameTyped.current = event.target.value !== "";
+              },
+            })}
             aria-invalid={errors.name !== undefined}
             aria-describedby="custom-name-hint"
           />

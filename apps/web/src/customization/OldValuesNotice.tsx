@@ -95,7 +95,9 @@ export function OldValuesNotice({
       >
         {message}
       </p>
-      {back && type === "select" && <p className="text-sm">{t("custom.old_values.options")}</p>}
+      {back && type === "select" && (
+        <p className="text-sm">{t(counted("custom.old_values.options"))}</p>
+      )}
       {back && old.personal_data && <p className="text-sm">{t("custom.old_values.personal")}</p>}
       <Button
         ref={opener}

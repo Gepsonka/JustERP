@@ -194,6 +194,8 @@ describe("entering rows with the keyboard", () => {
     try {
       const { user } = setup([DESK, CHAIR]);
       await user.click(cell("Quantity", 1));
+      await user.keyboard("1");
+      // Only Tab moves the table: typing does not, and neither does a click.
       expect(scrolled).toEqual([]);
       await user.tab();
       expect(scrolled.at(-1)).toBe(cell("Rate", 1));

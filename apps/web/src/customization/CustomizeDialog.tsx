@@ -289,7 +289,11 @@ export function CustomizeDialog({
             )}
             {stored.isLoading && (
               <p role="status" className="text-sm text-muted-foreground">
-                {t("custom.dialog.deactivate_counting")}
+                {t(
+                  ofRows
+                    ? "custom.dialog.deactivate_counting_rows"
+                    : "custom.dialog.deactivate_counting",
+                )}
               </p>
             )}
           </AlertDialogHeader>

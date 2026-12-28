@@ -6,7 +6,7 @@ import {
 } from "@justerp/engine";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { http, HttpResponse } from "msw";
+import { delay, http, HttpResponse } from "msw";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { noContent } from "../test/msw/noContent.js";
 import { server } from "../test/msw/server.js";
@@ -171,6 +171,37 @@ describe("CustomizeDialog", () => {
       ).toBe(true),
     );
     expect(await screen.findByRole("tab", { name: /Fields \(1\)/ })).toBeVisible();
+  });
+
+  it("keeps a typed field name, and follows the label again once it is emptied", async () => {
+    const user = userEvent.setup();
+    const { posted } = useFieldBackend();
+    renderWithProviders(
+      <CustomizeDialog
+        entity={ENTITY}
+        entityLabel="Customer"
+        open
+        onOpenChange={() => undefined}
+      />,
+    );
+    const label = screen.getByLabelText("Label");
+    const name = screen.getByLabelText("Field name");
+
+    await user.type(label, "Súly");
+    expect(name).toHaveValue("s_ly");
+    await user.clear(name);
+    expect(name).toHaveValue("");
+    await user.type(label, "a");
+    expect(name).toHaveValue("s_lya");
+
+    await user.clear(name);
+    await user.type(name, "weight");
+    expect(name).toHaveValue("weight");
+    await user.type(label, " (kg)");
+    expect(name).toHaveValue("weight");
+    await user.click(screen.getByRole("button", { name: "Add field" }));
+    await waitFor(() => expect(posted).toHaveLength(1));
+    expect(posted[0]).toMatchObject({ name: "weight", label: "Súlya (kg)" });
   });
 
   it("maps duplicate-name errors onto the name control", async () => {
@@ -566,10 +597,13 @@ describe("fields of rows", () => {
     useTables([table("lines", "Lines", "test.Line")]);
     renderDialog();
     expect(screen.getByRole("dialog")).toHaveTextContent("appear in the form, list, and filters");
+    const warning = /Without a default, the documents the application makes itself/;
+    // A document's own field: the form asks for it, so there is nothing to warn about.
+    await user.click(screen.getByRole("switch", { name: "Required" }));
+    expect(screen.queryByText(warning)).toBeNull();
     await ofRows(user);
     expect(screen.getByRole("dialog")).toHaveTextContent("appear as columns of the table");
 
-    const warning = /Without a default, the documents the application makes itself/;
     const required = screen.getByRole("switch", { name: "Required" });
     expect(screen.queryByText(warning)).toBeNull();
     await user.click(required);
@@ -599,6 +633,31 @@ describe("fields of rows", () => {
     expect(await screen.findByText(/^2 rows still have a value/)).toBeVisible();
     await user.click(screen.getByRole("button", { name: "Clear the old values" }));
     expect(await screen.findByRole("alertdialog")).toHaveTextContent("2 rows lose their value");
+  });
+
+  it("speaks of rows while it counts them, and of rows that keep an old value", async () => {
+    const user = userEvent.setup();
+    useFieldBackend([zone], {
+      records: 2,
+      deleted_type: "select",
+      clearing: false,
+      personal_data: false,
+    });
+    useTables([table("lines", "Lines", "test.Line")]);
+    renderDialog();
+    await ofRows(user);
+    await user.type(screen.getByLabelText("Label"), "Zone");
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "select" }));
+    expect(await screen.findByText(/Those rows keep their old value/)).toBeVisible();
+
+    server.use(
+      http.get("/api/v1/meta/:entity/custom-fields/:name/values", () => delay("infinite")),
+    );
+    await user.click(screen.getByRole("tab", { name: /Fields \(/ }));
+    await user.click(await screen.findByRole("button", { name: "Deactivate loyalty_tier" }));
+    const confirm = await screen.findByRole("alertdialog");
+    expect(await within(confirm).findByRole("status")).toHaveTextContent("Counting the rows");
   });
 
   it("starts over when another owner is chosen", async () => {
@@ -783,6 +842,19 @@ describe("the default of a field", () => {
     await add(user);
     await waitFor(() => expect(input()).toHaveFocus());
     expect(new Set(input().getAttribute("aria-describedby")?.split(" ")).size).toBe(2);
+  });
+
+  it("leaves the focus on an earlier field that is wrong too", async () => {
+    const user = userEvent.setup();
+    useFieldBackend();
+    useTables([]);
+    renderDialog();
+    await user.click(screen.getByRole("combobox", { name: "Type" }));
+    await user.click(await screen.findByRole("option", { name: "int" }));
+    await user.type(input(), "3.5");
+    await add(user);
+    expect(await screen.findByText("Enter a whole number.")).toBeVisible();
+    await waitFor(() => expect(screen.getByLabelText("Label")).toHaveFocus());
   });
 
   it("of a decimal field is edited with the language's decimal sign", async () => {
