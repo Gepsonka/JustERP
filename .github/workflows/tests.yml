@@ -149,6 +149,10 @@ jobs:
           uv run pytest -q apps/api/tests/test_dependency_scope.py
           packages/erp-core/tests/test_connection_class.py
           packages/erp-core/tests/test_table_definitions.py
+      # Issue #608: a setting that a module reads but doesn't list in its
+      # module.yaml reaches no installation. Here for the same reason as above.
+      - name: settings of the modules (each in its module.yaml, all passed on)
+        run: uv run pytest tools/erp-cli/tests/test_module_settings.py -q
       - name: static tenant-scope proof of every SQL literal
         run: uv run python tools/ci/check_tenant_sql.py
       - name: guard self-tests
