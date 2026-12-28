@@ -17,6 +17,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import TYPE_CHECKING, Any
 
+from erp_core.data.pages import PagePart, page_sql
 from erp_core.sdk.backend import AmountCurrency, ReadSpec, SortPlan, WriteSpec, engine_backend
 
 if TYPE_CHECKING:
@@ -31,6 +32,7 @@ if TYPE_CHECKING:
 __all__ = [
     "OTHER_KEY",
     "AmountCurrency",
+    "PagePart",
     "aggregate_sql",
     "amount_currency",
     "check_identifier",
@@ -39,6 +41,7 @@ __all__ = [
     "filter_fields",
     "link_labels",
     "offset_placeholders",
+    "page_sql",
     "places_sql",
     "qualified",
     "read_spec",

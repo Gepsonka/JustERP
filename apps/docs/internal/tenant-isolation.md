@@ -233,7 +233,7 @@ sidecar's internal API (`erp_core.identity`).
 entity as well as the tenant (`entity_id = $2`), or read from
 `CompiledEntity.from_sql()`, which does. The runtime guard refuses any other in every
 mode but `off`: a record read under another entity would be shown with that one's
-rights.
+rights. The names of the partitions and the names without the schema count as the tables.
 
 ## Tests
 

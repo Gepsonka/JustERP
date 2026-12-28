@@ -12,6 +12,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.cursors import cursor_error, cursor_value, decode_cursor, encode_cursor
+from erp_core.data.pages import page_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import (
     FieldType,
@@ -469,6 +470,7 @@ async def list_documents(
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
+    parts = sort.parts()
     if cursor is not None:
         last_value, last_id = _decode_cursor(
             cursor, column=sort.key, direction=sort.direction, fieldtype=sort.fieldtype
@@ -507,7 +509,9 @@ async def list_documents(
             params.append(last_id)
             id_pos = len(params)
             quoted = f'"{sort.column}"'
-            if last_value is None:
+            if sort.filled_first:
+                parts = sort.parts((None if last_value is None else value_sql, f"${id_pos}"))
+            elif last_value is None:
                 clauses.append(f'({quoted} IS NULL AND "id" > ${id_pos})')
             elif not sort.nullable:
                 # The first condition alone lets the index start at the cursor.
@@ -531,10 +535,15 @@ async def list_documents(
     order_clause = _offset_placeholders(sort.order_sql, len(params))
     params.extend(sort.expr_params)
     rows = await engine.tx.connection.fetch(
-        f"SELECT {select_list} FROM {_qualified(bundle)}"
-        f" WHERE {' AND '.join(clauses)}"
-        f" ORDER BY {order_clause}"
-        f" LIMIT ${limit_pos}",
+        page_sql(
+            columns=select_list,
+            source=_qualified(bundle),
+            name=bundle.table,
+            where=clauses,
+            parts=parts,
+            order_sql=order_clause,
+            limit=f"${limit_pos}",
+        ),
         *params,
     )
     overflow = len(rows) > limit

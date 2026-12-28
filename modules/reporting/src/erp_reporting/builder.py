@@ -28,6 +28,7 @@ line per currency. The limits and "Other" go on counting groups.
 from __future__ import annotations
 
 import json
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal, InvalidOperation
@@ -40,6 +41,7 @@ from erp_core.sdk.language import choice_labels
 from erp_core.sdk.query import (
     OTHER_KEY,
     AmountCurrency,
+    PagePart,
     aggregate_sql,
     amount_currency,
     check_identifier,
@@ -47,6 +49,7 @@ from erp_core.sdk.query import (
     filter_fields,
     link_labels,
     offset_placeholders,
+    page_sql,
     places_sql,
     qualified,
     read_spec,
@@ -316,10 +319,12 @@ async def _run_table(
         params.extend(value_params)
         linked[alias] = name
 
-    order_clause, currency = await _order(engine, bundle, grants, cleaned["sort"], params)
+    order_clause, currency, parts = await _order(engine, bundle, grants, cleaned["sort"], params)
+    sorted_by = str(cleaned["sort"]).strip().removeprefix("-")
+    if parts and sorted_by not in select_names:  # they are put in order together, by its value
+        select_list += f', "{check_identifier("column", sorted_by)}"'
     names = list(cleaned["fields"])
     if currency is not None and currency.field not in names:
-        sorted_by = cleaned["sort"].removeprefix("-")
         select_list += f', {bound(currency, params)[0]} AS "_ccy"'
         params.extend(currency.params)
         linked["_ccy"] = _unused(heading(currency), names)
@@ -327,10 +332,15 @@ async def _run_table(
         names.insert(place, linked["_ccy"])
     params.append(cleaned["limit"] + 1)
     rows = await engine.tx.connection.fetch(
-        f'SELECT {select_list} FROM {qualified(bundle)} AS "_base"'
-        f""" WHERE "_base".tenant_id = $1 AND {" AND ".join(clauses)}"""
-        f" ORDER BY {order_clause}"
-        f" LIMIT ${len(params)}",
+        page_sql(
+            columns=select_list,
+            source=f'{qualified(bundle)} AS "_base"',
+            name="_base",
+            where=['"_base".tenant_id = $1', *clauses],
+            parts=parts,
+            order_sql=order_clause,
+            limit=f"${len(params)}",
+        ),
         *params,
     )
     overflow = len(rows) > cleaned["limit"]
@@ -384,8 +394,8 @@ async def _order(
     grants: PermissionBundle,
     order_by: str | None,
     params: list[Any],
-) -> tuple[str, AmountCurrency | None]:
-    """The order of a table, whose values it adds to ``params``.
+) -> tuple[str, AmountCurrency | None, Sequence[PagePart]]:
+    """The order of a table, whose values it adds to ``params``, and the parts to read it in.
 
     5 EUR is neither more nor less than 1000 HUF, so amounts are sorted within
     their currency. It is returned to be shown, or nobody would understand the
@@ -396,13 +406,13 @@ async def _order(
     order = offset_placeholders(sort.order_sql, len(params))
     params.extend(sort.expr_params)
     if order_by is None:
-        return order, None
+        return order, None, sort.parts()
     name = order_by.strip().removeprefix("-") if sort.is_dot else str(sort.column)
     currency = await amount_currency(engine, bundle=bundle, grants=grants, name=name)
     if currency is None or currency.kind != "field":
-        return order, None
+        return order, None, sort.parts()
     sql, params[:] = bound(currency, params)
-    return f"{sql} ASC NULLS LAST, {order}", None if sort.is_dot else currency
+    return f"{sql} ASC NULLS LAST, {order}", None if sort.is_dot else currency, ()
 
 
 async def _numeric_columns(engine: EngineHandle, bundle: ReadSpec, names: list[str]) -> set[str]:

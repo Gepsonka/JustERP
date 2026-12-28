@@ -73,26 +73,40 @@ A record that something links to cannot be deleted.
   `PUT /api/v1/entity-definitions/access`. A [service account](service-accounts.md) needs
   a scope on `custom.entities`.
 - **Seeing the records:** only administrators, until the definition's `permissions`
-  name other roles. After the first apply only an administrator can change them, and
-  the permission level of a field.
+  name other roles. After the first apply only an administrator can change what decides
+  who sees what: the permissions, `people_only`, the permission level of a field,
+  `ignore_user_permissions` of a link, and a series that shows a field with a permission level.
+  A service account never counts as an administrator here.
 
 ## Changing one that is in use
 
 `PUT /api/v1/entity-definitions/{key}` saves a new draft beside the version in use.
 New fields, texts and options that fit all records can be applied at any time.
 What the records would not survive waits until there are none: removing a field,
-another type, making a field required or unique, fewer choices. The check says so.
+another type or target, making a field required or unique, fewer choices, a shorter length,
+another currency field. The check says so. Somebody who saves a record in the
+moment of an apply gets a 409 and saves again.
 
-`GET /api/v1/entity-definitions/{key}/versions` lists what was in use, and
+`GET /api/v1/entity-definitions/{key}/versions` lists what was in use,
+`GET /api/v1/entity-definitions/{key}/versions/{version}` shows one of them, and
 `POST /api/v1/entity-definitions/{key}/restore` makes an old version the draft again.
+
+## Numbers
+
+Without a `naming` the records are called `VEHICLE_00001`, `VEHICLE_00002` and so on.
+A series of your own must not be able to count together with that of another
+record type of the company; the check names the other one.
 
 ## Limits
 
+- A company can make 200 entities, a definition can have 200,000 characters and a
+  field 500 choices. Whoever runs the installation can change that.
 - An entity has at most three `unique` fields.
 - Lists filter and sort fast by up to 8 texts, 6 numbers, 4 dates, 2 points in time and
   8 links. More work too, but slower; the check names them. After a change, a field is
   slower until the system has prepared the existing records.
 - A text that lists use holds at most 500 characters.
 - Not possible yet: deleting an entity, approval steps, labels, webhooks, and the exports
-  and the anonymization of [personal data](../administration/compliance.md).
+  and the anonymization of [personal data](../administration/compliance.md). Those name
+  the entities they leave out: look through these by hand.
 - The messages of the check are in English only.

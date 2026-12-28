@@ -8,7 +8,9 @@ from typing import Any
 from uuid import UUID
 
 from erp_core import errors
+from erp_core.custom_entities.source import filled_first
 from erp_core.custom_values import custom_value_sql
+from erp_core.data.pages import PagePart
 from erp_core.engine import EngineHandle
 from erp_core.filters import (
     MAX_CONDITIONS,
@@ -796,6 +798,7 @@ class _SortPlan:
     expr_sql: str  # ORDER/keyset fragment with local $n (column or subquery)
     expr_params: list[Any]
     id_sql: str  # the tie-breaker column
+    filled_first: bool = False  # its index has no empty values: read those as a part of their own
 
     @property
     def order_sql(self) -> str:
@@ -807,6 +810,12 @@ class _SortPlan:
         """
         nulls = " NULLS LAST" if self.nullable else ""
         return f"{self.expr_sql} {self.direction.upper()}{nulls}, {self.id_sql} ASC"
+
+    def parts(self, after: tuple[str | None, str] | None = None) -> tuple[PagePart, ...]:
+        """The parts to read the list in, from the placeholders ``after`` on."""
+        if not self.filled_first:
+            return ()
+        return filled_first(self.expr_sql, self.direction, self.id_sql, after)
 
 
 async def _column_plan(
@@ -832,6 +841,7 @@ async def _column_plan(
         bundle.table,
         column,
     )
+    source = bundle.spec.source
     return _SortPlan(
         key=column,
         direction=direction,
@@ -842,6 +852,7 @@ async def _column_plan(
         expr_sql=bundle.column(column),
         expr_params=[],
         id_sql=bundle.column("id"),
+        filled_first=source is not None and source.index_lacks_empty(column),
     )
 
 

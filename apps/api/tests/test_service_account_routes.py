@@ -70,6 +70,19 @@ OPEN_ROUTES = {
     # A report on a record type whose scope says `report`.
     "POST /api/v1/reporting/run/builder",
     "POST /api/v1/m/reporting/run/builder",
+    # Making entities, with a scope on `custom.entities`; who else may make them is
+    # for administrators (`/access`), and so is what decides who sees what.
+    "GET /api/v1/entity-definitions",
+    "POST /api/v1/entity-definitions",
+    "GET /api/v1/entity-definitions/schema",
+    "GET /api/v1/entity-definitions/{key}",
+    "PUT /api/v1/entity-definitions/{key}",
+    "DELETE /api/v1/entity-definitions/{key}",
+    "POST /api/v1/entity-definitions/{key}/check",
+    "POST /api/v1/entity-definitions/{key}/apply",
+    "POST /api/v1/entity-definitions/{key}/restore",
+    "GET /api/v1/entity-definitions/{key}/versions",
+    "GET /api/v1/entity-definitions/{key}/versions/{applied_version}",
 }
 
 

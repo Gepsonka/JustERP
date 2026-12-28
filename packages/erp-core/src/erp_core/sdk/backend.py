@@ -33,6 +33,7 @@ if TYPE_CHECKING:
     from fastapi.responses import JSONResponse
 
     from erp_core import errors
+    from erp_core.data.pages import PagePart
     from erp_core.db import EngineConnection, EngineTransaction
     from erp_core.deps import RequestContext
     from erp_core.engine import EngineHandle
@@ -141,6 +142,13 @@ class AmountCurrency:
 
 class SortPlan(Protocol):
     """How one list query is ordered: a base column or a dot-path subquery."""
+
+    def parts(self) -> Sequence[PagePart]:
+        """The parts to read the list in, for ``query.page_sql``; often none.
+
+        With parts the statement must select :attr:`column` (since SDK 1.28.0).
+        """
+        ...
 
     @property
     def direction(self) -> str:

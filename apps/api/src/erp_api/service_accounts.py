@@ -10,7 +10,7 @@ of the request that issues it and nowhere else.
 from __future__ import annotations
 
 import json
-from collections.abc import Collection, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Annotated, Any
@@ -395,7 +395,7 @@ def _rights_on_records(bundle: PermissionBundle) -> set[str]:
     return {right for grant in bundle.permissions if not grant.permlevel for right in grant.rights}
 
 
-def _builder_option(language: str, held: Collection[str]) -> RecordTypeOut:
+def _builder_option(language: str, held: set[str]) -> RecordTypeOut:
     """The right to make entities (ADR 0016): given like a record type, without records."""
     return RecordTypeOut(
         entity=BUILDER,
@@ -404,7 +404,7 @@ def _builder_option(language: str, held: Collection[str]) -> RecordTypeOut:
         label=kernel_translate(
             "service_accounts.make_entities", language=language, default="Making entities"
         ),
-        actions=[action for action in SCOPE_ACTIONS if action in held],
+        actions=sorted(held & {"read", "write"}),
         field_levels=[],
         links=[],
     )

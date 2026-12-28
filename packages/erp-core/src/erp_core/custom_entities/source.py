@@ -18,10 +18,11 @@ from uuid import UUID
 from erp_core.custom_entities.applied import CustomEntity
 from erp_core.custom_entities.copies import wanted_copies
 from erp_core.custom_values import custom_value_sql
+from erp_core.data.pages import PagePart
 from erp_core.kernel.schema import KERNEL_METADATA
 from erp_core.kernel.schema.records import COPY_COLUMNS
 
-__all__ = ["HIDDEN_COLUMNS", "RecordSource", "record_source"]
+__all__ = ["HIDDEN_COLUMNS", "RecordSource", "filled_first", "record_source"]
 
 #: Columns of the shared tables that are no part of a record.
 HIDDEN_COLUMNS: Final = frozenset(
@@ -52,8 +53,7 @@ class RecordSource:
     def index_lacks_empty(self, name: str) -> bool:
         """Whether an index has the values of a field in order, but no empty ones.
 
-        So a list by this field reads the records that have a value first and the
-        others after them (ADR 0016).
+        Then a list by this field is read in the parts of :func:`filled_first`.
         """
         return name in self.copied
 
@@ -79,6 +79,31 @@ class RecordSource:
             for name, value in row.items()
             if name not in HIDDEN_COLUMNS and name not in self.field_names
         }
+
+
+def filled_first(
+    column: str, direction: str, id_column: str, after: tuple[str | None, str] | None = None
+) -> tuple[PagePart, ...]:
+    """A list by ``column`` as the records that have a value and, behind them, the others.
+
+    Only the first part is in the order of an index, which has no empty values
+    (ADR 0016). In one statement for both, ``NULLS LAST`` and the missing condition
+    would each keep Postgres from using it. ``after`` is where the page begins: the
+    placeholders of the value, ``None`` for an empty one, and of the id.
+    """
+    empty = f"{column} IS NULL"
+    if after is not None and after[0] is None:
+        return (PagePart(f"{empty} AND {id_column} > {after[1]}", f"{id_column} ASC"),)
+    filled = f"{column} IS NOT NULL"
+    if after is not None:
+        beyond = "<" if direction == "desc" else ">"
+        # The first condition alone lets the index start at the cursor.
+        filled += (
+            f" AND {column} {beyond}= {after[0]}"
+            f" AND ({column} {beyond} {after[0]} OR {id_column} > {after[1]})"
+        )
+    order = f"{column} {direction.upper()}, {id_column} ASC"
+    return PagePart(filled, order), PagePart(empty, f"{id_column} ASC", only_if_room=True)
 
 
 @cache

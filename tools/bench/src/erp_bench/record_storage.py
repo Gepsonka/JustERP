@@ -34,6 +34,8 @@ from pathlib import Path
 from typing import Any, Final
 
 import asyncpg
+from erp_core.custom_entities.source import filled_first
+from erp_core.data.pages import page_sql
 
 RECORDS: Final = int(
     os.environ.get("BENCH_RECORDS", "700000")
@@ -223,9 +225,20 @@ def queries(layout: str, *, big: bool = True) -> dict[str, str]:
     newest = "ORDER BY modified_at DESC, id LIMIT 51"
     page = f"SELECT * FROM {table} WHERE {scope}"
 
-    def ordered(field: str, direction: str = "") -> str:
-        filled = f" AND {f(field)} IS NOT NULL" if layout != "own" else ""
-        return f"{page}{filled} ORDER BY {f(field)} {direction}, id {direction} LIMIT 51"
+    def ordered(field: str, direction: str = "asc") -> str:
+        order = f"{f(field)} {direction} NULLS LAST, id ASC"
+        if layout in ("own", "json"):
+            return f"{page} ORDER BY {order} LIMIT 51"
+        # As the application asks: its index has no empty values, so those are a part of their own.
+        return page_sql(
+            columns=f"*, {f(field)} AS sort_value",
+            source=table,
+            name="record",
+            where=[scope],
+            parts=filled_first(f(field), direction, "id"),
+            order_sql=f"sort_value {direction} NULLS LAST, id ASC",
+            limit="51",
+        )
 
     found = {
         "open one record": f"{page} AND id = (SELECT id FROM {table} WHERE {scope} LIMIT 1)",
@@ -236,7 +249,7 @@ def queries(layout: str, *, big: bool = True) -> dict[str, str]:
         "filter by price and date": f"{page} AND {f('price')} BETWEEN 5000 AND 6000"
         f" AND {f('bought')} >= {day.format('2024-01-01')} {newest}",
         "sort by a text": ordered("title"),
-        "sort by a number, highest first": ordered("price", "DESC"),
+        "sort by a number, highest first": ordered("price", "desc"),
         "sort by a date": ordered("bought"),
         "search in two texts": f"{page} AND ({f('title')} ILIKE '%abcde%'"
         f" OR {f('plate')} ILIKE '%abcde%') {newest}",

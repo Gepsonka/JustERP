@@ -48,6 +48,14 @@ daily may take over a second with 200,000 records in one entity.
      later is filled in the background, 1,000 records at a time, and is read
      from `custom` until that is done.
    - A field without a copy can still be filtered, by reading the entity's records.
+   - **A list sorted by a copy is read in two parts** of one statement: the records
+     that have a value, in the order of the index, and behind them those that
+     have none. The second part is only read when the first does not fill the page.
+     With `ORDER BY … NULLS LAST` over both, Postgres could not use the index, because it has no
+     empty values. An index with them would cost about 56 bytes for
+     each of the 28 columns, so 1.5 kB for every record, more than the record
+     itself. In exchange, the pages at the very end of a list, those without a value,
+     read the records of the entity.
    - Unique fields use columns of their own, `unique_1`…, with a unique index.
    - A B-tree entry has a limit of about 2,700 bytes, so a text with a copy has
      at most 500 characters. Long texts get no copy.
@@ -129,6 +137,9 @@ Medians of nine runs after a first one, planning included.
   connection that touched 1,000 of them kept 78 MB of memory, against 1.3 MB. A
   backup locks every table, and the default Postgres has room for 6,400 locks in all.
 
+Sorts were first measured without the records that have no value. The benchmark now runs
+the statement of the application; a test holds the plan of a sorted page to the rows it shows.
+
 ## Alternatives considered
 
 - **A table per entity and company:** the fastest for one entity, by little.
@@ -150,6 +161,19 @@ Medians of nine runs after a first one, planning included.
 
 ## Consequences
 
+- **A record is checked against one definition and saved under the same.** Every write
+  locks the entity's row against an apply and compares the applied version with
+  the one its values were checked against. If another was applied meanwhile, the answer is a 409.
+- **What a change means is listed for every option** (`option_rules`): whether it decides
+  who sees what, which is for administrators, and which changes the existing
+  records allow. An option that is not listed is refused to others, and a test fails.
+- **A company has limits:** 200 entities, 200,000 characters for one definition and 500
+  choices for a field. Operators can change them. The processes keep compiled
+  definitions up to a size, not a number, because one can be 300 times as large as another.
+- **Service accounts can make entities**, so who did it is stored like the author of a
+  record: without a foreign key to the people.
+- Making the tables takes about 2,000 locks in one transaction (64 partitions, each with its
+  indexes), a third of what the default Postgres has room for.
 - The numbers of copies are fixed columns: more of them need a migration, which adds
   empty columns and is quick. The first set: 8 texts, 6 numbers, 4 dates, 2 moments, 8 links
   and 3 unique values per entity. These limits replace the cap on indexes.

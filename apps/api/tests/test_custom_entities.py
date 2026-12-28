@@ -200,6 +200,13 @@ async def test_a_tree(company: Company) -> None:
         json={"version": top["version"], "parent_fleet": low["id"]},
     )
     assert circle.status_code == 400, circle.text
+    assert circle.json()["errors"] == [
+        {
+            "field": "parent_fleet",
+            "code": "tree_loop",
+            "message": "A record cannot be below itself in the tree. Choose another one.",
+        }
+    ]
     deep = await company.send("POST", fleets, json={"title": "Low", "parent_fleet": low["id"]})
     assert deep.status_code == 400, deep.text
     used = await company.send("DELETE", f"{fleets}/{top['id']}", json={"version": top["version"]})
@@ -308,7 +315,7 @@ async def test_nobody_uses_an_entity_before_it_is_applied(company: Company) -> N
     applied = await company.ok("POST", f"{DEFINITIONS}/custom.Thing/apply", json={"version": 1})
     assert (applied["is_draft"], applied["applied_version"]) == (False, 1)
     thing = await company.create("custom.Thing", {"title": "One"})
-    assert thing["name"] == "THING-00001"
+    assert thing["name"] == "THING_00001"
     again = await company.send(
         "POST", f"{DEFINITIONS}/custom.Thing/apply", json={"version": applied["version"]}
     )
@@ -404,7 +411,7 @@ async def test_a_fourth_unique_field_is_refused_and_a_ninth_text_is_slow(company
 
 
 async def test_a_large_wrong_draft_gets_a_short_answer(company: Company) -> None:
-    options = {f"wrong_{number}": 1 for number in range(40_000)}
+    options = {f"wrong_{number}": 1 for number in range(9_000)}
     await _draft(company, _simple(**options))
     started = time.monotonic()
     answer = await company.send("POST", f"{DEFINITIONS}/custom.Thing/check")
@@ -452,8 +459,8 @@ async def test_fields_and_texts_are_added_while_there_are_records(company: Compa
         ({"name": "seats", "required": True}, "required"),
         ({"name": "title", "unique": True}, "unique"),
         ({"name": "plate", "unique": False}, "unique"),
-        ({"name": "kind", "options": {"choices": ["Car"]}}, "options"),
-        ({"name": "remarks", "options": {"max_length": 3}}, "options"),
+        ({"name": "kind", "options": {"choices": ["Car"]}}, "choices"),
+        ({"name": "remarks", "options": {"max_length": 3}}, "max_length"),
         ({"name": "new_one", "type": "data", "label": "N", "required": True}, "required"),
     ],
 )

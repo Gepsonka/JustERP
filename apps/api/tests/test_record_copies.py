@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import json
 import os
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterator
 from typing import Any
 from uuid import UUID
 
@@ -20,7 +20,8 @@ import pytest_asyncio
 from erp_cli.cli import app as cli
 from erp_core.custom_entities.applied import CustomEntity, applied_entity
 from erp_core.custom_entities.upkeep import FILL_JOB, find_differences
-from erp_core.data import WriteError, insert, update
+from erp_core.data import WriteError, insert, raw_write, update
+from erp_core.data.connection import TenantConnection
 from erp_core.data.writes import Table
 from erp_core.db import close_pool, engine_transaction_for_job
 from erp_core.kernel.schema.records import COPY_COLUMNS
@@ -157,6 +158,41 @@ async def test_every_way_to_write_keeps_the_copies(company: Company, pool: async
     assert await _differences(pool, company) == {}
 
 
+async def test_a_long_fill_goes_on_where_it_stopped(
+    company: Company, admin: asyncpg.Connection, pool: asyncpg.Pool, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A job that began again after its portions would never finish a large entity."""
+    for number in range(5):
+        await company.create("custom.Vehicle", {"title": f"T{number}", "seats": number})
+    await apply(company, FILTERED)
+    monkeypatch.setattr("erp_core.custom_entities.upkeep.PORTION", 1)
+    monkeypatch.setattr(jobs, "PORTIONS_PER_RUN", 2)
+    ctx = DetachedContext(tenant_id=company.tenant_id, event_id=None, engine_pool=pool)
+    entity = await _entity(pool, company)
+    runs, after = 0, UUID(int=0)
+    while not all(copy.is_complete for copy in (await _entity(pool, company)).copies):
+        await admin.execute(
+            "DELETE FROM queue.q_default WHERE message ->> 'handler' = $1"
+            " AND message ->> 'tenant_id' = $2",
+            FILL_JOB,
+            str(company.tenant_id),
+        )
+        await jobs.fill_record_copies(ctx, str(entity.id), str(after))
+        runs += 1
+        following = await admin.fetchval(
+            "SELECT message -> 'payload' ->> 'after' FROM queue.q_default"
+            " WHERE message ->> 'handler' = $1 AND message ->> 'tenant_id' = $2",
+            FILL_JOB,
+            str(company.tenant_id),
+        )
+        if following is not None:
+            assert UUID(following) > after
+            after = UUID(following)
+        assert runs <= 3
+    assert runs == 3
+    assert await _seats(company, 4) == ["T4"]
+
+
 async def test_nobody_writes_a_copy_by_hand(company: Company, pool: asyncpg.Pool) -> None:
     async with engine_transaction_for_job(tenant_id=company.tenant_id, pool=pool) as tx:
         compiled, _ = await get_compiled_entity(
@@ -171,6 +207,26 @@ async def test_nobody_writes_a_copy_by_hand(company: Company, pool: asyncpg.Pool
         for column in ("text_1", "number_1", "link_1"):
             with pytest.raises(WriteError, match="is a copy"):
                 await update(tx.connection, table, row["id"], {column: None})
+
+
+async def test_no_raw_write_gets_past_the_copies(company: Company, pool: asyncpg.Pool) -> None:
+    await company.create("custom.Vehicle", {"title": "A"})
+    async with engine_transaction_for_job(tenant_id=company.tenant_id, pool=pool) as tx:
+        compiled, _ = await get_compiled_entity(
+            tx, tenant_id=company.tenant_id, entity_key="custom.Vehicle"
+        )
+        table = entity_write_table(compiled)
+        with pytest.raises(WriteError, match="takes no raw update"):
+            await raw_write(
+                tx.connection,
+                table,
+                "UPDATE core.record SET custom = '{}'"
+                " WHERE tenant_id = $1 AND entity_id = $2 RETURNING *",
+                company.tenant_id,
+                (await _entity(pool, company)).id,
+                op="update",
+                pre_read={"docstatus": 0},
+            )
 
 
 async def _break_copies(admin: asyncpg.Connection, company: Company) -> None:
@@ -211,6 +267,137 @@ async def test_the_command_reports_and_repairs(company: Company, admin: asyncpg.
     assert (await run("--repair")).exit_code == 0
     assert (await run()).exit_code == 0
     assert (await run("--tenant", "nobody-here")).exit_code == 2
+
+
+async def _command(company: Company, admin: asyncpg.Connection, *options: str) -> Any:
+    slug = await admin.fetchval("SELECT slug FROM core.tenant WHERE id = $1", company.tenant_id)
+    arguments = ["records", "check", "--tenant", slug, "--database-url", ADMIN_DSN, *options]
+    return await asyncio.to_thread(CliRunner().invoke, cli, arguments)
+
+
+async def test_a_duplicate_does_not_stop_the_repair(
+    company: Company, admin: asyncpg.Connection, pool: asyncpg.Pool
+) -> None:
+    for plate in ("P-1", "P-2", "P-3"):
+        await company.create("custom.Vehicle", {"title": plate, "plate": plate})
+    # Past the write layer: P-2 is there twice, and the third changed.
+    for title, plate in (("P-1", "P-2"), ("P-3", "P-4")):
+        await admin.execute(
+            "UPDATE core.record SET custom = custom || jsonb_build_object('plate', $3::text)"
+            " WHERE tenant_id = $1 AND custom ->> 'title' = $2",
+            company.tenant_id,
+            title,
+            plate,
+        )
+    done = await _command(company, admin, "--repair")
+    assert done.exit_code == 1
+    assert "another record has the same plate" in done.output
+
+    async def titles(plate: str) -> list[str]:
+        where = json.dumps({"field": "plate", "op": "=", "value": plate})
+        found = await company.ok("GET", VEHICLES, params={"filters": where, "order_by": "title"})
+        return [item["title"] for item in found["items"]]
+
+    # Lists say what the records say, until somebody has corrected one of them.
+    assert await titles("P-2") == ["P-1", "P-2"]
+    assert await titles("P-4") == ["P-3"]
+    assert (await _command(company, admin)).exit_code == 1
+    where = json.dumps({"field": "title", "op": "=", "value": "P-1"})
+    wrong = (await company.ok("GET", VEHICLES, params={"filters": where}))["items"][0]
+    await company.ok(
+        "PATCH", f"{VEHICLES}/{wrong['id']}", json={"version": wrong["version"], "plate": "P-1"}
+    )
+    assert (await _command(company, admin, "--repair")).exit_code == 0
+    assert all(copy.is_complete for copy in (await _entity(pool, company)).copies)
+    assert (await _command(company, admin)).exit_code == 0
+
+
+async def test_a_value_in_a_column_no_field_has_is_found(
+    company: Company, admin: asyncpg.Connection
+) -> None:
+    await company.create("custom.Vehicle", {"title": "A"})
+    await admin.execute(
+        "UPDATE core.record SET number_6 = 5 WHERE tenant_id = $1", company.tenant_id
+    )
+    found = await _command(company, admin)
+    assert found.exit_code == 1
+    assert "1 record(s) with a value in number_6, which no field has" in found.output
+    assert (await _command(company, admin, "--repair")).exit_code == 0
+    assert (await _command(company, admin)).exit_code == 0
+
+
+# ---------------------------------------------------------------------------
+# The order of a list
+# ---------------------------------------------------------------------------
+async def test_pages_in_the_order_of_a_copy(company: Company) -> None:
+    """Every record once, those without a value last, whichever part a page ends in."""
+    for title, price in (("A", "2"), ("B", None), ("C", "1"), ("D", None), ("E", "2"), ("F", "3")):
+        await company.create("custom.Vehicle", {"title": title, "price": price})
+    everything = await company.ok("GET", VEHICLES, params={"order_by": "price"})
+    for order, first in (("price", ["C", "A", "E", "F"]), ("-price", ["F", "A", "E", "C"])):
+        for size in (1, 2, 3, 4, 6):
+            seen: list[str] = []
+            cursor: dict[str, str] = {}
+            while True:
+                page = await company.ok(
+                    "GET", VEHICLES, params={"order_by": order, "limit": size, **cursor}
+                )
+                seen += [item["title"] for item in page["items"]]
+                if page["next_cursor"] is None:
+                    break
+                cursor = {"cursor": page["next_cursor"]}
+            assert seen == [*first, "B", "D"], (order, size)
+    assert len(everything["items"]) == 6
+
+
+async def test_a_sorted_page_reads_the_index_and_no_more(
+    company: Company, pool: asyncpg.Pool, admin: asyncpg.Connection
+) -> None:
+    """The plan of the statement that the list really sends."""
+    van = await company.create("custom.Vehicle", {"title": "A", "price": "1"})
+    entity = await _entity(pool, company)
+    column = next(copy.column for copy in entity.copies if copy.field == "price")
+    await admin.execute(
+        "INSERT INTO core.record (id, tenant_id, entity_id, name, custom, "  # noqa: S608 a column of ours
+        f"{column}) SELECT gen_random_uuid(), tenant_id, entity_id, 'N' || n,"
+        " custom || jsonb_build_object('price', n::text), n"
+        " FROM core.record, generate_series(2, 5000) n WHERE id = $1 AND tenant_id = $2",
+        UUID(van["id"]),
+        company.tenant_id,
+    )
+    await admin.execute("ANALYZE core.record")
+    sent: list[tuple[str, tuple[Any, ...]]] = []
+    fetch = TenantConnection.fetch
+
+    async def remembering(self: TenantConnection, sql: str, *args: Any, **kwargs: Any) -> Any:
+        if "order by" in sql.lower() and '"price"' in sql:
+            sent.append((sql, args))
+        return await fetch(self, sql, *args, **kwargs)
+
+    with pytest.MonkeyPatch.context() as patched:
+        patched.setattr(TenantConnection, "fetch", remembering)
+        for order in ("price", "-price"):
+            page = await company.ok("GET", VEHICLES, params={"order_by": order, "limit": 20})
+            cursor = page["next_cursor"]
+            await company.ok(
+                "GET", VEHICLES, params={"order_by": order, "limit": 20, "cursor": cursor}
+            )
+    assert len(sent) == 4
+    for sql, args in sent:
+        plan = json.loads(
+            await admin.fetchval(f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {sql}", *args)
+        )[0]["Plan"]
+        # The part without values is planned, but not read: there is no room for it.
+        scans = [scan for scan in _scans(plan) if scan["Actual Loops"]]
+        assert {scan["Node Type"] for scan in scans} <= {"Index Scan", "Index Only Scan"}, sql
+        assert sum(scan["Actual Rows"] * scan["Actual Loops"] for scan in scans) < 60, sql
+
+
+def _scans(plan: dict[str, Any]) -> Iterator[dict[str, Any]]:
+    if plan.get("Relation Name", "").startswith("record_p"):
+        yield plan
+    for below in plan.get("Plans", []):
+        yield from _scans(below)
 
 
 def test_there_are_copies_for_every_kind() -> None:

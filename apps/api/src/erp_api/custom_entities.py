@@ -23,7 +23,7 @@ from erp_core.custom_entities.names import BUILDER
 from erp_core.data import In, delete_where, insert_many
 from erp_core.definitions.entity import EntityDefinition
 from erp_core.definitions.model import Problem
-from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.deps import CurrentContext, TransactionContext, allow_service_accounts
 from erp_core.permissions import (
     ADMIN_ROLES,
     RIGHTS,
@@ -198,13 +198,13 @@ class BuilderRoles(BaseModel):
 # Who may
 # ---------------------------------------------------------------------------
 async def _require(ctx: CurrentContext, tx: TransactionContext, right: str) -> tuple[UUID, bool]:
-    """The company, and whether the caller administers it; 403 without ``right``."""
+    """The company, and whether the caller is a person who administers it; 403 without ``right``."""
     tenant_id = UUID(ctx.tenant_id)
     store = PermissionStore.for_context(ctx)
     bundle = await store.for_entity(tx.connection, tenant_id=tenant_id, entity_key=BUILDER)
     if not can(bundle, roles=ctx.roles, user_id=ctx.user_id, entity_key=BUILDER, right=right):
         raise forbidden(BUILDER, right)
-    return tenant_id, bool(set(ctx.roles) & ADMIN_ROLES)
+    return tenant_id, ctx.principal_type == "user" and bool(set(ctx.roles) & ADMIN_ROLES)
 
 
 _NEEDS: Final[dict[int | str, dict[str, Any]]] = {
@@ -290,6 +290,7 @@ def _builder_rule(role: str) -> dict[str, Any]:
 # Drafts
 # ---------------------------------------------------------------------------
 @router.get("/schema", summary="The rules of a definition as JSON Schema", responses=_NEEDS)
+@allow_service_accounts
 async def read_definition_schema(ctx: CurrentContext, tx: TransactionContext) -> dict[str, Any]:
     """The form that shipped entities have too. The check also says what needs a module."""
     await _require(ctx, tx, "read")
@@ -297,6 +298,7 @@ async def read_definition_schema(ctx: CurrentContext, tx: TransactionContext) ->
 
 
 @router.get("", response_model=EntityDefinitionListOut, responses=_NEEDS)
+@allow_service_accounts
 async def list_entity_definitions(
     ctx: CurrentContext, tx: TransactionContext
 ) -> EntityDefinitionListOut:
@@ -312,6 +314,7 @@ async def list_entity_definitions(
     status_code=status.HTTP_201_CREATED,
     responses=_WRITES,
 )
+@allow_service_accounts
 async def create_entity_definition(
     body: EntityDefinitionCreate, ctx: CurrentContext, tx: TransactionContext
 ) -> EntityDefinitionOut:
@@ -328,6 +331,7 @@ async def create_entity_definition(
 
 
 @router.get("/{key}", response_model=EntityDefinitionOut, responses=_ONE)
+@allow_service_accounts
 async def read_entity_definition(
     key: _Key, ctx: CurrentContext, tx: TransactionContext
 ) -> EntityDefinitionOut:
@@ -337,6 +341,7 @@ async def read_entity_definition(
 
 
 @router.put("/{key}", response_model=EntityDefinitionOut, responses=_WRITES)
+@allow_service_accounts
 async def save_entity_definition(
     key: _Key, body: EntityDefinitionSave, ctx: CurrentContext, tx: TransactionContext
 ) -> EntityDefinitionOut:
@@ -358,6 +363,7 @@ async def save_entity_definition(
 
 
 @router.delete("/{key}", status_code=status.HTTP_204_NO_CONTENT, responses=_WRITES)
+@allow_service_accounts
 async def discard_entity_draft(
     key: _Key,
     ctx: CurrentContext,
@@ -372,6 +378,7 @@ async def discard_entity_draft(
 
 
 @router.post("/{key}/check", response_model=CheckOut, responses=_ONE)
+@allow_service_accounts
 async def check_entity_definition(
     key: _Key, ctx: CurrentContext, tx: TransactionContext
 ) -> CheckOut:
@@ -390,6 +397,7 @@ async def check_entity_definition(
 
 
 @router.post("/{key}/apply", response_model=AppliedOut, responses=_WRITES)
+@allow_service_accounts
 async def apply_entity_definition(
     key: _Key, body: DraftVersion, ctx: CurrentContext, tx: TransactionContext
 ) -> AppliedOut:
@@ -415,6 +423,7 @@ async def apply_entity_definition(
 
 
 @router.get("/{key}/versions", response_model=AppliedVersionsOut, responses=_ONE)
+@allow_service_accounts
 async def list_applied_versions(
     key: _Key, ctx: CurrentContext, tx: TransactionContext
 ) -> AppliedVersionsOut:
@@ -434,6 +443,7 @@ async def list_applied_versions(
 @router.get(
     "/{key}/versions/{applied_version}", response_model=AppliedVersionContentsOut, responses=_ONE
 )
+@allow_service_accounts
 async def read_applied_version(
     key: _Key, applied_version: int, ctx: CurrentContext, tx: TransactionContext
 ) -> AppliedVersionContentsOut:
@@ -452,6 +462,7 @@ async def read_applied_version(
 
 
 @router.post("/{key}/restore", response_model=EntityDefinitionOut, responses=_WRITES)
+@allow_service_accounts
 async def restore_applied_version(
     key: _Key, body: DraftRestore, ctx: CurrentContext, tx: TransactionContext
 ) -> EntityDefinitionOut:

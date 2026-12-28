@@ -30,6 +30,9 @@ metadata plus the stored blobs, and a manifest.
   the tenant's audit rows (same exclusions apply); `attachments.ndjson` carries
   finalized-attachment metadata (never storage keys) with the blobs
   under `attachments/files/`.
+- **Record types your company made.** The records of
+  [your own entities](../api/own-entities.md) are not in an export yet. The page, `manifest.json`
+  (`entities_left_out`) and `README.txt` name them.
 - **Customizations.** `meta/config-as-code.json` holds tenant
   customizations (custom fields, layouts, themes, workflows, string
   overrides) in the config-as-code format — only when the
@@ -150,6 +153,8 @@ fails, nothing else has changed: preview and execute it again.
 What anonymization does **not** touch — these are real copies of
 personal data, review them by hand when a data subject asks:
 
+- the records of [your own entities](../api/own-entities.md), which exports and
+  anonymization do not reach yet. The preview, the result and every export name them,
 - earlier compliance exports until retention deletes them (the S3 ZIP
   and the inline `export_job.result_data` payload),
 - `webhooks.delivery_log` payloads already delivered,

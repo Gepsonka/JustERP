@@ -120,7 +120,9 @@ def _split_table(table: str) -> tuple[str, str]:
 
 
 def _json_default(value: Any) -> str:
-    if isinstance(value, UUID | datetime | date | time | Decimal):
+    if isinstance(value, datetime | date | time):
+        return value.isoformat()
+    if isinstance(value, UUID | Decimal):
         return str(value)
     raise TypeError(f"Value of type {type(value).__name__} is not JSON serializable")
 

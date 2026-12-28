@@ -15,6 +15,8 @@ the code around them.
 | --------- | ----------------------------------------------------------------------------- |
 | `names`   | The namespace `custom`, which no module can take, and the key `custom.<Name>` |
 | `rules`   | Pure: what is wrong with a draft, what a change does, what will be slow       |
+| `option_rules` | For every option: does it decide who sees what, and which changes fit records  |
+| `limits`  | How much a company can define                                                 |
 | `drafts`  | Save, check, apply, older versions. Apply is one transaction                  |
 | `applied` | Reads the entities in use, always for one company                             |
 | `copies`  | Which fields get a typed column, and their values                             |
@@ -41,6 +43,14 @@ rows of their documents in `core.record_row`.
 - **`custom` is the truth.** Forms, prints and exports show it. The typed columns are for
   conditions and sorting, and only once they are complete. The write layer sets them
   with every write and refuses a value for one of them by hand.
+- **A new option of a definition gets a line in `option_rules`.** Until then only administrators
+  can change it, only without records, and a test fails.
+- **A list by a copy is read in parts.** `RecordSource.index_lacks_empty` says when, and
+  `filled_first` makes the parts for `page_sql`: the filled values by their index, then the empty
+  ones. A plain `ORDER BY … NULLS LAST` reads the whole entity.
+- **A write names the version its values were checked against** (`SharedEntity.revision`). If another
+  one is applied by the time it has the lock, it is refused (409).
+- **A moment is stored in UTC with its offset**, also when the sender left the offset out.
 - **Links have no foreign key**, neither these nor custom fields of the type
   `link`. Deleting asks `linking_entity`. A link that is written at the same moment as
   its target is deleted can be left over, as with the links a module only `uses`.
@@ -60,6 +70,11 @@ and has it repaired. By hand:
 erp records check --tenant acme
 erp records check --repair
 ```
+
+A value in a column that no field has is found and emptied too. Two records with the
+same value of a unique field cannot be repaired: the command names one of them, goes on with
+the rest and exits with 1. Lists read that field from `custom` until somebody has
+corrected a record and the next repair has filled the column.
 
 ## Tests
 
