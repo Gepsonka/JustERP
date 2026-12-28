@@ -1008,6 +1008,10 @@ doesn't ignore, and a `packages` entry there leaves out most of it. If the
 package has a `frontend/`, the web app is built from it; otherwise
 `frontend_package` is installed from the npm registry.
 
+A private `index` has to offer the build tool that `pyproject.toml` names, too:
+pip needs `hatchling` to look at a source package, and takes it from the same
+index. A package with a link that leads out of it is refused.
+
 `erp build` and `erp modules install` stop when `module.yaml` names an entity,
 in `provides.entities` or `navigation`, that the module doesn't define. So
 name at least one: then a package without its definitions is noticed.

@@ -77,8 +77,24 @@ SOURCE_KINDS = ("builtin", "path", "git", "package")
 _DEFAULT_CACHE_DIR = Path.home() / ".cache" / "erp" / "build"
 
 
+#: The user and password of an address, also those with an ``@`` or ``/`` of their own.
+_CREDENTIALS: Final = re.compile(r"(?<=://)(?:[^\s/:]*:\S*|[^\s/]*)@")
+
+_MODULE_NAME: Final = re.compile(r"[a-z][a-z0-9_]*")
+#: What a module's files may put into a Dockerfile, where a shell reads some of it.
+_VERSION: Final = re.compile(r"[0-9A-Za-z][0-9A-Za-z.+-]*")
+_NPM_NAME: Final = re.compile(r"(?:@[a-z0-9][a-z0-9._-]*/)?[a-z0-9][a-z0-9._-]*")
+_FILE_NAME: Final = re.compile(r"[0-9A-Za-z][0-9A-Za-z.!+_-]*")
+
+
 class BuildError(Exception):
-    """A distribution build failure with a message safe to show the user."""
+    """A distribution build failure with a message safe to show the user.
+
+    Addresses in it lose their user and password, wherever the text is from.
+    """
+
+    def __init__(self, message: str) -> None:
+        super().__init__(_CREDENTIALS.sub("***@", message))
 
 
 @dataclass(frozen=True, slots=True)
@@ -92,6 +108,14 @@ class ModuleSource:
     ref: str | None = None
     package: str | None = None
     index: str | None = None
+
+    def __post_init__(self) -> None:
+        """Refuse a name that is none: folders are made and removed under it."""
+        if not _MODULE_NAME.fullmatch(self.name):
+            raise BuildError(
+                f"invalid module name {self.name!r}: it has small letters, digits and"
+                " underscores, and starts with a letter."
+            )
 
 
 @dataclass(frozen=True, slots=True)
@@ -121,6 +145,12 @@ class FetchedModule:
     pin: dict[str, str]
     frontend_package: str | None
     has_backend: bool
+
+
+def _check_value(module: str, what: str, value: object, pattern: re.Pattern[str]) -> None:
+    """Refuse a value of a module that would mean something else in a Dockerfile."""
+    if not isinstance(value, str) or not pattern.fullmatch(value):
+        raise BuildError(f"Module '{module}': invalid {what} {value!r}.")
 
 
 def _extra_frontends(order: list[str], fetched: dict[str, FetchedModule]) -> list[str]:
@@ -159,6 +189,7 @@ def _extra_frontends(order: list[str], fetched: dict[str, FetchedModule]) -> lis
             raise BuildError(
                 f"Module '{name}' has an unreadable frontend/package.json: {exc}."
             ) from exc
+        _check_value(name, "name in frontend/package.json", package_name, _NPM_NAME)
         specs.append(f"{package_name}@workspace:*")
     return specs
 
@@ -205,8 +236,6 @@ def _parse_source(entry: dict[str, Any] | str, *, what: str) -> ModuleSource:
     # or ``{name: x}`` without ``source`` means a builtin module. Deploy
     # manifests keep the explicit form but accept the short one too.
     if isinstance(entry, str):
-        if not entry or not entry.replace("_", "").isalnum():
-            raise BuildError(f"{what}: invalid module name {entry!r}.")
         return ModuleSource(name=entry, kind="builtin")
     name = _require_str(entry, "name", what=what)
     raw = entry.get("source")
@@ -388,7 +417,8 @@ def _run(cmd: list[str], *, cwd: Path | None = None) -> str:
         raise BuildError(f"Cannot run '{cmd[0]}': executable not found on PATH.") from exc
     except subprocess.CalledProcessError as exc:
         tail = (exc.stderr or exc.stdout or "").strip().splitlines()[-3:]
-        raise BuildError(f"Command '{' '.join(cmd)}' failed: {' / '.join(tail)}") from exc
+        # Not chained: that error has the whole command, with the password of an address.
+        raise BuildError(f"Command '{' '.join(cmd)}' failed: {' / '.join(tail)}") from None
     return completed.stdout.strip()
 
 
@@ -396,8 +426,10 @@ def _git_commit(source_dir: Path) -> str:
     return _run(["git", "rev-parse", "HEAD"], cwd=source_dir)
 
 
-def _remove_tree(path: Path, *, what: str) -> None:
-    """Remove a directory tree, reporting failures as build errors."""
+def _remove_tree(path: Path, *, inside: Path, what: str) -> None:
+    """Remove a directory tree below ``inside``, reporting failures as build errors."""
+    if inside.resolve() not in path.resolve().parents:
+        raise BuildError(f"Refused to remove {what} {path}: it is not in {inside}.")
     try:
         shutil.rmtree(path)
     except OSError as exc:
@@ -419,7 +451,7 @@ def _fetch_git(
         except BuildError:
             pass
     if dest.is_dir():
-        _remove_tree(dest, what="stale git cache")
+        _remove_tree(dest, inside=cache_dir, what="stale git cache")
     cache_dir.mkdir(parents=True, exist_ok=True)
     _run(["git", "clone", "--depth", "1", "--branch", source.ref, source.git, str(dest)])
     try:
@@ -430,6 +462,30 @@ def _fetch_git(
             f"but cannot read its commit: {exc}"
         ) from exc
     return dest, commit
+
+
+def _package_file(source_dir: Path) -> Path:
+    """Where the cache keeps the file of an unpacked package, under the same hash."""
+    return source_dir.with_name(f"{source_dir.name}.package")
+
+
+def _sha256(path: Path) -> str | None:
+    """The hash of a file, or ``None`` if it is not there."""
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def _refuse_links_out(module: str, source_dir: Path) -> None:
+    """Refuse links to files outside the module: staging would copy what they show."""
+    root = source_dir.resolve()
+    for path in source_dir.rglob("*"):
+        if path.is_symlink() and not path.resolve().is_relative_to(root):
+            raise BuildError(
+                f"Module '{module}': {path.relative_to(source_dir)} is a link that leads"
+                " out of the module."
+            )
 
 
 def _fetch_package(
@@ -449,7 +505,7 @@ def _fetch_package(
         ) from exc
     if locked is not None and locked.get("spec") == source.package and locked.get("sha256"):
         dest = cache_dir / f"{source.name}-{locked['sha256'][:16]}"
-        if dest.is_dir():
+        if dest.is_dir() and _sha256(_package_file(dest)) == locked["sha256"]:
             pin = {
                 "spec": source.package,
                 "artifact": locked.get("artifact", ""),
@@ -458,7 +514,7 @@ def _fetch_package(
             return dest, pin
     download_dir = cache_dir / f"{source.name}-download"
     if download_dir.is_dir():
-        _remove_tree(download_dir, what="stale package download")
+        _remove_tree(download_dir, inside=cache_dir, what="stale package download")
     download_dir.mkdir(parents=True, exist_ok=True)
     cmd = ["pip", "download", "--no-deps", "--no-binary", distribution]
     cmd.extend(["--dest", str(download_dir), source.package])
@@ -486,9 +542,12 @@ def _fetch_package(
         )
     unpacked = cache_dir / f"{source.name}-unpacked"
     if unpacked.is_dir():
-        _remove_tree(unpacked, what="stale package files")
+        _remove_tree(unpacked, inside=cache_dir, what="stale package files")
+    # Refuses names and links outside of the folder. A zip has no links, and
+    # its reader keeps the names inside by itself.
+    safely: dict[str, Any] = {} if artifact.suffix == ".zip" else {"filter": "data"}
     try:
-        shutil.unpack_archive(str(artifact), unpacked)
+        shutil.unpack_archive(str(artifact), unpacked, **safely)
     except Exception as exc:
         raise BuildError(
             f"Module '{source.name}': cannot extract artifact {artifact.name}: {exc}"
@@ -504,9 +563,10 @@ def _fetch_package(
         )
     dest = cache_dir / f"{source.name}-{digest[:16]}"
     if dest.is_dir():
-        _remove_tree(dest, what="stale package cache")
+        _remove_tree(dest, inside=cache_dir, what="stale package cache")
     try:
         shutil.move(module_dir, dest)
+        shutil.move(artifact, _package_file(dest))
         shutil.rmtree(unpacked, ignore_errors=True)
     except OSError as exc:
         raise BuildError(
@@ -518,7 +578,9 @@ def _fetch_package(
 def _check_has_code(manifest: ModuleManifest, source_dir: Path, *, artifact: str) -> None:
     """Refuse a package without the Python code that its ``module.yaml`` names."""
     package = manifest.python_package
-    if package is not None and not any(source_dir.rglob(f"{package}/__init__.py")):
+    if package is not None and not any(
+        source_dir.rglob(f"{package.replace('.', '/')}/__init__.py")
+    ):
         raise BuildError(
             f"Module '{manifest.name}': {artifact} has no Python package '{package}', which "
             "its module.yaml names. The package was built without src/: check "
@@ -579,6 +641,8 @@ def fetch_modules(
                     "--frozen first."
                 )
             source_dir, pin = _fetch_package(source, cache_dir=cache_dir, locked=locked)
+        if source.kind in ("git", "package"):
+            _refuse_links_out(source.name, source_dir)
         manifest_file = source_dir / "module.yaml"
         if not manifest_file.is_file():
             raise BuildError(
@@ -593,7 +657,11 @@ def fetch_modules(
                 f"Module '{source.name}': module.yaml declares name "
                 f"'{manifest.name}'. Rename the manifest entry or the module."
             )
+        _check_value(source.name, "version", manifest.version, _VERSION)
+        if manifest.frontend_package is not None:
+            _check_value(source.name, "frontend_package", manifest.frontend_package, _NPM_NAME)
         if source.kind == "package":
+            _check_value(source.name, "file name of its package", pin["artifact"], _FILE_NAME)
             _check_has_code(manifest, source_dir, artifact=pin["artifact"])
         module_data = _read_yaml_mapping(manifest_file, what="Module manifest")
         raw_platform = module_data.get("platform")
@@ -2189,7 +2257,7 @@ def render_helm_values(
 def _stage_sources(order: list[str], fetched: dict[str, FetchedModule], *, staging: Path) -> None:
     """Copy non-builtin sources and package artifacts under the out dir."""
     if staging.is_dir():
-        _remove_tree(staging, what="stale staging dir")
+        _remove_tree(staging, inside=staging.parent, what="stale staging dir")
     for name in order:
         fetched_module = fetched[name]
         if fetched_module.kind != "builtin":
@@ -2202,20 +2270,22 @@ def _stage_sources(order: list[str], fetched: dict[str, FetchedModule], *, stagi
                     f"Module '{name}': cannot stage source {fetched_module.source_dir}: {exc}"
                 ) from exc
         if fetched_module.kind == "package":
-            artifact = fetched_module.pin.get("artifact")
-            if artifact:
-                download_dir = fetched_module.source_dir.parent
-                candidates = sorted(download_dir.glob(f"{name}-download/*"))
-                src = candidates[0] if candidates else download_dir / artifact
-                if src.is_file():
-                    artifacts_dir = staging / "artifacts"
-                    artifacts_dir.mkdir(parents=True, exist_ok=True)
-                    try:
-                        shutil.copy2(src, artifacts_dir / artifact)
-                    except OSError as exc:
-                        raise BuildError(
-                            f"Module '{name}': cannot stage artifact {src}: {exc}"
-                        ) from exc
+            _stage_package_file(fetched_module, staging / "artifacts")
+
+
+def _stage_package_file(module: FetchedModule, artifacts_dir: Path) -> None:
+    """Copy the file that the Dockerfile installs, if it is the one of the lockfile."""
+    src = _package_file(module.source_dir)
+    if _sha256(src) != module.pin["sha256"]:
+        raise BuildError(
+            f"Module '{module.name}': {src} is not the package {module.pin['artifact']} of the"
+            " lockfile. Run `erp build` again to download it."
+        )
+    artifacts_dir.mkdir(parents=True, exist_ok=True)
+    try:
+        shutil.copy2(src, artifacts_dir / module.pin["artifact"])
+    except OSError as exc:
+        raise BuildError(f"Module '{module.name}': cannot stage artifact {src}: {exc}") from exc
 
 
 def _docker_build(
