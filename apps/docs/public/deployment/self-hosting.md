@@ -104,7 +104,9 @@ the lock. The build generates, under the out directory:
   `http://api:8003` for token claims (never published; only 8000 is). `migrate` also creates and migrates the identity database
   (`justerp_identity`) next to the main one. For an external Postgres set
   `DATABASE_URL` (the application role) and `AUTH_DATABASE_URL` (`erp_auth`
-  on the identity database) and drop the `db` service.
+  on the identity database) and drop the `db` service. If you change
+  `POSTGRES_PASSWORD`, set `DATABASE_URL` with the same password as well, or
+  the start fails.
 - Helm values for the `deploy/helm/justerp` chart (distribution name and
   version, backend/web image repositories and tags, the locked module
   list, modules enabled for new tenants, remote modules, and the auth
@@ -189,7 +191,8 @@ distribution read, also those that aren't in this table
 ([`settings` in `module.yaml`](../authoring/definition.md) names a module's). Put them into a
 `.env` file next to it, or into the environment of `docker compose`. In
 the Helm chart `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` are `childProcesses` and
-`printingPdfMemoryMb`. A value that is not a whole number above zero
+`printingPdfMemoryMb`; add other settings of modules under
+[`extraEnv`](kubernetes.md#settings-of-modules). A value that is not a whole number above zero
 counts as not set, with a warning in the log.
 
 Local-dev defaults for all of these live in `.env.example`. Two details

@@ -177,6 +177,15 @@ jobs:
           echo "$out" | grep -A1 "name: WORKER_HEALTH_PORT" | grep -q 'value: "8004"'
           test "$(echo "$out" | grep -A3 "livenessProbe:" | grep -c "path: /health")" \
             -eq "$(echo "$out" | grep -c "kind: Deployment")"
+      - name: extraEnv reaches the api, every worker pool and the migrate job
+        run: |
+          out=$(helm template justerp "$CHART_DIR" \
+            --set publicUrl=https://erp.example.com \
+            --set 'extraEnv[0].name=JUSTERP_WEBHOOK_ALLOW_HOSTS' \
+            --set 'extraEnv[0].value=receiver.internal')
+          # api, four worker pools, migrate.
+          test "$(echo "$out" | grep -c "name: JUSTERP_WEBHOOK_ALLOW_HOSTS")" -eq 6
+          test "$(echo "$out" | grep -c "value: receiver.internal")" -eq 6
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \

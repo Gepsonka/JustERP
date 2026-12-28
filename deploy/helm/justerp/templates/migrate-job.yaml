@@ -65,6 +65,9 @@ spec:
                   key: {{ .existingSecret.key }}
             {{- end }}
             {{- end }}
+            {{- with .Values.extraEnv }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
           args:
             - --all
             {{- range .Values.migrate.args }}

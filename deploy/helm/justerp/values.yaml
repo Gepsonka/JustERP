@@ -199,6 +199,13 @@ webhooks:
       name: justerp-backend
       key: webhookSecretKey
 
+# -- More environment variables of the api, worker and migrate pods, in the
+# form of a container's `env` (`value` or `valueFrom`): the settings of modules,
+# `JUSTERP_WEBHOOK_ALLOW_HOSTS` among them. Don't repeat a name the chart sets.
+extraEnv: []
+#  - name: JUSTERP_WEBHOOK_ALLOW_HOSTS
+#    value: receiver.internal,10.20.0.0/16
+
 # -- Optional RustFS subchart (S3-compatible storage in-cluster).
 rustfs:
   enabled: false
