@@ -47,6 +47,13 @@ Create a sales invoice in either of two ways:
   a partially delivered order can be invoiced in pieces, and invoicing
   the order first also closes the matching delivery quantities.
 
+An invoice can name only an order, a delivery or a receipt that you may
+read. For any other the answer is the same, whether it exists or not. A
+draft that names one already can still be edited and submitted by somebody
+who may not read it. If you make the invoice from a delivery or a receipt
+and may not read its order, the invoice doesn't name the order; what it
+bills counts against the order all the same.
+
 With CRM enabled, choose the **Customer record** on a manual invoice: it
 fills in the name, the address and the tax number ([the customer's
 details](#the-customers-details)). An invoice from a Delivery Note or a

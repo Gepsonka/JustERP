@@ -10,13 +10,21 @@ import json
 from collections.abc import AsyncIterator, Awaitable, Callable
 from decimal import Decimal
 from typing import Any
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
 from erp_core.metadata.compiler import invalidate_all_cached
 from erp_core.permissions import RIGHTS
-from invoicing_helpers import api_request, app_for, connect_admin, create_doc, submit_doc
+from invoicing_helpers import (
+    api_request,
+    app_for,
+    cancel_doc,
+    connect_admin,
+    create_doc,
+    patch_doc,
+    submit_doc,
+)
 from test_invoicing_line_ids import PURCHASE_ROLES, _make
 from test_invoicing_overbilling import (
     PURCHASE_INVOICE,
@@ -196,71 +204,238 @@ async def test_invoicing_a_receipt(
     assert (order["id"] in json.dumps(invoice)) is not hidden
 
 
-async def _refused_alike(biller: Any, entity: str, party: str, header: str, draft: str) -> None:
-    """Submitting answers the same for a draft the biller may not see and for no document."""
+async def _sources(
+    app: Any, area: str, masters: dict[str, Any], order: dict[str, Any]
+) -> dict[str, str]:
+    """A submitted order and delivery (or receipt) and a draft of each, by what they are."""
+    sales = area == "sales"
+    made = await api_request(
+        app,
+        "POST",
+        f"/api/v1/{area}/orders/{order['id']}/{'make-delivery' if sales else 'make-receipt'}",
+        json={"warehouse": masters["warehouse"]["id"]},
+    )
+    assert made.status_code == 201, made.text
+    party = "customer" if sales else "supplier"
+    line = {"item": masters["item"]["id"], "qty": "1", "rate": "50"}
+    draft = await create_doc(
+        app,
+        SALES_ORDER if sales else PURCHASE_ORDER,
+        {party: masters[party]["id"], "order_date": "2026-02-01", "lines": [line]},
+    )
+    return {
+        "order": order["id"],
+        "draft order": draft["id"],
+        "draft document": made.json()["id"] if sales else made.json()["receipt"]["id"],
+    }
+
+
+def _named(entity: str, **header: Any) -> dict[str, Any]:
+    party = "customer" if entity == SALES_INVOICE else "supplier"
+    line = {"item": "Work", "qty": "1", "rate": "50"}
+    return {party: "ACME", "posting_date": "2026-02-10", "lines": [line], **header}
+
+
+async def _refused_alike(biller: Any, entity: str, header: str, sources: list[str]) -> None:
+    """Saving, on create and update, answers the same for each source and for no document."""
+    draft = await create_doc(biller, entity, _named(entity))
+    path = f"/api/v1/resource/{entity}"
     answers = []
-    for source in (draft, str(uuid4())):
-        invoice = await create_doc(
-            biller,
-            entity,
-            {
-                party: "ACME",
-                "posting_date": "2026-02-10",
-                header: source,
-                "lines": [{"item": "Work", "qty": "1", "rate": "50"}],
-            },
-        )
-        refused = await submit_doc(biller, entity, invoice)
-        answers.append((refused.status_code, refused.json()["detail"], refused.json()["errors"]))
-    assert answers[0] == answers[1]
+    for source in (*sources, str(uuid4())):
+        for refused in (
+            await api_request(biller, "POST", path, json=_named(entity, **{header: source})),
+            await patch_doc(biller, entity, draft, {header: source}),
+        ):
+            assert source not in refused.text
+            answers.append(
+                (refused.status_code, refused.json()["detail"], refused.json()["errors"])
+            )
+    assert [answer for answer in answers if answer != answers[0]] == []
+    assert answers[0][0] == 400
+    [error] = answers[0][2]
+    assert (error["field"], error["code"]) == (header, "invoicing.error.source_not_found")
+    stored = await api_request(biller, "GET", f"{path}/{draft['id']}")
+    assert (stored.json()[header], stored.json()["version"]) == (None, draft["version"])
+
+
+async def _submit_refused_alike(
+    biller: Any, entity: str, table: str, header: str, sources: list[str]
+) -> None:
+    """The same for a link that got into the draft some other way."""
+    admin = await connect_admin()
+    answers = []
+    try:
+        for source in (*sources, str(uuid4())):
+            draft = await create_doc(biller, entity, _named(entity))
+            await admin.execute(
+                f"UPDATE {table} SET {header} = $2 WHERE id = $1",  # noqa: S608 names from this file
+                UUID(draft["id"]),
+                UUID(source),
+            )
+            refused = await submit_doc(biller, entity, draft)
+            answers.append(
+                (refused.status_code, refused.json()["detail"], refused.json()["errors"])
+            )
+    finally:
+        await admin.close()
+    assert [answer for answer in answers if answer != answers[0]] == []
     assert answers[0][0] == 400
     assert "unknown or not submitted" in answers[0][1]
 
 
-async def test_submit_does_not_tell_that_a_sales_draft_exists(sales_tenant: dict[str, Any]) -> None:
+async def _foreign_order(tenants: dict[str, Any], area: str) -> str:
+    """An order of another tenant."""
+    admin = await connect_admin()
+    try:
+        for module in ("crm", "inventory", area):
+            await admin.execute(
+                "INSERT INTO meta.tenant_module (tenant_id, module, state)"
+                " VALUES ($1, $2, 'enabled') ON CONFLICT DO NOTHING",
+                tenants["other"]["tenant_id"],
+                module,
+            )
+    finally:
+        await admin.close()
+    if area == "sales":
+        app = app_for(tenants["other"], ("Tenant Admin",))
+        return str((await _sales_order(app, await _sales_masters(app)))["id"])
+    app = app_for(tenants["other"], PURCHASE_ROLES)
+    return str((await _purchase_order(app, await _purchase_masters(app)))["id"])
+
+
+async def test_a_sales_invoice_does_not_tell_which_sources_exist(
+    sales_tenant: dict[str, Any], hide: Hide
+) -> None:
     owner = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
-    biller = app_for(sales_tenant["users"]["manager"], ("Invoicing Manager",))
     masters = await _sales_masters(owner)
     order = await _sales_order(owner, masters)
-    note = await api_request(
-        owner,
-        "POST",
-        f"/api/v1/sales/orders/{order['id']}/make-delivery",
-        json={"warehouse": masters["warehouse"]["id"]},
+    delivered = await _delivery(owner, masters, order)
+    sources = await _sources(owner, "sales", masters, await _sales_order(owner, masters))
+    foreign = await _foreign_order(sales_tenant, "sales")
+    biller = app_for(sales_tenant["users"]["manager"], ("Invoicing Manager", BILLER["sales"]))
+
+    await hide(BILLER["sales"], "sales.SalesOrder", "sales.DeliveryNote", own=True)
+    for _ in range(2):  # hidden record by record, then the whole entity
+        await _refused_alike(
+            biller,
+            SALES_INVOICE,
+            "sales_order",
+            [sources["order"], sources["draft order"], foreign, delivered["id"]],
+        )
+        await _refused_alike(
+            biller,
+            SALES_INVOICE,
+            "delivery_note",
+            [delivered["id"], sources["draft document"], order["id"]],
+        )
+        await hide(BILLER["sales"], "sales.SalesOrder", "sales.DeliveryNote")
+    table = "invoicing.sales_invoice"
+    await _submit_refused_alike(
+        biller, SALES_INVOICE, table, "sales_order", [sources["draft order"], foreign]
     )
-    assert note.status_code == 201, note.text
-    line = {"item": masters["item"]["id"], "qty": "1", "rate": "50"}
-    draft = await create_doc(
-        owner,
-        SALES_ORDER,
-        {"customer": masters["customer"]["id"], "order_date": "2026-02-01", "lines": [line]},
+    await _submit_refused_alike(
+        biller, SALES_INVOICE, table, "delivery_note", [sources["draft document"]]
     )
 
-    await _refused_alike(biller, SALES_INVOICE, "customer", "sales_order", draft["id"])
-    await _refused_alike(biller, SALES_INVOICE, "customer", "delivery_note", note.json()["id"])
 
-
-async def test_submit_does_not_tell_that_a_purchase_draft_exists(
-    purchasing_tenant: dict[str, Any],
+async def test_a_purchase_invoice_does_not_tell_which_sources_exist(
+    purchasing_tenant: dict[str, Any], hide: Hide
 ) -> None:
     owner = app_for(purchasing_tenant["users"]["admin"], PURCHASE_ROLES)
-    biller = app_for(purchasing_tenant["users"]["manager"], ("Invoicing Manager",))
     masters = await _purchase_masters(owner)
     order = await _purchase_order(owner, masters)
-    receipt = await api_request(
-        owner,
-        "POST",
-        f"/api/v1/purchasing/orders/{order['id']}/make-receipt",
-        json={"warehouse": masters["warehouse"]["id"]},
+    received = await _receipt(owner, masters, order)
+    sources = await _sources(owner, "purchasing", masters, await _purchase_order(owner, masters))
+    foreign = await _foreign_order(purchasing_tenant, "purchasing")
+    biller = app_for(
+        purchasing_tenant["users"]["manager"], ("Invoicing Manager", BILLER["purchasing"])
     )
-    assert receipt.status_code == 201, receipt.text
-    line = {"item": masters["item"]["id"], "qty": "1", "rate": "30"}
-    draft = await create_doc(
-        owner,
-        PURCHASE_ORDER,
-        {"supplier": masters["supplier"]["id"], "order_date": "2026-02-01", "lines": [line]},
-    )
-    made = receipt.json()["receipt"]["id"]
 
-    await _refused_alike(biller, PURCHASE_INVOICE, "supplier", "purchase_order", draft["id"])
-    await _refused_alike(biller, PURCHASE_INVOICE, "supplier", "purchase_receipt", made)
+    hidden = ("purchasing.PurchaseOrder", "purchasing.PurchaseReceipt")
+    await hide(BILLER["purchasing"], *hidden, own=True)
+    for _ in range(2):  # hidden record by record, then the whole entity
+        await _refused_alike(
+            biller,
+            PURCHASE_INVOICE,
+            "purchase_order",
+            [sources["order"], sources["draft order"], foreign, received["id"]],
+        )
+        await _refused_alike(
+            biller,
+            PURCHASE_INVOICE,
+            "purchase_receipt",
+            [received["id"], sources["draft document"], order["id"]],
+        )
+        await hide(BILLER["purchasing"], *hidden)
+    table = "invoicing.purchase_invoice"
+    await _submit_refused_alike(
+        biller, PURCHASE_INVOICE, table, "purchase_order", [sources["draft order"], foreign]
+    )
+    await _submit_refused_alike(
+        biller, PURCHASE_INVOICE, table, "purchase_receipt", [sources["draft document"]]
+    )
+
+
+async def test_both_links_are_named_when_both_are_refused(sales_tenant: dict[str, Any]) -> None:
+    owner = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    header = {"sales_order": str(uuid4()), "delivery_note": str(uuid4())}
+    refused = await api_request(
+        owner, "POST", f"/api/v1/resource/{SALES_INVOICE}", json=_named(SALES_INVOICE, **header)
+    )
+    assert refused.status_code == 400, refused.text
+    assert [error["field"] for error in refused.json()["errors"]] == list(header)
+
+
+async def test_without_sales_the_answer_is_the_same(invoicing_tenants: dict[str, Any]) -> None:
+    biller = app_for(invoicing_tenants["users"]["manager"], ("Invoicing Manager",))
+    for entity, header in (
+        (SALES_INVOICE, "sales_order"),
+        (SALES_INVOICE, "delivery_note"),
+        (PURCHASE_INVOICE, "purchase_order"),
+        (PURCHASE_INVOICE, "purchase_receipt"),
+    ):
+        await _refused_alike(biller, entity, header, [str(uuid4())])
+
+
+async def test_a_stored_link_stays_for_somebody_who_may_not_read_the_order(
+    sales_tenant: dict[str, Any], hide: Hide
+) -> None:
+    owner = app_for(sales_tenant["users"]["admin"], ("Tenant Admin",))
+    masters = await _sales_masters(owner)
+    order = await _sales_order(owner, masters, qty="10")
+    draft = await _invoice(owner, SALES_INVOICE, await _make(owner, "sales-orders", order["id"]))
+    await hide(BILLER["sales"], "sales.SalesOrder", "sales.SalesOrderLine")
+    biller = app_for(sales_tenant["users"]["manager"], ("Invoicing Manager", BILLER["sales"]))
+
+    # A form sends the fields it does not change as well, in any spelling.
+    link = order["id"].upper()
+    changed = await patch_doc(
+        biller, SALES_INVOICE, draft, {"sales_order": link, "due_date": "2027-01-01"}
+    )
+    assert changed.status_code == 200, changed.text
+    assert changed.json()["sales_order"] == order["id"]
+    submitted = await submit_doc(biller, SALES_INVOICE, changed.json())
+    assert submitted.status_code == 200, submitted.text
+    cancelled = await cancel_doc(biller, SALES_INVOICE, submitted.json())
+    assert cancelled.status_code == 200, cancelled.text
+    amended = await api_request(
+        biller,
+        "POST",
+        f"/api/v1/resource/{SALES_INVOICE}/{draft['id']}/actions/amend",
+        json={"version": cancelled.json()["version"]},
+    )
+    assert amended.status_code in (200, 201), amended.text
+    assert amended.json()["sales_order"] == order["id"]
+
+    # Emptied is emptied: then the link is a new one again.
+    bare = await _invoice(
+        owner,
+        SALES_INVOICE,
+        await _make(owner, "sales-orders", (await _sales_order(owner, masters))["id"]),
+    )
+    linked, line = bare["sales_order"], {"item": "Work", "qty": "1", "rate": "50"}
+    emptied = await patch_doc(biller, SALES_INVOICE, bare, {"sales_order": None, "lines": [line]})
+    assert emptied.status_code == 200, emptied.text
+    refused = await patch_doc(biller, SALES_INVOICE, emptied.json(), {"sales_order": linked})
+    assert refused.status_code == 400, refused.text
+    assert refused.json()["errors"][0]["code"] == "invoicing.error.source_not_found"
