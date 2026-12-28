@@ -8,7 +8,6 @@ because half of its ambiguous values would be wrong without a word.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
@@ -18,6 +17,7 @@ from typing import Any, Final, Literal
 
 from erp_core import errors
 from erp_core.i18n.formats import decimal_places, format_date, format_datetime, format_number
+from erp_core.sdk.written import cut_decimals
 
 from erp_import_export import limits
 from erp_import_export.cells import (
@@ -40,8 +40,6 @@ from erp_import_export.parse import ParsedFile
 Clash = tuple[Literal["numbers", "dates", "currencies"], Place, Place]
 
 _READ_AS_WRITTEN: Final = NUMBER_TYPES | DATE_TYPES
-#: How an amount with two decimals looks when a comma cuts it.
-_HALVES: Final = re.compile(r"-?[0-9]+,[0-9]{2}")
 
 
 @dataclass(frozen=True, slots=True)
@@ -274,7 +272,8 @@ def cut_number(
     """A row with what may be the two halves of ``1234,56``: the comma split the cells.
 
     Nobody can know it, because 1234 and 56 can be two values. So this is a hint,
-    and only where the second one goes into no number of its own.
+    and only where every row looks like that and the second one goes into no
+    number of its own.
     """
     if parsed.delimiter != ",":
         return None
@@ -282,10 +281,10 @@ def cut_number(
     for index, (name, after) in enumerate(pairwise(parsed.columns)):
         if name not in numbers or after in numbers:
             continue
-        for row, cells in parsed.rows:
-            one, two = cells[index], cells[index + 1]
-            if isinstance(one, str) and isinstance(two, str) and _HALVES.fullmatch(f"{one},{two}"):
-                return row, one, two
+        pairs = [(str(cells[index] or ""), str(cells[index + 1] or "")) for _, cells in parsed.rows]
+        cut = cut_decimals(pairs)
+        if cut is not None:
+            return parsed.rows[cut][0], *pairs[cut]
     return None
 
 

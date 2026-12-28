@@ -439,6 +439,7 @@ async def test_the_preview_asks_about_a_number_that_a_comma_cut(shop: Any) -> No
         "Widget name,Price,Pieces\nA,1234,56\n",  # both are numbers of their own
         "Widget name,Price,Notes\nA,1234,567\n",
         'Widget name,Price,Notes\nA,"1234,56",\n',
+        "Widget name,Price,Notes\nA,100,42\nB,30,blue\n",  # one row shows other values
     ):
         assert (await _preview(app, harmless))["reading"]["hint"] is None
 

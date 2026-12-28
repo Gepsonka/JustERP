@@ -102,6 +102,7 @@ Surface:
   read as the person says that they are written, or refused, never guessed;
 - **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
   files that describe a module's entities and tables may import (ADR 0015);
+- **deleting a document** (since 1.26.0) — :func:`delete_document`;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
@@ -233,6 +234,7 @@ __all__ = [
     "cancel_document",
     "create_document",
     "delete",
+    "delete_document",
     "delete_where",
     "documents_of",
     "ensure_any_grant",
@@ -269,7 +271,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.25.0"
+SDK_VERSION = "1.26.0"
 
 
 # ---------------------------------------------------------------------------
@@ -405,6 +407,18 @@ async def cancel_document(
     return await document_backend().cancel_document(
         engine, entity_key, document_id, body, skip_workflow=skip_workflow
     )
+
+
+async def delete_document(
+    engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+) -> dict[str, Any] | None:
+    """Delete a draft for good, or hide a cancelled document; ``body`` carries ``version``.
+
+    Since 1.26.0. Returns ``None`` for a draft and the hidden document
+    otherwise. A submitted document is refused (``ValidationError``), and so
+    is one that other records link to (``ConflictError``).
+    """
+    return await document_backend().delete_document(engine, entity_key, document_id, body)
 
 
 # ---------------------------------------------------------------------------

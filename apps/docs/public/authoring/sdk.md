@@ -219,6 +219,7 @@ decimals and dates as strings).
 | `lock_new_documents(engine, entity, documents)`                                                      | Before several creates in one request: take all their locks at once (since SDK 1.15.0)                                                                                                                                                                                               |
 | `patch_document(engine, entity, id, body)`                                                           | Update; `body["version"]` is the optimistic lock (`ConflictError` when stale)                                                                                                                                                                                                        |
 | `submit_document(engine, entity, id, body)` / `cancel_document(...)`                                 | Lifecycle transitions; `body` carries `version`                                                                                                                                                                                                                                      |
+| `delete_document(engine, entity, id, body)`                                                          | Delete a draft for good (`None`), or hide a cancelled document; `body` carries `version` (since SDK 1.26.0)                                                                                                                                                                          |
 
 #### Documents under an approval workflow
 
@@ -488,6 +489,7 @@ read_date("03.04.2026", "dmy")  # 3 April
 | `usual_decimal_sign(language)`, `usual_date_order(language)` | What people of a language expect                                                                |
 | `write_number(number)`                                       | A number for a file, so that it can be read in one way only: `1.2340`                           |
 | `csv_delimiter(text)`                                        | Comma, semicolon or tab                                                                         |
+| `cut_decimals(pairs)`                                        | Where commas between the cells may have cut `1234,56` in two (since SDK 1.26.0). Ask, then      |
 
 `erp_core.sdk.files.plain_cell` (also 1.24.0) takes back the quote that `safe_cell`
 puts before a formula.

@@ -184,6 +184,12 @@ class ApiEngineBackend(EngineBackend):
         )
 
     @override
+    async def delete_document(
+        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        return await lifecycle.delete_document(engine, entity_key, document_id, body)
+
+    @override
     async def ensure_document_right(
         self, engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
     ) -> None:

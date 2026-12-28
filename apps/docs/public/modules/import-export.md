@@ -138,7 +138,8 @@ keeps them.
 In a **CSV** file with commas between the cells, an amount such as `1234,56` needs
 quotes (`"1234,56"`). Without them it is two cells. The import refuses a row with
 more cells than headings. If there is a heading for the second half, only you can
-tell, so the wizard asks when two cells look like one amount.
+tell, so the wizard asks when two cells look like one amount in every row that has
+both.
 
 A file that JustERP exported can be imported again without a loss, whatever the
 language of the person who exported it, and also after Excel opened and saved it.

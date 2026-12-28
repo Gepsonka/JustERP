@@ -19,7 +19,7 @@ from __future__ import annotations
 import csv
 import io
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from datetime import date, datetime, time, timedelta, timezone
 from decimal import Decimal
 from functools import lru_cache
@@ -37,6 +37,7 @@ __all__ = [
     "DateOrder",
     "DecimalSign",
     "csv_delimiter",
+    "cut_decimals",
     "is_standard_date",
     "orders_of",
     "read_amount",
@@ -355,3 +356,28 @@ def csv_delimiter(text: str) -> str:
 
     # A comma also stands in numbers and sentences, so it is the last one asked.
     return max(("\t", ";", ","), key=fit)
+
+
+#: The two halves of an amount that a comma cut, with two decimals or one.
+_HALVES: Final = re.compile(r"-?[0-9]+,[0-9]{1,2}")
+_USUAL_DECIMALS: Final = 2
+
+
+def cut_decimals(pairs: Iterable[tuple[str, str]]) -> int | None:
+    """The place of a pair that may be the two halves of ``1234,56``, if there is one.
+
+    ``pairs`` are the cells of a number's column and the ones behind them, in a
+    CSV file with commas between the cells (since SDK 1.26.0). Nobody can know
+    it, because 1234 and 56 can be two values: ask the person. It is asked only
+    if every pair with a second cell looks like that.
+    """
+    found = None
+    for place, (one, two) in enumerate(pairs):
+        decimals = two.strip()
+        if not decimals:
+            continue
+        if not _HALVES.fullmatch(f"{one.strip()},{decimals}"):
+            return None
+        if found is None and len(decimals) == _USUAL_DECIMALS:
+            found = place
+    return found

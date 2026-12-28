@@ -146,6 +146,12 @@ DOC_ID = UUID("00000000-0000-4000-8000-000000000347")
             ),
             lambda engine: ((engine, "t.W", DOC_ID, {"version": 3}), {"skip_workflow": "why"}),
         ),
+        (
+            "delete_document",
+            (lifecycle, "delete_document"),
+            lambda engine: sdk.delete_document(engine, "t.W", DOC_ID, {"version": 4}),
+            lambda engine: ((engine, "t.W", DOC_ID, {"version": 4}), {}),
+        ),
     ],
 )
 async def test_document_operations_forward_to_the_engine(

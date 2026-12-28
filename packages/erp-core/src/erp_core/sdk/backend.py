@@ -263,6 +263,12 @@ class DocumentBackend(Protocol):
         """Cancel a submitted document (``docstatus`` 1 to 2)."""
         ...
 
+    async def delete_document(
+        self, engine: EngineHandle, entity_key: str, document_id: UUID, body: dict[str, Any]
+    ) -> dict[str, Any] | None:
+        """Delete a draft (``None``) or hide a cancelled document; ``body["version"]`` locks."""
+        ...
+
     async def ensure_document_right(
         self, engine: EngineHandle, entity_key: str, right: str, document: Mapping[str, Any]
     ) -> None:
