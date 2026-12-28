@@ -209,6 +209,7 @@ async def test_validate_document_runs_the_pre_insert_checks(
         SimpleNamespace(fields=[]),
         SimpleNamespace(
             writable={"a"},
+            required=set(),
             not_null=frozenset(),
             no_blank=frozenset(),
             writable_child_targets={},
