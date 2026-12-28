@@ -38,7 +38,7 @@ STATUS = {"name": "status", "type": "select", "options": {"choices": ["Lead", "A
         ("int", "sok", "egész szám kell, nem „sok”."),
         ("decimal", "sok", "szám kell, például 1234.56, nem „sok”."),
         ("currency", "sok", "szám kell, például 1234.56, nem „sok”."),
-        ("percent", "sok", "százalék kell, például 1234.56, nem „sok”."),
+        ("percent", "sok", "százalék kell, például 27.5, nem „sok”."),
         ("decimal", "1,5 kg", "szám kell, például 1234.56, nem „1,5 kg”."),
         (
             "decimal",
