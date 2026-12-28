@@ -476,9 +476,13 @@ commerce = [
   "modules/sales/tests",
   "modules/tax_hu/tests",
 ]
-printing = [
+printing = ["modules/printing/tests"]
+# Labels, and from the printing suite what takes longest: with them it needed
+# 14 to 20 minutes, and the job's time limit is 20.
+labels = [
   "modules/labels/tests",
-  "modules/printing/tests",
+  "modules/printing/tests/test_printing_formats.py",
+  "modules/printing/tests/test_printing_queue.py",
 ]
 # From the printing suite: what renders many or large documents, or waits for the worker.
 # Together with the rest it reached the job's time limit.
