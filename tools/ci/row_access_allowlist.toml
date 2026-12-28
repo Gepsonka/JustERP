@@ -302,3 +302,9 @@ path = "modules/reporting/src/erp_reporting/builder.py"
 scope = "_split_lines"
 reason = "Runs the question that _group builds, and _group puts the record clause into its condition."
 findings = 1
+
+[[allow]]
+path = "apps/api/src/erp_api/resource/parts.py"
+scope = "_Parts._other_values"
+reason = "The values of a column for the parts of a list, which only the query compares with; every part carries the record clause of the list."
+findings = 1

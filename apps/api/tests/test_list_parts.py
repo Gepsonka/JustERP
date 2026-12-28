@@ -1,0 +1,385 @@
+"""A list read in parts is the list read as one, whoever looks at it (issue #573).
+
+The list as one query is what is compared with: the same endpoint with
+:func:`erp_api.resource.parts.list_parts` switched off. Both walk through all
+pages, so the order, the ties and the places between two pages are compared too.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import random
+import uuid
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, field
+from datetime import UTC, datetime, timedelta
+from typing import Any
+from uuid import UUID
+
+import asyncpg
+import pytest
+import pytest_asyncio
+from erp_api.resource import parts, read
+from erp_api.resource.read import list_documents
+from erp_core.controllers import ControllerRegistry
+from erp_core.data.pages import PagePart
+from erp_core.db import close_pool, engine_transaction_for_job
+from erp_core.engine import EngineHandle
+from erp_core.hooks import HookRegistry
+from erp_core.metadata.compiler import invalidate_all_cached
+from erp_core.registries import EngineRegistries
+from erp_core.services import get_service_registry
+from scratch import drop_widget, ensure_widget
+
+ADMIN_DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
+WIDGET = "t99.Widget"
+#: "Old" is a choice the field no longer has, and a document may have none.
+STATUSES = ("Lead", "Active", "Active", "Active", "Inactive", "Old", None)
+OWNERS = tuple(uuid.uuid4() for _ in range(5))
+ME = OWNERS[0]
+NEWEST = datetime(2026, 1, 9, tzinfo=UTC)
+
+pytestmark = pytest.mark.db
+
+
+@dataclass(frozen=True, slots=True)
+class Caller:
+    """A person: the grants of their role, its rule, and what is shared with them."""
+
+    name: str
+    grant: str | None = "all"  # "own": if_owner
+    rule: dict[str, Any] | None = None
+    shares: int = 0
+    permitted: int = 0  # User Permissions for so many single documents
+    level: int = 0  # of the fields that the role reads
+    user_id: UUID = field(default_factory=uuid.uuid4)
+
+    @property
+    def role(self) -> str:
+        return f"T573 {self.name}"
+
+
+def _where(name: str, op: str, value: Any) -> dict[str, Any]:
+    return {"field": name, "op": op, "value": value}
+
+
+OWN_OR_LEAD = {"or": [_where("owner_id", "=", "$user.id"), _where("status", "=", "Lead")]}
+CALLERS = (
+    Caller("all"),
+    Caller("all, shares", shares=12),
+    Caller("only shares", grant=None, shares=40),
+    Caller("own", grant="own", user_id=ME),
+    Caller("own, shares", grant="own", shares=25, user_id=OWNERS[1]),
+    Caller("own none, shares", grant="own", shares=25),
+    Caller("own, some permitted, shares", "own", None, 25, 60, user_id=OWNERS[2]),
+    Caller(
+        "own of a status, shares", "own", _where("status", "!=", "Active"), 25, user_id=OWNERS[3]
+    ),
+    Caller("two statuses", rule=_where("status", "in", ["Lead", "Old"])),
+    Caller("two statuses, shares", rule=_where("status", "in", ["Lead", "Old"]), shares=25),
+    Caller("all but, shares", rule=_where("status", "not_in", ["Active", "Old"]), shares=25),
+    Caller("two owners, shares", "all", _where("owner_id", "in", [*map(str, OWNERS[:2])]), 25),
+    Caller("own or a status, shares", rule=OWN_OR_LEAD, shares=25),
+    # Level 0 is the switch for all fields, and a share opens it for its document.
+    Caller("own without fields, shares", grant="own", shares=25, level=1, user_id=OWNERS[4]),
+)
+FILTERS: tuple[dict[str, Any] | None, ...] = (
+    None,
+    _where("status", "=", "Inactive"),
+    _where("status", "in", ["Inactive"]),
+    _where("status", "in", ["Lead", "Old", "Lead"]),
+    _where("status", "in", ["Active", "Lead", "Nothing"]),
+    _where("status", "!=", "Active"),
+    _where("status", "!=", "Nothing"),
+    _where("status", "not_in", ["Active", "Lead", "Lead"]),
+    _where("status", "is_null", True),
+    # Two spellings of one id.
+    _where("owner_id", "in", [str(ME), str(ME).upper(), str(OWNERS[3])]),
+    _where("owner_id", "!=", str(ME)),
+    {"or": [_where("status", "=", "Lead"), _where("owner_id", "=", str(ME))]},
+    {
+        "and": [
+            _where("status", "in", ["Lead", "Inactive"]),
+            {"and": [_where("owner_id", "in", [*map(str, OWNERS[1:4])])]},
+            _where("widget_name", "like", "%1%"),
+        ]
+    },
+    {"and": [_where("status", "!=", "Lead"), _where("status", "not_in", ["Active"])]},
+)
+
+
+@pytest_asyncio.fixture
+async def admin() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(ADMIN_DSN)
+    try:
+        yield connection
+    finally:
+        await connection.close()
+        await close_pool()
+
+
+@pytest_asyncio.fixture
+async def tenant_id(admin: asyncpg.Connection) -> AsyncIterator[UUID]:
+    """A company with 160 widgets of random status, owner and time, and the callers."""
+    tenant, foreign = uuid.uuid4(), uuid.uuid4()
+    chance = random.Random(573)
+    await ensure_widget(admin)
+    try:
+        await admin.execute(
+            "alter table t99.widget drop constraint ck_widget_status, alter status drop not null;"
+            "create index on t99.widget (tenant_id, status, modified_at desc, id);"
+            "create index on t99.widget (tenant_id, owner_id, modified_at desc, id);"
+            # Only the roles that may see more than level 0 are shown the notes.
+            "update meta.field set permlevel = 1"
+            " where entity_key = 't99.Widget' and fieldname = 'notes'"
+        )
+        for company in (tenant, foreign):
+            await admin.execute(
+                "insert into core.tenant (id, name, slug) values ($1, 'Parts573', $2)",
+                company,
+                f"parts573-{company.hex[:12]}",
+            )
+            await admin.executemany(
+                "insert into t99.widget (tenant_id, id, name, widget_name, notes, status,"
+                " owner_id, modified_at, deleted_at) values ($1, $2, $3, $4, $5, $6, $7, $8, $9)",
+                [
+                    (
+                        company,
+                        uuid.uuid4(),
+                        f"W-{number:03d}",
+                        f"Widget {number}",
+                        f"note {number}",
+                        chance.choice(STATUSES),
+                        chance.choice(OWNERS),
+                        # Few different times: ties decide most of the order.
+                        NEWEST - timedelta(hours=chance.randrange(12)),
+                        NEWEST if chance.random() < 0.1 else None,
+                    )
+                    for number in range(160)
+                ],
+            )
+        ids = [
+            row["id"]
+            for row in await admin.fetch("select id from t99.widget where tenant_id = $1", tenant)
+        ]
+        for caller in CALLERS:
+            await admin.execute('insert into core."user" (id) values ($1)', caller.user_id)
+            await _add_caller(admin, tenant, caller, ids, chance)
+        invalidate_all_cached()
+        yield tenant
+    finally:
+        for company in (tenant, foreign):
+            for table in ("core.doc_share", "core.user_permission", "audit.change_log"):
+                await admin.execute(f"delete from {table} where tenant_id = $1", company)  # noqa: S608 fixed names
+        await admin.execute("delete from meta.record_rule where entity_key = $1", WIDGET)
+        await drop_widget(admin)
+        await admin.execute("delete from core.tenant where id = any($1)", [tenant, foreign])
+        await admin.execute(
+            'delete from core."user" where id = any($1)', [caller.user_id for caller in CALLERS]
+        )
+        invalidate_all_cached()
+
+
+async def _add_caller(
+    admin: asyncpg.Connection,
+    tenant: UUID,
+    caller: Caller,
+    ids: Sequence[UUID],
+    chance: random.Random,
+) -> None:
+    if caller.grant is not None:
+        await admin.execute(
+            "insert into meta.permission (entity_key, role, permlevel, module, can_read, if_owner)"
+            " values ($1, $2, $3, 't99', true, $4)",
+            WIDGET,
+            caller.role,
+            caller.level,
+            caller.grant == "own",
+        )
+    if caller.rule is not None:
+        await admin.execute(
+            "insert into meta.record_rule (entity_key, module, roles, apply_to, filter, is_active)"
+            " values ($1, 't99', $2, '{read}', $3::jsonb, true)",
+            WIDGET,
+            [caller.role],
+            json.dumps(caller.rule),
+        )
+    await admin.executemany(
+        "insert into core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+        " values ($1, $2, $3, $4)",
+        [(tenant, WIDGET, one, caller.user_id) for one in chance.sample(ids, caller.shares)],
+    )
+    await admin.executemany(
+        "insert into core.user_permission (tenant_id, user_id, entity_key, value)"
+        " values ($1, $2, $3, $4)",
+        [(tenant, caller.user_id, WIDGET, one) for one in chance.sample(ids, caller.permitted)],
+    )
+
+
+@asynccontextmanager
+async def _engine(tenant: UUID, caller: Caller) -> AsyncIterator[EngineHandle]:
+    async with engine_transaction_for_job(tenant_id=tenant) as tx:
+        yield EngineHandle(
+            tx=tx,
+            registries=EngineRegistries(
+                controllers=ControllerRegistry(),
+                hooks=HookRegistry(),
+                services=get_service_registry(),
+            ),
+            tenant_id=tenant,
+            user_id=caller.user_id,
+            roles=(caller.role,),
+        )
+
+
+async def _page(
+    engine: EngineHandle, node: dict[str, Any] | None, limit: int, **more: Any
+) -> dict[str, Any]:
+    arguments: dict[str, Any] = {"fields": None, "order_by": None, "cursor": None, **more}
+    filters = None if node is None else json.dumps(node)
+    return await list_documents(engine, WIDGET, filters=filters, limit=limit, **arguments)
+
+
+async def _walk(
+    engine: EngineHandle, node: dict[str, Any] | None, limit: int, cursor: str | None = None
+) -> list[dict[str, Any]]:
+    """Every document of the list as the caller sees it, from ``cursor`` on."""
+    seen: list[dict[str, Any]] = []
+    for _ in range(200):
+        page = await _page(engine, node, limit, cursor=cursor)
+        seen += page["items"]
+        cursor = page["next_cursor"]
+        if cursor is None:
+            return seen
+    raise AssertionError("the pages do not end")
+
+
+@pytest.fixture
+def divided(monkeypatch: pytest.MonkeyPatch) -> list[int]:
+    """How many parts each page was read in."""
+    counts: list[int] = []
+
+    async def counted(*args: Any, **kwargs: Any) -> list[PagePart]:
+        found = await parts.list_parts(*args, **kwargs)
+        counts.append(len(found))
+        return found
+
+    monkeypatch.setattr(read, "list_parts", counted)
+    return counts
+
+
+def _as_one(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def nothing(*_: Any, **__: Any) -> list[PagePart]:
+        return []
+
+    monkeypatch.setattr(read, "list_parts", nothing)
+
+
+@pytest.mark.parametrize("caller", CALLERS, ids=lambda caller: caller.name)
+async def test_the_parts_together_are_the_list(
+    tenant_id: UUID, caller: Caller, divided: list[int], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with _engine(tenant_id, caller) as engine:
+        in_parts = {
+            (number, limit): await _walk(engine, node, limit)
+            for number, node in enumerate(FILTERS)
+            for limit in (17, 200)
+        }
+        assert any(divided)
+        _as_one(monkeypatch)
+        for (number, limit), found in in_parts.items():
+            assert found == await _walk(engine, FILTERS[number], limit), FILTERS[number]
+    assert in_parts[0, 200], "a caller who sees nothing shows nothing"
+
+
+def _named(name: str) -> Caller:
+    return next(caller for caller in CALLERS if caller.name == name)
+
+
+async def test_the_levels_of_the_fields_hold_in_every_part(
+    admin: asyncpg.Connection, tenant_id: UUID
+) -> None:
+    caller = _named("own without fields, shares")
+    shares = await admin.fetch(
+        "select document_id from core.doc_share where shared_with_user_id = $1", caller.user_id
+    )
+    async with _engine(tenant_id, caller) as engine:
+        items = await _walk(engine, None, 20)
+    with_fields = {item["id"] for item in items if "status" in item}
+    assert with_fields == {item["id"] for item in items} & {str(row[0]) for row in shares}
+    without = [item for item in items if "status" not in item]
+    assert without
+    assert {item["owner_id"] for item in without} == {str(caller.user_id)}
+
+
+async def test_changes_between_two_pages_neither_hide_nor_repeat_the_others(
+    admin: asyncpg.Connection, tenant_id: UUID, divided: list[int]
+) -> None:
+    caller, node = _named("own, shares"), _where("status", "in", ["Active", "Lead", "Inactive"])
+    async with _engine(tenant_id, caller) as engine:
+        before = [item["id"] for item in await _walk(engine, node, 200)]
+        first = await _page(engine, node, 7)
+    chance = random.Random(1)
+    changed = {
+        "new owner": chance.sample(before, 4),
+        "new status": chance.sample(before, 4),
+        "deleted": chance.sample(before, 4),
+    }
+    for what, change in (
+        ("new owner", f"owner_id = '{OWNERS[0]}', modified_at = now()"),
+        ("new status", "status = 'Old', modified_at = now()"),
+        ("deleted", "deleted_at = now()"),
+    ):
+        await admin.execute(
+            f"update t99.widget set {change} where id = any($1::uuid[])",  # noqa: S608 fixed text
+            changed[what],
+        )
+    async with _engine(tenant_id, caller) as engine:
+        rest = await _walk(engine, node, 7, first["next_cursor"])
+    seen = [item["id"] for item in (*first["items"], *rest)]
+    touched = {one for ids in changed.values() for one in ids}
+    assert all(divided)
+    assert len(seen) == len(set(seen))
+    assert [one for one in seen if one not in touched] == [
+        one for one in before if one not in touched
+    ]
+
+
+#: A caller, a filter, other arguments, and the number of parts.
+DIVISIONS: tuple[tuple[str, dict[str, Any] | None, dict[str, Any], int], ...] = (
+    ("all", None, {}, 0),
+    ("all, shares", None, {}, 0),
+    ("own", None, {}, 0),
+    ("own, shares", None, {}, 2),
+    ("own, shares", _where("status", "in", ["Lead", "Old", "Lead"]), {}, 3),
+    ("own, shares", _where("status", "!=", "Old"), {}, 2),
+    ("own or a status, shares", None, {}, 0),
+    ("own or a status, shares", _where("status", "in", ["Lead", "Old"]), {}, 2),
+    ("all", _where("status", "=", "Lead"), {}, 0),
+    ("all", _where("status", "!=", "Lead"), {}, 1),
+    # An owner can be anybody: a part for each could be thousands.
+    ("all", _where("owner_id", "!=", str(ME)), {}, 0),
+    # Without an index for the order there is nothing to gain.
+    ("all", _where("phone", "in", ["1", "2"]), {}, 0),
+    ("all", _where("status", "in", ["Lead", "Old"]), {"order_by": "name"}, 0),
+    ("all", _where("status", "in", ["Lead", "Old"]), {"order_by": "modified_at"}, 0),
+    ("own, shares", _where("status", "in", [*map(str, range(19))]), {}, 20),
+    ("own, shares", _where("status", "in", [*map(str, range(21))]), {}, 2),
+    ("all", _where("status", "in", [*map(str, range(21))]), {}, 0),
+)
+
+
+async def test_what_a_list_is_divided_by(tenant_id: UUID, divided: list[int]) -> None:
+    for caller, node, more, _ in DIVISIONS:
+        async with _engine(tenant_id, _named(caller)) as engine:
+            await _page(engine, node, 5, **more)
+    expected = [count for *_, count in DIVISIONS]
+    assert divided == expected
+
+
+async def test_a_list_for_an_export_is_read_as_one(tenant_id: UUID, divided: list[int]) -> None:
+    async with _engine(tenant_id, _named("own, shares")) as engine:
+        await _page(engine, None, 1000, max_limit=1000)
+    assert divided == [0]

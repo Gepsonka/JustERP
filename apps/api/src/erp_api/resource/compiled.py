@@ -228,28 +228,50 @@ async def _record_clause(
             roles=roles,
             user_id=user_id,
         )
-    share_node = await _document_share_clause(
-        engine, entity_key=entity_key, right=right, user_id=user_id
+    reached = await _reached_documents(
+        engine, bundle, entity_key, right, roles=roles, user_id=user_id
     )
-    acting_roles = engine.roles if roles is None else roles
-    if not any(right in row.rights for row in bundle.for_roles(acting_roles)):
-        if share_node is None:
-            return "FALSE", []
-        node: dict[str, Any] | None = share_node
-    else:
-        node = await _role_rules(
-            engine, bundle, entity_key, right, roles=acting_roles, user_id=user_id
-        )
-        if node is not None and share_node is not None:
-            # A share opens its document outside the roles (and their record
-            # rules), so it ORs with them; where nothing narrows the role
-            # it adds nothing and must not narrow it either.
-            node = {"or": [node, share_node]}
-    if node is None:
+    if not reached:
+        return "FALSE", []
+    first = reached[0]
+    if first is None:
         return None, []
+    # A share opens its document outside the roles (and their record rules).
+    node = first if len(reached) == 1 else {"or": reached}
     return _compile_rule_node(
         node, spec, tenant_id=engine.tenant_id, offset=offset, table_alias=table_alias
     )
+
+
+async def _reached_documents(
+    engine: EngineHandle,
+    bundle: PermissionBundle,
+    entity_key: str,
+    right: str,
+    *,
+    roles: Sequence[str] | None = None,
+    user_id: UUID | str | None = None,
+) -> list[dict[str, Any] | None]:
+    """The filters of the documents a caller reaches: one for the role, one for the shares.
+
+    A document that passes any of them is reached. Where nothing narrows the
+    role the filter is ``None`` and the only one: a share adds nothing to it.
+    """
+    acting_roles = engine.roles if roles is None else roles
+    reached: list[dict[str, Any] | None] = []
+    if any(right in row.rights for row in bundle.for_roles(acting_roles)):
+        rule = await _role_rules(
+            engine, bundle, entity_key, right, roles=acting_roles, user_id=user_id
+        )
+        if rule is None:
+            return [None]
+        reached.append(rule)
+    share_node = await _document_share_clause(
+        engine, entity_key=entity_key, right=right, user_id=user_id
+    )
+    if share_node is not None:
+        reached.append(share_node)
+    return reached
 
 
 async def _role_rules(
