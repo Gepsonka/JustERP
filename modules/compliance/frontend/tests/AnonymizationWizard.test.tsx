@@ -106,7 +106,7 @@ describe("AnonymizationWizard", () => {
       "en",
       /2 records stay as they were issued.*SINV-1: until Dec 31, 2036 \(the law requires it\).*and 1 more/,
       /records of Invoicing are not reached/,
-      /2 issued records stay until the law/,
+      /2 issued records stay for as long as the law requires\./,
       "Anonymize now",
     ],
     [
