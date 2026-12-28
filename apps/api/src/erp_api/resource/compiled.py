@@ -443,7 +443,10 @@ def _compile_rule_node(
 ) -> tuple[str | None, list[Any]]:
     """Compile an access-rule filter to SQL with placeholders after ``offset``."""
     predicate = compile_filter(
-        node, fields=_filter_fields(spec, table_alias=table_alias), tenant_id=tenant_id
+        node,
+        fields=_filter_fields(spec, table_alias=table_alias),
+        tenant_id=tenant_id,
+        limited=False,
     )
     if predicate is None:
         return None, []

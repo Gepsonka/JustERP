@@ -202,6 +202,43 @@ async def test_an_export_right_on_own_records_exports_only_those(
     assert _cells(await _download(both, filtered)) == []
 
 
+async def test_more_shared_records_than_a_filter_may_name_are_exported(
+    seed: dict[str, Any],  # noqa: F811
+    catalog: asyncpg.Connection,
+) -> None:
+    """The access rule names them all, for the export and for fetching its file (issue #602)."""
+    tenant_id, viewer = seed["tenant_a"]["tenant_id"], seed["viewer"]["user_id"]
+    count = 501
+    await catalog.execute("UPDATE meta.permission SET if_owner = TRUE WHERE role = 'Visitor'")
+    await _set_right(catalog, "Visitor", "export", True, own=True)
+    await catalog.execute(
+        "WITH made AS (INSERT INTO t99.widget (tenant_id, name, widget_name)"
+        " SELECT $1, 'W-' || n, 'W-' || n FROM generate_series(1, $3::int) AS n RETURNING id)"
+        " INSERT INTO core.doc_share (tenant_id, entity_key, document_id, shared_with_user_id)"
+        " SELECT $1, $4, id, $2 FROM made",
+        tenant_id,
+        viewer,
+        count,
+        WIDGET,
+    )
+    try:
+        reader = _app_for(seed["viewer"], roles=("Visitor",))
+        # Only their own records may leave, so the file is empty, but it is made.
+        own = await _export(reader, columns=["widget_name"])
+        assert _cells(await _download(reader, own)) == []
+        both = _app_for(seed["viewer"], roles=("Visitor", "Exporter"))
+        await catalog.execute(
+            "INSERT INTO meta.permission (entity_key, role, permlevel, module, can_export)"
+            " VALUES ($1, 'Exporter', 0, 't99', TRUE)",
+            WIDGET,
+        )
+        invalidate_all_cached()
+        every = await _export(both, columns=["widget_name"])
+        assert len(_cells(await _download(both, every))) == count
+    finally:
+        await catalog.execute("DELETE FROM core.doc_share WHERE tenant_id = $1", tenant_id)
+
+
 # ---------------------------------------------------------------------------
 # Jobs belong to the person who made them
 # ---------------------------------------------------------------------------

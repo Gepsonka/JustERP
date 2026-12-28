@@ -760,3 +760,17 @@ def test_a_removed_link_between_modules_still_counts(
     printed = capsys.readouterr().out.split("db_shards=")[1]
     args = " ".join(shard["args"] for shard in json.loads(printed))
     assert f"modules/{lost}/tests" in args.split()
+
+
+@pytest.mark.parametrize(
+    "path",
+    [
+        "modules/crm/module.yaml",
+        "modules/crm/frontend/src/index.ts",
+        "packages/ui/src/components/icon.tsx",
+        "packages/erp-core/src/erp_core/kernel/navigation.py",
+        "apps/web/e2e-built/navigation.json",
+    ],
+)
+def test_what_names_an_icon_runs_the_icon_guard(path: str) -> None:
+    assert "ci-tools" in run(path)

@@ -14,6 +14,7 @@ from erp_core.filters import (
     MAX_CONDITIONS,
     MAX_DEPTH,
     MAX_IN_VALUES,
+    MAX_RULE_DEPTH,
     FieldType,
     FilterError,
     FilterField,
@@ -506,6 +507,28 @@ def test_over_max_in_values_rejected() -> None:
             },
             fields=FIELDS,
         )
+
+
+def test_an_access_rule_has_no_such_size() -> None:
+    many = [f"v{index}" for index in range(MAX_IN_VALUES + 1)]
+    rule = {"field": "status", "op": "in", "value": many}
+    for node in (_nested(MAX_DEPTH + 3), _many_conditions(MAX_CONDITIONS + 1), rule):
+        assert compile_filter(node, fields=FIELDS, limited=False) is not None
+
+
+def test_an_access_rule_has_an_end_too() -> None:
+    with pytest.raises(FilterError, match=f"maximum depth of {MAX_RULE_DEPTH}"):
+        compile_filter(_nested(5000), fields=FIELDS, limited=False)
+
+
+@pytest.mark.parametrize(("op", "comparison"), [("in", "= ANY"), ("not_in", "!= ALL")])
+def test_the_values_of_an_access_rule_are_one_parameter(op: str, comparison: str) -> None:
+    rule = {"field": "status", "op": op, "value": ["a", "b"]}
+    fragment = compile_filter(rule, fields=FIELDS, limited=False)
+    assert fragment is not None
+    sql, params = compile_to_sql(fragment)
+    assert sql == f"status {comparison} ($1::TEXT[])"
+    assert list(params.values()) == [["a", "b"]]
 
 
 @pytest.mark.parametrize(

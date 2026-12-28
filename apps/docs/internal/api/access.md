@@ -111,6 +111,13 @@ query):
 | Own documents only          | own documents          | own documents that match all of them          |
 | Own only, some shared       | own **or** shared ones | own and matching documents **or** shared ones |
 
+These rules can have any size: somebody can have thousands of documents shared with
+them, or be limited to as many. The limits on filters (100 conditions, 500 values,
+8 levels) are for those that people send. All values of one condition of a rule are
+one parameter of the statement, since Postgres accepts 32,767 of those. With 20,000 shared
+customers among 400,000, a page of the list takes about 0.1 to 0.2 seconds, most of it to
+load the shares (issue #602).
+
 A record rule without roles applies to everybody, but like any rule it only
 narrows a grant. A document outside the result is a `404`.
 

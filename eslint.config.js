@@ -27,8 +27,25 @@ const testFiles = [
   "**/test/**/*.{ts,tsx}",
   "**/e2e/**/*.ts",
   "**/e2e-live/**/*.ts",
+  "**/e2e-built/**/*.ts",
   "**/vitest.setup.ts",
 ];
+
+const importMetaEnvMessage =
+  "import.meta.env is undefined in the shared bundles a production app loads, so reading it " +
+  "throws there (issue #622). Use isDevBuild() from @justerp/engine.";
+/** `import.meta.env`, however it is written: plain, behind a cast, or taken apart. */
+const importMetaEnvSelectors = [
+  "MemberExpression[object.type='MetaProperty'][property.name='env']",
+  "MemberExpression[object.type='MetaProperty'][property.value='env']",
+  "MemberExpression[object.expression.type='MetaProperty'][property.name='env']",
+  "VariableDeclarator[init.type='MetaProperty']",
+  "VariableDeclarator[init.expression.type='MetaProperty']",
+];
+const importMetaEnvRestrictions = importMetaEnvSelectors.map((selector) => ({
+  selector,
+  message: importMetaEnvMessage,
+}));
 
 const moduleFetchMessage =
   "A bare fetch, XMLHttpRequest or EventSource sends no session token. Use callModuleRoute, " +
@@ -38,6 +55,12 @@ const deviceZoneMessage =
   "This goes by the time zone of the device, which need not be the person's (issue #538). Use " +
   "formatDate, formatDateTime, dayOf, today or dateOfDay from @justerp/engine, or the UTC " +
   "methods for a day of dateOfDay.";
+const deviceZoneRestrictions = [
+  "CallExpression[callee.property.name=/^(get|set)(FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)$/]",
+  "CallExpression[callee.property.name=/^(getTimezoneOffset|toLocale(Date|Time)?String|to(Date|Time)String)$/]",
+  "NewExpression[callee.name='Date'][arguments.length>1]",
+  ":matches(NewExpression, CallExpression)[callee.property.name='DateTimeFormat']:not(:has(Property[key.name='timeZone']))",
+].map((selector) => ({ selector, message: deviceZoneMessage }));
 
 export default tseslint.config(
   {
@@ -228,24 +251,24 @@ export default tseslint.config(
     },
   },
   {
-    // Nobody notices such a mistake while the device and the person share a zone.
-    files: [
-      "apps/web/src/**/*.{ts,tsx}",
-      "packages/*/src/**/*.{ts,tsx}",
-      "modules/*/frontend/src/**/*.{ts,tsx}",
-    ],
-    ignores: ["packages/engine-web/src/moments.ts", ...testFiles],
+    // Issue #538: nobody notices such a mistake while the device and the person share a zone.
+    files: ["apps/web/src/**/*.{ts,tsx}"],
+    ignores: testFiles,
+    rules: { "no-restricted-syntax": ["error", ...deviceZoneRestrictions] },
+  },
+  {
+    // Issue #622 as well: the packages the shared bundles are built from, and the module
+    // frontends. A later block replaces the rule of an earlier one, so this one names both.
+    files: ["packages/*/src/**/*.{ts,tsx}", "modules/*/frontend/src/**/*.{ts,tsx}"],
+    ignores: testFiles,
     rules: {
-      "no-restricted-syntax": [
-        "error",
-        ...[
-          "CallExpression[callee.property.name=/^(get|set)(FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)$/]",
-          "CallExpression[callee.property.name=/^(getTimezoneOffset|toLocale(Date|Time)?String|to(Date|Time)String)$/]",
-          "NewExpression[callee.name='Date'][arguments.length>1]",
-          ":matches(NewExpression, CallExpression)[callee.property.name='DateTimeFormat']:not(:has(Property[key.name='timeZone']))",
-        ].map((selector) => ({ selector, message: deviceZoneMessage })),
-      ],
+      "no-restricted-syntax": ["error", ...deviceZoneRestrictions, ...importMetaEnvRestrictions],
     },
+  },
+  {
+    // The one file that may read the device's zone.
+    files: ["packages/engine-web/src/moments.ts"],
+    rules: { "no-restricted-syntax": ["error", ...importMetaEnvRestrictions] },
   },
   {
     files: testFiles,

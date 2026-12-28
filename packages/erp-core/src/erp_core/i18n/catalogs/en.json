@@ -20,6 +20,7 @@
   "shell.nav.record": "Record",
   "shell.nav.new_record": "New {entity}",
   "shell.nav.loading": "Loading navigation…",
+  "shell.page.loading": "Loading page…",
   "shell.nav.load_failed": "Could not load navigation.",
   "shell.nav.empty": "No navigation entries — enable a module for this company.",
   "shell.nav.retry": "Retry",

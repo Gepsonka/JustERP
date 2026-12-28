@@ -1,3 +1,4 @@
+import { isDevBuild } from "@justerp/engine";
 import {
   type LucideIcon,
   Activity,
@@ -8,6 +9,7 @@ import {
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   AtSign,
   Award,
   BadgePercent,
@@ -18,6 +20,7 @@ import {
   BellRing,
   BookOpen,
   Bookmark,
+  BookPlus,
   Boxes,
   Briefcase,
   Building,
@@ -27,6 +30,7 @@ import {
   CalendarClock,
   CalendarDays,
   CalendarIcon,
+  CalendarRange,
   Camera,
   CarFront,
   ChartColumn,
@@ -68,6 +72,7 @@ import {
   Factory,
   FileArchive,
   FileCheck,
+  FileCog,
   FileDown,
   FilePlus,
   FileSpreadsheet,
@@ -82,6 +87,7 @@ import {
   Gauge,
   Gem,
   Gift,
+  GitCompareArrows,
   Globe,
   GraduationCap,
   Grid2x2,
@@ -110,6 +116,7 @@ import {
   Link,
   ListChecks,
   ListTodo,
+  ListTree,
   LoaderCircle,
   Lock,
   LogIn,
@@ -162,6 +169,7 @@ import {
   SendHorizontal,
   Server,
   Settings,
+  Settings2,
   Share2,
   Shield,
   ShieldCheck,
@@ -199,6 +207,7 @@ import {
   Video,
   Wallet,
   Warehouse,
+  Webhook,
   Wifi,
   Wrench,
   X,
@@ -224,6 +233,7 @@ const defaultIcons = {
   ArrowLeftRight,
   ArrowRight,
   ArrowUp,
+  ArrowUpDown,
   AtSign,
   Award,
   BadgePercent,
@@ -234,6 +244,7 @@ const defaultIcons = {
   BellRing,
   BookOpen,
   Bookmark,
+  BookPlus,
   Boxes,
   Briefcase,
   Building,
@@ -243,6 +254,7 @@ const defaultIcons = {
   CalendarClock,
   CalendarDays,
   CalendarIcon,
+  CalendarRange,
   Camera,
   CarFront,
   ChartColumn,
@@ -284,6 +296,7 @@ const defaultIcons = {
   Factory,
   FileArchive,
   FileCheck,
+  FileCog,
   FileDown,
   FilePlus,
   FileSpreadsheet,
@@ -298,6 +311,7 @@ const defaultIcons = {
   Gauge,
   Gem,
   Gift,
+  GitCompareArrows,
   Globe,
   GraduationCap,
   Grid2x2,
@@ -326,6 +340,7 @@ const defaultIcons = {
   Link,
   ListChecks,
   ListTodo,
+  ListTree,
   LoaderCircle,
   Lock,
   LogIn,
@@ -378,6 +393,7 @@ const defaultIcons = {
   SendHorizontal,
   Server,
   Settings,
+  Settings2,
   Share2,
   Shield,
   ShieldCheck,
@@ -415,6 +431,7 @@ const defaultIcons = {
   Video,
   Wallet,
   Warehouse,
+  Webhook,
   Wifi,
   Wrench,
   X,
@@ -492,7 +509,7 @@ export function registerIcons(icons: Record<string, LucideIcon>): void {
 }
 
 function warnUnknownIcon(name: unknown): void {
-  if (!import.meta.env.DEV) {
+  if (!isDevBuild()) {
     return;
   }
   const key = typeof name === "string" ? name : String(name);
