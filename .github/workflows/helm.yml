@@ -144,7 +144,7 @@ jobs:
             --show-only templates/worker-deployment.yaml)
           test "$(echo "$out" | grep -c "path: /ready")" -eq "$(echo "$out" | grep -c "kind: Deployment")"
           echo "$out" | grep -A1 "name: WORKER_HEALTH_PORT" | grep -q 'value: "8004"'
-          echo "$out" | grep -q "livenessProbe:" && exit 1 || true
+          echo "$out" | grep -qE "^ *livenessProbe:" && exit 1 || true
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \
