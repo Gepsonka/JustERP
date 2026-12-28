@@ -6,7 +6,8 @@ address of the company nor another default account changes an old invoice. An
 amendment is a new draft and gets what holds when it is submitted.
 
 The company is the seller on a sales invoice and the buyer on a purchase
-invoice. Only a sales invoice says where to pay.
+invoice. Only a sales invoice says where to pay. A tenant without a company gets its
+own name as the company's: no invoice goes out without saying from whom.
 """
 
 from __future__ import annotations
@@ -49,8 +50,11 @@ async def company_copy(
 ) -> dict[str, Any]:
     """The columns that hold our company and, on a sales invoice, its bank account."""
     company = await company_details(connection, tenant_id=tenant_id)
-    values: dict[str, Any] = {}
-    if company is not None:
+    values: dict[str, Any]
+    if company is None:
+        name = await connection.fetchval("SELECT name FROM core.tenant WHERE id = $1", tenant_id)
+        values = {"company_name": name}
+    else:
         values = {
             "company_id": company["id"],
             "company_name": company["company_name"],

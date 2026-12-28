@@ -8,7 +8,7 @@ the supplier's invoice says is typed in.
 Three rules decide between the copy and what is there:
 
 - What the request states wins. Then nothing is copied, or a typed street would
-  get the city of the record.
+  get the city of the record. A field that it sends without a value stays empty.
 - The invoice names the customer of the record. With another name the address stays
   empty.
 - Another customer takes the old one's details off the draft, except those that the
@@ -136,16 +136,18 @@ class _Request:
     doc: dict[str, Any]
     before: Mapping[str, Any]
     sent: frozenset[str]
-    emptied: frozenset[str]
 
     def states(self, field: str) -> bool:
         """Whether the request gives the field another value than it had."""
-        value = None if field in self.emptied else self.doc.get(field)
-        return field in self.sent and text(value) != text(self.before.get(field))
+        return field in self.sent and text(self.doc.get(field)) != text(self.before.get(field))
+
+    def empties(self, field: str) -> bool:
+        """Whether the request says that the field has no value."""
+        return field in self.sent and not text(self.doc.get(field))
 
     def fills_in(self, field: str) -> bool:
         """Whether the request gives the field a new value, rather than emptying it."""
-        return self.states(field) and field not in self.emptied and bool(text(self.doc.get(field)))
+        return self.states(field) and not self.empties(field)
 
     def forget_unseen(self, *fields: str) -> None:
         """Empty those of ``fields`` that the request does not name."""
@@ -161,7 +163,7 @@ async def follow_party(
 
     An amendment names no field, so it keeps the details of the original.
     """
-    request = _Request(doc, stored or {}, ctx.sent_fields, ctx.emptied_fields)
+    request = _Request(doc, stored or {}, ctx.sent_fields)
     id_field = kind.party_id_field
     parsed = parsed_id(doc.get(id_field))
     if parsed is not None:  # One spelling, so that the record is found by its id.
@@ -195,16 +197,17 @@ async def follow_party(
 
 
 def _take_details(request: _Request, record: Any) -> None:
-    """Take address and tax number from ``record``, unless the request fills them in.
+    """Take address and tax number from ``record``, unless the request states them.
 
-    Empty ones state nothing: the form empties them when another customer is
-    picked, and can be saved before the new details are there.
+    A form that does not have the new details yet leaves the fields out.
     """
     if any(request.fills_in(field) for field in ADDRESS_FIELDS):
         request.forget_unseen(*ADDRESS_FIELDS, _TAX_NUMBER)
         return
-    request.doc.update(invoice_address(record)[0])
-    if request.fills_in(_TAX_NUMBER):
+    for field, value in invoice_address(record)[0].items():
+        if not request.empties(field):
+            request.doc[field] = value
+    if request.fills_in(_TAX_NUMBER) or request.empties(_TAX_NUMBER):
         return
     decides_tax = bool(text(request.doc.get("party_country")))
     request.doc[_TAX_NUMBER] = None if record is None or decides_tax else record.tax_id

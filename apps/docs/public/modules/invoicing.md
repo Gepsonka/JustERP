@@ -108,12 +108,15 @@ Billing, or the oldest one if there is none. You can change them on the draft.
 Without CRM, type them in.
 
 - **You typed an address yourself.** Then nothing is copied, not even the rest
-  of the address.
+  of the address. If the street, the postal code or the city is missing then, the
+  draft says that the address is incomplete.
 - **You choose another customer.** Everything of the old one goes: name,
   address and tax number. This also holds for the API and for imports: a request that
   changes only the customer record gets the new details, and one that
-  changes only the name leaves the address and the tax number empty. Empty fields
-  in the same save are filled in; to leave one empty, save the new customer first.
+  changes only the name leaves the address and the tax number empty. Fields that
+  the request leaves out are filled in.
+- **You empty a field that was filled in.** It stays empty. In the API, send `null`
+  for it.
 - **The invoice gets the record of the customer it already names.** An address
   or tax number that you typed stays.
 - **The name on the invoice is not the one of the record.** Then nothing is
@@ -136,7 +139,8 @@ On a purchase invoice, type in what the supplier's invoice says.
 Submitting an invoice stores our own side on it as well:
 
 - the [company's details](../administration/company.md): name, address, tax
-  numbers, registration number and contact data,
+  numbers, registration number and contact data; without a company, the name of the
+  workspace,
 - on a sales invoice, the bank account that invoices in this currency show
   ([Payments](../administration/payments.md#the-account-on-invoices)),
 - on an invoice in a foreign currency, the tax in your base currency, by the
@@ -153,7 +157,8 @@ or tax number. These are hints: you can submit without them.
 ## Posting, statuses and cancelling
 
 Drafts are editable and deletable by their owner (or an Invoicing
-Manager). **Submit** posts one balanced general-ledger voucher and
+Manager). The year of the posting date must be from 1990 up to ten years ahead, so
+that a mistyped one is noticed. **Submit** posts one balanced general-ledger voucher and
 freezes the invoice; **Cancel** appends reversing entries and never
 edits history. The status moves with the lifecycle: `Draft` on create,
 `Unpaid` on submit (`Paid` when the total is zero), then `Partially Paid` and `Paid` as the
@@ -180,22 +185,48 @@ you add it.
 ## Printing
 
 With [Printing](./printing.md) enabled, a sales invoice prints with the format
-**Standard Sales Invoice**: customer, tax number, dates, the lines with quantity,
-price, discount and tax rate, a table of the taxes with the reason for 0 % where
-there is one, the totals, and what is still due once the invoice is submitted. A line
-under reverse charge says so in place of the rate, because the rate is not charged. An
-invoice in a foreign currency shows the exchange rate. A purchase invoice has
-**Internal Purchase Invoice**, for your own files.
+**Standard Sales Invoice**. It shows:
 
-A draft is marked `DRAFT`. A cancelled invoice is marked `CANCELLED` and says that
+- your company as the seller, and the customer: name, address and tax numbers, each as
+  far as the invoice has them,
+- the dates of issue, of supply and of payment,
+- the lines with quantity, unit, price, discount and tax rate,
+- a table of the taxes, with the reason for 0 % where there is one, and the totals; with a
+  discount also the net total, which is the sum of the net amounts of the lines,
+- in a foreign currency, the exchange rate and the tax in your base currency,
+- what is still due and your bank account, once the invoice is submitted.
+
+A line under reverse charge says "Reverse charge" ("Fordított adózás" in Hungarian) in
+place of the rate, because the rate is not charged.
+
+If the invoice needs another page, the last line, the totals, the bank account and the
+notes stay together there. Only long notes, of more than 10 lines or 1,000 characters, go
+on over the pages.
+
+A workspace that had its print formats before this layout keeps the old one. To get the new
+one, open **Standard Sales Invoice** in a new workspace, copy its template, and paste it over the
+template of the same format in yours.
+
+An invoice prints what it stored when it was submitted, also years later: a new address,
+bank account or name of your company or of the customer does not change it. The logo and
+the colours are those of today. An invoice that is
+[kept after an anonymization](../administration/compliance.md) prints as it was issued;
+once the personal data is gone from it, the print shows `[redacted]` for the name and
+of the customer's details only the country.
+
+A purchase invoice has **Internal Purchase Invoice**, for your own files. It names your
+company as the buyer.
+
+A draft is marked `DRAFT`. It does not store your company's details yet, so it shows the
+name of your workspace and no bank account. A cancelled invoice is marked `CANCELLED` and says that
 it is no longer valid; it is not a credit note, which JustERP does not have yet.
 
 :::caution Check what your country asks for
-The standard format does not claim to be a complete invoice in any country. It
-cannot show what JustERP does not store: your company's address, tax number and
-bank account, the customer's address, the date of delivery and the unit of a line.
-Add your company's own details to the template or to its header (**Administration /
-Print Formats**).
+The standard format does not claim to be a complete invoice in any country. The form of
+a draft tells you which of your company's and the customer's details are missing. Words
+that only some companies need, such as those for cash accounting, self-billing or a margin
+scheme, are not added for you: write them into the remarks or into the template
+(**Administration / Print Formats**).
 :::
 
 ## Multi-currency
