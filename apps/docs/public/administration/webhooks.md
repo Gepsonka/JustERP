@@ -33,6 +33,50 @@ secret immediately, so update the receiver first when a zero-downtime
 rotation matters. Disabling or deleting a subscription parks its
 pending deliveries as dead — a disabled subscription delivers nothing.
 
+A subscription belongs to the company, not to the person who made it: it keeps
+sending after that person has left. Disable or delete it if it is no longer wanted.
+
+## What is sent
+
+The body of every POST is a JSON object:
+
+```json
+{
+  "delivery_id": "0b8f6c1e-…",
+  "event_id": "5d1f0a77-…",
+  "event_type": "crm.Customer.updated",
+  "entity_key": "crm.Customer",
+  "document_id": "9c2e4b10-…",
+  "occurred_at": "2026-12-28 09:30:00.123456+00:00",
+  "payload": {
+    "values": { "email": "anna@example.com" },
+    "docstatus": 0,
+    "actor": "71aa3c52-…",
+    "version": 4
+  }
+}
+```
+
+| Key           | Content                                                        |
+| ------------- | -------------------------------------------------------------- |
+| `entity_key`  | the record type, `null` for events that are not about a record |
+| `document_id` | the record                                                     |
+| `values`      | a new record's values, or the values that a change replaced    |
+| `docstatus`   | `0` draft, `1` submitted, `2` cancelled                        |
+| `actor`       | the user who made the change                                   |
+| `version`     | the version of the record after it                             |
+
+`occurred_at` is when the delivery was created. Some events have more keys in
+`payload`, such as `amended_from` for an amended document. An event that a module sends with
+`ctx.emit` has the payload that the module gives it, and the test event has a `message`.
+Ignore keys that you do not know.
+
+:::warning
+A subscription sends **all** values that changed, personal ones too, whatever the
+[permission levels](permissions.md) of the fields are. Only subscribe receivers that may
+have this data.
+:::
+
 ## Verifying deliveries
 
 Every POST carries:
@@ -101,8 +145,11 @@ delivery id. Terminal rows are retained for 90 days.
 When a record is [anonymized](compliance.md#anonymization), or the values of a deleted
 custom field are cleared, the content of its deliveries goes, and so does what the
 receiver answered. The panel says so. Such a delivery cannot be repeated: a
-redelivery is refused with a `409` (`content_gone`), and one that was still waiting
+redelivery is refused with a `409` whose `details.reason` is `content_gone`, and one that was still waiting
 ends as `dead` instead of sending an empty message.
+
+A delivery that ends without being sent, for this reason or because the subscription was
+disabled, does not count as an attempt. The panel keeps the HTTP status of the last one.
 
 ## Receiver requirements
 

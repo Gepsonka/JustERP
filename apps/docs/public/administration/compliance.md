@@ -91,7 +91,9 @@ phone numbers cannot be brute-forced back), then scrubs the same values
 from the `audit.change_log` diffs the version history reads from.
 
 1. **Scope** — one document, a filtered set of one entity, or a data
-   subject (the document, its child rows, the rows that link to it).
+   subject (the document and the records that link to it). The rows in the
+   tables of every document in scope always belong to the run: the preview
+   counts them, and the confirmation includes them.
 2. **Preview** — dry-run counts per entity and field, the number and
    title of the record for a document or subject scope, plus the typed
    confirmation. The preview changes nothing and binds the execute:
@@ -107,6 +109,10 @@ scope and from their history, whether they were personal or not: nobody can tell
 any more, and a new field of the same name would show them again. This includes
 history from before a field of that name was added again. The preview gives the
 fields and the number of values, and the result what was removed.
+
+The history of a document also shows rows that somebody removed from it. Their
+personal values go as well, although there is no row left to count; the result has
+the number of history entries in `removed_rows_scrubbed`.
 
 Submitted documents and ledger entries are otherwise immutable, and the
 anonymization path is the ONLY exception: a transaction-local setting
@@ -146,9 +152,21 @@ The run also empties every other copy that JustERP keeps of the records in scope
 - webhook deliveries and what the receiver answered. Those already sent are with the
   receiver: ask them to delete the data,
 - notifications and emails about them,
-- **saved list filters** that look for an erased value, or have it in their name,
-  whoever saved them. A filter stays while another record of the same type still has
-  the value: "city = Budapest" does not lead to one person.
+- **saved list filters** that lead to a record in scope, whoever saved them. A condition
+  leads there if it finds the record by an erased value and finds no other record
+  of that type: "city = Budapest" stays while somebody else lives there. It is compared as
+  the list compares it, so parts of a value (`%Kovács Anna%`) and `1250` for `1250.00`
+  count too. The name of a filter is compared by whole words: "Call Anna Kovács" goes,
+  "Annual contracts" stays when an Ann is erased. When in doubt the filter is deleted, and
+  the result says how many were.
+
+A run waits for a webhook delivery or an email that is just being sent, about 10 seconds
+at most.
+
+An error can quote any record, so every run empties the errors of all handlers that gave
+up in this company. Copies made before an update to the version that introduced this name
+fewer records: of an older event the run finds the record it is about, but not others it
+quotes, and older webhook deliveries, notifications and archived queue messages are not found.
 
 The rows stay, so that you can still see when there was an event, a delivery or a
 message, and about which record. A webhook delivery without its content cannot be
