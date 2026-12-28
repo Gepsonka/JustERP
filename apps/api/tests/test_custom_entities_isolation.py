@@ -231,6 +231,8 @@ async def test_applying_in_one_company_changes_nothing_in_the_other(world: World
     assert await world.a.ok("GET", f"{DEFINITIONS}/custom.Vehicle") == held
     versions = await world.a.ok("GET", f"{DEFINITIONS}/custom.Vehicle/versions")
     assert len(versions["items"]) == 1
+    first = await world.a.ok("GET", f"{DEFINITIONS}/custom.Vehicle/versions/1")
+    assert first["definition"] == held["definition"]
     assert (await world.a.send("POST", VEHICLES, json={"title": "x", "draught": 1})).is_error
 
 

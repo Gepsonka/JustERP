@@ -119,6 +119,9 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "GET /api/v1/entity-definitions/{key}/versions": (
         "test_entity_definition_routes_are_tenant_scoped",
     ),
+    "GET /api/v1/entity-definitions/{key}/versions/{applied_version}": (
+        "test_entity_definition_routes_are_tenant_scoped",
+    ),
     "GET /api/v1/resource/{entity}": (
         "test_resource_list_returns_only_own_rows",
         "test_filters_cannot_reach_other_tenant",
@@ -1326,6 +1329,7 @@ async def test_entity_definition_routes_are_tenant_scoped() -> None:
             answers = [
                 await a.send("GET", theirs),
                 await a.send("GET", f"{theirs}/versions"),
+                await a.send("GET", f"{theirs}/versions/1"),
                 await a.send("PUT", theirs, json={**body, **version}),
                 await a.send("DELETE", theirs, params=version),
                 await a.send("POST", f"{theirs}/check"),
@@ -1337,7 +1341,7 @@ async def test_entity_definition_routes_are_tenant_scoped() -> None:
             return [answer.status_code for answer in answers]
 
         held = await b.ok("GET", theirs), await b.ok("GET", f"{theirs}/versions")
-        assert await attacks() == [404] * 7
+        assert await attacks() == [404] * 8
         assert (await a.ok("GET", DEFINITIONS))["items"] == []
         # The same requests work for B, so the refusals are about the company.
         assert (await b.ok("POST", f"{theirs}/check"))["problems"] == []
