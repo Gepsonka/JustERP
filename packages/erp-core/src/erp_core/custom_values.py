@@ -17,6 +17,11 @@ in SQL (``JSON_VALUE`` gives ``NULL`` where ``CAST`` fails) and in every record
 that is read (:func:`fitting_values`). It should not be there, because a field
 keeps its type as long as records have a value (issue #482), but one that is
 must not fail a list for everybody. It stays stored as it is.
+
+The driver sends the first and the last day a ``date`` can be in Python as
+``-infinity`` and ``infinity``, and a column of a table holds them so. The SQL here
+gives the same for ``0001-01-01`` and ``9999-12-31``, or no filter, page or report
+would find the days that people write for "until further notice".
 """
 
 from __future__ import annotations
@@ -66,6 +71,9 @@ _ONLY: Final[dict[FieldType, str]] = {
     "time": ' ? (@ < "24" && @ like_regex "^..:")',
 }
 
+#: The days the driver knows by another name, with that name.
+_ENDLESS: Final = (("0001-01-01", "-infinity"), ("9999-12-31", "infinity"))
+
 _KEY: Final = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 
 
@@ -91,8 +99,15 @@ def custom_value(
     if fieldtype == "text":
         return custom.op("->>")(sa.literal(key))
     argument = custom.op(",")(sa.literal_column(_path(key, fieldtype)))
-    value = sa.func.JSON_VALUE(argument, type_=_SQL_TYPES[fieldtype])
+    value: ColumnElement[Any] = sa.func.JSON_VALUE(argument, type_=_SQL_TYPES[fieldtype])
+    if fieldtype == "date":
+        days = {_day(day): _day(name) for day, name in _ENDLESS}
+        value = sa.case(days, value=value, else_=value)
     return sa.case((owner == tenant, value))
+
+
+def _day(text: str) -> ColumnElement[Any]:
+    return sa.literal_column(f"DATE '{text}'", sa.Date())
 
 
 def _path(key: str, fieldtype: FieldType) -> str:
@@ -110,7 +125,11 @@ def json_value_sql(document: str, key: str, fieldtype: FieldType) -> str:
         raise ValueError(f"invalid custom field name {key!r}")
     if fieldtype == "text":
         return f"({document} ->> '{key}')"
-    return f"JSON_VALUE({document}, {_path(key, fieldtype)})"
+    value = f"JSON_VALUE({document}, {_path(key, fieldtype)})"
+    if fieldtype != "date":
+        return value
+    days = " ".join(f"WHEN DATE '{day}' THEN DATE '{name}'" for day, name in _ENDLESS)
+    return f"(CASE {value} {days} ELSE {value} END)"
 
 
 def custom_value_sql(

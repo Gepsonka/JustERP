@@ -111,6 +111,9 @@ record type of the company; the check names the other one.
 - Lists filter and sort fast by up to 8 texts, 6 numbers, 4 dates, 2 points in time and
   8 links. More work too, but slower; the check names them. After a change, a field is
   slower until the system has prepared the existing records.
+- A `datetime` on 9999-12-31 or in the year 1 counts as empty in filters, sorts and
+  reports; the record keeps it. For "until further notice" use a `date`, where 9999-12-31
+  is a day like any other.
 - A text that lists use holds at most 500 characters.
 - Not possible yet: deleting an entity, approval steps, labels, webhooks, and the exports
   and the anonymization of [personal data](../administration/compliance.md). Those name

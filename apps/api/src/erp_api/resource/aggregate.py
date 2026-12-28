@@ -103,15 +103,15 @@ def _field_expression(*, name: str, storage: str, fieldtype: FieldType) -> str:
     return f'"{column}"'
 
 
-def _finite_date(column: str) -> str:
-    """A date column with the first and the last day as days.
+def _finite_date(value: str) -> str:
+    """A date in SQL with the first and the last day as days.
 
     The driver stores ``0001-01-01`` and ``9999-12-31`` (often "until further
     notice") as ``-infinity`` and ``infinity``, which belong to no bucket.
     """
     return (
-        f"CASE {column} WHEN 'infinity' THEN TIMESTAMPTZ '9999-12-31'"
-        f" WHEN '-infinity' THEN TIMESTAMPTZ '0001-01-01' ELSE {column} END"
+        f"CASE {value} WHEN 'infinity' THEN TIMESTAMPTZ '9999-12-31'"
+        f" WHEN '-infinity' THEN TIMESTAMPTZ '0001-01-01' ELSE {value} END"
     )
 
 
@@ -157,11 +157,7 @@ def _resolve_group_field(
             ],
         )
     is_date = field_type in ("date", "datetime")
-    raw = _field_expression(
-        name=group_by,
-        storage=storage,
-        fieldtype="datetime" if is_date else _FILTERABLE_TYPES[field_type],
-    )
+    raw = _field_expression(name=group_by, storage=storage, fieldtype=_FILTERABLE_TYPES[field_type])
     if is_date:
         chosen = bucket or "month"
         if chosen not in _BUCKETS:
@@ -171,8 +167,7 @@ def _resolve_group_field(
                     {"field": "bucket", "message": "must be one of day, week, month, year"}
                 ],
             )
-        value = _finite_date(raw) if storage == "column" else raw
-        return _bucket_expression(value, chosen), chosen, True
+        return _bucket_expression(_finite_date(raw), chosen), chosen, True
     if bucket is not None and bucket not in _BUCKETS:
         raise errors.ValidationError(
             f"Invalid bucket {bucket!r}: must be one of day, week, month, year",

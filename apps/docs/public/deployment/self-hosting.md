@@ -176,6 +176,10 @@ The names match the settings classes exactly:
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                | `api`, `worker`                 | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                                                                                                          |
 | `JUSTERP_MODULE_STORE`                                                                       | `api`, `worker`                 | Shared persistent volume for runtime-installed module Python libs (default `/data/module-store` in the image; empty means the per-process temp dir, dev only). API and worker must mount the same volume or the worker never sees what the API installed.                                                                                       |
 
+Each `api` process keeps the entities it has read lately, up to a fixed size. With 240
+entities of 100,000 characters each it levelled off at about 600 MB, against about 200 MB
+without any. Plan that much for every process if your companies make many large entities.
+
 The generated Compose file passes `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` on; in
 the Helm chart they are `childProcesses` and `printingPdfMemoryMb`. A value that is not a whole number above zero
 counts as not set, with a warning in the log.
