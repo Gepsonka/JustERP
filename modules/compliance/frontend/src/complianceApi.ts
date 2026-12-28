@@ -66,10 +66,25 @@ export interface AnonymizationScope {
   include_attachments?: boolean;
 }
 
+/** A record that stays as it was issued; `reason` is a message key. */
+export interface KeptRecord {
+  id: string;
+  name: string;
+  /** Last day, as an ISO date. */
+  until: string;
+  reason: string;
+}
+
+/** What a run keeps of one record type: how many records, and the first of them. */
+export interface KeptRecords {
+  kept?: KeptRecord[];
+  kept_rows?: number;
+}
+
 export interface AnonymizationPreview {
   entities: Record<
     string,
-    {
+    KeptRecords & {
       rows: number;
       fields: Record<string, number>;
       /** Records with a value of each deleted custom field. */
@@ -89,6 +104,8 @@ export interface AnonymizationRun {
   record?: RecordName | null;
   /** Modules that are switched off and keep their files; in a preview's answer only. */
   files_left?: string[];
+  /** Switched-off modules whose records may hold the person's data; in a preview's answer only. */
+  modules_off?: string[];
   preview: AnonymizationPreview & Record<string, unknown>;
   preview_hash: string | null;
   confirmation: string | null;

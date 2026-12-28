@@ -43,7 +43,7 @@ function ProfileDialog({
   open: boolean;
   onOpenChange: (open: boolean) => void;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const createProfile = useCreateRoleProfile();
   const updateProfile = useUpdateRoleProfile();
   const [name, setName] = useState(profile?.name ?? "");
@@ -139,7 +139,7 @@ function ProfileDialog({
                   checked={selected.includes(role.name)}
                   onCheckedChange={() => toggle(role.name)}
                 />
-                {role.name}
+                {roleLabel(role.name)}
                 {role.standard && (
                   <Badge variant="secondary" className="ms-1">
                     {t("access.roles.standard_badge")}
@@ -172,7 +172,7 @@ function ProfileDialog({
 }
 
 function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const detailQuery = useRoleProfile(profileId);
   const assign = useAssignRoleProfile(profileId);
   const unassign = useUnassignRoleProfile(profileId);
@@ -210,7 +210,7 @@ function ProfileDetail({ profileId }: { profileId: string }): JSX.Element {
         )}
         {profile.roles.map((role) => (
           <Badge key={role} variant="secondary">
-            {role}
+            {roleLabel(role)}
           </Badge>
         ))}
       </div>

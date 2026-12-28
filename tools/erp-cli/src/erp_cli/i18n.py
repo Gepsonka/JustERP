@@ -194,9 +194,10 @@ def metadata_label_keys(folders: DefinitionFolders) -> set[str]:
     """Catalog label paths of a module's, or the kernel's, metadata (issue #64).
 
     Entity titles, every field label (the compiled default is the source
-    text when the definition has none), help texts, select choices and explicit
-    view-node labels. Used by ``erp i18n check`` so a new field cannot ship
-    without its English source key and, for a complete language, its translation.
+    text when the definition has none), help texts, select choices, explicit
+    view-node labels, and the states and steps of workflows. Used by
+    ``erp i18n check`` so a new field cannot ship without its English source
+    key and, for a complete language, its translation.
     """
     import yaml
 
@@ -230,7 +231,34 @@ def metadata_label_keys(folders: DefinitionFolders) -> set[str]:
         view_type = document.get("type")
         if isinstance(view_entity, str) and isinstance(view_type, str):
             walk(document.get("layout"), view_entity, view_type)
+    for document in _workflows(folders):
+        prefix = f"{document.get('entity')}.workflow"
+        keys.update(f"{prefix}.states.{state['name']}" for state in document.get("states") or ())
+        keys.update(
+            f"{prefix}.actions.{step['name']}" for step in document.get("transitions") or ()
+        )
     return keys
+
+
+def _workflows(folders: DefinitionFolders) -> list[dict[str, Any]]:
+    import yaml
+
+    paths = sorted((folders.metadata / "workflows").glob("*.yaml"))
+    return [yaml.safe_load(path.read_text(encoding="utf-8")) or {} for path in paths]
+
+
+def metadata_roles(folders: DefinitionFolders) -> set[str]:
+    """The roles that a module's permissions and workflows name (issue #538)."""
+    import yaml
+
+    path = folders.metadata / "permissions.yaml"
+    document = yaml.safe_load(path.read_text(encoding="utf-8")) if path.is_file() else None
+    roles = {str(row["role"]) for row in (document or {}).get("permissions") or ()}
+    for workflow in _workflows(folders):
+        for item in (*(workflow.get("states") or ()), *(workflow.get("transitions") or ())):
+            for named in ("roles", "edit_roles", "notify_roles"):
+                roles.update(item.get(named) or ())
+    return roles
 
 
 def pseudo_from_english(messages: dict[str, str], *, rtl: bool) -> dict[str, str]:
@@ -649,6 +677,12 @@ def check_catalogs(root: Path) -> list[str]:
             folders = module_folders(namespace, root / "modules" / namespace)
         for key in sorted(metadata_label_keys(folders) - set(english)):
             problems.append(f"{namespace}: metadata label {key!r} is missing from en.json")
+        # A role is known by its name alone, so every module that names one
+        # brings its text, unless the kernel does.
+        for role in sorted(metadata_roles(folders)):
+            key = f"{namespace}.roles.{role}"
+            if f"roles.{role}" not in kernel_english and key not in english:
+                problems.append(f"{namespace}: role {role!r} needs {key!r} in en.json")
         # Used keys must exist in the English authority catalog.
         for key, use in sorted(used.items()):
             if _namespace_of(key, module_names) != namespace:

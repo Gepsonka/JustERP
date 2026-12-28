@@ -5,6 +5,7 @@ import {
   type FieldDef,
   type KanbanConfig,
   type LayoutNode,
+  workflowStateField,
 } from "@justerp/engine";
 
 /** Fallback page size when the layout sets no `card_limit`. */
@@ -92,23 +93,19 @@ export function orderColumns(
 }
 
 /**
- * The field a board groups by. A board may group by the approval workflow's
- * state, which the engine manages and metadata does not list: its columns are
- * the workflow's states, and cards move only through the form's steps.
+ * A field that a board groups by or shows. That may be the approval
+ * workflow's state, which the engine manages and metadata does not list: the
+ * columns are the workflow's states then, and cards move only through the
+ * form's steps.
  */
-export function groupFieldOf(
+export function boardFieldOf(
   meta: EntityMeta | undefined,
-  groupBy: string | undefined,
+  name: string | undefined,
 ): FieldDef | undefined {
-  if (groupBy === "workflow_state" && meta?.workflow != null) {
-    return {
-      name: groupBy,
-      type: "select",
-      read_only: true,
-      options: { choices: meta.workflow.states.map((state) => state.name) },
-    };
+  if (name === "workflow_state" && meta?.workflow != null) {
+    return workflowStateField(meta.workflow, "");
   }
-  return meta?.fields.find((field) => field.name === groupBy);
+  return meta?.fields.find((field) => field.name === name);
 }
 
 /** Card title: explicit title field, entity title field, `name`, then id. */

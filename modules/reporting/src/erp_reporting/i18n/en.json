@@ -133,5 +133,7 @@
   "reporting.files.missing": "This report, or something it shows, no longer exists for you.",
   "reporting.files.too_long": "The report took too long. Narrow it down with a filter, for example to a shorter period.",
   "reporting.files.failed": "The report could not be made. Try again, or ask an administrator if it happens again.",
-  "reporting.error.no_fields": "This report has no fields. Open it and choose at least one."
+  "reporting.error.no_fields": "This report has no fields. Open it and choose at least one.",
+  "reporting.roles.Sales Manager": "Sales Manager",
+  "reporting.roles.Sales User": "Sales User"
 }

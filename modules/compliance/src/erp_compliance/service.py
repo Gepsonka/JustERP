@@ -37,7 +37,7 @@ from erp_core.db import EngineConnection
 from erp_core.modules.features import is_skipped
 from erp_core.sdk import live_custom_fields
 
-from erp_compliance import common, limits
+from erp_compliance import common, copies, limits
 from erp_compliance import tables as compliance_tables
 
 __all__ = [
@@ -860,6 +860,7 @@ async def run_subject_export(
             "row_counts": row_counts,
             "sha256": hashlib.sha256(payload).hexdigest(),
             "skipped_entities": skipped_entities,
+            "modules_off": await copies.modules_off(engine),
         }
         await _Progress(tenant_id, job_id, 1).advanced(row_counts)
         await common.write_job(

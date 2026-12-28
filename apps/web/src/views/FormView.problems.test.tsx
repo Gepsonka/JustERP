@@ -545,7 +545,7 @@ describe("a form without changes", () => {
     };
     server.use(...fakeBackend(ORDER, { meta, formView: orderFormView, records: [] }));
     renderWithProviders(<FormView entity={ORDER} documentId={null} />);
-    expect(await screen.findByRole("textbox", { name: "Tax total" })).toBeDisabled();
+    expect(await screen.findByRole("textbox", { name: "Tax total" })).toHaveAttribute("readonly");
     // Typing and taking it back makes the form compare itself with its start.
     const user = userEvent.setup();
     const total = screen.getByRole("textbox", { name: "Grand total" });

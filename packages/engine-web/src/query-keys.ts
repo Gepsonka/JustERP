@@ -5,6 +5,8 @@ export const resourceKeys = {
   list: (entity: string, params: Record<string, unknown>) =>
     [...resourceKeys.lists(entity), params] as const,
   detail: (entity: string, id: string) => [...resourceKeys.entity(entity), "detail", id] as const,
+  /** Below the record, so that whatever refreshes it asks for the rights again. */
+  rights: (entity: string, id: string) => [...resourceKeys.detail(entity, id), "rights"] as const,
   aggregate: (entity: string, params: Record<string, unknown>) =>
     [...resourceKeys.entity(entity), "aggregate", params] as const,
 };
