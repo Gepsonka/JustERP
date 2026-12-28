@@ -50,7 +50,7 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/queue.py"
-scope = "send"
+scope = "_insert"
 reason = "A queue send sets the visibility on the wall clock (clock_timestamp(), which no write expression renders) and returns only msg_id, the one column the engine's queue grant lets it read back."
 findings = 1
 

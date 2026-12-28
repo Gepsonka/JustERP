@@ -10,6 +10,7 @@ semantics:
   once; a negative delay too);
 - :func:`enqueue_job` sends a job, the one way to do it (:func:`job_message`
   is what it sends);
+- :func:`send_again` puts a failed message back, for the worker alone;
 - :func:`read` claims up to ``qty`` visible messages, oldest first, but none of
   a suspended tenant (issue #397: they wait until it is reopened), in one
   statement: ``FOR UPDATE SKIP LOCKED`` (concurrent consumers never get the
@@ -81,6 +82,7 @@ __all__ = [
     "read",
     "release",
     "send",
+    "send_again",
     "valid_queue_name",
 ]
 
@@ -215,6 +217,13 @@ def job_message(
     while_suspended: bool = False,
 ) -> dict[str, Any]:
     """The message that has the worker call the job ``handler``: ``fn(ctx, *args, **kwargs)``."""
+    # The worker would drop a job of no tenant, and call one with a text letter by letter.
+    try:
+        UUID(str(tenant_id))
+    except ValueError:
+        raise QueueError(f"job {handler!r} needs a tenant, not {tenant_id!r}") from None
+    if isinstance(args, (str, bytes)):
+        raise QueueError(f"job {handler!r} takes a list of arguments, not a text")
     call: dict[str, Any] = {}
     if args:
         call["args"] = list(args)
@@ -265,18 +274,18 @@ async def enqueue_job(
 def _check_job_message(message: Mapping[str, Any] | str) -> None:
     """Refuse a new job message that the worker would call wrong (issue #598).
 
-    A job message names its ``handler``. One the worker sends again
-    (``attempts``) goes as it is: refusing it would keep it on the queue for ever.
+    A job message names its ``handler``. Only the worker sends one that has
+    been tried (``attempts``), with :func:`send_again`.
     """
     if isinstance(message, str):
         try:
             message = json.loads(message)
         except ValueError:
             return  # the table refuses it
-    if not isinstance(message, Mapping) or "handler" not in message or message.get("attempts"):
+    if not isinstance(message, Mapping) or "handler" not in message:
         return
     call = message.get("payload", {})
-    if not (
+    if message.get("attempts") or not (
         isinstance(call, Mapping)
         and _CALL_KEYS.issuperset(call)
         and isinstance(call.get("args", []), list)
@@ -299,6 +308,27 @@ async def send(
     commits.
     """
     _check_job_message(message)
+    return await _insert(connection, queue, message, delay_seconds)
+
+
+async def send_again(
+    connection: Any,
+    queue: str,
+    message: Mapping[str, Any] | str,
+    *,
+    delay_seconds: float = 0,
+) -> int:
+    """:func:`send` for a message that failed, which goes back as it is.
+
+    The worker's retry: refusing what it claimed would keep it on the queue for
+    ever.
+    """
+    return await _insert(connection, queue, message, delay_seconds)
+
+
+async def _insert(
+    connection: Any, queue: str, message: Mapping[str, Any] | str, delay_seconds: float
+) -> int:
     messages, _ = _tables(_checked(queue))
     with _known(queue):
         rows = await raw_write(

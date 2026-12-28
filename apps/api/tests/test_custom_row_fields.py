@@ -589,13 +589,26 @@ async def test_a_link_default_whose_record_is_gone_is_left_out(
         assert _fields(refused) == ["rel"]
 
 
-async def test_a_required_link_whose_default_is_gone_is_asked_for(gauge: dict[str, Any]) -> None:
+@pytest.mark.parametrize("owner", [PARENT, ROW])
+async def test_a_required_link_whose_default_is_gone_is_asked_for(
+    gauge: dict[str, Any], owner: str
+) -> None:
     admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
     app = _admin_app(gauge)
+    target = await _create(app, title="there")
     gone = "00000000-0000-4000-8000-000000000554"
     payload: dict[str, Any] = {"name": "rel", "type": "link", "label": "Rel", "target": PARENT}
     payload |= {"default": gone, "required": True}
-    await _customize(admin, tenant_id, payload, target=ROW, kind="custom_field")
-    refused = await _request(app, "POST", URL, json={"title": "t", "lines": [{}]})
-    assert refused.status_code == 422, refused.text
-    assert _fields(refused) == ["lines[0].rel"]
+    await _customize(admin, tenant_id, payload, target=owner, kind="custom_field")
+
+    def body(**rel: str) -> dict[str, Any]:
+        return {"title": "t", **rel} if owner == PARENT else {"title": "t", "lines": [rel]}
+
+    asked = "rel" if owner == PARENT else "lines[0].rel"
+    # Not named, or sent along as the form filled it in.
+    for sent in (body(), body(rel=gone)):
+        refused = await _request(app, "POST", URL, json=sent)
+        assert refused.status_code == 422, refused.text
+        assert _fields(refused) == [asked]
+    created = await _request(app, "POST", URL, json=body(rel=target["id"]))
+    assert created.status_code == 201, created.text

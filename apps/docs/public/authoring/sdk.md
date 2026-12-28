@@ -746,7 +746,8 @@ the engine. Since SDK 1.4.0:
   exists only if the transaction commits, and `while_suspended=True` runs it
   although the company is suspended. It is the one way to send a job:
   `queue_send` refuses a new message with a `handler` whose `payload` holds
-  anything but `args` and `kwargs`.
+  anything but `args` and `kwargs`, or one that carries `attempts`. A job needs
+  a tenant, and `args` is a list, not a text.
 - `await sdk.queue_send(connection, "default", body, delay_seconds=0)`
   enqueues any other message in the caller's transaction and returns its id.
   For both: the engine connection may send

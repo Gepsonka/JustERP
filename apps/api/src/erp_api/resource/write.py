@@ -514,7 +514,12 @@ async def prepare_new_values(
     if user_rows:
         # Empty link fields take the caller's default permitted value (#92).
         user_permission_link_defaults(compiled, validated, rows=user_rows)
-    await drop_gone_link_defaults(engine, compiled, [validated])
+    dropped = await drop_gone_link_defaults(engine, compiled, [validated])
+    # A column that always holds a value is checked after the hooks, which may fill it.
+    refuse_empty(
+        spec,
+        {name for name in dropped & spec.required - spec.not_null if validated.get(name) is None},
+    )
     await _validate_link_values(engine, entity_key=entity_key, compiled=compiled, values=validated)
     children = await _prepare_child_rows(
         engine,

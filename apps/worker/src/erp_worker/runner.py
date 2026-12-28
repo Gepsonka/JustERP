@@ -990,7 +990,9 @@ async def _settle(
                     last_error=letter.last_error,
                 )
             if retry_body is not None:
-                await job_queue.send(current, queue, retry_body, delay_seconds=int(retry_delay))
+                await job_queue.send_again(
+                    current, queue, retry_body, delay_seconds=int(retry_delay)
+                )
 
     await _insist(connection, settle, f"the outcome of message {queue_msg_id} on {queue}")
 

@@ -153,6 +153,34 @@ async def test_a_job_that_runs_although_the_tenant_is_suspended_says_so(
     assert [message.get(job_queue.WHILE_SUSPENDED) for message in sent] == [None, True]
 
 
+async def test_only_a_retry_sends_a_message_that_has_been_tried(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def insert(*args: Any, **kwargs: Any) -> list[dict[str, int]]:
+        return [{"msg_id": 7}]
+
+    monkeypatch.setattr(job_queue, "raw_write", insert)
+    for payload in ({"args": [1]}, {"entity_key": "x"}):
+        tried = {"handler": "t598.job", "payload": payload, "attempts": 1}
+        with pytest.raises(job_queue.QueueError, match="enqueue_job"):
+            await job_queue.send(NO_DATABASE, "default", tried)
+        # As it is, or what the worker claimed would never leave the queue.
+        assert await job_queue.send_again(NO_DATABASE, "default", tried) == 7
+
+
+@pytest.mark.parametrize(
+    ("tenant_id", "args", "refusal"),
+    [(None, (), "needs a tenant"), ("nobody", (), "needs a tenant"), (TENANT, "abc", "list")],
+)
+async def test_a_job_that_could_not_be_called_is_refused_where_it_is_sent(
+    tenant_id: Any, args: Any, refusal: str
+) -> None:
+    with pytest.raises(job_queue.QueueError, match=refusal):
+        await job_queue.enqueue_job(
+            NO_DATABASE, queue="default", handler="t598.job", tenant_id=tenant_id, args=args
+        )
+
+
 @pytest.mark.parametrize(
     "payload",
     [
@@ -176,8 +204,6 @@ async def test_a_job_message_built_by_hand_is_refused(payload: Any) -> None:
     [
         job_queue.job_message("t598.job", TENANT, args=[1], kwargs={"a": 2}),
         job_queue.job_message("t598.job", TENANT),
-        # The worker sends a failed one again as it is, or it would never leave.
-        {"handler": "t598.job", "payload": {"entity_key": "x"}, "attempts": 1},
         # An event's payload is whatever the event carries.
         {"event_type": "t598.made", "payload": {"entity_key": "x"}},
     ],
