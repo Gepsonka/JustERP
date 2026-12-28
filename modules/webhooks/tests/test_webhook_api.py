@@ -257,6 +257,9 @@ async def test_after_a_key_change_the_panel_asks_for_a_new_secret(
             monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", key)
             get_webhook_settings.cache_clear()
             assert (await state())[0] == server_key
+            refused = await client.post(f"{path}/secret/rotate", headers={"Accept-Language": "hu"})
+            assert refused.status_code == 503
+            assert "nem tud webhookokat aláírni" in refused.json()["detail"]
         monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
         get_webhook_settings.cache_clear()
         refused = await client.post(f"{path}/test")

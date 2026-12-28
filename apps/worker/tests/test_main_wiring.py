@@ -198,15 +198,14 @@ def test_importing_the_worker_leaves_logging_alone(tmp_path: Path) -> None:
 
 def test_the_start_names_secrets_of_the_example_file_once() -> None:
     """Issue #605: anybody can read them, so a deployment must not keep them."""
+    program = (
+        "import erp_worker.main as main\n"
+        "async def run(shutdown: object) -> None: ...\n"
+        "main.run = run\n"
+        "main.main()\n"
+    )
     result = subprocess.run(
-        [
-            sys.executable,
-            "-c",
-            "import erp_worker.main as main\n"
-            "async def run(shutdown: object) -> None: ...\n"
-            "main.run = run\n"
-            "main.main()\n",
-        ],
+        [sys.executable, "-c", program],
         env={**os.environ, "S3_SECRET_KEY": "justerp-local-dev-only"},
         capture_output=True,
         text=True,
