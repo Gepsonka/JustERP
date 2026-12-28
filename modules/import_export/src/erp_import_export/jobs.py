@@ -25,6 +25,7 @@ _schedules: Final = ScheduleRegistry()
     queue="default",
     timeout=300.0,
     retries=1,
+    while_suspended=True,
     registry=_jobs,
     schedule_registry=_schedules,
 )

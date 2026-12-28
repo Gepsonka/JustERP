@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import time
+from typing import Any
 
 import pytest
 from erp_core.child_process import (
     ChildBusyError,
     ChildCrashedError,
     ChildError,
+    ChildLimits,
     ChildOutOfMemoryError,
     ChildTooSlowError,
     live_children,
@@ -74,6 +76,23 @@ async def test_a_layout_that_needs_too_much_memory_is_killed(
     with pytest.raises(ChildOutOfMemoryError):
         await render_pdfs([wrap_document_html(HEAVY)], PageOptions(), seconds=600, caller=CALLER)
     assert not live_children
+
+
+@pytest.mark.parametrize(("given", "used"), [("64", 256), ("300", 300), ("", 2048)])
+async def test_a_pdf_gets_at_least_the_memory_it_cannot_do_without(
+    monkeypatch: pytest.MonkeyPatch, given: str, used: int
+) -> None:
+    limits: list[ChildLimits] = []
+
+    async def child(_script: Any, _request: bytes, limit: ChildLimits, *_: Any, **__: Any) -> bytes:
+        limits.append(limit)
+        raise ChildOutOfMemoryError("enough seen")
+
+    monkeypatch.setattr(rendering, "run_child", child)
+    monkeypatch.setenv("PRINTING_PDF_MEMORY_MB", given)
+    with pytest.raises(ChildOutOfMemoryError):
+        await render_pdfs(["<p>x</p>"], PageOptions(), seconds=1, caller=CALLER)
+    assert [limit.memory_bytes for limit in limits] == [used * 1024**2]
 
 
 async def test_a_preview_is_cleaned() -> None:

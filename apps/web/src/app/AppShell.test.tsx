@@ -67,7 +67,7 @@ describe("AppShell", () => {
     );
     // The entry's `icon` name resolves through the shared `Icon` component.
     expect(screen.getByRole("link", { name: "Customers" }).querySelector("svg")).not.toBeNull();
-    expect(screen.getByLabelText("Active tenant")).toHaveTextContent("tenant-1");
+    expect(screen.getByLabelText("Active company")).toHaveTextContent("tenant-1");
     expect(screen.getByRole("button", { name: /sign out/i })).toBeVisible();
   });
 

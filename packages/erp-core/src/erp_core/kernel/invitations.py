@@ -7,7 +7,8 @@ read is deliberately cross-tenant: it is keyed by the caller's own address
 and returns only the invitation, the inviting tenant's name and slug, and
 the invited role names. Expired invitations (``expires_at`` passed, even
 while their status still says pending) and revoked or accepted ones are
-never listed; the address matches case-insensitively.
+never listed, nor are those of a suspended tenant; the address matches
+case-insensitively.
 
 :func:`check_invitation_acceptance` was the SECURITY DEFINER SQL function
 ``core.check_invitation_acceptance``: the checks an acceptance must pass
@@ -22,6 +23,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.identity import get_identity_directory
+from erp_core.kernel.tenant_status import TENANT_SUSPENDED
 
 __all__ = ["check_invitation_acceptance", "count_pending_invitations", "pending_invitations"]
 
@@ -42,7 +44,7 @@ async def pending_invitations(connection: Any, email: str) -> list[dict[str, Any
         " WHERE r.tenant_id = i.tenant_id AND r.id = ANY (i.role_ids)), '{}') AS roles,"
         " rp.name AS role_profile_name, i.user_type, i.expires_at, i.created_at"
         " FROM core.invitation i"
-        " JOIN core.tenant t ON t.id = i.tenant_id"
+        " JOIN core.tenant t ON t.id = i.tenant_id AND t.status = 'active'"
         " LEFT JOIN core.role_profile rp"
         " ON rp.id = i.role_profile_id AND rp.tenant_id = i.tenant_id"
         " WHERE lower(i.email) = lower($1) AND i.status = 'pending' AND i.expires_at > now()"
@@ -76,15 +78,18 @@ async def check_invitation_acceptance(
     the invitation row first.
     """
     invitation = await connection.fetchrow(
-        "SELECT tenant_id, email, status, auth_user_id, preexisting_auth_user,"
-        " expires_at <= now() AS past_due"
-        " FROM core.invitation WHERE id = $1",
+        "SELECT i.tenant_id, i.email, i.status, i.auth_user_id, i.preexisting_auth_user,"
+        " i.expires_at <= now() AS past_due, t.status AS tenant_status"
+        " FROM core.invitation i JOIN core.tenant t ON t.id = i.tenant_id"
+        " WHERE i.id = $1",
         invitation_id,
     )
     if invitation is None:
         raise errors.NotFound("Unknown invitation in this tenant")
     if str(invitation["email"]).lower() != email.lower():
         raise errors.PermissionDenied("This invitation was issued to a different email address")
+    if invitation["tenant_status"] == TENANT_SUSPENDED:
+        raise errors.TenantSuspendedError
     tenant_id = UUID(str(invitation["tenant_id"]))
     status = invitation["status"]
     if status == "revoked":

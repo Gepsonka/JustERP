@@ -14,7 +14,25 @@ import { stubAuth } from "./auth-stubs.js";
 import { expect, test } from "./hermetic.js";
 
 const ENTITY = "test.Customer";
+/** The amount "1,234" as a person reads it with each decimal sign. */
+function reading(sign: "," | ".", source: "language" | "chosen"): object {
+  return {
+    decimal_sign: { value: sign, source, matters: true, problem: null },
+    date_order: { value: "mdy", source: "language", matters: false, problem: null },
+    contradictions: [],
+    hint: null,
+    columns: [
+      {
+        column: "Credit",
+        field: "credit",
+        values: [{ row: 2, written: "1,234", read: sign === "." ? "1,234" : "1.234" }],
+      },
+    ],
+  };
+}
+
 const PREVIEW = {
+  reading: reading(".", "language"),
   job: {
     id: "job-1",
     tenant_id: "tenant-1",
@@ -31,13 +49,19 @@ const PREVIEW = {
     summary: null,
     available: false,
   },
-  columns: ["Customer name", "Email", "Phone"],
-  suggested_mapping: { "Customer name": "customer_name", Email: "email", Phone: null },
+  columns: ["Customer name", "Email", "Phone", "Credit"],
+  suggested_mapping: {
+    "Customer name": "customer_name",
+    Email: "email",
+    Phone: null,
+    Credit: "credit",
+  },
   fields: [
     { name: "customer_name", label: "Customer name", type: "data", required: true },
     { name: "email", label: "Email", type: "data", required: false },
     { name: "phone", label: "Phone", type: "data", required: false },
     { name: "status", label: "Status", type: "select", required: false },
+    { name: "credit", label: "Credit", type: "currency", required: false },
   ],
   rows: [
     {
@@ -104,6 +128,13 @@ async function installBackend(page: Page): Promise<void> {
     const url = new URL(route.request().url());
     const method = route.request().method();
     if (method === "POST" && url.pathname.endsWith("/run")) return json(route, 200, RUN_RESULT);
+    if (method === "POST" && url.pathname.endsWith("/preview")) {
+      const { decimal_sign: chosen } = route.request().postDataJSON() as {
+        decimal_sign: "," | null;
+      };
+      const again = chosen === null ? reading(".", "language") : reading(chosen, "chosen");
+      return json(route, 200, { ...PREVIEW, reading: again });
+    }
     if (method === "POST") return json(route, 201, PREVIEW);
     if (url.pathname.endsWith("/errors")) {
       return route.fulfill({
@@ -210,11 +241,18 @@ test.describe("import and export", () => {
         buffer: Buffer.from("Customer name,Email,Phone\nAcme,acme@example.com,\n"),
       });
       await dialog.getByRole("button", { name: "Upload and preview" }).click();
-      await expect(dialog.getByText("2 sample rows look valid.")).toBeVisible();
+      await expect(dialog.getByText("2 rows checked, no problems found.")).toBeVisible();
 
       // Change the Phone mapping from skipped to the phone field.
       await dialog.getByLabel("Phone").click();
       await page.getByRole("option", { name: "Phone" }).click();
+
+      // "1,234" would be a thousand; the person sees it and says how it is written.
+      await expect(dialog.getByRole("row", { name: "1,234 1,234" })).toBeVisible();
+      await dialog.getByRole("combobox", { name: "Numbers are written" }).click();
+      await page.getByRole("option", { name: "With a decimal comma (1234,56)" }).click();
+      await expect(dialog.getByRole("row", { name: "1,234 1.234" })).toBeVisible();
+      expect(await page.evaluate(() => document.body.scrollWidth <= window.innerWidth)).toBe(true);
       await dialog.getByRole("button", { name: "Continue" }).click();
 
       await dialog.getByRole("button", { name: "Run import" }).click();

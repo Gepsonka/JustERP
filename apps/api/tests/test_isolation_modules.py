@@ -45,6 +45,7 @@ from erp_core.service_accounts import AccountAccess, Guarantor, Scope
 from erp_core.storage import ensure_bucket, get_s3_client, s3_settings_from_env
 from erp_core.testing import clear_module_enabled_cache, create_app
 from erp_worker.custom_fields import clear_custom_field_values, drop_custom_field_index
+from erp_worker.sessions import end_sessions
 from fastapi.routing import APIRoute
 from isolation_kit import (
     ADMIN_DSN,
@@ -302,6 +303,11 @@ KERNEL_JOBS = (
     IdlessJob(
         clear_custom_field_values,
         "takes names, and a position in the company's own records to go on from",
+    ),
+    IdlessJob(
+        end_sessions,
+        "takes a person, who is no company's own: nobody who works in any company is signed"
+        " out (test_sessions_go_on_while_another_tenant_is_left)",
     ),
 )
 

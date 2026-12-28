@@ -84,6 +84,7 @@ Every error response is `application/problem+json` with the same shape:
 | `400`  | `validation_error`    | Bad input; `errors` names the fields                                                                                                                            |
 | `401`  | `unauthorized`        | Missing/invalid/expired token or revoked membership; `WWW-Authenticate: Bearer`                                                                                 |
 | `403`  | `forbidden`           | Authenticated but not allowed                                                                                                                                   |
+| `403`  | `tenant_suspended`    | The company is suspended. Every request in it is refused until it is reopened; the credentials are fine, so signing in again changes nothing.                   |
 | `404`  | `not_found`           | Unknown entity, document or route                                                                                                                               |
 | `405`  | `method_not_allowed`  | Wrong HTTP method for the path                                                                                                                                  |
 | `409`  | `conflict`            | Stale version, name clash, or state violation; a stale version carries `current_version` in `details`                                                           |
@@ -96,7 +97,8 @@ Every error response is `application/problem+json` with the same shape:
 A NUL character (`\u0000`) or half of a Unicode surrogate pair can't be stored.
 Every endpoint answers `400` with the code `unstorable_text` for the field that
 contains one, wherever it was sent: body, query, path, header or file name. For a
-body of more than 64 KB the field is just `body`. In a bulk request with
+body of more than 64 KB, or of more than about 1000 values, the field is just
+`body`. In a bulk request with
 `atomic=false` it is the error of that one item.
 
 ## Idempotency

@@ -1467,6 +1467,7 @@ Required: `id`, `name`, `slug`, `current`
 | `id` | `string (uuid)` |
 | `name` | `string` |
 | `slug` | `string` |
+| `status` | `'active' \| 'suspended'` |
 
 ## `TenantModuleDisableOut`
 
@@ -1605,6 +1606,7 @@ Required: `count`
 | Property | Type |
 | --- | --- |
 | `count` | `integer` |
+| `newest_id` | `string \| null` |
 
 ## `UpdateProfileIn`
 

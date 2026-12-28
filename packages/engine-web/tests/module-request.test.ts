@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import { ApiError, createApiClient } from "../src/api-client.js";
+import { ApiError, createApiClient, moduleRouteError } from "../src/api-client.js";
 import {
   callModuleRoute,
   connectModuleRequests,
@@ -7,6 +7,7 @@ import {
   fetchModuleRoute,
   postOnce,
   readModuleFile,
+  saveFile,
   sendModuleRequest,
 } from "../src/module-request.js";
 import { isAnswerMissing } from "../src/repeat-safe.js";
@@ -119,6 +120,21 @@ describe("module requests on their own", () => {
     const error = await refusal(callModuleRoute("/api/v1/a"));
     expect(error.status).toBe(409);
     expect(error.message).toBe("This link was already used");
+  });
+
+  it("tells the shell and the caller that the company is suspended", async () => {
+    signIn("token-1");
+    const onTenantSuspended = vi.fn();
+    const api = createApiClient({
+      baseUrl: "",
+      getToken: () => useSessionStore.getState().accessToken,
+      onTenantSuspended,
+    });
+    serve(json(403, { type: "tenant_suspended", title: "Suspended", detail: "Ask them." }));
+    const error = await moduleRouteError(await api.sendModuleRequest("/api/v1/a"));
+    expect(error.message).toBe("Ask them.");
+    expect(error.isTenantSuspended()).toBe(true);
+    expect(onTenantSuspended).toHaveBeenCalledExactlyOnceWith("token-1");
   });
 
   it("shows the server's sentence first and adds the refused fields", async () => {
@@ -361,5 +377,29 @@ describe("postOnce", () => {
     serve(json(409, { title: "x", details: { retryable: true } }));
     const refused = await refusal(postOnce(PATH, {}));
     expect(refused.message).toMatch(/^Somebody else was saving at the same moment/);
+  });
+});
+
+describe("saveFile", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("keeps the address until the browser has read the file, then gives it back", () => {
+    vi.useFakeTimers();
+    const clicked: string[] = [];
+    const anchor = { href: "", download: "", remove: vi.fn(), click: () => undefined };
+    anchor.click = () => void clicked.push(`${anchor.download} ${anchor.href}`);
+    vi.stubGlobal("document", { createElement: () => anchor, body: { appendChild: vi.fn() } });
+    vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:1");
+    const revoke = vi.spyOn(URL, "revokeObjectURL").mockReturnValue();
+
+    saveFile(new Blob(["a"]), "a.csv");
+    expect(clicked).toEqual(["a.csv blob:1"]);
+    vi.advanceTimersByTime(10_000);
+    expect(revoke).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(60_000);
+    expect(revoke).toHaveBeenCalledExactlyOnceWith("blob:1");
   });
 });

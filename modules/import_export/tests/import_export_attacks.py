@@ -16,9 +16,9 @@ _MAPPING = {"contact_name": "contact_name", "customer": "customer"}
 _SCOPES = {EXPORTED: frozenset({"read", "export"})}
 
 
-async def _upload(c: Company, of_customer: str) -> str:
+async def _upload(c: Company, of_customer: str, *, contact: str | None = None) -> str:
     """A file with one contact of ``of_customer``, waiting to be run."""
-    csv = f"contact_name,customer\n{c.unique('contact-')},{of_customer}\n"
+    csv = f"contact_name,customer\n{contact or c.unique('contact-')},{of_customer}\n"
     made = await c.ok(
         "POST",
         f"{API}/import/{IMPORTED}",
@@ -79,7 +79,7 @@ async def _failed_rows(c: Company) -> Prepared:
     )
 
 
-async def _run_job(c: Company) -> Prepared:
+async def _mapped(c: Company) -> Prepared:
     record = await c.once(customer)
     return Prepared(
         ids={"job": await _upload(c, record["id"])},
@@ -89,12 +89,14 @@ async def _run_job(c: Company) -> Prepared:
     )
 
 
-async def _run_rows_with_a_link(c: Company) -> Prepared:
-    """The customer's id is in the uploaded file, not in the request that runs it."""
+async def _rows_with_a_link(c: Company) -> Prepared:
+    """The customer's id is in the uploaded file, not in the request about it."""
     record = await c.once(customer)
+    # The preview shows the rows, so two answers are only the same for the same contact.
+    contact = c.unique("contact-")
 
     async def call(i: Ids) -> Call:
-        job = await _upload(c, i["customer"])
+        job = await _upload(c, i["customer"], contact=contact)
         return Call(
             path={"entity": IMPORTED, "job_id": job},
             json={"column_mapping": _MAPPING},
@@ -106,6 +108,10 @@ async def _run_rows_with_a_link(c: Company) -> Prepared:
 
 def _one_created(body: Any) -> bool:
     return bool(body["summary"]["created"] == 1)
+
+
+def _one_valid(body: Any) -> bool:
+    return bool(body["validation"]["valid"] == 1)
 
 
 ROUTES = [
@@ -122,8 +128,8 @@ ROUTES = [
     Attack(f"GET {API}/import/{{entity}}/{{job_id}}", _import_job),
     Attack(f"GET {API}/import/{{entity}}/{{job_id}}/errors", _failed_rows),
     # The ids an import works on are in its file.
-    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/run", _run_job, done=_one_created, holds=()),
-    Attack(
-        f"POST {API}/import/{{entity}}/{{job_id}}/run", _run_rows_with_a_link, done=_one_created
-    ),
+    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/preview", _mapped, done=_one_valid, holds=()),
+    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/preview", _rows_with_a_link, done=_one_valid),
+    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/run", _mapped, done=_one_created, holds=()),
+    Attack(f"POST {API}/import/{{entity}}/{{job_id}}/run", _rows_with_a_link, done=_one_created),
 ]

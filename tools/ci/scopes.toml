@@ -404,6 +404,29 @@ walkers = ["compliance", "config_as_code", "reporting"]
 # directory's job then leaves that file out.
 [db_tests.shards]
 api = ["apps/api/tests"]
+# From the api suite: people, service accounts, workflows, and who may see and do what.
+api-access = [
+  "apps/api/tests/test_access.py",
+  "apps/api/tests/test_access_model.py",
+  "apps/api/tests/test_access_sharing.py",
+  "apps/api/tests/test_access_table.py",
+  "apps/api/tests/test_hostile_lists.py",
+  "apps/api/tests/test_inspector.py",
+  "apps/api/tests/test_invalid_workflow.py",
+  "apps/api/tests/test_permissions.py",
+  "apps/api/tests/test_platform.py",
+  "apps/api/tests/test_row_access_shapes.py",
+  "apps/api/tests/test_service_account_admin.py",
+  "apps/api/tests/test_service_account_invoices.py",
+  "apps/api/tests/test_service_account_routes.py",
+  "apps/api/tests/test_service_accounts.py",
+  "apps/api/tests/test_session.py",
+  "apps/api/tests/test_shares.py",
+  "apps/api/tests/test_user_permissions_api.py",
+  "apps/api/tests/test_users.py",
+  "apps/api/tests/test_workflow.py",
+  "apps/api/tests/test_workflow_routes.py",
+]
 kernel = [
   "packages/erp-core/tests",
   "apps/worker/tests",
@@ -413,9 +436,10 @@ kernel = [
   # From the api suite, to keep the jobs of similar length.
   "apps/api/tests/test_row_access.py",
 ]
+# Half of what used to be the commerce job, which reached the time limit.
+invoicing = ["modules/invoicing/tests"]
 commerce = [
   "modules/accounting/tests",
-  "modules/invoicing/tests",
   "modules/payments/tests",
   "modules/purchasing/tests",
   "modules/sales/tests",
@@ -444,9 +468,8 @@ isolation = [
   "apps/api/tests/test_isolation_entities.py",
   "apps/api/tests/test_isolation_modules.py",
 ]
+reporting = ["modules/reporting/tests"]
 modules = [
-  # From the api and kernel suites, to keep the jobs of similar length.
-  "apps/api/tests/test_access_sharing.py",
   "apps/mcp/tests",
   "modules/*/tests",
 ]

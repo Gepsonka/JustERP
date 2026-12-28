@@ -25,12 +25,16 @@ import erp_worker.attachments  # registers the attachment cleanup schedule
 import erp_worker.custom_fields  # registers the jobs of deleted custom fields
 import erp_worker.ledger  # registers the ledger rebuild schedule
 import erp_worker.maintenance  # registers the audit schedule
+import erp_worker.sessions  # registers the job that ends sessions
 import erp_worker.workflow_sla  # noqa: F401  (registers the workflow SLA schedule)
+from erp_worker.database import Database
 from erp_worker.dispatcher import DispatcherSettings, run_forever
+from erp_worker.health import HealthSettings, answering
 from erp_worker.indexes import run_forever_index_builder  # and its custom-field schedule
 from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.shutdown import Shutdown, ShutdownSettings
+from erp_worker.stall import Watchdog
 from erp_worker.stored_answers import run_forever_cleanup
 
 
@@ -41,8 +45,8 @@ async def _run_meta_listener() -> None:
     cancels this task, which cancels the supervisor and closes its
     dedicated connection.
     """
-    task = await start_meta_invalidation_listener()
-    if task is None:  # pragma: no cover - no database in this environment
+    task = await start_meta_invalidation_listener(wait_for_database=True)
+    if task is None:  # pragma: no cover - only without waiting
         return
     try:
         await task
@@ -90,12 +94,22 @@ async def run(shutdown: Shutdown | None = None) -> None:
     dispatcher_settings = DispatcherSettings()
     runner_settings = RunnerSettings()
     scheduler_settings = SchedulerSettings()
+    database = Database()
+    # It ends the process, so only who owns that is watched.
+    watched = (
+        Watchdog(runner_settings.database_url.get_secret_value()).watching()
+        if shutdown.owns_process
+        else contextlib.nullcontext()
+    )
     try:
-        async with asyncio.TaskGroup() as group:
+        async with (
+            answering(database, HealthSettings().health_port),
+            asyncio.TaskGroup() as group,
+        ):
             listener = group.create_task(_run_meta_listener(), name="meta-changed-listener")
             loops = [
                 group.create_task(
-                    run_forever(dispatcher_settings, stop_event=shutdown.stop),
+                    run_forever(dispatcher_settings, stop_event=shutdown.stop, database=database),
                     name="outbox-dispatcher",
                 ),
                 group.create_task(
@@ -105,25 +119,32 @@ async def run(shutdown: Shutdown | None = None) -> None:
                         jobs=result.jobs_registry,
                         stop_event=shutdown.stop,
                         watch=shutdown.watch,
+                        database=database,
                     ),
                     name="job-runner",
                 ),
                 group.create_task(
                     run_forever_scheduler(
-                        scheduler_settings, schedules=result.schedules, stop_event=shutdown.stop
+                        scheduler_settings,
+                        schedules=result.schedules,
+                        stop_event=shutdown.stop,
+                        database=database,
                     ),
                     name="scheduler",
                 ),
                 group.create_task(
-                    run_forever_index_builder(stop_event=shutdown.stop), name="index-builder"
+                    run_forever_index_builder(stop_event=shutdown.stop, database=database),
+                    name="index-builder",
                 ),
                 group.create_task(
-                    run_forever_cleanup(stop_event=shutdown.stop), name="stored-answers-cleanup"
+                    run_forever_cleanup(stop_event=shutdown.stop, database=database),
+                    name="stored-answers-cleanup",
                 ),
             ]
-            await shutdown.drain(loops, listener=listener)
+            with watched:
+                await shutdown.drain(loops, listener=listener)
     finally:
-        # Email recipients are read through it.
+        # Jobs ask the sign-in service through it.
         await close_sidecar_client()
 
 

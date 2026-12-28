@@ -17,6 +17,7 @@ import json
 import os
 import uuid
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any, Self
 from uuid import UUID
 
@@ -29,12 +30,14 @@ from erp_core import queue as job_queue
 from erp_core.data import TenantConnection
 from erp_core.db import close_pool
 from erp_core.deps import RequestContext, get_request_context
+from erp_core.identity import IdentityUser, set_identity_directory
 from erp_core.testing import (
     clear_module_enabled_cache,
     create_app,
     create_identity_user,
     delete_identity_user,
 )
+from erp_core.testing.identity import DatabaseIdentityDirectory
 from erp_core.testing.schema import create_entity_table
 from erp_notifications import config as notify_config
 from erp_notifications import delivery
@@ -636,7 +639,7 @@ async def test_notify_rolls_back_with_caller_transaction(
 
 
 async def test_notify_email_channel_queues_outbox(notify_seed: dict[str, Any]) -> None:
-    """The email channel resolves the member address and queues one row; nothing is sent inline."""
+    """The email channel queues one row; the worker finds the address and sends."""
     tenant_id = notify_seed["member"]["tenant_id"]
     seller_id = notify_seed["seller_id"]
     async with _EngineScope(tenant_id) as conn:
@@ -656,7 +659,7 @@ async def test_notify_email_channel_queues_outbox(notify_seed: dict[str, Any]) -
         )
         assert email is not None
     assert email is not None
-    assert email["to_email"] == f"res54api-seller-{seller_id.hex}@test.example"
+    assert email["to_email"] == ""
     assert "Admin User" in email["subject"]
     assert email["status"] == "queued"
     assert email["attempts"] == 0
@@ -868,7 +871,7 @@ async def test_inbox_list_count_and_read_flow(notify_seed: dict[str, Any]) -> No
     assert items[0]["created_at"] >= items[1]["created_at"]
 
     count = await _request(app, "GET", "/api/v1/notifications/unread-count")
-    assert count.json() == {"count": 2}
+    assert count.json() == {"count": 2, "newest_id": items[0]["id"]}
 
     older_id = items[1]["id"]
     read = await _request(app, "POST", f"/api/v1/notifications/{older_id}/read")
@@ -885,6 +888,9 @@ async def test_inbox_list_count_and_read_flow(notify_seed: dict[str, Any]) -> No
 
     deleted = await _request(app, "DELETE", f"/api/v1/notifications/{older_id}")
     assert deleted.status_code == 204, deleted.text
+    # Read or not, the newest one stays; a count alone would not say that one came.
+    count = await _request(app, "GET", "/api/v1/notifications/unread-count")
+    assert count.json() == {"count": 0, "newest_id": items[0]["id"]}
     remaining = await _request(app, "GET", "/api/v1/notifications")
     assert len(remaining.json()["items"]) == 1
 
@@ -1158,6 +1164,104 @@ async def test_send_email_transient_then_success(
         assert (done["status"], done["attempts"]) == ("sent", 2)
         assert len(server.messages) == 1
         assert "Admin User" in server.messages[0]["data"]
+
+
+class _Away(DatabaseIdentityDirectory):
+    """A sign-in service that does not answer."""
+
+    async def users(self, user_ids: Any) -> Any:
+        raise errors.IntegrationError("the sign-in service does not answer")
+
+
+async def test_an_email_survives_the_sign_in_service_being_away(
+    notify_seed: dict[str, Any], smtp_env: None
+) -> None:
+    """Neither what the caller saves nor the email is lost (issue #397)."""
+    tenant_id, seller_id = notify_seed["member"]["tenant_id"], notify_seed["seller_id"]
+
+    async def state() -> tuple[Any, ...]:
+        async with _EngineScope(tenant_id) as conn:
+            row = await conn.fetchrow(
+                "SELECT status, attempts, to_email, last_error"
+                " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2",
+                email_id,
+                tenant_id,
+            )
+        assert row is not None
+        return tuple(row)
+
+    async def send() -> None:
+        async with _EngineScope(tenant_id) as conn:
+            await send_email(_handler_ctx(tenant_id, conn), str(email_id))
+
+    set_identity_directory(_Away())
+    try:
+        email_id = await _queued_email_id(tenant_id, seller_id)
+        assert await state() == ("queued", 0, "", None)
+        await send()
+        status, attempts, address, error = await state()
+        assert (status, attempts, address) == ("failed", 1, "")
+        assert "does not answer" in error
+    finally:
+        set_identity_directory(DatabaseIdentityDirectory())
+    await send()
+    address = f"res54api-seller-{seller_id.hex}@test.example"
+    assert await state() == ("sent", 2, address, None)
+
+
+async def test_an_email_to_somebody_without_an_address_goes_dead(
+    notify_seed: dict[str, Any], smtp_env: None
+) -> None:
+    """Such as a member who was removed before it was sent."""
+    tenant_id, seller_id = notify_seed["member"]["tenant_id"], notify_seed["seller_id"]
+    email_id = await _queued_email_id(tenant_id, seller_id)
+    async with _EngineScope(tenant_id) as conn:
+        await conn.execute(
+            "DELETE FROM core.user_role WHERE tenant_id = $1 AND user_id = $2",
+            tenant_id,
+            seller_id,
+        )
+        await send_email(_handler_ctx(tenant_id, conn), str(email_id))
+        row = await conn.fetchrow(
+            "SELECT status, last_error FROM notifications.notification_email"
+            " WHERE id = $1 AND tenant_id = $2",
+            email_id,
+            tenant_id,
+        )
+    assert row is not None
+    assert tuple(row) == ("dead", "no email address for this user")
+
+
+class _Smuggler(DatabaseIdentityDirectory):
+    """Knows an address that would add a header of its own."""
+
+    async def users(self, user_ids: Any) -> dict[UUID, IdentityUser]:
+        known = await super().users(user_ids)
+        return {
+            user_id: replace(user, email="a@test.example\r\nBcc: b@test.example")
+            for user_id, user in known.items()
+        }
+
+
+async def test_an_address_with_a_line_break_gets_nothing(
+    notify_seed: dict[str, Any], smtp_env: None
+) -> None:
+    tenant_id, seller_id = notify_seed["member"]["tenant_id"], notify_seed["seller_id"]
+    email_id = await _queued_email_id(tenant_id, seller_id)
+    set_identity_directory(_Smuggler())
+    try:
+        async with _EngineScope(tenant_id) as conn:
+            await send_email(_handler_ctx(tenant_id, conn), str(email_id))
+            row = await conn.fetchrow(
+                "SELECT status, to_email, last_error FROM notifications.notification_email"
+                " WHERE id = $1 AND tenant_id = $2",
+                email_id,
+                tenant_id,
+            )
+    finally:
+        set_identity_directory(DatabaseIdentityDirectory())
+    assert row is not None
+    assert tuple(row) == ("dead", "", "no email address for this user")
 
 
 async def test_send_email_permanent_refusal_goes_dead(

@@ -236,6 +236,7 @@ async def claim_print(
     The claim is part of the worker's transaction: an attempt that fails or is
     cut off leaves the print ``queued``. An anonymization may hold the row:
     :class:`AnonymizingError` then, at once, instead of keeping the worker busy.
+    One that started while the worker made the print holds only its input.
     """
     try:
         # Only the row: what else the update waits for, such as the audit trail,
@@ -247,6 +248,18 @@ async def claim_print(
                 tenant_id,
                 print_id,
             )
+        # Only looked at: whoever deletes the input must not wait for this print.
+        looking = connection.transaction()
+        await looking.start()
+        try:
+            await connection.execute(
+                "SELECT 1 FROM printing.print_input"
+                " WHERE tenant_id = $1 AND print_id = $2 FOR KEY SHARE NOWAIT",
+                tenant_id,
+                print_id,
+            )
+        finally:
+            await looking.rollback()
     except asyncpg.LockNotAvailableError as exc:
         raise AnonymizingError from exc
     row = await update(

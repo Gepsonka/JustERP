@@ -35,19 +35,27 @@ export function ReportChart({
     return <DonutChartCard title={title} data={data} />;
   }
   if (kind === "line") {
-    // The sum of all older periods is no point in time, so it is said in words.
+    // The sum of all older periods is no point in time, and neither are the
+    // records without a date, so both are said in words.
     const other = payload.groups?.find((group) => group.other === true);
+    const undated = payload.bucket
+      ? payload.groups?.find((group) => group.key === null && group.other !== true)
+      : undefined;
+    const left = [
+      other &&
+        t(payload.bucket ? "reporting.chart.older" : "reporting.chart.others", {
+          count: other.records ?? 0,
+        }),
+      undated && t("reporting.chart.undated", { label: undated.label }),
+    ].filter((sentence) => sentence !== undefined);
     return (
       <LineChartCard
         title={title}
-        data={data.map((item) => ({ ...item, drawn: item.other !== true }))}
-        description={
-          other === undefined
-            ? undefined
-            : t(payload.bucket ? "reporting.chart.older" : "reporting.chart.others", {
-                count: other.records ?? 0,
-              })
-        }
+        data={data.map((item) => ({
+          ...item,
+          drawn: item.other !== true && !(undated && item.key === null),
+        }))}
+        description={left.length === 0 ? undefined : left.join(" ")}
       />
     );
   }

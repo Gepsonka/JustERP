@@ -11,6 +11,8 @@ never by the public app; a port that cannot be bound fails the startup.
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
 import logging
 import socket
 import uuid
@@ -21,9 +23,11 @@ import pytest
 from erp_api import main
 from erp_api.internal import create_internal_app, start_internal_listener
 from erp_api.main import create_app
+from erp_api.realtime import hub
 from erp_api.settings import ApiSettings
 from erp_core import db
 from erp_core.identity import close_sidecar_client
+from fastapi import FastAPI
 
 SECRET = "internal-secret-362"
 HOST = "127.0.0.1"
@@ -188,3 +192,101 @@ async def test_shutdown_stops_the_listener_before_the_pool_closes(
     async with app.router.lifespan_context(app):
         port = app.state.internal_listener.port
     assert closed == ["sidecar client", "pool"]
+
+
+@pytest.mark.db
+async def test_the_pool_closes_even_if_the_sidecar_client_does_not(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    closed: list[str] = []
+    close_pool = db.close_pool
+
+    async def closing_pool() -> None:
+        closed.append("pool")
+        await close_pool()
+
+    async def failing_sidecar() -> None:
+        raise OSError("the connection is gone already")
+
+    monkeypatch.setattr(db, "close_pool", closing_pool)
+    monkeypatch.setattr(main, "close_sidecar_client", failing_sidecar)
+    app = create_app(ApiSettings(engine_internal_host=HOST, engine_internal_port=0))
+    with pytest.raises(OSError, match="gone already"):
+        async with app.router.lifespan_context(app):
+            pass
+    assert closed == ["pool"]
+
+
+async def test_a_startup_that_fails_partway_leaves_nothing_open(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    app = create_app(ApiSettings(engine_internal_host=HOST, engine_internal_port=0))
+    closed: list[str] = []
+
+    async def no_pool() -> None:
+        raise OSError("no database")
+
+    async def closing_pool() -> None:
+        closed.append("pool")
+
+    async def closing_sidecar() -> None:
+        closed.append("sidecar client")
+
+    monkeypatch.setattr(db, "get_pool", no_pool)
+    monkeypatch.setattr(db, "close_pool", closing_pool)
+    monkeypatch.setattr(main, "close_sidecar_client", closing_sidecar)
+    with pytest.raises(OSError, match="no database"):
+        async with app.router.lifespan_context(app):
+            pytest.fail("the API started without a database")
+    assert closed == ["sidecar client", "pool"]
+    # The internal listener was up already; its port is free again.
+    with socket.create_server((HOST, app.state.internal_listener.port)):
+        pass
+
+
+@pytest.mark.db
+async def test_a_failing_hub_leaves_no_listener_behind(monkeypatch: pytest.MonkeyPatch) -> None:
+    app = create_app(ApiSettings(engine_internal_host=HOST, engine_internal_port=0))
+    before = asyncio.all_tasks()
+
+    async def no_hub(_hub: object) -> None:
+        raise OSError("no hub")
+
+    monkeypatch.setattr(type(hub), "start", no_hub)
+    with pytest.raises(OSError, match="no hub"):
+        async with app.router.lifespan_context(app):
+            pytest.fail("the API started without its hub")
+    assert {task for task in asyncio.all_tasks() - before if not task.done()} == set()
+
+
+async def _health(app: FastAPI) -> httpx.Response:
+    transport = httpx.ASGITransport(app=app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as http:
+        return await http.get("/health")
+
+
+async def test_health_fails_once_the_internal_listener_has_ended(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Without it no token can be made, so the API is of no use (issue #397)."""
+    app = create_app()
+    listener = await start_internal_listener(HOST, 0)
+    app.state.internal_listener = listener
+    assert (await _health(app)).status_code == 200
+    with caplog.at_level(logging.CRITICAL, logger="erp_api.internal"):
+        listener._task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await listener._task
+        await asyncio.sleep(0)
+    answer = await _health(app)
+    assert answer.status_code == 503
+    assert "internal listener" in answer.json()["detail"]
+    assert "nobody can sign in" in caplog.text
+
+
+async def test_stopping_the_listener_is_not_reported(caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level(logging.CRITICAL, logger="erp_api.internal"):
+        listener = await start_internal_listener(HOST, 0)
+        await listener.stop()
+        await asyncio.sleep(0)
+    assert caplog.records == []
