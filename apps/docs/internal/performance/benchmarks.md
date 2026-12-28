@@ -50,8 +50,11 @@ floor for tuned hardware, and the plans as the portable finding.
 
 `erp-bench seed` (deterministic, seed 42) creates 5 tenants with uneven
 sizes and bulk-loads 1,000,000 `crm.Customer` rows with `COPY` in 50k
-batches — about one minute. The distribution is realistic: `status` is
-Active/Lead/Inactive at 50/30/20, ~40% of rows carry a tenant custom
+batches — about one minute. The distribution is uneven like real data: 1% of the
+customers are dormant, unchanged for longer than all others. They are the only
+`Inactive` ones and have one owner. Of the rest 99% are Active and 1% Lead. (Runs
+A to F had Active/Lead/Inactive at 50/30/20, spread evenly over time, so they
+don't show what a filter for old documents costs.) ~40% of rows carry a tenant custom
 field (`custom.tier` gold/silver/bronze at 20/30/50), names follow the
 `CUST-.#####` naming series, emails are unique per tenant, timestamps
 spread over two years. `bench-01` (the measured tenant) also gets the
@@ -96,6 +99,17 @@ index ([ADR 0006](../adr/0006-index-management.md), decision 6). Every list in
 the default sort read and sorted all the tenant's rows. This page said
 otherwise, because the tool explained a hand-written copy of the query without
 `NULLS LAST`. It now records the query the engine sends and explains that one.
+
+### Pages read
+
+Times depend on what else the machine does; the number of 8 kB pages a query
+reads does not. `erp-bench bench` therefore counts them for five lists (no
+filter, the frequent status, the status of the new 1%, the status of the dormant
+1% and their owner) and ends with exit code 1 if one reads more than 100. With
+the list indexes ([ADR 0006](../adr/0006-index-management.md), decision 7) each
+reads 24 or fewer. A list that walks through its tenant's rows reads thousands.
+`tools/bench/tests/test_pages_read.py` checks the same with 50,000 customers in
+CI, also that the check fails without the indexes.
 
 ### Earlier runs
 

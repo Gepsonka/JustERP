@@ -55,8 +55,11 @@ from erp_core.metadata.grid_columns import grid_column_problems
 from erp_core.metadata.indexes import (
     TableBusyError,
     ensure_field_index,
+    ensure_list_index,
     field_needs_index,
+    listed_by,
     release_field_index,
+    release_unwanted_list_indexes,
 )
 from erp_core.metadata.line_fields import line_field_problems
 from erp_core.metadata.patches import FILE_FIELD_TYPES
@@ -1017,6 +1020,29 @@ async def _sync_field_indexes(
             in_search=False,
         ):
             await release_field_index(conn, location[0], location[1], fieldname)
+    await _sync_list_indexes(conn, metadata)
+
+
+async def _sync_list_indexes(conn: asyncpg.Connection, metadata: ModuleMetadata) -> None:
+    """Indexes for the lists of one status and of a person's own documents (issue #499)."""
+    own = {row.entity_key for row in metadata.permissions if row.if_owner}
+    selects: dict[str, set[str]] = {}
+    for item in metadata.fields:
+        if item.fieldtype == "select" and item.storage == "column" and item.in_filter:
+            selects.setdefault(item.entity_key, set()).add(item.fieldname)
+    for entity in metadata.entities:
+        schema, _, table = entity.table_name.partition(".")
+        if not table:
+            continue
+        columns = listed_by(
+            is_child=entity.is_child,
+            is_singleton=entity.is_singleton,
+            filter_selects=selects.get(entity.key, ()),
+            has_own_documents=entity.key in own,
+        )
+        for column in sorted(columns):
+            await ensure_list_index(conn, schema, table, column)
+        await release_unwanted_list_indexes(conn, schema, table, columns)
 
 
 async def _sync_in_transaction(
