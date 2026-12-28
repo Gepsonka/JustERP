@@ -465,9 +465,6 @@ async def list_documents(
     filter_sql, filter_params = await _compile_list_filter(
         engine, bundle=bundle, grants=grants, filters=filters
     )
-    if filter_sql is not None:
-        clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
-        params.extend(filter_params)
     reached = await list_parts(
         engine,
         bundle=bundle,
@@ -477,6 +474,9 @@ async def list_documents(
         limit=limit,
         params=params,
     )
+    if filter_sql is not None and not reached.filtered:
+        clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
+        params.extend(filter_params)
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)

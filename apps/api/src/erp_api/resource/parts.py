@@ -21,7 +21,7 @@ from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import Any, Final
 
-from erp_core.data.pages import PagePart, Reached, values_sql
+from erp_core.data.pages import EVERYTHING, PagePart, Reached, values_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import FilterField, coerce_value
 from erp_core.i18n.metadata_labels import select_choices
@@ -74,14 +74,15 @@ async def list_parts(
 ) -> Reached:
     """Which rows of the list the caller reaches, and how it divides, if that helps.
 
-    The parts don't replace ``filter_node``. The values are added to ``params``,
-    whose first is the tenant.
+    ``filtered`` says whether the parts replace ``filter_node``, and only that. The
+    values are added to ``params``, whose first is the tenant.
     """
     parts: tuple[PagePart, ...] = ()
+    filters = [*_conditions(filter_node)]
     if not bundle.spec.is_child and limit <= _LIST_LIMIT_MAX and _newest_first(sort):
         reached = await _reached_documents(engine, grants, bundle.entity.key, "read")
         rule = reached[0] if reached else None
-        conditions = [*_conditions(filter_node), *_conditions(rule)]
+        conditions = [*filters, *_conditions(rule)]
         if len(reached) > 1:
             parts = await _own_and_shared(engine, bundle, conditions, reached, params)
             if parts:
@@ -92,7 +93,10 @@ async def list_parts(
         engine, grants, bundle.spec, bundle.entity.key, "read", offset=len(params)
     )
     params.extend(values)
-    return Reached(clause, parts)
+    # Divided by its one condition: that is the filter's, or the rule's in the clause.
+    return Reached(
+        EVERYTHING if clause is None else clause, parts, filtered=bool(parts and filters)
+    )
 
 
 async def _own_and_shared(

@@ -534,17 +534,29 @@ first version of this decision read them, measured in the review with 800,000:
 | Own or 30 shared, created recently          | 106 / 0.3 ms    | 43 / 0.3 ms     |                  |
 | Inactive or Blocked, created recently: none | 25,624 / 209 ms | 25,624 / 213 ms |                  |
 
-The numbers were the same or better with statistics from before most of the rows. Only a company that
-Postgres' statistics don't know at all, for the first minutes after a large import, can read its
-rows once for each part instead of once: up to 26,446 pages instead of 13,223 with
-two parts.
+The numbers were the same or better with statistics that knew the company before most of
+its rows came.
+
+**Slower than before**, all of it issue #606:
+
+- **A company that the statistics don't know.** Postgres then expects one row and takes
+  any index, so each part can read all rows of the company: with 20 owners
+  328,400 pages instead of 16,420 (3.1 instead of 0.4 seconds). It ends when Postgres analyzes
+  the table, and it does that by itself only after a tenth of the **whole table**
+  has changed. An import below that can stay slow for long: 70,000 customers beside 800,000 took
+  353,270 pages (157 ms) instead of 24. With 300 other companies in the
+  statistics it did not happen.
+- **Many deleted documents with one value.** The index still has them, so a part can
+  read them all to find none: 87,937 pages instead of 2,043 (43 instead of 2 ms) for
+  "Active or Inactive" with 50,000 deleted Inactive ones. That is about a
+  millisecond for every thousand.
 
 What it costs in Postgres is planning: a divided list that was fast before takes a
 fraction of a millisecond longer, with 20 parts one to three. The question for the indexes takes one to six
 milliseconds, once a minute for each table. The limit of 20 is where planning alone reaches a
 millisecond or two; it grows faster than the number of parts.
 
-Two things that Postgres does and the query avoids:
+Three things that Postgres does and the query avoids:
 
 - A part has only its own half of the record clause. With the whole `OR` in it
   Postgres expected a hundredth of the documents, and read and sorted all of the
@@ -552,6 +564,11 @@ Two things that Postgres does and the query avoids:
 - Postgres expects a hundred values for "is not", and would compile the statement
   for them (JIT), which took 10 ms. The engine turns that off for the
   transaction of such a list.
+- Postgres takes two conditions on one column for independent. "Status is Inactive"
+  beside "status not in Active, Lead" made it expect 61 rows instead of thousands, and depending on
+  the sample of `ANALYZE` it read the whole table (up to 2,639 pages of 50,000 customers instead of
+  40). So parts made from the filter replace it (`Reached.filtered`). A condition of the role's rule
+  stays beside its parts all the same: who sees what is not worth the risk.
 
 **Not solved:** two conditions share one index. Own documents with a rare status read
 all documents of the owner or of the status, whichever is fewer, and rare
@@ -561,7 +578,8 @@ documents if the rest of the filter fits none of them.
 
 The query can't lose who may see what. `list_parts` returns the record clause and the
 parts as one value (`Reached`), `page_sql` always asks for it, and refuses a list that
-something else divides as well.
+something else divides as well. That nothing is hidden from somebody has to be said (`EVERYTHING`).
+Every condition is in brackets, so no `OR` gets around another one.
 
 `apps/api/tests/test_list_parts.py` compares the divided list with the undivided one, page
 by page, for people with every kind of access and random documents;
