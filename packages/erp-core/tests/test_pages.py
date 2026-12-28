@@ -6,13 +6,14 @@ import json
 import os
 import random
 from collections.abc import AsyncIterator, Iterator, Sequence
+from dataclasses import replace
 from typing import Any
 from uuid import UUID, uuid4
 
 import asyncpg
 import pytest
 from erp_core.data import analyze
-from erp_core.data.pages import PagePart, Reached, page_sql, values_sql
+from erp_core.data.pages import EVERYTHING, PagePart, Reached, page_sql, values_sql
 
 DSN = os.environ.get("DATABASE_URL", "postgresql://postgres:postgres@127.0.0.1:55433/justerp")
 TENANT = UUID(int=573)
@@ -61,7 +62,7 @@ def _page(parts: Sequence[PagePart], *, order_sql: str = NEWEST) -> str:
         source=SOURCE,
         name="pages_item",
         where=['"tenant_id" = $1'],
-        reached=Reached(None),
+        reached=Reached(EVERYTHING),
         parts=parts,
         order_sql=order_sql,
         limit="$2",
@@ -119,6 +120,42 @@ def test_nobody_leaves_out_who_may_see_the_list() -> None:
         page_sql(**page, where=where, reached=in_parts, parts=by_order)
     with pytest.raises(TypeError, match="reached"):
         page_sql(**page, where=where, parts=by_order)
+
+
+def test_that_somebody_sees_everything_has_to_be_said() -> None:
+    with pytest.raises(ValueError, match="who may see the list"):
+        Reached(None)
+    with pytest.raises(ValueError, match="who may see the list"):
+        replace(Reached(None, (PagePart('"id" = $3'),)), parts=())
+
+
+async def test_an_or_gets_around_no_other_condition(conn: asyncpg.Connection) -> None:
+    """Not around who may see the list, nor around the tenant (issue #573)."""
+    anything = "\"kind\" = 'a' OR TRUE"
+    mine = "\"kind\" = 'a' OR \"kind\" = 'b'"
+    where, order = '"tenant_id" = $1', '"id" ASC'
+    expected = set(await _expected(conn, mine))
+    filled = (PagePart(f'"amount" IS NOT NULL AND ({anything})'), PagePart('"amount" IS NULL'))
+    pages: list[tuple[list[str], Reached, tuple[PagePart, ...]]] = [
+        ([where, anything], Reached(mine), ()),
+        ([where, anything], Reached(None, (PagePart(mine),)), ()),
+        ([where], Reached(None, (PagePart(f'({mine}) AND "amount" = 1'), PagePart(mine))), ()),
+        ([where], Reached(mine, (PagePart(anything),)), ()),
+        ([where], Reached(mine), (PagePart(anything),)),
+        ([where], Reached(mine), (*filled[:1], PagePart(anything, only_if_room=True))),
+    ]
+    for conditions, reached, parts in pages:
+        sql = page_sql(
+            columns='"id"',
+            source=SOURCE,
+            name="pages_item",
+            where=conditions,
+            reached=reached,
+            parts=parts,
+            order_sql=order,
+            limit="$2",
+        )
+        assert set(await _ids(conn, sql, 2000)) == expected, sql
 
 
 @pytest.mark.parametrize("limit", [1, 7, 60, 1000])

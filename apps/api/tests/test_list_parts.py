@@ -452,6 +452,31 @@ async def test_what_a_list_is_divided_by(tenant_id: UUID, divided: list[int]) ->
 
 
 @pytest.mark.parametrize(
+    ("caller", "node", "times"),
+    [
+        ("all", _where("status", "in", ["Lead", "Old"]), 1),
+        ("all", _where("status", "!=", "Lead"), 1),
+        # The rule stays beside its parts.
+        ("two statuses", None, 2),
+        # Nor do parts that say something else replace the filter.
+        ("own, shares", _where("status", "!=", "Lead"), 1),
+        ("own", _where("status", "in", ["Lead", "Old"]), 1),
+    ],
+)
+async def test_parts_made_from_the_filter_replace_it(
+    tenant_id: UUID, caller: str, node: dict[str, Any] | None, times: int
+) -> None:
+    """Beside it Postgres would expect far too few rows, and may read the whole table."""
+    async with (
+        _engine(tenant_id, _named(caller)) as engine,
+        logged_queries(engine.tx.connection) as queries,
+    ):
+        await _page(engine, node, 5)
+    [query] = [one for one in queries if " LIMIT $" in one.sql]
+    assert str(query.args).count("Lead") == times
+
+
+@pytest.mark.parametrize(
     ("caller", "node", "indexes"),
     [
         ("own, shares", None, ["owner_id", "id"]),
