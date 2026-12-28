@@ -1,6 +1,7 @@
-import { frontendRegistry, type FrontendModule } from "@justerp/engine";
+import { frontendRegistry, useI18n, type FrontendModule } from "@justerp/engine";
 import { Button, ErrorBoundary, toast } from "@justerp/ui";
 import type { ComponentType, JSX, ReactNode } from "react";
+import { crashedModules } from "../engine/crashedModules.js";
 import { reportError } from "./reportError.js";
 
 /**
@@ -25,6 +26,8 @@ export function RuntimeModuleBoundary({
       name={`runtime-module:${module}`}
       resetKeys={[module]}
       onError={(error) => {
+        // Recorded first: unregistering takes the module's pages away at once.
+        crashedModules.set(module, frontendRegistry.getRoutePaths(module));
         frontendRegistry.unregisterModule(module);
         reportError(error, { boundary: `runtime-module:${module}` });
         toast.error(`Module ${module} failed and was disabled. Reload to try again.`);
@@ -44,18 +47,19 @@ export function RuntimeModuleFallback({
   module: string;
   error: Error;
 }): JSX.Element {
+  const { t } = useI18n();
   return (
     <div role="alert" className="mx-auto flex w-full max-w-md flex-col items-start gap-3 p-6">
-      <p className="text-lg font-semibold">This module failed to load.</p>
-      <p className="text-sm text-muted-foreground">
-        Module {module} was disabled so the rest of the app keeps working.
-      </p>
+      <p className="text-lg font-semibold">{t("shell.module.failed")}</p>
+      <p className="text-sm text-muted-foreground">{t("shell.module.failed_hint", { module })}</p>
       <Button type="button" onClick={() => window.location.reload()}>
-        Reload
+        {t("error.route.reload")}
       </Button>
       {import.meta.env.DEV ? (
         <details className="w-full text-xs">
-          <summary className="cursor-pointer text-muted-foreground">Technical details</summary>
+          <summary className="cursor-pointer text-muted-foreground">
+            {t("shell.module.details")}
+          </summary>
           <pre className="mt-2 max-h-40 overflow-auto rounded-md bg-muted p-2 font-mono break-all whitespace-pre-wrap">
             {error.message}
           </pre>

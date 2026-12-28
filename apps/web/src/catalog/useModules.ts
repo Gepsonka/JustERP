@@ -1,4 +1,6 @@
 import {
+  featureKeys,
+  frontendModulesKeys,
   isPlatformJobActive,
   isPlatformJobSucceeded,
   moduleKeys,
@@ -13,8 +15,18 @@ import {
   type PlatformJob,
   type UninstallPreview,
 } from "@justerp/engine";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useMutation, useQuery, useQueryClient, type QueryClient } from "@tanstack/react-query";
 import { getApi } from "../app/api.js";
+
+/**
+ * After a module changed, fetch again all that decides which pages the app has: the menu,
+ * the modules installed at run time and the features (issue #624).
+ */
+function refreshPages(queryClient: QueryClient): void {
+  void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
+  void queryClient.invalidateQueries({ queryKey: frontendModulesKeys.all });
+  void queryClient.invalidateQueries({ queryKey: featureKeys.all });
+}
 
 /**
  * Apps catalog rows with per-tenant state (`GET /api/v1/modules`,
@@ -54,7 +66,7 @@ export function useEnableModule() {
       const extra = result.to_enable.length > 1 ? ` (${result.to_enable.length} modules)` : "";
       pushToast({ variant: "success", title: `${result.requested} enabled${extra}.` });
       void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
-      void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
+      refreshPages(queryClient);
     },
     onError: (error: unknown) => {
       pushToast({
@@ -80,7 +92,7 @@ export function useDisableModule() {
       const extra = result.to_disable.length > 1 ? ` (${result.to_disable.length} modules)` : "";
       pushToast({ variant: "success", title: `${result.target} disabled${extra}.` });
       void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
-      void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
+      refreshPages(queryClient);
     },
     onError: (error: unknown) => {
       pushToast({
@@ -154,7 +166,7 @@ export function usePlatformJobResult() {
     if (isPlatformJobSucceeded(job)) {
       pushToast({ variant: "success", title: `${job.operation} ${job.module} succeeded.` });
       void queryClient.invalidateQueries({ queryKey: moduleKeys.all });
-      void queryClient.invalidateQueries({ queryKey: navigationKeys.all });
+      refreshPages(queryClient);
     } else {
       pushToast({
         variant: "error",
