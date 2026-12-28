@@ -225,7 +225,12 @@ package = "@justerp/engine"
 
 [scopes.ui]
 kind = "node"
-paths = ["packages/ui/**", "schemas/theme.schema.json"]
+paths = [
+  "packages/ui/**",
+  "schemas/theme.schema.json",
+  # build:theme writes it.
+  "packages/erp-core/src/erp_core/metadata/justerp.theme.json",
+]
 package = "@justerp/ui"
 extra = ["pnpm --filter @justerp/ui build:theme --check"]
 

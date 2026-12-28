@@ -3,8 +3,9 @@
 `erp build` writes the Compose file and the Dockerfiles; other jobs only look at
 that text. This one builds the images, starts the stack with the settings that
 the file asks for, and signs in, saves a customer, attaches a file, prints a
-list and gets a webhook. Everything goes through the published ports, and the
-webhook goes to a receiver that only the Compose network knows by name.
+list, prints the customer in the company's color and gets a webhook. Everything
+goes through the published ports, and the webhook goes to a receiver that only
+the Compose network knows by name.
 
 Usage: uv run python tools/ci/distribution_smoke.py [--keep]
   --keep leaves the stack and build/smoke for a look around.
@@ -20,6 +21,7 @@ import base64
 import http.cookiejar
 import json
 import os
+import re
 import secrets
 import shutil
 import subprocess
@@ -106,13 +108,38 @@ def write_files(web: str) -> None:
     (OUT / "receiver.yml").write_text(json.dumps({"services": {"receiver": receiver}}))
 
 
-def _compose(*arguments: str, stdin: str | None = None, check: bool = True) -> None:
-    command = [
+def _command(*arguments: str) -> list[str]:
+    return [
         *os.environ.get("COMPOSE", "docker compose").split(),
         *("-f", str(OUT / "docker-compose.yml"), "-f", str(OUT / "receiver.yml")),
         *arguments,
     ]
-    subprocess.run(command, cwd=OUT, input=stdin, text=True, check=check)  # noqa: S603 -- fixed argv
+
+
+def _compose(*arguments: str, stdin: str | None = None, check: bool = True) -> None:
+    subprocess.run(_command(*arguments), cwd=OUT, input=stdin, text=True, check=check)  # noqa: S603 -- fixed argv
+
+
+def _log() -> str:
+    """What the API and the worker wrote so far."""
+    command = _command("logs", "--no-color", "api", "worker")
+    ran = subprocess.run(  # noqa: S603 -- fixed argv
+        command, cwd=OUT, text=True, check=True, stdout=subprocess.PIPE, stderr=subprocess.STDOUT
+    )
+    return ran.stdout
+
+
+def look_for_warnings(log: str) -> None:
+    """Something that an image lacks may only be told in the log (issue #633)."""
+    found = [
+        line
+        for line in log.splitlines()
+        if re.search(r"\b(WARNING|ERROR|CRITICAL)\b|Traceback", line)
+        # The Compose file's own database password, which nobody outside can use.
+        and not re.search(r"erp_core\.example_secrets: .* in use: DATABASE_URL\.", line)
+    ]
+    if found:
+        raise SmokeError("\n".join(["the log has warnings:", *found]))
 
 
 class Browser:
@@ -210,6 +237,37 @@ def print_a_list(browser: Browser) -> None:
         raise SmokeError("opening the print: it is no PDF")
 
 
+def print_in_the_company_color(browser: Browser, customer: str) -> None:
+    """Theme and print format of the company; both start from the built-in theme."""
+    color = "#1d4f91"
+    browser.call(
+        "saving the theme",
+        "PUT",
+        "/api/v1/meta/theme",
+        {
+            "id": "smoke",
+            "name": "Smoke",
+            "extends": "justerp",
+            "colors": {"primary": {"light": color}},
+        },
+    )
+    template = "<p style='color: {{ theme.colors.primary }}'>{{ doc.customer_name }}</p>"
+    form = browser.call(
+        "creating a print format",
+        "POST",
+        "/api/v1/m/printing/formats",
+        {"entity": "crm.Customer", "title": "Smoke", "template": template},
+    )
+    page = browser.call(
+        "printing the customer",
+        "POST",
+        f"/api/v1/m/printing/formats/{form['id']}/html",
+        {"entity": "crm.Customer", "document_id": customer},
+    )["html"]
+    if color not in page:
+        raise SmokeError("printing the customer: the company's color is missing")
+
+
 def wait_for_the_webhook(browser: Browser, subscription: str) -> None:
     """The receiver, which the server may call by its name, took the event."""
 
@@ -246,6 +304,7 @@ def use(browser: Browser, password: str) -> None:
     )
     attach_a_file(browser, customer["id"])
     print_a_list(browser)
+    print_in_the_company_color(browser, customer["id"])
     wait_for_the_webhook(browser, subscription["id"])
 
 
@@ -286,6 +345,7 @@ def main() -> int:
     password = secrets.token_hex(16)
     try:
         use(start(web, password), password)
+        look_for_warnings(_log())
     except (SmokeError, subprocess.CalledProcessError) as exc:
         _compose("logs", "--no-color", "--tail", "100", check=False)
         print(f"distribution smoke test failed: {exc}", file=sys.stderr)

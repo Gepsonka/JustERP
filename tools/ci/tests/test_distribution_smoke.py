@@ -50,6 +50,9 @@ class _Handler(BaseHTTPRequestHandler):
             "/api/v1/m/printing/lists/render": {"batch_id": "b1"},
             "/api/v1/m/printing/batches/b1": {"status": "done", "download_url": f"{base}/print"},
             "/print": b"%PDF-1.7",
+            "/api/v1/meta/theme": {},
+            "/api/v1/m/printing/formats": {"id": "f1"},
+            "/api/v1/m/printing/formats/f1/html": {"html": "<p style='color: #1d4f91'>"},
             DELIVERIES: {"deliveries": [{"status": "succeeded", "last_error": None}]},
             **self.server.instead,
         }
@@ -100,6 +103,12 @@ def test_it_passes_when_everything_works(stack: _Stack) -> None:
             {"status": "failed", "error": "no_storage", "download_url": None},
             "printing: no_storage",
         ),
+        ("/api/v1/meta/theme", None, "saving the theme: HTTP 503"),
+        (
+            "/api/v1/m/printing/formats/f1/html",
+            {"html": "<p style='color: '>"},
+            "the company's color is missing",
+        ),
         (
             DELIVERIES,
             {"deliveries": [{"status": "pending", "last_error": "blocked address (private)"}]},
@@ -119,6 +128,27 @@ def test_an_upload_that_a_browser_would_refuse_fails(stack: _Stack, origin: str 
     stack.origin = origin
     with pytest.raises(smoke.SmokeError, match="the storage allows other origins"):
         _use(stack)
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "worker-1  | WARNING: erp_notifications.service: the theme is not available",
+        "api-1  | ERROR:    Exception in ASGI application",
+        "api-1  | Traceback (most recent call last):",
+        "api-1  | WARNING: erp_core.example_secrets: are in use: AUTH_SECRET, DATABASE_URL.",
+    ],
+)
+def test_a_warning_in_the_log_fails(line: str) -> None:
+    usual = (
+        "api-1  | INFO:     Application startup complete.\n"
+        "api-1  | WARNING: erp_core.example_secrets: secrets from .env.example, which everybody"
+        " can read, are in use: DATABASE_URL. Set your own before others can reach this server.\n"
+    )
+    smoke.look_for_warnings(usual)
+    with pytest.raises(smoke.SmokeError, match="the log has warnings") as raised:
+        smoke.look_for_warnings(f"{usual}{line}\n")
+    assert str(raised.value).splitlines()[1:] == [line]
 
 
 def test_a_step_that_never_ends_fails() -> None:
