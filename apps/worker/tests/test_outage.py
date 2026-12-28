@@ -363,7 +363,7 @@ async def _registry(admin: asyncpg.Connection, change: str) -> None:
 
 
 async def test_an_index_build_cut_off_by_an_outage_is_cleaned_up_and_repeated(
-    world: World, monkeypatch: pytest.MonkeyPatch
+    world: World, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """The restart ends the build and leaves a broken index, which costs every save."""
     admin = world.admin
@@ -388,7 +388,7 @@ async def test_an_index_build_cut_off_by_an_outage_is_cleaned_up_and_repeated(
                 await _until(world.is_ready)  # although the build is not over
                 await world.proxy.stop()
                 await admin.execute("SELECT pg_terminate_backend($1, 10000)", builder[0])
-                await _until(world.is_unready)
+                await _until(lambda: _waits(world, "index builder"))
                 await saving.execute("ROLLBACK")
                 await world.proxy.open()
                 await _until(world.is_ready)
@@ -405,6 +405,7 @@ async def test_an_index_build_cut_off_by_an_outage_is_cleaned_up_and_repeated(
 
                 await _registry(admin, "build_after = now()")
                 await _until(lambda: _is_usable(admin, name))
+            assert "could not look for indexes to build" not in caplog.text
         finally:
             saving.terminate()
 
@@ -439,8 +440,12 @@ async def test_a_connection_that_hangs_is_given_up_while_reading_the_queue(
 
 
 def _is_lost(world: World) -> bool:
-    links = world.database._links
-    return any(link.is_lost for link in links if link.name == f"queue {world.queue}")
+    return _waits(world, f"queue {world.queue}")
+
+
+def _waits(world: World, name: str) -> bool:
+    """Whether the loop ``name`` waits for the database."""
+    return any(link.is_lost for link in world.database._links if link.name == name)
 
 
 @pytest.mark.parametrize("kind", ["job", "detached"])
