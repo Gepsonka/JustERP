@@ -253,7 +253,7 @@ _ENTITY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]*$")
 #: comments — the rewrite walks the token stream, not the raw text).
 #: A leading ``::`` is a cast, not a placeholder.
 #: Column types PostgreSQL can't sort by.
-_UNSORTABLE_TYPES = frozenset({"json", "_json", "xml", "_xml", "point", "_point"})
+_UNSORTABLE_TYPES = frozenset({"json", "_json", "xml", "_xml", "point", "_point", "void"})
 #: Parentheses, the reserved words that start a statement's order and what follows it, and
 #: the literals and quoted names that may hold the same text.
 _ORDER_CLAUSE_RE = re.compile(
@@ -1060,16 +1060,23 @@ async def _run_rows_scope(
     # NOTE: the wrapper references only quoted identifiers from validated
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
-    # The rows must keep the report's order, which PostgreSQL doesn't promise
-    # through a join: an ``IN`` may be planned as one that reorders them. A
+    # The page must keep the report's order, which PostgreSQL doesn't promise
+    # through a join: an ``IN`` may be planned as one that reorders the rows. A
     # scalar subquery never is one, so it only filters the sorted rows, and the
-    # row cap stops early.
+    # row cap stops early. It looks up one row at a time, so the count, which
+    # needs no order, keeps the ``IN``.
     visible = (
         f"SELECT r.* FROM ({await _in_fixed_order(engine, sql)}) r WHERE ("
         f"SELECT TRUE FROM {qualified(entity_bundle)} e"
         f' WHERE e.tenant_id = $1 AND e.id = r."{column}" AND {inner_where}) IS TRUE'
     )
-    return await _first_rows(engine, report, visible, [*bound, *inner_params])
+    counted = (
+        f"SELECT r.* FROM ({sql}) r"
+        f' WHERE r."{column}" IN ('
+        f"SELECT e.id FROM {qualified(entity_bundle)} e"
+        f" WHERE e.tenant_id = $1 AND {inner_where})"
+    )
+    return await _first_rows(engine, report, visible, counted, [*bound, *inner_params])
 
 
 async def _run_aggregate_scope(
@@ -1077,15 +1084,17 @@ async def _run_aggregate_scope(
 ) -> dict[str, Any]:
     """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
     ordered = await _in_fixed_order(engine, sql)
-    return await _first_rows(engine, report, f"SELECT r.* FROM ({ordered}) r", bound)
+    return await _first_rows(
+        engine, report, f"SELECT r.* FROM ({ordered}) r", f"SELECT r.* FROM ({sql}) r", bound
+    )
 
 
 async def _first_rows(
-    engine: EngineHandle, report: QueryReport, query: str, bound: list[Any]
+    engine: EngineHandle, report: QueryReport, query: str, counted: str, bound: list[Any]
 ) -> dict[str, Any]:
-    """The rows of ``query`` up to the cap, and how many there are in all.
+    """The rows of ``query`` up to the cap, and how many there are in all (``counted``).
 
-    Callers pass the whole statement: `tools/ci/check_tenant_sql.py` can't read
+    Callers pass the whole statements: `tools/ci/check_tenant_sql.py` can't read
     one that is put together from parts.
     """
     rows = await engine.tx.connection.fetch(
@@ -1096,7 +1105,7 @@ async def _first_rows(
     total_rows = len(page)
     if overflow:
         total_rows = await engine.tx.connection.fetchval(
-            f"SELECT COUNT(*) FROM ({query}) counted", *bound
+            f"SELECT COUNT(*) FROM ({counted}) counted", *bound
         )
     return {
         "report": report.key,
