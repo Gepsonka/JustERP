@@ -279,13 +279,17 @@ describe("the wait for a module's texts", () => {
     expect(heading()).toBe("Próbaoldal");
   });
 
-  it("ends after the limit with no file at all, still without a technical name", async () => {
+  it("shows the key when no file has come by the limit, until the texts come", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
-    lateProbe();
+    const late = lateProbe();
     renderProbe("en", true);
 
+    // A control with no name at all can't be used, also not with a screen reader.
     await passTime(TEXTS_WAIT_LIMIT_MS);
-    expect(heading()).toBe("");
+    expect(heading()).toBe("probe.title");
+
+    await late.arrive("en");
+    expect(heading()).toBe("Probe page");
   });
 
   it("opens in English at once when the language's file cannot be loaded", async () => {

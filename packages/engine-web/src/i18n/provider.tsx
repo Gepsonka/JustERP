@@ -233,7 +233,14 @@ export function I18nProvider({
     (key: string, args?: Record<string, unknown>) =>
       translateSync(shown.texts, extra, key, args, language, (missing) => {
         const module = missing.slice(0, missing.indexOf("."));
-        return !preloaded && catalogs.has(module) && !shown.arrived.has(module);
+        // Past the limit a file that has not come counts as failed: the key shows, as a
+        // control without any name can't be used at all.
+        return (
+          !preloaded &&
+          catalogs.has(module) &&
+          !shown.arrived.has(module) &&
+          !shown.waited.has(module)
+        );
       }),
     [shown, extra, language, preloaded, catalogs],
   );
@@ -300,7 +307,8 @@ export interface ModuleTextsProps {
 
 /**
  * Hold back what a module puts on screen until its texts are there, so nobody sees or hears a
- * technical name (#614). The wait ends after `TEXTS_WAIT_LIMIT_MS` at the latest.
+ * technical name (#614). The wait ends after `TEXTS_WAIT_LIMIT_MS` at the latest; from then on a
+ * text that has not come shows its key.
  */
 export function ModuleTexts({ module, fallback = null, children }: ModuleTextsProps): JSX.Element {
   const i18n = useContext(I18nContext);

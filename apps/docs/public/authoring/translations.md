@@ -105,8 +105,10 @@ import { choiceLabel } from "@justerp/engine";
 A module's catalogs load after the app has started. Until they are in,
 the module's pages show the loading state and its slot contributions are
 not there yet, so nobody sees a key. After five seconds they show up all
-the same, and a text that is still on its way is empty. You need no code
-for this: routes and slots are covered, and `t()` handles the rest. Call
+the same. If neither the language's file nor the English one has arrived by
+then, the keys show until the texts come, so that every control still has a
+name. You need no code for this: routes and slots are covered, and `t()`
+handles the rest. Call
 `t()` while rendering, not once in an initial state, so that a late text
 is filled in.
 

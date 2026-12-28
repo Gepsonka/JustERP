@@ -57,7 +57,9 @@ translation pass pending)`, never as `FAIL`. Wave-1 translations are
   its own files are in, so nothing outside a module waits for it. Until
   then `ModuleTexts` holds back the module's routes and slot
   contributions, and `t()` answers an empty string, not the key. The wait
-  ends after `TEXTS_WAIT_LIMIT_MS` (5 s). A catalog registered after the
+  ends after `TEXTS_WAIT_LIMIT_MS` (5 s): a module with no file by then
+  counts as failed and `t()` answers the key until its texts come, as a
+  control with an empty name can't be used. A catalog registered after the
   start (a runtime module) is loaded when it registers.
 - **Server formatting**: `RenderContext` (language + time zone) over
   Babel/CLDR; CSV/XLSX exports stay locale-neutral with an explicit
