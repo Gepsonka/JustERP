@@ -172,6 +172,41 @@ test("a column's help text widens nothing and is a click away", async ({ page })
   await expectNoSideScroll(page);
 });
 
+test("a cell the keyboard reaches is never under the row actions", async ({ page }) => {
+  await installOrders(page, "light", { signedIn: true });
+  // More columns than fit: the table scrolls, and the row actions stay at its right edge.
+  const added = Array.from({ length: 12 }, (_, index) => ({
+    name: `x_note_${index + 1}`,
+    type: "data",
+    label: `Note ${index + 1}`,
+  }));
+  await page.route(`**/api/v1/meta/${ORDER}`, (route) =>
+    route.fulfill({
+      json: {
+        ...orderMeta,
+        fields: orderMeta.fields.map((field) =>
+          field.name !== "lines"
+            ? field
+            : { ...field, options: { fields: [...(field.options?.fields ?? []), ...added] } },
+        ),
+      },
+    }),
+  );
+  await page.goto(`/app/${ORDER}/order-1`);
+  const grid = page.getByRole("grid", { name: "Lines" });
+  await grid.getByLabel("Quantity row 1", { exact: true }).focus();
+  const actions = grid.locator("thead th").last();
+
+  for (let index = 1; index <= added.length; index += 1) {
+    await page.keyboard.press("Tab");
+    const cell = grid.getByLabel(`Note ${index} row 1`, { exact: true });
+    await expect(cell).toBeFocused();
+    const right = await cell.evaluate((element) => element.getBoundingClientRect().right);
+    const edge = await actions.evaluate((element) => element.getBoundingClientRect().left);
+    expect(right, `Note ${index}`).toBeLessThanOrEqual(edge + 1);
+  }
+});
+
 test("rows take the whole width of a section with two columns", async ({ page }) => {
   await installOrders(page, "light", { signedIn: true });
   // What a form without a view of its own looks like: every field in one section.
