@@ -624,8 +624,7 @@ async def test_a_deleted_draft_of_a_kept_invoice_leaves_nothing(world: dict[str,
     # A draft that somebody works on is left alone.
     assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
     assert _copy(await _get(app, SALES, draft["id"])) == COPY
-    deleted = await api_request(app, "DELETE", f"/api/v1/resource/{SALES}/{draft['id']}")
-    assert deleted.status_code in (200, 204), deleted.text
+    await _deleted(app, draft)
     assert "Eva Example" in await _history(draft["id"])
 
     # What is left of the draft goes at once, and only once. The invoice stays.
