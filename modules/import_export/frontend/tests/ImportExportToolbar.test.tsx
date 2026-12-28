@@ -435,6 +435,7 @@ describe("how the file writes numbers and dates", () => {
     expect(dialog.getByText("Reading…")).toBeVisible();
     // The old values are not what this choice makes of the file.
     expect(dialog.queryByRole("cell")).not.toBeInTheDocument();
+    expect(dialog.queryByText(/checked/)).not.toBeInTheDocument();
     expect(dialog.getByRole("button", { name: "Continue" })).toBeDisabled();
     waiting[0]?.(new Response(JSON.stringify(amount(",", "chosen", "1.234")), { status: 200 }));
     expect(await dialog.findByRole("cell", { name: "1.234" })).toBeVisible();

@@ -248,7 +248,7 @@ export function ImportDialog({
                 file: fileName,
                 count: preview.columns.length,
               })}{" "}
-              {contradicts ? null : validationSummary(mapped.data, t)}
+              {contradicts || !mapped.settled ? null : validationSummary(mapped.data, t)}
             </p>
             {missing.length > 0 ? (
               <p role="alert" className="text-sm text-destructive">
