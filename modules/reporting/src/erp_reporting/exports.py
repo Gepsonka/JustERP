@@ -64,7 +64,8 @@ CONTENT_TYPES: dict[str, tuple[str, str]] = {
 #: dedupes redeliveries by the outbox row id (``event_id``).
 EXPORT_EVENT_TYPE: Final = "reporting.export_requested"
 
-#: How long a download link works: it is a file without a question of rights.
+#: How long a download link works. The page asks for one per click, and nothing
+#: can take it back: not signing out, not losing access.
 LINK_SECONDS: Final = 300
 
 #: So long the storage may say nothing before a call is given up; the job tries again.

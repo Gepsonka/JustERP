@@ -474,14 +474,15 @@ async def secret_claims(
 ) -> tuple[UUID, dict[str, Any]] | None:
     """The identity user and token claims for a secret, or ``None`` for any failure.
 
-    The caller must not say why it failed: an unknown account, a disabled one and
-    a wrong secret look the same.
+    The caller must not say why it failed: an unknown account, a disabled one, one
+    of a suspended tenant and a wrong secret look the same.
     """
     rows = await connection.fetch(
         "SELECT a.tenant_id, a.auth_user_id, s.id, s.secret_hash"  # noqa: S608 a constant condition
         " FROM core.service_account a"
         " JOIN core.service_account_secret s"
         " ON s.tenant_id = a.tenant_id AND s.account_id = a.id"
+        " JOIN core.tenant t ON t.id = a.tenant_id AND t.status = 'active'"
         f" WHERE a.id = $1 AND a.enabled AND a.deleted_at IS NULL AND {LIVE_SECRET_SQL}",
         account_id,
     )

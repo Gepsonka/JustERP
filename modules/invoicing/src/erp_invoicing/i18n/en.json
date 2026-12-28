@@ -165,7 +165,7 @@
   "invoicing.error.due_before_posting": "The due date must be on or after the posting date.",
   "invoicing.error.posting_year": "The posting date must be in a year from {first} to {last}.",
   "invoicing.error.retention_years": "Years to keep issued invoices: enter a number from 1 to {limit}.",
-  "invoicing.error.base_currency_fixed": "The base currency cannot be changed from {currency}: the ledger already has entries, and their amounts are stated in {currency}. To keep the books in another currency, set up a new tenant and enter the closing balances there.",
+  "invoicing.error.base_currency_fixed": "The base currency cannot be changed from {currency}: the ledger already has entries, and their amounts are stated in {currency}. To keep the books in another currency, set up a new company account and enter the closing balances there.",
   "invoicing.error.base_currency_company": "The base currency cannot be changed here: the currency of {company} applies ({currency}), and the next posting fixes it. To use another currency, change the currency of {company} first.",
   "invoicing.error.base_currency_drafts": "The base currency cannot be changed from {currency} yet. Draft journal entries with foreign-currency lines: {count}. Their amounts were converted to {currency}. Delete these drafts, change the base currency, then enter them again.",
   "invoicing.error.rate_other_base": "The exchange rate {rate} was entered while the base currency was {stated}, and it is {base} now. Save the document to clear it, then enter the {currency} to {base} rate.",

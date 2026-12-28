@@ -61,6 +61,10 @@ STATUS_FAILED: Final[str] = "failed"
 STATUS_DEAD: Final[str] = "dead"
 TERMINAL_STATUSES: Final[tuple[str, ...]] = (STATUS_SUCCEEDED, STATUS_DEAD)
 
+#: Why a delivery that nobody made in time is not sent any more. A person can
+#: still send it again.
+EXPIRED: Final[str] = "expired: it waited for more than 24 hours, so it was not sent"
+
 
 def delivery_id_for(subscription_id: UUID, event_id: UUID) -> UUID:
     """Stable delivery id for one subscription + event (at-least-once).
@@ -221,6 +225,7 @@ async def lock_delivery(
     row = await connection.fetchrow(
         "SELECT d.id, d.tenant_id, d.subscription_id, d.event_id, d.delivery_id,"
         " d.event_type, d.status, d.attempts, d.payload, d.created_at,"
+        " coalesce(d.next_attempt_at, d.created_at) < now() - interval '24 hours' AS expired,"
         " s.name AS subscription_name, s.target_url, s.active AS subscription_active"
         " FROM webhooks.delivery_log AS d"
         " JOIN webhooks.webhook_subscription AS s"

@@ -23,7 +23,7 @@ import asyncpg
 import httpx
 import pytest
 import pytest_asyncio
-from erp_api.main import create_app
+from erp_api.main import create_app, get_left_tenant
 from erp_api.settings import ApiSettings
 from erp_core.auth import JwtVerifier, TokenVerificationError
 from erp_core.db import close_pool
@@ -86,6 +86,7 @@ def _stub_app(**overrides: Any) -> FastAPI:
         )
 
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_left_tenant] = lambda: None  # no database here
     return app
 
 

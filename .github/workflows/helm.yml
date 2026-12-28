@@ -137,6 +137,14 @@ jobs:
             --show-only templates/migrate-job.yaml \
             | grep -A4 "name: IDENTITY_DATABASE_URL" \
             | grep -q "name: custom-identity"
+      - name: every worker pool says whether it is ready, and none is restarted for the database
+        run: |
+          out=$(helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --show-only templates/worker-deployment.yaml)
+          test "$(echo "$out" | grep -c "path: /ready")" -eq "$(echo "$out" | grep -c "kind: Deployment")"
+          echo "$out" | grep -A1 "name: WORKER_HEALTH_PORT" | grep -q 'value: "8004"'
+          echo "$out" | grep -qE "^ *livenessProbe:" && exit 1 || true
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \

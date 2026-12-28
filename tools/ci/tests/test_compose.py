@@ -49,3 +49,15 @@ def test_a_lost_name_lookup_does_not_outlast_the_services_patience() -> None:
     services = _compose()["services"]
     for name in ("api", "auth", "worker", "migrate", "web"):
         assert services[name]["dns_opt"] == ["timeout:1", "attempts:5"], name
+
+
+def test_no_health_check_is_a_list_that_podman_would_split() -> None:
+    """Podman 4 splits the arguments of a list at their spaces (issue #487).
+
+    ``python -c "import …"`` ran as ``python -c import``, so the worker was
+    unhealthy forever, and its log had nothing to say about it.
+    """
+    for name, service in _compose()["services"].items():
+        kind, *arguments = service.get("healthcheck", {}).get("test", ["NONE"])
+        split = kind == "CMD" and any(" " in argument for argument in arguments)
+        assert not split, f"write the health check of {name} as CMD-SHELL"

@@ -57,6 +57,26 @@ describe("sseChannelFactory", () => {
     channel.unsubscribe();
   });
 
+  it.each([
+    ["tenant_suspended", 3],
+    ["forbidden", 1],
+  ])("after a 403 %s asks %i time(s)", async (type, times) => {
+    const fetchImpl = vi.fn(() =>
+      Promise.resolve(new Response(JSON.stringify({ type }), { status: 403 })),
+    );
+    const channel = createSseChannelFactory({
+      fetchImpl,
+      getToken: () => "token-1",
+      refreshToken: () => Promise.resolve(null),
+      initialBackoffMs: 5,
+      maxBackoffMs: 5,
+    })(["test.Customer"]).subscribe();
+    await vi.waitFor(() => expect(fetchImpl.mock.calls.length).toBeGreaterThanOrEqual(times));
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    channel.unsubscribe();
+    if (times === 1) expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
   it("drops valid JSON that is not a hint and hints outside the subscription", async () => {
     const seen: unknown[] = [];
     const fetchImpl = vi.fn(async () =>

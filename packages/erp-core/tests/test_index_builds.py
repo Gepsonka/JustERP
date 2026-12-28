@@ -23,10 +23,12 @@ from erp_core.metadata.index_builds import build_waiting_indexes
 from erp_core.metadata.indexes import (
     IndexManagementError,
     build_night,
+    columns_in_list_order,
     ensure_field_index,
     ensure_list_index,
     release_unwanted_list_indexes,
 )
+from erp_core.testing.database_proxy import database_proxy
 from erp_core.testing.locks import RowQueue
 from erp_core.testing.schema import create_entity_table
 
@@ -325,6 +327,20 @@ async def test_what_a_failed_build_left_goes_in_the_next_night_and_not_with_the_
 
 
 @pytest.mark.db
+async def test_a_broken_index_that_somebody_repaired_is_not_dropped(
+    conn: asyncpg.Connection,
+) -> None:
+    async with _connection() as worker, _open_save():
+        await _set(conn, "build_after = now()", OWNER)
+        assert await build_waiting_indexes(worker, seconds=0.3) == []
+    assert await _state(conn) == {OWNER: False}
+    await conn.execute(f"reindex index concurrently {OWNER}")
+    await _set(conn, "drop_after = now()", OWNER)
+    assert await build_waiting_indexes(conn) == []
+    assert await _state(conn) == {OWNER: True}
+
+
+@pytest.mark.db
 async def test_a_run_that_is_stopped_while_it_drops_gives_that_back(
     conn: asyncpg.Connection,
 ) -> None:
@@ -407,6 +423,26 @@ async def test_after_a_killed_run_the_next_one_waits_for_its_claim_and_then_repa
         await _set(conn, "build_claimed_until = now()")
         assert set(await build_waiting_indexes(worker, at_once=True)) == BOTH
     assert await _state(conn) == dict.fromkeys(BOTH, True)
+
+
+@pytest.mark.db
+async def test_a_build_whose_connection_dies_without_a_word_ends_with_its_claim(
+    conn: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(index_builds, "_SETTLE_SECONDS", 1.0)
+    async with database_proxy(DSN) as proxy, _open_save():
+        worker = await asyncpg.connect(proxy.dsn, server_settings=LIMITS)
+        try:
+            async with _started(build_waiting_indexes(worker, at_once=True, seconds=2)) as build:
+                await _until_a_build_waits(conn)
+                proxy.fall_silent()
+                done, _ = await asyncio.wait([build], timeout=30)
+                worker.terminate()  # also when it did not end by itself
+                assert done
+                with pytest.raises((asyncpg.PostgresConnectionError, asyncpg.InterfaceError)):
+                    await build
+        finally:
+            worker.terminate()
 
 
 @pytest.mark.db
@@ -495,3 +531,27 @@ async def test_a_build_needs_a_connection_without_a_transaction(conn: asyncpg.Co
     async with conn.transaction():
         with pytest.raises(IndexManagementError, match="without a transaction"):
             await build_waiting_indexes(conn)
+
+
+@pytest.mark.db
+async def test_only_a_finished_index_in_the_order_of_lists_counts_as_one(
+    table: asyncpg.Connection,
+) -> None:
+    for column in ("parked", "oldest", "partial", "alone", "other_order"):
+        await table.execute(f"alter table tst.{TABLE} add column {column} text")
+    on = f"on tst.{TABLE} (tenant_id"
+    for definition in (
+        f"index {on}, status, modified_at desc, id)",
+        f"index {on}, parked, modified_at desc, id)",
+        f"index {on}, oldest, modified_at, id)",
+        f"index {on}, partial, modified_at desc, id) where deleted_at is null",
+        f"index {on}, alone)",
+        f"index {on}, modified_at desc, id, other_order)",
+    ):
+        await table.execute(f"create {definition}")
+    await table.execute(
+        "update pg_index set indisvalid = false"  # noqa: S608 fixed name
+        f" where indexrelid = 'tst.{TABLE}_tenant_id_parked_modified_at_id_idx'::regclass"
+    )
+    assert await columns_in_list_order(table, "tst", TABLE) == {"status"}
+    assert await columns_in_list_order(table, "tst", "no_such_table") == frozenset()

@@ -2,7 +2,8 @@
 import { metaKeys, useUiStore } from "@justerp/engine";
 import { act, fireEvent, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { endSession, refreshAccessToken } from "../app/session.js";
 import {
   backend,
   CONFLICT,
@@ -17,6 +18,7 @@ import {
   UNANSWERED,
   user,
 } from "../test/lostAnswers.js";
+import { FakeAuthSidecar } from "../test/msw/auth.js";
 import { server } from "../test/msw/server.js";
 import { BASE, type Fate, type Row } from "../test/writeBackend.js";
 
@@ -600,5 +602,161 @@ describe("an action whose answer gets lost", () => {
     await waitFor(() => expect(row.docstatus).toBe(2));
     await waitFor(() => expect(backend.writes).toBe(4));
     expect(backend.comments).toEqual(["Duplicate"]);
+  });
+});
+
+describe("a company that is suspended before the answer is found", () => {
+  /** The app's own notice says that it is suspended; the form has nothing to add. */
+  async function waitForSuspension(): Promise<void> {
+    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole("alert")).not.toBeInTheDocument());
+  }
+
+  async function reopen(): Promise<void> {
+    server.use(
+      ...new FakeAuthSidecar({ signedIn: true }).handlers(),
+      http.get("/api/v1/me", () => HttpResponse.json({ user_id: "user-1", tenant_id: "tenant-1" })),
+    );
+    await act(() => refreshAccessToken());
+  }
+
+  afterEach(() => act(endSession));
+
+  it("leaves the question open, and the record is created once after it is reopened", async () => {
+    open(null);
+    await type(/Customer name/, "Acme");
+    backend.fates = ["lost", "suspended"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitForSuspension();
+    expect(await field(/Customer name/)).toHaveValue("Acme");
+
+    await reopen();
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+    expect(backend.rows).toHaveLength(1);
+  });
+
+  it("does not make a colleague's change of one's own", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost", "suspended"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitForSuspension();
+    await type(/Customer name/, "Acme Ltd");
+    await reopen();
+    await loadAgain();
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+    await press("Save");
+    await waitFor(() => expect(row).toMatchObject({ customer_name: "Acme Ltd", phone: "2" }));
+  });
+
+  it("lets one ask what became of an action", async () => {
+    const row = openStored();
+    backend.fates = ["lost", "suspended"];
+    await press("Submit");
+    await press("Submit");
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitForSuspension();
+    expect(await field(/Phone/)).toHaveAttribute("readonly");
+    await reopen();
+    await press("Try again");
+    expect(await screen.findByTitle("Document state: Submitted")).toBeInTheDocument();
+    expect(row.version).toBe(3);
+  });
+
+  it("finds out about a save although the form can't be changed any more", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost", "suspended"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitForSuspension();
+    backend.noWrite = "role";
+    await reopen();
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+    await press("Try again");
+    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    expect(await field(/Phone/)).toHaveValue("2");
+    expect(row).toMatchObject({ phone: "2", version: 3 });
+  });
+
+  it("asks once more when that question itself meets the suspension", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost", "suspended"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    backend.noWrite = "role";
+    await loadAgain();
+    await waitFor(async () => expect(await field(/Phone/)).toHaveAttribute("readonly"));
+    await press("Try again");
+    await waitForSuspension();
+    await reopen();
+    await screen.findByText(UNANSWERED);
+    await press("Try again");
+    await waitFor(() => expect(screen.queryByText(UNANSWERED)).not.toBeInTheDocument());
+    expect(row).toMatchObject({ phone: "2", version: 3 });
+  });
+
+  it("keeps what was typed since when only that meets the suspension", async () => {
+    const row = openStored();
+    await type(/Phone/, "2");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await type(/Customer name/, "Acme Ltd");
+    // The change with the key of the first, the first again, and the rest.
+    backend.fates = [undefined, undefined, "suspended"];
+    await press("Save");
+    await waitForSuspension();
+    expect(backend.fates).toEqual([]);
+    expect(row).toMatchObject({ customer_name: "Acme", phone: "2" });
+    await reopen();
+    await loadAgain();
+    expect(screen.queryByText(CONFLICT)).not.toBeInTheDocument();
+    expect(await field(/Customer name/)).toHaveValue("Acme Ltd");
+    await press("Save");
+    await waitFor(() => expect(row).toMatchObject({ customer_name: "Acme Ltd", phone: "2" }));
+  });
+
+  it("says that a new record is there although its last change isn't", async () => {
+    open(null);
+    await type(/Customer name/, "Acme");
+    backend.fates = ["lost"];
+    await press("Save");
+    await screen.findByText(UNANSWERED);
+    await type(/Phone/, "2");
+    backend.fates = [undefined, undefined, "suspended"];
+    await press("Save");
+    await waitForSuspension();
+    expect(backend.fates).toEqual([]);
+    // Whoever discards the form now would otherwise not know of the record.
+    expect(useUiStore.getState().toasts).toMatchObject([{ stays: true }]);
+    await reopen();
+    await press("Save");
+    await waitFor(() => expect(screen.getByTestId("place")).toHaveTextContent("/rec-1"));
+    expect(backend.rows).toMatchObject([{ customer_name: "Acme", phone: "2" }]);
+  });
+
+  it("locks nothing when the action never got that far", async () => {
+    const row = openStored();
+    backend.fates = ["suspended"];
+    await press("Submit");
+    await press("Submit");
+    await waitForSuspension();
+    await reopen();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    await type(/Phone/, "2");
+    await press("Submit");
+    await press("Submit");
+    await waitFor(() => expect(row).toMatchObject({ phone: "2", docstatus: 1 }));
   });
 });

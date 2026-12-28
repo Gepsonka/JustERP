@@ -279,20 +279,21 @@ is the whole mechanism.
   | Make the PDF                | 2.5 minutes for a print, 13 minutes for a batch | 2 GiB   | 200 MB               |
   | Clean the HTML of a preview | 10 seconds                                      | 512 MiB | 20 MB                |
 
-- Three of these processes run at once in each worker and each API container. A
+- Two of these processes run at once in each worker and each API container. A
   preview that finds no place within 3 seconds says so; a print waits for its turn.
 - A tenant has one single print and one batch or list in the making at a time; the
   next ones follow in order. So nobody waits for a colleague's batch to print one
-  document. Tenants take turns: whoever has nothing in the making comes first,
-  however much another tenant asked for.
+  document. Tenants take turns, for batches and for single prints apart: whoever
+  has nothing of that kind in the making comes first, however much another
+  tenant asked for.
 - Batches never take the last place of a worker, and neither do single prints. A
   worker with `CHILD_PROCESSES=1` has only one place, so there a single print
   waits for a batch.
 - A batch that cannot be made in time is refused at once: more than about 45,000
   lines, or 30,000 with 500 documents. Print it in parts.
 - A normal document takes about 200 MiB, a batch of 500 invoices about 1 GiB. A
-  worker makes up to three at a time, so give its container room for three PDFs. The
-  API needs up to 512 MiB for each place. On a small server, lower
+  worker makes up to two at a time, one batch and one single print, so give its container
+  room for two PDFs: 4 GiB for the largest. The API needs up to 512 MiB for each place. On a small server, lower
   `PRINTING_PDF_MEMORY_MB` or `CHILD_PROCESSES`
   ([Configuration](../deployment/self-hosting.md#configuration)).
 

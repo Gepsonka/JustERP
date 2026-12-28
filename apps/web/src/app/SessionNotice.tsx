@@ -1,17 +1,24 @@
-import { useI18n } from "@justerp/engine";
+import { useI18n, useSessionStore } from "@justerp/engine";
 import { Button, buttonVariants } from "@justerp/ui";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useState, type JSX } from "react";
+import { getApi } from "./api.js";
 import { refreshAccessToken, useSessionProblem, type SessionProblem } from "./session.js";
+import { sessionTenantsKey } from "./useTenantMemberships.js";
 
 const TITLES = {
   ended: "auth.session.ended_title",
   tenant: "auth.session.tenant_title",
   unavailable: "auth.session.unavailable_title",
+  suspended: "auth.session.suspended_title",
+  no_tenant: "auth.session.no_tenant_title",
 } as const satisfies Record<SessionProblem, string>;
 const BODIES = {
   ended: "auth.session.ended_body",
   tenant: "auth.session.tenant_body",
   unavailable: "auth.session.unavailable_body",
+  suspended: "auth.session.suspended_unsaved",
+  no_tenant: "auth.session.no_tenant_unsaved",
 } as const satisfies Record<SessionProblem, string>;
 
 /** A quick refusal would otherwise look as if the button did nothing. */
@@ -22,8 +29,9 @@ const SHORTEST_TRY_MS = 600;
  * button keeps the focus while it works, and its new text is read out: it is
  * inside an alert.
  */
-function TryAgain(): JSX.Element {
+export function TryAgain(): JSX.Element {
   const { t } = useI18n();
+  const queryClient = useQueryClient();
   const [trying, setTrying] = useState(false);
 
   async function tryAgain(): Promise<void> {
@@ -33,6 +41,8 @@ function TryAgain(): JSX.Element {
       refreshAccessToken().catch(() => undefined),
       new Promise((resolve) => setTimeout(resolve, SHORTEST_TRY_MS)),
     ]);
+    // Another tenant may have been reopened, or let this person in, meanwhile.
+    void queryClient.invalidateQueries({ queryKey: sessionTenantsKey });
     setTrying(false);
   }
 
@@ -65,6 +75,22 @@ export function SessionUnavailable(): JSX.Element {
   );
 }
 
+/** What can still be done with a page of the tenant before, once that is known. */
+function OldPageAdvice(): JSX.Element | null {
+  const { t } = useI18n();
+  const tenantId = useSessionStore((state) => state.tenantId);
+  // Asked anew: the list in the cache may be from before somebody was put out.
+  const { data } = useQuery({
+    queryKey: [...sessionTenantsKey, "of-old-page"],
+    queryFn: () => getApi().listTenants(),
+    gcTime: 0,
+    staleTime: 0,
+  });
+  if (data === undefined) return null;
+  const maySwitchBack = data.some((tenant) => tenant.id === tenantId);
+  return <> {t(maySwitchBack ? "auth.session.tenant_back" : "auth.session.tenant_left")}</>;
+}
+
 /**
  * Shown while the page can not save, or may not be able to soon: what
  * happened, and how to get back to saving without losing the input.
@@ -81,8 +107,11 @@ export function SessionNotice(): JSX.Element | null {
       <p className="min-w-0 flex-1 basis-60">
         <strong className="block font-semibold">{t(TITLES[problem])}</strong>
         {t(BODIES[problem])}
+        {problem === "tenant" && <OldPageAdvice />}
       </p>
-      {problem === "unavailable" && <TryAgain />}
+      {(problem === "unavailable" || problem === "suspended" || problem === "no_tenant") && (
+        <TryAgain />
+      )}
       {problem === "tenant" && (
         // Loading the page again starts it in the session's own tenant.
         <Button variant="outline" size="sm" onClick={() => window.location.reload()}>
