@@ -17,6 +17,9 @@ Each file says what it is, when you asked for it and how it stands:
 | **Failed**      | It could not be made; the reason is next to it.                             |
 | **Expired**     | The file is deleted. The entry stays, without the filters it was made with. |
 
+While the page is open, a file that you asked for elsewhere can take up to a
+minute to appear.
+
 **Export again** makes a list export or a report file anew: the same columns,
 filters and order, from the records of now. A print has no such button, because
 you print again from the document itself; a failed one has **Open record** or

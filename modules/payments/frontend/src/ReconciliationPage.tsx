@@ -1,4 +1,4 @@
-import { formatCurrencyDecimal, formatDate, useI18n } from "@justerp/engine";
+import { formatCurrencyDecimal, formatDate, parseDecimalInput, useI18n } from "@justerp/engine";
 import {
   Button,
   Dialog,
@@ -36,6 +36,8 @@ import {
   listBankAccounts,
   matchLine,
   unmatchLine,
+  type DateOrder,
+  type DecimalSign,
   type ReconciliationResponse,
   type PaymentRef,
 } from "./paymentsApi.js";
@@ -483,18 +485,19 @@ function ImportDialog({
   onClose: () => void;
   onImported: () => void;
 }): JSX.Element {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [fileName, setFileName] = useState("");
   const [csv, setCsv] = useState("");
   const [statementDate, setStatementDate] = useState("");
   const [opening, setOpening] = useState("");
   const [closing, setClosing] = useState("0");
-  const [decimalSeparator, setDecimalSeparator] = useState(".");
-  const [thousandsSeparator, setThousandsSeparator] = useState(",");
+  // Null leaves it to the file. What the file does not show is asked for, not guessed.
+  const [decimalSign, setDecimalSign] = useState<DecimalSign | null>(null);
+  const [dateOrder, setDateOrder] = useState<DateOrder | null>(null);
   const [dateColumn, setDateColumn] = useState("Date");
   const [descriptionColumn, setDescriptionColumn] = useState("Description");
   const [amountColumn, setAmountColumn] = useState("Amount");
-  const [referenceColumn, setReferenceColumn] = useState("Reference");
+  const [referenceColumn, setReferenceColumn] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<string | null>(null);
@@ -502,21 +505,36 @@ function ImportDialog({
   async function onFile(event: ChangeEvent<HTMLInputElement>) {
     const file = event.target.files?.[0];
     if (file === undefined) return;
+    // They were for the last file.
+    setDone(null);
+    setError(null);
+    setDecimalSign(null);
+    setDateOrder(null);
     setFileName(file.name);
-    setCsv(
-      await new Promise<string>((resolve, reject) => {
-        const reader = new FileReader();
-        // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
-        reader.onload = () => resolve(String(reader.result ?? ""));
-        reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
-        reader.readAsText(file);
-      }),
+    const text = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      // eslint-disable-next-line @typescript-eslint/no-base-to-string -- the value is a JSON scalar at runtime; String() is the intended conversion
+      reader.onload = () => resolve(String(reader.result ?? ""));
+      reader.onerror = () => reject(reader.error ?? new Error("Could not read the file"));
+      reader.readAsText(file);
+    });
+    setCsv(text);
+    // Not every bank gives a reference, and a column that the file lacks is an error.
+    setReferenceColumn((typed) =>
+      typed !== "" && typed !== REFERENCE ? typed : hasHeading(text, REFERENCE) ? REFERENCE : "",
     );
   }
 
   async function onImport() {
+    setDone(null);
     if (csv === "" || statementDate === "") {
       setError(t("payments.reconciliation.import_failed"));
+      return;
+    }
+    const openingBalance = opening.trim() === "" ? "0" : parseDecimalInput(opening, language);
+    const closingBalance = parseDecimalInput(closing, language);
+    if (openingBalance === null || closingBalance === null) {
+      setError(t("payments.reconciliation.import_balance_unreadable"));
       return;
     }
     setBusy(true);
@@ -525,11 +543,11 @@ function ImportDialog({
       const result = await importStatement({
         bank_account: bankAccountId,
         statement_date: statementDate,
-        opening_balance: opening === "" ? "0" : opening,
-        closing_balance: closing,
+        opening_balance: openingBalance,
+        closing_balance: closingBalance,
         csv_text: csv,
-        decimal_separator: decimalSeparator,
-        thousands_separator: thousandsSeparator,
+        ...(decimalSign === null ? {} : { decimal_sign: decimalSign }),
+        ...(dateOrder === null ? {} : { date_order: dateOrder }),
         source_file_name: fileName === "" ? undefined : fileName,
         mapping: {
           date: dateColumn,
@@ -538,7 +556,11 @@ function ImportDialog({
           ...(referenceColumn === "" ? {} : { reference: referenceColumn }),
         },
       });
-      setDone(t("payments.reconciliation.import_done", { count: String(result.line_count) }));
+      setDone(
+        result.created
+          ? t("payments.reconciliation.import_done", { count: result.line_count })
+          : t("payments.reconciliation.import_repeated"),
+      );
       onImported();
     } catch (caught) {
       setError(
@@ -611,18 +633,20 @@ function ImportDialog({
             </div>
           </div>
           <div className="grid gap-2 sm:grid-cols-2">
-            <ColumnInput
-              id="payments-decimal-separator"
-              label={t("payments.reconciliation.import_decimal_separator")}
-              value={decimalSeparator}
-              onChange={setDecimalSeparator}
+            <WaySelect
+              id="payments-decimal-sign"
+              label={t("payments.reconciliation.import_numbers")}
+              value={decimalSign}
+              ways={NUMBER_WAYS}
+              onChange={setDecimalSign}
               disabled={busy}
             />
-            <ColumnInput
-              id="payments-thousands-separator"
-              label={t("payments.reconciliation.import_thousands_separator")}
-              value={thousandsSeparator}
-              onChange={setThousandsSeparator}
+            <WaySelect
+              id="payments-date-order"
+              label={t("payments.reconciliation.import_dates")}
+              value={dateOrder}
+              ways={DATE_WAYS}
+              onChange={setDateOrder}
               disabled={busy}
             />
           </div>
@@ -677,6 +701,69 @@ function ImportDialog({
         </DialogFooter>
       </DialogContent>
     </Dialog>
+  );
+}
+
+const REFERENCE = "Reference";
+
+/** Whether the first line of a CSV names this column. */
+function hasHeading(csv: string, name: string): boolean {
+  const [first = ""] = csv.trimStart().split(/[\r\n]/, 1);
+  return first.split(/[,;\t]/).some((cell) => cell.replaceAll('"', "").trim() === name);
+}
+
+const NUMBER_WAYS: Record<DecimalSign, string> = {
+  ",": "payments.reconciliation.import_numbers_comma",
+  ".": "payments.reconciliation.import_numbers_point",
+};
+const DATE_WAYS: Record<DateOrder, string> = {
+  ymd: "payments.reconciliation.import_dates_ymd",
+  dmy: "payments.reconciliation.import_dates_dmy",
+  mdy: "payments.reconciliation.import_dates_mdy",
+};
+
+const AS_THE_FILE_SHOWS = "file";
+
+/** How the file writes something; null takes what the file proves. */
+function WaySelect<Way extends string>({
+  id,
+  label,
+  value,
+  ways,
+  onChange,
+  disabled,
+}: {
+  id: string;
+  label: string;
+  value: Way | null;
+  ways: Record<Way, string>;
+  onChange: (way: Way | null) => void;
+  disabled: boolean;
+}): JSX.Element {
+  const { t } = useI18n();
+  return (
+    <div className="flex flex-col gap-1.5">
+      <Label htmlFor={id}>{label}</Label>
+      <Select
+        value={value ?? AS_THE_FILE_SHOWS}
+        disabled={disabled}
+        onValueChange={(way) => onChange(way === AS_THE_FILE_SHOWS ? null : (way as Way))}
+      >
+        <SelectTrigger id={id}>
+          <SelectValue />
+        </SelectTrigger>
+        <SelectContent>
+          <SelectItem value={AS_THE_FILE_SHOWS}>
+            {t("payments.reconciliation.import_as_the_file_shows")}
+          </SelectItem>
+          {(Object.keys(ways) as Way[]).map((way) => (
+            <SelectItem key={way} value={way}>
+              {t(ways[way])}
+            </SelectItem>
+          ))}
+        </SelectContent>
+      </Select>
+    </div>
   );
 }
 

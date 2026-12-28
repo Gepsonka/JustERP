@@ -2,18 +2,29 @@
  * Import/export react-query wrappers (issues #52, #223): mutations for the
  * preview, run, and export-start endpoints plus a job-status query.
  */
-import { ApiError, MY_FILES_KEY, resourceKeys, useSessionStore } from "@justerp/engine";
+import {
+  ApiError,
+  isAnswerMissing,
+  MY_FILES_KEY,
+  resourceKeys,
+  useSessionStore,
+  type I18nContextValue,
+} from "@justerp/engine";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useState } from "react";
 import {
   downloadExport,
   downloadImportErrors,
   exportJob,
   importJob,
   previewImport,
+  previewImportAgain,
   runImport,
   startExport,
   transferKeys,
+  type ChosenWriting,
   type ImportPreview,
+  type MappedPreview,
   type RunImportOptions,
   type RunImportResult,
   type StartExportOptions,
@@ -26,11 +37,60 @@ export function isAnonymizing(error: unknown): boolean {
   return error instanceof ApiError && error.details?.reason === "anonymizing";
 }
 
+/** What to say about a file that did not arrive, `refused` being the server's answer if it gave one. */
+export function downloadProblem(
+  error: unknown,
+  t: I18nContextValue["t"],
+  refused: (error: ApiError) => string,
+): string {
+  if (error instanceof ApiError && !isAnswerMissing(error)) return refused(error);
+  return t("files.request_failed");
+}
+
 /** Import preview upload (multipart CSV/XLSX, no writes on the server). */
 export function usePreviewImport(entity: string) {
   return useMutation({
     mutationFn: (file: File): Promise<ImportPreview> => previewImport(entity, file),
   });
+}
+
+/**
+ * How the upload is read with this mapping and way of writing. The first
+ * preview has the answer for the suggested ones. While a new answer is on its
+ * way, and when none came, the last one stays, and `settled` is false.
+ */
+export function useMappedPreview(
+  entity: string,
+  preview: ImportPreview | null,
+  mapping: Record<string, string | null>,
+  writing: ChosenWriting,
+) {
+  const suggested =
+    preview !== null &&
+    writing.decimalSign === null &&
+    writing.dateOrder === null &&
+    Object.entries(preview.suggested_mapping).every(([column, field]) => mapping[column] === field);
+  const query = useQuery({
+    queryKey: [...transferKeys.job("import", entity, preview?.job.id ?? "none"), mapping, writing],
+    enabled: preview !== null && !suggested,
+    gcTime: 0,
+    retry: false,
+    queryFn: ({ signal }): Promise<MappedPreview> => {
+      if (preview === null) throw new Error("an upload is required");
+      return previewImportAgain(entity, preview.job.id, mapping, writing, { signal });
+    },
+  });
+  const [last, setLast] = useState<{ of: ImportPreview; answer: MappedPreview } | null>(null);
+  const current = suggested ? preview : query.data;
+  if (preview !== null && current && last?.answer !== current) {
+    setLast({ of: preview, answer: current });
+  }
+  return {
+    data: current ?? (last !== null && last.of === preview ? last.answer : preview),
+    error: suggested || query.isFetching ? null : query.error,
+    settled: suggested || query.isSuccess,
+    retry: () => void query.refetch(),
+  };
 }
 
 export interface RunImportVariables extends RunImportOptions {

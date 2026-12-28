@@ -14,7 +14,7 @@ import importlib.resources
 import json
 import re
 from datetime import date, datetime, time
-from decimal import Decimal, InvalidOperation
+from decimal import Decimal, InvalidOperation, localcontext
 from typing import Any, Final, cast
 from zoneinfo import ZoneInfo
 
@@ -188,20 +188,28 @@ def _number(value: Any, *, name: str) -> float | Decimal:
 
 def decimal_places(value: Any) -> int:
     """How many decimals ``value`` needs to show every digit it has (``12.50`` needs one)."""
-    exponent = Decimal(str(value)).normalize().as_tuple().exponent
-    return max(0, -exponent) if isinstance(exponent, int) else 0
+    number = Decimal(str(value))
+    if not number.is_finite():
+        return 0
+    # Not with `normalize`, which rounds to 28 digits.
+    _, _, decimals = format(number, "f").partition(".")
+    return len(decimals.rstrip("0"))
 
 
 def format_number(value: Any, *, locale: str, decimals: int | None = None) -> str:
     """Group-aware decimal (``decimals`` pins the scale when given)."""
     number = _number(value, name="value")
-    if decimals is None:
-        return _babel_decimal(number, locale=supported_locale(locale))
-    places = max(0, int(decimals))
+    places = 0 if decimals is None else max(0, int(decimals))
     pattern = "#,##0" + ("" if places == 0 else "." + ("0" * places))
-    return _babel_decimal(
-        number, format=pattern, locale=supported_locale(locale), decimal_quantization=False
-    )
+    size = Decimal(str(number))
+    with localcontext() as context:
+        # Babel rounds to the pattern in this context, which has only 28 digits.
+        context.prec = max(context.prec, size.adjusted() + 5, len(size.as_tuple().digits)) + places
+        if decimals is None:
+            return _babel_decimal(number, locale=supported_locale(locale))
+        return _babel_decimal(
+            number, format=pattern, locale=supported_locale(locale), decimal_quantization=False
+        )
 
 
 def format_integer(value: Any, *, locale: str) -> str:
