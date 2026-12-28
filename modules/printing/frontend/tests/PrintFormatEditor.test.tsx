@@ -113,9 +113,7 @@ describe("PrintFormatEditor", () => {
     const template = screen.getByLabelText("Jinja HTML template");
     expect(template).toHaveValue("<h1>{{ doc.customer_name }}</h1>");
 
-    const frame = await screen.findByTitle<HTMLIFrameElement>("Print preview", undefined, {
-      timeout: 5000,
-    });
+    const frame = await screen.findByTitle<HTMLIFrameElement>("Print preview");
     await waitFor(() => expect(frame.getAttribute("srcdoc")).toContain("<h1>Acme</h1>"));
     expect(frame.getAttribute("sandbox")).toBe("");
   });
@@ -204,7 +202,7 @@ describe("PrintFormatEditor", () => {
       vi.mocked(fetch).mock.calls.filter(([url]) => (url as string).endsWith("/preview")).length;
     const before = previews();
     await user.type(screen.getByLabelText("Title"), "!");
-    await waitFor(() => expect(previews()).toBeGreaterThan(before), { timeout: 5000 });
+    await waitFor(() => expect(previews()).toBeGreaterThan(before));
     await waitFor(() =>
       expect(screen.getByTitle("Print preview").getAttribute("srcdoc")).toContain("<p>x</p>"),
     );

@@ -24,6 +24,7 @@ regexes (the original hardcoded tripwires stay as an extra layer):
 * navigation entries: no module-qualified ``entity:`` ref from the
   module's manifest anywhere;
 * OpenAPI paths: route patterns above, plus the kernel snapshot scan;
+* settings: no environment variable that the module's manifest lists;
 * UI bundle: no ``<Name>Module`` import and no ``@justerp/module-<name>``
   reference in the frontend index or the web Dockerfile.
 
@@ -175,6 +176,12 @@ def _module_facts(module_yaml: Path) -> dict[str, object]:
     facts["nav_refs"] = nav_refs
     facts["python_deps"] = _pyproject_deps(module_yaml.parent)
     facts["debian"] = _module_debian(data)
+    settings = data.get("settings")
+    facts["settings"] = [
+        str(item["name"])
+        for item in (settings if isinstance(settings, list) else [])
+        if isinstance(item, dict) and item.get("name")
+    ]
     return facts
 
 
@@ -296,6 +303,12 @@ def _module_trace_patterns(
             if owned is not None and package in owned:
                 continue
             patterns.append(("system package", re.compile(re.escape(package) + r"(?![\w.+-])")))
+    settings = facts.get("settings")
+    if isinstance(settings, list):
+        for setting in sorted({str(item) for item in settings}):
+            if owned is not None and setting in owned:
+                continue
+            patterns.append(("setting", re.compile(rf"\b{re.escape(setting)}\b")))
     entities = facts.get("entities")
     if isinstance(entities, list):
         for entity in sorted({str(item) for item in entities if isinstance(item, str)}):
@@ -617,7 +630,7 @@ def _check_generic_traces(
         allowed = allowed_modules(distribution, repo_root)
         suspects = sorted(set(facts) - allowed)
         where = f"(not in distribution '{distribution}')"
-    # Dependency and package names owned by the selected modules are not
+    # Dependency, package and setting names owned by the selected modules are not
     # leak traces: two modules may legitimately share a library (for
     # example `openpyxl`, used by both import_export and reporting), so
     # suspect patterns skip names the allowed set already owns. Module
@@ -625,7 +638,7 @@ def _check_generic_traces(
     owned: set[str] = set()
     for mod in allowed:
         entry = facts.get(mod, {})
-        for key in ("python_deps", "debian"):
+        for key in ("python_deps", "debian", "settings"):
             value = entry.get(key)
             if isinstance(value, list):
                 owned.update(str(item) for item in value if isinstance(item, str))

@@ -823,8 +823,36 @@ def test_compose_passes_the_limits_of_heavy_work_on() -> None:
     )["services"]
     for name in ("api", "worker"):
         assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-2}"
-    memory = services["worker"]["environment"]["PRINTING_PDF_MEMORY_MB"]
-    assert memory == "${PRINTING_PDF_MEMORY_MB:-2048}"
+
+
+def _compose_with_settings(modules_dir: Path, settings: str) -> str:
+    module = write_module(modules_dir, "crm")
+    manifest = module / "module.yaml"
+    manifest.write_text(f"{manifest.read_text('utf-8')}settings:\n{settings}", encoding="utf-8")
+    fetched = {"crm": _fetched_stub("crm", module)}
+    return build_module.render_compose(_demo_distribution(), ["crm"], fetched, "build", "..")
+
+
+def test_compose_passes_the_settings_of_a_module_on(tmp_path: Path) -> None:
+    """To all three backend containers, with what the operator has to know at the top."""
+    text = _compose_with_settings(
+        tmp_path, "  - name: CRM_LIMIT\n  - name: CRM_KEY\n    description: signs\n      letters\n"
+    )
+    services = yaml.safe_load(text)["services"]
+    for name in ("api", "worker", "migrate"):
+        environment = services[name]["environment"]
+        assert {"CRM_KEY", "CRM_LIMIT"} <= set(environment)
+        # Without a value, Compose leaves out what nobody set, and the module's default counts.
+        assert environment["CRM_KEY"] is None and environment["CRM_LIMIT"] is None
+    assert "CRM_KEY" not in services["auth"]["environment"]
+    head = text.partition("\nname: ")[0]
+    assert "# CRM_KEY: signs letters" in head
+    assert "CRM_LIMIT" not in head
+
+
+def test_a_module_cannot_take_a_setting_of_the_platform(tmp_path: Path) -> None:
+    with pytest.raises(BuildError, match="DATABASE_URL"):
+        _compose_with_settings(tmp_path, "  - name: DATABASE_URL\n")
 
 
 def test_compose_module_store_is_fixed_and_shared() -> None:
