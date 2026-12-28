@@ -185,6 +185,8 @@ so letterheads stay consistent with the screen. Useful filters:
 - `{{ doc.total|format_currency(doc.currency) }}` — with a currency symbol. A
   stored amount keeps all its digits (a price of `0.0035` stays that); a number
   the template calculated is rounded to the currency.
+- `{{ doc.subtotal|minus(doc.discount_total) }}` — the exact difference of two stored
+  amounts, for example for `format_currency`.
 - `{{ doc.company_country|country_name }}` — the name of a country code in the language
   of the document (`HU` is Hungary); anything else is printed as it is.
 - `{{ titles[doc.customer] }}` — the title of a linked record; `{{ doc.customer }}`
@@ -364,7 +366,9 @@ head of the page in place of the name of the workspace, and `payment` under the 
 `party` takes `address` and `contact` as well. A column with `"unit": "uom"` prints the
 unit of the line beside the number. An amount in the base currency has the
 kind `base_money`; it is printed when `doc.base_currency` is another one than
-`doc.currency_code`.
+`doc.currency_code`. The kind `deduction` prints an amount with a minus, and
+`"field": "subtotal", "less": "discount_total"` prints what is left after it. On the last
+page, `totals`, `payment` and short `notes` stay together with at least one line.
 
 A `layout` says what the document shows; Printing makes the template from it, so
 your document looks like all others. A field with `"kind": "link"` prints the title

@@ -79,6 +79,7 @@ _BASE_TAX: Final = {
     "field": "base_tax_total",
     "kind": "base_money",
 }
+_DISCOUNTED: Final = "doc.discount_total|default(0)|float != 0"
 _SUBMITTED: Final = "doc.docstatus|default(0) == 1"
 #: A draft has nothing due yet and a cancelled invoice nothing any more.
 _STILL_DUE: Final = {
@@ -115,7 +116,7 @@ SALES_INVOICE_LAYOUT: Final[dict[str, Any]] = {
                 "label": "texts.discount",
                 "field": "discount_percent",
                 "kind": "percent",
-                "when": "doc.discount_total|default(0)|float != 0",
+                "when": _DISCOUNTED,
             },
             _LINE_TAX,
             _LINE_AMOUNT,
@@ -127,8 +128,16 @@ SALES_INVOICE_LAYOUT: Final[dict[str, Any]] = {
         {
             "label": "texts.discount",
             "field": "discount_total",
+            "kind": "deduction",
+            "when": _DISCOUNTED,
+        },
+        # What the column of net amounts adds up to.
+        {
+            "label": "texts.net_total",
+            "field": "subtotal",
+            "less": "discount_total",
             "kind": "money",
-            "when": "doc.discount_total|float != 0",
+            "when": _DISCOUNTED,
         },
         _TAX,
         _GRAND_TOTAL,

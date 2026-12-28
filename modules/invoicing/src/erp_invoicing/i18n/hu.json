@@ -264,6 +264,7 @@
   "invoicing.error.party_name_needed": "A számla másik vevőhöz vagy szállítóhoz kerül. Adja meg az új nevet is.",
   "invoicing.hint.title": "Benyújtás előtt",
   "invoicing.hint.no_address": "A számlán nem szerepel a vevő címe. Vagy nincs megadva címe, vagy Ön nem láthatja. Beírhatja kézzel.",
+  "invoicing.hint.partial_address": "A számlán a vevő címének csak egy része szerepel. Ha még azelőtt írta be, hogy a többi megérkezett, írja be a többit is.",
   "invoicing.hint.other_name": "A számla vevője „{customer}”, a kiválasztott ügyfél viszont „{record}”.",
   "invoicing.hint.tax_number": "Az ügyfél adószáma {number}, de a számlán nem szerepel. Az adót is megváltoztathatja, ezért kérjük, írja be kézzel.",
   "invoicing.hint.other_country": "A vevő címe szerinti ország {address}, az adó viszont {country} országbeli vevőre van kiszámítva. Ellenőrizze a fél országát.",

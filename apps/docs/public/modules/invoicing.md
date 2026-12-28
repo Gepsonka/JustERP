@@ -108,7 +108,8 @@ Billing, or the oldest one if there is none. You can change them on the draft.
 Without CRM, type them in.
 
 - **You typed an address yourself.** Then nothing is copied, not even the rest
-  of the address.
+  of the address. If the street, the postal code or the city is missing then, the
+  draft says that the address is incomplete.
 - **You choose another customer.** Everything of the old one goes: name,
   address and tax number. This also holds for the API and for imports: a request that
   changes only the customer record gets the new details, and one that
@@ -190,12 +191,21 @@ With [Printing](./printing.md) enabled, a sales invoice prints with the format
   far as the invoice has them,
 - the dates of issue, of supply and of payment,
 - the lines with quantity, unit, price, discount and tax rate,
-- a table of the taxes, with the reason for 0 % where there is one, and the totals,
+- a table of the taxes, with the reason for 0 % where there is one, and the totals; with a
+  discount also the net total, which is the sum of the net amounts of the lines,
 - in a foreign currency, the exchange rate and the tax in your base currency,
 - what is still due and your bank account, once the invoice is submitted.
 
 A line under reverse charge says "Reverse charge" ("Fordított adózás" in Hungarian) in
 place of the rate, because the rate is not charged.
+
+If the invoice needs another page, the last line, the totals, the bank account and the
+notes stay together there. Only long notes, of more than 10 lines or 1,000 characters, go
+on over the pages.
+
+A workspace that had its print formats before this layout keeps the old one. To get the new
+one, open **Standard Sales Invoice** in a new workspace, copy its template, and paste it over the
+template of the same format in yours.
 
 An invoice prints what it stored when it was submitted, also years later: a new address,
 bank account or name of your company or of the customer does not change it. The logo and

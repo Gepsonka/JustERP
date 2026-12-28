@@ -29,6 +29,8 @@ from erp_invoicing.sources import item_infos
 __all__ = ["draft_hints"]
 
 _ADDRESS_COUNTRY: Final = "party_address_country"
+#: An address without one of these is worth a look.
+_MAIN_PARTS: Final = ("party_address_line1", "party_postal_code", "party_city")
 
 
 async def draft_hints(engine: Any, invoice: Mapping[str, Any]) -> list[CompanyHint]:
@@ -46,10 +48,16 @@ async def draft_hints(engine: Any, invoice: Mapping[str, Any]) -> list[CompanyHi
     if not any(text(invoice.get(field)) for field in ADDRESS_FIELDS if field != _ADDRESS_COUNTRY):
         hints.append(CompanyHint("invoicing.hint.no_address"))
     if record is not None and text(record.name) == name:
+        address, too_long = invoice_address(record)
+        missing = [field for field in ADDRESS_FIELDS if not text(invoice.get(field))]
+        if len(missing) < len(ADDRESS_FIELDS) and any(
+            text(address[field]) for field in _MAIN_PARTS if field in missing
+        ):
+            hints.append(CompanyHint("invoicing.hint.partial_address"))
         hints += [
             CompanyHint(f"invoicing.hint.too_long.{field}")
-            for field in invoice_address(record)[1]
-            if not text(invoice.get(field))
+            for field in too_long
+            if field in missing
         ]
     if record is not None and text(record.tax_id) and not text(invoice.get("tax_number")):
         hints.append(CompanyHint("invoicing.hint.tax_number", {"number": text(record.tax_id)}))

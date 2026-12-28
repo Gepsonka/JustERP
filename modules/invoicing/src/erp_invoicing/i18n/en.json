@@ -264,6 +264,7 @@
   "invoicing.error.party_name_needed": "This invoice gets another customer or supplier. Give the new name too.",
   "invoicing.hint.title": "Before you submit",
   "invoicing.hint.no_address": "The invoice doesn't have the customer's address. Either the customer has none, or you can't see it. You can type it in.",
+  "invoicing.hint.partial_address": "The invoice has only a part of the customer's address. If you typed it in before the rest had arrived, type in the rest too.",
   "invoicing.hint.other_name": "The invoice is for “{customer}”, but the chosen customer record is “{record}”.",
   "invoicing.hint.tax_number": "The customer has the tax number {number}, but the invoice doesn't show it. It can change the tax, so please enter it yourself.",
   "invoicing.hint.other_country": "The customer's address is in {address}, but the tax is calculated for a customer in {country}. Check the party country.",

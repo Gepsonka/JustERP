@@ -377,6 +377,17 @@ def format_currency(
     return f"{_CURRENCY_SYMBOLS.get(code, f'{code} ')}{number:,.{places}f}"
 
 
+def minus(value: Any, other: Any) -> Any:
+    """An amount less another, exactly (``{{ doc.subtotal|minus(doc.discount_total) }}``).
+
+    Nothing where one of them is missing or no number.
+    """
+    try:
+        return Decimal(str(value)) - Decimal(str(other))
+    except InvalidOperation:
+        return None
+
+
 def country_name(value: Any, *, locale: str | None = None) -> str:
     """The name of a country code (``{{ doc.company_country|country_name }}``).
 
@@ -591,6 +602,7 @@ ALLOWED_FILTERS: Final[frozenset[str]] = frozenset(
         "qrcode",
         "blank",
         "by_number",
+        "minus",
     }
 )
 
@@ -951,6 +963,7 @@ def build_environment(locale: str | None = None) -> SandboxedEnvironment:
     env.filters["join"] = _join_what_is_there(env.filters["join"])
     env.filters["blank"] = _blank
     env.filters["by_number"] = _in_order
+    env.filters["minus"] = minus
     for name in list(env.globals.keys()):
         if name not in ALLOWED_GLOBALS:
             del env.globals[name]
