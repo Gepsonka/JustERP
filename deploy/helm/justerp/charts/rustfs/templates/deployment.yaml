@@ -33,6 +33,10 @@ spec:
               value: ":9000"
             - name: RUSTFS_CONSOLE_ENABLE
               value: {{ .Values.console.enabled | toString | quote }}
+            {{- with .Values.corsAllowedOrigins }}
+            - name: RUSTFS_CORS_ALLOWED_ORIGINS
+              value: {{ . | quote }}
+            {{- end }}
             - name: RUSTFS_ACCESS_KEY
               valueFrom:
                 secretKeyRef:

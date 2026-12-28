@@ -466,13 +466,8 @@ async def test_a_delivery_that_waited_for_a_day_is_not_sent(  # noqa: PLR0917
     )
 
     async def deliver() -> None:
-        await webhooks.send_job(
-            worker,
-            queue="webhooks",
-            handler=webhooks.DELIVER_JOB,
-            tenant_id=tenant_id,
-            payload={"args": [str(delivery_id)]},
-            event_id=uuid.uuid4(),
+        await webhooks.queue_delivery(
+            worker, tenant_id=tenant_id, delivery_id=delivery_id, event_id=uuid.uuid4()
         )
         ((msg_id, body),) = await _queue_messages(admin, tenant_id)
         await process_message(
@@ -518,13 +513,7 @@ async def test_a_changed_key_is_a_failed_attempt_and_a_new_secret_sends(  # noqa
             event_type="crm.Customer.created",
             payload={},
         )
-    await webhooks.send_job(
-        worker,
-        queue="webhooks",
-        handler=webhooks.DELIVER_JOB,
-        tenant_id=tenant_id,
-        payload={"args": [str(delivery_id)]},
-    )
+    await webhooks.queue_delivery(worker, tenant_id=tenant_id, delivery_id=delivery_id)
 
     async def attempt() -> asyncpg.Record:
         ((msg_id, body),) = await _queue_messages(admin, tenant_id)

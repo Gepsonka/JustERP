@@ -420,6 +420,11 @@ def test_a_setting_of_an_unselected_module_is_caught(tmp_path: Path) -> None:
     compose.write_text(clean + "# ONLY_KEY\n", encoding="utf-8")
     failures = check.check_build(build, "full", root)
     assert [f for f in failures if "other (setting 'ONLY_KEY')" in f], failures
+    # The sign-in service, part of every distribution, reads it as well.
+    config = root / "apps" / "auth" / "src" / "config.ts"
+    config.parent.mkdir(parents=True)
+    config.write_text("const key = env.ONLY_KEY;\n", encoding="utf-8")
+    assert check.check_build(build, "full", root) == []
 
 
 def test_shared_debian_package_between_selected_and_unselected(tmp_path: Path) -> None:

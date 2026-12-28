@@ -130,11 +130,28 @@ def test_s3_client_is_built_once_per_configuration() -> None:
         replace(_SETTINGS, access_key="another"),
         replace(_SETTINGS, secret_key="another"),
         replace(_SETTINGS, region="eu-central-1"),
+        replace(_SETTINGS, public_url="https://files.test"),
     ):
         other = storage.get_s3_client(changed)
         assert other is not client
         assert other.meta.endpoint_url == changed.endpoint_url
         assert other.meta.region_name == changed.region
+
+
+@pytest.mark.usefixtures("no_clients")
+def test_links_have_the_address_that_browsers_reach(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Issue #608: in Compose they named ``rustfs``, which only containers can look up."""
+    monkeypatch.setenv("S3_ENDPOINT_URL", "http://rustfs:9000")
+    monkeypatch.setenv("S3_ACCESS_KEY", "the-access-key")
+    monkeypatch.setenv("S3_SECRET_KEY", "the-secret-key")
+    for public, base in (("", "http://rustfs:9000"), ("https://files.test", "https://files.test")):
+        monkeypatch.setenv("S3_PUBLIC_URL", public)
+        client = storage.get_s3_client(storage.s3_settings_from_env())
+        assert client.meta.endpoint_url == "http://rustfs:9000"  # the server's own calls
+        for link in (storage.presigned_get_url, storage.presigned_put_url):
+            assert link(client, "justerp", "t/t1/E/d1/f.pdf").startswith(
+                f"{base}/justerp/t/t1/E/d1/f.pdf?"
+            )
 
 
 @pytest.mark.usefixtures("no_clients")

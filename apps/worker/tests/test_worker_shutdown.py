@@ -27,7 +27,8 @@ from erp_core import queue as job_queue
 from erp_core.data import NOW, Table, insert
 from erp_core.events import WorkerEvent
 from erp_core.jobs import RetryPolicy
-from erp_worker.runner import HandlerContext, enqueue_job, run_event_handler
+from erp_core.queue import enqueue_job
+from erp_worker.runner import HandlerContext, run_event_handler
 
 pytestmark = [
     pytest.mark.db,
@@ -243,7 +244,7 @@ class Probes:
             queue=queue,
             handler="shutdown_probe",
             tenant_id=self.tenant_id,
-            payload={"kwargs": {"mode": mode, "tag": tag}},
+            kwargs={"mode": mode, "tag": tag},
             event_id=uuid.uuid4(),
         )
 
@@ -503,7 +504,7 @@ async def test_an_abandoned_handler_that_keeps_calling_does_not_freeze_the_worke
         queue=bad,
         handler=handler,
         tenant_id=probes.tenant_id,
-        payload={"kwargs": {"mode": mode}},
+        kwargs={"mode": mode},
     )
     worker = await start_worker([bad, good], LONG_GRACE, cleanup=SHORT_CLEANUP)
 

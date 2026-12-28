@@ -115,9 +115,44 @@ async def _rate_of_a_euro_invoice(c: Company) -> Decimal:
     return Decimal(str(posted["exchange_rate"]))
 
 
+async def _own_income_account(c: Company) -> None:
+    accounts = await c.once(chart)
+    await c.set_settings("invoicing.InvoiceSettings", {"income_account": accounts["income"]})
+
+
+async def _posts_a_sale(c: Company) -> str:
+    """With no income account set: another company's is none of its accounts."""
+    posted = await c.act(SALES_INVOICE, await sales_invoice(c), "submit")
+    return str(posted["docstatus"])
+
+
+async def _sell_by_hungarian_rules(c: Company) -> None:
+    await c.set_settings("core.TaxSettings", {"provider": "hu"})
+
+
+async def _sell_at_zero_percent(c: Company) -> None:
+    await c.set_settings("tax_hu.TaxSettings", {"default_category": "zero"})
+
+
+async def _vat_of_a_line_without_a_rate(c: Company) -> Decimal:
+    return Decimal(str((await sales_invoice(c))["tax_total"]))
+
+
+async def _hungarian_vat(c: Company) -> Decimal:
+    """Of the same line, once the company sells by Hungarian rules as well."""
+    await _sell_by_hungarian_rules(c)
+    try:
+        return await _vat_of_a_line_without_a_rate(c)
+    finally:
+        await c.set_settings("core.TaxSettings", {"provider": "simple"})
+
+
 DIFFERENT = [
     Different("base currency", _book_in_yen, _booked_in, "USD"),
     Different("exchange rate", _quote_the_euro, _rate_of_a_euro_invoice, Decimal(2)),
+    Different("income account", _own_income_account, _posts_a_sale, "1"),
+    Different("tax provider", _sell_by_hungarian_rules, _vat_of_a_line_without_a_rate, Decimal(0)),
+    Different("VAT category", _sell_at_zero_percent, _hungarian_vat, Decimal(27)),
 ]
 
 

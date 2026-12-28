@@ -51,6 +51,12 @@ interface CellPlace {
 
 const CONTROL = "input, button, [role=checkbox]";
 
+/** The browser leaves a half-hidden control where it is; the scroller's padding says what hides it. */
+function bringIntoView(control: Element): void {
+  // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- jsdom has none
+  control.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+}
+
 /**
  * Child rows on a wide screen, filled in like a spreadsheet. Every cell holds
  * its editor, so nothing has to be "opened" first: Tab goes to the next cell,
@@ -100,6 +106,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
       line?.querySelector<HTMLElement>(`[data-cell] :is(${CONTROL})`);
     if (control === null || control === undefined) return false;
     control.focus();
+    bringIntoView(control);
     if (control instanceof HTMLInputElement && control.type === "text") control.select();
     return true;
   }
@@ -278,7 +285,8 @@ export function TableGrid(props: TableGridProps): JSX.Element {
 
   return (
     <fieldset disabled={busy} className="flex min-w-0 flex-col gap-2">
-      <div className="w-full overflow-hidden rounded-md border border-input">
+      {/* The scroller keeps a focused cell clear of the column of row actions, which stays. */}
+      <div className="w-full overflow-hidden rounded-md border border-input [&>div]:scroll-pe-12">
         <Table
           ref={element}
           id={controlId}
@@ -286,6 +294,10 @@ export function TableGrid(props: TableGridProps): JSX.Element {
           aria-label={fieldLabel(def)}
           aria-describedby={cn(!locked && helpId, props.describedBy) || undefined}
           onFocus={onFocus}
+          // After Tab, not on focus: a click must not move what is under the pointer.
+          onKeyUp={(event) => {
+            if (event.key === "Tab") bringIntoView(event.target as Element);
+          }}
           // Before the controls: Enter on a button would press it.
           onKeyDownCapture={onKeyDown}
           onDragStart={(event) => {

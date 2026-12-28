@@ -91,7 +91,7 @@ __all__ = [
     "delivery_body",
     "fanout",
     "prune_delivery_log",
-    "send_job",
+    "queue_delivery",
     "should_retry_status",
 ]
 
@@ -119,32 +119,24 @@ RETRY_DELAY_CEILINGS_SECONDS: Final[tuple[float, ...]] = (
 MAX_BODY_BYTES: Final[int] = 256 * 1024
 
 
-async def send_job(
+async def queue_delivery(
     connection: Any,
     *,
-    queue: str,
-    handler: str,
     tenant_id: UUID,
-    payload: dict[str, Any] | None = None,
+    delivery_id: UUID,
     event_id: UUID | None = None,
     delay_seconds: int = 0,
-) -> int:
-    """Enqueue a job on ``queue`` from any (engine or worker) connection.
-
-    Same body shape as the runner's ``enqueue_job`` so the consumers are
-    interchangeable. The queue is one of the kernel's. ``payload`` follows the
-    runner convention: the job runs as ``fn(ctx, *payload["args"],
-    **payload["kwargs"])``.
-    """
-    body: dict[str, Any] = {
-        "handler": handler,
-        "tenant_id": str(tenant_id),
-        "payload": dict(payload) if payload else {},
-        "attempts": 0,
-    }
-    if event_id is not None:
-        body["event_id"] = str(event_id)
-    return await sdk.queue_send(connection, queue, body, delay_seconds=delay_seconds)
+) -> None:
+    """Have the worker make an attempt at the delivery, once the caller's transaction commits."""
+    await sdk.enqueue_job(
+        connection,
+        queue="webhooks",
+        handler=DELIVER_JOB,
+        tenant_id=tenant_id,
+        args=[str(delivery_id)],
+        event_id=event_id,
+        delay_seconds=delay_seconds,
+    )
 
 
 def delivery_backoff(failed_attempt: int) -> float:
@@ -243,13 +235,8 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
         )
         if not created or event.emptied:
             continue
-        await send_job(
-            connection,
-            queue="webhooks",
-            handler=DELIVER_JOB,
-            tenant_id=event.tenant_id,
-            payload={"args": [str(delivery_id)]},
-            event_id=delivery_id,
+        await queue_delivery(
+            connection, tenant_id=event.tenant_id, delivery_id=delivery_id, event_id=delivery_id
         )
 
 
@@ -430,13 +417,10 @@ async def _record_failure(
         response_body=response,
         next_attempt_at=_next_attempt_at(delay),
     )
-    await send_job(
+    await queue_delivery(
         connection,
-        queue="webhooks",
-        handler=DELIVER_JOB,
         tenant_id=ctx.tenant_id,
-        payload={"args": [str(row["delivery_id"])]},
-        event_id=None,
+        delivery_id=row["delivery_id"],
         delay_seconds=int(delay),
     )
 

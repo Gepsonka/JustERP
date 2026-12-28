@@ -11,6 +11,7 @@ from __future__ import annotations
 from functools import lru_cache
 from typing import Final
 
+from erp_core.environment import read_settings
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -30,8 +31,9 @@ class WebhookSettings(BaseSettings):
     ``secret_key`` encrypts subscription secrets at rest (Fernet,
     ``cryptography``); it is required in every process that provisions
     secrets or signs deliveries and fails closed when unset. ``allow_http``
-    and ``allow_hosts`` are development-only relaxations of the SSRF
-    guard — never enable them in production.
+    is a development-only relaxation of the SSRF guard — never enable it in
+    production. ``allow_hosts`` names receivers in the operator's own network:
+    every user who may create a webhook can then reach them.
     """
 
     model_config = SettingsConfigDict(env_prefix=SETTINGS_ENV_PREFIX, env_ignore_empty=True)
@@ -46,8 +48,8 @@ class WebhookSettings(BaseSettings):
     )
     allow_hosts: str = Field(
         default="",
-        description="Development only: comma-separated hostnames or IP/CIDRs "
-        "exempt from the SSRF private-range block.",
+        description="Receivers in your own network: comma-separated hostnames "
+        "(also at delivery) or IP/CIDRs exempt from the SSRF private-range block.",
     )
     delivery_log_retention_days: int = Field(
         default=90,
@@ -60,4 +62,4 @@ class WebhookSettings(BaseSettings):
 @lru_cache(maxsize=1)
 def get_webhook_settings() -> WebhookSettings:
     """Process-wide webhook settings (tests set env vars, then clear this)."""
-    return WebhookSettings()
+    return read_settings(WebhookSettings)

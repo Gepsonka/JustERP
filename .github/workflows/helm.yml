@@ -97,6 +97,19 @@ jobs:
           echo "$out" | grep -q "kind: ExternalSecret"
           echo "$out" | grep -q "name: \"justerp-auth\""
           echo "$out" | grep -q "kind: Deployment"
+      - name: sidecar and workers know the mail relay, links the public storage
+        run: |
+          for t in auth-deployment worker-deployment; do
+            helm template justerp "$CHART_DIR" \
+              -f "$CHART_DIR/ci/kind-values.yaml" \
+              --set auth.smtp.host=mail.example.com \
+              --show-only "templates/$t.yaml" \
+              | grep -A1 "name: JUSTERP_SMTP_HOST" | grep -q mail.example.com
+          done
+          helm template justerp "$CHART_DIR" \
+            -f "$CHART_DIR/ci/kind-values.yaml" \
+            --set s3.publicUrl=https://files.example.com \
+            | grep -q 'S3_PUBLIC_URL: "https://files.example.com"'
       - name: publicUrl is required and the internal listener stays private
         run: |
           if helm template justerp "$CHART_DIR" \
@@ -155,14 +168,15 @@ jobs:
             --show-only templates/externalsecrets.yaml > /tmp/external
           grep -q "s3SecretKey" /tmp/external
           grep -q "webhookSecretKey" /tmp/external && exit 1 || true
-      - name: every worker pool says whether it is ready, and none is restarted for the database
+      - name: every worker pool is asked for its health, and none is restarted for the database
         run: |
           out=$(helm template justerp "$CHART_DIR" \
             -f "$CHART_DIR/ci/kind-values.yaml" \
             --show-only templates/worker-deployment.yaml)
           test "$(echo "$out" | grep -c "path: /ready")" -eq "$(echo "$out" | grep -c "kind: Deployment")"
           echo "$out" | grep -A1 "name: WORKER_HEALTH_PORT" | grep -q 'value: "8004"'
-          echo "$out" | grep -qE "^ *livenessProbe:" && exit 1 || true
+          test "$(echo "$out" | grep -A3 "livenessProbe:" | grep -c "path: /health")" \
+            -eq "$(echo "$out" | grep -c "kind: Deployment")"
       - name: schema rejects bad values
         run: |
           if helm template justerp "$CHART_DIR" \
