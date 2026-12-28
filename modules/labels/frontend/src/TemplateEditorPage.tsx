@@ -77,12 +77,15 @@ export function TemplateEditorPage(): JSX.Element {
   if (template.data === undefined) return <Skeleton className="m-6 h-96" />;
   const found = template.data;
   const title = localText(found.title, language);
+  // The copy's title is saved: without the text it is the template's own, never empty or a key.
+  const copy = t("labels.editor.copy_of", { title });
+  const copyTitle = copy === "" || copy === "labels.editor.copy_of" ? title : copy;
   return (
     <TemplateForm
       key={templateKey}
       loaded={isNew ? null : found}
       draft={{
-        title: isNew ? t("labels.editor.copy_of", { title }) : title,
+        title: isNew ? copyTitle : title,
         entity: found.entity,
         definition: found.definition,
         disabled: !isNew && found.disabled,

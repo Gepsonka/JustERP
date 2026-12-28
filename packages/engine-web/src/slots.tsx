@@ -1,5 +1,6 @@
 import { useSyncExternalStore, type JSX } from "react";
 import type { SlotProps, WidgetComponent } from "./define-module.js";
+import { ModuleTexts } from "./i18n/provider.js";
 import { type FrontendRegistry, type SlotEntry, frontendRegistry } from "./registry.js";
 
 /** Props of the `<Slot>` outlet: the slot name plus props forwarded to each contribution. */
@@ -13,7 +14,8 @@ export interface SlotOutletProps extends SlotProps {
 /**
  * Render every component registered for a named slot (ARCHITECTURE.md §17.4),
  * in module registration order. Renders nothing when no enabled module
- * contributes to the slot. Contributions re-render when the registry changes.
+ * contributes to the slot. Contributions re-render when the registry changes,
+ * and each appears once its module's texts are there.
  */
 export function Slot({
   name,
@@ -26,7 +28,9 @@ export function Slot({
   return (
     <>
       {entries.map(({ module, component: Component }) => (
-        <Component key={module} {...props} />
+        <ModuleTexts key={module} module={module}>
+          <Component {...props} />
+        </ModuleTexts>
       ))}
     </>
   );

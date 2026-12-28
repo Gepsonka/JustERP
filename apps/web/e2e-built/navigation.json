@@ -1,0 +1,372 @@
+{
+  "navigation": [
+    {
+      "section": "Core",
+      "label": "Companies",
+      "path": "/app/core.Company",
+      "icon": "Building2"
+    },
+    {
+      "section": "Accounting",
+      "label": "Tax Settings",
+      "path": "/app/core.TaxSettings",
+      "icon": "Percent"
+    },
+    {
+      "section": "Accounting",
+      "label": "Chart of Accounts",
+      "path": "/app/accounting/chart",
+      "icon": "ListTree"
+    },
+    {
+      "section": "Accounting",
+      "label": "Journal Entries",
+      "path": "/app/accounting.JournalEntry",
+      "icon": "BookPlus"
+    },
+    {
+      "section": "Accounting",
+      "label": "General Ledger",
+      "path": "/app/accounting.GLEntry",
+      "icon": "BookOpen"
+    },
+    {
+      "section": "Accounting",
+      "label": "Trial Balance",
+      "path": "/app/accounting/trial-balance",
+      "icon": "Scale"
+    },
+    {
+      "section": "Accounting",
+      "label": "Profit and Loss",
+      "path": "/app/accounting/profit-loss",
+      "icon": "TrendingUp"
+    },
+    {
+      "section": "Accounting",
+      "label": "Balance Sheet",
+      "path": "/app/accounting/balance-sheet",
+      "icon": "Landmark"
+    },
+    {
+      "section": "Accounting",
+      "label": "Fiscal Years",
+      "path": "/app/accounting.FiscalYear",
+      "icon": "CalendarDays"
+    },
+    {
+      "section": "Accounting",
+      "label": "Periods",
+      "path": "/app/accounting.FiscalPeriod",
+      "icon": "CalendarRange"
+    },
+    {
+      "section": "Administration",
+      "label": "Data exports",
+      "path": "/compliance/exports",
+      "icon": "ShieldCheck"
+    },
+    {
+      "section": "Administration",
+      "label": "Anonymization",
+      "path": "/compliance/anonymization",
+      "icon": "EyeOff"
+    },
+    {
+      "section": "Administration",
+      "label": "Subject request",
+      "path": "/compliance/subject",
+      "icon": "FileDown"
+    },
+    {
+      "section": "CRM",
+      "label": "Customers",
+      "path": "/app/crm.Customer",
+      "icon": "Users"
+    },
+    {
+      "section": "CRM",
+      "label": "Contacts",
+      "path": "/app/crm.Contact",
+      "icon": "Contact"
+    },
+    {
+      "section": "CRM",
+      "label": "Leads",
+      "path": "/app/crm.Lead",
+      "icon": "Target"
+    },
+    {
+      "section": "CRM",
+      "label": "Opportunities",
+      "path": "/app/crm.Opportunity",
+      "icon": "Handshake"
+    },
+    {
+      "section": "Master data",
+      "label": "Automatic Rates",
+      "path": "/app/exchange_rates.RateSettings",
+      "icon": "RefreshCw"
+    },
+    {
+      "section": "Master data",
+      "label": "Rate Fetches",
+      "path": "/app/exchange_rates.RateFetch",
+      "icon": "History"
+    },
+    {
+      "section": "Master data",
+      "label": "Rate Origins",
+      "path": "/app/exchange_rates.FetchedRate",
+      "icon": "Landmark"
+    },
+    {
+      "section": "Inventory",
+      "label": "Items",
+      "path": "/app/inventory.Item",
+      "icon": "Package"
+    },
+    {
+      "section": "Inventory",
+      "label": "Warehouses",
+      "path": "/app/inventory.Warehouse",
+      "icon": "Warehouse"
+    },
+    {
+      "section": "Inventory",
+      "label": "Stock Entries",
+      "path": "/app/inventory.StockEntry",
+      "icon": "ArrowLeftRight"
+    },
+    {
+      "section": "Inventory",
+      "label": "Stock Balance",
+      "path": "/app/inventory.Bin",
+      "icon": "Scale"
+    },
+    {
+      "section": "Inventory",
+      "label": "Stock Ledger",
+      "path": "/app/inventory.StockLedgerEntry",
+      "icon": "BookOpen"
+    },
+    {
+      "section": "Accounting",
+      "label": "Sales Invoices",
+      "path": "/app/invoicing.SalesInvoice",
+      "icon": "ReceiptText"
+    },
+    {
+      "section": "Accounting",
+      "label": "Purchase Invoices",
+      "path": "/app/invoicing.PurchaseInvoice",
+      "icon": "Receipt"
+    },
+    {
+      "section": "Accounting",
+      "label": "Invoice Settings",
+      "path": "/app/invoicing.InvoiceSettings",
+      "icon": "Settings2"
+    },
+    {
+      "section": "Administration",
+      "label": "Label Templates",
+      "path": "/labels/templates",
+      "icon": "Tag"
+    },
+    {
+      "section": "Administration",
+      "label": "Label Stock",
+      "path": "/app/labels.LabelStock",
+      "icon": "LayoutGrid"
+    },
+    {
+      "section": "Administration",
+      "label": "Label Print Log",
+      "path": "/labels/jobs",
+      "icon": "History"
+    },
+    {
+      "section": "Master data",
+      "label": "Currencies",
+      "path": "/app/masterdata.Currency",
+      "icon": "Coins"
+    },
+    {
+      "section": "Master data",
+      "label": "Currency Rates",
+      "path": "/app/masterdata.CurrencyRate",
+      "icon": "TrendingUp"
+    },
+    {
+      "section": "Master data",
+      "label": "Units of Measure",
+      "path": "/app/masterdata.Uom",
+      "icon": "Scale"
+    },
+    {
+      "section": "Master data",
+      "label": "UOM Conversions",
+      "path": "/app/masterdata.UomConversion",
+      "icon": "ArrowLeftRight"
+    },
+    {
+      "section": "Master data",
+      "label": "Countries",
+      "path": "/app/masterdata.Country",
+      "icon": "Globe"
+    },
+    {
+      "section": "Core",
+      "label": "Notifications",
+      "path": "/app/notifications",
+      "icon": "Bell"
+    },
+    {
+      "section": "Accounting",
+      "label": "Payment Entries",
+      "path": "/app/payments.PaymentEntry",
+      "icon": "Banknote"
+    },
+    {
+      "section": "Accounting",
+      "label": "Bank Accounts",
+      "path": "/app/payments.BankAccount",
+      "icon": "Landmark"
+    },
+    {
+      "section": "Accounting",
+      "label": "Bank Statements",
+      "path": "/app/payments.BankStatement",
+      "icon": "FileSpreadsheet"
+    },
+    {
+      "section": "Accounting",
+      "label": "Bank Reconciliation",
+      "path": "/app/payments/reconciliation",
+      "icon": "GitCompareArrows"
+    },
+    {
+      "section": "Accounting",
+      "label": "Payment Settings",
+      "path": "/app/payments.PaymentSettings",
+      "icon": "Settings2"
+    },
+    {
+      "section": "Administration",
+      "label": "Print Formats",
+      "path": "/app/printing.PrintFormat",
+      "icon": "Printer"
+    },
+    {
+      "section": "Administration",
+      "label": "Print Log",
+      "path": "/printing/logs",
+      "icon": "History"
+    },
+    {
+      "section": "Purchasing",
+      "label": "Suppliers",
+      "path": "/app/purchasing.Supplier",
+      "icon": "Truck"
+    },
+    {
+      "section": "Purchasing",
+      "label": "Purchase Orders",
+      "path": "/app/purchasing.PurchaseOrder",
+      "icon": "ShoppingCart"
+    },
+    {
+      "section": "Purchasing",
+      "label": "Purchase Receipts",
+      "path": "/app/purchasing.PurchaseReceipt",
+      "icon": "ClipboardCheck"
+    },
+    {
+      "section": "Purchasing",
+      "label": "Purchasing Settings",
+      "path": "/app/purchasing.PurchasingSettings",
+      "icon": "Settings2"
+    },
+    {
+      "section": "Reporting",
+      "label": "Reports",
+      "path": "/app/reporting.Report",
+      "icon": "BarChart3"
+    },
+    {
+      "section": "Reporting",
+      "label": "Dashboards",
+      "path": "/app/reporting.Dashboard",
+      "icon": "LayoutDashboard"
+    },
+    {
+      "section": "Sales",
+      "label": "Quotations",
+      "path": "/app/sales.Quotation",
+      "icon": "FileText"
+    },
+    {
+      "section": "Sales",
+      "label": "Sales Orders",
+      "path": "/app/sales.SalesOrder",
+      "icon": "ShoppingCart"
+    },
+    {
+      "section": "Sales",
+      "label": "Delivery Notes",
+      "path": "/app/sales.DeliveryNote",
+      "icon": "Truck"
+    },
+    {
+      "section": "Sales",
+      "label": "Item Prices",
+      "path": "/app/sales.ItemPrice",
+      "icon": "Tag"
+    },
+    {
+      "section": "Accounting",
+      "label": "Hungarian VAT",
+      "path": "/app/tax_hu.TaxSettings",
+      "icon": "Percent"
+    },
+    {
+      "section": "Accounting",
+      "label": "Tax Rates",
+      "path": "/app/tax_hu.TaxRate",
+      "icon": "BadgePercent"
+    },
+    {
+      "section": "Accounting",
+      "label": "Tax Categories",
+      "path": "/app/tax_hu.TaxCategory",
+      "icon": "Tags"
+    },
+    {
+      "section": "Core",
+      "label": "Webhooks",
+      "path": "/app/webhooks.WebhookSubscription",
+      "icon": "Webhook"
+    }
+  ],
+  "enabled_modules": [
+    "accounting",
+    "compliance",
+    "config_as_code",
+    "crm",
+    "exchange_rates",
+    "import_export",
+    "inventory",
+    "invoicing",
+    "labels",
+    "masterdata",
+    "notifications",
+    "payments",
+    "printing",
+    "purchasing",
+    "reporting",
+    "sales",
+    "tax_hu",
+    "webhooks"
+  ]
+}
