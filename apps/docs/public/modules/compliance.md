@@ -56,7 +56,7 @@ they are personal — never business keys, amounts, or ledger dimensions.
 
 ## For module authors
 
-- Flag personal fields in your own entity YAML (one concern per
+- Flag personal fields in your own entities with `personal_data=True` (one concern per
   module; the kernel never names this module).
 - Exports read your tables through the tenant scope, so nothing special
   is needed — but keep tenant data in entity tables (never side tables
