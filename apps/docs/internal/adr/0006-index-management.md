@@ -365,17 +365,8 @@ decision 3.
 - **No index is replaced.** `(tenant_id, status, id)` looks covered, but a list
   sorted by status orders equal values by `id`. Without it that sort read 22,005
   pages instead of 12.
-- **Not solved: several values, and "is not".** An index in the order of the list
-  for one value has no common order for two. `status in (Inactive, Lead)` and
-  `status is not Active` read as many pages as before when the matches are not
-  among the newest documents (249,327 in the review's data with 400,000
-  customers, in random order on disk). The list query would have to read one
-  page per value and merge them.
-- **Not solved:** own documents _or_ documents shared with the user. The `OR`
-  hides the order of both halves from Postgres: 23,154 pages with and without the
-  index. The list query would have to read the halves separately. As soon as
-  something is shared with a user who may see only their own documents, their
-  list is as before.
+- **Several values, "is not", and own documents or shared ones** have no common
+  order in such an index. Decision 8 reads them in parts.
 
 Pages of 8 kB read for the first page of 20, with 600,000 customers in one
 tenant and 2,000 in each of 50 others (`EXPLAIN (ANALYZE, BUFFERS)` of the
@@ -458,6 +449,92 @@ was dropped by hand comes back the same way.
 `apps/api/tests/test_list_sorts.py` checks that every shipped entity with such a
 list reads its index, and `tools/bench/tests/test_pages_read.py` that the lists
 of the oldest 1% read at most 100 pages, and more without the indexes.
+
+### 8. A list of several values is read in parts (issue #573)
+
+`status in (Inactive, Blocked)`, `status is not Active` and "their own documents
+or those shared with them" each want documents from more than one place in an index of
+decision 7. Postgres has no plan that merges them, so it walked through the
+tenant's documents from the newest on until the page was full. If the matches
+are old or few, that is all of them.
+
+The list query now reads a page of each part, in the order of the list, and takes
+the first rows of all of them (`page_sql` in `erp_core.data.pages`, the only place
+that merges). It is one statement, so all parts show the same moment, and a cursor means
+the same in each of them. `erp_api.resource.parts` decides on the parts:
+
+- **A filter or record rule for several values** is a part for each value.
+- **"Is not"** is a page for each value that the column has. Postgres finds
+  these by stepping through the index, one step per value, because metadata
+  doesn't know them all: a document can still have a status that is no longer a
+  choice. Only select fields are divided like this. An owner can be anybody.
+- **Own or shared** is a part for what the role shows, and one for the shared
+  documents that the role doesn't show. Both filters come from the function that
+  makes the record clause of every other query (`_reached_documents`), so the rule
+  itself stays in one place.
+- **Together:** own or shared with several statuses is a part for each status of
+  their own documents, and one for the shared ones.
+
+**The old query stays** where parts would not pay or can't work:
+
+- More than 20 parts (`MAX_PARTS`). Of several conditions, those with the fewest
+  values are divided first. A condition that no longer fits only filters.
+- Any order but the default one, or a column without an index in that order. The
+  engine asks Postgres which columns have a usable one, because on a large table the index
+  may still wait for its night (decision 7).
+- Rows of a child type, and exports, which read more than a page at once.
+- A record rule that says "or", or that names no field with such an index: the
+  rule stays whole, and only the filter can divide the list.
+
+A company with few records gets no rule of its own. Whether a table is small is
+only known after asking Postgres, and that question is half of what parts cost there.
+Without a rule, tests and small installations also run the same query as large ones.
+
+First page of 20, pages of 8 kB and time in Postgres to plan and run it, in the
+bench's data (1,000,000 customers, 400,000 of them in this tenant; the owner and
+the status Inactive are those of the 1% unchanged for longest):
+
+| List                                        | Before           | After        |
+| ------------------------------------------- | ---------------- | ------------ |
+| Own, 1% and old, or 30 shared               | 216,334 / 165 ms | 10 / 0.3 ms  |
+| the page after it                           | 188,008 / 193 ms | 20 / 0.4 ms  |
+| Own, 1% and old, or 450 shared              | 21,968 / 17 ms   | 239 / 2.1 ms |
+| Own, 5%, or 30 shared                       | 404 / 0.5 ms     | 30 / 0.3 ms  |
+| Own, none, or 30 shared                     | 8 / 0.3 ms       | 9 / 0.3 ms   |
+| Status Inactive or Blocked (Blocked: none)  | 399,601 / 371 ms | 27 / 0.2 ms  |
+| Status Active (98%) or Inactive             | 25 / 0.2 ms      | 28 / 0.2 ms  |
+| Status neither Active nor Lead              | 399,601 / 345 ms | 39 / 0.3 ms  |
+| Status not Active                           | 1,919 / 1.7 ms   | 63 / 0.9 ms  |
+| Status not Lead                             | 25 / 0.1 ms      | 63 / 0.3 ms  |
+| 20 owners with 5% each                      | 26 / 0.1 ms      | 100 / 1.7 ms |
+| 20 owners, 19 of them without a customer    | 399,601 / 311 ms | 81 / 1.6 ms  |
+| 50 owners, if it were divided               | 24 / 0.2 ms      | 191 / 6.4 ms |
+| 200 owners, if it were divided              | 24 / 0.2 ms      | 641 / 37 ms  |
+| Tenant with 300 customers: own or 30 shared | 127 / 0.2 ms     | 25 / 0.3 ms  |
+| Tenant with 300 customers: 20 owners        | 23 / 0.1 ms      | 962 / 1.8 ms |
+
+The question for the indexes adds about 0.7 ms to a list that divides, and to no
+other. So a list that was fast before takes one to four milliseconds longer, and one
+that read the whole tenant takes a few instead of hundreds. The limit of 20 is
+where planning alone reaches a millisecond or two; it grows faster than the number of
+parts.
+
+Two things that Postgres does and the query avoids:
+
+- A part has only its own half of the record clause. With the whole `OR` in it
+  Postgres expected a hundredth of the documents, and read and sorted all of the
+  owner's (3,473 pages instead of 10).
+- Postgres expects a hundred values for "is not", and would compile the statement
+  for them (JIT), which took 10 ms. The engine turns that off for the
+  transaction of such a list.
+
+Two conditions on different columns still share one index: own documents with a
+rare status read all documents of the owner or of the status, whichever is fewer.
+
+`apps/api/tests/test_list_parts.py` compares the divided list with the undivided one, page
+by page, for people with every kind of access and random documents;
+`tools/bench/tests/test_pages_read.py` holds the three lists to the limit of 100
+pages and checks that they exceed it when read as one.
 
 ## Alternatives
 

@@ -1,4 +1,4 @@
-"""The lists of long-unchanged documents read a few pages, not the whole tenant (issue #499)."""
+"""Lists of long-unchanged documents read a few pages, not the whole tenant (issues #499, #573)."""
 
 from __future__ import annotations
 
@@ -8,9 +8,11 @@ from typing import Any
 
 import asyncpg
 import pytest
+from erp_api.resource import read
 from erp_bench import bench, cli
 from erp_bench.config import BenchConfig
 from erp_bench.seed import cleanup, seed_all
+from erp_core.data.pages import PagePart
 from erp_core.db import close_pool
 
 #: Enough for Postgres to prefer the walk through all rows to sorting the matches.
@@ -45,11 +47,11 @@ async def customers() -> AsyncIterator[asyncpg.Connection]:
 
 @pytest.mark.db
 async def test_lists_of_long_unchanged_documents_read_few_pages(
-    customers: asyncpg.Connection,
+    customers: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tenant_id = bench.member_ids(CONFIG.seed)["tenant_id"]
     pages = await bench.pages_read(customers, tenant_id)
-    assert set(pages) == set(bench.PAGE_LIMITED)
+    assert set(pages) == {*bench.PAGE_LIMITED, bench.OWN_OR_SHARED}
     assert bench.over_the_limit(pages) == {}
 
     # The data shows the problem: without the two indexes the check fails.
@@ -66,3 +68,14 @@ async def test_lists_of_long_unchanged_documents_read_few_pages(
     finally:
         await transaction.rollback()
     assert set(bench.over_the_limit(slow)) == set(dormant), slow
+
+    # Nor would the indexes help lists of several values that are read as one.
+    async def as_one(*_: Any, **__: Any) -> list[PagePart]:
+        return []
+
+    monkeypatch.setattr(read, "list_parts", as_one)
+    assert set(bench.over_the_limit(await bench.pages_read(customers, tenant_id))) == {
+        "list_filter_status_several",
+        "list_filter_status_all_but",
+        bench.OWN_OR_SHARED,
+    }

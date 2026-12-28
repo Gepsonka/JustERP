@@ -16,6 +16,8 @@ import os
 import platform
 import time
 import uuid
+from collections.abc import Sequence
+from dataclasses import replace
 from typing import Any
 
 import asyncpg
@@ -24,10 +26,11 @@ from erp_api.main import create_app
 from erp_api.resource.read import list_documents
 from erp_api.settings import ApiSettings
 from erp_core.controllers import ControllerRegistry
-from erp_core.db import engine_transaction_for_job
+from erp_core.db import EngineConnection, engine_transaction_for_job
 from erp_core.deps import RequestContext, get_request_context
 from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
+from erp_core.permissions import DocumentShareRow, PermissionBundle, PermissionStore
 from erp_core.registries import EngineRegistries
 from erp_core.services import get_service_registry
 from erp_core.testing import LoggedQuery, logged_queries
@@ -37,6 +40,8 @@ from erp_bench.generate import DORMANT_OWNER, DORMANT_STATUS
 from erp_bench.stats import merge, summarize
 
 ENTITY = "crm.Customer"
+#: A user with whom nothing is shared.
+NOBODY = uuid.UUID(int=0)
 ENGINE_POOL_NOTE = "min 1 / max 10 (erp_core.db.get_pool)"
 NAMING_POOL_NOTE = "min 1 / max 4 (erp_core.db.get_naming_pool)"
 
@@ -152,6 +157,22 @@ LIST_SCENARIOS: tuple[tuple[str, str, dict[str, Any]], ...] = (
         {"limit": 20, "filters": {"field": "owner_id", "op": "=", "value": str(DORMANT_OWNER)}},
     ),
     (
+        "list_filter_status_several",
+        "Several statuses, none of them common (status in Inactive, Blocked)",
+        {
+            "limit": 20,
+            "filters": {"field": "status", "op": "in", "value": [DORMANT_STATUS, "Blocked"]},
+        },
+    ),
+    (
+        "list_filter_status_all_but",
+        "All but the common statuses (status not in Active, Lead)",
+        {
+            "limit": 20,
+            "filters": {"field": "status", "op": "not_in", "value": ["Active", "Lead"]},
+        },
+    ),
+    (
         "list_filter_like",
         "Text LIKE filter (customer_name like 'son')",
         {
@@ -177,16 +198,61 @@ PAGE_LIMITED = (
     "list_filter_status_rare",
     "list_filter_status_dormant",
     "list_own_dormant",
+    "list_filter_status_several",
+    "list_filter_status_all_but",
 )
+#: The list of somebody who sees their own documents, the 1% unchanged for longest,
+#: and those shared with them. Not measured over HTTP, where the caller sees all.
+OWN_OR_SHARED = "list_own_or_shared"
+_SHARED_DOCUMENTS = 30
+
+
+class _OwnAndShared(PermissionStore):
+    """Permissions of somebody who sees their own documents and a few shared ones."""
+
+    def __init__(self, shared: Sequence[uuid.UUID]) -> None:
+        super().__init__()
+        self._shared = shared
+
+    async def for_entity(
+        self, connection: EngineConnection, *, tenant_id: uuid.UUID, entity_key: str
+    ) -> PermissionBundle:
+        bundle = await super().for_entity(connection, tenant_id=tenant_id, entity_key=entity_key)
+        own = tuple(replace(row, if_owner=True) for row in bundle.permissions)
+        return replace(bundle, permissions=own)
+
+    async def for_document_shares(
+        self,
+        connection: EngineConnection,  # noqa: ARG002 the shares are known
+        *,
+        tenant_id: uuid.UUID,  # noqa: ARG002
+        user_id: uuid.UUID,  # noqa: ARG002
+        entity_key: str,
+    ) -> tuple[DocumentShareRow, ...]:
+        return tuple(DocumentShareRow(entity_key, str(one)) for one in self._shared)
 
 
 async def pages_read(connection: asyncpg.Connection, tenant_id: uuid.UUID) -> dict[str, int]:
-    """How many 8 kB pages each of :data:`PAGE_LIMITED` reads, cached or not."""
+    """How many 8 kB pages each limited list reads, cached or not."""
     scenarios = {name: params for name, _, params in LIST_SCENARIOS}
-    return {
-        name: await page_count(connection, await list_query(tenant_id, scenarios[name]))
-        for name in PAGE_LIMITED
-    }
+    queries = {name: await list_query(tenant_id, scenarios[name]) for name in PAGE_LIMITED}
+    queries[OWN_OR_SHARED] = await own_or_shared_query(connection, tenant_id)
+    return {name: await page_count(connection, query) for name, query in queries.items()}
+
+
+async def own_or_shared_query(connection: asyncpg.Connection, tenant_id: uuid.UUID) -> LoggedQuery:
+    """The query of :data:`OWN_OR_SHARED`."""
+    shared = await connection.fetch(
+        "SELECT id FROM crm.customer WHERE tenant_id = $1 ORDER BY id LIMIT $2",
+        tenant_id,
+        _SHARED_DOCUMENTS,
+    )
+    return await list_query(
+        tenant_id,
+        {"limit": 20},
+        user_id=DORMANT_OWNER,
+        permissions=_OwnAndShared([row["id"] for row in shared]),
+    )
 
 
 async def page_count(connection: asyncpg.Connection, query: LoggedQuery) -> int:
@@ -303,7 +369,13 @@ async def _measure_concurrency(client: httpx.AsyncClient, config: BenchConfig) -
     return outcome
 
 
-async def list_query(tenant_id: uuid.UUID, params: dict[str, Any]) -> LoggedQuery:
+async def list_query(
+    tenant_id: uuid.UUID,
+    params: dict[str, Any],
+    *,
+    user_id: uuid.UUID = NOBODY,
+    permissions: PermissionStore | None = None,
+) -> LoggedQuery:
     """The query the engine sends for one list, recorded while it runs."""
     filters = params.get("filters")
     async with engine_transaction_for_job(tenant_id=tenant_id) as tx:
@@ -315,8 +387,9 @@ async def list_query(tenant_id: uuid.UUID, params: dict[str, Any]) -> LoggedQuer
                 services=get_service_registry(),
             ),
             tenant_id=tenant_id,
-            user_id=uuid.UUID(int=0),  # nothing is shared with this user
+            user_id=user_id,
             roles=("Tenant Admin",),
+            permissions=permissions or PermissionStore(),
         )
         async with logged_queries(tx.connection) as queries:
             await list_documents(
