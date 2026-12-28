@@ -23,17 +23,19 @@ import csv
 import io
 import re
 import zipfile
-from collections.abc import Mapping
 from dataclasses import dataclass
-from decimal import Decimal
-from typing import Any, Final, Literal
+from itertools import islice
+from typing import TYPE_CHECKING, Literal
 
 from erp_core import errors
 from erp_core.sdk.files import plain_cell, safe_cell
 from erp_core.sdk.written import csv_delimiter
 
 from erp_import_export import limits
-from erp_import_export.cells import Cell, as_text, shows_percent, workbook_cell
+from erp_import_export.cells import Cell, as_text, workbook_cell
+
+if TYPE_CHECKING:
+    from erp_import_export.workbook import SheetCell
 
 TransferFormat = Literal["csv", "xlsx"]
 
@@ -89,7 +91,7 @@ def _check_dimensions(columns: list[str], row_count: int) -> None:
         )
     if row_count > limits.MAX_IMPORT_ROWS:
         raise errors.ValidationError(
-            f"Invalid file: {row_count} rows, at most {limits.MAX_IMPORT_ROWS}",
+            f"Invalid file: more than {limits.MAX_IMPORT_ROWS} rows",
             field_errors=[{"field": "file", "message": f"at most {limits.MAX_IMPORT_ROWS} rows"}],
         )
 
@@ -143,7 +145,9 @@ def parse_csv(data: bytes) -> ParsedFile:
     delimiter = csv_delimiter(text)
     lines = csv.reader(io.StringIO(text, newline=""), delimiter=delimiter)
     try:
-        grid = [(number, row) for number, row in enumerate(lines, start=1) if row]
+        filled = ((number, row) for number, row in enumerate(lines, start=1) if row)
+        # The heading, and one row more than an import takes: enough to refuse it.
+        grid = list(islice(filled, limits.MAX_IMPORT_ROWS + 2))
     except csv.Error as exc:
         raise errors.ValidationError(
             f"Invalid file: {exc}", field_errors=[{"field": "file", "message": str(exc)}]
@@ -164,8 +168,8 @@ def _table(kind: TransferFormat, grid: list[tuple[int, list[Cell | None]]]) -> P
         )
     (_, header), *rows = grid
     columns = ["" if cell is None else as_text(cell).strip() for cell in header]
-    _check_headers(columns)
     _check_dimensions(columns, len(rows))
+    _check_headers(columns)
     return ParsedFile(
         format=kind,
         columns=columns,
@@ -200,78 +204,58 @@ def _guard_xlsx_archive(data: bytes) -> None:
 
 
 def parse_xlsx(data: bytes) -> ParsedFile:
-    """Parse the first worksheet (read-only, cached formula values only)."""
+    """Parse the open worksheet (cached formula values only)."""
     _guard_xlsx_archive(data)
     try:
-        from openpyxl import load_workbook  # type: ignore[import-untyped]
-    except ImportError as exc:  # pragma: no cover - dependency is installed
-        raise errors.IntegrationError("XLSX support is not installed") from exc
-    try:
-        workbook = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+        grid = _xlsx_grid(data)
+    except errors.ValidationError:
+        raise
     except Exception as exc:
         raise errors.ValidationError(
             "Invalid file: not a readable XLSX workbook",
             field_errors=[{"field": "file", "message": "not a readable XLSX workbook"}],
         ) from exc
-    try:
-        sheet = workbook.active
-        if sheet is None:
-            raise errors.ValidationError(
-                "Invalid file: workbook has no worksheets",
-                field_errors=[{"field": "file", "message": "workbook has no worksheets"}],
-            )
-        grid: list[tuple[int, list[Cell | None]]] = []
-        long_numbers = _long_numbers(data)
-        for number, record in enumerate(sheet.iter_rows(), start=1):
-            cells = [_xlsx_cell(cell, long_numbers) for cell in record]
-            while cells and cells[-1] is None:
-                cells.pop()
-            if not cells:
-                continue
-            grid.append((number, cells))
-            if len(grid) - 1 > limits.MAX_IMPORT_ROWS:
-                raise errors.ValidationError(
-                    f"Invalid file: more than {limits.MAX_IMPORT_ROWS} rows",
-                    field_errors=[
-                        {"field": "file", "message": f"at most {limits.MAX_IMPORT_ROWS} rows"}
-                    ],
-                )
-    finally:
-        workbook.close()
     return _table("xlsx", grid)
 
 
-#: The number of a cell in the XML of a sheet, if it has decimals and could have more
-#: than fifteen digits. A whole number comes from openpyxl with all of them.
-_LONG_NUMBER: Final = re.compile(rb"v>\s*(-?[0-9]*\.[0-9]+(?:[eE][-+]?[0-9]+)?)\s*</")
-_FLOAT_DIGITS: Final = 15
+def _xlsx_grid(data: bytes) -> list[tuple[int, list[Cell | None]]]:
+    # openpyxl takes long to load, and few processes read a workbook.
+    from erp_import_export.workbook import filled_rows
+
+    grid: list[tuple[int, list[Cell | None]]] = []
+    for number, record in filled_rows(data):
+        # A row that is wider than any import fails, and need not be wider still.
+        cells = _xlsx_row(record, limits.MAX_IMPORT_COLUMNS + 1 if grid else None)
+        if not cells:
+            continue
+        grid.append((number, cells))
+        if len(grid) - 1 > limits.MAX_IMPORT_ROWS:
+            raise errors.ValidationError(
+                f"Invalid file: more than {limits.MAX_IMPORT_ROWS} rows",
+                field_errors=[
+                    {"field": "file", "message": f"at most {limits.MAX_IMPORT_ROWS} rows"}
+                ],
+            )
+    return grid
 
 
-def _long_numbers(data: bytes) -> dict[float, str]:
-    """Numbers with more digits than a float holds, by the float that openpyxl makes of them.
-
-    openpyxl has no way to the text of a number, so this reads the sheets once more.
-    """
-    found: dict[float, str] = {}
-    with zipfile.ZipFile(io.BytesIO(data)) as archive:
-        for name in archive.namelist():
-            if not (name.startswith("xl/worksheets/") and name.endswith(".xml")):
-                continue
-            for number in _LONG_NUMBER.findall(archive.read(name)):
-                text = number.decode()
-                if len(Decimal(text).as_tuple().digits) > _FLOAT_DIGITS:
-                    found.setdefault(float(text), text)
-    return found
+def _xlsx_row(record: list[SheetCell], widest: int | None) -> list[Cell | None]:
+    """The cells up to the last one that holds something."""
+    cells: list[Cell | None] = []
+    for cell in record:
+        value = _xlsx_cell(cell)
+        if value is None:
+            continue
+        width = min(cell.column, widest or cell.column)
+        cells.extend([None] * (width - len(cells)))
+        cells[width - 1] = value
+    return cells
 
 
-def _xlsx_cell(cell: Any, long_numbers: Mapping[float, str]) -> Cell | None:
+def _xlsx_cell(cell: SheetCell) -> Cell | None:
     """What one workbook cell holds (formulas stay unevaluated data)."""
-    value = cell.value
-    if isinstance(value, str):
-        value = plain_cell(value)
-    is_number = isinstance(value, int | float) and not isinstance(value, bool)
-    percent = is_number and shows_percent(cell.number_format)
-    return workbook_cell(value, percent=percent, long_numbers=long_numbers)
+    value = plain_cell(cell.value) if isinstance(cell.value, str) else cell.value
+    return workbook_cell(value, percent=cell.percent, written=cell.written)
 
 
 def parse_file(file_name: str, data: bytes) -> ParsedFile:
@@ -292,7 +276,7 @@ def render_csv(header: list[str], rows: list[list[str]]) -> bytes:
 
 def render_xlsx(header: list[str], rows: list[list[str]]) -> bytes:
     """Render an export XLSX (values only — no formulas are ever written)."""
-    from openpyxl import Workbook
+    from openpyxl import Workbook  # type: ignore[import-untyped]
 
     workbook = Workbook()
     sheet = workbook.active

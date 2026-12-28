@@ -12,7 +12,6 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
-from types import MappingProxyType
 from typing import Any, Final
 
 from erp_core.sdk.written import (
@@ -122,19 +121,17 @@ def shows_percent(number_format: str) -> bool:
     return "%" in _FORMAT_TEXT.sub("", number_format)
 
 
-def workbook_cell(
-    value: Any, *, percent: bool, long_numbers: Mapping[float, str] = MappingProxyType({})
-) -> Cell | None:
+def workbook_cell(value: Any, *, percent: bool, written: str | None = None) -> Cell | None:
     """A value of openpyxl. Empty texts are no value.
 
-    ``long_numbers`` has the numbers that a float can't hold, as the file writes them.
+    ``written`` is what the file has for a number, with digits that a float can't hold.
     """
     cell: Cell | None
     match value:
         case bool() | time():
             cell = value
         case int() | float():
-            cell = _workbook_number(value, long_numbers.get(value), percent=percent)
+            cell = _workbook_number(value, written, percent=percent)
         case datetime() | date():
             day = value.date() if isinstance(value, datetime) else value
             cell = value if day >= _FIRST_SURE_DAY else Doubtful(str(value))
