@@ -1,8 +1,12 @@
 import {
   Slot,
   choiceList,
+  dateOfDay,
+  dayOfDate,
   fieldLabel,
+  startOfLocalDay,
   useI18n,
+  useTimeZone,
   workflowStateField,
   frontendRegistry,
   type FrontendRegistry,
@@ -57,7 +61,21 @@ function isPartialId(field: EntityMeta["fields"][number], value: string): boolea
   return field.holds_id === true && value !== "" && !RECORD_ID.test(value);
 }
 
-/** Quick filters (`in_filter`): selects and ids match exactly, everything else contains. */
+/** Dates are filtered by a whole day, which for a point in time is the person's. */
+const isDated = (field: EntityMeta["fields"][number]): boolean =>
+  field.type === "date" || field.type === "datetime";
+
+function dayFilter(field: EntityMeta["fields"][number], day: string): Record<string, unknown>[] {
+  const date = dateOfDay(day);
+  if (date === null) return [];
+  if (field.type === "date") return [{ field: field.name, op: "=", value: day }];
+  return [
+    { field: field.name, op: ">=", value: startOfLocalDay(day) },
+    { field: field.name, op: "<", value: startOfLocalDay(dayOfDate(date, 1)) },
+  ];
+}
+
+/** Quick filters (`in_filter`): selects, ids and days match exactly, everything else contains. */
 function buildFilters(
   meta: EntityMeta,
   inputs: Record<string, string>,
@@ -70,6 +88,8 @@ function buildFilters(
     if (raw === "" || isPartialId(field, raw)) continue;
     if (field.type === "select" || field.holds_id === true) {
       conditions.push({ field: field.name, op: "=", value: raw });
+    } else if (isDated(field)) {
+      conditions.push(...dayFilter(field, raw));
     } else {
       conditions.push({ field: field.name, op: "like", value: `%${raw}%` });
     }
@@ -102,6 +122,7 @@ export interface ListViewProps {
 export function ListView({ entity, registry }: ListViewProps): JSX.Element {
   const { t } = useI18n();
   const compact = useIsCompact();
+  const zone = useTimeZone();
   const [filtersOpen, setFiltersOpen] = useState(false);
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "list");
@@ -170,7 +191,8 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
         ? undefined
         : { value: deferredSubtreeOf, includeSelf: deferredIncludeSelf };
     return buildFilters(meta, deferredInputs, subtree);
-  }, [meta, deferredInputs, deferredSubtreeOf, deferredIncludeSelf]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- `startOfLocalDay` reads the zone itself
+  }, [meta, deferredInputs, deferredSubtreeOf, deferredIncludeSelf, zone]);
 
   // NB: on query error `data` stays `undefined`, so the error branch must
   // come first — otherwise a 403 hangs on "Loading…" instead of rendering.
@@ -191,7 +213,8 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
 
   const filterFields = meta.fields.filter((field) => field.in_filter === true);
   // Phones keep one search box in view and fold the other filters away.
-  const mainFilter = filterFields.find((field) => field.type !== "select") ?? filterFields[0];
+  const mainFilter =
+    filterFields.find((field) => field.type !== "select" && !isDated(field)) ?? filterFields[0];
   const foldedFilters = filterFields.filter((field) => field !== mainFilter);
   const canFold = compact && (foldedFilters.length > 0 || meta.tree != null);
   const foldNow = canFold && !filtersOpen;
@@ -294,7 +317,7 @@ export function ListView({ entity, registry }: ListViewProps): JSX.Element {
                 <Label htmlFor={`filter-${field.name}`}>{fieldLabel(field)}</Label>
                 <Input
                   id={`filter-${field.name}`}
-                  type="search"
+                  type={isDated(field) ? "date" : "search"}
                   value={inputs[field.name] ?? ""}
                   placeholder={`Search ${fieldLabel(field)}`}
                   aria-describedby={partialId ? hintId : undefined}
