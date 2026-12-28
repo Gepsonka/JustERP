@@ -9,7 +9,6 @@ and the real handlers.
 from __future__ import annotations
 
 import json
-import uuid
 from collections.abc import AsyncIterator, Iterator
 from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -33,8 +32,10 @@ from compliance_testkit import (
     _enable,
     anonymize,
     app_for,
+    execute,
     person,
     places_of,
+    previewed,
     request,
 )
 from cryptography.fernet import Fernet
@@ -220,16 +221,14 @@ class World:
             {"name": "New", "filter": {"field": "status", "op": "=", "value": "New"}},
         )
 
-    async def save_filters(self, *filters: dict[str, Any]) -> None:
-        await self.admin.execute(
-            "INSERT INTO core.user_view_settings"
-            " (tenant_id, name, user_id, entity_key, view_type, settings)"
-            " VALUES ($1, $2, $3, 't71.Person', 'list', $4)",
-            self.tenant_id,
-            uuid.uuid4().hex,
-            self.colleague["user_id"],
-            json.dumps({"columns": None, "saved_filters": filters, "default_sort": None}),
+    async def save_filters(self, *filters: dict[str, Any], entity: str = "t71.Person") -> None:
+        saved = await request(
+            app_for(self.colleague, FakeS3()),
+            "PUT",
+            f"/api/v1/meta/{entity}/views/list/preferences",
+            json={"saved_filters": filters},
         )
+        assert saved.status_code == 200, saved.text
 
     async def filter_names(self) -> list[str]:
         settings = json.loads(
@@ -342,33 +341,120 @@ async def test_a_run_leaves_the_copies_of_other_records_and_tenants(
     assert other["id"]
 
 
+def where(field: str, op: str, value: Any) -> dict[str, Any]:
+    return {"field": field, "op": op, "value": value}
+
+
+NEW = where("status", "=", "New")
+
+#: A person with a colleague of the same surname in the same town.
+ANNA = {
+    "full_name": "Somebody",
+    "status": "New",
+    "email": "anna.kovacs@example.com",
+    "phone": "+36 30 555 0199",
+    "nickname": "Bluebird",
+    "given": "Kovács Anna Mária",
+    "town": "Szeged",
+    "born": "1990-04-05",
+    "income": 1250,
+}
+BELA = {
+    "full_name": "Somebody",
+    "status": "New",
+    "email": "bela.kovacs@example.com",
+    "phone": "+36 30 555 0100",
+    "nickname": "Robin",
+    "given": "Kovács Béla",
+    "town": "Szeged",
+    "born": "1985-01-01",
+    "income": 5000,
+}
+
+
+@pytest_asyncio.fixture
+async def anna(world: World) -> UUID:
+    """Anna, with personal custom fields of every kind, and Béla."""
+    for name, kind in (
+        ("nickname", "data"),
+        ("given", "data"),
+        ("town", "data"),
+        ("born", "date"),
+        ("income", "decimal"),
+    ):
+        made = await request(
+            world.app,
+            "POST",
+            "/api/v1/meta/t71.Person/custom-fields",
+            json={"name": name, "label": name, "type": kind, "personal_data": True},
+        )
+        assert made.status_code in {200, 201}, made.text
+    await Sent(world.app, PERSON_PATH, BELA).first()
+    return UUID((await Sent(world.app, PERSON_PATH, ANNA).first())["id"])
+
+
 @pytest.mark.parametrize(
     ("name", "condition", "stays"),
     [
-        ("By mail", {"field": "email", "op": "=", "value": EMAIL}, False),
-        ("In a list", {"field": "email", "op": "in", "value": ["x@y.example", EMAIL]}, False),
+        # What the list finds by, however much of the value it is.
+        ("Exact", where("nickname", "=", "Bluebird"), False),
+        ("Any case", where("nickname", "=", "bluebird"), False),
+        ("In a list", where("email", "in", ["x@y.example", "anna.kovacs@example.com"]), False),
+        ("Two words", where("given", "like", "%Kovács Anna%"), False),
+        ("Two others", where("given", "like", "%Anna Mária%"), False),
+        ("A beginning", where("given", "like", "Kovács A%"), False),
+        ("Of an email", where("email", "like", "anna.kovacs%"), False),
+        ("Of a number", where("phone", "like", "%555 0199"), False),
+        ("One letter", where("nickname", "like", "Bl_ebird"), False),
+        ("Nested", {"or": [NEW, {"and": [NEW, where("nickname", "=", "Bluebird")]}]}, False),
+        ("Left out", where("nickname", "!=", "Bluebird"), False),
+        ("Not in", where("nickname", "not_in", ["Robin", "Bluebird"]), False),
+        ("Limit", where("born", ">=", "1990-04-05"), False),
+        ("Only Anna", where("born", "between", ["1990-01-01", "1990-12-31"]), False),
+        ("Amount", where("income", "=", "1250.00"), False),
+        # Each part fits Béla or somebody else too, both together only Anna.
+        ("Both", {"and": [where("given", "like", "Kovács%"), where("phone", "like", "%9")]}, False),
+        # What leads to others as well, or to nobody.
+        ("Shared town", where("town", "=", "Szeged"), True),
+        ("Surname", where("given", "like", "Kovács%"), True),
+        ("Another", where("nickname", "=", "Robin"), True),
+        ("Nobody", where("nickname", "=", "Blue"), True),
+        ("Has one", where("nickname", "is_null", False), True),
+        ("Not personal", where("full_name", "=", "Bluebird"), True),
         (
-            "Typed",
-            {"and": [{"field": "email", "op": "ilike", "value": f"%{EMAIL.upper()}%"}]},
-            False,
+            "Either",
+            {"or": [where("given", "like", "Kovács%"), where("born", ">", "1980-01-01")]},
+            True,
         ),
-        (f"Calls {PHONE}", {"field": "status", "op": "=", "value": "New"}, False),
-        ("Another", {"field": "email", "op": "=", "value": "other@example.com"}, True),
-        ("Not personal", {"field": "full_name", "op": "=", "value": EMAIL}, True),
-        # Two people have this number: it does not lead to one of them.
-        ("Shared", {"field": "phone", "op": "=", "value": "shared-number"}, True),
+        # Names, by whole words.
+        ("Kovács Anna", NEW, False),
+        ("ANNA's open ones", NEW, False),
+        ("Call +36 30 555 0199", NEW, False),
+        ("Over 1250", NEW, False),
+        ("Kovács", NEW, True),
+        ("Annual contracts", NEW, True),
+        ("Planned", NEW, True),
+        ("Top 5 people of 1990", NEW, True),
+        ("Example customers", NEW, True),
     ],
 )
-async def test_a_saved_filter_goes_with_the_person_it_looks_for(
-    world: World, name: str, condition: dict[str, Any], stays: bool
+async def test_a_saved_filter_goes_with_the_person_it_leads_to(
+    world: World, anna: UUID, name: str, condition: dict[str, Any], stays: bool
 ) -> None:
-    shared = name == "Shared"
-    subject = person(phone="shared-number") if shared else person()
-    made = await Sent(world.app, PERSON_PATH, subject).first()
-    await Sent(world.app, PERSON_PATH, person(email=None, phone="shared-number")).first()
-    await world.save_filters(
-        {"name": name, "filter": condition},
-        {"name": "Kept", "filter": {"field": "status", "op": "=", "value": "New"}},
-    )
-    await anonymize(world.app, "t71.Person", made["id"])
+    await world.save_filters({"name": name, "filter": condition}, {"name": "Kept", "filter": NEW})
+    scope = {"kind": "subject", "entity": "t71.Person", "document_id": str(anna)}
+    done = await execute(world.app, await previewed(world.app, scope), scope)
+    assert done.status_code == 200, done.text
     assert await world.filter_names() == ([name, "Kept"] if stays else ["Kept"])
+    assert done.json()["result"]["saved_filters_deleted"] == (0 if stays else 1)
+
+
+async def test_a_deleted_record_does_not_keep_a_filter(world: World, anna: UUID) -> None:
+    """The list does not find it either: it can be a second record of the same person."""
+    twin = await Sent(world.app, PERSON_PATH, ANNA).first()
+    await world.admin.execute(
+        "UPDATE t71.person SET docstatus = 2, deleted_at = now() WHERE id = $1", UUID(twin["id"])
+    )
+    await world.save_filters({"name": "Mine", "filter": where("nickname", "=", "Bluebird")})
+    await anonymize(world.app, "t71.Person", str(anna))
+    assert await world.filter_names() == []

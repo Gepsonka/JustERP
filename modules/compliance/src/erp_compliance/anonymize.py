@@ -6,10 +6,10 @@ type-aware, non-reversible placeholder, then scrubs the same values from
 trail: no separate store exists). Search indexes need no scrubbing: the
 platform keeps none for these fields (no FTS columns, no stored title or
 activity caches -- versions and the timeline derive from the audit
-trail). Out of scope and listed in the operator docs: notification
-deliveries, print-job snapshots and rendered PDFs, outbox event payloads,
-comment and free-text bodies, earlier compliance exports until retention,
-webhook delivery logs, and attachments unless explicitly requested.
+trail). Out of scope and listed in the operator docs: rendered PDFs and
+labels, comment and free-text bodies, the customer's data on invoices,
+earlier compliance exports until retention, the server's log, and
+attachments unless explicitly requested.
 
 Values of deleted custom fields go from every row in scope, and from its
 history, whether they were personal or not: nobody can tell any more, and a new
@@ -24,6 +24,10 @@ deletes its files itself when it is switched on again.
 So do the answers that the API keeps for repeated requests
 (``core.idempotency_key``), if they hold a record in scope: a request that is
 repeated later is not carried out again, but its answer is gone (issue #550).
+And so do the other copies of the records: events, the errors of their handlers,
+webhook deliveries, notifications and emails
+(:mod:`erp_core.kernel.record_copies`), prints that wait, and saved list filters
+that lead to the person (:mod:`erp_compliance.saved_filters`; issue #568).
 
 Immutability (section 19): submitted documents and ledger entries are
 protected by the kernel's lifecycle write hooks; the anonymization path
@@ -80,7 +84,7 @@ from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
 from erp_compliance import common, limits
 from erp_compliance import tables as compliance_tables
-from erp_compliance.saved_filters import ErasedValues, forget_saved_filters
+from erp_compliance.saved_filters import delete_filters, filters_about
 
 __all__ = [
     "REDACTED_TEXT",
@@ -830,12 +834,20 @@ async def _erase(
     """Everything a run erases (main transaction); returns the run's result."""
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
-    erased: dict[str, ErasedValues] = {}
-    total_rows = await _execute_resolved(
-        engine, run_id, resolved, scope, entities, affected, erased
-    )
+    erased: dict[str, list[str]] = {}
+    for entity_key in resolved:
+        personals = await _personals(engine, entity_key)
+        erased[entity_key] = [
+            *(column.name for column in personals.columns),
+            *(custom.name for custom in personals.custom),
+        ]
+    # Before the values go: afterwards nobody can tell which filters look for them.
+    filters = await filters_about(engine, resolved, erased)
+    total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
     await _touch_documents_of_rows(engine, affected)
-    await forget_saved_filters(engine.tx.connection, tenant_id=engine.tenant_id, erased=erased)
+    filters_deleted = await delete_filters(
+        engine.tx.connection, tenant_id=engine.tenant_id, found=filters
+    )
     # Prints that wait would still show the old values.
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
@@ -858,6 +870,7 @@ async def _erase(
     return {
         "entities": entities,
         "total_rows": total_rows,
+        "saved_filters_deleted": filters_deleted,
         "attachments_deleted": deleted,
         "attachments_failed": failed,
         "files_left": await files_left(engine),
@@ -891,11 +904,10 @@ async def _execute_resolved(
     scope: dict[str, Any],
     result_entities: dict[str, Any],
     affected: dict[str, dict[UUID, dict[str, Any]]],
-    erased: dict[str, ErasedValues],
 ) -> int:
     """Replace every personal value in the resolved id sets (one savepoint each).
 
-    ``affected`` gets the new values by document, ``erased`` the old ones by entity.
+    ``affected`` gets the new values by document.
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
@@ -906,7 +918,6 @@ async def _execute_resolved(
             await compliance_tables.cancel_run(connection, tenant_id=tenant_id, run_id=run_id)
             raise AnonymizationCancelled(str(run_id))
         personals = await _personals(engine, entity_key)
-        old_values = erased.setdefault(entity_key, ErasedValues(personals.schema, personals.table))
         ids = resolved[entity_key]
         rows_done = 0
         deleted_counts: dict[str, int] = {}
@@ -936,10 +947,6 @@ async def _execute_resolved(
                         deleted = common.deleted_field_values(custom_doc, personals.live_custom)
                         if not column_sets and not custom_sets and not deleted:
                             continue
-                        for name, _ in column_sets:
-                            old_values.add(name, old["_old_values"][name])
-                        for name, _ in custom_sets:
-                            old_values.add(name, custom_doc.get(name), custom=True)
                         for name in deleted:
                             deleted_counts[name] = deleted_counts.get(name, 0) + 1
                         await _update_personal_row(
