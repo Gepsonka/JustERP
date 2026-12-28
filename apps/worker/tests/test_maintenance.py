@@ -12,6 +12,7 @@ import asyncio
 import os
 import uuid
 from collections.abc import AsyncIterator
+from datetime import date
 from typing import Any, cast
 from uuid import UUID
 
@@ -20,6 +21,8 @@ import pytest
 import pytest_asyncio
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs, get_schedules
+from erp_core.time_zones import earliest_today
+from erp_worker import maintenance
 from erp_worker.maintenance import (
     PARTITIONS_AHEAD,
     RETENTION_ENV_VAR,
@@ -268,9 +271,10 @@ async def test_retention_keeps_the_window_and_drops_older_months(
     months = await admin.fetch(
         "SELECT 'change_log_' || to_char(m, 'YYYY_MM') AS name, m::text AS lower,"
         " (m + interval '1 month')::text AS upper"
-        " FROM unnest(ARRAY[date_trunc('month', now()) - make_interval(months => $1 - 1),"
-        " date_trunc('month', now()) - make_interval(months => $1)]) AS m",
+        " FROM unnest(ARRAY[($2::date - make_interval(months => $1 - 1)) AT TIME ZONE 'UTC',"
+        " ($2::date - make_interval(months => $1)) AT TIME ZONE 'UTC']) AS m",
         retention,
+        earliest_today().replace(day=1),
     )
     staged: list[str] = []
     try:
@@ -292,6 +296,24 @@ async def test_retention_keeps_the_window_and_drops_older_months(
     finally:
         for name in staged:
             await admin.execute(f"DROP TABLE IF EXISTS audit.{name}")
+        await worker.close()
+
+
+async def test_a_month_of_the_log_goes_when_it_is_over_everywhere(
+    admin: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    worker = await asyncpg.connect(WORKER_DSN)
+    try:
+        await worker.execute(
+            "CREATE TABLE audit.change_log_1999_07 PARTITION OF audit.change_log"
+            " FOR VALUES FROM ('1999-07-01 00:00+00') TO ('1999-08-01 00:00+00')"
+        )
+        monkeypatch.setattr(maintenance, "earliest_today", lambda: date(1999, 7, 31))
+        assert "change_log_1999_07" not in await drop_expired_partitions(worker, 1)
+        monkeypatch.setattr(maintenance, "earliest_today", lambda: date(1999, 8, 1))
+        assert "change_log_1999_07" in await drop_expired_partitions(worker, 1)
+    finally:
+        await admin.execute("DROP TABLE IF EXISTS audit.change_log_1999_07")
         await worker.close()
 
 
