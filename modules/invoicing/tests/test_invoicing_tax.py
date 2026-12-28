@@ -142,7 +142,7 @@ async def test_sales_invoice_computes_hu_tax_and_posts_the_same_rows(
     assert by_category["reduced18"]["tax_amount"] == "180.00"
     assert by_category["reduced5"]["tax_amount"] == "50.00"
     assert by_category["zero"]["tax_amount"] == "0.00"
-    assert by_category["exempt"]["exemption_reason"] == "Tárgyi adómentes (AAM)"
+    assert by_category["exempt"]["exemption_reason"] == "Small business VAT exemption (AAM)"
 
     submitted = await submit_doc(app, SALES, invoice)
     assert submitted.status_code == 200, submitted.text

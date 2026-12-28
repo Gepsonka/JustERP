@@ -78,11 +78,13 @@ A link in a settings document, the `default` of a custom link field and a
 `default` override on a link field are held to the rule of a saved form: the
 record exists in the target company, is not deleted, and whoever applies may
 read it. `erp config apply` runs as the operator, so there only the first two
-are checked. `config plan` names the setting that fails, before anything is
-written. A configuration carries no records, and their ids differ from one
+are checked. `config plan` names every link of a settings item that fails,
+before anything is written. A configuration carries no records, and their ids differ from one
 company to the next: create the record first and put its id in the file. A
 link field and the settings value for it may come in the same file. Values that
-the apply does not change are not judged again.
+the apply does not change are not judged again. To point an existing custom link
+field at another record type, apply the new target first and its value in a
+second file: a value in the same file is judged by the old target.
 
 User assignments are never exported: `core.user_role`,
 `core.user_role_profile`, `core.user_module_profile`,

@@ -111,10 +111,7 @@ function buildFieldSchema(f: EntityMeta["fields"][number], text: SchemaMessages)
       }
       const rowShape: Record<string, z.ZodType> = {};
       for (const column of columns) {
-        const columnField = buildFieldSchema(column, text);
-        // A new row may leave a cell with a default blank: the server fills it.
-        const needed = isRequiredField(column) && column.default == null;
-        rowShape[column.name] = needed ? columnField : columnField.nullish();
+        rowShape[column.name] = cellSchema(column, buildFieldSchema(column, text));
       }
       field = z.array(z.object(rowShape).catchall(z.unknown()));
       break;
@@ -148,6 +145,18 @@ function buildFieldSchema(f: EntityMeta["fields"][number], text: SchemaMessages)
  */
 export function needsValue(def: FieldDef): boolean {
   return def.required === true || (def.needs_value === true && def.type !== "check");
+}
+
+/**
+ * What a cell of a row may hold. Rows are sent cell by cell, so `null` empties
+ * one, which a required cell refuses. Only a cell that is not there at all gets
+ * its default.
+ */
+function cellSchema(column: FieldDef, field: z.ZodType): z.ZodType {
+  if (!isRequiredField(column)) return field.nullish();
+  if (column.default == null) return field;
+  // The server knows what belongs there: a new row leaves the cell empty.
+  return column.server_default === true ? field.nullish() : field.optional();
 }
 
 /** Whether a person fills the field in; anything else comes from the server. */

@@ -31,6 +31,7 @@ from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job
 from erp_core.metadata import indexes
 from erp_core.metadata.indexes import ensure_list_index, index_is_usable
+from erp_core.queue import enqueue_job
 from erp_core.testing.database_proxy import DatabaseProxy, database_proxy
 from erp_core.testing.schema import create_entity_table
 from erp_worker import database as outage
@@ -39,7 +40,7 @@ from erp_worker.database import Database, DatabaseAwayError, is_away, pauses, wa
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.health import answering
 from erp_worker.indexes import run_forever_index_builder
-from erp_worker.runner import RunnerSettings, enqueue_job, run_forever_runner
+from erp_worker.runner import RunnerSettings, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.stored_answers import run_forever_cleanup
 from pydantic import SecretStr

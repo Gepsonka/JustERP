@@ -29,17 +29,14 @@ _QUEUE: Final = "default"
 
 async def send_end_sessions(connection: Any, *, tenant_id: UUID, user_id: UUID) -> None:
     """Have the person's sessions ended once the caller's transaction commits."""
-    await queue.send(
+    await queue.enqueue_job(
         connection,
-        _QUEUE,
-        {
-            "handler": END_SESSIONS_JOB,
-            "tenant_id": str(tenant_id),
-            "payload": {"args": [str(user_id), datetime.now(UTC).isoformat()]},
-            "attempts": 0,
-            # The person, not the tenant, is what this is about.
-            queue.WHILE_SUSPENDED: True,
-        },
+        queue=_QUEUE,
+        handler=END_SESSIONS_JOB,
+        tenant_id=tenant_id,
+        args=[str(user_id), datetime.now(UTC).isoformat()],
+        # The person, not the tenant, is what this is about.
+        while_suspended=True,
     )
 
 

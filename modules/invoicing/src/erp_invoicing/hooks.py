@@ -55,6 +55,7 @@ from erp_invoicing.ledger_currency import book_base_currency
 from erp_invoicing.money import to_decimal
 from erp_invoicing.service import invoice_status
 from erp_invoicing.shares import SourceShares
+from erp_invoicing.source_access import check_named_sources
 from erp_invoicing.sources import OverBilledError
 
 __all__ = ["HOOK_EVENTS", "PLAN_ATTR", "entity_hooks", "validate_settings"]
@@ -240,6 +241,28 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
             if to_date(doc.get("posting_date")) != stored["posting_date"]:
                 check_posting_date(doc.get("posting_date"))
             await follow_party(doc, ctx, kind=kind, stored=stored)
+
+    async def _stored_sources(ctx: Any) -> Mapping[str, Any]:
+        """The orders and deliveries the invoice names already, an amended one's included."""
+        if ctx.amended_from is not None:
+            original: Mapping[str, Any] = ctx.amended_from
+            return original
+        engine, tenant_id, document_id = _request_state(ctx, entity)
+        if document_id is None:
+            return {}
+        row = await engine.tx.connection.fetchrow(
+            f"SELECT {', '.join(kind.header_sources)} FROM {kind.parent_table}"
+            " WHERE id = $1 AND tenant_id = $2 AND deleted_at IS NULL",
+            document_id,
+            tenant_id,
+        )
+        return dict(row) if row is not None else {}
+
+    async def validate(doc: Any, ctx: Any) -> None:
+        """Check what the form shows; the lines are not stored yet."""
+        await validate_details(doc, ctx)
+        if isinstance(doc, dict) and any(doc.get(field) for field in kind.header_sources):
+            await check_named_sources(ctx.engine, kind, doc, stored=await _stored_sources(ctx))
 
     async def validate_details(doc: Any, ctx: Any) -> None:
         """Refuse a due date before the posting date, and an address that is too long.
@@ -457,7 +480,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
         lock_sources,
         reset_status,
         guard_status,
-        validate_details,
+        validate,
         after_insert,
         after_update,
         before_submit,
@@ -469,7 +492,7 @@ def _build(entity: str) -> dict[HookEvent, Hook]:
     return {
         "lock_sources": lock_sources,
         "before_insert": before_insert,
-        "validate": validate_details,
+        "validate": validate,
         "before_validate": validate_tax_number,
         "before_update": guard_status,
         "after_insert": after_insert,

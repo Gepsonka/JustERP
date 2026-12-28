@@ -82,7 +82,7 @@ async def test_foreign_account_links_are_refused(
 
 
 async def test_a_foreign_source_document_is_refused(sales_tenant: dict[str, Any]) -> None:
-    """Its line when the invoice is saved, the document itself at submit."""
+    """Its line and the document itself, both when the invoice is saved."""
     tenants = sales_tenant
     ours, theirs = _apps(tenants)
     admin = await connect_admin()
@@ -123,10 +123,12 @@ async def test_a_foreign_source_document_is_refused(sales_tenant: dict[str, Any]
     assert unsaved.status_code == 400, unsaved.text
     assert unsaved.json()["errors"][0]["code"] == "not_a_linked_line"
 
-    draft = await create_doc(ours, SALES_INVOICE, {**values, "lines": [line]})
-    response = await submit_doc(ours, SALES_INVOICE, draft)
-    assert response.status_code == 400, response.text
-    assert "unknown" in response.text.lower()
+    without_line = await api_request(
+        ours, "POST", f"/api/v1/resource/{SALES_INVOICE}", json={**values, "lines": [line]}
+    )
+    assert without_line.status_code == 400, without_line.text
+    [error] = without_line.json()["errors"]
+    assert (error["field"], error["code"]) == ("sales_order", "invoicing.error.source_not_found")
 
 
 async def test_ledger_rows_stay_tenant_scoped(invoicing_tenants: dict[str, Any]) -> None:
