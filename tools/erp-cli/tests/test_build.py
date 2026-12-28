@@ -644,6 +644,7 @@ def _known_env_vars() -> set[str]:
         root / "packages/erp-core/src/erp_core/auth.py",
         root / "apps/api/src/erp_api/settings.py",
         root / "apps/worker/src/erp_worker/dispatcher.py",
+        root / "apps/worker/src/erp_worker/health.py",
         root / "apps/worker/src/erp_worker/shutdown.py",
     ]
     for settings_file in settings_files:
