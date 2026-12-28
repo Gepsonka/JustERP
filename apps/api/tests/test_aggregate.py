@@ -435,6 +435,8 @@ async def test_date_buckets(aggregate_seed: dict[str, Any]) -> None:
         ("UTC", {"2026-02-27": 1, "2026-02-28": 2}, "2026-02-01"),
         ("Europe/Budapest", {"2026-02-27": 1, "2026-03-01": 2}, "2026-03-01"),
         ("Asia/Kolkata", {"2026-02-28": 1, "2026-03-01": 2}, "2026-03-01"),
+        # West of UTC a moved date would be the day before.
+        ("America/New_York", {"2026-02-27": 1, "2026-02-28": 2}, "2026-02-01"),
     ],
 )
 async def test_times_are_counted_on_the_day_of_the_person(
