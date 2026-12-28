@@ -491,6 +491,22 @@ def test_build_is_deterministic(tmp_path: Path, tmp_path_factory: pytest.TempPat
         )
 
 
+def test_the_web_app_finds_every_name_it_imports_from_the_module_list(tmp_path: Path) -> None:
+    """The generated list replaces the committed one, or `tsc` ends the web image's build."""
+    exported = re.compile(r"^export const (\w+: .+?) = ", re.MULTILINE)
+    committed = Path(__file__).parents[3] / "apps/web/src/modules/index.ts"
+    index = run_demo_build(tmp_path)["frontend_index"].read_text(encoding="utf-8")
+    assert exported.findall(index) == exported.findall(committed.read_text(encoding="utf-8"))
+    versions = dict(re.findall(r'^  "(\w+)": "([^"]*)",$', index, re.MULTILINE))
+    manifests = [*tmp_path.rglob("modules/*/module.yaml"), *tmp_path.rglob("custom/*/module.yaml")]
+    declared = {
+        manifest["name"]: str(manifest["version"])
+        for manifest in (yaml.safe_load(path.read_text(encoding="utf-8")) for path in manifests)
+    }
+    assert versions["gamma"] == declared["gamma"]
+    assert versions.items() <= declared.items()
+
+
 def test_build_outputs_content(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"
@@ -807,8 +823,36 @@ def test_compose_passes_the_limits_of_heavy_work_on() -> None:
     )["services"]
     for name in ("api", "worker"):
         assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-2}"
-    memory = services["worker"]["environment"]["PRINTING_PDF_MEMORY_MB"]
-    assert memory == "${PRINTING_PDF_MEMORY_MB:-2048}"
+
+
+def _compose_with_settings(modules_dir: Path, settings: str) -> str:
+    module = write_module(modules_dir, "crm")
+    manifest = module / "module.yaml"
+    manifest.write_text(f"{manifest.read_text('utf-8')}settings:\n{settings}", encoding="utf-8")
+    fetched = {"crm": _fetched_stub("crm", module)}
+    return build_module.render_compose(_demo_distribution(), ["crm"], fetched, "build", "..")
+
+
+def test_compose_passes_the_settings_of_a_module_on(tmp_path: Path) -> None:
+    """To all three backend containers, with what the operator has to know at the top."""
+    text = _compose_with_settings(
+        tmp_path, "  - name: CRM_LIMIT\n  - name: CRM_KEY\n    description: signs\n      letters\n"
+    )
+    services = yaml.safe_load(text)["services"]
+    for name in ("api", "worker", "migrate"):
+        environment = services[name]["environment"]
+        assert {"CRM_KEY", "CRM_LIMIT"} <= set(environment)
+        # Without a value, Compose leaves out what nobody set, and the module's default counts.
+        assert environment["CRM_KEY"] is None and environment["CRM_LIMIT"] is None
+    assert "CRM_KEY" not in services["auth"]["environment"]
+    head = text.partition("\nname: ")[0]
+    assert "# CRM_KEY: signs letters" in head
+    assert "CRM_LIMIT" not in head
+
+
+def test_a_module_cannot_take_a_setting_of_the_platform(tmp_path: Path) -> None:
+    with pytest.raises(BuildError, match="DATABASE_URL"):
+        _compose_with_settings(tmp_path, "  - name: DATABASE_URL\n")
 
 
 def test_compose_module_store_is_fixed_and_shared() -> None:

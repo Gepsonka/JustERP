@@ -76,6 +76,13 @@ spec:
                 secretKeyRef:
                   name: {{ $.Values.s3.secretKey.existingSecret.name }}
                   key: {{ $.Values.s3.secretKey.existingSecret.key }}
+            # Optional: without it only webhooks do not work, and the app says so.
+            - name: JUSTERP_WEBHOOK_SECRET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: {{ $.Values.webhooks.secretKey.existingSecret.name }}
+                  key: {{ $.Values.webhooks.secretKey.existingSecret.key }}
+                  optional: true
           envFrom:
             - configMapRef:
                 name: {{ include "justerp.fullname" $ }}-config

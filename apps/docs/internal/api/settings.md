@@ -13,24 +13,23 @@ their form at `/app/settings/{entity}` (see Settings pages below).
 
 ## Declaring a singleton entity
 
-```yaml
-entity: Settings
-module: billing
-table: billing.settings
-label: Billing settings
-singleton: true
-naming:
-  series: BILLING-SETTINGS
-fields:
-  - name: mode
-    type: text
-    label: Mode
-    default: auto
+```python
+# modules/billing/src/erp_billing/definitions/settings.py
+from erp_core.definitions import Entity, Naming, Text
+
+
+class Settings(Entity):
+    label = "Billing settings"
+    table = "billing.settings"
+    singleton = True
+    naming = Naming(series="BILLING-SETTINGS")
+
+    mode = Text(default="auto")
 ```
 
 Rules, enforced by the metadata sync (loader) and again by the compiler:
 
-- `singleton: true` is rejected on child entities (`is_child`).
+- `singleton = True` is rejected on child entities (`is_child`).
 - The naming series must be fixed literal text: no counter, no date part,
   no `{field}` reference. A `naming_override` customization on a singleton
   is rejected for the same reason: the document name never varies.
@@ -39,7 +38,7 @@ Rules, enforced by the metadata sync (loader) and again by the compiler:
 
 ## Storage: one row per tenant
 
-`singleton: true` in the entity YAML is all a module author writes: the
+`singleton = True` in the entity's class is all a module author writes: the
 generated migration (`erp db revision`,
 [ADR 0013](../adr/0013-generated-module-schemas.md)) holds a unique index on
 `(tenant_id)`, `ux_<table>_singleton_tenant`, so at most one live document

@@ -55,6 +55,9 @@ to exist as data.
    for its entities, tables and entity patches, never both. The YAML goes through the same
    model. `tools/definitions/convert_definitions.py <module>` converts a
    module with its comments and deletes the YAML after comparing the two.
+   `compare_definitions.py <commit>` beside it compares all modules with a commit:
+   definitions, rows of `meta.*`, statements for the tables and translation keys.
+   YAML is left in crm, invoicing, notifications and purchasing (issue #561).
 
 ## Alternatives considered
 
