@@ -127,6 +127,7 @@ const sidebars: SidebarsConfig = {
         "deployment/self-hosting",
         "deployment/kubernetes",
         "deployment/platform-api",
+        "deployment/suspending-a-company",
         "deployment/upgrading",
         "deployment/docs-site",
       ],

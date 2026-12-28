@@ -93,9 +93,9 @@ async def _clean_up(shop: Shop) -> None:
     """The scheduled clean-up of one tenant."""
     async with shop.db.transaction():
         connection = TenantConnection(shop.db, shop.tenant_id)
-        await jobs.end_overdue_prints(
-            SimpleNamespace(connection=connection, tenant_id=shop.tenant_id)
-        )
+        ctx = SimpleNamespace(connection=connection, tenant_id=shop.tenant_id)
+        await jobs.end_overdue_prints(ctx)
+        await jobs.delete_leftovers(ctx)
 
 
 # -- nothing stays behind --------------------------------------------------

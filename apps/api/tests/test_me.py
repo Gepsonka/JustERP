@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from erp_api.main import create_app
+from erp_api.main import create_app, get_left_tenant
 from erp_core.deps import RequestContext, get_request_context
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -17,6 +17,7 @@ def _app_with_context(ctx: RequestContext) -> FastAPI:
         return ctx
 
     app.dependency_overrides[get_request_context] = _override
+    app.dependency_overrides[get_left_tenant] = lambda: None  # no database here
     return app
 
 
@@ -41,6 +42,7 @@ def test_me_returns_request_context() -> None:
         "platform_admin": False,
         "principal_type": "user",
         "scopes": [],
+        "left_tenant": None,
     }
 
 

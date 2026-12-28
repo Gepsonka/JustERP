@@ -1,18 +1,23 @@
-"""Session endpoints: tenant switching for multi-tenant users (§15.1)."""
+"""Session endpoints: tenant switching for multi-tenant users (§15.1).
+
+They need a verified token and no membership in the tenant it names: they are
+the way out of a tenant that is suspended or that put the person out.
+"""
 
 from __future__ import annotations
 
+from typing import Literal
 from uuid import UUID
 
 from erp_core import db
-from erp_core.deps import CurrentContext
+from erp_core.deps import CurrentPerson
 from fastapi import APIRouter, Depends, HTTPException, status
 from pydantic import BaseModel, ConfigDict
 
-from erp_api.ratelimit import require_rate_limit
+from erp_api.ratelimit import require_person_rate_limit
 
 router = APIRouter(
-    prefix="/api/v1/session", tags=["session"], dependencies=[Depends(require_rate_limit)]
+    prefix="/api/v1/session", tags=["session"], dependencies=[Depends(require_person_rate_limit)]
 )
 
 
@@ -33,6 +38,8 @@ class TenantMembership(BaseModel):
     name: str
     slug: str
     current: bool
+    #: Nobody can work in a suspended tenant, nor switch to it.
+    status: Literal["active", "suspended"] = "active"
     #: The caller's default company in this tenant (issue #109): the app
     #: shell resolves the company theme and brand layers from it, so no
     #: second boot request is needed. Null when the caller never picked one.
@@ -44,35 +51,27 @@ class TenantMembership(BaseModel):
     response_model=list[TenantMembership],
     summary="List the caller's tenant memberships",
     description=(
-        "Returns the tenants the calling user holds a role in (tenant id, "
-        "name and slug, plus which one is active and the caller's default "
-        "company in it), so the tenant switcher can offer a pick list "
-        "instead of a raw UUID input."
+        "Returns the tenants the calling user may work in (tenant id, name, "
+        "slug and status, plus which one the token names and the caller's "
+        "default company in it), so the tenant switcher can offer a pick list "
+        "instead of a raw UUID input. Answers too when the token's own tenant "
+        "is suspended or has put the caller out."
     ),
     responses={
         200: {"description": "Membership list."},
         401: {"description": "Missing or invalid token."},
     },
 )
-async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
-    """List ``ctx``'s tenant memberships for the switcher (§15.1)."""
-    if ctx.principal_type != "user":
-        return []
-    try:
-        user_uuid = UUID(ctx.user_id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
-    memberships = await db.list_user_tenants(user_uuid)
+async def list_tenants(person: CurrentPerson) -> list[TenantMembership]:
+    """List the caller's tenant memberships for the switcher (§15.1)."""
+    memberships = await db.list_user_tenants(person.user_id)
     return [
         TenantMembership(
             id=row["id"],
             name=row["name"],
             slug=row["slug"],
-            current=str(row["id"]) == ctx.tenant_id,
+            current=str(row["id"]) == person.tenant_id,
+            status=row["status"],
             default_company_id=row["default_company_id"],
         )
         for row in memberships
@@ -88,44 +87,31 @@ async def list_tenants(ctx: CurrentContext) -> list[TenantMembership]:
         "`core.user.active_tenant_id`, and returns 204 with no body. "
         "The client must then fetch a fresh access token (`GET /auth/token`) so the next "
         "JWT carries the new `tenant_id` (and roles) claim. "
-        "Service accounts are bound to one tenant and cannot switch (401); "
-        "a user switching to a tenant they are not a member of gets 403 "
-        "(401 is reserved for a missing or invalid token, which may trigger "
-        "sign-out logic in clients)."
+        "Service accounts are bound to one tenant and cannot switch (403); "
+        "a user switching to a tenant they are not a member of gets 403, and "
+        "to a suspended one 403 `tenant_suspended` (401 is reserved for a "
+        "missing or invalid token, which may trigger sign-out logic in "
+        "clients)."
     ),
     responses={
         204: {"description": "Active tenant switched."},
         401: {"description": "Missing or invalid token."},
-        403: {"description": "Not a member of the requested tenant."},
+        403: {"description": "Not a member of the requested tenant, or it is suspended."},
         422: {"description": "Request body is not a valid tenant id."},
     },
 )
-async def switch_tenant(body: SwitchTenantRequest, ctx: CurrentContext) -> None:
-    """Switch ``ctx``'s active tenant to ``body.tenant_id`` (§15.1)."""
-    if ctx.principal_type != "user":
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Service accounts cannot switch tenants",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    try:
-        user_uuid = UUID(ctx.user_id)
-    except ValueError as exc:
-        raise HTTPException(
-            status_code=status.HTTP_401_UNAUTHORIZED,
-            detail="Invalid token subject",
-            headers={"WWW-Authenticate": "Bearer"},
-        ) from exc
+async def switch_tenant(body: SwitchTenantRequest, person: CurrentPerson) -> None:
+    """Switch the caller's active tenant to ``body.tenant_id`` (§15.1)."""
     try:
         # Scope the transaction to the *target* tenant: opening it already
         # proves membership there, and the update below is then confined to
         # that tenant by the engine's tenant_id predicate.
         async with db.engine_transaction_for(
-            user_id=ctx.user_id,
+            user_id=str(person.user_id),
             tenant_id=str(body.tenant_id),
             principal_type="user",
         ) as tx:
-            await db.update_active_tenant(tx, user_id=user_uuid, tenant_id=body.tenant_id)
+            await db.update_active_tenant(tx, user_id=person.user_id, tenant_id=body.tenant_id)
     except db.MembershipRevokedError as exc:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,

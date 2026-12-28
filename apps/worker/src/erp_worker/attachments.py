@@ -70,6 +70,7 @@ def _parts(entity_key: str, name: str) -> tuple[str, str] | None:
     queue="default",
     timeout=600.0,
     retries=1,
+    while_suspended=True,
 )
 async def attachment_cleanup(ctx: HandlerContext) -> dict[str, Any]:
     """Purge expired attachment rows and their storage objects (§20)."""

@@ -46,6 +46,11 @@ function isTurnedAway(caught: unknown): boolean {
   return caught instanceof ApiError && [401, 408, 429].includes(caught.status);
 }
 
+/** Refused before anybody looked at the key: a clear answer, but not about an earlier attempt. */
+function isSuspended(caught: unknown): boolean {
+  return caught instanceof ApiError && caught.isTenantSuspended();
+}
+
 /** The API's word that the key already did something else. */
 function isKeyUsed(caught: unknown): boolean {
   return (
@@ -157,7 +162,7 @@ export class RepeatSafeWrite<Content, Answer> {
     try {
       return await this.send(content, this.key);
     } catch (caught) {
-      if (isKeyUsed(caught)) throw caught;
+      if (isKeyUsed(caught) || isSuspended(caught)) throw caught;
       if (isAnswerGone(caught)) this.erased = true;
       if (isOutcomeUnknown(caught)) this.unanswered.push(content);
       if (isAnswerMissing(caught)) {

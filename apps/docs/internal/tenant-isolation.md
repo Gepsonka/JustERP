@@ -275,6 +275,11 @@ B, the files it hands out included: ZIPs and PDFs are opened.
   id can stand in it. The walk then expects these places to be sent too.
 - **Both sides.** An `Attack` also runs the request with A's own ids, which has
   to do the work: a request refused whoever owns the documents proves nothing.
+- **Suspended companies.** The attack with all of B's ids is sent once more while B
+  is suspended, and so is each job's message: that a company is suspended is nobody
+  else's business. There is nothing to write for this. In a suspended company itself
+  every route answers `403` `tenant_suspended`; `test_tenant_access.py` takes the
+  routes from the app and lists the few that belong to no company.
 - **Service accounts.** A route open to them names the scopes in `account`, and
   is attacked as one too.
 - **Counts and sums.** After a module's attacks a third company makes the same

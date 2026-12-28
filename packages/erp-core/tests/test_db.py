@@ -27,6 +27,7 @@ from erp_core.db import (
     engine_transaction_for_job,
     get_pool,
 )
+from erp_core.errors import TenantSuspendedError
 from erp_core.kernel.audit import current_actor
 from erp_core.testing import create_identity_user, delete_identity_user
 
@@ -538,6 +539,22 @@ async def test_disabled_service_account_is_rejected(seed: SeedState, _pool_teard
             principal_type="service",
         ):
             pytest.fail("disabled service account must not enter the transaction")
+
+
+async def test_no_transaction_starts_in_a_suspended_tenant(
+    seed: SeedState, _pool_teardown: None
+) -> None:
+    """Also for a request that was let in just before."""
+    member = await seed.make_user_tenant()
+    auth_id = await seed.make_service_account(member.tenant_id, enabled=True)
+    await seed.admin.execute(
+        "UPDATE core.tenant SET status = 'suspended' WHERE id = $1", member.tenant_id
+    )
+    with pytest.raises(TenantSuspendedError):
+        async with engine_transaction_for(
+            user_id=str(auth_id), tenant_id=str(member.tenant_id), principal_type="service"
+        ):
+            pytest.fail("nothing may be done in a suspended tenant")
 
 
 async def test_unknown_service_account_is_rejected(seed: SeedState, _pool_teardown: None) -> None:

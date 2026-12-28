@@ -3463,7 +3463,7 @@ Request body: `SwitchTenantRequest`
 | --- | --- |
 | `204` | Active tenant switched. |
 | `401` | Missing or invalid token. |
-| `403` | Not a member of the requested tenant. |
+| `403` | Not a member of the requested tenant, or it is suspended. |
 | `422` | Request body is not a valid tenant id. |
 
 ## `/api/v1/session/tenants`
