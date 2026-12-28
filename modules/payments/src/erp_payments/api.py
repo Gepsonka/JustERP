@@ -171,10 +171,12 @@ class ImportResponse(BaseModel):
     created: bool
     line_count: int
     lines_with_payment: int = Field(
-        description="If the file was imported before: lines that keep it from being replaced"
+        default=0,
+        description="If the file was imported before: lines that keep it from being replaced",
     )
     read_as: list[ReadValue] = Field(
-        description="The first date and the first amount that depend on how the file writes them"
+        default=[],
+        description="The first date and the first amount that depend on how the file writes them",
     )
 
 

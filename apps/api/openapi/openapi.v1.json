@@ -2674,11 +2674,13 @@
             "type": "integer"
           },
           "lines_with_payment": {
+            "default": 0,
             "description": "If the file was imported before: lines that keep it from being replaced",
             "title": "Lines With Payment",
             "type": "integer"
           },
           "read_as": {
+            "default": [],
             "description": "The first date and the first amount that depend on how the file writes them",
             "items": {
               "$ref": "#/components/schemas/ReadValue"
@@ -2695,9 +2697,7 @@
         "required": [
           "statement",
           "created",
-          "line_count",
-          "lines_with_payment",
-          "read_as"
+          "line_count"
         ],
         "title": "ImportResponse",
         "type": "object"
