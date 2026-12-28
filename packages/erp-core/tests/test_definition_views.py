@@ -292,6 +292,8 @@ def test_only_an_entity_of_a_neighbour_has_fields(tmp_path: Path) -> None:
             "layout/0/section/colums: unknown opt",
         ),
         ({"layout": [{"section": {}}]}, "layout/0/section/id: is missing"),
+        # The web app looks for fields beside the section only, so these were never shown.
+        ({"layout": [{"section": {"id": "a", "children": []}}]}, "section/children: is not poss"),
         ({"layout": [{"section": {"id": "a"}, "children": [{"tab": {"id": "b"}}]}]}, "children/0"),
         ({"layout": [{"section": {"id": "a"}}, {"section": {"id": "a"}}]}, "layout/1: the id 'a'"),
         ({"module": "shop"}, "module: "),

@@ -406,10 +406,18 @@ def test_load_accepts_table_field_with_target(tmp_path: Path) -> None:
     [
         ("lines", "{ id: c, field: item_code, width: 220 }", None),
         ("lines", "{ id: c, field: item_cod }", "'item_cod' below 'lines': 'testmod.Line' has no"),
-        ("lines", "{ id: c }", "None below 'lines': 'testmod.Line' has no such field"),
-        ("lines", "{ id: c, field: item_code, width: '220' }", "'width' must be .* not '220'"),
-        ("lines", "{ id: c, field: item_code, width: 0 }", "'width' must be .* not 0"),
-        ("lines", "{ id: c, field: item_code, width: true }", "'width' must be .* not True"),
+        ("lines", "{ id: c }", "column/field: is missing"),
+        (
+            "lines",
+            "{ id: c, field: item_code, width: '220' }",
+            "width: must be a valid number, got '220'",
+        ),
+        ("lines", "{ id: c, field: item_code, width: 0 }", "width: must be greater than 0, got 0"),
+        (
+            "lines",
+            "{ id: c, field: item_code, width: true }",
+            "width: must be a valid number, got True",
+        ),
         ("title", "{ id: c, field: item_code }", "'title' is no table field of 'testmod.Order'"),
         ("line", "{ id: c, field: item_code }", "'line' is no table field of 'testmod.Order'"),
     ],
