@@ -8,6 +8,7 @@
  * with an error boundary whose fallback names the failure ("Could not
  * load this part of the app.") and whose Retry re-imports.
  */
+import { isDevBuild } from "@justerp/engine";
 import * as React from "react";
 import { ErrorBoundary, isChunkLoadError } from "./error-boundary.js";
 import { Button } from "./ui/button.js";
@@ -32,17 +33,13 @@ export interface LazyWithRetryOptions {
  * re-imports instead of replaying a cached rejection.
  */
 function devChunkFailureArmed(): boolean {
-  try {
-    if (!import.meta.env.DEV || typeof window === "undefined") return false;
-    return new URLSearchParams(window.location.search).has("throwChunk");
-  } catch {
-    return false;
-  }
+  if (!isDevBuild() || typeof window === "undefined") return false;
+  return new URLSearchParams(window.location.search).has("throwChunk");
 }
 
 function recordChunkAttempt(): void {
   try {
-    if (!import.meta.env.DEV || typeof window === "undefined") return;
+    if (!isDevBuild() || typeof window === "undefined") return;
     const scope = window as unknown as Record<string, unknown>;
     const previous = scope.__JUSTERP_CHUNK_ATTEMPTS__;
     scope.__JUSTERP_CHUNK_ATTEMPTS__ = (typeof previous === "number" ? previous : 0) + 1;

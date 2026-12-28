@@ -1,5 +1,6 @@
 import type { Document, EntityMeta } from "@justerp/engine";
 import { describe, expect, it } from "vitest";
+import { ModuleWrites } from "./moduleWrites.js";
 import { documentValues, submitPayload } from "./useDocumentActions.js";
 
 const meta = {
@@ -99,6 +100,35 @@ describe("submitPayload", () => {
       expect(submitPayload(entity, { f: empty }, {})).toEqual({});
     }
     expect(submitPayload(entity, filled, filled)).toHaveProperty("f");
+  });
+
+  it("sends null for what a widget filled in and the person emptied", () => {
+    const entity = entityWith("data");
+    const writes = new ModuleWrites();
+    writes.written("f", null);
+    expect(submitPayload(entity, { f: null }, {}, writes)).toEqual({});
+    writes.written("f", "TAX-1");
+    writes.edited("f");
+    expect(submitPayload(entity, { f: "" }, {}, writes)).toEqual({ f: null });
+    writes.forget(new Set(["f"]));
+    expect(submitPayload(entity, { f: "" }, {}, writes)).toEqual({ f: null });
+    writes.forget();
+    expect(submitPayload(entity, { f: "" }, {}, writes)).toEqual({});
+  });
+
+  it("leaves a field out while its value is still to come", () => {
+    const entity = entityWith("data");
+    const before = { f: "old" };
+    const writes = new ModuleWrites();
+    writes.written("f", null, true);
+    expect(submitPayload(entity, { f: null }, before, writes)).toEqual({});
+    writes.written("f", null);
+    expect(submitPayload(entity, { f: null }, before, writes)).toEqual({ f: null });
+    writes.written("f", null, true);
+    writes.edited("f");
+    expect(submitPayload(entity, { f: "typed" }, before, writes)).toEqual({ f: "typed" });
+    // Typed and cleared again: not left out, or a new document would get the late value.
+    expect(submitPayload(entity, { f: "" }, {}, writes)).toEqual({ f: null });
   });
 
   it("keeps values that only look empty", () => {

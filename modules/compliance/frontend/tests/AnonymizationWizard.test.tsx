@@ -152,7 +152,9 @@ describe("AnonymizationWizard", () => {
     fireEvent.click(
       screen.getByRole("button", { name: /^(Execute anonymization|Anonimizálás végrehajtása)$/ }),
     );
-    expect(await screen.findByRole("alertdialog")).toHaveTextContent(count);
+    const dialog = await screen.findByRole("alertdialog");
+    expect(dialog).toHaveTextContent(count);
+    expect(dialog).toHaveTextContent(off);
     fireEvent.click(screen.getByRole("button", { name: confirm }));
     const result = await screen.findByRole("region", {
       name: /^(Anonymization result|Anonimizálás eredménye)$/,

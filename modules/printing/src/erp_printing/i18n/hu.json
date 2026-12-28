@@ -82,6 +82,7 @@
   "printing.document.gross_amount": "Bruttó összeg",
   "printing.document.item": "Megnevezés",
   "printing.document.line_amount": "Nettó összeg",
+  "printing.document.net_total": "Nettó összesen",
   "printing.document.notes": "Megjegyzés",
   "printing.document.page_of": "{page}. oldal, összesen {pages}",
   "printing.document.printed_at": "Nyomtatva",

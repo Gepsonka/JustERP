@@ -6,9 +6,11 @@ as Invoicing offers. The Invoicing suite has the same with real invoices.
 
 from __future__ import annotations
 
+import asyncio
 import json
 import uuid
 from collections.abc import AsyncIterator, Callable, Collection
+from contextlib import asynccontextmanager
 from datetime import date
 from types import SimpleNamespace
 from typing import Any, ClassVar
@@ -18,8 +20,12 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
-from erp_compliance import anonymize, copies
+from erp_compliance import anonymize, copies, kept, linked
 from erp_compliance import jobs as compliance_jobs
+from erp_core.db import NoFreeConnectionError
+from erp_core.testing.database_proxy import database_proxy
+from erp_worker.database import DatabaseAwayError, open_pool
+from erp_worker.runner import DetachedContext
 
 pytestmark = pytest.mark.db
 
@@ -33,6 +39,7 @@ class _Copies:
     """Every submitted person is kept; notes name a person in a second way too."""
 
     links: ClassVar = {PERSON: ((NOTE, "person"),)}
+    identifying: ClassVar = {PERSON: ("full_name",)}
     reason = "t71.reason"
 
     async def issued(
@@ -151,8 +158,15 @@ async def _state(world: dict[str, Any], person_id: UUID) -> dict[str, Any]:
 
 async def _daily_job(world: dict[str, Any], monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     monkeypatch.setattr("erp_core.storage.get_s3_client", lambda settings: world["files"])
+    admin = world["admin"]
+
+    @asynccontextmanager
+    async def transaction() -> AsyncIterator[Any]:
+        async with admin.transaction():
+            yield SimpleNamespace(connection=admin, tenant_id=str(world["tenant_id"]))
+
     return await compliance_jobs.erase_kept_records(
-        SimpleNamespace(connection=world["admin"], tenant_id=str(world["tenant_id"]))
+        SimpleNamespace(transaction=transaction, tenant_id=str(world["tenant_id"]))
     )
 
 
@@ -299,3 +313,225 @@ async def test_one_failing_run_does_not_hold_up_the_others(
     monkeypatch.setattr(anonymize, "erase", real)
     assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
     assert (await _state(world, first))["email"] is None
+
+
+async def test_a_record_that_always_fails_holds_up_no_other(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    people = sorted([await _person(world, f"PRS-{n}") for n in range(5)])
+    broken = people[2]
+    run = await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    monkeypatch.setattr(kept, "PORTION", 2)
+    real, portions = anonymize.erase, []
+
+    async def breaks_for_one(engine: Any, run_id: Any, due: Any, *args: Any, **kw: Any) -> Any:
+        portions.append(len(due[PERSON]))
+        if broken in due[PERSON]:
+            raise RuntimeError("now@example.com is broken")
+        return await real(engine, run_id, due, *args, **kw)
+
+    async def still_there() -> list[UUID]:
+        return [
+            person
+            for person in people
+            if (await _state(world, person))["email"] == "now@example.com"
+        ]
+
+    monkeypatch.setattr(anonymize, "erase", breaks_for_one)
+    assert await _daily_job(world, monkeypatch) == {"records_erased": 4, "runs_failed": 1}
+    # The halves of the second portion come after the third.
+    assert portions == [2, 2, 1, 1, 1]
+    assert await still_there() == [broken]
+    path = f"/api/v1/compliance/anonymizations/{run['preview']['id']}"
+    waiting = (await request(world["app"], "GET", path)).json()["result"]
+    assert waiting["kept_rows"] == 1
+    assert f"{PERSON} {broken} of run {run['preview']['id']} stays" in caplog.text
+    assert "RuntimeError" in caplog.text
+    assert "example.com" not in caplog.text
+
+    monkeypatch.setattr(anonymize, "erase", real)
+    assert await _daily_job(world, monkeypatch) == {"records_erased": 1, "runs_failed": 0}
+    assert await still_there() == []
+    done = (await request(world["app"], "GET", path)).json()["result"]
+    assert done["kept_rows"] == 0
+    assert len(done["erased_later"][PERSON]) == 5
+
+
+@pytest.mark.parametrize("kind", ["entity", "document"])
+async def test_a_record_that_the_run_emptied_and_was_issued_later_is_somebody_elses(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    kind: str,
+) -> None:
+    """Nothing in such a run names a person, so only the ids of the kept records count."""
+    kept_person = await _person(world, "PRS-1")
+    draft = await _person(world, "PRS-2", issued=False)
+    for person in (kept_person, draft):
+        about = {} if kind == "entity" else {"document_id": str(person)}
+        await _run(world, kind=kind, **about)
+    await world["admin"].execute(
+        "UPDATE t71.person SET email = 'otto@example.com', docstatus = 1 WHERE id = $1", draft
+    )
+
+    day(date(2031, 1, 1))
+    erased = (await _daily_job(world, monkeypatch))["records_erased"]
+
+    assert (await _state(world, kept_person))["email"] is None
+    assert (await _state(world, draft))["email"] == "otto@example.com"
+    # Both runs on the record type kept the first person.
+    assert erased == (2 if kind == "entity" else 1)
+
+
+@pytest.mark.parametrize(
+    ("during", "trouble"),
+    [("plan", "cut"), ("plan", "fill"), ("erase_part", "cut"), ("erase_part", "fill")],
+)
+async def test_a_lost_database_ends_the_job_and_blames_no_record(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    during: str,
+    trouble: str,
+) -> None:
+    """With the worker's own context: it takes this as no failed attempt, and tries again."""
+    for n in range(8):
+        await _person(world, f"PRS-{n}")
+    await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    monkeypatch.setattr(kept, "PORTION", 4)
+    monkeypatch.setattr("erp_core.storage.get_s3_client", lambda settings: world["files"])
+    real, calls = getattr(kept, during), []
+
+    async with (
+        database_proxy(ADMIN_DSN) as proxy,
+        open_pool(proxy.dsn, max_size=1) as pool,
+    ):
+
+        async def loses_it(*args: Any) -> Any:
+            calls.append(args)
+            getattr(proxy, trouble)()
+            return await real(*args)
+
+        monkeypatch.setattr(kept, during, loses_it)
+        context = DetachedContext(tenant_id=world["tenant_id"], event_id=None, engine_pool=pool)
+        with pytest.raises(DatabaseAwayError):
+            await compliance_jobs.erase_kept_records(context)
+        assert len(calls) == 1
+
+        monkeypatch.setattr(kept, during, real)
+        await proxy.open()
+        done = await compliance_jobs.erase_kept_records(context)
+    assert done == {"records_erased": 8, "runs_failed": 0}
+
+
+@pytest.mark.parametrize("transaction", [2, 3])
+async def test_no_free_connection_ends_the_job(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    caplog: pytest.LogCaptureFixture,
+    transaction: int,
+) -> None:
+    """The second transaction looks for what is due, the third erases it."""
+    await _person(world, "PRS-1")
+    await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    asked = []
+
+    @asynccontextmanager
+    async def few() -> AsyncIterator[Any]:
+        asked.append(1)
+        if len(asked) == transaction:
+            raise NoFreeConnectionError("no database connection within 30s")
+        async with world["admin"].transaction():
+            yield SimpleNamespace(connection=world["admin"], tenant_id=str(world["tenant_id"]))
+
+    with pytest.raises(NoFreeConnectionError):
+        await compliance_jobs.erase_kept_records(
+            SimpleNamespace(transaction=few, tenant_id=str(world["tenant_id"]))
+        )
+    assert len(asked) == transaction
+    assert "for now" not in caplog.text  # no record is blamed
+
+
+@pytest.mark.parametrize(
+    ("value", "says_whose"),
+    [
+        *((value, True) for value in ("Eva", "12345678-1-42", "Új u. 1", "Иванов", "王伟", "No")),
+        *((value, False) for value in (None, "", "  ", "-", " - . ", "0", "000-00", "xxx")),
+        *((value, False) for value in ("N/A", "n. a.", "None", "UNKNOWN", "nincs", "Nincs adat")),
+        *((value, False) for value in ("ismeretlen", "Nem ismert", "[redacted]")),
+    ],
+)
+def test_what_only_fills_a_field_says_nothing(value: str | None, says_whose: bool) -> None:
+    assert linked.tells(value) is says_whose
+
+
+async def test_two_jobs_at_once_erase_and_count_each_record_once(
+    world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    for n in range(3):
+        await _person(world, f"PRS-{n}")
+    await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    real, both = kept.plan, asyncio.Barrier(2)
+
+    async def plan_together(*args: Any) -> kept.Plan:
+        planned = await real(*args)
+        await both.wait()
+        return planned
+
+    monkeypatch.setattr(kept, "plan", plan_together)
+    second = await asyncpg.connect(ADMIN_DSN)
+    try:
+        outcomes = await asyncio.gather(
+            _daily_job(world, monkeypatch),
+            _daily_job(world | {"admin": second}, monkeypatch),
+        )
+    finally:
+        await second.close()
+
+    assert sorted(outcome["records_erased"] for outcome in outcomes) == [0, 3]
+    assert [outcome["runs_failed"] for outcome in outcomes] == [0, 0]
+    assert (
+        await world["admin"].fetchval(
+            "SELECT sum(rows_affected) FROM compliance.anonymization_log WHERE tenant_id = $1",
+            world["tenant_id"],
+        )
+        == 6
+    )
+
+
+async def test_an_error_while_looking_for_what_is_due_is_logged_without_its_text(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    await _person(world, "PRS-1")
+    run = await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+
+    async def breaks(*args: Any) -> Any:
+        raise RuntimeError("now@example.com is broken")
+
+    monkeypatch.setattr(kept, "plan", breaks)
+    assert await _daily_job(world, monkeypatch) == {"records_erased": 0, "runs_failed": 1}
+    assert run["preview"]["id"] in caplog.text
+    assert "example.com" not in caplog.text
+
+
+async def test_the_job_starts_no_portion_when_the_time_is_up(
+    world: dict[str, Any], day: Callable[[date], None], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    person = await _person(world, "PRS-1")
+    await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    monkeypatch.setattr(compliance_jobs, "ERASE_TIMEOUT", 0.0)
+
+    assert await _daily_job(world, monkeypatch) == {"records_erased": 0, "runs_failed": 0}
+    assert (await _state(world, person))["email"] == "now@example.com"

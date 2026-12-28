@@ -23,6 +23,7 @@ __all__ = [
     "Kept",
     "PersonalCopies",
     "copy_links",
+    "identifying_fields",
     "issued_records",
     "kept_records",
     "modules_off",
@@ -61,6 +62,9 @@ class PersonalCopies(Protocol):
     #: By record type of the person: the types with copies, and the field that
     #: holds the id of the person's record there.
     links: Mapping[str, Collection[tuple[str, str]]]
+    #: By record type with copies: the text fields that tell whose copy it is, such
+    #: as the name. Not the city: many people share it.
+    identifying: Mapping[str, Collection[str]]
     #: Message key that says why issued records are kept.
     reason: str
 
@@ -107,6 +111,15 @@ async def copy_links(engine: Any, entity_key: str) -> list[tuple[str, str]]:
     return [
         link for provider in await _providers(engine) for link in provider.links.get(entity_key, ())
     ]
+
+
+async def identifying_fields(engine: Any, entity_key: str) -> set[str]:
+    """The fields of a copy that tell whose it is."""
+    return {
+        field
+        for provider in await _providers(engine)
+        for field in provider.identifying.get(entity_key, ())
+    }
 
 
 async def issued_records(
