@@ -20,8 +20,12 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from compliance_testkit import ADMIN_DSN, FakeS3, app_for, request, storage_key_for
-from erp_compliance import anonymize, copies, kept
+from erp_compliance import anonymize, copies, kept, linked
 from erp_compliance import jobs as compliance_jobs
+from erp_core.db import NoFreeConnectionError
+from erp_core.testing.database_proxy import database_proxy
+from erp_worker.database import DatabaseAwayError, open_pool
+from erp_worker.runner import DetachedContext
 
 pytestmark = pytest.mark.db
 
@@ -331,6 +335,90 @@ async def test_a_record_that_the_run_emptied_and_was_issued_later_is_somebody_el
     assert (await _state(world, draft))["email"] == "otto@example.com"
     # Both runs on the record type kept the first person.
     assert erased == (2 if kind == "entity" else 1)
+
+
+@pytest.mark.parametrize(
+    ("during", "trouble"),
+    [("plan", "cut"), ("plan", "fill"), ("erase_part", "cut"), ("erase_part", "fill")],
+)
+async def test_a_lost_database_ends_the_job_and_blames_no_record(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    monkeypatch: pytest.MonkeyPatch,
+    during: str,
+    trouble: str,
+) -> None:
+    """With the worker's own context: it takes this as no failed attempt, and tries again."""
+    for n in range(8):
+        await _person(world, f"PRS-{n}")
+    await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    monkeypatch.setattr(kept, "PORTION", 4)
+    monkeypatch.setattr("erp_core.storage.get_s3_client", lambda settings: world["files"])
+    real, calls = getattr(kept, during), []
+
+    async with (
+        database_proxy(ADMIN_DSN) as proxy,
+        open_pool(proxy.dsn, max_size=1) as pool,
+    ):
+
+        async def loses_it(*args: Any) -> Any:
+            calls.append(args)
+            getattr(proxy, trouble)()
+            return await real(*args)
+
+        monkeypatch.setattr(kept, during, loses_it)
+        context = DetachedContext(tenant_id=world["tenant_id"], event_id=None, engine_pool=pool)
+        with pytest.raises(DatabaseAwayError):
+            await compliance_jobs.erase_kept_records(context)
+        assert len(calls) == 1
+
+        monkeypatch.setattr(kept, during, real)
+        await proxy.open()
+        done = await compliance_jobs.erase_kept_records(context)
+    assert done == {"records_erased": 8, "runs_failed": 0}
+
+
+@pytest.mark.parametrize("transaction", [2, 3])
+async def test_no_free_connection_ends_the_job(
+    world: dict[str, Any],
+    day: Callable[[date], None],
+    caplog: pytest.LogCaptureFixture,
+    transaction: int,
+) -> None:
+    """The second transaction looks for what is due, the third erases it."""
+    await _person(world, "PRS-1")
+    await _run(world, kind="entity")
+    day(date(2031, 1, 1))
+    asked = []
+
+    @asynccontextmanager
+    async def few() -> AsyncIterator[Any]:
+        asked.append(1)
+        if len(asked) == transaction:
+            raise NoFreeConnectionError("no database connection within 30s")
+        async with world["admin"].transaction():
+            yield SimpleNamespace(connection=world["admin"], tenant_id=str(world["tenant_id"]))
+
+    with pytest.raises(NoFreeConnectionError):
+        await compliance_jobs.erase_kept_records(
+            SimpleNamespace(transaction=few, tenant_id=str(world["tenant_id"]))
+        )
+    assert len(asked) == transaction
+    assert "for now" not in caplog.text  # no record is blamed
+
+
+@pytest.mark.parametrize(
+    ("value", "says_whose"),
+    [
+        *((value, True) for value in ("Eva", "12345678-1-42", "Új u. 1", "Иванов", "王伟", "No")),
+        *((value, False) for value in (None, "", "  ", "-", " - . ", "0", "000-00", "xxx")),
+        *((value, False) for value in ("N/A", "n. a.", "None", "UNKNOWN", "nincs", "Nincs adat")),
+        *((value, False) for value in ("ismeretlen", "Nem ismert", "[redacted]")),
+    ],
+)
+def test_what_only_fills_a_field_says_nothing(value: str | None, says_whose: bool) -> None:
+    assert linked.tells(value) is says_whose
 
 
 async def test_two_jobs_at_once_erase_and_count_each_record_once(

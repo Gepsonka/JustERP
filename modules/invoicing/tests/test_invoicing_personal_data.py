@@ -618,6 +618,31 @@ async def _unfinished(tenant_id: UUID) -> int:
         await admin.close()
 
 
+@pytest.mark.parametrize("filler", ["  ", "-", "N/A", "nincs"])
+async def test_a_draft_is_not_taken_for_a_filler_in_common(
+    world: dict[str, Any], filler: str
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    fillers = {"tax_number": filler, "party_address_line1": filler}
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    admin = await connect_admin()
+    try:
+        await admin.execute(
+            "UPDATE invoicing.sales_invoice SET tax_number = $2, party_address_line1 = $2"
+            " WHERE id = $1",
+            UUID(old["id"]),
+            filler,
+        )
+    finally:
+        await admin.close()
+    await _anonymize(app, CUSTOMER, customer["id"])
+    draft = await _invoice(app, customer | {"customer_name": "Nora New"}, **fillers)
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert (await _get(app, SALES, draft["id"]))["customer"] == "Nora New"
+
+
 async def test_the_job_is_done_with_a_run_once_no_draft_shows_the_person(
     world: dict[str, Any],
 ) -> None:
