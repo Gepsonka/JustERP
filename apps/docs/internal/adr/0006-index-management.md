@@ -568,7 +568,8 @@ Three things that Postgres does and the query avoids:
   beside "status not in Active, Lead" made it expect 61 rows instead of thousands, and depending on
   the sample of `ANALYZE` it read the whole table (up to 2,639 pages of 50,000 customers instead of
   40). So parts made from the filter replace it (`Reached.filtered`). A condition of the role's rule
-  stays beside its parts all the same: who sees what is not worth the risk.
+  stays beside its parts all the same: who sees what is not worth the risk. With such a rule
+  9 of 48 loads read 203 to 557 pages of 50,000 customers instead of 40, in under 20 ms.
 
 **Not solved:** two conditions share one index. Own documents with a rare status read
 all documents of the owner or of the status, whichever is fewer, and rare
