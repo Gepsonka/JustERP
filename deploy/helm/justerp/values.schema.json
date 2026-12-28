@@ -141,6 +141,14 @@
       "type": "string",
       "enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]
     },
+    "childProcesses": {
+      "type": "integer",
+      "minimum": 1
+    },
+    "printingPdfMemoryMb": {
+      "type": "integer",
+      "minimum": 256
+    },
     "workerPools": {
       "type": "array",
       "minItems": 1,

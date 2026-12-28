@@ -14,6 +14,8 @@ semantics:
   seconds forward, so a message reappears if its consumer dies before
   archiving it. The lease runs on the wall clock (``clock_timestamp()``),
   not the transaction time, so it expires even inside a long transaction;
+- :func:`claim_in_turn` claims the one message whose turn it is, for a queue
+  that shares its places between the tenants;
 - :func:`extend` renews the lease of a claimed message and tells whether the
   claim still holds;
 - :func:`holds` tells whether a message is still there;
@@ -39,12 +41,13 @@ from __future__ import annotations
 
 import json
 import re
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Collection, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import cache
 from typing import Any, Final
+from uuid import UUID
 
 import asyncpg
 from sqlalchemy.dialects import postgresql
@@ -62,6 +65,7 @@ __all__ = [
     "QueueError",
     "QueueMessage",
     "archive",
+    "claim_in_turn",
     "create_queue",
     "delete",
     "extend",
@@ -80,6 +84,8 @@ _NAME: Final = re.compile(r"[a-zA-Z_][a-zA-Z0-9_]*")
 
 #: The registry of known queues.
 QUEUES: Final = kernel_table("queue.queues")
+#: Which tenant had a place when (:func:`claim_in_turn`).
+TURNS: Final = kernel_table("queue.turns")
 
 _DIALECT: Final = postgresql.asyncpg.dialect()  # type: ignore[no-untyped-call]
 
@@ -233,6 +239,81 @@ async def read(connection: Any, queue: str, *, vt: int, qty: int) -> list[QueueM
             op="update",
         )
     return sorted((QueueMessage.from_row(row) for row in rows), key=lambda m: m.msg_id)
+
+
+async def claim_in_turn(
+    connection: Any, queue: str, *, vt: int, skip: Collection[str] = ()
+) -> QueueMessage | None:
+    """Claim the one job of ``queue`` whose turn it is, for ``vt`` seconds.
+
+    For a queue that runs several jobs at once. A job is passed over while
+
+    - its handler is in ``skip``, because the caller has no place for it;
+    - another job of the same tenant and handler is running, in any process.
+
+    Among the others a tenant with nothing running comes first, then the one
+    whose last turn is longest ago, then the oldest message.
+
+    All of that is in the tables, so it holds between workers and after a crash.
+    A message is running while its lease lasts, so claim only what starts at
+    once. Workers claim one after the other, by locking the queue's row; without
+    that, two could start jobs of one tenant in the same moment.
+    """
+    _allowed(connection, "read")
+    messages, _ = _tables(_checked(queue))
+    with _known(queue):
+        async with connection.transaction():
+            await connection.execute(
+                "SELECT 1 FROM queue.queues WHERE name = $1 FOR NO KEY UPDATE", queue
+            )
+            rows = await raw_write(
+                connection,
+                messages,
+                "WITH running AS ("  # noqa: S608 quoted name of a checked queue
+                " SELECT message->>'tenant_id' AS tenant, message->>'handler' AS handler"
+                f" FROM {messages.qualified} WHERE read_ct > 0 AND vt > clock_timestamp()),"
+                " waiting AS ("
+                " SELECT msg_id, message->>'tenant_id' AS tenant, message->>'handler' AS handler"
+                f" FROM {messages.qualified} WHERE vt <= clock_timestamp()),"
+                " claimed AS ("
+                " SELECT w.msg_id FROM waiting AS w"
+                " LEFT JOIN queue.turns AS t ON t.queue = $1 AND t.tenant_id::text = w.tenant"
+                " WHERE coalesce(w.handler, '') <> ALL($2::text[])"
+                " AND NOT EXISTS (SELECT 1 FROM running AS r"
+                " WHERE r.tenant = w.tenant AND r.handler = w.handler)"
+                " ORDER BY EXISTS (SELECT 1 FROM running AS r WHERE r.tenant = w.tenant),"
+                " t.started_at NULLS FIRST, w.msg_id LIMIT 1)"
+                f" UPDATE {messages.qualified} AS q"
+                " SET vt = clock_timestamp() + make_interval(secs => $3::double precision),"
+                " read_ct = q.read_ct + 1"
+                " FROM claimed WHERE q.msg_id = claimed.msg_id AND q.vt <= clock_timestamp()"
+                " RETURNING q.msg_id, q.read_ct, q.enqueued_at, q.vt, q.message",
+                queue,
+                list(skip),
+                float(vt),
+                op="update",
+            )
+            if not rows:
+                return None
+            message = QueueMessage.from_row(rows[0])
+            tenant_id = _tenant_of(message)
+            if tenant_id is not None:
+                await upsert(
+                    connection,
+                    TURNS,
+                    {"queue": queue, "started_at": message.vt - timedelta(seconds=vt)},
+                    conflict=["queue"],
+                    update=["started_at"],
+                    tenant_id=tenant_id,
+                )
+            return message
+
+
+def _tenant_of(message: QueueMessage) -> UUID | None:
+    try:
+        return UUID(json.loads(message.message or "")["tenant_id"])
+    except (AttributeError, KeyError, TypeError, ValueError):
+        return None  # malformed: the consumer archives it
 
 
 async def extend(connection: Any, queue: str, message: QueueMessage, *, vt: int) -> bool:

@@ -61,6 +61,7 @@ from collections.abc import (
     AsyncIterator,
     Awaitable,
     Callable,
+    Collection,
     Coroutine,
     Iterable,
     Mapping,
@@ -77,6 +78,7 @@ if TYPE_CHECKING:
 
 import asyncpg
 from erp_core import queue as job_queue
+from erp_core.child_process import child_places
 from erp_core.data import NOW, TenantConnection, insert, update, upsert
 from erp_core.data.connection import REFUSAL_SECONDS
 from erp_core.db import (
@@ -104,7 +106,12 @@ from erp_core.tables import DEAD_LETTERS
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_worker.places import Places, run_in_places
+
 logger = logging.getLogger(__name__)
+
+#: The queue of slow jobs, several of which run at once.
+LONG_QUEUE: Final = "long"
 
 #: How long a claimed message stays invisible to other workers. The lease is
 #: renewed while its handlers run, so this is how soon the message of a dead
@@ -155,6 +162,8 @@ class HandlerContext:
     tenant_id: UUID
     event_id: UUID | None
     connection: asyncpg.Connection
+    #: How many attempts at this event or job have failed.
+    attempts: int = 0
 
     @property
     def features(self) -> FeaturesView:
@@ -549,7 +558,10 @@ async def run_event_handler(
 
     async def _invoke(tx: EngineTransaction, event: WorkerEvent) -> None:
         ctx = HandlerContext(
-            tenant_id=event.tenant_id, event_id=event.event_id, connection=tx.connection
+            tenant_id=event.tenant_id,
+            event_id=event.event_id,
+            connection=tx.connection,
+            attempts=event.attempts,
         )
         await _run_handler(
             fn(event, ctx),
@@ -686,7 +698,12 @@ async def run_job_handler(
                 return HandlerOutcome(
                     disposition="skipped_done" if claim == "done" else "skipped_inflight"
                 )
-        ctx = HandlerContext(tenant_id=tenant_id, event_id=event_id, connection=tx.connection)
+        ctx = HandlerContext(
+            tenant_id=tenant_id,
+            event_id=event_id,
+            connection=tx.connection,
+            attempts=attempts_made,
+        )
         await _run_handler(
             fn(ctx, *args, **kwargs),
             timeout_seconds,
@@ -1210,6 +1227,42 @@ async def consume_queue(
                 await asyncio.wait_for(stop_event.wait(), timeout=1.0)
 
 
+async def consume_in_places(
+    worker_pool: asyncpg.Pool,
+    engine_pool: asyncpg.Pool,
+    *,
+    queue: str,
+    jobs: JobRegistry,
+    number: int,
+    visibility_timeout_seconds: int = VISIBILITY_TIMEOUT_SECONDS,
+    stop_event: asyncio.Event,
+) -> None:
+    """Consume ``queue`` like :func:`consume_queue`, several jobs at once (:mod:`.places`)."""
+
+    async def claim(skip: Collection[str]) -> job_queue.QueueMessage | None:
+        async with worker_pool.acquire() as connection:
+            return await job_queue.claim_in_turn(
+                connection, queue, vt=visibility_timeout_seconds, skip=skip
+            )
+
+    async def run(message: job_queue.QueueMessage) -> None:
+        async with _queue_connection(
+            worker_pool, lease_seconds=visibility_timeout_seconds
+        ) as connection:
+            await _consume_batch(
+                connection,
+                engine_pool,
+                [message],
+                queue=queue,
+                handlers=EventHandlerRegistry(),
+                jobs=jobs,
+                lease_seconds=visibility_timeout_seconds,
+                stop_event=stop_event,
+            )
+
+    await run_in_places(Places(jobs, queue, number), claim=claim, run=run, stop_event=stop_event)
+
+
 async def _consume_batch(
     connection: QueueConnection,
     engine_pool: asyncpg.Pool,
@@ -1291,8 +1344,10 @@ async def run_forever_runner(
 
     Separate pools per queue (``ARCHITECTURE.md`` §13.3): a slow ``long``
     job cannot starve ``events``. Handler transactions share one engine
-    pool regardless of queue. ``watch`` sees every consumer task, so a crash
-    is reported even while another consumer's handler keeps the group open.
+    pool regardless of queue, with a connection more for each place of the
+    ``long`` queue, the only one that runs several jobs at once. ``watch``
+    sees every consumer task, so a crash is reported even while another
+    consumer's handler keeps the group open.
     """
     from erp_core.events import get_event_handlers
     from erp_core.jobs import get_jobs
@@ -1301,12 +1356,14 @@ async def run_forever_runner(
     resolved_handlers = handlers if handlers is not None else get_event_handlers()
     resolved_jobs = jobs if jobs is not None else get_jobs()
     dsn = resolved.database_url.get_secret_value()
+    places = child_places()
+    in_places = places if LONG_QUEUE in resolved.queues else 0
     # Handler transactions get their own pool, so a busy queue's consumers
     # never starve the jobs of a connection (one role, two pools).
     engine_pool = await asyncpg.create_pool(
         dsn,
         min_size=1,
-        max_size=resolved.pool_max_size,
+        max_size=resolved.pool_max_size + in_places,
         statement_cache_size=0,
         connection_class=CheckedConnection,
     )
@@ -1320,15 +1377,26 @@ async def run_forever_runner(
             queue_pools[queue] = await asyncpg.create_pool(
                 dsn,
                 min_size=1,
-                max_size=resolved.pool_max_size,
+                # On ``long`` each job holds one, and so does looking for the next.
+                max_size=resolved.pool_max_size + (in_places if queue == LONG_QUEUE else 0),
                 statement_cache_size=0,
                 connection_class=CheckedConnection,
             )
         logger.info("job runner started", extra={"queues": resolved.queues})
         async with asyncio.TaskGroup() as group:
             for queue, pool in queue_pools.items():
-                consumer = group.create_task(
-                    consume_queue(
+                if queue == LONG_QUEUE:
+                    consume = consume_in_places(
+                        pool,
+                        engine_pool,
+                        queue=queue,
+                        jobs=resolved_jobs,
+                        number=places,
+                        visibility_timeout_seconds=resolved.visibility_timeout_seconds,
+                        stop_event=stop_event,
+                    )
+                else:
+                    consume = consume_queue(
                         pool,
                         engine_pool,
                         queue=queue,
@@ -1337,9 +1405,8 @@ async def run_forever_runner(
                         batch_size=resolved.message_batch_size,
                         visibility_timeout_seconds=resolved.visibility_timeout_seconds,
                         stop_event=stop_event,
-                    ),
-                    name=f"consumer-{queue}",
-                )
+                    )
+                consumer = group.create_task(consume, name=f"consumer-{queue}")
                 watch(consumer)
     finally:
         for pool in queue_pools.values():

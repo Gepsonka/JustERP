@@ -34,7 +34,7 @@ import jsonschema
 from erp_core import errors
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.modules.registration import Module
-from erp_core.sdk import EngineRegistries, get_engine_registries
+from erp_core.sdk import EngineHandle, EngineRegistries, get_engine_registries
 from erp_core.sdk.http import require_rate_limit
 from fastapi import Depends, Query, Request
 from fastapi.responses import JSONResponse
@@ -191,6 +191,8 @@ async def plan_config(
     request: Request,
     ctx: CurrentContext,
     tx: TransactionContext,
+    registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
+    *,
     force: Annotated[bool, Query(description="Overwrite conflicted items")] = False,
     prune: Annotated[bool, Query(description="Report deletions as applying")] = False,
 ) -> JSONResponse:
@@ -203,6 +205,7 @@ async def plan_config(
         desired=desired,
         force=force,
         prune=prune,
+        caller=EngineHandle.for_request(ctx, tx, registries),
     )
     return JSONResponse(content=_plan_to_json(plan))
 
@@ -221,19 +224,22 @@ async def apply_config(
     tx: TransactionContext,
     # An apply writes like the resource API: the modules' write guards and the
     # services they ask must be registered, even on the first request (#443).
-    _registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
+    registries: Annotated[EngineRegistries, Depends(get_engine_registries)],
+    *,
     force: Annotated[bool, Query(description="Overwrite conflicted items")] = False,
     prune: Annotated[bool, Query(description="Delete items absent in the document")] = False,
 ) -> JSONResponse:
     """Validate (schema, then each kind), plan, and apply; reports what was applied."""
     _require_admin(ctx)
     desired = parse_desired(await _read_document(request))
+    caller = EngineHandle.for_request(ctx, tx, registries)
     plan = await plan_for_apply(
         tx.connection,
         tenant_id=UUID(ctx.tenant_id),
         desired=desired,
         force=force,
         prune=prune,
+        caller=caller,
     )
     if plan.errors:
         return JSONResponse(status_code=400, content=_plan_to_json(plan))
@@ -244,6 +250,7 @@ async def apply_config(
         prune=prune,
         actor=_actor_for(ctx),
         modules=_load_module_instances(),
+        caller=caller,
     )
     content = _report_to_json(report)
     content["plan"] = _plan_to_json(plan)

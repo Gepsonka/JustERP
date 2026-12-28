@@ -22,16 +22,12 @@ from erp_printing.prints import PRINT_BATCH
 
 __all__ = [
     "BATCH_CHUNK_SIZE",
-    "BATCH_EVENT_TYPE",
     "MAX_BATCH_DOCUMENTS",
     "MAX_LIST_ROWS",
     "build_zip_bytes",
-    "emit_batch_requested",
+    "most_rows_in_time",
     "update_batch_progress",
 ]
-
-#: Outbox event that wakes the worker for a queued batch/list job.
-BATCH_EVENT_TYPE: Final[str] = "printing.batch_requested"
 
 #: A list print beyond this is rejected with a clear 400 (narrow filters).
 MAX_LIST_ROWS: Final[int] = 500
@@ -39,23 +35,23 @@ MAX_LIST_ROWS: Final[int] = 500
 #: A batch beyond this is rejected with a clear 400 (split the selection).
 MAX_BATCH_DOCUMENTS: Final[int] = 500
 
+#: What a batch takes on a slow server, by its documents and their table rows:
+#: invoices of 1,000 lines took as long there, and a third of it on a fast one.
+_SECONDS_PER_DOCUMENT: Final = 0.4
+_SECONDS_PER_ROW: Final = 0.01
+#: A batch must fit into this, well below the limit of an attempt (800 s).
+_MOST_SECONDS: Final = 500.0
+
 #: Worker renders this many snapshots per chunk (bounded memory).
 BATCH_CHUNK_SIZE: Final[int] = 50
 
 
-async def emit_batch_requested(connection: Any, *, tenant_id: UUID, batch_id: UUID) -> UUID:
-    """Emit the wake-up event for a queued batch (same transaction)."""
-    from erp_core.outbox import emit_event
+def most_rows_in_time(documents: int) -> int:
+    """How many table rows ``documents`` may have together to be printed in time.
 
-    return await emit_event(
-        connection,
-        tenant_id=tenant_id,
-        event_type=BATCH_EVENT_TYPE,
-        payload={"batch_id": str(batch_id)},
-        records=(),
-        entity_key="printing.PrintBatch",
-        document_id=batch_id,
-    )
+    Better refused at once than given up after minutes, while others wait.
+    """
+    return int((_MOST_SECONDS - documents * _SECONDS_PER_DOCUMENT) / _SECONDS_PER_ROW)
 
 
 async def update_batch_progress(
