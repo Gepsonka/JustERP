@@ -35,7 +35,7 @@ class LateResponse(Response):
         try:
             await asyncio.wait((making, leaving), return_when=asyncio.FIRST_COMPLETED)
             if making.done():
-                body = making.result().model_dump_json()
+                body = making.result().model_dump_json(by_alias=True)
                 response = Response(
                     body, status_code=self.status_code, media_type="application/json"
                 )
