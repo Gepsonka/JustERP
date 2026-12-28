@@ -43,6 +43,7 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.service import (
+    EXPIRED,
     STATUS_DEAD,
     STATUS_SUCCEEDED,
     create_delivery,
@@ -281,6 +282,16 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
             delivery_row_id=UUID(str(row["id"])),
             status=STATUS_DEAD,
             error="subscription is disabled or deleted",
+        )
+        return
+
+    if row["expired"]:
+        await mark_terminal(
+            connection,
+            tenant_id=ctx.tenant_id,
+            delivery_row_id=UUID(str(row["id"])),
+            status=STATUS_DEAD,
+            error=EXPIRED,
         )
         return
 

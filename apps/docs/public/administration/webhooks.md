@@ -98,6 +98,10 @@ posts a `webhooks.test` delivery to prove the receiver works, and
 **Redeliver** resets a failed or dead delivery to pending under the same
 delivery id. Terminal rows are retained for 90 days.
 
+A delivery that could not be made within 24 hours of its time, for example
+because the worker was not running, is not sent any more. It is `dead`, and its
+error begins with `expired:`. Use **Redeliver** to send it after all.
+
 ## Receiver requirements
 
 - Serve **HTTPS** with a valid certificate. Plain HTTP is refused

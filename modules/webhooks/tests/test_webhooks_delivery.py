@@ -425,6 +425,78 @@ async def test_dead_after_max_attempts(
     assert len(RECEIVED) == MAX_ATTEMPTS
 
 
+@pytest.mark.parametrize(
+    ("created", "due", "sent"),
+    [
+        ("3 days", "25 hours", False),
+        ("25 hours", None, False),
+        ("3 days", "23 hours", True),  # a late attempt
+        ("3 days", "0 hours", True),  # sent again by a person
+        ("23 hours", None, True),
+    ],
+)
+async def test_a_delivery_that_waited_for_a_day_is_not_sent(  # noqa: PLR0917
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+    created: str,
+    due: str | None,
+    sent: bool,
+) -> None:
+    """It ends with that reason, and a person can send it again (issue #597)."""
+    tenant_id, subscription_id = await _make_subscription(admin, seed, receiver)
+    delivery_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO webhooks.delivery_log"
+        " (id, tenant_id, subscription_id, event_id, delivery_id, event_type, payload,"
+        "  created_at, updated_at, next_attempt_at)"
+        " VALUES ($1, $2, $3, $4, $5, 'crm.Customer.created', '{}',"
+        "  now() - $6::text::interval, now(), now() - $7::text::interval)",
+        uuid.uuid4(),
+        tenant_id,
+        subscription_id,
+        uuid.uuid4(),
+        delivery_id,
+        created,
+        due,
+    )
+
+    async def deliver() -> None:
+        await webhooks.send_job(
+            worker,
+            queue="webhooks",
+            handler=webhooks.DELIVER_JOB,
+            tenant_id=tenant_id,
+            payload={"args": [str(delivery_id)]},
+            event_id=uuid.uuid4(),
+        )
+        ((msg_id, body),) = await _queue_messages(admin, tenant_id)
+        await process_message(
+            worker,
+            engine_pool,
+            queue="webhooks",
+            queue_msg_id=msg_id,
+            body=body,
+            handlers=webhooks.handlers,
+            jobs=webhooks.jobs,
+        )
+
+    await deliver()
+    row = await _delivery(admin, tenant_id)
+    if sent:
+        assert (row["status"], len(RECEIVED)) == ("succeeded", 1)
+        return
+    assert (row["status"], RECEIVED) == ("dead", [])
+    assert row["last_error"].startswith("expired: ")
+
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        await service.redeliver(tx.connection, tenant_id=tenant_id, delivery_id=delivery_id)
+    await deliver()
+    assert ((await _delivery(admin, tenant_id))["status"], len(RECEIVED)) == ("succeeded", 1)
+
+
 async def test_unmatched_event_creates_nothing(
     admin: asyncpg.Connection,
     worker: asyncpg.Connection,
