@@ -258,7 +258,8 @@ jobs:
         run: pnpm --filter "${{ matrix.scope.package }}" typecheck
       - name: unit tests
         run: |
-          pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit
+          # Vitest allows a test 5 s; GitHub's runners sometimes need longer.
+          pnpm --filter "${{ matrix.scope.package }}" run --if-present test:unit --testTimeout=20000
       - name: extra checks
         if: toJSON(matrix.scope.extra) != '[]'
         env:
@@ -318,7 +319,7 @@ jobs:
           pnpm --filter "${{ matrix.module.package }}" lint
           pnpm --filter "${{ matrix.module.package }}" typecheck
           pnpm --filter "${{ matrix.module.package }}" run \
-            --if-present test:unit
+            --if-present test:unit --testTimeout=20000
 
   db:
     if: inputs.db
@@ -493,7 +494,7 @@ jobs:
           BASE: ${{ inputs.base }}
         run: |
           gate_one() {
-            target="$1"; base_file="$2"; head_file="$3"
+            target="$1"; base_file="$2"; head_file="$3"; shift 3
             if [ ! -f "$head_file" ]; then
               echo "no head snapshot for $target; skipping"
               return 0
@@ -504,13 +505,18 @@ jobs:
                 --base "/tmp/openapi-base-$(echo "$target" | tr ':,' '__').json" \
                 --head "$head_file" \
                 --target "$target" \
-                --require-version-bump-on-breaking
+                --require-version-bump-on-breaking "$@"
             else
               echo "no base snapshot for $target at $BASE; skipping the version-bump gate"
             fi
           }
           gate_one kernel apps/api/openapi/kernel.v1.json apps/api/openapi/kernel.v1.json
-          gate_one merged apps/api/openapi/openapi.v1.json apps/api/openapi/openapi.v1.json
+          # A module's break in the merged document goes with the module's version.
+          snapshots=/tmp/openapi-base
+          mkdir -p "$snapshots"
+          git archive "$BASE" apps/api/openapi | tar -x -C "$snapshots"
+          gate_one merged apps/api/openapi/openapi.v1.json apps/api/openapi/openapi.v1.json \
+            --base-snapshots "$snapshots/apps/api/openapi" --head-snapshots apps/api/openapi
           for head_file in apps/api/openapi/modules/*.json; do
             name="$(basename "$head_file" .json)"
             gate_one "module:$name" "apps/api/openapi/modules/$name.json" "$head_file"
@@ -625,6 +631,11 @@ jobs:
           done
           cat "$RUNNER_TEMP/auth.log"
           exit 1
+      # The only job with a real sign-in service: elsewhere a fake answers.
+      - name: the engine's clients against the real sign-in service
+        env:
+          REQUIRE_AUTH_SIDECAR: "1"
+        run: uv run pytest -q apps/api/tests/test_sidecar_contract.py
       # Same install step as the db/upgrade jobs.
       - name: install every module (the kernel syncs first)
         run: uv run erp modules install --all

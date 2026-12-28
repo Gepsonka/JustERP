@@ -21,9 +21,14 @@ from uuid import UUID
 
 import asyncpg
 import pytest
-from erp_core import db
-from erp_core.kernel.invitations import count_pending_invitations, pending_invitations
+from erp_core import db, errors
+from erp_core.kernel.invitations import (
+    check_invitation_acceptance,
+    count_pending_invitations,
+    pending_invitations,
+)
 from erp_core.testing import create_identity_user, delete_identity_user
+from erp_core.testing.queries import logged_queries
 
 pytestmark = pytest.mark.db
 
@@ -190,3 +195,50 @@ def _past() -> object:
     from datetime import UTC, datetime, timedelta
 
     return datetime.now(UTC) - timedelta(days=1)
+
+
+# ---------------------------------------------------------------------------
+# The check of every request (issue #397)
+# ---------------------------------------------------------------------------
+async def _check(w: World) -> int:
+    """Run the check; how many statements it took."""
+    async with logged_queries(w.conn) as queries:
+        await db.require_open_membership(w.conn, tenant_id=w.tenant_a, user_id=w.user)
+    return len(queries)
+
+
+async def test_membership_and_tenant_are_one_question(world: World) -> None:
+    await _member(world, world.tenant_a, world.role_a, None)
+    assert await _check(world) == 1
+
+    await world.conn.execute(
+        "update core.tenant set status = 'suspended' where id = $1", world.tenant_a
+    )
+    with pytest.raises(errors.TenantSuspendedError):
+        await _check(world)
+    await world.conn.execute(
+        "update core.tenant_member set is_active = false, deactivated_at = now()"
+        " where tenant_id = $1 and user_id = $2",
+        world.tenant_a,
+        world.user,
+    )
+    # Somebody who does not belong there any more learns nothing about the tenant.
+    with pytest.raises(db.MembershipRevokedError):
+        await _check(world)
+
+
+async def test_a_suspended_tenants_invitations_lead_nowhere(world: World) -> None:
+    invitation = await _invite(world, world.tenant_a, [world.role_a])
+    await world.conn.execute(
+        "update core.tenant set status = 'suspended' where id = $1", world.tenant_a
+    )
+    assert await pending_invitations(world.conn, world.email) == []
+    with pytest.raises(errors.TenantSuspendedError):
+        await check_invitation_acceptance(
+            world.conn, invitation_id=invitation, user_id=world.user, email=world.email
+        )
+    # Somebody else's address is told only that.
+    with pytest.raises(errors.PermissionDenied, match="different email"):
+        await check_invitation_acceptance(
+            world.conn, invitation_id=invitation, user_id=world.user, email="x@example.com"
+        )

@@ -87,7 +87,7 @@ function Form({ initial }: { initial: Record<string, unknown> }): JSX.Element {
       <button type="button" onClick={() => setValues(initial)}>
         Discard
       </button>
-      {["party_city", "party_country"].map((field) => (
+      {["party_city", "party_country", "tax_number"].map((field) => (
         <input
           key={field}
           aria-label={field}
@@ -184,6 +184,19 @@ describe("CustomerField", () => {
     await answer();
 
     expect(form()).toMatchObject({ party_city: "Typed", tax_number: "TAX-B", customer: "Beta" });
+  });
+
+  it("leaves a field empty that was typed in and cleared while the answer was on its way", async () => {
+    const answer = slowBeta();
+    render(<Form initial={{ customer_id: "a1", ...DETAILS.a1 }} />);
+
+    await pick("Beta");
+    const number = screen.getByRole("textbox", { name: "tax_number" });
+    await userEvent.type(number, "1");
+    await userEvent.clear(number);
+    await answer();
+
+    expect(form()).toMatchObject({ party_city: "Beta city", tax_number: "" });
   });
 
   it("leaves the tax number out if a party country was typed in meanwhile", async () => {

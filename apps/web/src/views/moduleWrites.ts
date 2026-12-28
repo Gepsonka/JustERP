@@ -2,7 +2,7 @@
  * What widgets of a module wrote into other fields of a form, as far as a save
  * has to know it: a customer on an invoice brings the address along.
  *
- * - A field that a widget filled in and that is empty now was emptied by the
+ * - A field that a widget filled in, or was about to, and that is empty now was emptied by the
  *   person, so a save says so. Without this it would look untouched on a new
  *   document, and the server would fill it in again.
  * - A field whose value the widget does not know yet is left out of a save, so
@@ -19,9 +19,12 @@ export class ModuleWrites {
     if (value !== null && value !== undefined && value !== "") this.#filled.add(field);
   }
 
-  /** The person changed the field: from now on what the form shows counts. */
+  /**
+   * The person changed the field: from now on what the form shows counts, also
+   * nothing, where a value was still to come.
+   */
   edited(field: string): void {
-    this.#unknown.delete(field);
+    if (this.#unknown.delete(field)) this.#filled.add(field);
   }
 
   /** The form shows other values now, except in the fields of `keep`. */

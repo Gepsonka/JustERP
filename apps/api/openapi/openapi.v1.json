@@ -6198,25 +6198,52 @@
             "description": "Must match the bank account",
             "title": "Currency Code"
           },
-          "date_format": {
-            "default": "%Y-%m-%d",
-            "description": "strptime format for the date column",
-            "title": "Date Format",
-            "type": "string"
+          "date_order": {
+            "anyOf": [
+              {
+                "enum": [
+                  "ymd",
+                  "dmy",
+                  "mdy"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How the file writes dates; left out, the file must show it",
+            "title": "Date Order"
           },
-          "decimal_separator": {
-            "default": ".",
-            "maxLength": 1,
-            "minLength": 1,
-            "title": "Decimal Separator",
-            "type": "string"
+          "decimal_sign": {
+            "anyOf": [
+              {
+                "enum": [
+                  ",",
+                  "."
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "What the file puts before the decimals; left out, the file must show it",
+            "title": "Decimal Sign"
           },
           "delimiter": {
-            "default": ",",
-            "maxLength": 1,
-            "minLength": 1,
-            "title": "Delimiter",
-            "type": "string"
+            "anyOf": [
+              {
+                "maxLength": 1,
+                "minLength": 1,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Read from the file if left out",
+            "title": "Delimiter"
           },
           "mapping": {
             "additionalProperties": {
@@ -6283,13 +6310,6 @@
             "description": "Statement date",
             "format": "date",
             "title": "Statement Date",
-            "type": "string"
-          },
-          "thousands_separator": {
-            "default": ",",
-            "maxLength": 1,
-            "minLength": 1,
-            "title": "Thousands Separator",
             "type": "string"
           }
         },
@@ -6776,6 +6796,15 @@
           },
           "slug": {
             "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "default": "active",
+            "enum": [
+              "active",
+              "suspended"
+            ],
+            "title": "Status",
             "type": "string"
           }
         },
@@ -7448,6 +7477,17 @@
           "count": {
             "title": "Count",
             "type": "integer"
+          },
+          "newest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Id"
           }
         },
         "required": [
@@ -12978,9 +13018,74 @@
         ]
       }
     },
+    "/api/v1/import_export/import/{entity}/{job_id}/preview": {
+      "post": {
+        "description": "Read the stored upload again, with another mapping or way of writing.\n\nTakes ``column_mapping``, ``decimal_sign`` and ``date_order`` as the run does.\nA way that is left out is suggested, from the file or from the caller's\nlanguage. Nothing is written.",
+        "operationId": "preview_import_again_api_v1_import_export_import__entity___job_id__preview_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "job_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Job Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "400": {
+            "description": "Bad mapping or way of writing, or the import already ran"
+          },
+          "403": {
+            "description": "The caller may not create these records"
+          },
+          "404": {
+            "description": "Unknown import"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Preview Import Again",
+        "tags": [
+          "import_export"
+        ]
+      }
+    },
     "/api/v1/import_export/import/{entity}/{job_id}/run": {
       "post": {
-        "description": "Run the confirmed import through the single write path (§20).",
+        "description": "Run the confirmed import through the single write path (§20).\n\n``decimal_sign`` (``,`` or ``.``) and ``date_order`` (``ymd``, ``dmy`` or\n``mdy``) say how the file is written. Without them only ``1234.56`` and ISO\ndates are read, and any other number or date is an error of its row.",
         "operationId": "run_import_job_api_v1_import_export_import__entity___job_id__run_post",
         "parameters": [
           {
@@ -13013,7 +13118,7 @@
             "description": "Successful Response"
           },
           "400": {
-            "description": "Bad mapping, options, or the import already ran"
+            "description": "Bad mapping or options, the file contradicts itself, or the import already ran"
           },
           "403": {
             "description": "The caller may no longer create or change these records"
@@ -17670,7 +17775,7 @@
     },
     "/api/v1/payments/statements/import": {
       "post": {
-        "description": "Import a CSV batch; re-importing the same file returns the same statement.",
+        "description": "Import a CSV batch; re-importing the same file returns the same statement.\n\n``created`` is false then, and nothing changed, whatever the settings say.",
         "operationId": "payments_import_statement",
         "requestBody": {
           "content": {
@@ -21163,7 +21268,7 @@
     },
     "/api/v1/session/switch-tenant": {
       "post": {
-        "description": "Checks membership in the requested tenant, updates `core.user.active_tenant_id`, and returns 204 with no body. The client must then fetch a fresh access token (`GET /auth/token`) so the next JWT carries the new `tenant_id` (and roles) claim. Service accounts are bound to one tenant and cannot switch (401); a user switching to a tenant they are not a member of gets 403 (401 is reserved for a missing or invalid token, which may trigger sign-out logic in clients).",
+        "description": "Checks membership in the requested tenant, updates `core.user.active_tenant_id`, and returns 204 with no body. The client must then fetch a fresh access token (`GET /auth/token`) so the next JWT carries the new `tenant_id` (and roles) claim. Service accounts are bound to one tenant and cannot switch (403); a user switching to a tenant they are not a member of gets 403, and to a suspended one 403 `tenant_suspended` (401 is reserved for a missing or invalid token, which may trigger sign-out logic in clients).",
         "operationId": "switch_tenant_api_v1_session_switch_tenant_post",
         "requestBody": {
           "content": {
@@ -21183,7 +21288,7 @@
             "description": "Missing or invalid token."
           },
           "403": {
-            "description": "Not a member of the requested tenant."
+            "description": "Not a member of the requested tenant, or it is suspended."
           },
           "422": {
             "description": "Request body is not a valid tenant id."
@@ -21202,7 +21307,7 @@
     },
     "/api/v1/session/tenants": {
       "get": {
-        "description": "Returns the tenants the calling user holds a role in (tenant id, name and slug, plus which one is active and the caller's default company in it), so the tenant switcher can offer a pick list instead of a raw UUID input.",
+        "description": "Returns the tenants the calling user may work in (tenant id, name, slug and status, plus which one the token names and the caller's default company in it), so the tenant switcher can offer a pick list instead of a raw UUID input. Answers too when the token's own tenant is suspended or has put the caller out.",
         "operationId": "list_tenants_api_v1_session_tenants_get",
         "responses": {
           "200": {
@@ -21839,7 +21944,7 @@
     },
     "/api/v1/users/{user_id}": {
       "delete": {
-        "description": "Tenant Admins only. Deletes the member's roles and profile assignments, marks the membership inactive (history is kept) and revokes sessions. Removing the last administrator fails with 400.",
+        "description": "Tenant Admins only. Deletes the member's roles and profile assignments and marks the membership inactive (history is kept). The member is out with their next request. Their sessions are ended shortly after, unless they still work in another tenant. Removing the last administrator fails with 400.",
         "operationId": "remove_user_api_v1_users__user_id__delete",
         "parameters": [
           {
@@ -22009,7 +22114,7 @@
     },
     "/api/v1/users/{user_id}/deactivate": {
       "post": {
-        "description": "Tenant Admins only. The member's token stops working on the next request (per-request membership check), their sessions are revoked, and history is kept. Deactivating the last administrator fails with 400.",
+        "description": "Tenant Admins only. The member's token stops working on the next request (per-request membership check), and history is kept. Their sessions are ended shortly after, unless they still work in another tenant. Deactivating the last administrator fails with 400.",
         "operationId": "deactivate_user_api_v1_users__user_id__deactivate_post",
         "parameters": [
           {
@@ -22555,13 +22660,7 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {
-                  "additionalProperties": {
-                    "type": "string"
-                  },
-                  "title": "Response Health Health Get",
-                  "type": "object"
-                }
+                "schema": {}
               }
             },
             "description": "Successful Response"

@@ -37,6 +37,7 @@ from erp_compliance import tables as compliance_tables
 
 __all__ = [
     "ANONYMIZE_SETTING",
+    "REDACTED_TEXT",
     "EngineHandle",
     "HashWriter",
     "JsonValue",
@@ -63,6 +64,9 @@ __all__ = [
     "write_job",
     "zip_name",
 ]
+
+#: What a run leaves in a required text (never a hash of the original).
+REDACTED_TEXT: Final = "[redacted]"
 
 #: Transaction-local setting the kernel's lifecycle rules honour for the
 #: anonymization service, and only for `personal_data` columns

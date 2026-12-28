@@ -181,6 +181,7 @@ class ScheduleSpec:
     base_delay_seconds: float = 30.0
     max_delay_seconds: float = 3600.0
     backoff: BackoffKind = "exponential"
+    while_suspended: bool = False
     parts: CronParts | None = field(default=None, compare=False, repr=False)
 
     def __post_init__(self) -> None:
@@ -311,6 +312,7 @@ def scheduled(
     max_delay_seconds: float = 3600.0,
     backoff: BackoffKind = "exponential",
     transaction: bool = True,
+    while_suspended: bool = False,
     registry: JobRegistry | None = None,
     schedule_registry: ScheduleRegistry | None = None,
 ) -> Callable[[F], F]:
@@ -321,6 +323,9 @@ def scheduled(
     executes it through the normal path. The expression is parsed eagerly:
     a typo fails at import, not at 2am. ``transaction`` is the one of
     :func:`job`.
+
+    A suspended tenant's schedules are skipped. ``while_suspended=True`` is for
+    those that only delete what has expired: they run all the same.
     """
 
     def decorate(target: F) -> F:
@@ -353,6 +358,7 @@ def scheduled(
             base_delay_seconds=base_delay_seconds,
             max_delay_seconds=max_delay_seconds,
             backoff=resolved_backoff,
+            while_suspended=while_suspended,
             parts=parts,
         )
         target.__schedule_spec__ = schedule_spec  # type: ignore[attr-defined]

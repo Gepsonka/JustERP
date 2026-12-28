@@ -48,8 +48,9 @@ brand colors (`{{ theme.colors.primary }}` and friends, see
 
 Email delivery runs in the worker, never inline with the request: the
 API stores the notification and queues one outbox row per recipient,
-and the `notifications.send_email` job delivers it with retries and
-backoff. Each outbox row carries a status — `queued`, `sent`,
+and the `notifications.send_email` job looks up the address and delivers
+it with retries and backoff, also when the sign-in service, which knows the
+addresses, is away for a while. Each outbox row carries a status — `queued`, `sent`,
 `failed` (with a safe error message) or `dead` — and terminal rows are
 pruned after the retention window (see the
 [operator notes](/internal/api/notifications)).

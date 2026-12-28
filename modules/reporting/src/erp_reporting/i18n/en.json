@@ -107,6 +107,7 @@
   "reporting.nav.section.reporting": "Reporting",
   "reporting.chart.older": "{count, plural, one {# older record is not in the chart. The table has it under “Other”.} other {# older records are not in the chart. The table has them under “Other”.}}",
   "reporting.chart.others": "{count, plural, one {# record of the other groups is not in the chart. The table has it under “Other”.} other {# records of the other groups are not in the chart. The table has them under “Other”.}}",
+  "reporting.chart.undated": "Records without a date are not in the chart. The table has them under “{label}”.",
   "reporting.groups.not_set": "Not set",
   "reporting.currency.company": "company currency",
   "reporting.currency.unknown": "currency not known",

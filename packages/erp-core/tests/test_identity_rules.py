@@ -23,6 +23,7 @@ import os
 import uuid
 from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
 import asyncpg
@@ -177,6 +178,56 @@ async def test_claims_fall_back_to_the_most_recent_grant(world: World) -> None:
     await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "5 days")
     await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "1 day")
     assert (await token_claims(world.conn, world.alice) or {})["tenant_id"] == str(world.tenant_b)
+
+
+async def _deactivate(w: World, tenant: UUID, user: UUID) -> None:
+    await w.conn.execute(
+        "INSERT INTO core.tenant_member (tenant_id, user_id, is_active, deactivated_at)"
+        " VALUES ($1, $2, FALSE, now()) ON CONFLICT (tenant_id, user_id)"
+        " DO UPDATE SET is_active = FALSE, deactivated_at = now()",
+        tenant,
+        user,
+    )
+
+
+async def _suspend(w: World, tenant: UUID) -> None:
+    await w.conn.execute("UPDATE core.tenant SET status = 'suspended' WHERE id = $1", tenant)
+
+
+async def _claimed(w: World) -> dict[str, Any]:
+    return await token_claims(w.conn, w.alice) or {}
+
+
+async def test_deactivated_in_the_active_tenant_goes_on_in_another(world: World) -> None:
+    """Being put out of one tenant locks nobody out of the others (issue #397)."""
+    await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "1 day")
+    await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "2 days")
+    await world.conn.execute(
+        'UPDATE core."user" SET active_tenant_id = $1 WHERE id = $2', world.tenant_a, world.alice
+    )
+    await _deactivate(world, world.tenant_a, world.alice)
+    assert (await _claimed(world))["tenant_id"] == str(world.tenant_b)
+    await _deactivate(world, world.tenant_b, world.alice)
+    assert "tenant_id" not in await _claimed(world)
+
+
+async def test_a_suspended_tenant_is_named_without_roles(world: World) -> None:
+    """The stored tenant stays the one somebody is in, so the app can say it is suspended."""
+    await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "2 days")
+    await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "1 day")
+    await world.conn.execute(
+        'UPDATE core."user" SET active_tenant_id = $1 WHERE id = $2', world.tenant_a, world.alice
+    )
+    await _suspend(world, world.tenant_a)
+    claims = await _claimed(world)
+    assert (claims["tenant_id"], claims["roles"]) == (str(world.tenant_a), [])
+
+
+async def test_nobody_is_sent_to_a_suspended_tenant_while_there_is_another(world: World) -> None:
+    await _grant(world.conn, world.tenant_a, world.alice, world.clerk_a, "2 days")
+    await _grant(world.conn, world.tenant_b, world.alice, world.admin_b, "1 day")
+    await _suspend(world, world.tenant_b)
+    assert (await _claimed(world))["tenant_id"] == str(world.tenant_a)
 
 
 async def test_claims_flag_platform_admins_only(world: World) -> None:
@@ -362,8 +413,24 @@ async def test_member_emails_are_the_tenants_role_holders_in_one_lookup(world: W
         assert counting.lookups == 1
         assert await member_emails(world.conn, world.tenant_a, [world.carol]) == {}
         assert counting.lookups == 1
+        # Nothing of the tenant's goes out to somebody who was put out of it.
+        await world.conn.execute(
+            "INSERT INTO core.tenant_member (tenant_id, user_id, is_active, deactivated_at)"
+            " VALUES ($1, $2, FALSE, now()) ON CONFLICT (tenant_id, user_id)"
+            " DO UPDATE SET is_active = FALSE, deactivated_at = now()",
+            world.tenant_a,
+            world.bob,
+        )
+        left = await member_emails(world.conn, world.tenant_a, [world.alice, world.bob])
+        assert left == {world.alice: world.email("alice")}
     finally:
         set_identity_directory(counting.inner)
+        await world.conn.execute(
+            "UPDATE core.tenant_member SET is_active = TRUE, deactivated_at = NULL"
+            " WHERE tenant_id = $1 AND user_id = $2",
+            world.tenant_a,
+            world.bob,
+        )
         await world.conn.execute("DELETE FROM core.user_role WHERE user_id = $1", ghost)
         await world.conn.execute("DELETE FROM core.tenant_member WHERE user_id = $1", ghost)
         await world.conn.execute('DELETE FROM core."user" WHERE id = $1', ghost)

@@ -107,7 +107,9 @@ def test_a_format_prints_fields_its_document_has(key: str) -> None:
         kind = kinds.get(about["type"])
         if about.get("options", {}).get("currency_field") == "base_currency":
             kind = "base_money"
-        assert kind is None or item["kind"] in (kind, "tax_rate"), item
+        taken_off = kind == "money" and item.get("kind") == "deduction"
+        assert kind is None or taken_off or item["kind"] in (kind, "tax_rate"), item
+        assert "less" not in item or known[item["less"]]["type"] == "currency", item
 
 
 @pytest.mark.parametrize("language", [None, "hu"])
@@ -244,6 +246,21 @@ def test_a_column_nobody_has_is_left_out() -> None:
     assert "Discount" not in printed(SALES_INVOICE, document)
 
 
+def test_a_discount_leads_from_the_subtotal_to_the_net_total() -> None:
+    document = {"subtotal": "340955.00", "discount_total": "33746.25", "currency_code": "HUF"}
+    for key in (SALES_INVOICE, "sales.quotation.standard"):
+        text = printed(key, document)
+        row = "Subtotal HUF 340,955.00 Discount HUF -33,746.25 Net total HUF 307,208.75"
+        assert row in text
+        assert "Net total" not in printed(key, {**document, "discount_total": "0.00"})
+        for hidden in document.keys() - {"currency_code"}:
+            assert "Net total" not in printed(
+                key, {name: value for name, value in document.items() if name != hidden}
+            )
+    text = printed(SALES_INVOICE, document, "hu")
+    assert "Kedvezmény -33 746,25 Ft Nettó összesen 307 208,75 Ft" in text
+
+
 def test_the_exchange_rate_needs_two_currencies() -> None:
     document = {"exchange_rate": "405.25", "currency_code": "EUR", "base_currency": "HUF"}
     assert "Exchange rate 1 EUR = 405.25 HUF" in printed(SALES_INVOICE, document)
@@ -376,8 +393,7 @@ BANK: Final = {
                 "Seller Alfa Kft. Fő utca 1. 2. emelet 1011 Budapest Hungary"
                 " Tax number: 12345676-2-41 EU VAT number: HU12345676"
                 " Registration number: 01-09-123456"
-                " hello@alfa.example +36 1 234 5678 https://alfa.example"
-                " Invoice S-1"
+                " Invoice S-1 hello@alfa.example +36 1 234 5678 https://alfa.example"
                 " Customer Beta GmbH Ring 9 10115 Berlin Germany Tax number: DE123456789"
             ),
         ),
@@ -388,8 +404,8 @@ BANK: Final = {
                 "Vevő Alfa Kft. Fő utca 1. 2. emelet 1011 Budapest Magyarország"
                 " Adószám: 12345676-2-41 Közösségi adószám: HU12345676"
                 " Cégjegyzékszám: 01-09-123456"
-                " hello@alfa.example +36 1 234 5678 https://alfa.example"
                 " Beszerzési számla S-1 Szállítói számla belső bizonylata"
+                " hello@alfa.example +36 1 234 5678 https://alfa.example"
                 " Szállító Beta GmbH Ring 9 10115 Berlin Németország"
                 " Adószám: DE123456789"
             ),

@@ -15,6 +15,7 @@ from uuid import UUID, uuid4
 
 import pytest
 import pytest_asyncio
+from erp_compliance.tables import runs_with_kept_records
 from erp_core.modules.features import invalidate_feature_cache
 from erp_core.testing import clear_module_enabled_cache
 from invoicing_helpers import (
@@ -527,6 +528,177 @@ async def test_a_draft_amended_from_a_kept_invoice_goes_with_it(world: dict[str,
     for record in (draft, deleted):
         assert "Eva Example" not in await _history(record["id"])
     assert (await _get(app, SALES, other["id"]))["customer"] == "Nora New"
+
+
+OLD_DATE = f"{THIS_YEAR - 2}-05-05"
+
+
+async def test_the_correction_of_an_invoice_that_stays_is_left_alone(
+    world: dict[str, Any],
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    recent = await _issued(app, customer)
+    await _anonymize(app, CUSTOMER, customer["id"])
+    correction = await _amended(app, recent)
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+
+    assert _copy(await _get(app, SALES, old["id"])) == EMPTY
+    after = await _get(app, SALES, correction["id"])
+    assert (after["customer"], _copy(after)) == ("Eva Example", COPY)
+    assert "Eva Example" in await _history(correction["id"])
+
+
+async def test_a_correction_issued_while_the_job_works_has_its_turn_the_next_night(
+    world: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from erp_compliance import kept
+
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    await _anonymize(app, CUSTOMER, customer["id"])
+    correction = await _amended(app, old)
+    await _keep_for(app, 1)
+    real = kept.plan
+
+    async def then_issued(*args: Any) -> kept.Plan:
+        planned = await real(*args)
+        assert (await submit_doc(app, SALES, correction)).status_code == 200
+        return planned
+
+    monkeypatch.setattr(kept, "plan", then_issued)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert _copy(await _get(app, SALES, correction["id"])) == COPY
+
+    monkeypatch.setattr(kept, "plan", real)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert _copy(await _get(app, SALES, correction["id"])) == EMPTY
+
+
+@pytest.mark.parametrize("deleted", [False, True])
+async def test_the_job_comes_back_for_a_draft_that_still_shows_the_person(
+    world: dict[str, Any], deleted: bool
+) -> None:
+    """A corrected name and address: it stays with the erased invoice, but not for ever."""
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    await _anonymize(app, CUSTOMER, customer["id"])
+    corrected = {"customer": "Éva Example", "tax_number": "TAX-9", "party_address_line1": "New 1"}
+    draft = await _amended(app, old)
+    draft = (await patch_doc(app, SALES, draft, corrected | {"customer_id": customer["id"]})).json()
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+    assert (await _get(app, SALES, draft["id"]))["customer"] == "Éva Example"
+
+    if deleted:
+        await _deleted(app, draft)
+    else:
+        assert (await submit_doc(app, SALES, draft)).status_code == 200
+        await _keep_for(app, 3)
+        assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+        assert (await _get(app, SALES, draft["id"]))["customer"] == "Éva Example"
+        await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+
+    assert "Example" not in await _history(draft["id"])
+    if not deleted:
+        assert (await _get(app, SALES, draft["id"]))["customer"] == REDACTED
+    assert await _unfinished(tenant_id) == 0
+
+
+async def _unfinished(tenant_id: UUID) -> int:
+    """How many runs the daily job still looks at."""
+    admin = await connect_admin()
+    try:
+        return len(await runs_with_kept_records(admin, tenant_id=tenant_id))
+    finally:
+        await admin.close()
+
+
+async def test_the_job_is_done_with_a_run_once_no_draft_shows_the_person(
+    world: dict[str, Any],
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    await _invoice(app, customer)  # The run empties it.
+    await _anonymize(app, CUSTOMER, customer["id"])
+    draft = await _amended(app, old)
+    other = {"customer": "Anna Other", "tax_number": "TAX-2", "party_address_line1": "New 1"}
+    changed = await patch_doc(app, SALES, draft, other | {"customer_id": customer["id"]})
+    await _keep_for(app, 1)
+    await _daily_job(tenant_id)
+    assert await _unfinished(tenant_id) == 1
+
+    anna = await create_doc(app, CUSTOMER, {"customer_name": "Anna Other", "kind": "Person"})
+    moved = await patch_doc(app, SALES, changed.json(), other | {"customer_id": anna["id"]})
+    assert moved.status_code == 200, moved.text
+    assert await _daily_job(tenant_id) == {"records_erased": 0, "runs_failed": 0}
+
+    assert await _unfinished(tenant_id) == 0
+    assert (await _get(app, SALES, draft["id"]))["customer"] == "Anna Other"
+
+
+@pytest.mark.parametrize("issued", [False, True])
+async def test_an_emptied_draft_used_again_for_somebody_else_is_left_alone(
+    world: dict[str, Any], issued: bool
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    await _issued(app, customer, posting_date=OLD_DATE)
+    draft = await _invoice(app, customer, posting_date=OLD_DATE)
+    anna = await create_doc(app, CUSTOMER, {"customer_name": "Anna Other", "kind": "Person"})
+    await _anonymize(app, CUSTOMER, customer["id"])
+    emptied = await _get(app, SALES, draft["id"])
+    assert (emptied["customer"], _copy(emptied)) == (REDACTED, EMPTY)
+    # In the same house, even.
+    hers = COPY | {"tax_number": "TAX-2"}
+    saved = await patch_doc(
+        app,
+        SALES,
+        emptied,
+        {"customer": "Anna Other", "customer_id": anna["id"], **hers},
+    )
+    assert saved.status_code == 200, saved.text
+    if issued:
+        submitted = await submit_doc(app, SALES, saved.json())
+        assert submitted.status_code == 200, submitted.text
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+
+    after = await _get(app, SALES, draft["id"])
+    assert (after["customer"], _copy(after)) == ("Anna Other", hers)
+    assert "Anna Other" in await _history(draft["id"])
+
+
+@pytest.mark.parametrize(
+    ("same", "goes"),
+    [
+        (("party_city", "party_postal_code", "party_country", "party_address_line2"), False),
+        (("party_address_line1",), True),
+        (("tax_number",), True),
+    ],
+)
+async def test_a_draft_with_another_name_goes_only_with_the_street_or_the_tax_number(
+    world: dict[str, Any], same: tuple[str, ...], goes: bool
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    details = COPY | {"party_country": "HU"}
+    await _issued(app, customer, posting_date=OLD_DATE, **details)
+    await _anonymize(app, CUSTOMER, customer["id"])
+    values = {field: details[field] if field in same else None for field in details}
+    draft = await _invoice(app, customer | {"customer_name": "Nora New"}, **values)
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1 + goes, "runs_failed": 0}
+
+    after = await _get(app, SALES, draft["id"])
+    assert after["customer"] == (REDACTED if goes else "Nora New")
+    assert {field: after[field] for field in details} == (
+        dict.fromkeys(details) if goes else values
+    )
 
 
 async def test_an_invoice_deleted_after_the_run_is_erased_too(world: dict[str, Any]) -> None:

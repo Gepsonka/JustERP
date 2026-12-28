@@ -66,6 +66,18 @@ class PermissionDenied(DomainError):
     """The caller lacks the permission for this action."""
 
 
+class TenantSuspendedError(PermissionDenied):
+    """The tenant is suspended: nobody works in it until it is reopened.
+
+    The API answers 403 with the problem type ``tenant_suspended``, which tells
+    a client to explain it instead of signing the person out. The operator
+    suspends and reopens a tenant with ``erp tenant suspend`` and ``resume``.
+    """
+
+    def __init__(self) -> None:
+        super().__init__("This company is suspended.", code="tenant_suspended")
+
+
 class NotFound(DomainError):
     """The document or resource does not exist for this tenant."""
 

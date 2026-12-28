@@ -19,7 +19,7 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 from uuid import UUID
 
 from erp_core import errors
@@ -132,10 +132,16 @@ class StatementImportRequest(BaseModel):
     mapping: dict[str, str] = Field(
         description="Canonical date/description/amount/reference -> CSV header names"
     )
-    delimiter: str = Field(default=",", min_length=1, max_length=1)
-    date_format: str = Field(default="%Y-%m-%d", description="strptime format for the date column")
-    decimal_separator: str = Field(default=".", min_length=1, max_length=1)
-    thousands_separator: str = Field(default=",", min_length=1, max_length=1)
+    delimiter: str | None = Field(
+        default=None, min_length=1, max_length=1, description="Read from the file if left out"
+    )
+    date_order: Literal["ymd", "dmy", "mdy"] | None = Field(
+        default=None, description="How the file writes dates; left out, the file must show it"
+    )
+    decimal_sign: Literal[",", "."] | None = Field(
+        default=None,
+        description="What the file puts before the decimals; left out, the file must show it",
+    )
     source_file_name: str | None = Field(default=None, description="Original file name")
     period_start: date | None = Field(default=None, description="Statement period start")
     period_end: date | None = Field(default=None, description="Statement period end")
@@ -257,7 +263,10 @@ async def import_statement_route(
     tx: TransactionContext,
     registries: RegistriesContext,
 ) -> ImportResponse:
-    """Import a CSV batch; re-importing the same file returns the same statement."""
+    """Import a CSV batch; re-importing the same file returns the same statement.
+
+    ``created`` is false then, and nothing changed, whatever the settings say.
+    """
     engine = _engine(ctx, tx, registries)
     bank = await read_document(engine, BANK_ACCOUNT, body.bank_account)
     if (
@@ -284,9 +293,8 @@ async def import_statement_route(
         csv_text=body.csv_text,
         mapping=body.mapping,
         delimiter=body.delimiter,
-        date_format=body.date_format,
-        decimal_separator=body.decimal_separator,
-        thousands_separator=body.thousands_separator,
+        date_order=body.date_order,
+        decimal_sign=body.decimal_sign,
         max_places=max_places,
         source_file_name=body.source_file_name,
         period_start=body.period_start,

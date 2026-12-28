@@ -185,6 +185,20 @@ async def test_without_a_billing_address_the_oldest_one_counts(world: dict[str, 
     assert (await _invoice(app, customer))["party_city"] == "First"
 
 
+async def test_a_part_of_the_address_gets_a_hint(world: dict[str, Any]) -> None:
+    """Saved before the rest had arrived: nothing is mixed in later, so the hint says so."""
+    app, partial = world["app"], "invoicing.hint.partial_address"
+
+    invoice = await _invoice(app, world["alfa"], party_city="Typed")
+    assert partial in await _hints(app, invoice)
+    whole = {"party_address_line1": "Typed 5", "party_postal_code": "2222"}
+    assert partial not in await _hints(app, await _patched(app, invoice, whole))
+    # The whole address of the record, and none at all, which has a hint of its own.
+    assert partial not in await _hints(app, await _invoice(app, world["alfa"]))
+    other = await _invoice(app, world["alfa"], customer="Somebody else", party_city="Typed")
+    assert partial not in await _hints(app, other)
+
+
 async def test_what_is_typed_in_is_not_mixed_with_the_record(world: dict[str, Any]) -> None:
     invoice = await _invoice(world["app"], world["alfa"], party_address_line1="Typed 5")
 

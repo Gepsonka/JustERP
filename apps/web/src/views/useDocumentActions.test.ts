@@ -127,6 +127,8 @@ describe("submitPayload", () => {
     writes.written("f", null, true);
     writes.edited("f");
     expect(submitPayload(entity, { f: "typed" }, before, writes)).toEqual({ f: "typed" });
+    // Typed and cleared again: not left out, or a new document would get the late value.
+    expect(submitPayload(entity, { f: "" }, {}, writes)).toEqual({ f: null });
   });
 
   it("keeps values that only look empty", () => {

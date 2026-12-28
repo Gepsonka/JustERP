@@ -35,12 +35,16 @@ function Bringer({ setFormValue }: WidgetProps): JSX.Element {
 }
 
 let sent: Record<string, unknown>[] = [];
+/** The answer to a save waits for it. */
+let held: Promise<void> | undefined;
 
 function openForm(documentId: string | null): void {
   const store = async ({ request }: { request: Request }): Promise<Response> => {
     const body = (await request.json()) as Record<string, unknown>;
     sent.push(body);
-    return HttpResponse.json({ ...STORED, ...body, version: sent.length + 1 });
+    const answer = { ...STORED, ...body, version: sent.length + 1 };
+    await held;
+    return HttpResponse.json(answer);
   };
   server.use(
     http.post(`/api/v1/resource/${ENTITY}`, store),
@@ -68,6 +72,7 @@ async function saved(count = 1): Promise<Record<string, unknown> | undefined> {
 describe("<FormView> with a widget that writes other fields", () => {
   beforeEach(() => {
     sent = [];
+    held = undefined;
     frontendRegistry.registerModule(
       defineFrontendModule({
         name: "bringer",
@@ -114,5 +119,34 @@ describe("<FormView> with a widget that writes other fields", () => {
     await userEvent.type(screen.getByLabelText(/Email/), "typed@example.com");
 
     expect(await saved()).toHaveProperty("email", "typed@example.com");
+  });
+
+  it("sends the field again once the form shows what was saved", async () => {
+    openForm("c1");
+    await waitFor(() => expect(screen.getByLabelText(/Email/)).toHaveValue("old@example.com"));
+    await press("Ask");
+    expect(await saved()).not.toHaveProperty("email");
+    await waitFor(() => expect(screen.getByLabelText(/Email/)).toHaveValue("old@example.com"));
+    await userEvent.type(screen.getByLabelText(/Customer name/), "x");
+
+    expect(await saved(2)).toHaveProperty("email", "old@example.com");
+  });
+
+  it("still leaves out a value that is to come when a save ends before it", async () => {
+    let answer: () => void = () => undefined;
+    held = new Promise((resolve) => {
+      answer = resolve;
+    });
+    openForm("c1");
+    const name = await screen.findByLabelText(/Customer name/);
+    await waitFor(() => expect(name).toHaveValue("Alfa"));
+    await userEvent.type(name, "x");
+    expect(await saved()).toHaveProperty("email", "old@example.com");
+    await press("Ask");
+    answer();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save" })).toBeEnabled());
+    expect(screen.getByLabelText(/Email/)).toHaveValue("");
+
+    expect(await saved(2)).not.toHaveProperty("email");
   });
 });

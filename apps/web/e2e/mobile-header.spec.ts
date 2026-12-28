@@ -50,7 +50,7 @@ test("header controls stay reachable at 375px", async ({ page }) => {
   const menu = page.getByRole("dialog", { name: "Header menu" });
   await expect(menu).toBeVisible();
   await expect(menu.getByRole("button", { name: "Open command palette" })).toBeVisible();
-  await expect(menu.getByRole("button", { name: "Switch tenant" })).toBeVisible();
+  await expect(menu.getByRole("button", { name: "Switch company" })).toBeVisible();
   const signOut = menu.getByRole("button", { name: /sign out/i });
   await expect(signOut).toBeVisible();
 

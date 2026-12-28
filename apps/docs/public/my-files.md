@@ -17,6 +17,9 @@ Each file says what it is, when you asked for it and how it stands:
 | **Failed**      | It could not be made; the reason is next to it.                             |
 | **Expired**     | The file is deleted. The entry stays, without the filters it was made with. |
 
+While the page is open, a file that you asked for elsewhere can take up to a
+minute to appear.
+
 **Export again** makes a list export or a report file anew: the same columns,
 filters and order, from the records of now. A print has no such button, because
 you print again from the document itself; a failed one has **Open record** or
@@ -28,8 +31,8 @@ closes a file is described for [exports](modules/import-export.md) and
 [reports](modules/reporting.md). A record that was deleted since doesn't close a
 finished export or report that shows it. It does close a print of that record.
 
-When personal data is anonymized, all list exports and report files of the tenant
+When personal data is anonymized, all list exports and report files of the company
 expire at once, because any of them can show the person.
 
-What appears here depends on the modules your tenant uses. Label prints have
+What appears here depends on the modules your company uses. Label prints have
 their own print log.

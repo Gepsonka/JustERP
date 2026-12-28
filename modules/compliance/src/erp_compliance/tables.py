@@ -590,6 +590,19 @@ async def finish_run(
     )
 
 
+async def lock_result(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
+    """The result of a finished run, which nobody else changes until the transaction ends."""
+    row = await connection.fetchrow(
+        "SELECT result FROM compliance.anonymization_run"
+        " WHERE tenant_id = $1 AND id = $2 AND status = 'done' FOR UPDATE",
+        tenant_id,
+        run_id,
+    )
+    if row is None:
+        raise RunNotFound(str(run_id))
+    return _json_object(row["result"])
+
+
 async def update_result(
     connection: Any, *, tenant_id: UUID, run_id: UUID, result: dict[str, Any]
 ) -> None:
@@ -605,10 +618,11 @@ async def update_result(
 
 
 async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[UUID]:
-    """Finished runs that still have to come back to records, oldest first."""
+    """Finished runs that still have to come back to records or drafts, oldest first."""
     rows = await connection.fetch(
         "SELECT id FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
-        " AND (result ->> 'kept_rows')::int > 0 ORDER BY finished_at, id",
+        " AND ((result ->> 'kept_rows')::int > 0 OR (result ->> 'open_drafts')::int > 0)"
+        " ORDER BY finished_at, id",
         tenant_id,
     )
     return [row["id"] for row in rows]

@@ -15,16 +15,19 @@ const FILLED_FIELDS = ["customer", "tax_number", ...ADDRESS_FIELDS] as const;
  * taken off.
  *
  * The answer can come late: the form as it is then decides. Nothing is filled in
- * once the form has another customer, or over what was typed in meanwhile.
+ * once the form has another customer, or in a field that the person used meanwhile,
+ * also if it is empty again.
  */
 export function CustomerField(props: WidgetProps): JSX.Element | null {
   const { t } = useI18n();
   const mayRead = useMayRead("crm.Customer");
   const names = useRef(new Map<string, string>());
   const form = useRef<Record<string, unknown> | undefined>(undefined);
+  const typed = useRef(new Set<string>());
   const { setFormValue, formValues } = props;
   useEffect(() => {
     form.current = formValues;
+    for (const field of FILLED_FIELDS) if (formValues?.[field]) typed.current.add(field);
     return () => {
       form.current = undefined;
     };
@@ -44,6 +47,7 @@ export function CustomerField(props: WidgetProps): JSX.Element | null {
     if (picked === null || picked === id || setFormValue === undefined) return;
     // Whoever saves before the answer is there gets the details from the server.
     for (const field of FILLED_FIELDS) setFormValue(field, null, { unknown: true });
+    typed.current.clear();
     setFormValue("customer", names.current.get(picked) ?? null);
     const details = await fetchBillingDetails(picked).catch(() => null);
     const now = form.current;
@@ -51,7 +55,7 @@ export function CustomerField(props: WidgetProps): JSX.Element | null {
     for (const field of FILLED_FIELDS) {
       // With a party country the tax number decides the tax: a hint names it instead.
       const decidesTax = field === "tax_number" && Boolean(now.party_country);
-      if (!now[field] && !decidesTax) setFormValue(field, details[field]);
+      if (!typed.current.has(field) && !decidesTax) setFormValue(field, details[field]);
     }
   }
 
