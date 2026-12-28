@@ -125,7 +125,7 @@ def list_entities(module: str) -> list[str]:
 
 @_tool(_READ_ONLY)
 def get_entity_metadata(module: str, entity: str) -> dict[str, Any]:
-    """Return an entity's metadata YAML from the source checkout, for developers.
+    """Return an entity's definition from the source checkout, for developers.
 
     Without the tenant's own fields and rights: to work with documents, call doc_describe.
     """

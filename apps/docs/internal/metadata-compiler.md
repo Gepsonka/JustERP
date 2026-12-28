@@ -16,7 +16,7 @@ stale cache. Normative contract: `ARCHITECTURE.md` §7.5 and §8; code:
 Later layers win; every layer is validated, never silently ignored:
 
 1. **Base** — `meta.field` rows with the link `target` restored from the
-   entity `definition` JSON (the raw YAML, §7.3). Missing form/list views
+   entity `definition` JSON (what the entity's class says, §7.3). Missing form/list views
    are synthesized from the field list; stored `meta.view` layouts win.
    `kanban` and `calendar` views are served exactly as stored — the
    compiler never synthesizes them, so an entity without that layout

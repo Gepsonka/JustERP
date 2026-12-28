@@ -35,6 +35,10 @@ class WebhooksModule(Module):
         from erp_webhooks import cleanup as webhook_cleanup
         from erp_webhooks import delivery as webhook_delivery
         from erp_webhooks import hooks as webhook_hooks
+        from erp_webhooks.config import get_webhook_settings
+        from erp_webhooks.secrets import log_unusable_key
+
+        log_unusable_key(get_webhook_settings())
 
         # Delivery cleanup (issue #359): a webhooks-owned after-write hook.
         webhook_cleanup.register_write_hooks()

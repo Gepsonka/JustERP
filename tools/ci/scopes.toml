@@ -35,7 +35,12 @@ paths = ["tools/vitest-env/**"]
 # module ships and compares them with its golden files.
 labels = ["modules/*/metadata/labels/**"]
 # The printing module checks that every shipped role may print what it works with.
-printing = ["modules/*/metadata/entities/**", "modules/*/metadata/permissions.yaml"]
+printing = [
+  "modules/*/metadata/entities/**",
+  "modules/*/src/*/definitions/**",
+  "modules/*/backend/src/*/definitions/**",
+  "modules/*/metadata/permissions.yaml",
+]
 
 # --- Python packages and apps -------------------------------------------------------------
 
@@ -171,6 +176,12 @@ paths = [
   "**/conftest.py",
   "docker-compose.yml",
   ".env.example",
+  # check_navigation_icons.py, run by its test: every icon named is one the web app has.
+  "modules/*/module.yaml",
+  "modules/*/frontend/src/**",
+  "apps/web/e2e-built/navigation.json",
+  "packages/ui/src/components/icon.tsx",
+  "packages/erp-core/src/erp_core/kernel/navigation.py",
 ]
 src = "tools/ci"
 tests = "tools/ci/tests"

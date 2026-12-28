@@ -112,7 +112,9 @@ Rules that matter:
   backend / frontend package; `erp build` and the web discovery use them to
   find your code.
 - `navigation` entries use Lucide icon names (`icon: ClipboardCheck`);
-  the icon must exist in `lucide-react`. An entry opens the list of an
+  the icon must exist in `lucide-react`. The web app draws the icons in its
+  registry and a question mark for any other name; a module frontend adds
+  more with `registerIcons`. An entry opens the list of an
   `entity` or a `path` of your own. Every entity without an entry gets an
   automatic one. If your page replaces the list of an entity, name both: the
   entry then opens the page, only people who may read the entity see it, and
@@ -887,7 +889,7 @@ uv run erp modules list
 uv run erp metadata compile --check
 ```
 
-`metadata compile --check` recompiles every module's YAML and fails on
+`metadata compile --check` recompiles every module's metadata and fails on
 drift — run it after every metadata edit.
 
 Create a tenant first if you do not have one (local stack, with the auth

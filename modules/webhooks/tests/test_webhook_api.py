@@ -201,6 +201,74 @@ async def test_create_returns_secret_once(seed: dict[str, Any]) -> None:
     assert "secret_cipher" not in fetched.json()
 
 
+async def test_without_the_servers_key_nothing_is_created_and_both_languages_say_why(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.delenv("JUSTERP_WEBHOOK_SECRET_KEY")
+    get_webhook_settings.cache_clear()
+    wanted = {
+        "title": "No key",
+        "target_url": "http://127.0.0.1:9/hook",
+        "event_types": ["crm.Customer.created"],
+    }
+    async with httpx.AsyncClient(
+        transport=_transport_for(seed["tenant_a"]), base_url="http://test"
+    ) as client:
+        for language, text in (("en", "is not set"), ("hu", "nincs beállítva")):
+            refused = await client.post(
+                "/api/v1/webhooks/subscriptions",
+                json=wanted,
+                headers={"Accept-Language": language},
+            )
+            assert refused.status_code == 503, refused.text
+            assert f"JUSTERP_WEBHOOK_SECRET_KEY {text}" in refused.json()["detail"]
+        types = await client.get("/api/v1/webhooks/event-types")
+        stored = await client.get(f"/api/v1/resource/{ENTITY}")
+    assert types.json()["server_key"] == "missing"
+    assert stored.status_code == 200, stored.text
+    assert "No key" not in stored.text
+
+
+async def test_after_a_key_change_the_panel_asks_for_a_new_secret(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    async with httpx.AsyncClient(
+        transport=_transport_for(seed["tenant_a"]), base_url="http://test"
+    ) as client:
+        created = await client.post(
+            "/api/v1/webhooks/subscriptions",
+            json={
+                "title": "Key change",
+                "target_url": "http://127.0.0.1:9/hook",
+                "event_types": ["*"],
+            },
+        )
+        path = f"/api/v1/webhooks/subscriptions/{created.json()['id']}"
+
+        async def state() -> tuple[str, bool, bool]:
+            body = (await client.get(f"{path}/deliveries")).json()
+            return body["server_key"], body["secret_configured"], body["secret_readable"]
+
+        assert await state() == ("set", True, True)
+        monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+        get_webhook_settings.cache_clear()
+        assert await state() == ("set", True, False)
+        for key, server_key in (("", "missing"), ("too-short", "invalid")):
+            monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", key)
+            get_webhook_settings.cache_clear()
+            assert (await state())[0] == server_key
+            refused = await client.post(f"{path}/secret/rotate", headers={"Accept-Language": "hu"})
+            assert refused.status_code == 503
+            assert "nem tud webhookokat aláírni" in refused.json()["detail"]
+        monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+        get_webhook_settings.cache_clear()
+        refused = await client.post(f"{path}/test")
+        assert refused.status_code == 400
+        assert "Rotate the secret" in refused.json()["detail"]
+        assert (await client.post(f"{path}/secret/rotate")).status_code == 200
+        assert await state() == ("set", True, True)
+
+
 async def test_create_rejects_ssrf(seed: dict[str, Any]) -> None:
     transport = httpx.ASGITransport(app=_app_for(seed["tenant_a"]))
     bad_urls = [

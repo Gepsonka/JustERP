@@ -36,7 +36,7 @@ tests](../contributing/upgrade-tests.md).
 
 Kernel sync (`erp kernel sync`) upserts the kernel's own entities (Company, Comment, UserViewSettings) without touching `meta.installed_module`. Install applies the module's `migrations/*.sql` in filename order (recorded
 with SHA-256 checksums in `meta.module_migrations` — see the
-[migrations runbook](migrations.md)) and then syncs its YAML metadata into
+[migrations runbook](migrations.md)) and then syncs its definitions and metadata into
 `meta.*`. It verifies checksums for **all** targeted modules before applying
 anything, so a tampered file aborts the whole run instead of half-applying.
 

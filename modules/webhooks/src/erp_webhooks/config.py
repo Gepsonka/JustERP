@@ -34,21 +34,18 @@ class WebhookSettings(BaseSettings):
     guard — never enable them in production.
     """
 
-    model_config = SettingsConfigDict(populate_by_name=True, env_prefix=SETTINGS_ENV_PREFIX)
+    model_config = SettingsConfigDict(env_prefix=SETTINGS_ENV_PREFIX, env_ignore_empty=True)
 
     secret_key: SecretStr | None = Field(
         default=None,
-        validation_alias="SECRET_KEY",
         description="Base64 Fernet key encrypting subscription secrets at rest.",
     )
     allow_http: bool = Field(
         default=False,
-        validation_alias="ALLOW_HTTP",
         description="Development only: permit plain-http targets and loopback.",
     )
     allow_hosts: str = Field(
         default="",
-        validation_alias="ALLOW_HOSTS",
         description="Development only: comma-separated hostnames or IP/CIDRs "
         "exempt from the SSRF private-range block.",
     )
@@ -56,7 +53,6 @@ class WebhookSettings(BaseSettings):
         default=90,
         ge=1,
         le=3650,
-        validation_alias="DELIVERY_LOG_RETENTION_DAYS",
         description="Completed delivery rows older than this are pruned.",
     )
 

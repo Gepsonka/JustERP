@@ -131,8 +131,8 @@ export function ReportBuilderPage(): JSX.Element {
   }
 
   return (
-    <div aria-labelledby="builder-title" className="space-y-4 p-6">
-      <h1 id="builder-title" className="text-2xl font-semibold">
+    <div aria-labelledby="builder-heading" className="space-y-4 p-6">
+      <h1 id="builder-heading" className="text-2xl font-semibold">
         {t("reporting.builder.title")}
       </h1>
       <div className="grid gap-4 md:grid-cols-2">

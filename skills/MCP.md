@@ -26,7 +26,7 @@ Apply the `clean-code` agent's principles at all times. These rules add MCP spec
    `documents.py` for the document tools); `server.py` only declares the tools. This keeps everything
    unit-testable without a client connection.
 3. **Search before creating.** Check existing tools and `packages/erp-core` before adding a tool —
-   metadata readers already exist; prefer reuse over a new YAML parser.
+   metadata readers already exist; prefer reuse over a new parser.
 4. **Prove it three ways.** `ruff check`, `mypy apps/mcp` (strict, tests included), `pytest
 apps/mcp/tests`. The live tests are marked `db` and need `DATABASE_URL`.
 

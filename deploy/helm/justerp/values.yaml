@@ -185,6 +185,15 @@ s3:
       name: justerp-backend
       key: s3SecretKey
 
+# -- The key that encrypts the signing secrets of outgoing webhooks
+# (`JUSTERP_WEBHOOK_SECRET_KEY`). The pods start without it; webhooks then
+# cannot be created or sent.
+webhooks:
+  secretKey:
+    existingSecret:
+      name: justerp-backend
+      key: webhookSecretKey
+
 # -- Optional RustFS subchart (S3-compatible storage in-cluster).
 rustfs:
   enabled: false
@@ -217,7 +226,8 @@ moduleStore:
 # `auth.secretRef` while `externalSecrets.enabled: true`.
 secrets:
   # -- Secret for the api/worker/migrate credentials. Keys: `databaseUrl`,
-  # `s3AccessKey`, `s3SecretKey` (the defaults above).
+  # `s3AccessKey`, `s3SecretKey`, and `webhookSecretKey` for webhooks (the
+  # defaults above).
   backend: justerp-backend
 
 # -- Create ExternalSecret objects (needs External Secrets Operator)
@@ -239,6 +249,11 @@ externalSecrets:
     s3SecretKey:
       remoteKey: justerp-backend
       property: s3-secret-key
+    # The store must hold every key named here; set this one to null when you
+    # do not use webhooks.
+    webhookSecretKey:
+      remoteKey: justerp-backend
+      property: webhook-secret-key
   auth:
     databaseUrl:
       remoteKey: justerp-auth

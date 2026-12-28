@@ -194,4 +194,10 @@ uses one format, not both. In the platform's repository this converts a module, 
 uv run python tools/definitions/convert_definitions.py crm
 ```
 
-It compares the two before it deletes the YAML, so no migration follows from it.
+It compares the two before it deletes the YAML, so no migration follows from it. After you have
+tidied the files by hand, this shows that all modules still say the same as at another commit, down to
+the rows, the tables and the translation keys:
+
+```bash
+uv run python tools/definitions/compare_definitions.py origin/master
+```

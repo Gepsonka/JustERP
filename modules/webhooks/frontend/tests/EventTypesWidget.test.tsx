@@ -1,7 +1,8 @@
-import type { WidgetProps } from "@justerp/engine";
+import { I18nProvider, type WidgetProps } from "@justerp/engine";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EventTypesWidget } from "../src/EventTypesWidget.js";
+import "../src/index.js";
 
 function widgetProps(value: unknown): WidgetProps {
   return {
@@ -56,6 +57,27 @@ describe("EventTypesWidget", () => {
     mockFetch(EVENT_TYPES);
     render(<EventTypesWidget {...widgetProps(["custom.Legacy.happened"])} />);
     expect(await screen.findByText("custom.Legacy.happened")).toBeInTheDocument();
+  });
+
+  it.each([
+    ["en", "missing", /JUSTERP_WEBHOOK_SECRET_KEY is not set/],
+    ["en", "invalid", /JUSTERP_WEBHOOK_SECRET_KEY is not a valid key/],
+    ["hu", "missing", /JUSTERP_WEBHOOK_SECRET_KEY nincs beállítva/],
+  ])("says in %s that the server's key is %s", async (language, serverKey, text) => {
+    mockFetch({ ...EVENT_TYPES, server_key: serverKey });
+    render(
+      <I18nProvider initialLanguage={language}>
+        <EventTypesWidget {...widgetProps([])} />
+      </I18nProvider>,
+    );
+    expect(await screen.findByText(text)).toBeInTheDocument();
+  });
+
+  it("says nothing about a key that works", async () => {
+    mockFetch({ ...EVENT_TYPES, server_key: "set" });
+    render(<EventTypesWidget {...widgetProps([])} />);
+    await screen.findByText("crm.Customer.created");
+    expect(screen.queryByRole("status")).toBeNull();
   });
 
   it("explains itself when the catalog cannot load", async () => {

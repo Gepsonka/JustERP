@@ -46,6 +46,7 @@ uv run erp db migrate
 export AUTH_PORT=8001 AUTH_URL="http://127.0.0.1:8001" VITE_AUTH_URL="http://127.0.0.1:8001"
 export AUTH_PUBLIC_URL="http://127.0.0.1:5258" AUTH_WEB_URL="http://127.0.0.1:5258"
 export AUTH_SECRET="$(openssl rand -hex 32)" AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
+export JUSTERP_WEBHOOK_SECRET_KEY="$(openssl rand -base64 32 | tr '+/' '-_')"
 export AUTH_SIGN_IN_RATE_LIMIT=1000  # every live spec signs in from one address
 export JWT_JWKS_URL="http://127.0.0.1:8001/auth/jwks"
 export JWT_ISS="http://127.0.0.1:8001/auth" JWT_AUD="authenticated"
