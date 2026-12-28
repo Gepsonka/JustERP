@@ -13,8 +13,14 @@ from uuid import UUID
 
 import asyncpg
 import pytest
+from erp_core.metadata.compiler import invalidate_all_cached
 from erp_reporting import query_reports as reports
-from reporting_helpers import ADMIN_DSN, make_widget, valid_query_doc, write_query_repo
+from reporting_helpers import (
+    ADMIN_DSN,
+    add_record_rule,
+    make_widget,
+    write_query_repo,
+)
 from test_reporting_query import run_report_direct
 
 pytestmark = pytest.mark.db
@@ -105,6 +111,27 @@ async def test_the_row_cap_keeps_the_first_rows(
     assert [row["widget_name"] for row in rows] == names[:5]
 
 
+@pytest.mark.parametrize("plan", PLANS)
+async def test_hidden_rows_stay_hidden_and_the_others_stay_in_order(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any, plan: str
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    names = await _widgets(admin, tenant_id)
+    await admin.execute(
+        "UPDATE t99.widget SET status = 'Active' WHERE tenant_id = $1 AND widget_name >= 'W-020'",
+        tenant_id,
+    )
+    await add_record_rule(
+        admin, roles=["Tenant Admin"], filter={"field": "status", "op": "=", "value": "Lead"}
+    )
+    try:
+        rows = await _rows(admin, seed["tenant_a"], report_of(f"{_SELECT} ORDER BY id"), plan)
+        assert [row["widget_name"] for row in rows] == list(reversed(names[:20]))
+    finally:
+        await admin.execute("DELETE FROM meta.record_rule WHERE module = 't99'")
+        invalidate_all_cached()
+
+
 @pytest.mark.parametrize("order", ["", " ORDER BY status", " ORDER BY status LIMIT 20"])
 async def test_tied_rows_come_out_the_same_each_time(
     seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any, order: str
@@ -149,19 +176,6 @@ async def test_reports_of_other_shapes_keep_their_order(
     names = await _widgets(admin, seed["tenant_a"]["tenant_id"])
     rows = await _rows(admin, seed["tenant_a"], report_of(sql), "merge")
     assert [row["widget_name"] for row in rows] == list(reversed(names))
-
-
-async def test_a_report_may_name_a_column_like_the_internal_one(
-    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any
-) -> None:
-    names = await _widgets(admin, seed["tenant_a"]["tenant_id"], 3)
-    report = report_of(
-        'SELECT id, widget_name AS "report position" FROM t99.widget'
-        " WHERE tenant_id = :tenant_id ORDER BY widget_name",
-        columns=["id", "report position"],
-    )
-    rows = await _rows(admin, seed["tenant_a"], report)
-    assert [row["report position"] for row in rows] == names
 
 
 async def test_json_columns_do_not_stop_a_report(

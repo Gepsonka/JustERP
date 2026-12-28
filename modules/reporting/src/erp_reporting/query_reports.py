@@ -1019,21 +1019,20 @@ async def run_query_report(
         return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
 
 
-async def _numbered(engine: EngineHandle, report: QueryReport, sql: str) -> str:
-    """The report's rows, numbered in the report's order in a first column.
+async def _in_fixed_order(engine: EngineHandle, sql: str) -> str:
+    """The report's SQL with its order completed (:func:`_with_tie_breakers`).
 
-    PostgreSQL keeps the order of a subquery only by accident of the plan, so
-    the rows are numbered where they are sorted and ordered by the number
-    outside (:func:`_first_rows`, which drops it again).
+    The database names the result columns: a report may select ``*``.
     """
     statement = await engine.tx.connection.prepare(sql)
-    ordinals = [
-        ordinal
-        for ordinal, attribute in enumerate(statement.get_attributes(), start=1)
-        if attribute.type.name not in _UNSORTABLE_TYPES
-    ]
-    ordered = _with_tie_breakers(sql, ordinals)
-    return f'SELECT row_number() OVER () AS "report position", r.* FROM ({ordered}) r'
+    return _with_tie_breakers(
+        sql,
+        [
+            ordinal
+            for ordinal, attribute in enumerate(statement.get_attributes(), start=1)
+            if attribute.type.name not in _UNSORTABLE_TYPES
+        ],
+    )
 
 
 async def _run_rows_scope(
@@ -1061,12 +1060,14 @@ async def _run_rows_scope(
     # NOTE: the wrapper references only quoted identifiers from validated
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
-    numbered = await _numbered(engine, report, sql)
+    # The rows must keep the report's order, which PostgreSQL doesn't promise
+    # through a join: an ``IN`` may be planned as one that reorders them. A
+    # scalar subquery never is one, so it only filters the sorted rows, and the
+    # row cap stops early.
     visible = (
-        f"SELECT r.* FROM ({numbered}) r"
-        f' WHERE r."{column}" IN ('
-        f"SELECT e.id FROM {qualified(entity_bundle)} e"
-        f" WHERE e.tenant_id = $1 AND {inner_where})"
+        f"SELECT r.* FROM ({await _in_fixed_order(engine, sql)}) r WHERE ("
+        f"SELECT TRUE FROM {qualified(entity_bundle)} e"
+        f' WHERE e.tenant_id = $1 AND e.id = r."{column}" AND {inner_where}) IS TRUE'
     )
     return await _first_rows(engine, report, visible, [*bound, *inner_params])
 
@@ -1075,7 +1076,8 @@ async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
     """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
-    return await _first_rows(engine, report, await _numbered(engine, report, sql), bound)
+    ordered = await _in_fixed_order(engine, sql)
+    return await _first_rows(engine, report, f"SELECT r.* FROM ({ordered}) r", bound)
 
 
 async def _first_rows(
@@ -1083,16 +1085,11 @@ async def _first_rows(
 ) -> dict[str, Any]:
     """The rows of ``query`` up to the cap, and how many there are in all.
 
-    The first column of ``query`` is the row's position (:func:`_numbered`): it
-    orders the rows and is left out of them.
-
     Callers pass the whole statement: `tools/ci/check_tenant_sql.py` can't read
     one that is put together from parts.
     """
     rows = await engine.tx.connection.fetch(
-        f"SELECT * FROM ({query}) shown ORDER BY 1 LIMIT ${len(bound) + 1}",
-        *bound,
-        QUERY_MAX_ROWS + 1,
+        f"SELECT * FROM ({query}) shown LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
     )
     overflow = len(rows) > QUERY_MAX_ROWS
     page = rows[:QUERY_MAX_ROWS]
@@ -1104,10 +1101,7 @@ async def _first_rows(
     return {
         "report": report.key,
         "columns": [{"name": name, "label": name} for name in report.columns],
-        # By position: a report may have a column of the same name as the number.
-        "rows": [
-            {key: cell_value(value) for key, value in list(row.items())[1:]} for row in page
-        ],
+        "rows": [{key: cell_value(value) for key, value in dict(row).items()} for row in page],
         "truncated": overflow,
         "total": len(page),
         "total_rows": total_rows,
