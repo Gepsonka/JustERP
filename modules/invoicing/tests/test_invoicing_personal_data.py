@@ -771,6 +771,30 @@ async def test_the_job_comes_back_for_a_draft_that_still_shows_the_person(
     assert await _unfinished(tenant_id) == 0
 
 
+@pytest.mark.parametrize("name", ["Ő", "李", "Na", "Nil"])
+async def test_the_job_comes_back_for_a_draft_with_nothing_but_a_very_short_name(
+    world: dict[str, Any], name: str
+) -> None:
+    app, customer, tenant_id = world["app"], world["customer"], world["tenant_id"]
+    old = await _issued(app, customer, posting_date=OLD_DATE)
+    await _anonymize(app, CUSTOMER, customer["id"])
+    only = {"customer": name, "tax_number": None, "party_address_line1": None}
+    draft = await _amended(app, old)
+    changed = await patch_doc(app, SALES, draft, only | {"customer_id": customer["id"]})
+    assert changed.status_code == 200, changed.text
+    draft = changed.json()
+    assert {field: draft[field] for field in only} == only
+
+    await _keep_for(app, 1)
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert await _unfinished(tenant_id) == 1
+
+    assert (await submit_doc(app, SALES, draft)).status_code == 200
+    assert await _daily_job(tenant_id) == {"records_erased": 1, "runs_failed": 0}
+    assert (await _get(app, SALES, draft["id"]))["customer"] == REDACTED
+    assert await _unfinished(tenant_id) == 0
+
+
 async def _unfinished(tenant_id: UUID) -> int:
     """How many runs the daily job still looks at."""
     admin = await connect_admin()
