@@ -12,7 +12,8 @@ Open a record type from the sidebar or the Home tiles to see its list:
 
 - **Search and filters.** Text fields get a search box (matches anywhere
   in the value); select fields such as status get a dropdown including an
-  **All** option. Only fields the module marks as filterable can be
+  **All** option. A date gets a calendar and shows the records of that
+  day, for a date with a time the day in your time zone. Only fields the module marks as filterable can be
   filtered.
 - **Sorting.** Click a column header to sort by it; click again to reverse.
   Custom (tenant-added) columns cannot be sorted. Each list has a default

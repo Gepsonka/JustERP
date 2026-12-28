@@ -513,7 +513,9 @@ request and in a job.
 When the clocks change, an hour is missing or comes twice. A time in the missing
 hour is moved on by the length of the gap (02:30 becomes 03:30), one in the
 doubled hour is the first of the two. In the web, `@justerp/engine` has the same
-with `today()`, `formatDateTime` and the date widgets of `@justerp/ui`.
+with `today()`, `dayOf()`, `formatDate`, `formatDateTime` and the date widgets of
+`@justerp/ui`. The methods of a `Date` that go by the device, such as `getDate()`
+or `toLocaleString()`, are refused by ESLint in frontend code.
 
 ## Writing data
 

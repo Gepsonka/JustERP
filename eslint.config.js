@@ -34,6 +34,11 @@ const moduleFetchMessage =
   "A bare fetch, XMLHttpRequest or EventSource sends no session token. Use callModuleRoute, " +
   "fetchModuleRoute or sendModuleRequest from @justerp/engine for the module's API.";
 
+const deviceZoneMessage =
+  "This goes by the time zone of the device, which need not be the person's (issue #538). Use " +
+  "formatDate, formatDateTime, dayOf, today or dateOfDay from @justerp/engine, or the UTC " +
+  "methods for a day of dateOfDay.";
+
 export default tseslint.config(
   {
     ignores: [
@@ -219,6 +224,26 @@ export default tseslint.config(
             message: moduleFetchMessage,
           })),
         ),
+      ],
+    },
+  },
+  {
+    // Nobody notices such a mistake while the device and the person share a zone.
+    files: [
+      "apps/web/src/**/*.{ts,tsx}",
+      "packages/*/src/**/*.{ts,tsx}",
+      "modules/*/frontend/src/**/*.{ts,tsx}",
+    ],
+    ignores: ["packages/engine-web/src/moments.ts", ...testFiles],
+    rules: {
+      "no-restricted-syntax": [
+        "error",
+        ...[
+          "CallExpression[callee.property.name=/^(get|set)(FullYear|Month|Date|Day|Hours|Minutes|Seconds|Milliseconds)$/]",
+          "CallExpression[callee.property.name=/^(getTimezoneOffset|toLocale(Date|Time)?String|to(Date|Time)String)$/]",
+          "NewExpression[callee.name='Date'][arguments.length>1]",
+          ":matches(NewExpression, CallExpression)[callee.property.name='DateTimeFormat']:not(:has(Property[key.name='timeZone']))",
+        ].map((selector) => ({ selector, message: deviceZoneMessage })),
       ],
     },
   },
