@@ -8,25 +8,34 @@ creates, so the shared local database stays clean for other suites.
 
 from __future__ import annotations
 
+import asyncio
 import os
 import uuid
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from typing import Any, cast
 from uuid import UUID
 
 import asyncpg
 import pytest
 import pytest_asyncio
+from erp_core.data import Component, acting_as
 from erp_core.db import engine_transaction_for_job
 from erp_core.jobs import get_jobs, get_schedules
-from erp_core.metadata.indexes import ensure_custom_field_index
+from erp_core.metadata import indexes
+from erp_core.metadata.indexes import (
+    ensure_custom_field_index,
+    ensure_list_index,
+    index_is_usable,
+)
 from erp_core.testing.schema import create_entity_table
+from erp_worker import indexes as worker_indexes
 from erp_worker.indexes import (
     SCHEDULE_CRON,
     SCHEDULE_NAME,
     THRESHOLD_ENV_VAR,
     custom_field_index_maintenance,
     proposal_row_threshold,
+    run_forever_index_builder,
 )
 from erp_worker.runner import HandlerContext
 
@@ -98,6 +107,78 @@ def test_index_maintenance_schedule_registered() -> None:
     assert spec.cron == SCHEDULE_CRON
     assert spec.queue == "default"
     assert SCHEDULE_NAME in get_jobs().names
+
+
+async def test_the_worker_builds_what_an_upgrade_left_out(
+    admin: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The upgrade only registers the index of a large table (issue #499)."""
+    await admin.execute("create schema if not exists tst")
+    await create_entity_table(admin, "tst", "wbuild")
+    stop = asyncio.Event()
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(indexes, "_BUILD_AT_ONCE_BYTES", -1)
+            name = await ensure_list_index(admin, "tst", "wbuild", "owner_id")
+        async with asyncio.timeout(60):
+            with acting_as(Component.WORKER):
+                loop = asyncio.create_task(
+                    run_forever_index_builder(stop_event=stop, poll_seconds=0.05)
+                )
+            # The first look finds nothing due; a later one does.
+            await admin.execute(
+                "update core.managed_index set build_after = now() where table_name = 'wbuild'"
+            )
+            while not await admin.fetchval(  # noqa: ASYNC110 only the database knows
+                "select build_after is null from core.managed_index where table_name = 'wbuild'"
+            ):
+                await asyncio.sleep(0.02)
+            stop.set()
+            await loop
+        assert await index_is_usable(admin, f"tst.{name}")
+    finally:
+        stop.set()
+        await admin.execute("drop table tst.wbuild")
+        await admin.execute("delete from core.managed_index where table_name = 'wbuild'")
+
+
+async def test_a_stopping_worker_does_not_wait_for_a_build(monkeypatch: pytest.MonkeyPatch) -> None:
+    building, given_back, stop = asyncio.Event(), asyncio.Event(), asyncio.Event()
+
+    async def build(on_connected: Callable[[], None]) -> list[str]:
+        building.set()
+        try:
+            await asyncio.Event().wait()
+        finally:
+            given_back.set()
+        return []
+
+    monkeypatch.setattr(worker_indexes, "build_due_indexes", build)
+    async with asyncio.timeout(20):
+        loop = asyncio.create_task(run_forever_index_builder(stop_event=stop))
+        await building.wait()
+        stop.set()
+        await loop
+    assert given_back.is_set()
+
+
+async def test_the_worker_looks_again_after_an_error(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    calls, stop = 0, asyncio.Event()
+
+    async def build(on_connected: Callable[[], None]) -> list[str]:
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            stop.set()
+        raise ValueError("no such clock")
+
+    monkeypatch.setattr(worker_indexes, "build_due_indexes", build)
+    async with asyncio.timeout(20):
+        await run_forever_index_builder(stop_event=stop, poll_seconds=0.01)
+    assert calls == 2
+    assert "could not look for indexes to build" in caplog.text
 
 
 async def test_maintenance_proposes_and_sweeps(

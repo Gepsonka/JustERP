@@ -28,12 +28,16 @@ from erp_core.data.writes import raw_write
 from erp_core.db import CheckedConnection, NoFreeConnectionError, engine_transaction_for_job
 from erp_core.events import EventHandlerRegistry, EventHandlerSpec, WorkerEvent
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job
+from erp_core.metadata import indexes
+from erp_core.metadata.indexes import ensure_list_index, index_is_usable
 from erp_core.testing.database_proxy import DatabaseProxy, database_proxy
+from erp_core.testing.schema import create_entity_table
 from erp_worker import database as outage
 from erp_worker import runner
 from erp_worker.database import Database, DatabaseAwayError, is_away, pauses, was_cut_off
 from erp_worker.dispatcher import DispatcherSettings, run_forever
 from erp_worker.health import answering
+from erp_worker.indexes import run_forever_index_builder
 from erp_worker.runner import RunnerSettings, enqueue_job, run_forever_runner
 from erp_worker.scheduler import SchedulerSettings, run_forever_scheduler
 from erp_worker.stored_answers import run_forever_cleanup
@@ -132,6 +136,7 @@ class World:
                         **shared,
                     ),
                     run_forever_cleanup(interval_seconds=0.1, **shared),
+                    run_forever_index_builder(poll_seconds=0.1, **shared),
                 )
             ]
         try:
@@ -144,6 +149,8 @@ class World:
                 async with asyncio.timeout(PATIENCE):
                     await asyncio.gather(*loops)
         finally:
+            # A step on a silent connection would not end, not even when cancelled.
+            self.proxy.cut()
             for task in loops:
                 task.cancel()
             await asyncio.gather(*loops, return_exceptions=True)
@@ -151,7 +158,7 @@ class World:
 
 @pytest_asyncio.fixture
 async def world(monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[World]:
-    # The cleanup reads its address from the environment.
+    # The cleanup and the index builder read their address from the environment.
     monkeypatch.setattr(outage, "_PAUSES", (0.05, 0.1, 0.2))
     admin = await asyncpg.connect(DSN)
     queue = f"t487_{uuid.uuid4().hex[:12]}"
@@ -331,6 +338,83 @@ async def test_a_worker_stops_during_the_outage(world: World) -> None:
         await _until(world.is_ready)
         await world.proxy.stop()
         await _until(world.is_unready)
+
+
+@contextlib.asynccontextmanager
+async def _index_to_build(
+    admin: asyncpg.Connection, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[str]:
+    """An index that an upgrade left to the worker, and whose night has come."""
+    await admin.execute("CREATE SCHEMA IF NOT EXISTS tst")
+    await create_entity_table(admin, "tst", "woutage")
+    try:
+        with monkeypatch.context() as patched:
+            patched.setattr(indexes, "_BUILD_AT_ONCE_BYTES", -1)
+            name = await ensure_list_index(admin, "tst", "woutage", "owner_id")
+        await _registry(admin, "build_after = now()")
+        yield f"tst.{name}"
+    finally:
+        await admin.execute("DROP TABLE tst.woutage")
+        await admin.execute("DELETE FROM core.managed_index WHERE table_name = 'woutage'")
+
+
+async def _registry(admin: asyncpg.Connection, change: str) -> None:
+    await admin.execute(f"UPDATE core.managed_index SET {change} WHERE table_name = 'woutage'")  # noqa: S608
+
+
+async def test_an_index_build_cut_off_by_an_outage_is_cleaned_up_and_repeated(
+    world: World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The restart ends the build and leaves a broken index, which costs every save."""
+    admin = world.admin
+    async with _index_to_build(admin, monkeypatch) as name:
+        saving = await asyncpg.connect(DSN)
+        try:
+            await saving.execute("BEGIN; LOCK TABLE tst.woutage IN ROW EXCLUSIVE MODE")
+            async with world.working():
+                builder: list[int] = []
+
+                async def is_building() -> bool:
+                    builder[:] = [
+                        row["pid"]
+                        for row in await admin.fetch(
+                            "SELECT pid FROM pg_stat_progress_create_index"
+                            " WHERE relid = 'tst.woutage'::regclass"
+                        )
+                    ]
+                    return bool(builder)
+
+                await _until(is_building)
+                await _until(world.is_ready)  # although the build is not over
+                await world.proxy.stop()
+                await admin.execute("SELECT pg_terminate_backend($1, 10000)", builder[0])
+                await _until(world.is_unready)
+                await saving.execute("ROLLBACK")
+                await world.proxy.open()
+                await _until(world.is_ready)
+
+                # The next night: the claim is over, and what is left goes.
+                assert await index_is_usable(admin, name) is False
+                left = await admin.fetchrow(
+                    "SELECT * FROM core.managed_index WHERE table_name = 'woutage'"
+                )
+                assert left["build_attempts"] == 1
+                assert left["drop_after"] < left["build_after"]
+                await _registry(admin, "build_claimed_until = NULL, drop_after = now()")
+                await _until(lambda: _is_gone(admin, name))
+
+                await _registry(admin, "build_after = now()")
+                await _until(lambda: _is_usable(admin, name))
+        finally:
+            saving.terminate()
+
+
+async def _is_gone(admin: asyncpg.Connection, name: str) -> bool:
+    return await index_is_usable(admin, name) is None
+
+
+async def _is_usable(admin: asyncpg.Connection, name: str) -> bool:
+    return await index_is_usable(admin, name) is True
 
 
 async def test_a_connection_that_hangs_is_given_up_while_reading_the_queue(

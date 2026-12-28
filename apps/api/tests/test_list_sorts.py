@@ -28,6 +28,7 @@ from erp_core.engine import EngineHandle
 from erp_core.hooks import HookRegistry
 from erp_core.kernel.schema.names import bounded_identifier
 from erp_core.metadata.compiler import get_compiled_entity, invalidate_all_cached
+from erp_core.metadata.indexes import list_index_name
 from erp_core.registries import EngineRegistries
 from erp_core.services import get_service_registry
 from erp_core.testing import LoggedQuery, index_plan, logged_queries
@@ -130,6 +131,51 @@ async def test_the_default_list_of_every_entity_reads_its_index(admin: asyncpg.C
         sorts = [step for step in _step_names(plan) if "Sort" in step]
         if sorts or reads != [bounded_identifier(f"ix_{name}_tenant_id_modified")]:
             wrong[entity] = (_step_names(plan), reads)
+    assert not wrong
+
+
+async def test_the_lists_of_a_status_and_of_own_documents_read_their_index(
+    admin: asyncpg.Connection,
+) -> None:
+    """Else a page of long-unchanged documents reads all the tenant's rows (issue #499)."""
+    entities = await _listed_entities(admin)
+    with_owners = await admin.fetch(
+        "SELECT DISTINCT p.entity_key FROM meta.permission p"
+        " JOIN meta.entity e ON e.key = p.entity_key AND e.is_active AND NOT e.is_child"
+        " WHERE p.is_active AND p.if_owner AND e.module = ANY($1)",
+        list(SHIPPED_MODULES),
+    )
+    with_status = await admin.fetch(
+        "SELECT f.entity_key, f.options #>> '{choices,0}' AS choice"
+        " FROM meta.field f JOIN meta.entity e ON e.key = f.entity_key"
+        " WHERE f.fieldname = 'status' AND f.fieldtype = 'select' AND f.in_filter AND f.is_active"
+        " AND e.is_active AND NOT e.is_child AND e.module = ANY($1)",
+        list(SHIPPED_MODULES),
+    )
+    assert len(with_owners) > 10
+    assert len(with_status) > 10
+    lists = [
+        (row["entity_key"], "owner_id", entities[row["entity_key"]][1], str(uuid.uuid4()))
+        for row in with_owners
+    ] + [
+        (row["entity_key"], "status", entities[row["entity_key"]][1], row["choice"])
+        for row in with_status
+    ]
+    # A role that reads its own documents only: the engine adds the filter.
+    lists.append(("reporting.ReportRun", "owner_id", ("Sales User",), None))
+    wrong: dict[str, Any] = {}
+    tenant_id = uuid.uuid4()
+    for entity, column, roles, value in lists:
+        filters = value and json.dumps({"field": column, "op": "=", "value": value})
+        async with _engine(tenant_id, *roles) as engine:
+            _, query = await _page(engine, entity, filters=filters)
+            plan = await index_plan(engine.tx.connection.unscoped, query)
+        table = entities[entity][0].split(".")[1]
+        reads = [step.get("Index Name") for step in plan]
+        if _step_names(plan) != ["Limit", "Index Scan"] or reads[1] != list_index_name(
+            table, column
+        ):
+            wrong[f"{entity} {column}"] = (_step_names(plan), reads)
     assert not wrong
 
 
