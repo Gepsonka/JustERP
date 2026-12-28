@@ -23,7 +23,7 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
-from typing import Annotated, Any, Literal
+from typing import Annotated, Any, Final, Literal
 
 import typer
 import yaml
@@ -1764,14 +1764,80 @@ COPY --from=builder /src/apps/web/dist /usr/share/nginx/html
 # The image's start script writes the configuration from this template with the
 # name servers of /etc/resolv.conf, and fills in nothing else. It goes to /run,
 # which nginx writes to anyway, so the rest may be read-only. Tested here, so
-# that an nginx too old for it fails the build.
+# that an nginx too old for it fails the build, and on a socket file: the test
+# opens what it listens on, and a build by rootless podman may not open port 80.
 ENV NGINX_ENTRYPOINT_LOCAL_RESOLVERS=1 NGINX_ENVSUBST_FILTER=^NGINX_LOCAL_RESOLVERS$ \\
   NGINX_ENVSUBST_OUTPUT_DIR=/run
 COPY apps/web/nginx.conf /etc/nginx/templates/justerp.conf.template
 RUN echo 'include /run/justerp.conf;' > /etc/nginx/conf.d/default.conf \\
-  && /docker-entrypoint.sh nginx -t && rm -f /run/justerp.conf /run/nginx.pid
+  && /docker-entrypoint.sh nginx -v \\
+  && sed -i 's|listen 80;|listen unix:/run/test.sock;|' /run/justerp.conf \\
+  && nginx -t && rm -f /run/justerp.conf /run/nginx.pid /run/test.sock
 EXPOSE 80
 """
+
+
+#: The platform's settings for which the program has a default, by the services that
+#: read them; those of a module are listed in its ``module.yaml``.
+#: The Compose file names them without a value: a container has one only when the
+#: operator set it. ``test_module_settings.py`` compares them with the code.
+_BACKEND_SETTINGS: Final = (
+    "ATTACHMENTS_ALLOWED_TYPES",
+    "ATTACHMENTS_CLEANUP_BATCH",
+    "ATTACHMENTS_IMAGE_TYPES",
+    "ATTACHMENTS_MAX_BYTES",
+    "ATTACHMENTS_PENDING_TTL_HOURS",
+    "ATTACHMENTS_RETENTION_DAYS",
+    "ATTACHMENTS_URL_EXPIRY_SECONDS",
+    "ERP_TENANT_SQL_GUARD",
+    "JUSTERP_FRONTEND_BUNDLES_DIR",
+    "JUSTERP_FRONTEND_SIGNING_KEY_ID",
+    "JUSTERP_FRONTEND_SIGNING_PREVIOUS_PUBLIC_KEY",
+    "JUSTERP_FRONTEND_SIGNING_PUBLIC_KEY",
+    "JUSTERP_FRONTEND_SIGNING_REQUIRED",
+)
+_API_SETTINGS: Final = (
+    "CORS_ALLOW_ORIGINS",
+    "CUSTOM_ENTITY_MAX_CHARACTERS",
+    "CUSTOM_ENTITY_MAX_CHOICES",
+    "CUSTOM_ENTITY_MAX_COUNT",
+    "RATE_LIMIT_ENABLED",
+    "RATE_LIMIT_IP_MAX_REQUESTS",
+    "RATE_LIMIT_IP_WINDOW_SECONDS",
+    "RATE_LIMIT_MAX_REQUESTS",
+    "RATE_LIMIT_STREAMS_PER_TENANT",
+    "RATE_LIMIT_STREAMS_PER_USER",
+    "RATE_LIMIT_TENANT_MAX_REQUESTS",
+    "RATE_LIMIT_TENANT_WINDOW_SECONDS",
+    "RATE_LIMIT_WINDOW_SECONDS",
+    "STRICT_GLOBAL_DECORATORS",
+)
+_WORKER_SETTINGS: Final = (
+    "AUDIT_RETENTION_MONTHS",
+    "CUSTOM_FIELD_INDEX_ROW_THRESHOLD",
+    "WORKER_BATCH_SIZE",
+    "WORKER_MESSAGE_BATCH_SIZE",
+    "WORKER_POLL_INTERVAL_SECONDS",
+    "WORKER_POOL_MAX_SIZE",
+    "WORKER_QUEUES",
+    "WORKER_SCHEDULE_INTERVAL_SECONDS",
+    "WORKER_VISIBILITY_TIMEOUT_SECONDS",
+)
+_AUTH_SETTINGS: Final = (
+    "AUTH_REQUIRE_EMAIL_VERIFICATION",
+    "AUTH_SERVICE_TOKEN_RATE_LIMIT",
+    "AUTH_SIGNUP_ENABLED",
+    "AUTH_SIGN_IN_RATE_LIMIT",
+    "AUTH_TRUSTED_ORIGINS",
+    # The mail relay; the notifications module reads the same names.
+    "JUSTERP_SMTP_FROM_ADDRESS",
+    "JUSTERP_SMTP_HOST",
+    "JUSTERP_SMTP_PASSWORD",
+    "JUSTERP_SMTP_PORT",
+    "JUSTERP_SMTP_TIMEOUT_SECONDS",
+    "JUSTERP_SMTP_USERNAME",
+    "JUSTERP_SMTP_USE_STARTTLS",
+)
 
 
 def _settings_of_modules(
@@ -1782,12 +1848,13 @@ def _settings_of_modules(
     return {setting.name: setting for name in order for setting in manifests[name].settings}
 
 
-def _when_set(names: Iterable[str]) -> str:
+def _when_set(*groups: Iterable[str]) -> str:
     """Environment entries without a value, which Compose passes on when they are set."""
-    entries = [f"      {name}:\n" for name in sorted(names)]
+    entries = [f"      {name}:\n" for name in sorted(name for group in groups for name in group)]
     if not entries:
         return ""
-    return "".join(["      # Settings of modules, passed on when they are set.\n", *entries])
+    note = "      # Passed on when they are set; the program has defaults.\n"
+    return "".join([note, *entries])
 
 
 def _settings_comment(settings: Mapping[str, DeploymentSetting]) -> str:
@@ -1814,14 +1881,9 @@ def render_compose(
     The bundled ``db`` service is plain ``postgres:17`` (no extension beyond
     pgcrypto, which every Postgres ships); ``migrate`` applies the platform
     and module migrations before ``auth``, ``api`` and ``worker`` start.
-    Environment variables match the settings classes exactly: every backend
-    service reads the one application database URL ``DATABASE_URL``
-    (``erp_core.db.EngineSettings``, the worker's settings, ``erp modules
-    upgrade --database-url``; issue #362), the api also the ``JWT_*`` JWKS
-    settings (``erp_core.auth.JwtSettings``) and the worker ``WORKER_*``
-    (``erp_worker.dispatcher.DispatcherSettings``). Every name is covered by
-    ``test_generated_compose_uses_known_variables``. The settings of modules
-    come from the manifests of the selected ones.
+    Every service gets each setting that its program reads, or
+    ``test_module_settings.py`` says why not.
+    The settings of modules come from the manifests of the selected ones.
     """
     admin_default = "postgresql://postgres:postgres@db:5432/justerp"
     # The sign-in service's own database (issue #362): `migrate` creates it
@@ -1855,7 +1917,6 @@ def render_compose(
     )
     modules_comment = ", ".join(order)
     declared = _settings_of_modules(order, fetched)
-    module_settings = _when_set(declared)
     settings_comment = _settings_comment(declared)
     store_default = "/data/module-store"
     # A lookup whose packet gets lost is repeated after 1 s, not 5 (the
@@ -1864,6 +1925,19 @@ def render_compose(
     # The web image is Alpine, whose resolver takes `timeout` for the whole
     # lookup and spreads the attempts over it.
     web_resolver = '    dns_opt: ["timeout:5", "attempts:5"]\n'
+    storage = """\
+      S3_ENDPOINT_URL: ${S3_ENDPOINT_URL:-http://rustfs:9000}
+      # Browsers fetch files from the storage itself, under the published port.
+      S3_PUBLIC_URL: ${S3_PUBLIC_URL:-${S3_ENDPOINT_URL:-http://127.0.0.1:${RUSTFS_PORT:-9000}}}
+      S3_BUCKET: ${S3_BUCKET:-justerp}
+      S3_REGION: ${S3_REGION:-us-east-1}
+      S3_ACCESS_KEY: ${S3_ACCESS_KEY:?set S3_ACCESS_KEY}
+      S3_SECRET_KEY: ${S3_SECRET_KEY:?set S3_SECRET_KEY}
+"""
+    module_settings = _when_set(declared)
+    api_settings = _when_set(_BACKEND_SETTINGS, _API_SETTINGS, declared)
+    worker_settings = _when_set(_BACKEND_SETTINGS, _WORKER_SETTINGS, declared)
+    auth_settings = _when_set(_AUTH_SETTINGS)
     text = f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
@@ -1875,8 +1949,13 @@ def render_compose(
 # elsewhere) and drop the `db` service and the dependencies on it. The `auth` sidecar
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
-# AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
-# them (long random values) before `docker compose up`. Passwords below are the
+# AUTH_SECRET, AUTH_INTERNAL_SECRET, S3_ACCESS_KEY and S3_SECRET_KEY have no
+# defaults on purpose: set them (long random values) before `docker compose up`.
+# Mail needs JUSTERP_SMTP_HOST; the rest works without it.
+# Files are kept in `rustfs` (data in the `rustfs-data` volume). Browsers upload
+# and download there directly: set S3_PUBLIC_URL to the address they reach it
+# under. For another S3 storage set S3_ENDPOINT_URL and drop the `rustfs`
+# service and the dependency on it. Passwords below are the
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Re-run the upgrade after a new release with
 # `docker compose run --rm migrate` (never against a shared database).
@@ -1904,8 +1983,8 @@ services:
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
       JUSTERP_MODULE_STORE: {store_default}
-{module_settings}    ports:
-      - "8000:8000"
+{storage}{api_settings}    ports:
+      - "${{API_PORT:-8000}}:8000"
     depends_on:
       migrate:
         condition: service_completed_successfully
@@ -1927,7 +2006,7 @@ services:
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
       WORKER_HEALTH_PORT: "8004"
-{module_settings}    # Restarts it also when it ends itself: a job blocked it for five minutes.
+{storage}{worker_settings}    # Also when it ends itself: a job blocked it for five minutes.
     restart: on-failure
     # Unhealthy while the database is away; nothing restarts it for that.
     healthcheck:
@@ -1962,13 +2041,13 @@ services:
       ENGINE_INTERNAL_URL: ${{ENGINE_INTERNAL_URL:-http://api:8003}}
       JWT_AUD: ${{JWT_AUD:-authenticated}}
       JWT_ISS: ${{JWT_ISS:-{public_default}/auth}}
-    depends_on:
+{auth_settings}    depends_on:
       migrate:
         condition: service_completed_successfully
   web:
     image: {web_tag(dist)}
 {web_resolver}{web_build}    ports:
-      - "8080:80"
+      - "${{WEB_PORT:-8080}}:80"
     networks:
       default:
         ipv4_address: ${{JUSTERP_WEB_ADDRESS:-{web_address_default}}}
@@ -2000,8 +2079,13 @@ services:
   rustfs:
     image: rustfs/rustfs:1.0.4
     command: ["--console-address", ":9001"]
+    environment:
+      RUSTFS_ACCESS_KEY: ${{S3_ACCESS_KEY:?set S3_ACCESS_KEY}}
+      RUSTFS_SECRET_KEY: ${{S3_SECRET_KEY:?set S3_SECRET_KEY}}
+      # Without this a browser may not upload from the web app's address.
+      RUSTFS_CORS_ALLOWED_ORIGINS: ${{AUTH_WEB_URL:-{public_default}}}
     ports:
-      - "9000:9000"
+      - "${{RUSTFS_PORT:-9000}}:9000"
     volumes:
       - rustfs-data:/data
 networks:
@@ -2014,9 +2098,10 @@ volumes:
   rustfs-data:
   module-store:
 """
+    platform = {*_BACKEND_SETTINGS, *_API_SETTINGS, *_WORKER_SETTINGS}
     for name in declared:
         # With a value: the generator wrote it, for the platform itself.
-        if re.search(rf"^      {name}: ", text, flags=re.MULTILINE):
+        if name in platform or re.search(rf"^      {name}: ", text, flags=re.MULTILINE):
             raise BuildError(
                 f"distribution build failed: a module lists {name} under 'settings' in its "
                 "module.yaml, but it is a setting of the platform. Remove it there."

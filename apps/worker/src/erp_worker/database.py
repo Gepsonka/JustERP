@@ -3,7 +3,9 @@
 A restart of Postgres, a broken network or a server with no connection to spare
 ends no loop of the worker. The loop waits, longer each time, and goes on where
 it was. The first loop to notice says so in the log, and the last one to get
-through says that it is over: once each, however long it takes.
+through says that it is over: once each, however long it takes. In between, each
+further kind of reason is logged once: a password that was changed shows only
+when a loop connects again.
 """
 
 from __future__ import annotations
@@ -140,6 +142,8 @@ class Database:
     def __init__(self) -> None:
         self._links: list[Link] = []
         self._away_since: float | None = None
+        #: The kinds of errors that this outage has shown, all of them logged.
+        self._reasons: set[type[BaseException]] = set()
 
     def link(self, name: str, stop_event: asyncio.Event) -> Link:
         """The connection of one more loop, which has yet to reach the database."""
@@ -162,17 +166,24 @@ class Database:
         )
 
     def note(self, link: Link, exc: BaseException | None) -> None:
-        """Log when the database goes away and when it is back for all loops."""
-        if exc is not None and self._away_since is None:
-            self._away_since = time.monotonic()
-            logger.warning(
-                "the database is away, says the %s (%s); the worker waits for it",
-                link.name,
-                error_text(exc),
-            )
+        """Log when the database goes away, each new reason, and when it is back for all loops."""
+        if exc is not None:
+            if self._away_since is None:
+                self._away_since = time.monotonic()
+                logger.warning(
+                    "the database is away, says the %s (%s); the worker waits for it",
+                    link.name,
+                    error_text(exc),
+                )
+            elif type(exc) not in self._reasons:
+                logger.warning(
+                    "the database is still away, says the %s (%s)", link.name, error_text(exc)
+                )
+            self._reasons.add(type(exc))
         elif self._away_since is not None and not any(each.is_lost for each in self._links):
             logger.warning("the database is back after %.0fs", time.monotonic() - self._away_since)
             self._away_since = None
+            self._reasons.clear()
 
 
 class Link:

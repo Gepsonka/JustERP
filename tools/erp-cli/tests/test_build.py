@@ -31,6 +31,7 @@ from erp_cli.build import (
 )
 from erp_cli.cli import app
 from erp_cli.common import repo_root
+from settings_in_code import read_by, read_by_modules
 from typer.testing import CliRunner
 
 REAL_DEPLOY_SCHEMA = repo_root() / "schemas" / "justerp.deploy.schema.json"
@@ -642,37 +643,19 @@ def test_extra_frontends(tmp_path: Path) -> None:
 
 
 def _known_env_vars() -> set[str]:
-    """Variable names the backend reads: `.env.example` plus settings aliases.
+    """What the services read: `.env.example` plus every setting found in the code.
 
-    `.env.example` is the documented source of truth; the settings classes
-    (`EngineSettings`, `JwtSettings`, `ApiSettings`, `DispatcherSettings`)
-    bind a subset of those names via `validation_alias`/`env_prefix`.
     `ERP_ROLE`/`PORT` are consumed by the image entrypoint, not Python.
     """
-    root = repo_root()
-    env_example = (root / ".env.example").read_text(encoding="utf-8")
+    env_example = (repo_root() / ".env.example").read_text(encoding="utf-8")
     known = {
         line.split("=", 1)[0]
         for line in env_example.splitlines()
         if line and not line.startswith("#") and "=" in line
     }
-    settings_files = [
-        root / "packages/erp-core/src/erp_core/db.py",
-        root / "packages/erp-core/src/erp_core/auth.py",
-        root / "apps/api/src/erp_api/settings.py",
-        root / "apps/worker/src/erp_worker/dispatcher.py",
-        root / "apps/worker/src/erp_worker/health.py",
-        root / "apps/worker/src/erp_worker/shutdown.py",
-    ]
-    for settings_file in settings_files:
-        text = settings_file.read_text(encoding="utf-8")
-        known.update(re.findall(r'validation_alias="([A-Z][A-Z0-9_]*)"', text))
-        if 'env_prefix="WORKER_"' in text:
-            known.update(
-                f"WORKER_{name.upper()}"
-                for name in re.findall(r"^    ([a-z][a-z0-9_]*):", text, flags=re.MULTILINE)
-            )
-    known.update({"ERP_ROLE", "PORT"})
+    known.update(read_by_modules(), {"ERP_ROLE", "PORT"})
+    for package in ("erp_core", "erp_api", "erp_worker"):
+        known.update(read_by(package))
     return known
 
 
@@ -729,6 +712,31 @@ def test_compose_runs_on_its_own_plain_postgres() -> None:
     assert "54322" not in text
 
 
+def test_compose_keeps_files_in_a_storage_of_its_own() -> None:
+    """Issue #608: nothing led to the storage, and it had the password everyone knows."""
+    rendered = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )
+    services = rendered["services"]
+    storage = services["rustfs"]
+    assert storage["volumes"] == ["rustfs-data:/data"]
+    assert "rustfs-data" in rendered["volumes"]
+    for name in ("S3_ACCESS_KEY", "S3_SECRET_KEY"):
+        required = f"${{{name}:?set {name}}}"
+        assert storage["environment"][name.replace("S3", "RUSTFS")] == required
+        for service in ("api", "worker"):
+            assert services[service]["environment"][name] == required
+    for service in ("api", "worker"):
+        environment = services[service]["environment"]
+        assert environment["S3_ENDPOINT_URL"] == "${S3_ENDPOINT_URL:-http://rustfs:9000}"
+        # A browser can't look up `rustfs`: links name the published port.
+        assert environment["S3_PUBLIC_URL"].endswith("http://127.0.0.1:${RUSTFS_PORT:-9000}}}")
+    assert storage["ports"] == ["${RUSTFS_PORT:-9000}:9000"]
+    # It may upload from the web app's address, which is the sidecar's AUTH_WEB_URL.
+    origins = storage["environment"]["RUSTFS_CORS_ALLOWED_ORIGINS"]
+    assert origins == services["auth"]["environment"]["AUTH_WEB_URL"]
+
+
 def test_compose_repeats_a_lost_name_lookup_quickly() -> None:
     """Issue #510: the resolver's usual 5 seconds are as long as the services' patience."""
     services = yaml.safe_load(
@@ -754,12 +762,15 @@ def test_the_web_proxy_looks_names_up_while_serving(tmp_path: Path) -> None:
     # and an nginx that does not know the configuration fails the build.
     assert "NGINX_ENVSUBST_OUTPUT_DIR=/run\n" in setup
     assert "echo 'include /run/justerp.conf;' > /etc/nginx/conf.d/default.conf" in setup
-    assert "/docker-entrypoint.sh nginx -t" in setup
+    assert "&& nginx -t &&" in setup
+    # `nginx -t` opens every port, and a build by rootless podman may not open port 80.
+    replaced = re.findall(r"sed -i 's\|(listen .*?;)\|listen unix:/run/test\.sock;\|'", setup)
+    conf = (repo_root() / "apps/web/nginx.conf").read_text(encoding="utf-8")
+    assert replaced == re.findall(r"^\s*(listen .*;)", conf, re.MULTILINE)
     # What the Helm job starts in a cluster is set up the same way.
     stub = (repo_root() / "deploy/helm/justerp/ci/Dockerfile.web-stub").read_text(encoding="utf-8")
     assert setup.replace("apps/web/nginx.conf", "nginx.conf").removesuffix("EXPOSE 80\n") in stub
 
-    conf = (repo_root() / "apps/web/nginx.conf").read_text(encoding="utf-8")
     assert re.findall(r"^\s*proxy_pass (\S+);", conf, re.MULTILINE) == ["http://api", "http://auth"]
     upstreams = dict(re.findall(r"^upstream (\w+) \{(.*?)^\}", conf, re.MULTILINE | re.DOTALL))
     for name, address in (("api", "api:8000"), ("auth", "auth:8001")):
@@ -850,9 +861,10 @@ def test_compose_passes_the_settings_of_a_module_on(tmp_path: Path) -> None:
     assert "CRM_LIMIT" not in head
 
 
-def test_a_module_cannot_take_a_setting_of_the_platform(tmp_path: Path) -> None:
-    with pytest.raises(BuildError, match="DATABASE_URL"):
-        _compose_with_settings(tmp_path, "  - name: DATABASE_URL\n")
+@pytest.mark.parametrize("name", ["DATABASE_URL", "S3_BUCKET", "RATE_LIMIT_ENABLED"])
+def test_a_module_cannot_take_a_setting_of_the_platform(tmp_path: Path, name: str) -> None:
+    with pytest.raises(BuildError, match=name):
+        _compose_with_settings(tmp_path, f"  - name: {name}\n")
 
 
 def test_compose_module_store_is_fixed_and_shared() -> None:

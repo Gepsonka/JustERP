@@ -28,6 +28,9 @@ navigation:
     entity: webhooks.WebhookSubscription
     section: Core
 settings:
+  - name: JUSTERP_WEBHOOK_ALLOW_HOSTS
+  - name: JUSTERP_WEBHOOK_ALLOW_HTTP
+  - name: JUSTERP_WEBHOOK_DELIVERY_LOG_RETENTION_DAYS
   - name: JUSTERP_WEBHOOK_SECRET_KEY
     description: >-
       encrypts the signing secrets of webhooks, which don't work without it; make one with

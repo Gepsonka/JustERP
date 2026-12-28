@@ -1,16 +1,20 @@
-"""What a module needs from the environment reaches every deployment (issue #605).
+"""What the program needs from the environment reaches every deployment.
 
 The webhooks module needed a key that no example file, Compose file or chart
-named, so on a normal installation nobody could create a webhook. A setting is
-taken as needed when it has no default, or an empty one: a field of a settings
-class, or a variable that the code reads. ``settings_in_code.py`` says which
-ways to read a variable it can't see.
+named, so on a normal installation nobody could create a webhook (issue #605).
+Of the generated Compose file this was true for the storage, the mail relay and
+some seventy more (issue #608): files, prints and mail could not work.
+
+A setting of a module is taken as needed when it has no default, or an empty one:
+a field of a settings class, or a variable that the code reads.
+``settings_in_code.py`` says which ways to read a variable it can't see.
 """
 
 from __future__ import annotations
 
 import re
 from collections.abc import Iterator
+from typing import Any
 
 import pytest
 import yaml
@@ -39,10 +43,52 @@ OPTIONAL = {
     "PRINTING_PDF_BACKEND": "the code falls back to weasyprint",
 }
 
-#: Names in the public docs that look like settings and are read by something else.
-NOT_IN_CODE = {
-    "ERP_ROLE": "the image's start script",
+#: What a container of the generated Compose file does not get, and why.
+_DEVELOPMENT = {
+    "JUSTERP_MODULES_DIR": "the image has its modules in one place",
+    "PRINTING_PDF_BACKEND": "chooses a renderer that makes no real PDF",
 }
+_MIGRATE_ONLY = {"IDENTITY_DATABASE_URL": "only the migrations create the identity database"}
+NOT_PASSED_ON: dict[str, dict[str, str]] = {
+    "api": {
+        **_DEVELOPMENT,
+        **_MIGRATE_ONLY,
+        "JUSTERP_DEV_MODULES": "`erp dev` sets it",
+        "WEB_CONCURRENCY": "the API refuses more than one process per container",
+    },
+    "worker": {
+        **_DEVELOPMENT,
+        **_MIGRATE_ONLY,
+        **dict.fromkeys(("JWT_AUD", "JWT_ISS", "JWT_JWKS_URL"), "nobody signs in to the worker"),
+        **dict.fromkeys(
+            (
+                "CUSTOM_ENTITY_MAX_CHARACTERS",
+                "CUSTOM_ENTITY_MAX_CHOICES",
+                "CUSTOM_ENTITY_MAX_COUNT",
+            ),
+            "nobody makes entities in the worker",
+        ),
+    },
+    "auth": {
+        "AUTH_PORT": "fixed in the container, where web's nginx expects it",
+        "AUTH_INTERNAL_PORT": "fixed in the container, where api and worker expect it",
+    },
+}
+
+#: Names in the public docs, the example file and the chart that Python doesn't read.
+NOT_IN_CODE = {
+    "DISTRIBUTION_NAME": "for whoever looks at the pods; nothing reads it",
+    "DISTRIBUTION_VERSION": "for whoever looks at the pods; nothing reads it",
+    "ERP_ROLE": "the image's start script",
+    "VITE_API_URL": "the web app's development server",
+    "VITE_AUTH_URL": "the web app's development server",
+}
+
+
+def _generated() -> dict[str, Any]:
+    """The services of a distribution with every module."""
+    services: dict[str, Any] = yaml.safe_load(_compose(*module_packages()))["services"]
+    return services
 
 
 def _compose(*modules: str) -> str:
@@ -94,7 +140,7 @@ def test_the_example_file_sets_them(needed: set[str]) -> None:
 @pytest.mark.parametrize("service", ["api", "worker", "migrate"])
 def test_the_generated_compose_file_passes_them_on(needed: set[str], service: str) -> None:
     """To ``migrate`` as well, which runs commands such as ``erp config apply``."""
-    environment = yaml.safe_load(_compose(*module_packages()))["services"][service]["environment"]
+    environment = _generated()[service]["environment"]
     assert needed <= set(environment)
     # Without a value: the rest of the stack starts without them.
     assert {environment[name] for name in needed} == {None}
@@ -106,17 +152,57 @@ def test_the_generated_compose_file_has_only_the_settings_of_its_modules() -> No
     assert declared["webhooks"]
     assert declared["printing"]
     everything = set().union(*declared.values())
+    mail = everything & read_by_sidecar()
+    assert mail
     for selected in ([], *([name] for name in declared)):
         text = _compose(*selected)
         expected = set().union(*(declared[name] for name in selected))
-        assert {name for name in everything if re.search(rf"\b{name}\b", text)} == expected
+        found = {name for name in everything if re.search(rf"\b{name}\b", text)}
+        # The sign-in service has the mail relay in every distribution.
+        assert found - mail == expected - mail
+        for service in ("api", "worker", "migrate"):
+            environment = yaml.safe_load(text)["services"][service]["environment"]
+            assert everything & set(environment) == expected, service
 
 
-def test_a_module_lists_what_it_needs_and_nothing_it_does_not_read() -> None:
+def test_a_module_lists_every_setting_it_reads_and_no_other() -> None:
     for module, package in module_packages().items():
-        read = read_by(package.__name__)
-        needed = {name for name, default in read.items() if not default} - set(OPTIONAL)
-        assert needed <= set(_declared(module)) <= set(read), module
+        assert set(_declared(module)) == set(read_by(package.__name__)) - set(_DEVELOPMENT), module
+
+
+@pytest.mark.parametrize("service", ["api", "worker", "auth"])
+def test_the_generated_compose_file_passes_on_what_the_program_reads(service: str) -> None:
+    """Issue #608: every setting works there, or is listed above with a reason."""
+    read = {
+        "api": {*read_by("erp_core"), *read_by_modules(), *read_by("erp_api")},
+        "worker": {*read_by("erp_core"), *read_by_modules(), *read_by("erp_worker")},
+        "auth": read_by_sidecar(),
+    }[service]
+    assert {"api": "S3_ENDPOINT_URL", "worker": "JUSTERP_SMTP_HOST", "auth": "AUTH_SECRET"}[
+        service
+    ] in read
+    left_out = set(NOT_PASSED_ON[service])
+    assert left_out <= read, "an entry of NOT_PASSED_ON is no setting any more"
+    passed = set(_generated()[service]["environment"]) - {"ERP_ROLE"}  # read by the image
+    assert sorted(read - left_out - passed) == [], "settings that never reach the container"
+    assert sorted(passed & left_out) == []
+    assert sorted(passed - read) == [], "passed on, but nothing reads them"
+
+
+def test_settings_with_a_default_are_passed_on_only_when_they_are_set() -> None:
+    """An empty value would not be the default: the program would refuse to start."""
+    services = _generated()
+    optional = {
+        "api": build_module._BACKEND_SETTINGS + build_module._API_SETTINGS,
+        "worker": build_module._BACKEND_SETTINGS + build_module._WORKER_SETTINGS,
+        "auth": build_module._AUTH_SETTINGS,
+    }
+    for service, names in optional.items():
+        environment = services[service]["environment"]
+        assert {environment[name] for name in names} == {None}, service
+    declared = {name for module in module_packages() for name in _declared(module)}
+    for service in ("api", "worker", "migrate"):
+        assert {services[service]["environment"][name] for name in declared} == {None}, service
 
 
 @pytest.mark.parametrize("deployment", ["api", "worker"])
@@ -139,8 +225,21 @@ def _named_in_the_docs() -> Iterator[tuple[str, str]]:
             yield name, page.name
 
 
-def test_the_public_docs_name_only_settings_that_exist() -> None:
-    """``JUSTERP_SMTP_FROM`` stood there, and mail went out from ``justerp@localhost``."""
+def _set_by_the_operators_files() -> Iterator[tuple[str, str]]:
+    """The names that ``.env.example`` and the chart give a value."""
+    example = (ROOT / ".env.example").read_text(encoding="utf-8")
+    for name in re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=", example, flags=re.MULTILINE):
+        yield name, ".env.example"
+    for template in sorted((ROOT / "deploy/helm/justerp/templates").iterdir()):
+        text = template.read_text(encoding="utf-8")
+        # Entries of a container, keys of the config map, and names in a list of the template.
+        for found in re.finditer(r'(?m)(?:- name: |^  |")([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)\b', text):
+            yield found[1], template.name
+
+
+@pytest.fixture(scope="module")
+def real() -> set[str]:
+    """Every name that something reads: the program, a Compose file, the MCP server."""
     real = {*read_by_modules(), *read_by_sidecar(), *NOT_IN_CODE}
     for package in ("erp_core", "erp_api", "erp_worker", "erp_cli"):
         real.update(read_by(package))
@@ -150,6 +249,11 @@ def test_the_public_docs_name_only_settings_that_exist() -> None:
     # The MCP server hands its variables around by name.
     for file in (ROOT / "apps/mcp/src").rglob("*.py"):
         real.update(re.findall(r'"([A-Z][A-Z0-9]*(?:_[A-Z0-9]+)+)"', file.read_text("utf-8")))
+    return real
+
+
+def test_the_public_docs_name_only_settings_that_exist(real: set[str]) -> None:
+    """``JUSTERP_SMTP_FROM`` stood there, and mail went out from ``justerp@localhost``."""
     # Capitals also stand for error codes and SQL: only names that begin like a setting count.
     families = {name.partition("_")[0] for name in real}
     wrong = {
@@ -157,6 +261,15 @@ def test_the_public_docs_name_only_settings_that_exist() -> None:
         for name, page in _named_in_the_docs()
         if name.partition("_")[0] in families and name not in real
     }
+    assert sorted(wrong) == [], sorted(wrong)
+
+
+def test_the_example_file_and_the_chart_set_only_settings_that_exist(real: set[str]) -> None:
+    """A misspelled name there is set, and nothing reads it."""
+    named = set(_set_by_the_operators_files())
+    for file in (".env.example", "_helpers.tpl"):
+        assert ("JUSTERP_SMTP_FROM_ADDRESS", file) in named
+    wrong = {(name, file) for name, file in named if name not in real}
     assert sorted(wrong) == [], sorted(wrong)
 
 

@@ -89,6 +89,24 @@ when the ingress has TLS). Required: the sidecar issues tokens for
 {{- printf "http://%s-api-internal:%v" (include "justerp.fullname" .) .Values.service.api.internalPort -}}
 {{- end -}}
 
+{{/* The mail relay, for the auth sidecar and for the workers (notifications). */}}
+{{- define "justerp.mailRelay" -}}
+{{- with .Values.auth.smtp }}
+{{- if .host }}
+- name: JUSTERP_SMTP_HOST
+  value: {{ .host | quote }}
+- name: JUSTERP_SMTP_PORT
+  value: {{ .port | quote }}
+- name: JUSTERP_SMTP_USE_STARTTLS
+  value: {{ .useStartTls | quote }}
+{{- if .fromAddress }}
+- name: JUSTERP_SMTP_FROM_ADDRESS
+  value: {{ .fromAddress | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
 {{/*
 S3 endpoint: the RustFS subchart service when enabled and no external
 endpoint is set, otherwise the external endpoint from values.
