@@ -13,7 +13,7 @@ everybody else's:
 
 Those three hold in each worker. Which job is next is decided for all workers
 together, in the database (:func:`erp_core.queue.claim_in_turn`): one of each
-name for a tenant, and a tenant with nothing running first.
+name for a tenant, and a tenant with nothing running of that kind first.
 """
 
 from __future__ import annotations
@@ -22,7 +22,7 @@ import asyncio
 import json
 import logging
 from collections import Counter
-from collections.abc import Awaitable, Callable, Collection, Coroutine
+from collections.abc import Awaitable, Callable, Collection, Coroutine, Mapping
 from typing import Any, Final, Literal
 
 from erp_core.db import cancel_requested
@@ -54,6 +54,11 @@ class Places:
         self._loads = {spec.name: _load(spec) for spec in specs if spec.queue == queue}
         self._number = number
         self._running: Counter[_Load] = Counter()
+
+    @property
+    def kinds(self) -> Mapping[str, str]:
+        """Which jobs take turns with each other: those that share places."""
+        return self._loads
 
     def take(self, handler: str) -> None:
         """Count a job that starts."""
