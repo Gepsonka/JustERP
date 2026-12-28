@@ -1494,6 +1494,12 @@ def collect_system_dependencies(order: list[str], fetched: dict[str, FetchedModu
     return _collect(order, _load_fetched_manifests(fetched))
 
 
+def _staged_artifact(module: FetchedModule, staging_prefix: str) -> str | None:
+    """Where the requirements file finds the package that a module came as."""
+    artifact = module.pin.get("artifact") if module.has_backend else None
+    return f"{staging_prefix}/artifacts/{artifact}" if artifact else None
+
+
 def _covered(candidate: str, prefixes: tuple[str, ...]) -> bool:
     """Whether a workspace member is copied by the main builder COPY lines."""
     return any(
@@ -1618,7 +1624,11 @@ def render_backend_dockerfile(
     package_block = ""
     if render_backend_package_requirements(order, fetched, staging_prefix) is not None:
         pkg_req = _ctx_path(out_prefix, "backend-package-requirements.txt")
-        package_block = (
+        package_block = "".join(
+            f"COPY {path} ./{path}\n"
+            for name in order
+            if (path := _staged_artifact(fetched[name], staging_prefix)) is not None
+        ) + (
             f"COPY {pkg_req} ./{pkg_req}\n"
             "RUN --mount=type=cache,target=/root/.cache/uv \\\n"
             "  uv pip install --python /app/.venv/bin/python --no-deps "

@@ -158,6 +158,10 @@ def test_erp_build_from_a_source_package_equals_the_source_tree(
     requirements = from_package["backend_package_requirements"].read_text()
     assert sdist.name in requirements
     assert "--hash=sha256:" in requirements
+    in_context = f"build/staging/artifacts/{sdist.name}"
+    assert f"./{in_context} \\\n" in requirements
+    copied = from_package["backend_dockerfile"].read_text()
+    assert f"COPY {in_context} ./{in_context}\n" in copied
     artifacts = from_package["compose"].parent / "staging" / "artifacts"
     assert (artifacts / sdist.name).read_bytes() == sdist.read_bytes()
     lock = yaml.safe_load((tmp_path / "package" / "justerp.lock").read_text())
