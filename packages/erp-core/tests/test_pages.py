@@ -101,7 +101,13 @@ async def test_the_parts_give_the_page_of_the_whole(conn: asyncpg.Connection, li
 
 def test_nobody_leaves_out_who_may_see_the_list() -> None:
     """Neither with parts for the order nor by forgetting it."""
-    page = {"columns": "*", "source": SOURCE, "name": "i", "order_sql": NEWEST, "limit": "$2"}
+    page: dict[str, Any] = {
+        "columns": "*",
+        "source": SOURCE,
+        "name": "i",
+        "order_sql": NEWEST,
+        "limit": "$2",
+    }
     where = ['"tenant_id" = $1']
     by_order = (PagePart('"amount" is not null'), PagePart('"amount" is null', only_if_room=True))
     for parts in ((), by_order[:1], by_order):
@@ -112,7 +118,7 @@ def test_nobody_leaves_out_who_may_see_the_list() -> None:
     with pytest.raises(ValueError, match="divided"):
         page_sql(**page, where=where, reached=in_parts, parts=by_order)
     with pytest.raises(TypeError, match="reached"):
-        page_sql(**page, where=where, parts=by_order)  # type: ignore[call-arg]
+        page_sql(**page, where=where, parts=by_order)
 
 
 @pytest.mark.parametrize("limit", [1, 7, 60, 1000])
