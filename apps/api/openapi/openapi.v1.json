@@ -12000,6 +12000,9 @@
           "403": {
             "description": "Missing the Tenant Admin role."
           },
+          "404": {
+            "description": "No record the caller may read (subject exports)."
+          },
           "422": {
             "content": {
               "application/json": {

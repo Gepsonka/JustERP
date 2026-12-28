@@ -237,7 +237,7 @@ def test_what_is_too_large_to_print_is_refused(monkeypatch: pytest.MonkeyPatch) 
     assert refused.value.code == "printing.error.document_too_large"
     monkeypatch.setattr(service, "MAX_REQUEST_BYTES", 100)
     so_far = check_size({"blob": "x" * 60})
-    with pytest.raises(ValidationError, match="Select fewer") as refused:
+    with pytest.raises(ValidationError, match="Print them in parts") as refused:
         check_size({"blob": "x" * 60}, before=so_far)
     assert refused.value.code == "printing.error.request_too_large"
 

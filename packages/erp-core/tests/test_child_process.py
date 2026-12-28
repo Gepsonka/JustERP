@@ -251,6 +251,23 @@ async def test_three_children_run_at_once_and_one_for_each_tenant(tmp_path: Path
     assert not live_children
 
 
+async def test_one_kind_of_work_does_not_wait_for_another(tmp_path: Path) -> None:
+    """A tenant's long batch leaves its colleagues their place."""
+    go_on = str(tmp_path / "go on").encode()
+
+    async def ask(kind: str, request: bytes, what: str, wait: float) -> bytes:
+        caller = ChildCaller(UUID(int=1), wait, kind)
+        return await child_process.run_child(SCRIPT, request, limits(), what, caller=caller)
+
+    batch = asyncio.create_task(ask("batch", go_on, "wait for", PATIENCE))
+    await _running(1)
+    assert await ask("print", b"mine", "echo", PATIENCE) == b"mine"
+    with pytest.raises(ChildBusyError):
+        await ask("batch", b"?", "echo", 0.05)
+    (tmp_path / "go on").touch()
+    assert await batch == b"done"
+
+
 async def test_a_tenant_that_gave_up_leaves_its_place_free(tmp_path: Path) -> None:
     go_on = str(tmp_path / "go on").encode()
     others = [
@@ -273,6 +290,16 @@ def test_a_limit_can_be_set_and_a_mistake_does_no_harm(
 ) -> None:
     monkeypatch.setenv("CHILD_PROCESSES", given)
     assert child_process.limit_from_env("CHILD_PROCESSES", 3) == limit
+
+
+def test_a_limit_too_small_to_work_with_is_raised(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("MOST_MEMORY", "20")
+    assert child_process.limit_from_env("MOST_MEMORY", 2048, least=256) == 256
+    assert "MOST_MEMORY is too small: using 256" in caplog.text
+    monkeypatch.setenv("MOST_MEMORY", "600")
+    assert child_process.limit_from_env("MOST_MEMORY", 2048, least=256) == 600
 
 
 async def test_the_number_of_places_can_be_set(

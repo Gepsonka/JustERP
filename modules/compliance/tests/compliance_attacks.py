@@ -6,7 +6,7 @@ import json
 from typing import Any
 
 from crm_attacks import customer
-from isolation_kit import Attack, Call, Company, Ids, NoIds, Prepared
+from isolation_kit import Attack, Call, Company, NoIds, Prepared
 
 API = "/api/v1/compliance"
 ENTITY = "crm.Customer"
@@ -43,21 +43,6 @@ async def _full_export(c: Company) -> Prepared:
     job = await c.ok("POST", f"{API}/exports", json={"kind": "full"})
     await c.ok("POST", f"{API}/exports/{job['id']}/run")
     return Prepared(ids={"job": job["id"]}, call=_job_call)
-
-
-async def _run_for_a_record(c: Company) -> Prepared:
-    """The record's id is in the job, not in the request that runs it."""
-    record = await customer(c)
-
-    async def call(i: Ids) -> Call:
-        job = await c.ok(
-            "POST",
-            f"{API}/exports",
-            json={"kind": "subject", "entity": ENTITY, "document_id": i["document"]},
-        )
-        return Call(path={"job_id": job["id"]}, planted=i["document"])
-
-    return Prepared(ids={"document": record["id"]}, call=call)
 
 
 async def _new_export(c: Company) -> Prepared:
@@ -137,14 +122,11 @@ async def _lists(c: Company) -> Prepared:
 
 
 ROUTES = [
-    # A job may name any id: running it reads the record as the caller does,
-    # which is attacked below.
-    Attack(f"POST {API}/exports", _new_export, keeps="compliance.export_job"),
+    Attack(f"POST {API}/exports", _new_export),
     Attack(f"GET {API}/exports/{{job_id}}", _queued_export),
     Attack(f"DELETE {API}/exports/{{job_id}}", _finished_export),
     Attack(f"POST {API}/exports/{{job_id}}/cancel", _queued_export),
     Attack(f"POST {API}/exports/{{job_id}}/run", _queued_export),
-    Attack(f"POST {API}/exports/{{job_id}}/run", _run_for_a_record),
     Attack(f"GET {API}/exports/{{job_id}}/download", _finished_export),
     # Every file in the ZIP is read: nothing of another company may be in one.
     Attack(f"GET {API}/exports/{{job_id}}/download", _full_export),

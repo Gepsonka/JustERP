@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from inventory_attacks import item, warehouse
-from isolation_kit import Attack, Call, Company, Prepared, Submittable
+from isolation_kit import Attack, Call, Company, Different, Prepared, Submittable
 
 API = "/api/v1/purchasing"
 ORDER = "purchasing.PurchaseOrder"
@@ -65,6 +65,16 @@ async def _related(c: Company) -> Prepared:
     await c.ok("POST", f"{API}/orders/{source['id']}/make-receipt", json={"warehouse": store["id"]})
     return Prepared(ids={"order": source["id"]}, call=lambda i: Call(path={"order_id": i["order"]}))
 
+
+async def _own_limit(c: Company) -> None:
+    await c.set_settings("purchasing.PurchasingSettings", {"approval_limit": "90000"})
+
+
+async def _limit_of_an_order(c: Company) -> int:
+    return int((await order(c))["approval_limit_cents"])
+
+
+DIFFERENT = [Different("approval limit", _own_limit, _limit_of_an_order, 10_000_000)]
 
 ROUTES = [
     Attack(f"POST {API}/orders/{{order_id}}/make-receipt", _make_receipt),
