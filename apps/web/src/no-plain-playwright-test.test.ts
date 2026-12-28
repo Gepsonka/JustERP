@@ -3,7 +3,8 @@ import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
-const e2e = resolve(dirname(fileURLToPath(import.meta.url)), "../e2e");
+const web = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+const folders = ["e2e", "e2e-built"].map((folder) => join(web, folder));
 
 /**
  * The hermetic auto-fixture is what fails a spec that leaves an API request
@@ -14,13 +15,15 @@ const e2e = resolve(dirname(fileURLToPath(import.meta.url)), "../e2e");
  * rule.
  */
 function specFiles(): string[] {
-  return readdirSync(e2e)
-    .filter((entry) => entry.endsWith(".spec.ts"))
-    .map((entry) => join(e2e, entry));
+  return folders.flatMap((folder) =>
+    readdirSync(folder)
+      .filter((entry) => entry.endsWith(".spec.ts"))
+      .map((entry) => join(folder, entry)),
+  );
 }
 
 const PLAYWRIGHT_IMPORT = /import\s+(type\s+)?([\s\S]*?)\s+from\s+["']@playwright\/test["'];/g;
-const HERMETIC_IMPORT = /import\s*\{([\s\S]*?)\}\s*from\s+["']\.\/hermetic\.js["'];/;
+const HERMETIC_IMPORT = /import\s*\{([\s\S]*?)\}\s*from\s+["'](?:\.|\.\.\/e2e)\/hermetic\.js["'];/;
 
 function plainTestImports(source: string): boolean {
   for (const match of source.matchAll(PLAYWRIGHT_IMPORT)) {

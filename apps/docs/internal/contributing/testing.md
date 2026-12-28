@@ -28,6 +28,15 @@ pnpm e2e                                            # Playwright (Chromium, herm
 PILOT_PASSWORD='…' pnpm test:e2e:live                # live pilot flows (real API/DB/UI)
 ```
 
+`pnpm e2e` runs the specs in `apps/web/e2e` against the dev server and then
+those in `apps/web/e2e-built` against the built app (`vite build` with the
+shared modules, as the web image serves it). To run one part, or one spec:
+
+```bash
+pnpm --filter @justerp/web exec playwright test crud                        # dev server
+pnpm --filter @justerp/web exec playwright test -c playwright.built.config.ts  # built app
+```
+
 The live pilot flows need a database, the auth sidecar and a pilot password; see
 [Pilot tenant](pilot.md) for the stack bring-up, the required
 environment, and what each failure maps to.
