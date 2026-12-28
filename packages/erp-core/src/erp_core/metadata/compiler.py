@@ -107,6 +107,7 @@ __all__ = [
     "compile_entity_document",
     "compute_etag",
     "customization_fingerprint",
+    "documents_with_rows_of",
     "enabled_patch_modules",
     "get_compiled_entities",
     "get_compiled_entity",
@@ -1853,6 +1854,24 @@ async def _fetch_customization_rows(
     return [_row_dict(row) for row in records]
 
 
+async def _tables_by_row_type(connection: EngineConnection) -> dict[str, set[str]]:
+    """Per row type, the entities with a table of it: by their definition or a module patch."""
+    with_table: dict[str, set[str]] = {}
+    for entity, row_type in await connection.fetch(
+        "select e.key, f ->> 'target' from meta.entity e,"
+        " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
+        " union select p.target, f ->> 'target' from meta.patch p,"
+        " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
+    ):
+        with_table.setdefault(row_type, set()).add(entity)
+    return with_table
+
+
+async def documents_with_rows_of(connection: EngineConnection, row_type: str) -> list[str]:
+    """The entities whose tables take their columns from ``row_type``."""
+    return sorted((await _tables_by_row_type(connection)).get(row_type, ()))
+
+
 async def _fetch_tenant_customization_rows(
     connection: EngineConnection, *, tenant_id: UUID, entity_keys: Collection[str]
 ) -> dict[str, list[dict[str, Any]]]:
@@ -1864,14 +1883,7 @@ async def _fetch_tenant_customization_rows(
     )
     with_table: dict[str, set[str]] = {}
     if any(record["kind"] in _ROW_TYPE_KINDS for record in records):
-        # The row types of every entity, as the single lookup asks for those of one.
-        for entity, row_type in await connection.fetch(
-            "select e.key, f ->> 'target' from meta.entity e,"
-            " jsonb_path_query(e.definition, '$.fields[*]') f where f ->> 'type' = 'table'"
-            " union select p.target, f ->> 'target' from meta.patch p,"
-            " jsonb_path_query(p.payload, '$.add_fields[*]') f where f ->> 'type' = 'table'"
-        ):
-            with_table.setdefault(row_type, set()).add(entity)
+        with_table = await _tables_by_row_type(connection)
     found: dict[str, list[dict[str, Any]]] = {key: [] for key in entity_keys}
     for record in records:
         row = _row_dict(record)

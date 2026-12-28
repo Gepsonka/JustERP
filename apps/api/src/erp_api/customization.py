@@ -31,6 +31,7 @@ from erp_core.i18n.metadata_labels import select_choices
 from erp_core.metadata.compiler import (
     CompiledEntity,
     CompiledField,
+    documents_with_rows_of,
     get_compiled_entity,
     invalidate_cached_entity,
 )
@@ -43,6 +44,7 @@ from erp_core.metadata.custom_fields import (
     refuse_existing,
     start_clearing,
 )
+from erp_core.metadata.customizations import ROW_COLUMN_NAMES
 from erp_core.permissions import PermissionStore, can, forbidden, require_module_allowed
 from erp_core.registries import EngineRegistries, get_engine_registries
 from erp_core.tables import CUSTOMIZATION
@@ -243,10 +245,11 @@ def _clean_select_options(field_type: str, options: list[str] | None) -> list[st
     return cleaned
 
 
-def _check_name(name: Any, *, existing: set[str]) -> str:
+def _check_name(name: Any, *, existing: set[str], row: bool = False) -> str:
+    """A name for a new custom field; ``row`` says that it is one of a row type."""
     if not isinstance(name, str) or _FIELD_NAME.match(name) is None:
         raise _field_error("name", "name must match ^[a-z][a-z0-9_]{1,40}$")
-    if name in STANDARD_COLUMNS:
+    if name in STANDARD_COLUMNS or (row and name in ROW_COLUMN_NAMES):
         raise _field_error("name", f"name {name!r} is reserved")
     if name in existing:
         raise _field_error("name", f"field {name!r} already exists")
@@ -380,6 +383,19 @@ async def _compiled_for_customization(
     return document
 
 
+async def _sound_documents(
+    row_type: str, ctx: CurrentContext, tx: TransactionContext
+) -> dict[str, CompiledEntity]:
+    """The documents with a table of ``row_type`` that work as they are now."""
+    found: dict[str, CompiledEntity] = {}
+    for key in await documents_with_rows_of(tx.connection, row_type):
+        try:
+            found[key] = await _compiled_for_customization(key, ctx, tx, rows=True)
+        except (errors.ValidationError, errors.NotFound):
+            continue  # broken already, or gone: deleting a field is no worse for it
+    return found
+
+
 async def _require_read(entity: str, ctx: CurrentContext, tx: TransactionContext) -> None:
     store = PermissionStore.for_context(ctx)
     await require_module_allowed(
@@ -462,7 +478,7 @@ async def create_custom_field(
     await _require_admin(entity, ctx, tx)
     document = await _compiled_for_customization(entity, ctx, tx, rows=True)
     existing = {field.name for field in document.fields}
-    name = _check_name(body.name, existing=existing)
+    name = _check_name(body.name, existing=existing, row=document.is_child)
     field_type = _check_type(body.type)
     label = _clean_label(body.label)
     options = _clean_select_options(field_type, body.options)
@@ -588,6 +604,10 @@ async def delete_custom_field(
     """
     await _require_admin(entity, ctx, tx)
     before = await _compiled_for_customization(entity, ctx, tx, rows=True)
+    # A row type's field shows in the tables of its documents too.
+    documents = {entity: before}
+    if before.is_child:
+        documents |= await _sound_documents(entity, ctx, tx)
     # The JSON payload predicate is a read; the rows it finds are deleted by id.
     matched = await tx.connection.fetch(
         "select id, payload from meta.customization where tenant_id = $4::uuid"
@@ -609,14 +629,16 @@ async def delete_custom_field(
         actor=_created_by(ctx),
     )
     invalidate_cached_entity(tenant_id=ctx.tenant_id, entity_key=entity)
-    after = await _compiled_for_customization(entity, ctx, tx, rows=True)
-    if after.workflow_problem is not None and before.workflow_problem is None:
-        # Raising undoes the delete; the workflow would block every document.
-        raise _field_error(
-            "name",
-            f"custom field {field_name!r} is locked by the approval workflow of {entity!r}:"
-            " remove the lock in the workflow designer first",
-        )
+    for key, was in documents.items():
+        # A layout that still names the field fails here, and raising undoes the delete.
+        after = await _compiled_for_customization(key, ctx, tx, rows=True)
+        if after.workflow_problem is not None and was.workflow_problem is None:
+            # The workflow would block every document.
+            raise _field_error(
+                "name",
+                f"custom field {field_name!r} is locked by the approval workflow of {key!r}:"
+                " remove the lock in the workflow designer first",
+            )
 
 
 def _values_response(old: OldValues) -> CustomFieldValuesResponse:

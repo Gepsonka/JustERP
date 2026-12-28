@@ -47,6 +47,7 @@ if TYPE_CHECKING:
 __all__ = [
     "CONSUMED_KINDS",
     "CUSTOMIZATION_KINDS",
+    "ROW_COLUMN_NAMES",
     "TIGHTENING_RULES",
     "WORKFLOW_INVALID_EVENT",
     "WORKFLOW_STEPS_EVENT",
@@ -102,6 +103,11 @@ WORKFLOW_INVALID_EVENT: Final = "core.workflow_invalid"
 WORKFLOW_STEPS_EVENT: Final = "core.workflow_steps_offered"
 
 _FIELD_NAME: Final = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+
+#: Names a row of a table takes for itself, so no custom field of a row type has one.
+ROW_COLUMN_NAMES: Final = frozenset(
+    {"idx", "parent_id", "parent_field", "parent", "parentfield", "parenttype"}
+)
 
 #: Field properties a ``property_override`` may name. Structural
 #: properties (``type``, ``target``, ``storage``) are listed too so they

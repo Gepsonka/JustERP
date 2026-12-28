@@ -69,6 +69,7 @@ from erp_core.metadata.compiler import (
     enabled_patch_modules,
     get_compiled_entity,
 )
+from erp_core.metadata.customizations import ROW_COLUMN_NAMES
 from erp_core.metadata.patches import FIELD_TYPES, FILE_FIELD_TYPES
 from erp_core.tables import CUSTOMIZATION, MODULE_PROFILE, ROLE, ROLE_PROFILE
 
@@ -296,9 +297,16 @@ def _fingerprint_customization(data: Mapping[str, Any]) -> str:
     )
 
 
-def _refuse_file_on_row(
+def _refuse_on_row(
     document: CompiledEntity, custom_field: Mapping[str, Any], *, source: str
 ) -> None:
+    """Refuse what a row type cannot take as a custom field."""
+    if document.is_child and custom_field.get("name") in ROW_COLUMN_NAMES:
+        message = f"name {custom_field['name']!r} is reserved on a row type"
+        raise errors.ValidationError(
+            f"{source}: custom_field {message}",
+            field_errors=[{"field": "name", "message": message}],
+        )
     if document.is_child and custom_field.get("type") in FILE_FIELD_TYPES:
         raise errors.ValidationError(
             f"{source}: custom_field {custom_field.get('name')!r} of type"
@@ -394,9 +402,11 @@ async def _check_customization(ctx: ApplyContext, data: Mapping[str, Any]) -> No
     entity_key = _resolve_entity(target, catalog.entities)
     if entity_key is None:
         return  # apply skips an item whose entity is gone
-    if kind == "custom_field" and payload.get("type") in FILE_FIELD_TYPES:
+    if kind == "custom_field" and (
+        payload.get("type") in FILE_FIELD_TYPES or payload.get("name") in ROW_COLUMN_NAMES
+    ):
         document = await _base_document(ctx, catalog, entity_key)
-        _refuse_file_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
+        _refuse_on_row(document, payload, source=f"config apply (custom_field on {target!r})")
     await _check_default(
         ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=payload
     )
@@ -445,7 +455,7 @@ async def _validate_customization(
                 f"{source}: custom_field {normalized['name']!r} already exists on {entity_key!r}",
                 field_errors=[{"field": "name", "message": "field already exists"}],
             )
-        _refuse_file_on_row(document, normalized, source=source)
+        _refuse_on_row(document, normalized, source=source)
         await _check_default(
             ctx, catalog, entity_key=entity_key, target=target, kind=kind, payload=normalized
         )

@@ -58,9 +58,12 @@ the form, through the API, in bulk actions and in imports. It has to fit the
 type, so a number field takes a number and a select field one of its options.
 
 - Existing records do not change.
-- A record saved with the field left empty on purpose stays empty.
-- In a new row of a table the cell starts empty, as in the module's own
-  columns, and the default is filled in when you save.
+- A new form and a new row of a table show the default from the start. A record
+  saved with the field left empty on purpose stays empty.
+- Amending a cancelled document copies it: a field that was empty on the
+  original stays empty, and a read-only field keeps its value.
+- A link default (from a configuration file) whose record has been deleted is
+  left out.
 - Changing the options of a select field so that the default is no longer one of
   them is refused: change or clear the default in the same save.
 
@@ -73,7 +76,19 @@ type itself, or **Rows of** a table. A field of rows:
   with its label, help text, default and required mark;
 - appears in every document that has rows of this kind;
 - takes no **Show in list** setting, and the Layout and Overrides tabs belong to
-  the record type, not to its rows.
+  the record type, not to its rows;
+- cannot be named `idx`, `parent`, `parent_id`, `parent_field`, `parentfield` or
+  `parenttype`: rows use these names themselves;
+- cannot be deactivated while a saved layout names its column. Remove it from the
+  layout first.
+
+Making one document from another, such as an order from a quotation or an
+invoice from an order, does not carry your own fields over yet. The new document
+and its rows start with their defaults, or empty.
+
+A row field that is **required** and has **no default** also blocks the documents
+the application makes itself, such as an order made from a quotation or the stock
+entry of a delivery. Give it a default.
 
 Tables that the application fills itself, such as ledger entries, are not
 offered. A print layout prints the columns it names, so a new column does not

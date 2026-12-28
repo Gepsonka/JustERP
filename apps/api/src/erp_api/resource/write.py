@@ -80,6 +80,7 @@ from erp_api.resource.errors import (
     reraise_db_error,
     validate_write_values,
 )
+from erp_api.resource.gone import drop_gone_link_defaults
 from erp_api.resource.line_links import check_line_links
 from erp_api.resource.links import _child_link_existing, _naming_row, _validate_link_values
 from erp_api.resource.read import read_document
@@ -343,6 +344,7 @@ async def ensure_settings_document(
         name: value for name, value in settings_defaults(compiled).items() if value is not None
     }
     validated = validate_write_values(entity_key, spec, defaults)
+    await drop_gone_link_defaults(engine, compiled, [validated])
     columns, custom = spec.split_storage(validated)
     naming_rule = compiled.naming.get("series") if isinstance(compiled.naming, dict) else None
     # The compiler guarantees a fixed literal series here (or no naming at
@@ -373,6 +375,7 @@ async def ensure_settings_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     stored_custom = spec.fixed_defaults | stored_custom
+    await drop_gone_link_defaults(engine, compiled, [stored_custom])
     check_custom_values(entity_key, spec, stored_custom)
     row_values: dict[str, Any] = {
         "name": name,
@@ -442,6 +445,22 @@ async def load_settings_snapshot(engine: EngineHandle, entity_key: str) -> Any:
     return snapshot_from_stored(model, compiled, document)
 
 
+async def _drop_gone_row_defaults(
+    engine: EngineHandle,
+    field_name: str,
+    child: CompiledRequest,
+    rows: list[dict[str, Any]],
+) -> None:
+    """:func:`drop_gone_link_defaults` for the rows of one table, which may then lack a value."""
+    dropped = await drop_gone_link_defaults(engine, child.entity, rows)
+    for index, row in enumerate(rows):
+        with _naming_row(field_name, index):
+            refuse_empty(
+                child.spec,
+                {name for name in dropped & child.spec.required if row.get(name) is None},
+            )
+
+
 # ---------------------------------------------------------------------------
 # Create (§11)
 # ---------------------------------------------------------------------------
@@ -495,6 +514,7 @@ async def prepare_new_values(
     if user_rows:
         # Empty link fields take the caller's default permitted value (#92).
         user_permission_link_defaults(compiled, validated, rows=user_rows)
+    await drop_gone_link_defaults(engine, compiled, [validated])
     await _validate_link_values(engine, entity_key=entity_key, compiled=compiled, values=validated)
     children = await _prepare_child_rows(
         engine,
@@ -504,6 +524,7 @@ async def prepare_new_values(
         partial=False,
     )
     for field_name, (child, rows) in children.items():
+        await _drop_gone_row_defaults(engine, field_name, child, [row for _, row in rows])
         for index, (_, row) in enumerate(rows):
             with _naming_row(field_name, index):
                 await _validate_link_values(
@@ -609,6 +630,7 @@ async def create_document(
         entity_key, spec, stored_columns, column_types=column_types
     )
     stored_custom = spec.fixed_defaults | stored_custom
+    await drop_gone_link_defaults(engine, compiled, [stored_custom])
     check_custom_values(entity_key, spec, stored_custom)
     # Last before the insert: a gap-free number locks its series until the
     # commit, so whatever a hook locks must be locked by now (issue #456).
@@ -826,6 +848,13 @@ async def patch_document(
         emptied=emptied,
     )
     for field_name, (child_bundle, rows) in prepared_children.items():
+        # Only rows that are new: a stored link is the document's own.
+        await _drop_gone_row_defaults(
+            engine,
+            field_name,
+            child_bundle,
+            [values for row_id, values in rows if row_id is None],
+        )
         child_existing = await _child_link_existing(
             engine, child_bundle=child_bundle, parent_id=document_id, parent_field=field_name
         )

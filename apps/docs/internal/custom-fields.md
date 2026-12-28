@@ -50,9 +50,17 @@ behind the dialog, and the limits.
   is left out of the metadata. A read-only field's default is set by the write
   path, since no client may send its value (`WriteSpec.fixed_defaults`).
 - A field of a row type (`is_child`) is a column of every parent's table: the
-  compiler appends it to the table field's `options.fields` and to the form's
-  table nodes that list columns, before and after the view patches. The custom
-  field routes take row types; the layout and override routes do not.
+  columns are the compiled row type (`_fetch_child_columns`), and the compiler
+  appends the tenant's to the form's table nodes that list columns, before and
+  after the view patches. The custom field routes take row types; the layout and
+  override routes do not. `ROW_COLUMN_NAMES` are refused as field names there.
+  Deleting a row field compiles every document with such a table before the
+  commit, so a layout that names the column refuses it
+  (`documents_with_rows_of`).
+- Amending copies the document: no default is applied, and read-only custom
+  values are copied by hand. A link default whose record is gone is emptied on
+  new documents and rows (`erp_api.resource.gone`).
+- Both jobs of a deleted field are sent with `erp_core.queue.enqueue_job`.
 - A stored value that does not fit the field's type reads as empty, in every
   query (`custom_value`) and every record (`fitting_values`, both in
   `erp_core.custom_values`), and stays stored. A new value that would not fit

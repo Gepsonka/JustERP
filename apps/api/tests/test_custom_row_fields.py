@@ -459,3 +459,143 @@ async def test_only_an_admin_adds_row_fields_and_rows_take_nothing_else(
         json={"field": "label", "property": "required", "value": True},
     )
     assert override.status_code == 400, override.text
+
+
+@pytest.mark.parametrize(
+    "name", ["idx", "parent_id", "parent_field", "parent", "parentfield", "parenttype"]
+)
+async def test_a_row_field_cannot_take_a_name_a_row_has(gauge: dict[str, Any], name: str) -> None:
+    app = _admin_app(gauge)
+    body = {"name": name, "type": "data", "label": "Taken"}
+    refused = await _request(app, "POST", ROW_FIELDS, json=body)
+    assert refused.status_code == 400, refused.text
+    assert _fields(refused) == ["name"]
+    assert "reserved" in refused.text
+    # A document has no such column.
+    await _add(app, HEADER_FIELDS, name=name)
+
+
+async def test_a_row_field_that_a_layout_names_stays(gauge: dict[str, Any]) -> None:
+    """Without it the layout would not compile, and the document with it (major of #594)."""
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    app = _admin_app(gauge)
+    await _form_with_columns(admin)
+    try:
+        await _add(app, name="gone")
+        patch = {"operations": [{"op": "hide", "ref": "c_lines__gone"}]}
+        await _customize(admin, tenant_id, patch, target=f"{PARENT}.form", kind="view_patch")
+
+        refused = await _request(app, "DELETE", f"{ROW_FIELDS}/gone")
+        assert refused.status_code == 400, refused.text
+        assert "c_lines__gone" in refused.text
+        assert "gone" in _columns(await _meta(app))
+        assert (await _create(app, lines=[{"gone": "here"}]))["lines"][0]["gone"] == "here"
+    finally:
+        await admin.execute("DELETE FROM meta.view WHERE key = $1", f"{PARENT}.form")
+
+
+async def test_a_document_that_is_broken_already_does_not_keep_a_row_field(
+    gauge: dict[str, Any],
+) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    app = _admin_app(gauge)
+    await _add(app, name="gone")
+    patch = {"operations": [{"op": "hide", "ref": "f_no_such"}]}
+    await _customize(admin, tenant_id, patch, target=f"{PARENT}.form", kind="view_patch")
+    deleted = await _request(app, "DELETE", f"{ROW_FIELDS}/gone")
+    assert deleted.status_code == 204, deleted.text
+
+
+async def _act(app: FastAPI, document: dict[str, Any], action: str) -> dict[str, Any]:
+    done = await _request(
+        app,
+        "POST",
+        f"{URL}/{document['id']}/actions/{action}",
+        json={"version": document["version"]},
+    )
+    assert done.status_code in (200, 201), done.text
+    answer: dict[str, Any] = done.json()
+    return answer
+
+
+async def test_amending_copies_the_document_and_brings_no_default(
+    gauge: dict[str, Any],
+) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    await admin.execute("UPDATE meta.entity SET is_submittable = TRUE WHERE key = $1", PARENT)
+    invalidate_all_cached()
+    app = _admin_app(gauge)
+    old = await _create(app, lines=[{"label": "old"}])
+
+    hand = {"name": "origin", "type": "data", "read_only": True, "default": "first"}
+    await _customize(admin, tenant_id, hand, target=PARENT, kind="custom_field")
+    kept = await _create(app)
+    await admin.execute(
+        "UPDATE meta.customization SET payload = jsonb_set(payload, '{default}', '\"second\"')"
+        " WHERE target = $1 AND payload ->> 'name' = 'origin'",
+        PARENT,
+    )
+    await _add(app, HEADER_FIELDS, name="late", default="LATE")
+    await _add(app, name="zone", default="north")
+
+    amended = await _act(app, await _act(app, await _act(app, old, "submit"), "cancel"), "amend")
+    assert amended.get("late") is None
+    assert amended.get("origin") is None
+    assert amended["lines"][0].get("zone") is None
+
+    # What no request may set is copied, not filled again.
+    amended = await _act(app, await _act(app, await _act(app, kept, "submit"), "cancel"), "amend")
+    assert amended["origin"] == "first"
+
+
+@pytest.mark.parametrize("read_only", [False, True])
+async def test_a_link_default_whose_record_is_gone_is_left_out(
+    gauge: dict[str, Any], read_only: bool
+) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    app = _admin_app(gauge)
+    target = await _create(app, title="the default")
+    for owner in (PARENT, ROW):
+        payload = {
+            "name": "rel",
+            "type": "link",
+            "label": "Rel",
+            "target": PARENT,
+            "default": target["id"],
+            "read_only": read_only,
+        }
+        await _customize(admin, tenant_id, payload, target=owner, kind="custom_field")
+
+    there = await _create(app, lines=[{}])
+    assert (there["rel"], there["lines"][0]["rel"]) == (target["id"], target["id"])
+
+    deleted = await _request(
+        app, "DELETE", f"{URL}/{target['id']}", json={"version": target["version"]}
+    )
+    assert deleted.status_code == 204, deleted.text
+    # Not named, or sent along as the form filled it in.
+    sent = {} if read_only else {"rel": target["id"]}
+    for named in ({}, sent):
+        document = await _create(app, lines=[dict(named)], **named)
+        assert document.get("rel") is None
+        assert document["lines"][0].get("rel") is None
+        changed = await _patch(app, document, lines=[{"id": document["lines"][0]["id"]}, {**named}])
+        assert [line.get("rel") for line in changed["lines"]] == [None, None]
+    # Any other record that is not there is still refused.
+    if not read_only:
+        other = "00000000-0000-4000-8000-000000000554"
+        refused = await _request(app, "POST", URL, json={"title": "t", "rel": other})
+        assert refused.status_code == 400, refused.text
+        assert _fields(refused) == ["rel"]
+
+
+async def test_a_required_link_whose_default_is_gone_is_asked_for(gauge: dict[str, Any]) -> None:
+    admin, tenant_id = gauge["admin"], gauge["tenant"]["tenant_id"]
+    app = _admin_app(gauge)
+    gone = "00000000-0000-4000-8000-000000000554"
+    payload = {"name": "rel", "type": "link", "label": "Rel", "target": PARENT}
+    payload |= {"default": gone, "required": True}
+    await _customize(admin, tenant_id, payload, target=ROW, kind="custom_field")
+    refused = await _request(app, "POST", URL, json={"title": "t", "lines": [{}]})
+    assert refused.status_code == 422, refused.text
+    assert _fields(refused) == ["lines[0].rel"]
