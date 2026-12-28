@@ -92,6 +92,12 @@ findings = 1
 
 [[allow]]
 path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
+scope = "_empty"
+reason = "Emptying the answers that name one of thousands of records needs the condition on the array itself: by composite key, 20,000 answers take 25 seconds."
+findings = 1
+
+[[allow]]
+path = "packages/erp-core/src/erp_core/kernel/stored_answers.py"
 scope = "delete_expired_answers"
 reason = "Deleting expired keys in portions needs a LIMIT and FOR UPDATE SKIP LOCKED, so that a key in use is passed over; it runs for all tenants, suspended ones too."
 findings = 1

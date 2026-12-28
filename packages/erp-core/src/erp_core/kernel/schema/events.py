@@ -9,10 +9,13 @@ from erp_core.kernel.schema.base import (
     id_column,
     json_object,
     tenant_column,
+    text_list,
     timestamp,
 )
 
 #: Events are written with the change they report; the dispatcher stamps them.
+#: ``records`` names what the payload holds (``crm.Customer:<id>``). When it is
+#: emptied, ``emptied_at`` says so (:mod:`erp_core.kernel.record_copies`).
 sa.Table(
     "outbox",
     KERNEL_METADATA,
@@ -22,6 +25,8 @@ sa.Table(
     sa.Column("entity_key", sa.Text),
     sa.Column("document_id", sa.Uuid),
     json_object("payload"),
+    text_list("records"),
+    timestamp("emptied_at", now=False),
     timestamp("created_at"),
     timestamp("dispatched_at", now=False),
     sa.PrimaryKeyConstraint("id"),
@@ -48,7 +53,8 @@ sa.Table(
 )
 
 #: Messages that failed for good, from any queue: a letter that cannot be filed
-#: leaves its message in the queue, which delivers it for ever.
+#: leaves its message in the queue, which delivers it for ever. ``records`` names
+#: what the error may quote.
 sa.Table(
     "dead_letters",
     KERNEL_METADATA,
@@ -60,6 +66,8 @@ sa.Table(
     json_object("message"),
     sa.Column("attempts", sa.Integer, nullable=False, server_default=sa.text("1")),
     sa.Column("last_error", sa.Text, nullable=False),
+    text_list("records"),
+    timestamp("emptied_at", now=False),
     timestamp("failed_at"),
     sa.PrimaryKeyConstraint("id"),
     sa.CheckConstraint("char_length(handler) BETWEEN 1 AND 300", name="handler_length"),

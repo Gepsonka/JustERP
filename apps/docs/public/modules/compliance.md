@@ -90,5 +90,8 @@ they are personal — never business keys, amounts, or ledger dimensions.
   deleted custom fields, through the
   single exception in the kernel's lifecycle write hooks; ledger
   amounts and non-personal columns stay immutable by construction. If your entity stores personal data
-  in free-text bodies or snapshots (comments, rendered PDFs, payloads),
-  document the gap: the job does not scrub those.
+  in free-text bodies (comments), document the gap: the job does not scrub those.
+- If a table of yours that is no entity keeps copies of records (texts, payloads,
+  snapshots), declare it with `keeps_copies`
+  ([SDK](../authoring/sdk.md#copies-of-records-since-sdk-1270)); the job then empties
+  the copies of anonymized records.

@@ -4339,6 +4339,17 @@
             "title": "Created At",
             "type": "string"
           },
+          "emptied_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Emptied At"
+          },
           "id": {
             "title": "Id",
             "type": "string"

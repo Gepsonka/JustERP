@@ -95,6 +95,12 @@ findings = 1
 
 [[allow]]
 path = "modules/compliance/src/erp_compliance/common.py"
+scope = "child_row_ids"
+reason = "Which rows an anonymization covers: a Tenant Admin runs it, and their documents were read through the document API first. Returns ids only."
+findings = 1
+
+[[allow]]
+path = "modules/compliance/src/erp_compliance/common.py"
 scope = "fetch_child_rows"
 reason = "Rows of a subject its callers read through the document API first; the export leaves out table fields the document hides."
 findings = 1

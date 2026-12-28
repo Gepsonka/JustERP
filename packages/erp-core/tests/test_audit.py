@@ -465,6 +465,7 @@ async def test_kernel_and_entity_tables_are_audited(
         "meta.permission",
         "meta.record_rule",
         "meta.deleted_custom_field",  # new in issue #482, never had a trigger
+        "core.user_view_settings",  # an entity, here because its content is left out (#568)
     }
     assert set(KERNEL_AUDITED_TABLES) == kernel
     assert kernel <= audited_tables()

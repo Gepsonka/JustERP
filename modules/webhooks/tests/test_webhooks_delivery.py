@@ -26,9 +26,11 @@ import asyncpg
 import pytest
 import pytest_asyncio
 from cryptography.fernet import Fernet
+from erp_core import errors, sdk
 from erp_core import queue as job_queue
 from erp_core.db import engine_transaction_for_job
 from erp_core.events import WorkerEvent
+from erp_core.outbox import emit_event
 from erp_webhooks import delivery as webhooks
 from erp_webhooks import service
 from erp_webhooks.config import get_webhook_settings
@@ -200,6 +202,63 @@ async def _make_subscription(
     return tenant_id, subscription_id
 
 
+async def _customer_event(
+    admin: asyncpg.Connection, tenant_id: UUID, payload: dict[str, Any]
+) -> WorkerEvent:
+    """An event about a new customer, as the API writes it to the outbox."""
+    document_id = uuid.uuid4()
+    event_id = await emit_event(
+        admin,
+        tenant_id=tenant_id,
+        event_type="crm.Customer.created",
+        payload=payload,
+        entity_key="crm.Customer",
+        document_id=document_id,
+    )
+    return WorkerEvent(event_id, tenant_id, "crm.Customer.created", "crm.Customer", document_id, {})
+
+
+async def _fan_out(
+    worker: asyncpg.Connection, engine_pool: asyncpg.Pool, event: WorkerEvent
+) -> None:
+    """Have the module's handler process the event's message."""
+    body = {
+        "event_id": str(event.event_id),
+        "tenant_id": str(event.tenant_id),
+        "event_type": event.event_type,
+        "entity_key": event.entity_key,
+        "document_id": str(event.document_id),
+    }
+    msg_id = await job_queue.send(worker, "events", body)
+    await _process(worker, engine_pool, "events", msg_id, body)
+
+
+async def _process(
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    queue: str,
+    msg_id: int,
+    body: dict[str, Any],
+) -> None:
+    await process_message(
+        worker,
+        engine_pool,
+        queue=queue,
+        queue_msg_id=msg_id,
+        body=body,
+        handlers=webhooks.handlers,
+        jobs=webhooks.jobs,
+    )
+
+
+async def _anonymize(admin: asyncpg.Connection, event: WorkerEvent) -> None:
+    assert event.document_id is not None
+    async with admin.transaction():
+        await sdk.forget_copies(
+            admin, tenant_id=event.tenant_id, records={"crm.Customer": [event.document_id]}
+        )
+
+
 async def _queue_messages(
     admin: asyncpg.Connection, tenant_id: UUID
 ) -> list[tuple[int, dict[str, Any]]]:
@@ -237,26 +296,8 @@ async def test_success_marks_delivery_and_signs(  # noqa: PLR0917
 
     monkeypatch.setattr(webhooks, "deliver_checked", noted)
     tenant_id, _ = await _make_subscription(admin, seed, receiver)
-    event_id, document_id = uuid.uuid4(), uuid.uuid4()
-    body = {
-        "event_id": str(event_id),
-        "tenant_id": str(tenant_id),
-        "event_type": "crm.Customer.created",
-        "entity_key": "crm.Customer",
-        "document_id": str(document_id),
-        "payload": {"title": "Acme"},
-    }
-    msg_id = await job_queue.send(worker, "events", body)
-    assert msg_id is not None
-    await process_message(
-        worker,
-        engine_pool,
-        queue="events",
-        queue_msg_id=int(msg_id),
-        body=body,
-        handlers=webhooks.handlers,
-        jobs=webhooks.jobs,
-    )
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _fan_out(worker, engine_pool, event)
     queued = await _queue_messages(admin, tenant_id)
     assert len(queued) == 1
     deliver_id, deliver_body = queued[0]
@@ -273,6 +314,12 @@ async def test_success_marks_delivery_and_signs(  # noqa: PLR0917
     seen = RECEIVED[0]
     assert seen["event"] == "crm.Customer.created"
     assert seen["delivery"]
+    sent = json.loads(seen["body"])
+    assert (sent["entity_key"], sent["document_id"], sent["payload"]) == (
+        "crm.Customer",
+        str(event.document_id),
+        {"title": "Acme"},
+    )
     row = await _delivery(admin, tenant_id)
     assert (row["status"], row["attempts"], row["last_status_code"]) == ("succeeded", 1, 200)
     # Not in those that mail, prints and storage share.
@@ -289,26 +336,7 @@ async def test_receiver_sample_verifies_worker_delivery(
     """The documented receiver sample, run against a real delivery."""
     secret = b"sample-secret"
     tenant_id, _ = await _make_subscription(admin, seed, receiver, secret=secret)
-    event_id = uuid.uuid4()
-    body = {
-        "event_id": str(event_id),
-        "tenant_id": str(tenant_id),
-        "event_type": "crm.Customer.created",
-        "entity_key": "crm.Customer",
-        "document_id": str(uuid.uuid4()),
-        "payload": {},
-    }
-    msg_id = await job_queue.send(worker, "events", body)
-    assert msg_id is not None
-    await process_message(
-        worker,
-        engine_pool,
-        queue="events",
-        queue_msg_id=int(msg_id),
-        body=body,
-        handlers=webhooks.handlers,
-        jobs=webhooks.jobs,
-    )
+    await _fan_out(worker, engine_pool, await _customer_event(admin, tenant_id, {}))
     (deliver_id, deliver_body), *_ = await _queue_messages(admin, tenant_id)
     await process_message(
         worker,
@@ -338,26 +366,7 @@ async def test_retry_then_success(
 ) -> None:
     RESPOND.append(500)
     tenant_id, _ = await _make_subscription(admin, seed, receiver)
-    event_id = uuid.uuid4()
-    body = {
-        "event_id": str(event_id),
-        "tenant_id": str(tenant_id),
-        "event_type": "crm.Customer.created",
-        "entity_key": "crm.Customer",
-        "document_id": str(uuid.uuid4()),
-        "payload": {},
-    }
-    msg_id = await job_queue.send(worker, "events", body)
-    assert msg_id is not None
-    await process_message(
-        worker,
-        engine_pool,
-        queue="events",
-        queue_msg_id=int(msg_id),
-        body=body,
-        handlers=webhooks.handlers,
-        jobs=webhooks.jobs,
-    )
+    await _fan_out(worker, engine_pool, await _customer_event(admin, tenant_id, {}))
     (first_id, first_body), *_ = await _queue_messages(admin, tenant_id)
     await process_message(
         worker,
@@ -396,25 +405,7 @@ async def test_dead_after_max_attempts(
 ) -> None:
     RESPOND.extend([500] * MAX_ATTEMPTS)
     tenant_id, _ = await _make_subscription(admin, seed, receiver)
-    body = {
-        "event_id": str(uuid.uuid4()),
-        "tenant_id": str(tenant_id),
-        "event_type": "crm.Customer.created",
-        "entity_key": "crm.Customer",
-        "document_id": str(uuid.uuid4()),
-        "payload": {},
-    }
-    msg_id = await job_queue.send(worker, "events", body)
-    assert msg_id is not None
-    await process_message(
-        worker,
-        engine_pool,
-        queue="events",
-        queue_msg_id=int(msg_id),
-        body=body,
-        handlers=webhooks.handlers,
-        jobs=webhooks.jobs,
-    )
+    await _fan_out(worker, engine_pool, await _customer_event(admin, tenant_id, {}))
     for _ in range(MAX_ATTEMPTS):
         queued = await _queue_messages(admin, tenant_id)
         if not queued:
@@ -641,3 +632,109 @@ async def test_create_delivery_leaves_another_tenants_key_alone(
     assert before["delivery_id"] == delivery_b
     own = await admin.fetchrow(query, tenant_a, event_id)
     assert (own["delivery_id"], own["event_type"]) == (delivery_a, "crm.Order.created")
+
+
+async def _content(admin: asyncpg.Connection, tenant_id: UUID) -> tuple[Any, ...]:
+    row = await admin.fetchrow(
+        "SELECT status, payload, last_response, last_error, emptied_at IS NOT NULL"
+        " FROM webhooks.delivery_log WHERE tenant_id = $1",
+        tenant_id,
+    )
+    return tuple(row)
+
+
+async def test_an_anonymization_empties_what_was_sent_and_answered(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+) -> None:
+    tenant_id, _ = await _make_subscription(admin, seed, receiver)
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _fan_out(worker, engine_pool, event)
+    [(msg_id, body)] = await _queue_messages(admin, tenant_id)
+    await _process(worker, engine_pool, "webhooks", msg_id, body)
+    status, payload, response, *_ = await _content(admin, tenant_id)
+    assert (status, "Acme" in payload, response) == ("succeeded", True, '{"ok":true}')
+
+    await _anonymize(admin, event)
+    assert await _content(admin, tenant_id) == ("succeeded", "{}", None, None, True)
+
+    delivery_id = await admin.fetchval(
+        "SELECT delivery_id FROM webhooks.delivery_log WHERE tenant_id = $1", tenant_id
+    )
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        with pytest.raises(errors.ConflictError, match="cannot be sent again") as refused:
+            await service.redeliver(tx.connection, tenant_id=tenant_id, delivery_id=delivery_id)
+        assert refused.value.code == "content_gone"
+        with pytest.raises(LookupError):
+            await service.redeliver(tx.connection, tenant_id=tenant_id, delivery_id=uuid.uuid4())
+    assert (await _delivery(admin, tenant_id))["status"] == "succeeded"
+
+
+async def test_a_delivery_that_waits_is_not_sent_without_its_content(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+) -> None:
+    tenant_id, _ = await _make_subscription(admin, seed, receiver)
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _fan_out(worker, engine_pool, event)
+    await _anonymize(admin, event)
+    [(msg_id, body)] = await _queue_messages(admin, tenant_id)
+    await _process(worker, engine_pool, "webhooks", msg_id, body)
+    assert await _content(admin, tenant_id) == ("dead", "{}", None, service.CONTENT_GONE, True)
+    assert RECEIVED == []
+    assert (await _delivery(admin, tenant_id))["attempts"] == 0
+
+
+@pytest.mark.parametrize("reason", ["disabled", "refused", "no secret", "content"])
+async def test_what_is_not_sent_is_no_attempt_and_keeps_the_last_answer(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+    *,
+    reason: str,
+) -> None:
+    RESPOND.append(500)
+    tenant_id, _ = await _make_subscription(admin, seed, receiver)
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _fan_out(worker, engine_pool, event)
+    for turn in ("sent", "not sent"):
+        [(msg_id, body)] = await _queue_messages(admin, tenant_id)
+        await _process(worker, engine_pool, "webhooks", msg_id, body)
+        if turn == "sent" and reason == "content":
+            await _anonymize(admin, event)
+        elif turn == "sent":
+            change = {
+                "disabled": "UPDATE webhooks.webhook_subscription SET active = false",
+                "refused": "UPDATE webhooks.webhook_subscription SET target_url = 'ftp://x.test'",
+                "no secret": "DELETE FROM webhooks.webhook_secret",
+            }[reason]
+            await admin.execute(f"{change} WHERE tenant_id = $1", tenant_id)
+    row = await _delivery(admin, tenant_id)
+    assert (row["status"], row["attempts"], row["last_status_code"]) == ("dead", 1, 500)
+    assert row["last_response"] == (None if reason == "content" else '{"ok":false}')
+    assert row["last_error"] != "unexpected HTTP 500"
+    assert len(RECEIVED) == 1
+
+
+async def test_an_event_without_its_content_is_logged_and_not_sent(
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+) -> None:
+    tenant_id, _ = await _make_subscription(admin, seed, receiver)
+    event = await _customer_event(admin, tenant_id, {"title": "Acme"})
+    await _anonymize(admin, event)
+    await _fan_out(worker, engine_pool, event)
+    row = await _delivery(admin, tenant_id)
+    assert (row["status"], row["last_error"]) == ("dead", service.CONTENT_GONE)
+    assert await _queue_messages(admin, tenant_id) == []

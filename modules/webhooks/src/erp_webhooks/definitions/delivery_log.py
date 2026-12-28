@@ -20,6 +20,10 @@ class DeliveryLog(Table):
     last_status_code = column.Int()
     last_error = column.Text()
     last_response = column.Text()
+    # What the content shows, by the names of the records. Once it was emptied,
+    # `emptied_at` says so (erp_core.kernel.record_copies).
+    records = column.MultiSelect(default=[])
+    emptied_at = column.DateTime()
     created_at = column.DateTime(required=True)
     updated_at = column.DateTime(required=True)
 
