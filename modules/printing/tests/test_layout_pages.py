@@ -159,7 +159,7 @@ async def test_the_totals_stay_with_their_taxes_wherever_the_page_ends(
 
 def _untimed(pages: list[str]) -> list[str]:
     """The pages without their print time: a minute may pass between two prints."""
-    timed = [re.subn(r"Printed: \w+ \d+, \d{4}, [\d:]+.[AP]M", "Printed", page) for page in pages]
+    timed = [re.subn(r"Printed: \d{4}-\d\d-\d\d \d\d:\d\d", "Printed", page) for page in pages]
     assert all(count == 1 for _, count in timed)
     return [page for page, _ in timed]
 
