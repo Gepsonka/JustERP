@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import io
 from collections.abc import AsyncIterator
+from datetime import date, datetime
 from typing import Any
 
 import asyncpg
@@ -13,6 +14,7 @@ import pytest
 import pytest_asyncio
 from erp_core.metadata.compiler import invalidate_all_cached
 from fastapi import FastAPI
+from openpyxl import Workbook  # type: ignore[import-untyped]
 from test_import_export_transfer import (  # noqa: F401 fixtures
     ADMIN_DSN,
     EXPORT,
@@ -55,10 +57,22 @@ async def _in(app: FastAPI, zone: str, method: str, path: str, **more: Any) -> h
     return answer
 
 
-async def _import(app: FastAPI, zone: str, dues: list[str], *, prefix: str) -> dict[str, Any]:
+def _csv(dues: list[str], *, prefix: str) -> bytes:
     rows = "".join(f"{prefix}{number},{due}\n" for number, due in enumerate(dues))
-    file = {"file": ("widgets.csv", f"Name,Due\n{rows}".encode(), "text/csv")}
-    job = (await _in(app, zone, "POST", IMPORT, files=file)).json()["job"]
+    return f"Name,Due\n{rows}".encode()
+
+
+async def _preview(app: FastAPI, zone: str, data: bytes, *, name: str = "w.csv") -> dict[str, Any]:
+    file = {"file": (name, data, "application/octet-stream")}
+    body: dict[str, Any] = (await _in(app, zone, "POST", IMPORT, files=file)).json()
+    return body
+
+
+async def _import(
+    app: FastAPI, zone: str, dues: list[str], *, prefix: str, data: bytes | None = None
+) -> dict[str, Any]:
+    name = "w.csv" if data is None else "w.xlsx"
+    job = (await _preview(app, zone, data or _csv(dues, prefix=prefix), name=name))["job"]
     options = {"column_mapping": {"Name": "widget_name", "Due": "due_at"}, "mode": "create"}
     ran = await _in(app, zone, "POST", f"{IMPORT}/{job['id']}/run", json=options)
     result: dict[str, Any] = ran.json()
@@ -119,3 +133,98 @@ async def test_an_export_is_read_back_as_the_same_moments(
     # Somebody in another zone reads the same file.
     await _import(app, "Asia/Kolkata", [due for _, due in written], prefix="B")
     assert await _stored(admin, member, "B") == await _stored(admin, member, "A")
+
+
+#: Two that need no word, one in each kind of clock change, and one that names its offset.
+DUES = [
+    "2026-07-01 10:00",
+    "2026-03-29 02:30",
+    "2026-10-25 02:30",
+    "2026-10-25T02:30:00+01:00",
+]
+
+
+async def test_the_preview_shows_what_will_be_stored(
+    seed: dict[str, Any],  # noqa: F811
+    admin: asyncpg.Connection,
+) -> None:
+    app = _app_for(seed["tenant_a"])
+    for zone, prefix, shown, notes, stored in (
+        (
+            BUDAPEST,
+            "P",
+            [
+                "July 1, 2026, 10:00",
+                "March 29, 2026, 3:30",
+                "October 25, 2026, 2:30",
+                "October 25, 2026, 2:30",
+            ],
+            {3: "does not exist", 4: "comes twice"},
+            ["2026-07-01 08:00", "2026-03-29 01:30", "2026-10-25 00:30", "2026-10-25 01:30"],
+        ),
+        (
+            "Asia/Kolkata",
+            "Q",
+            [
+                "July 1, 2026, 10:00",
+                "March 29, 2026, 2:30",
+                "October 25, 2026, 2:30",
+                "October 25, 2026, 7:00",
+            ],
+            {},
+            ["2026-07-01 04:30", "2026-03-28 21:00", "2026-10-24 21:00", "2026-10-25 01:30"],
+        ),
+    ):
+        preview = await _preview(app, zone, _csv(DUES, prefix=prefix))
+        assert preview["reading"]["time_zone"] == zone
+        [column] = preview["reading"]["columns"]
+        for value, text in zip(column["values"], shown, strict=True):
+            assert value["read"].startswith(text), value
+            assert notes.get(value["row"], "") in value.get("note", "")
+        assert {value["row"] for value in column["values"] if "note" in value} == set(notes)
+        # The table of the first rows says the same.
+        rows = [row["values"]["due_at"] for row in preview["rows"]]
+        if zone == BUDAPEST:
+            assert [column["values"][n]["read"][-7:] for n in (2, 3)] == ["(UTC+2)", "(UTC+1)"]
+            assert rows == [
+                "2026-07-01 10:00",
+                "2026-03-29 03:30",
+                "2026-10-25 02:30 (UTC+2)",
+                "2026-10-25 02:30 (UTC+1)",
+            ]
+        await _import(app, zone, DUES, prefix=prefix)
+        assert await _stored(admin, seed["tenant_a"], prefix) == stored
+
+
+async def test_a_clock_change_far_down_in_the_file_is_told(
+    seed: dict[str, Any],  # noqa: F811
+    admin: asyncpg.Connection,
+) -> None:
+    dues = [f"2026-07-{day:02} 10:00" for day in range(1, 29)]
+    dues += ["2026-10-25 02:30", "2026-03-29 02:30"]
+    preview = await _preview(_app_for(seed["tenant_a"]), BUDAPEST, _csv(dues, prefix="F"))
+    [column] = preview["reading"]["columns"]
+    assert [value["row"] for value in column["values"] if "note" in value] == [30, 31]
+
+
+async def test_a_file_without_times_names_no_zone(
+    seed: dict[str, Any],  # noqa: F811
+    admin: asyncpg.Connection,
+) -> None:
+    preview = await _preview(_app_for(seed["tenant_a"]), BUDAPEST, b"Name\nA\n")
+    assert preview["reading"]["time_zone"] is None
+
+
+async def test_the_cells_of_a_workbook_are_times_of_the_person_too(
+    seed: dict[str, Any],  # noqa: F811
+    admin: asyncpg.Connection,
+) -> None:
+    """A workbook has no zones, and a day in one is its beginning."""
+    book, buffer = Workbook(), io.BytesIO()
+    book.active.append(["Name", "Due"])
+    book.active.append(["W0", datetime(2026, 7, 1, 10)])  # noqa: DTZ001 a workbook has no zones
+    book.active.append(["W1", date(2026, 7, 1)])
+    book.save(buffer)
+    app = _app_for(seed["tenant_a"])
+    await _import(app, BUDAPEST, [], prefix="W", data=buffer.getvalue())
+    assert await _stored(admin, seed["tenant_a"], "W") == ["2026-07-01 08:00", "2026-06-30 22:00"]

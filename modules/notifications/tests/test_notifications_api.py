@@ -868,7 +868,7 @@ async def test_inbox_list_count_and_read_flow(notify_seed: dict[str, Any]) -> No
     assert items[0]["created_at"] >= items[1]["created_at"]
 
     count = await _request(app, "GET", "/api/v1/notifications/unread-count")
-    assert count.json() == {"count": 2}
+    assert count.json() == {"count": 2, "newest_id": items[0]["id"]}
 
     older_id = items[1]["id"]
     read = await _request(app, "POST", f"/api/v1/notifications/{older_id}/read")
@@ -885,6 +885,9 @@ async def test_inbox_list_count_and_read_flow(notify_seed: dict[str, Any]) -> No
 
     deleted = await _request(app, "DELETE", f"/api/v1/notifications/{older_id}")
     assert deleted.status_code == 204, deleted.text
+    # Read or not, the newest one stays; a count alone would not say that one came.
+    count = await _request(app, "GET", "/api/v1/notifications/unread-count")
+    assert count.json() == {"count": 0, "newest_id": items[0]["id"]}
     remaining = await _request(app, "GET", "/api/v1/notifications")
     assert len(remaining.json()["items"]) == 1
 

@@ -98,8 +98,12 @@ Surface:
 - **stored answers** (since 1.22.0) — :func:`forget_erased_answers`: an
   anonymization also empties the answers kept for repeated requests; and
   :func:`documents_of`: the documents of child rows;
+- **numbers and dates from a file** (since 1.24.0) — :mod:`erp_core.sdk.written`:
+  read as the person says that they are written, or refused, never guessed;
 - **definitions in Python** (since 1.25.0) — :mod:`erp_core.definitions`, all that the
   files that describe a module's entities and tables may import (ADR 0015);
+- **days and times** (since 1.26.0) — :mod:`erp_core.time_zones`: which day it is
+  for the person, and what a time without an offset means;
 - **SQL building blocks** for module aggregates — :mod:`erp_core.sdk.query`;
 - **HTTP helpers** for module routes — :mod:`erp_core.sdk.http`
   (``field_labels`` since 1.14.0, ``repeat_safe`` for routes that create
@@ -267,7 +271,7 @@ __all__ = [
 ]
 
 #: Version of this surface (semver): bump minor to add, major to break.
-SDK_VERSION = "1.25.0"
+SDK_VERSION = "1.26.0"
 
 
 # ---------------------------------------------------------------------------

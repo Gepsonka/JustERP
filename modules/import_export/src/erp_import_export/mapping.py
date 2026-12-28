@@ -2,7 +2,7 @@
 
 The preview suggests a mapping (header matched by the field's **label** in
 the caller's language, its English label or its **name**, case-insensitively);
-the user confirms it before the run. Every mapped cell is coerced from text to
+the user confirms it before the run. Every mapped cell is coerced to
 the Python type the write path expects (:func:`python_type_for`), so the engine
 sees exactly what an API call would carry — hooks and validation then run
 unchanged.
@@ -10,20 +10,32 @@ unchanged.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import json
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, field
-from datetime import date, datetime, time
-from decimal import Decimal, InvalidOperation
 from typing import Any, Final
 from uuid import UUID
 
 from erp_core.i18n import module_translate
-from erp_core.time_zones import read_moment
+from erp_core.sdk.written import orders_of, signs_of
+from erp_core.time_zones import localize
+
+from erp_import_export.cells import (
+    DATE_TYPES,
+    NUMBER_TYPES,
+    Cell,
+    Doubtful,
+    Writing,
+    as_text,
+    read_as_date,
+    read_as_datetime,
+    read_as_number,
+    read_as_time,
+)
 
 _TEXT_TYPES: frozenset[str] = frozenset(
     {"data", "text", "long_text", "rich_text", "attachment", "image"}
 )
-_DECIMAL_TYPES: frozenset[str] = frozenset({"decimal", "currency", "percent", "quantity"})
 
 _TRUE_WORDS: frozenset[str] = frozenset({"true", "1", "yes", "y", "x"})
 _FALSE_WORDS: frozenset[str] = frozenset({"false", "0", "no", "n", ""})
@@ -47,7 +59,15 @@ def suggest_mapping(columns: list[str], fields: list[dict[str, Any]]) -> dict[st
     known: dict[str, str] = {}
     for key in ("name", "source_label", "label"):
         known.update({_normalize(str(field.get(key, ""))): field["name"] for field in fields})
-    return {column: known.get(_normalize(column)) for column in columns}
+    # An export has the names as its headings. One of them can be the label of another field.
+    names = {field["name"] for field in fields}
+    exact = names.intersection(columns)
+    return {
+        column: column
+        if column in exact
+        else (found if (found := known.get(_normalize(column))) not in exact else None)
+        for column in columns
+    }
 
 
 def _select_choices(options: Any) -> list[str] | None:
@@ -68,6 +88,10 @@ class Reader:
     labels: Mapping[str, str] = field(default_factory=dict)
     #: Select field to ``{stored value: label}``.
     choices: Mapping[str, Mapping[str, str]] = field(default_factory=dict)
+    #: How they write numbers and dates.
+    writing: Writing = field(default_factory=Writing)
+    #: Whether commas stand between the cells, so that a value with a comma needs quotes.
+    comma_separated: bool = False
 
     def say(self, key: str, **values: str) -> str:
         """A text of this module."""
@@ -87,8 +111,8 @@ class Reader:
         }
 
 
-def coerce_value(column: Mapping[str, Any], text: str | None, reader: Reader) -> Any:
-    """Coerce one cell of text to the write-path type, or raise ``ValueError``.
+def coerce_value(column: Mapping[str, Any], cell: Cell | None, reader: Reader) -> Any:
+    """Coerce one cell to the write-path type, or raise ``ValueError``.
 
     ``None`` (an empty cell) stays ``None`` — required checks belong to
     the engine, which reports them exactly like an API call. Link fields
@@ -96,45 +120,83 @@ def coerce_value(column: Mapping[str, Any], text: str | None, reader: Reader) ->
     for v1 (see the module-author note in the docs). The error is a message
     for the reader, without the name of the field.
     """
-    if text is None:
+    if cell is None:
         return None
+    text = as_text(cell)
+    if isinstance(cell, Doubtful):
+        message = reader.say("import_export.cell.doubtful", value=text)
+        raise ValueError(message)  # noqa: TRY004 a refusal of the cell, as below
     kind = str(column.get("type", "data"))
-    if kind in _TEXT_TYPES or kind in ("multi_select", "json"):
+    if kind in _TEXT_TYPES:
         return text
     if kind == "check":
         return _yes_or_no(text, reader)
     if kind == "select":
         return _choice(column, text, reader)
-    read = _PARSERS.get(kind)
+    read = _READERS.get(kind)
     if read is None:  # table, computed and future types are not importable cell-wise.
         raise ValueError(reader.say("import_export.cell.unsupported"))
-    parse, message = read
     try:
-        return parse(text.strip())
-    except (ValueError, InvalidOperation) as exc:
-        raise ValueError(reader.say(message, value=text)) from exc
+        return read(cell, reader.writing)
+    except ValueError as exc:
+        raise ValueError(_refusal(kind, cell, text, reader)) from exc
 
 
-def _day(text: str) -> date:
-    """A date, or the day of a point in time."""
-    try:
-        return date.fromisoformat(text)
-    except ValueError:
-        return datetime.fromisoformat(text).date()
+def _json(cell: Cell, *, only_texts: bool) -> list[Any] | dict[str, Any]:
+    """A list or an object, as exports write it."""
+    found = json.loads(as_text(cell))
+    if not isinstance(found, list if only_texts else list | dict):
+        raise ValueError("not a list")  # noqa: TRY004 the caller has one kind of refusal
+    if only_texts and not all(isinstance(item, str) for item in found):
+        raise ValueError("not a list of texts")
+    return found
 
 
-def _number(text: str) -> Decimal:
-    return Decimal(text.replace(" ", "").replace(",", ""))
+def _number_as(kind: str) -> Callable[[Cell, Writing], Any]:
+    return lambda cell, writing: read_as_number(kind, cell, writing.decimal_sign)
 
 
-#: Field type to what reads its text, and what is said about a text it can't read.
-_PARSERS: Final[Mapping[str, tuple[Callable[[str], Any], str]]] = {
-    "int": (lambda text: int(text.replace(" ", "")), "import_export.cell.int"),
-    **dict.fromkeys(_DECIMAL_TYPES, (_number, "import_export.cell.decimal")),
-    "date": (_day, "import_export.cell.date"),
-    "datetime": (read_moment, "import_export.cell.datetime"),
-    "time": (time.fromisoformat, "import_export.cell.time"),
-    **dict.fromkeys(("link", "dynamic_link"), (UUID, "import_export.cell.link")),
+#: Field type to what reads a cell for it, by the way the file is written.
+_READERS: Final[Mapping[str, Callable[[Cell, Writing], Any]]] = {
+    **{kind: _number_as(kind) for kind in NUMBER_TYPES},
+    "date": lambda cell, writing: read_as_date(cell, writing.date_order),
+    # Without an offset it is a time of whoever imports.
+    "datetime": lambda cell, writing: localize(read_as_datetime(cell, writing.date_order)),
+    "time": lambda cell, _: read_as_time(cell),
+    **dict.fromkeys(("link", "dynamic_link"), lambda cell, _: UUID(as_text(cell).strip())),
+    "multi_select": lambda cell, _: _json(cell, only_texts=True),
+    "json": lambda cell, _: _json(cell, only_texts=False),
+}
+
+_NUMBER_EXAMPLES: Final = {",": "1234,56", ".": "1234.56", None: "1234.56"}
+_PERCENT_EXAMPLES: Final = {",": "27,5", ".": "27.5", None: "27.5"}
+_DATE_EXAMPLES: Final = {
+    "ymd": "2026-01-31",
+    "dmy": "31.01.2026",
+    "mdy": "01/31/2026",
+    None: "2026-01-31",
+}
+
+
+def _refusal(kind: str, cell: Cell, text: str, reader: Reader) -> str:
+    """What is wrong with a cell that can't be read for a field of type ``kind``."""
+    sign, order = reader.writing.decimal_sign, reader.writing.date_order
+    if isinstance(cell, str) and (
+        (kind in NUMBER_TYPES and sign is None and signs_of(text))
+        or (kind in DATE_TYPES and order is None and orders_of(text))
+    ):
+        what = "number" if kind in NUMBER_TYPES else "date"
+        return reader.say(f"import_export.cell.unsaid_{what}", value=text)
+    message = _MESSAGES.get(kind, kind)
+    numbers = _PERCENT_EXAMPLES if kind == "percent" else _NUMBER_EXAMPLES
+    example = _DATE_EXAMPLES[order] if kind in DATE_TYPES else numbers[sign]
+    return reader.say(f"import_export.cell.{message}", value=text, example=example)
+
+
+#: The types that share the message of another one.
+_MESSAGES: Final = {
+    **dict.fromkeys(("currency", "quantity"), "decimal"),
+    "dynamic_link": "link",
 }
 
 
@@ -164,10 +226,10 @@ def _choice(column: Mapping[str, Any], text: str, reader: Reader) -> str:
 
 
 def build_values(
-    mapping: dict[str, str | None],
-    columns: list[str],
-    cells: list[str | None],
-    fields_by_name: dict[str, dict[str, Any]],
+    mapping: Mapping[str, str | None],
+    columns: Sequence[str],
+    cells: Sequence[Cell | None],
+    fields_by_name: Mapping[str, dict[str, Any]],
     reader: Reader,
 ) -> tuple[dict[str, Any], list[dict[str, str]]]:
     """Apply the mapping to one row: coerced values plus cell errors.
@@ -175,10 +237,18 @@ def build_values(
     Unmapped columns are ignored (the wizard shows them, the run skips
     them). Coercion failures are collected per field, never raised, so
     one bad cell does not hide the next. They are messages for ``reader``.
+    A row with more cells than the heading is not read at all: nobody knows
+    which of its cells belong together.
 
     An empty cell is left out, so an update keeps the stored value: files are
     full of blank cells that nobody meant as "empty this field".
     """
+    if len(cells) > len(columns):  # An unquoted 1,5 in a CSV with commas is two cells.
+        key = "too_many_commas" if reader.comma_separated else "too_many"
+        too_many = reader.say(
+            f"import_export.cell.{key}", count=str(len(cells)), columns=str(len(columns))
+        )
+        return {}, [{"field": "", "message": too_many}]
     values: dict[str, Any] = {}
     errors: list[dict[str, str]] = []
     for index, column in enumerate(columns):

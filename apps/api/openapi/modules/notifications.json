@@ -184,6 +184,17 @@
           "count": {
             "title": "Count",
             "type": "integer"
+          },
+          "newest_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Id"
           }
         },
         "required": [

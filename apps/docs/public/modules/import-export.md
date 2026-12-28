@@ -73,8 +73,8 @@ for 7 days.
 Click **Import** in any list toolbar. The wizard has four steps:
 
 1. **Choose file** — pick a `.csv` or `.xlsx` file (at most 10 MiB,
-   10,000 rows, 100 columns). CSV may be UTF-8 with or without a BOM;
-   delimiters are sniffed from comma, semicolon and tab.
+   10,000 rows, 100 columns). CSV may be UTF-8 with or without a BOM, with
+   commas, semicolons or tabs between the cells.
 2. **Map columns** — match each file column to a field. The wizard
    suggests a mapping (the label in your language, the English one, or the
    field name); unmapped columns
@@ -83,7 +83,8 @@ Click **Import** in any list toolbar. The wizard has four steps:
    them, in your language and with the field's name on your screen.
    A choice, such as a status, is read by its name on your screen or by its
    stored value, which exports have. Yes and no are read in your language and
-   in English.
+   in English. Under **Numbers and dates** you see how the file is read; see
+   [below](#how-numbers-and-dates-are-read).
 3. **Options** — create-only or update-existing (matched by a key such as
    `name` or another unique field); what to do with unknown keys and with
    errors (skip the row or stop the whole import); an all-or-nothing mode
@@ -96,9 +97,65 @@ Click **Import** in any list toolbar. The wizard has four steps:
    with the original values plus `row`, `field` and `message` columns; the
    messages are in your language.
 
-A **date with a time** without an offset (`2026-07-01 10:00`) is read in your
-[time zone](../profile.md); one with an offset or a `Z` means exactly that
-moment.
+### How numbers and dates are read
+
+`1,234` is a thousand in one country and a bit more than one in another, and
+`03.04.2026` is in April or in March. An import never guesses a single value.
+It has one setting for all numbers and one for all dates:
+
+- **Numbers are written** with a decimal comma (`1234,56`) or a decimal point
+  (`1234.56`).
+- **Dates are written** with the year, the day or the month first.
+
+The wizard suggests both from the file. Only a value that can be read in one way
+counts, such as `1.234,56` or `31.01.2026`. If the file has none, your language
+decides. If your language would not fit, you have to choose. The table below the
+settings shows a few values of each column as the file has them and as they are
+read, the dates with the name of the month. If some values of a column can't be read, the table has two of them. **Check
+the values before you continue**, and change the setting if they are wrong.
+
+A value that does not fit the setting is an error of its row, with the value and
+the column in the message. If it shows that the file is written in the other way,
+the import does not start with this setting: other values would be stored wrong
+without a word. If the file writes numbers, dates or currencies in two
+ways, the wizard shows a row for each and the import does not start: correct the
+file first.
+
+| In the file                    | What the import does                                                                                                                                          |
+| ------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Between thousands              | Takes a space, a no-break space, an apostrophe, and the point or comma that is not the decimal sign, but only before each three digits. `1,23,456` is refused |
+| Negative numbers               | Takes `-5`, `5-` and `(5)`                                                                                                                                    |
+| Currency (`1 234,56 Ft`, `€5`) | Takes it in currency fields and **drops** it; the currency of the record is its own field. Two currencies in the import are refused                           |
+| Percent (`27%`)                | Takes it in percent fields, as `27`                                                                                                                           |
+| Whole numbers                  | Takes decimals only if they are zeros: `1.000` is one with a decimal point, and a thousand with a decimal comma                                               |
+| ISO dates (`2026-04-03`)       | Takes them with every setting                                                                                                                                 |
+| Dates with a time              | Reads `2026-07-01 10:00` in your [time zone](../profile.md). One with an offset or a `Z` means exactly that moment                                            |
+| Dates                          | Takes points, slashes, hyphens and spaces: `2026. 04. 03.`, `3/4/2026`. Refuses years with two digits, names of months and `20260403`                         |
+| Anything else                  | Refuses it, such as `1e5`, `5,` or `12 kg`                                                                                                                    |
+
+A **date with a time** is one of your time zone, and the preview shows it on your
+clock, as it will be stored. Once a year the clocks skip an hour, and once they
+repeat one. A time in the skipped hour is moved on, and in the repeated hour the
+first of the two is taken. The preview says so beside the value. To get the second
+one, write the offset in the file (`2026-10-25 02:30+01:00`). A **date without a
+time** is the same day in every time zone.
+
+In an **XLSX** file, cells that are numbers or dates in the spreadsheet are taken
+as they are, whatever the setting; it is only for cells with text. Dates before
+1 March 1900 are refused, because spreadsheet programs disagree about them.
+Spreadsheets keep about fifteen digits of a number. A remainder of computing behind
+them is dropped (`0.30000000000000004` is `0.3`); a number that really has more digits
+keeps them.
+
+In a **CSV** file with commas between the cells, an amount such as `1234,56` needs
+quotes (`"1234,56"`). Without them it is two cells. The import refuses a row with
+more cells than headings. If there is a heading for the second half, only you can
+tell, so the wizard asks when two cells look like one amount.
+
+A file that JustERP exported can be imported again without a loss, whatever the
+language of the person who exported it, and also after Excel opened and saved it.
+
+### What an import checks
 
 The import needs the same rights as the equivalent manual edits:
 creating rows needs the `create` right, updating needs `write`, and both
@@ -130,6 +187,22 @@ curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
   -d '{"columns": ["customer_name", "email"], "format": "csv"}' \
   http://localhost:8000/api/v1/import_export/export/crm.Customer
 ```
+
+A run takes `decimal_sign` (`","` or `"."`) and `date_order` (`"ymd"`, `"dmy"` or
+`"mdy"`). **Without them** only what nobody can misread is taken: numbers like
+`1234.56` and ISO dates. `1,234.56` and `1.234` are then errors of their rows.
+This also holds for service accounts.
+
+```bash
+curl -H "Authorization: Bearer $TOKEN" -H "Content-Type: application/json" \
+  -d '{"column_mapping": {"Credit": "credit_limit"}, "decimal_sign": ",", "date_order": "ymd"}' \
+  http://localhost:8000/api/v1/import_export/import/crm.Customer/<job_id>/run
+```
+
+The answer to an upload has the suggestion in `reading`, with its `source`
+(`file`, `language` or `undecided`), samples and `contradictions`.
+`POST .../<job_id>/preview` reads the upload again with another `column_mapping`,
+`decimal_sign` or `date_order` and writes nothing.
 
 The previous kernel paths `/api/v1/import/...` and `/api/v1/export/...`
 moved under `/api/v1/import_export/...` when the feature became the

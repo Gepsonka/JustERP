@@ -7,6 +7,10 @@ time is shown, which day "today" is, and what a time without an offset means.
 A person's zone is the first of these that is set: their profile, their company
 (the default company, else the tenant's first), their browser. Work without a
 person, such as a schedule, takes the company's. Without any of them it is UTC.
+A stored name that is no zone counts as not set.
+
+What is **deleted or locked for good** at the end of a day asks nobody's zone: it
+waits until that day is over everywhere (:func:`earliest_today`).
 
 The API sets the zone for each request and the worker for each transaction, so
 code below them only asks: :func:`today`, :func:`local_now`, :func:`localize`.
@@ -21,12 +25,12 @@ means exactly that. ``packages/engine-web/src/moments.ts`` does the same.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from functools import lru_cache
-from typing import TYPE_CHECKING, Final
+from typing import TYPE_CHECKING, Final, Literal
 from uuid import UUID
 from zoneinfo import ZoneInfo, available_timezones
 
@@ -36,9 +40,12 @@ if TYPE_CHECKING:
     from erp_core.db import EngineConnection
 
 __all__ = [
-    "ZONE_SQL",
+    "ZONES_SQL",
+    "clock_change",
     "current_zone",
+    "earliest_today",
     "find_time_zone",
+    "first_time_zone",
     "in_zone",
     "iso_text",
     "local_now",
@@ -49,6 +56,7 @@ __all__ = [
     "set_time_zone",
     "short_text",
     "start_of_day",
+    "time_zone_problem",
     "today",
     "use_browser_time_zone",
     "use_time_zone",
@@ -56,14 +64,21 @@ __all__ = [
 
 _UTC: Final = ZoneInfo("UTC")
 
-#: The zone set for a person, else for their company, else ``NULL``. ``t`` is the
-#: ``core.tenant`` row and ``tm`` the person's ``core.tenant_member`` row, if any.
-ZONE_SQL: Final = (
-    "COALESCE(tm.time_zone, (SELECT company.time_zone FROM core.company company"
+#: The names set for a person and for their company, for :func:`first_time_zone`.
+#: ``t`` is the ``core.tenant`` row and ``tm`` the person's ``core.tenant_member``
+#: row, if any.
+ZONES_SQL: Final = (
+    "ARRAY[tm.time_zone, (SELECT company.time_zone FROM core.company company"
     " WHERE company.tenant_id = t.id AND company.deleted_at IS NULL"
     " ORDER BY company.id = tm.default_company_id DESC NULLS LAST,"
-    " company.created_at, company.id LIMIT 1))"
+    " company.created_at, company.id LIMIT 1)]"
 )
+
+#: Names of zones that are abbreviations too. Postgres reads them as those, without
+#: summer time, so its days would begin an hour late for half of the year.
+_ABBREVIATIONS: Final = frozenset({"CET", "EET", "MET", "WET"})
+#: The last place on earth where a day ends: twelve hours behind UTC.
+_LAST_PLACE: Final = timedelta(hours=-12)
 
 #: The zone of the person, else of the company, for the running work.
 _zone: ContextVar[ZoneInfo | None] = ContextVar("time_zone", default=None)
@@ -77,7 +92,7 @@ _browser_zone: ContextVar[ZoneInfo | None] = ContextVar("browser_time_zone", def
 @lru_cache(maxsize=1)
 def _known_names() -> frozenset[str]:
     # "Factory" and "localtime" say nothing about where somebody is.
-    return frozenset(available_timezones() - {"Factory", "localtime"})
+    return frozenset(available_timezones() - {"Factory", "localtime"} - _ABBREVIATIONS)
 
 
 @lru_cache(maxsize=1)
@@ -88,13 +103,34 @@ def _aliases() -> dict[str, str]:
 def find_time_zone(name: str | None) -> ZoneInfo | None:
     """The zone of an IANA name such as ``Europe/Budapest``, or ``None``.
 
-    An old name (``Europe/Kiev``), which browsers still send, is found as well.
+    An old name (``Europe/Kiev``), which browsers still send, is found as well. For
+    an abbreviation such as ``CET`` it is a city with that time.
     """
     if not name:
         return None
     for known in (name, _aliases().get(name)):
         if known in _known_names():
             return ZoneInfo(known)
+    return None
+
+
+def first_time_zone(names: Iterable[str | None]) -> str | None:
+    """The first of ``names`` that is a zone; the others count as not set."""
+    return next((zone.key for name in names if (zone := find_time_zone(name))), None)
+
+
+def time_zone_problem(name: str) -> tuple[str, str] | None:
+    """Why ``name`` can't be set for a person or a company: ``(code, message)``."""
+    if name in _ABBREVIATIONS:
+        return (
+            "abbreviated_time_zone",
+            "is an abbreviation without summer time; name a city, for example Europe/Budapest",
+        )
+    if find_time_zone(name) is None:
+        return (
+            "invalid_time_zone",
+            "must be the name of a time zone (for example Europe/Budapest)",
+        )
     return None
 
 
@@ -136,14 +172,14 @@ async def person_time_zone(
     connection: EngineConnection, *, tenant_id: UUID, user_id: UUID | None
 ) -> str | None:
     """The zone set for a person or their company; without a person, the company's."""
-    name = await connection.fetchval(
-        "SELECT " + ZONE_SQL + " FROM core.tenant t"  # noqa: S608 a constant condition
+    names = await connection.fetchval(
+        "SELECT " + ZONES_SQL + " FROM core.tenant t"  # noqa: S608 a constant condition
         " LEFT JOIN core.tenant_member tm ON tm.tenant_id = t.id AND tm.user_id = $2"
         " WHERE t.id = $1",
         tenant_id,
         user_id,
     )
-    return str(name) if name else None
+    return first_time_zone(names or ())
 
 
 # ---------------------------------------------------------------------------
@@ -157,6 +193,29 @@ def local_now() -> datetime:
 def today() -> date:
     """The day it is in the current zone."""
     return local_now().date()
+
+
+def earliest_today() -> date:
+    """The day it still is somewhere on earth, whatever the current zone is.
+
+    For what is deleted or locked for good after a day: an earlier day than this one
+    is over everywhere, so no setting, wrong or changed later, can end it too soon.
+    """
+    return (datetime.now(UTC) + _LAST_PLACE).date()
+
+
+def clock_change(moment: datetime) -> Literal["skipped", "repeated"] | None:
+    """Whether the current zone leaves out the time ``moment``, or has it twice.
+
+    One that names its offset is neither.
+    """
+    if moment.tzinfo is not None:
+        return None
+    first, second = (moment.replace(tzinfo=current_zone(), fold=fold) for fold in (0, 1))
+    before, after = first.utcoffset(), second.utcoffset()
+    if before is None or after is None or before == after:
+        return None
+    return "repeated" if before > after else "skipped"
 
 
 def localize(moment: datetime) -> datetime:

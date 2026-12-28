@@ -462,21 +462,53 @@ For a route or a job that writes a file, a notice or messages somebody reads:
 | `choice_labels(engine, entity, *, language)`                          | What the choices of the select fields are called: `{field: {value: label}}`, the tenant's own names included |
 | `explain(exc, *, language)`                                           | A refusal as `{"field", "message"}` entries, worded as an API answer; without a `code` it stays English      |
 
-### Days and times (`erp_core.time_zones`)
+### Numbers and dates from a file (`erp_core.sdk.written`, since SDK 1.24.0)
+
+Never read a number from a file or a free text with `Decimal(text)` after removing
+commas: `1234,56` becomes 123456. Ask the person how the file is written, and pass
+it on. What does not fit is a `ValueError`; answer it with the row and the value.
+
+```python
+from erp_core.sdk.written import csv_delimiter, read_date, read_number
+
+read_number("1 234,56", ",")  # Decimal("1234.56")
+read_number("1 234,56", ".")  # ValueError
+read_number("1.234", None)  # ValueError: a thousand, or a bit more than one?
+read_date("03.04.2026", "dmy")  # 3 April
+```
+
+| Function                                                     | What it does                                                                                    |
+| ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------- |
+| `read_number(text, sign)`                                    | A bare number. `sign` is `","`, `"."`, or `None`: only what cannot be read in another way       |
+| `read_amount(text, sign)`                                    | A number that may name its currency, as `(number, currency or None)`                            |
+| `read_percent(text, sign)`                                   | `27` for `27` and `27%`                                                                         |
+| `read_date(text, order)`, `read_datetime(text, order)`       | `order` is `"ymd"`, `"dmy"`, `"mdy"`, or `None`: only ISO. A time without an offset has no zone |
+| `read_time(text)`                                            | `14:30`, `14:30:15`                                                                             |
+| `signs_of(text)`, `orders_of(text)`                          | In which ways a text can be read. One way is evidence for a suggestion                          |
+| `usual_decimal_sign(language)`, `usual_date_order(language)` | What people of a language expect                                                                |
+| `write_number(number)`                                       | A number for a file, so that it can be read in one way only: `1.2340`                           |
+| `csv_delimiter(text)`                                        | Comma, semicolon or tab                                                                         |
+
+`erp_core.sdk.files.plain_cell` (also 1.24.0) takes back the quote that `safe_cell`
+puts before a formula.
+
+### Days and times (`erp_core.time_zones`, since SDK 1.26.0)
 
 A point in time is stored in UTC. Which day it is depends on the time zone of the
 person, else of their company; the engine sets it before your code runs, in a
 request and in a job.
 
-| Function                            | What it does                                                                                                   |
-| ----------------------------------- | -------------------------------------------------------------------------------------------------------------- |
-| `today()`                           | The day it is for the person. Use it for a default date, never `date.today()`                                  |
-| `local_now()`                       | Now on their clock                                                                                             |
-| `read_moment(text)`                 | The moment that a text names; without an offset it is a time of the person                                     |
-| `localize(moment)`                  | The same for a `datetime`                                                                                      |
-| `iso_text(moment)`                  | For a file: their clock with its offset, so that it is read back as the same moment                            |
-| `short_text(moment)`                | For a person: `2026-12-27 10:00`                                                                               |
-| `current_zone()`, `use_time_zone()` | Take the zone along to a job: put `current_zone().key` in its payload and run it in `with use_time_zone(name)` |
+| Function                            | What it does                                                                                                      |
+| ----------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `today()`                           | The day it is for the person. Use it for a default date, never `date.today()`                                     |
+| `earliest_today()`                  | The day it still is somewhere on earth. Use it before you delete or lock something for good after its last day    |
+| `clock_change(moment)`              | `skipped` or `repeated` for a `datetime` without an offset that their clocks leave out or have twice, else `None` |
+| `local_now()`                       | Now on their clock                                                                                                |
+| `read_moment(text)`                 | The moment that a text names; without an offset it is a time of the person                                        |
+| `localize(moment)`                  | The same for a `datetime`                                                                                         |
+| `iso_text(moment)`                  | For a file: their clock with its offset, so that it is read back as the same moment                               |
+| `short_text(moment)`                | For a person: `2026-12-27 10:00`                                                                                  |
+| `current_zone()`, `use_time_zone()` | Take the zone along to a job: put `current_zone().key` in its payload and run it in `with use_time_zone(name)`    |
 
 When the clocks change, an hour is missing or comes twice. A time in the missing
 hour is moved on by the length of the gap (02:30 becomes 03:30), one in the

@@ -15,7 +15,7 @@ from datetime import date
 from typing import Any, Final, Protocol
 from uuid import UUID
 
-from erp_core import time_zones
+from erp_core.time_zones import earliest_today
 
 __all__ = [
     "Kept",
@@ -25,7 +25,6 @@ __all__ = [
     "kept_records",
     "modules_off",
     "named",
-    "today",
 ]
 
 COPIES_PREFIX: Final = "personal_copies."
@@ -65,18 +64,6 @@ class PersonalCopies(Protocol):
         self, connection: Any, *, tenant_id: UUID, entity: str, ids: Collection[UUID]
     ) -> Mapping[UUID, tuple[str, date]]:
         """Number and last day to keep of the issued records among ``ids``; no drafts."""
-
-
-async def today(engine: Any) -> date:
-    """The day that decides whether a record is still kept: the company's.
-
-    Not the day of whoever starts the run: their profile must not end it sooner.
-    """
-    zone = await time_zones.person_time_zone(
-        engine.tx.connection, tenant_id=engine.tenant_id, user_id=None
-    )
-    with time_zones.use_time_zone(zone or "UTC"):
-        return time_zones.today()
 
 
 async def _states(engine: Any) -> dict[str, str]:
@@ -133,7 +120,7 @@ async def kept_records(
     engine: Any, resolved: Mapping[str, Collection[UUID]]
 ) -> dict[str, dict[UUID, Kept]]:
     """The records among ``resolved`` that a run has to leave as they were issued."""
-    now = await today(engine)
+    now = earliest_today()
     return {
         entity: {record_id: kept for record_id, kept in records.items() if kept.until >= now}
         for entity, records in (await issued_records(engine, resolved)).items()

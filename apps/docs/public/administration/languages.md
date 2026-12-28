@@ -106,6 +106,9 @@ and work without a person uses UTC. Set it for the business day to be right at
 night: an invoice that a job makes at 00:30 in Budapest is dated the day before
 in UTC.
 
+The abbreviations `CET`, `EET`, `MET` and `WET` are refused: they do not say whether
+summer time applies. Choose a city instead.
+
 Changing it changes what is shown from then on, never what is stored.
 
 ## Money display

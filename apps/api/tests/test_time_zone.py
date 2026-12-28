@@ -11,6 +11,7 @@ import uuid
 from collections.abc import AsyncIterator
 from datetime import datetime, tzinfo
 from typing import Any
+from uuid import UUID
 
 import httpx
 import pytest
@@ -146,6 +147,45 @@ async def test_a_name_that_is_no_zone_is_refused(world: AccountWorld, name: str)
     assert made.json()["errors"][0]["field"] == "time_zone"
     # A browser with an unknown one is no reason to refuse the request.
     assert await zone(world, headers={"Time-Zone": name}) == "UTC"
+
+
+@pytest.mark.parametrize("name", ["CET", "EET", "MET", "WET"])
+async def test_an_abbreviation_is_refused_with_its_reason(world: AccountWorld, name: str) -> None:
+    refused = await own(world, "PATCH", PROFILE, time_zone=name)
+    made = await own(world, "POST", COMPANIES, company_name="Abbreviated", time_zone=name)
+    for answer in (refused, made):
+        assert answer.status_code == 400
+        [error] = answer.json()["errors"]
+        assert error["field"] == "time_zone"
+        assert "summer time" in error["message"]
+
+
+async def test_an_unknown_zone_in_the_database_counts_as_not_set(world: AccountWorld) -> None:
+    """A restored database can have one; the company's comes next, not the browser's."""
+    made = await company(world, time_zone="Europe/Budapest")
+    await own(world, "PATCH", PROFILE, default_company_id=made["id"])
+    await world.admin.execute(
+        "UPDATE core.tenant_member SET time_zone = 'Mars/Olympus' WHERE tenant_id = $1",
+        world.tenant_id,
+    )
+    assert await zone(world, headers=KOLKATA) == "Europe/Budapest"
+    assert await of_membership(world) == "Europe/Budapest"
+    await world.admin.execute(
+        "UPDATE core.company SET time_zone = 'Mars/Olympus' WHERE id = $1", UUID(made["id"])
+    )
+    assert await zone(world, headers=KOLKATA) == "Asia/Kolkata"
+    assert await of_membership(world) is None
+
+
+async def test_the_zone_of_a_deleted_company_is_not_used(world: AccountWorld) -> None:
+    made = await company(world, time_zone="Europe/Budapest")
+    await own(world, "PATCH", PROFILE, default_company_id=made["id"])
+    assert await zone(world) == "Europe/Budapest"
+    await world.admin.execute(
+        "UPDATE core.company SET deleted_at = now() WHERE id = $1", UUID(made["id"])
+    )
+    assert await zone(world, headers=KOLKATA) == "Asia/Kolkata"
+    assert await of_membership(world) is None
 
 
 async def test_requests_at_the_same_time_keep_their_own_zone(world: AccountWorld) -> None:

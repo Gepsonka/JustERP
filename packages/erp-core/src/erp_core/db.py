@@ -39,7 +39,12 @@ from erp_core.kernel.audit import audit_actor
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
 from erp_core.outbox import emit_event
 from erp_core.tables import USER
-from erp_core.time_zones import ZONE_SQL, person_time_zone, use_time_zone
+from erp_core.time_zones import (
+    ZONES_SQL,
+    first_time_zone,
+    person_time_zone,
+    use_time_zone,
+)
 
 if TYPE_CHECKING:  # runtime uses lazy imports to avoid import cycles
     from erp_core.modules.features import FeaturesView
@@ -640,8 +645,8 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
     async with pool.acquire() as connection, connection.transaction():
         rows = await connection.fetch(
             "SELECT t.id, t.name, t.slug, c.id AS default_company_id, "  # noqa: S608 a constant
-            + ZONE_SQL
-            + " AS time_zone FROM core.tenant t"
+            + ZONES_SQL
+            + " AS time_zones FROM core.tenant t"
             " LEFT JOIN core.tenant_member tm"
             " ON tm.tenant_id = t.id AND tm.user_id = $1"
             # The caller's own default company, only while it is a live
@@ -661,7 +666,7 @@ async def list_user_tenants(user_id: UUID) -> list[dict[str, Any]]:
             "name": row["name"],
             "slug": row["slug"],
             "default_company_id": row["default_company_id"],
-            "time_zone": row["time_zone"],
+            "time_zone": first_time_zone(row["time_zones"]),
         }
         for row in rows
     ]

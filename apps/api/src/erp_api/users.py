@@ -64,7 +64,7 @@ from erp_core.tables import (
     USER_ROLE,
     USER_ROLE_PROFILE,
 )
-from erp_core.time_zones import find_time_zone
+from erp_core.time_zones import time_zone_problem
 from fastapi import Depends, HTTPException, Query, status
 from fastapi.routing import APIRouter
 from fastapi.security import HTTPAuthorizationCredentials
@@ -1695,17 +1695,12 @@ async def update_profile(
         body = body.model_copy(
             update={"language": validate_user_language(body.language, configured)}
         )
-    if body.time_zone and find_time_zone(body.time_zone) is None:
+    if body.time_zone and (problem := time_zone_problem(body.time_zone)):
+        code, message = problem
         raise errors.ValidationError(
-            f"Invalid time zone {body.time_zone!r}",
-            field_errors=[
-                {
-                    "field": "time_zone",
-                    "code": "invalid_time_zone",
-                    "message": "expected an IANA name like Europe/Vienna",
-                }
-            ],
-            code="invalid_time_zone",
+            f"Invalid time zone {body.time_zone!r}: it {message}",
+            field_errors=[{"field": "time_zone", "code": code, "message": message}],
+            code=code,
         )
     if body.default_company_id is not None:
         # The default company must be live in the caller's tenant (issue

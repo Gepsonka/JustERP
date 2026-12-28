@@ -10,6 +10,7 @@ from typing import Any
 from uuid import UUID
 
 from erp_core.sdk import lock_records
+from erp_core.time_zones import earliest_today
 
 from erp_compliance import anonymize, common, copies, linked
 from erp_compliance import tables as compliance_tables
@@ -36,7 +37,7 @@ async def erase_due(
             resolved.setdefault(target.entity, set()).update(found)
     issued = await copies.issued_records(engine, resolved)
     done = {entity: set(ids) for entity, ids in result.get("erased_later", {}).items()}
-    now = await copies.today(engine)
+    now = earliest_today()
     due = {
         entity: ids
         for entity, records in issued.items()

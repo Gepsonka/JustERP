@@ -160,6 +160,22 @@ describe("ReportChart", () => {
     );
   }
 
+  /** jsdom has no sizes, and a chart without one draws nothing. */
+  function withSizes(): void {
+    vi.stubGlobal(
+      "ResizeObserver",
+      class {
+        constructor(private readonly tell: (entries: object[]) => void) {}
+        observe(): void {
+          this.tell([{ contentRect: { width: 600, height: 400 } }]);
+        }
+        unobserve(): void {}
+        disconnect(): void {}
+      },
+    );
+    onTestFinished(() => void vi.unstubAllGlobals());
+  }
+
   it.each(["bar", "line"] as const)("lists exact amounts beside a %s chart", async (kind) => {
     showChart(LONG, kind);
     await userEvent.click(await screen.findByRole("button", { name: "Show data" }));
@@ -181,23 +197,29 @@ describe("ReportChart", () => {
     ["line", false],
     ["bar", true],
   ] as const)("draws the other groups only where they have a place (%s)", async (kind, drawn) => {
-    // jsdom has no sizes, and a chart without one draws nothing.
-    vi.stubGlobal(
-      "ResizeObserver",
-      class {
-        constructor(private readonly tell: (entries: object[]) => void) {}
-        observe(): void {
-          this.tell([{ contentRect: { width: 600, height: 400 } }]);
-        }
-        unobserve(): void {}
-        disconnect(): void {}
-      },
-    );
-    onTestFinished(() => void vi.unstubAllGlobals());
+    withSizes();
     showChart(LONG, kind);
     const chart = await screen.findByRole("img", { name: "By month" });
     await waitFor(() => expect(chart).toHaveTextContent("Jan 2026"));
     expect(chart.textContent.includes("Other")).toBe(drawn);
+  });
+
+  it.each([
+    ["line", "month", false],
+    ["line", null, true],
+    ["bar", "month", true],
+  ] as const)("draws what has no date only where it has a place (%s, %s)", async (...given) => {
+    const [kind, bucket, drawn] = given;
+    withSizes();
+    const undated = { key: null, label: "Not set", value: "7" };
+    showChart({ ...LONG, bucket, groups: [...(LONG.groups ?? []), undated] }, kind);
+    const chart = await screen.findByRole("img", { name: "By month" });
+    await waitFor(() => expect(chart).toHaveTextContent("Jan 2026"));
+    expect(chart.textContent.includes("Not set")).toBe(drawn);
+    const said = screen.queryByText(/Records without a date are not in the chart\./);
+    expect(said === null).toBe(drawn);
+    await userEvent.click(screen.getByRole("button", { name: "Show data" }));
+    expect(screen.getByRole("row", { name: "Not set 7" })).toBeInTheDocument();
   });
 
   it("says nothing where the drawing has every record", async () => {
