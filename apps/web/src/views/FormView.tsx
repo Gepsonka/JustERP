@@ -12,13 +12,18 @@ import {
   useI18n,
   useWidget,
   useUnsavedChanges,
+  withReadOnlyFields,
+  workflowStateField,
   type AttachmentItem,
   type Document,
+  type DocumentRights,
   type EntityMeta,
   type FieldDef,
   type LayoutNode,
   type WidgetProps,
   type WorkflowTransition,
+  initialValue,
+  isEditable,
 } from "@justerp/engine";
 import {
   type AttachmentRef,
@@ -91,6 +96,7 @@ import { reportError } from "../app/reportError.js";
 import { CustomizeButton } from "../customization/CustomizeDialog.js";
 import {
   useDocument,
+  useDocumentRights,
   useEntityMeta,
   useEntityView,
   useSettingsDocument,
@@ -208,10 +214,6 @@ function synthesizedLayout(meta: EntityMeta): LayoutNode[] {
 /** Untranslated names of the document states, as status fields spell them. */
 const DOC_STATUS_NAMES = ["Draft", "Submitted", "Cancelled"] as const;
 
-function isEditable(field: FieldDef): boolean {
-  return field.read_only !== true && field.type !== "computed";
-}
-
 /**
  * Query-param prefill for new documents (issue #56): the calendar's
  * empty-day click links to `/new?{date_field}=YYYY-MM-DD`. Only editable
@@ -235,23 +237,40 @@ function applyPrefill(
 }
 
 /**
- * Blank values for a new document. Fields with `server_default` stay
- * unfilled and are omitted from the POST body until the user types an
- * explicit value; every other field keeps its metadata default so
- * required selects/checks still render correctly.
+ * What a new document starts with. Every field has a value: without one the
+ * form would count as changed as soon as the field appears.
  */
 function blankValues(meta: EntityMeta): Record<string, unknown> {
-  const values: Record<string, unknown> = {};
-  for (const field of meta.fields) {
-    if (!isEditable(field)) {
-      // Shown but never sent. Without a value here the form would count as
-      // changed as soon as the field appears, and ask before it is left.
-      values[field.name] = null;
-      continue;
-    }
-    values[field.name] = field.server_default === true ? null : (field.default ?? null);
-  }
-  return values;
+  return Object.fromEntries(meta.fields.map((field) => [field.name, initialValue(field)]));
+}
+
+/** The server's answer, or `null` for none and for one that does not say it. */
+function readRights(answer: DocumentRights | undefined): DocumentRights | null {
+  return typeof answer?.write === "boolean" ? answer : null;
+}
+
+/** Whether the user may fill in a new record, or the settings: the roles alone decide. */
+function mayFillIn(meta: EntityMeta, ownMeta: EntityMeta, settings: boolean): boolean {
+  if (settings) return meta.caller_rights?.write ?? true;
+  // With the right to create, but to none of its fields, there is nothing to do here.
+  const nothingToFillIn = meta.fields.some(isEditable) && !ownMeta.fields.some(isEditable);
+  return (meta.caller_rights?.create ?? true) && !nothingToFillIn;
+}
+
+/** When to say that an answer is late. */
+const OVERDUE_MS = 1_000;
+
+function useIsOverdue(waiting: boolean): boolean {
+  const [overdue, setOverdue] = useState(false);
+  useEffect(() => {
+    if (!waiting) return;
+    const timer = setTimeout(() => setOverdue(true), OVERDUE_MS);
+    return () => {
+      clearTimeout(timer);
+      setOverdue(false);
+    };
+  }, [waiting]);
+  return overdue;
 }
 
 /** What to say when the server refuses the record or its metadata. */
@@ -277,6 +296,7 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   const metaQuery = useEntityMeta(entity);
   const viewQuery = useEntityView(entity, "form");
   const docQuery = useDocument(entity, settings ? null : documentId);
+  const rightsQuery = useDocumentRights(entity, settings ? null : documentId);
   // Unconditional so the hook order stays stable: disabled unless the
   // form renders in settings mode.
   const settingsQuery = useSettingsDocument(settings ? entity : "");
@@ -292,6 +312,13 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   const [searchParams] = useSearchParams();
 
   const meta = metaQuery.data?.data;
+  const rights = readRights(rightsQuery.data);
+  const isSaved = !settings && documentId !== null;
+  const readOnlyFields = isSaved ? rights?.read_only_fields : meta?.caller_read_only_fields;
+  const ownMeta = useMemo(
+    () => (meta === undefined ? undefined : withReadOnlyFields(meta, readOnlyFields ?? [])),
+    [meta, readOnlyFields],
+  );
   const doc = settings ? settingsQuery.data : documentId === null ? undefined : docQuery.data;
 
   // NB: on query error `data` stays `undefined`, so the error branches must
@@ -345,6 +372,7 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   if (
     metaQuery.isPending ||
     meta === undefined ||
+    ownMeta === undefined ||
     viewQuery.isPending ||
     (settings
       ? settingsQuery.isPending || doc === undefined
@@ -377,7 +405,7 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
   const layout = viewQuery.data?.data.layout ?? synthesizedLayout(meta);
   const blank =
     doc === undefined || (!settings && documentId === null)
-      ? applyPrefill(meta, blankValues(meta), searchParams)
+      ? applyPrefill(ownMeta, blankValues(meta), searchParams)
       : documentValues(meta, doc);
   const initial = blank;
   const version = typeof doc?.version === "number" ? doc.version : null;
@@ -414,7 +442,11 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
     <FormBody
       key={`${entity}:${settings ? "settings" : (documentId ?? "new")}`}
       entity={entity}
-      meta={meta}
+      meta={ownMeta}
+      mayWrite={isSaved ? (rights?.write ?? null) : mayFillIn(meta, ownMeta, settings)}
+      onAskRights={
+        isSaved && rights === null && rightsQuery.isError ? () => void rightsQuery.refetch() : null
+      }
       layout={layout}
       initial={initial}
       doc={doc}
@@ -446,7 +478,12 @@ export function FormView({ entity, documentId, settings = false }: FormViewProps
 
 interface FormBodyProps {
   entity: string;
+  /** The metadata, with what the user may not change read-only. */
   meta: EntityMeta;
+  /** Whether the user may change the record; `null` while nobody knows. */
+  mayWrite: boolean | null;
+  /** Ask once more what they may do, after that failed. */
+  onAskRights: (() => void) | null;
   layout: LayoutNode[];
   initial: Record<string, unknown>;
   /** Fresh document for version sync (adopted when the cache moves). */
@@ -537,6 +574,7 @@ function TransitionBar({
   const [comment, setComment] = useState("");
   const { t } = useI18n();
   const compact = useIsCompact();
+  const pendingLabel = pending?.label ?? pending?.name;
   if (transitions.length === 0) return null;
   function start(transition: WorkflowTransition): void {
     if (transition.require_comment === true) {
@@ -564,7 +602,7 @@ function TransitionBar({
           >
             {transitions.map((transition) => (
               <DropdownMenuItem key={transition.name} onSelect={() => start(transition)}>
-                {transition.name}
+                {transition.label ?? transition.name}
               </DropdownMenuItem>
             ))}
           </DropdownMenuContent>
@@ -580,7 +618,7 @@ function TransitionBar({
               disabled={disabled}
               onClick={() => start(transition)}
             >
-              {transition.name}
+              {transition.label ?? transition.name}
             </Button>
           ))}
         </div>
@@ -591,15 +629,15 @@ function TransitionBar({
           if (!open) setPending(null);
         }}
       >
-        <DialogContent aria-label={`Comment for ${pending?.name ?? "transition"}`}>
+        <DialogContent>
           <DialogHeader>
-            <DialogTitle>{pending?.name}</DialogTitle>
-            <DialogDescription>
-              This transition needs a comment, stored with the record.
-            </DialogDescription>
+            <DialogTitle>
+              {t("form.workflow.comment_title", { action: pendingLabel ?? "" })}
+            </DialogTitle>
+            <DialogDescription>{t("form.workflow.comment_body")}</DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-1.5">
-            <Label htmlFor="workflow-comment">Comment</Label>
+            <Label htmlFor="workflow-comment">{t("form.workflow.comment_label")}</Label>
             <Textarea
               id="workflow-comment"
               value={comment}
@@ -609,7 +647,7 @@ function TransitionBar({
           </div>
           <DialogFooter>
             <Button type="button" variant="ghost" onClick={() => setPending(null)}>
-              Cancel
+              {t("form.workflow.comment_cancel")}
             </Button>
             <Button
               type="button"
@@ -621,7 +659,7 @@ function TransitionBar({
                 }
               }}
             >
-              Confirm
+              {t("form.workflow.comment_confirm")}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -633,6 +671,8 @@ function TransitionBar({
 function FormBody({
   entity,
   meta,
+  mayWrite,
+  onAskRights,
   layout,
   initial,
   doc,
@@ -653,9 +693,19 @@ function FormBody({
   const { t } = useI18n();
   const [rowOpen, setRowOpen] = useState(false);
   const [links] = useState(() => new PendingLinks());
-  // A workflow state is no field value: only a plain `status` has choices.
+  const stateField = useMemo(
+    () =>
+      meta.workflow == null ? null : workflowStateField(meta.workflow, t("workflow.state_label")),
+    [meta, t],
+  );
   const statusField =
-    workflowState === null ? meta.fields.find((field) => field.name === "status") : undefined;
+    stateField !== null && workflowState !== null
+      ? stateField
+      : meta.fields.find((field) => field.name === "status");
+  const historyFields = useMemo(
+    () => (stateField === null ? meta.fields : [...meta.fields, stateField]),
+    [meta, stateField],
+  );
   const actions = useDocumentActions({
     entity,
     meta,
@@ -668,6 +718,7 @@ function FormBody({
     workflowState,
     docstatus,
     isSubmittable,
+    mayWrite,
     rowOpen,
     links,
     reloadDocument,
@@ -727,10 +778,15 @@ function FormBody({
     () => ({
       lockedFields: lock.fields,
       explained: lock.stateFields,
-      explanation: t("form.lock.state", { state: workflowState ?? "" }),
+      explanation: t("form.lock.state", {
+        state: choiceLabel(stateField ?? undefined, workflowState ?? ""),
+      }),
     }),
-    [lock, workflowState, t],
+    [lock, stateField, workflowState, t],
   );
+  // The answer mostly comes at once: a line that is gone again only flickers.
+  const isOverdue = useIsOverdue(mayWrite === null);
+  const isAskingRights = mayWrite === null && onAskRights === null && !isOverdue;
   useUnsavedChanges(isDirty);
   // Edits that a refusal found stay until Discard, also while retyping them
   // makes the form look clean for a moment.
@@ -924,7 +980,7 @@ function FormBody({
             {settingsMode
               ? meta.label
               : documentId === null
-                ? `New ${meta.label}`
+                ? t("form.new_record", { entity: meta.label })
                 : (title ?? meta.label)}
           </h1>
           {documentId !== null && !(compact && docName === title) && (
@@ -981,7 +1037,7 @@ function FormBody({
                   doc={doc}
                   docstatus={lifecycleStatus}
                   workflowState={workflowState}
-                  canWrite={meta.caller_rights?.write ?? true}
+                  canWrite={mayWrite === true}
                   reload={() => {
                     // With edits in the form the new state arrives as a
                     // conflict to look at, not as a replacement.
@@ -1025,22 +1081,27 @@ function FormBody({
           {t("error.code.workflow_invalid", { entity: meta.label, problem: workflowProblem })}
         </p>
       )}
-      {lock.reason !== null && (
-        <p data-testid="form-lock-reason" className="mb-3 text-sm text-muted-foreground">
-          {lock.reason}
-        </p>
+      {lock.reason !== null && !isAskingRights && (
+        <div className="mb-3 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+          <p data-testid="form-lock-reason">{lock.reason}</p>
+          {onAskRights !== null && (
+            <Button type="button" variant="outline" size="sm" onClick={onAskRights}>
+              {t("form.lifecycle.retry")}
+            </Button>
+          )}
+        </div>
       )}
       {conflict && (
         <div
           role="alertdialog"
           data-form-problem=""
           tabIndex={-1}
-          aria-label="This record was changed by someone else"
+          aria-label={t("form.conflict.title")}
           className="mb-3 rounded-lg border border-destructive bg-card p-4 focus:outline-none"
         >
-          <p className="text-sm font-medium">This record was changed by someone else.</p>
+          <p className="text-sm font-medium">{t("form.conflict.title")}</p>
           <p className="text-sm text-muted-foreground">
-            Reload to see their changes, then re-apply yours.
+            {t(lock.closed ? "form.conflict.body_locked" : "form.conflict.body")}
           </p>
           <Button
             type="button"
@@ -1049,7 +1110,7 @@ function FormBody({
             onClick={() => void onReload().then(() => setHydrateNonce((nonce) => nonce + 1))}
             className="mt-2"
           >
-            Reload
+            {t("form.conflict.reload")}
           </Button>
         </div>
       )}
@@ -1169,7 +1230,7 @@ function FormBody({
                   <ActivityPanel
                     entity={entity}
                     documentId={documentId}
-                    fields={meta.fields}
+                    fields={historyFields}
                     {...(doc === undefined ? {} : { doc })}
                   />
                 </ErrorBoundary>

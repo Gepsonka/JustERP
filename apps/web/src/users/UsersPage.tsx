@@ -51,7 +51,7 @@ function useErrorMessage(): (caught: unknown) => string {
 
 /** Tenant Admin member directory with search, filters and the invite dialog. */
 export function UsersPage(): JSX.Element {
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const errorMessage = useErrorMessage();
   const isTenantAdmin = useIsTenantAdmin();
   const queryClient = useQueryClient();
@@ -202,7 +202,7 @@ export function UsersPage(): JSX.Element {
                       <span className="flex flex-wrap gap-1">
                         {user.roles.map((role) => (
                           <Badge key={role} variant="secondary">
-                            {role}
+                            {roleLabel(role)}
                           </Badge>
                         ))}
                         {user.user_type === "portal" ? (
@@ -303,7 +303,7 @@ export function UsersPage(): JSX.Element {
 }
 
 function InvitationRow({ invitation }: { invitation: Invitation }): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const errorMessage = useErrorMessage();
   const queryClient = useQueryClient();
   const resend = useMutation({
@@ -329,7 +329,7 @@ function InvitationRow({ invitation }: { invitation: Invitation }): JSX.Element 
         <span className="flex flex-wrap gap-1">
           {invitation.role_names.map((role) => (
             <Badge key={role} variant="secondary">
-              {role}
+              {roleLabel(role)}
             </Badge>
           ))}
           {invitation.role_profile_name !== null ? (
@@ -374,7 +374,7 @@ function InvitationRow({ invitation }: { invitation: Invitation }): JSX.Element 
 }
 
 function InviteForm({ onDone }: { onDone: () => void }): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const errorMessage = useErrorMessage();
   const [email, setEmail] = useState("");
   const [roleIds, setRoleIds] = useState<string[]>([]);
@@ -453,9 +453,9 @@ function InviteForm({ onDone }: { onDone: () => void }): JSX.Element {
                 <Checkbox
                   checked={roleIds.includes(role.id)}
                   onCheckedChange={(checked) => toggleRole(role.id, checked === true)}
-                  aria-label={role.name}
+                  aria-label={roleLabel(role.name)}
                 />
-                {role.name}
+                {roleLabel(role.name)}
               </label>
             ))
           )}

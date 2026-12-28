@@ -29,7 +29,7 @@ function useErrorMessage(): (caught: unknown) => string {
 export function ProfilePage(): JSX.Element {
   const navigate = useNavigate();
   const queryClient = useQueryClient();
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const errorMessage = useErrorMessage();
   const { signOut } = useAuth();
   const [displayName, setDisplayName] = useState<string | null>(null);
@@ -143,7 +143,7 @@ export function ProfilePage(): JSX.Element {
       <div>
         <h1 className="text-xl font-semibold text-foreground">{t("profile.title")}</h1>
         <p className="text-sm text-muted-foreground">
-          {profile.email ?? ""} · {profile.roles.join(", ")}
+          {profile.email ?? ""} · {profile.roles.map(roleLabel).join(", ")}
         </p>
       </div>
 

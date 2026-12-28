@@ -33,6 +33,7 @@ from erp_core.services import get_service_registry
 from erp_core.testing import LoggedQuery, logged_queries
 
 from erp_bench.config import BenchConfig
+from erp_bench.generate import DORMANT_OWNER, DORMANT_STATUS
 from erp_bench.stats import merge, summarize
 
 ENTITY = "crm.Customer"
@@ -136,6 +137,21 @@ LIST_SCENARIOS: tuple[tuple[str, str, dict[str, Any]], ...] = (
         {"limit": 20, "filters": {"field": "status", "op": "=", "value": "Active"}},
     ),
     (
+        "list_filter_status_rare",
+        "Status of the 1% of new customers (status = Lead)",
+        {"limit": 20, "filters": {"field": "status", "op": "=", "value": "Lead"}},
+    ),
+    (
+        "list_filter_status_dormant",
+        "Status of the 1% unchanged for longest (status = Inactive)",
+        {"limit": 20, "filters": {"field": "status", "op": "=", "value": DORMANT_STATUS}},
+    ),
+    (
+        "list_own_dormant",
+        "Documents of the owner of the 1% unchanged for longest",
+        {"limit": 20, "filters": {"field": "owner_id", "op": "=", "value": str(DORMANT_OWNER)}},
+    ),
+    (
         "list_filter_like",
         "Text LIKE filter (customer_name like 'son')",
         {
@@ -149,6 +165,42 @@ LIST_SCENARIOS: tuple[tuple[str, str, dict[str, Any]], ...] = (
         {"limit": 20, "filters": {"field": "tier", "op": "=", "value": "gold"}},
     ),
 )
+
+
+#: Lists that must find their first page with an index, whatever the machine is
+#: doing: a page of 20 rows takes under 50 pages of 8 kB, a walk through the
+#: tenant's rows thousands (issue #499).
+PAGE_LIMIT = 100
+PAGE_LIMITED = (
+    "list_first_default",
+    "list_filter_status",
+    "list_filter_status_rare",
+    "list_filter_status_dormant",
+    "list_own_dormant",
+)
+
+
+async def pages_read(connection: asyncpg.Connection, tenant_id: uuid.UUID) -> dict[str, int]:
+    """How many 8 kB pages each of :data:`PAGE_LIMITED` reads, cached or not."""
+    scenarios = {name: params for name, _, params in LIST_SCENARIOS}
+    return {
+        name: await page_count(connection, await list_query(tenant_id, scenarios[name]))
+        for name in PAGE_LIMITED
+    }
+
+
+async def page_count(connection: asyncpg.Connection, query: LoggedQuery) -> int:
+    """How many 8 kB pages one query reads, cached or not."""
+    plan = await connection.fetchval(
+        f"EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON) {query.sql}", *query.args
+    )
+    top = json.loads(plan)[0]["Plan"]
+    return int(top["Shared Hit Blocks"]) + int(top["Shared Read Blocks"])
+
+
+def over_the_limit(pages: dict[str, int]) -> dict[str, int]:
+    """The lists that read more than :data:`PAGE_LIMIT` pages."""
+    return {name: count for name, count in pages.items() if count > PAGE_LIMIT}
 
 
 async def _deep_page_params(client: httpx.AsyncClient, config: BenchConfig) -> dict[str, Any]:
@@ -416,6 +468,7 @@ async def run_all(config: BenchConfig) -> dict[str, Any]:
             params_map["list_deep_page"] = deep_params
             admin = await asyncpg.connect(config.admin_dsn)
             try:
+                report["pages_read"] = await pages_read(admin, ids["tenant_id"])
                 report["explains"][slowest_key] = await explain_list(
                     admin, ids["tenant_id"], params_map[slowest_base]
                 )

@@ -207,6 +207,8 @@
   "invoicing.print.vat_id": "EU VAT number",
   "invoicing.nav.section.accounting": "Accounting",
   "invoicing.nav.section.invoicing": "Invoicing",
+  "invoicing.roles.Invoicing Manager": "Invoicing Manager",
+  "invoicing.roles.Invoicing User": "Invoicing User",
   "invoicing.SalesInvoice.fields.delivery_date.label": "Delivery date",
   "invoicing.SalesInvoice.fields.party_address_line1.label": "Address line 1",
   "invoicing.SalesInvoice.fields.party_address_line2.label": "Address line 2",

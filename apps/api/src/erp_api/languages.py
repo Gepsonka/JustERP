@@ -16,6 +16,7 @@ import json
 from uuid import UUID
 
 from erp_core.deps import CurrentContext, TransactionContext
+from erp_core.i18n.metadata_labels import role_labels
 from erp_core.i18n.registry import (
     SUPPORTED_LANGUAGES,
     allowed_languages,
@@ -34,6 +35,7 @@ from erp_api.i18n import (
     resolve_request_language,
 )
 from erp_api.ratelimit import require_rate_limit
+from erp_api.tenant_scope import enabled_modules
 
 router = APIRouter(prefix="/api/v1/meta", tags=["meta"], dependencies=[Depends(require_rate_limit)])
 
@@ -128,12 +130,13 @@ class StringsOut(BaseModel):
 @router.get(
     "/strings",
     response_model=StringsOut,
-    summary="Show the tenant's string overrides for one language",
+    summary="Show the tenant's own texts for one language",
     description=(
         "Merged ``string_override`` values keyed by catalog key or metadata "
         "path for the requested language (requested, then base language). "
         "The web app layers these over the static catalogs so a tenant "
-        "admin can override any string for their tenant only."
+        "admin can override any string for their tenant only. ``roles.<name>`` "
+        "names the roles that the tenant's modules bring."
     ),
     responses={401: {"description": "Missing or invalid token."}},
 )
@@ -143,7 +146,11 @@ async def read_strings(
     tx: TransactionContext,
     language: str | None = None,
 ) -> Response:
-    """Return the tenant's winning override per string for a language."""
+    """The tenant's winning override per string, and what its roles are called.
+
+    The browser has no texts of a module without a frontend, so the names of
+    the roles come from here (issue #538).
+    """
     tenant_id = UUID(ctx.tenant_id)
     try:
         user_id = UUID(ctx.user_id)
@@ -158,7 +165,8 @@ async def read_strings(
     overrides = await fetch_string_overrides(
         tx.connection, tenant_id=tx.tenant_id, entity_key="", language=resolved
     )
-    payload = StringsOut(language=resolved, strings=overrides)
+    roles = role_labels(await enabled_modules(tx, tenant_id), resolved)
+    payload = StringsOut(language=resolved, strings={**roles, **overrides})
     body = payload.model_dump(mode="json")
     etag = hashlib.sha256(
         json.dumps(body, sort_keys=True).encode(), usedforsecurity=False

@@ -30,7 +30,7 @@ describe("WidgetGallery", () => {
     expect(screen.getByLabelText("Party")).toBeInTheDocument();
     expect(screen.getByLabelText("Lines")).toBeInTheDocument();
     expect(screen.getByLabelText("Meta")).toBeInTheDocument();
-    expect(screen.getByLabelText("Summary")).toHaveTextContent("Total:");
+    expect(screen.getByLabelText("Summary")).toHaveDisplayValue(/^Total:/);
   });
 
   it("reveals the billing reason only while status is To Bill", async () => {

@@ -3,7 +3,7 @@ import type { JSX } from "react";
 import { cn } from "../cn.js";
 import { Checkbox } from "../components/ui/checkbox.js";
 import { Switch } from "../components/ui/switch.js";
-import { FieldShell, isLocked } from "./field.js";
+import { FieldShell, READ_ONLY_BOX_CLASSES, isReadOnly } from "./field.js";
 
 /**
  * Boolean (`check`): Radix checkbox by default, Radix switch when
@@ -11,7 +11,11 @@ import { FieldShell, isLocked } from "./field.js";
  */
 export function CheckWidget(props: WidgetProps): JSX.Element {
   const { def, value, onChange, error } = props;
-  const locked = isLocked(def, props);
+  const readOnly = isReadOnly(def, props);
+  // A box has no `readonly` of its own: it can be reached, and a click changes nothing.
+  const change = (next: boolean): void => {
+    if (!readOnly) onChange(next);
+  };
   const checked = value === true;
   const asSwitch = def.options?.variant === "switch";
   return (
@@ -21,14 +25,18 @@ export function CheckWidget(props: WidgetProps): JSX.Element {
           {asSwitch ? (
             <Switch
               id={controlId}
-              className={cn(error ? "[&>span]:bg-destructive" : null)}
+              className={cn(
+                error ? "[&>span]:bg-destructive" : null,
+                readOnly && "cursor-default data-[state=checked]:bg-muted-foreground",
+              )}
               checked={checked}
               required={def.required}
               aria-required={def.required}
               aria-invalid={error !== undefined}
               aria-describedby={describedBy}
-              disabled={locked}
-              onCheckedChange={(next) => onChange(next)}
+              aria-readonly={readOnly}
+              disabled={props.disabled}
+              onCheckedChange={change}
             />
           ) : (
             <Checkbox
@@ -38,8 +46,10 @@ export function CheckWidget(props: WidgetProps): JSX.Element {
               aria-required={def.required}
               aria-invalid={error !== undefined}
               aria-describedby={describedBy}
-              disabled={locked}
-              onCheckedChange={(next) => onChange(next === true)}
+              aria-readonly={readOnly}
+              className={cn(readOnly && READ_ONLY_BOX_CLASSES)}
+              disabled={props.disabled}
+              onCheckedChange={(next) => change(next === true)}
             />
           )}
         </span>

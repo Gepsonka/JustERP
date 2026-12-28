@@ -23,7 +23,7 @@ import {
 import { useUiText } from "../text.js";
 import { useIsCompact } from "../use-media-query.js";
 import { ClearButton } from "./ClearButton.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, errorClass, isLocked, isReadOnly } from "./field.js";
 import { type LoadLabel, linkTitleText, useLinkLabel, writeLinkLabelCache } from "./link-labels.js";
 import { moveFocus } from "./move-focus.js";
 import { linkId, linkProblem } from "./pending-links.js";
@@ -33,6 +33,7 @@ import {
   usePendingLink,
   usePendingLinks,
 } from "./PendingLinksScope.js";
+import { ReadOnlyField } from "./ReadOnlyField.js";
 import { searchLocally, useLinkSearch } from "./useLinkSearch.js";
 
 /** One searchable target of a `link` field. */
@@ -75,6 +76,7 @@ export interface LinkComboboxProps {
   fieldLabel: string;
   required?: boolean;
   locked: boolean;
+  /** The value is only shown, by its name. */
   readOnly?: boolean;
   disabled?: boolean;
   error: string | undefined;
@@ -282,6 +284,16 @@ export function LinkCombobox(props: LinkComboboxProps): JSX.Element {
     setOpen(false);
     setQuery("");
   };
+  if (props.readOnly === true) {
+    return (
+      <ReadOnlyField
+        id={props.controlId}
+        describedBy={props.describedBy}
+        text={typed?.text ?? selectedLabel ?? ""}
+        invalid={props.error !== undefined}
+      />
+    );
+  }
   const triggerButton = (
     <Button
       id={props.controlId}
@@ -480,7 +492,7 @@ function LinkField(props: WidgetProps & LinkWidgetExtra): JSX.Element {
           fieldLabel={fieldLabel(def)}
           required={needsValue(def)}
           locked={isLocked(def, props)}
-          readOnly={props.readOnly}
+          readOnly={isReadOnly(def, props)}
           disabled={props.disabled}
           error={error}
           placeholder={def.options?.placeholder ?? t("ui.link.search")}

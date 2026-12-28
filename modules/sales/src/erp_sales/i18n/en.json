@@ -121,5 +121,8 @@
   "sales.print.quotation": "Quotation",
   "sales.print.sales_order": "Sales order",
   "sales.print.valid_until": "Valid until",
-  "sales.nav.section.sales": "Sales"
+  "sales.nav.section.sales": "Sales",
+  "sales.roles.Sales Manager": "Sales Manager",
+  "sales.roles.Sales User": "Sales User",
+  "sales.roles.Stock User": "Stock User"
 }

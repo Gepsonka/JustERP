@@ -1,10 +1,11 @@
 import type { WidgetProps } from "@justerp/engine";
 import type { JSX } from "react";
 import { FieldShell } from "./field.js";
+import { ReadOnlyField } from "./ReadOnlyField.js";
 
 function displayText(value: unknown): string {
-  if (value === null || value === undefined) return "—";
-  if (typeof value === "string") return value.length > 0 ? value : "—";
+  if (value === null || value === undefined) return "";
+  if (typeof value === "string") return value;
   if (typeof value === "number" || typeof value === "boolean") return String(value);
   try {
     return JSON.stringify(value);
@@ -21,16 +22,18 @@ function displayText(value: unknown): string {
  */
 export function ComputedWidget(props: WidgetProps): JSX.Element {
   const { def, value, error } = props;
+  const text = displayText(value);
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) => (
-        <output
+        <ReadOnlyField
           id={controlId}
-          aria-describedby={describedBy}
-          className="block min-h-8 w-full rounded-md border border-input bg-muted px-2 py-1 text-sm text-foreground tabular-nums"
-        >
-          {displayText(value)}
-        </output>
+          describedBy={describedBy}
+          text={text}
+          invalid={error !== undefined}
+          rows={text.includes("\n") ? 3 : undefined}
+          className="tabular-nums"
+        />
       )}
     </FieldShell>
   );

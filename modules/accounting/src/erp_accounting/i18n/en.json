@@ -201,5 +201,7 @@
   "accounting.error.amount_negative": "Amounts must be non-negative.",
   "accounting.error.one_sided_line": "Exactly one of debit and credit must be non-zero.",
   "accounting.error.currency_mismatch": "The transaction currency must match the account currency.",
-  "accounting.error.no_fiscal_year": "The posting date {date} falls in no fiscal year."
+  "accounting.error.no_fiscal_year": "The posting date {date} falls in no fiscal year.",
+  "accounting.roles.Accounts Manager": "Accounts Manager",
+  "accounting.roles.Accounts User": "Accounts User"
 }
