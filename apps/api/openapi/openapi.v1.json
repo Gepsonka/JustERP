@@ -2577,6 +2577,13 @@
             "title": "Module",
             "type": "string"
           },
+          "pages": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
           "shared": {
             "additionalProperties": {
               "type": "string"

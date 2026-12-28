@@ -88,6 +88,9 @@ class FrontendModuleEntryOut(BaseModel):
     depends: list[str] = Field(default_factory=list)
     signature: FrontendBundleSignatureOut | None = None
     files: list[dict[str, Any]] = Field(default_factory=list)
+    #: The paths of the bundle's menu entries: how the shell knows that a page belongs to a
+    #: module whose code it could not load.
+    pages: list[str] = Field(default_factory=list)
 
 
 class FrontendSigningOut(BaseModel):
@@ -147,6 +150,12 @@ def _entry_out(row: Any) -> FrontendModuleEntryOut:
         if isinstance(key_id, str) and key_id and isinstance(value, str) and value:
             signature = FrontendBundleSignatureOut(key_id=key_id, value=value)
     files = manifest.get("files")
+    navigation = manifest.get("navigation")
+    pages = [
+        str(item["path"])
+        for item in (navigation if isinstance(navigation, list) else [])
+        if isinstance(item, dict) and isinstance(item.get("path"), str)
+    ]
     return FrontendModuleEntryOut(
         module=str(row["module"]),
         version=str(row["version"]),
@@ -160,6 +169,7 @@ def _entry_out(row: Any) -> FrontendModuleEntryOut:
         depends=[str(item) for item in depends] if isinstance(depends, list) else [],
         signature=signature,
         files=[dict(item) for item in files] if isinstance(files, list) else [],
+        pages=pages,
     )
 
 
