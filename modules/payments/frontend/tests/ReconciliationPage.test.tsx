@@ -394,6 +394,50 @@ describe("ReconciliationPage", () => {
     await waitFor(() => expect(fetched).toBe(2));
   });
 
+  /** The page, with `answer` as what comes back when it asks for the rights. */
+  async function openWithRights(answer: () => Promise<Response>) {
+    const asked = vi.fn(answer);
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string) => {
+        if (url.includes("/api/v1/meta/payments.BankStatement")) return asked();
+        const body = url.includes("payments.BankAccount")
+          ? { items: [ACCOUNT] }
+          : reconciliation("Unmatched", null);
+        return Promise.resolve(Response.json(body));
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    await screen.findByText("ACME transfer");
+    await waitFor(() => expect(asked).toHaveBeenCalled());
+  }
+
+  async function expectUsableWithoutDelete() {
+    expect(screen.getByText("Statement BST-2026-00001 of Feb 28, 2026")).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Delete statement" })).not.toBeInTheDocument();
+    await userEvent.type(screen.getByLabelText("Party"), "ACME");
+    expect(screen.getByRole("button", { name: "Create payment" })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Match" })).toBeEnabled();
+  }
+
+  it.each([
+    ["are refused", () => Promise.resolve(Response.json({ detail: "no" }, { status: 403 }))],
+    ["fail", () => Promise.resolve(new Response("broken", { status: 500 }))],
+    ["get lost", () => Promise.reject(new TypeError("Failed to fetch"))],
+    ["are not named", () => Promise.resolve(Response.json({}))],
+  ])("stays usable, without deleting, when the rights %s", async (_name, answer) => {
+    await openWithRights(answer);
+    await expectUsableWithoutDelete();
+  });
+
+  it("is usable while the rights are on their way, and offers deleting afterwards", async () => {
+    let arrive: (answer: Response) => void = () => undefined;
+    await openWithRights(() => new Promise((resolve) => (arrive = resolve)));
+    await expectUsableWithoutDelete();
+    arrive(rights(true));
+    expect(await screen.findByRole("button", { name: "Delete statement" })).toBeVisible();
+  });
+
   /** The import dialog with a file and a date; `answers` are for one import each. */
   async function openImport(...answers: Response[]) {
     return openImportAs({ mayDelete: true }, ...answers);

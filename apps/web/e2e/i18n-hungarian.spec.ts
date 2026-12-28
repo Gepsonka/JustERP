@@ -82,6 +82,7 @@ const RECONCILIATION = {
     id: "stmt-1",
     name: "BST-2026-00001",
     bank_account: "bank-1",
+    version: 1,
     statement_date: "2026-02-28",
     opening_balance: "0",
     closing_balance: "1235",
@@ -478,6 +479,9 @@ async function installBackend(page: Page, seen: Seen): Promise<void> {
   await page.route("**/api/v1/resource/payments.BankAccount?**", async (route) =>
     json(route, 200, { items: [RECONCILIATION.bank_account] }),
   );
+  await page.route("**/api/v1/meta/payments.BankStatement", async (route) =>
+    json(route, 200, { caller_rights: { delete: true } }),
+  );
   await page.route("**/api/v1/payments/reconciliation?**", async (route) =>
     json(route, 200, RECONCILIATION),
   );
@@ -582,6 +586,8 @@ test.describe("Hungarian finance application", () => {
     await page.goto("/app/payments/reconciliation");
     await expect(page.getByRole("heading", { name: "Bankegyeztetés" })).toBeVisible();
     await expect(page.getByRole("heading", { name: "Kivonat sorai" })).toBeVisible();
+    await expect(page.getByText("BST-2026-00001 kivonat")).toBeVisible();
+    await expect(page.getByRole("button", { name: "Kivonat törlése" })).toBeVisible();
     await expect(page.getByText(/2026\. febr\. 15\./)).toBeVisible();
     await expect(page.getByText(/301,50\s*Ft/).first()).toBeVisible();
     await expect(page.getByText(/1\s235\sFt/).first()).toBeVisible();
