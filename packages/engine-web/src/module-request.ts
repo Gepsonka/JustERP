@@ -239,6 +239,11 @@ export function useMayCreate(entity: string | null): boolean {
   return rights !== null && rights.create !== false;
 }
 
+/** Whether the caller's roles may delete `entity`; as {@link useMayCreate}. */
+export function useMayDelete(entity: string | null): boolean {
+  return useCallerRights(entity)?.delete === true;
+}
+
 /** Whether the caller's roles may read `entity`, for a link to its page; as {@link useMayCreate}. */
 export function useMayRead(entity: string | null): boolean {
   return useCallerRights(entity) !== null;

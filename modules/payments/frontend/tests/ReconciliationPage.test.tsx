@@ -1,6 +1,6 @@
 import { I18nProvider } from "@justerp/engine";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent, { type UserEvent } from "@testing-library/user-event";
 import type { ReactElement, ReactNode } from "react";
 import { MemoryRouter } from "react-router-dom";
@@ -57,6 +57,7 @@ function reconciliation(status: "Unmatched" | "Matched", paymentEntry: string | 
       id: "stmt-1",
       name: "BST-2026-00001",
       bank_account: "bank-1",
+      version: 3,
       statement_date: "2026-02-28",
       opening_balance: "0",
       closing_balance: "50.00",
@@ -350,8 +351,55 @@ describe("ReconciliationPage", () => {
     expect(second).toHaveAttribute("aria-selected", "true");
   });
 
+  const rights = (may: boolean) =>
+    Response.json({ caller_rights: { create: true, delete: may } }, { status: 200 });
+
+  it("deletes the statement shown after a question, and says why it can't", async () => {
+    const user = userEvent.setup();
+    const deleted: unknown[] = [];
+    let fetched = 0;
+    vi.stubGlobal(
+      "fetch",
+      vi.fn().mockImplementation((url: string, init?: RequestInit) => {
+        if (url.includes("payments.BankAccount")) {
+          return Promise.resolve(Response.json({ items: [ACCOUNT] }));
+        }
+        if (url.includes("/api/v1/meta/payments.BankStatement")) {
+          return Promise.resolve(rights(true));
+        }
+        if (init?.method === "DELETE") {
+          deleted.push([url, init.body]);
+          return Promise.resolve(
+            deleted.length === 1
+              ? Response.json({ detail: "1 line of it has a payment." }, { status: 409 })
+              : new Response(null, { status: 204 }),
+          );
+        }
+        fetched += 1;
+        return Promise.resolve(Response.json(reconciliation("Unmatched", null)));
+      }),
+    );
+    render(wrap(<ReconciliationPage />));
+    expect(await screen.findByText("Statement BST-2026-00001 of Feb 28, 2026")).toBeVisible();
+    await user.click(await screen.findByRole("button", { name: "Delete statement" }));
+    const question = screen.getByRole("alertdialog", { name: "Delete BST-2026-00001?" });
+    expect(deleted).toEqual([]);
+    const confirm = within(question).getByRole("button", { name: "Delete statement" });
+    await user.click(confirm);
+    expect(await within(question).findByRole("alert")).toHaveTextContent("1 line of it");
+    await user.click(confirm);
+    await waitFor(() => expect(question).not.toBeInTheDocument());
+    const request = ["/api/v1/resource/payments.BankStatement/stmt-1", '{"version":3}'];
+    expect(deleted).toEqual([request, request]);
+    await waitFor(() => expect(fetched).toBe(2));
+  });
+
   /** The import dialog with a file and a date; `answers` are for one import each. */
   async function openImport(...answers: Response[]) {
+    return openImportAs({ mayDelete: true }, ...answers);
+  }
+
+  async function openImportAs({ mayDelete }: { mayDelete: boolean }, ...answers: Response[]) {
     const user = userEvent.setup();
     const bodies: Record<string, unknown>[] = [];
     vi.stubGlobal(
@@ -368,7 +416,7 @@ describe("ReconciliationPage", () => {
           bodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
           return Promise.resolve(answers[bodies.length - 1]);
         }
-        return Promise.resolve(Response.json({}, { status: 200 }));
+        return Promise.resolve(rights(mayDelete));
       }),
     );
     render(wrap(<ReconciliationPage />));
@@ -393,8 +441,18 @@ describe("ReconciliationPage", () => {
     return { user, bodies };
   }
 
-  const imported = (created: boolean, count = 1) =>
-    Response.json({ statement: {}, created, line_count: count }, { status: 200 });
+  const imported = (created: boolean, count = 1, more: Record<string, unknown> = {}) =>
+    Response.json(
+      {
+        statement: { id: "stmt-1", name: "BST-2026-00001", currency_code: "USD" },
+        created,
+        line_count: count,
+        lines_with_payment: 0,
+        read_as: [],
+        ...more,
+      },
+      { status: 200 },
+    );
 
   async function choose(user: UserEvent, label: string, option: string) {
     await user.click(screen.getByRole("combobox", { name: label }));
@@ -440,10 +498,68 @@ describe("ReconciliationPage", () => {
     await user.click(submit);
     expect(
       await screen.findByText(
-        /This file was imported before, and nothing changed\. A statement can't/,
+        /This file was imported before as BST-2026-00001, and nothing changed\. If it was read/,
       ),
     ).toBeVisible();
     expect(screen.queryByText(/Imported 1/)).not.toBeInTheDocument();
+  });
+
+  it("replaces a statement that was read in the wrong way, after a question", async () => {
+    const { user, bodies } = await openImport(
+      imported(false, 2),
+      Response.json({ detail: "Nothing was imported. Choose." }, { status: 400 }),
+      imported(true, 2, { statement: { id: "stmt-2", name: "BST-2", currency_code: "USD" } }),
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    await user.click(await screen.findByRole("button", { name: "Replace statement" }));
+    const question = screen.getByRole("alertdialog", { name: "Replace BST-2026-00001?" });
+    expect(question).toHaveTextContent("The statement is deleted with all 2 lines");
+    const confirm = within(question).getByRole("button", { name: "Replace statement" });
+    await user.click(confirm);
+    expect(await within(question).findByRole("alert")).toHaveTextContent("Choose.");
+    await user.click(within(question).getByRole("button", { name: "Cancel" }));
+    expect(bodies).toHaveLength(2);
+
+    await choose(user, "Dates are written", "Day first (31.01.2026)");
+    await user.click(screen.getByRole("button", { name: "Replace statement" }));
+    await user.click(
+      within(screen.getByRole("alertdialog")).getByRole("button", { name: "Replace statement" }),
+    );
+    expect(await screen.findByText("Imported 2 statement lines.")).toBeVisible();
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Replace statement" })).not.toBeInTheDocument();
+    expect(bodies[0]).not.toHaveProperty("replaces");
+    expect(bodies[2]).toEqual({ ...bodies[0], date_order: "dmy", replaces: "stmt-1" });
+  });
+
+  it.each([
+    [true, 2, /It can't be replaced, because 2 lines of it have a payment\./],
+    [false, 0, /nothing changed\.$/],
+  ])("offers no replacement (may delete: %s, paid lines: %i)", async (mayDelete, paid, said) => {
+    const { user } = await openImportAs(
+      { mayDelete },
+      imported(false, 2, { lines_with_payment: paid }),
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(await screen.findByText(said)).toBeVisible();
+    expect(screen.queryByRole("button", { name: "Replace statement" })).not.toBeInTheDocument();
+  });
+
+  it("shows how it read what could be another date or amount", async () => {
+    const { user } = await openImport(
+      imported(true, 2, {
+        read_as: [
+          { field: "date", row: 2, written: "03.04.2026", value: "2026-03-04" },
+          { field: "amount", row: 3, written: "1.234", value: "1234" },
+        ],
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "Import" }));
+    expect(
+      await screen.findByText(/“03\.04\.2026” in row 2 was read as March 4, 2026\./),
+    ).toBeVisible();
+    expect(screen.getByText(/“1\.234” in row 3 was read as \$1,234\.00\./)).toBeVisible();
+    expect(screen.getByText(/^If that is wrong, choose above/)).toBeVisible();
   });
 
   it("does not take the choices for the next file", async () => {

@@ -1,4 +1,4 @@
-import { useMayCreate, useMayRead, useSessionStore } from "@justerp/engine";
+import { useMayCreate, useMayDelete, useMayRead, useSessionStore } from "@justerp/engine";
 import { renderHook, waitFor } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -21,6 +21,18 @@ describe("useMayCreate", () => {
     await waitFor(() => expect(result.current).toBe(false));
     await waitFor(() => expect(asked).toHaveBeenCalledTimes(2));
     expect(result.current).toBe(false);
+  });
+});
+
+describe("useMayDelete", () => {
+  it.each([true, false])("says what the server says: %s", async (may) => {
+    const asked = vi.fn(() =>
+      Promise.resolve(Response.json({ caller_rights: { create: true, delete: may } })),
+    );
+    vi.stubGlobal("fetch", asked);
+    const { result } = renderHook(() => [useMayDelete("t.Invoice"), useMayCreate("t.Invoice")]);
+    expect(result.current).toEqual([false, false]);
+    await waitFor(() => expect(result.current).toEqual([may, true]));
   });
 });
 

@@ -64,10 +64,15 @@ export interface CandidatePayment {
   payment_account: string;
 }
 
-/** Statement header returned with the reconciliation data. */
-export interface StatementDocument {
+/** Which statement, and in which version it was seen. */
+export interface StatementRef {
   id: string;
   name: string;
+  version: number;
+}
+
+/** Statement header returned with the reconciliation data. */
+export interface StatementDocument extends StatementRef {
   bank_account: string;
   statement_date: string;
   opening_balance?: string;
@@ -97,12 +102,26 @@ export interface ReconciliationResponse {
   };
 }
 
+/** A value of the file that would be another one if the file were written differently. */
+export interface ReadValue {
+  field: "date" | "amount";
+  /** The headings are row 1. */
+  row: number;
+  written: string;
+  /** What it was read as: an ISO date or a plain number. */
+  value: string;
+}
+
 /** Result of a CSV statement import. */
 export interface StatementImportResult {
   statement: StatementDocument;
   /** False when the same file was imported before: then nothing changed. */
   created: boolean;
   line_count: number;
+  /** Without `created`: how many lines keep the statement from being replaced. */
+  lines_with_payment: number;
+  /** With `created`: the first date and the first amount that could be read differently. */
+  read_as: ReadValue[];
 }
 
 /** What stands before the decimals. */
@@ -125,6 +144,8 @@ export interface StatementImportInput {
   /** What the file has before the decimals; left out, the file must show it. */
   decimal_sign?: DecimalSign;
   source_file_name?: string;
+  /** The id of the statement that is deleted with its lines, for this file to take its place. */
+  replaces?: string;
 }
 
 /** Record and submit a payment against a submitted invoice. */
@@ -247,6 +268,14 @@ export async function importStatement(input: StatementImportInput): Promise<Stat
   return callModuleRoute<StatementImportResult>(`${BASE}/statements/import`, {
     method: "POST",
     body: JSON.stringify(input),
+  });
+}
+
+/** Delete a statement with its lines; refused while one of them has a payment. */
+export async function deleteStatement({ id, version }: StatementRef): Promise<void> {
+  await callModuleRoute(resourcePath("payments.BankStatement", `/${encodeURIComponent(id)}`), {
+    method: "DELETE",
+    body: JSON.stringify({ version }),
   });
 }
 

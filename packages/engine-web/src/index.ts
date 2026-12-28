@@ -296,6 +296,7 @@ export {
   saveLink,
   sendModuleRequest,
   useMayCreate,
+  useMayDelete,
   useMayRead,
 } from "./module-request.js";
 export type { ModuleFile } from "./module-request.js";
