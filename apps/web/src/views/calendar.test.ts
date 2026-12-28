@@ -150,6 +150,9 @@ describe("moving through the calendar", () => {
       try {
         expect(dayKeyOfDate(addDays(day("2026-03-28"), 2))).toBe("2026-03-30");
         expect(dayKeyOfDate(addDays(day("2026-04-23"), 1))).toBe("2026-04-24");
+        // From a Monday and from a Sunday.
+        expect(weekDays(day("2026-05-04")).map(dayKeyOfDate)[0]).toBe("2026-05-04");
+        expect(weekDays(day("2026-05-10")).map(dayKeyOfDate)[0]).toBe("2026-05-04");
         // Samoa left this day out.
         expect(dayKeyOfDate(addDays(day("2011-12-29"), 1))).toBe("2011-12-30");
         expect(dayLabel(day("2011-12-30"), { day: "numeric" })).toContain("30");

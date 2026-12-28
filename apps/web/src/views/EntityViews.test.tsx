@@ -107,7 +107,8 @@ describe("<CalendarView>", () => {
     );
     renderWithProviders(<CalendarView entity={TASK} />);
     await waitFor(() => expect(asked.at(-1)).toMatch(/T2[23]:00:00\+00:00.*T2[23]:00:00\+00:00/));
-    // The person's zone arrives, or changes, while the calendar is open.
+    // The person's zone changes while they look at another month than this one.
+    await userEvent.click(screen.getByRole("button", { name: "Next month" }));
     act(() => setTimeZone("Asia/Kolkata"));
     await waitFor(() => expect(asked.at(-1)).toMatch(/T18:30:00\+00:00.*T18:30:00\+00:00/));
   });
