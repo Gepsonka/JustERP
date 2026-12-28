@@ -1028,6 +1028,28 @@ Tags: `entity definitions`
 | `404` | The company has no such entity. |
 | `422` | Validation Error |
 
+## `/api/v1/entity-definitions/{key}/versions/{applied_version}`
+
+### `GET /api/v1/entity-definitions/{key}/versions/{applied_version}`
+
+Read Applied Version
+
+Operation ID: `read_applied_version_api_v1_entity_definitions__key__versions__applied_version__get`
+
+Tags: `entity definitions`
+
+| Parameter | In | Required | Type |
+| --- | --- | --- | --- |
+| `key` | path | yes | `string` |
+| `applied_version` | path | yes | `integer` |
+
+| Status | Description |
+| --- | --- |
+| `200` | Successful Response |
+| `403` | The caller may not make entities. |
+| `404` | The company has no such entity. |
+| `422` | Validation Error |
+
 ## `/api/v1/frontend-modules/{module}/{version}/{path}`
 
 ### `GET /api/v1/frontend-modules/{module}/{version}/{path}`

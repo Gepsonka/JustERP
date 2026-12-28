@@ -149,12 +149,6 @@ findings = 1
 
 [[allow]]
 path = "apps/api/src/erp_api/resource/read.py"
-scope = "list_documents"
-reason = "Generic list over a dynamic entity table; the clause list starts with tenant_id = $1 (engine.tenant_id), filters and dot sorts carry their own tenant predicates."
-findings = 1
-
-[[allow]]
-path = "apps/api/src/erp_api/resource/read.py"
 scope = "search_documents"
 reason = "Generic search over a dynamic entity table; the clause list starts with tenant_id = $1 (engine.tenant_id)."
 findings = 1

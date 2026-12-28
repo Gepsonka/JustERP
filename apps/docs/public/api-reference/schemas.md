@@ -51,7 +51,7 @@ Required: `key`, `version`, `is_draft`, `applied_version`, `definition`, `permis
 | `remarks` | `array[ProblemOut]` |
 | `version` | `integer` |
 
-## `AppliedVersionOut`
+## `AppliedVersionContentsOut`
 
 Type: `object`
 
@@ -63,6 +63,18 @@ Required: `version`, `applied_at`, `applied_by`, `definition`, `permissions`
 | `applied_by` | `string (uuid) \| null` |
 | `definition` | `object` |
 | `permissions` | `array[object]` |
+| `version` | `integer` |
+
+## `AppliedVersionOut`
+
+Type: `object`
+
+Required: `version`, `applied_at`, `applied_by`
+
+| Property | Type |
+| --- | --- |
+| `applied_at` | `string (date-time)` |
+| `applied_by` | `string (uuid) \| null` |
 | `version` | `integer` |
 
 ## `AppliedVersionsOut`
@@ -541,7 +553,7 @@ Required: `items`
 
 | Property | Type |
 | --- | --- |
-| `items` | `array[EntityDefinitionOut]` |
+| `items` | `array[EntityDefinitionSummaryOut]` |
 
 ## `EntityDefinitionOut`
 
@@ -570,6 +582,23 @@ Required: `definition`, `permissions`, `version`
 | --- | --- |
 | `definition` | `_Definition` |
 | `permissions` | `_Permissions` |
+| `version` | `integer` |
+
+## `EntityDefinitionSummaryOut`
+
+Type: `object`
+
+Required: `key`, `label`, `is_child`, `version`, `is_draft`, `applied_version`, `modified_at`, `modified_by`
+
+| Property | Type |
+| --- | --- |
+| `applied_version` | `integer \| null` |
+| `is_child` | `boolean` |
+| `is_draft` | `boolean` |
+| `key` | `string` |
+| `label` | `string` |
+| `modified_at` | `string (date-time)` |
+| `modified_by` | `string (uuid) \| null` |
 | `version` | `integer` |
 
 ## `FeatureStateOut`

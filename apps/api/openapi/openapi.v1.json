@@ -209,8 +209,8 @@
         "title": "AppliedOut",
         "type": "object"
       },
-      "AppliedVersionOut": {
-        "description": "A version that was in use, or is.",
+      "AppliedVersionContentsOut": {
+        "description": "A version with what it says.",
         "properties": {
           "applied_at": {
             "format": "date-time",
@@ -250,6 +250,39 @@
           "applied_by",
           "definition",
           "permissions"
+        ],
+        "title": "AppliedVersionContentsOut",
+        "type": "object"
+      },
+      "AppliedVersionOut": {
+        "description": "A version that was in use, or is.",
+        "properties": {
+          "applied_at": {
+            "format": "date-time",
+            "title": "Applied At",
+            "type": "string"
+          },
+          "applied_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Applied By"
+          },
+          "version": {
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "version",
+          "applied_at",
+          "applied_by"
         ],
         "title": "AppliedVersionOut",
         "type": "object"
@@ -2470,7 +2503,7 @@
         "properties": {
           "items": {
             "items": {
-              "$ref": "#/components/schemas/EntityDefinitionOut"
+              "$ref": "#/components/schemas/EntityDefinitionSummaryOut"
             },
             "title": "Items",
             "type": "array"
@@ -2573,6 +2606,75 @@
           "version"
         ],
         "title": "EntityDefinitionSave",
+        "type": "object"
+      },
+      "EntityDefinitionSummaryOut": {
+        "description": "An entity in the list; its definition is read on its own.",
+        "properties": {
+          "applied_version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The version in use, if there is one.",
+            "title": "Applied Version"
+          },
+          "is_child": {
+            "description": "Whether it has rows of documents.",
+            "title": "Is Child",
+            "type": "boolean"
+          },
+          "is_draft": {
+            "description": "Whether there are changes that are not applied.",
+            "title": "Is Draft",
+            "type": "boolean"
+          },
+          "key": {
+            "title": "Key",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "modified_at": {
+            "format": "date-time",
+            "title": "Modified At",
+            "type": "string"
+          },
+          "modified_by": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Modified By"
+          },
+          "version": {
+            "description": "What the next save or apply has to name.",
+            "title": "Version",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "key",
+          "label",
+          "is_child",
+          "version",
+          "is_draft",
+          "applied_version",
+          "modified_at",
+          "modified_by"
+        ],
+        "title": "EntityDefinitionSummaryOut",
         "type": "object"
       },
       "ExportCreate": {
@@ -12998,7 +13100,7 @@
     },
     "/api/v1/entity-definitions": {
       "get": {
-        "description": "List the entities made in the app, with their open drafts.",
+        "description": "List the entities made in the app, without their contents.",
         "operationId": "list_entity_definitions_api_v1_entity_definitions_get",
         "responses": {
           "200": {
@@ -13591,7 +13693,7 @@
     },
     "/api/v1/entity-definitions/{key}/versions": {
       "get": {
-        "description": "List every definition of the entity that was in use, the newest first.",
+        "description": "List the versions of the definition that were in use, the newest first.",
         "operationId": "list_applied_versions_api_v1_entity_definitions__key__versions_get",
         "parameters": [
           {
@@ -13641,6 +13743,72 @@
           }
         ],
         "summary": "List Applied Versions",
+        "tags": [
+          "entity definitions"
+        ]
+      }
+    },
+    "/api/v1/entity-definitions/{key}/versions/{applied_version}": {
+      "get": {
+        "description": "Read one definition of the entity that was in use.",
+        "operationId": "read_applied_version_api_v1_entity_definitions__key__versions__applied_version__get",
+        "parameters": [
+          {
+            "description": "`custom.` and the name.",
+            "in": "path",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "description": "`custom.` and the name.",
+              "maxLength": 80,
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "applied_version",
+            "required": true,
+            "schema": {
+              "title": "Applied Version",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AppliedVersionContentsOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "403": {
+            "description": "The caller may not make entities."
+          },
+          "404": {
+            "description": "The company has no such entity."
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Read Applied Version",
         "tags": [
           "entity definitions"
         ]
