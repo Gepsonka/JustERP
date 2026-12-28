@@ -16,6 +16,7 @@ import os
 import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable
+from types import SimpleNamespace
 from typing import Any
 from uuid import UUID
 
@@ -149,11 +150,16 @@ class World:
                 async with asyncio.timeout(PATIENCE):
                     await asyncio.gather(*loops)
         finally:
-            # A step on a silent connection would not end, not even when cancelled.
+            # Told as well, because a loop whose connection breaks at the same
+            # time may lose its cancellation. A step on a silent connection would
+            # not end at all.
+            stop.set()
             self.proxy.cut()
             for task in loops:
                 task.cancel()
-            await asyncio.gather(*loops, return_exceptions=True)
+            ended, running = await asyncio.wait(loops, timeout=PATIENCE)
+            await asyncio.gather(*ended, return_exceptions=True)
+            assert not running
 
 
 @pytest_asyncio.fixture
@@ -198,7 +204,9 @@ def _register(world: World, kind: str, body: Callable[[Any], Awaitable[None]]) -
 
 
 @pytest.mark.parametrize("kind", ["job", "detached"])
-@pytest.mark.parametrize("outage_kind", ["restart", "too many clients", "cut"])
+@pytest.mark.parametrize(
+    "outage_kind", ["restart", "too many clients", "password refused", "read-only", "cut"]
+)
 async def test_the_worker_waits_and_the_running_job_runs_again_uncounted(
     world: World, caplog: pytest.LogCaptureFixture, outage_kind: str, kind: str
 ) -> None:
@@ -222,6 +230,10 @@ async def test_the_worker_waits_and_the_running_job_runs_again_uncounted(
             await world.proxy.stop()
         elif outage_kind == "cut":
             world.proxy.cut()
+        elif outage_kind == "password refused":
+            world.proxy.refuse("28P01", "password authentication failed")
+        elif outage_kind == "read-only":
+            world.proxy.only_read()
         else:
             world.proxy.fill()
         go_on.set()
@@ -234,7 +246,7 @@ async def test_the_worker_waits_and_the_running_job_runs_again_uncounted(
             assert await _ask(world.port, "/health") == (200, {"status": "ok"})
             asked = world.proxy.asked
             await asyncio.sleep(1)  # several tries of each loop
-            if outage_kind == "too many clients":
+            if outage_kind in ("too many clients", "password refused"):
                 assert world.proxy.asked > asked + 3
             assert caplog.text.count("the database is away") == 1
             assert "the database is back" not in caplog.text
@@ -262,18 +274,21 @@ async def test_an_event_handler_that_lost_its_connection_runs_again_uncounted(
         await ctx.connection.fetchval("SELECT 1")
 
     world.handlers.register(EventHandlerSpec(event_type="t.Outage", max_attempts=1), handler)
-    body = {
-        "event_id": str(uuid.uuid4()),
-        "tenant_id": str(world.tenant_id),
-        "event_type": "t.Outage",
-        "payload": {},
-    }
-    await job_queue.send(world.admin, world.queue, body)
+    await job_queue.send(world.admin, world.queue, _event(world))
     async with world.working():
         await _until(world.is_done)
 
     assert runs == [0, 0]
     assert await _dead_letters(world) == []
+
+
+def _event(world: World) -> dict[str, Any]:
+    return {
+        "event_id": str(uuid.uuid4()),
+        "tenant_id": str(world.tenant_id),
+        "event_type": "t.Outage",
+        "payload": {},
+    }
 
 
 async def _dead_letters(world: World) -> list[str]:
@@ -296,23 +311,139 @@ async def test_an_error_of_another_server_counts(world: World, kind: str) -> Non
     assert "the mail server is away" in error
 
 
-async def test_a_job_that_takes_the_database_down_each_time_runs_out_of_attempts(
+@pytest.mark.parametrize("kind", ["job", "event"])
+async def test_work_that_takes_the_database_down_each_time_runs_out_of_attempts(
+    world: World, monkeypatch: pytest.MonkeyPatch, kind: str
+) -> None:
+    """The next attempts, each a message of its own, do not start to count anew."""
+    monkeypatch.setattr(runner, "MOST_CLAIMS", 3)
+    runs: list[int] = []
+
+    if kind == "job":
+
+        @job(name="t487.breaks", retries=2, base_delay_seconds=0, registry=world.jobs)
+        async def breaks(ctx: runner.HandlerContext) -> None:
+            runs.append(ctx.attempts)
+            world.proxy.cut()
+            await ctx.connection.fetchval("SELECT 1")
+
+        await world.enqueue("t487.breaks")
+    else:
+
+        async def handler(event: WorkerEvent, ctx: runner.HandlerContext) -> None:
+            runs.append(event.attempts)
+            world.proxy.cut()
+            await ctx.connection.fetchval("SELECT 1")
+
+        world.handlers.register(
+            EventHandlerSpec(event_type="t.Outage", max_attempts=3, base_delay_seconds=0), handler
+        )
+        await job_queue.send(world.admin, world.queue, _event(world))
+    async with world.working():
+        await _until(world.is_done)
+
+    assert runs == [0, 0, 0, 1, 2]
+    assert len(await _dead_letters(world)) == 1
+
+
+async def test_failures_with_an_outcome_are_no_lost_claims(world: World) -> None:
+    """Else a job with many retries would have an outage counted against it."""
+
+    @job(name="t487.fails", retries=2, base_delay_seconds=0, registry=world.jobs)
+    async def fails(ctx: runner.HandlerContext) -> None:
+        raise ValueError("no")
+
+    await world.enqueue("t487.fails")
+    async with world.working():
+        await _until(world.is_done)
+
+    messages = await world.messages(archived=True)
+    assert [message["attempts"] for message in messages] == [0, 1, 2]
+    assert not [message for message in messages if "claims" in message]
+
+
+async def test_a_loop_that_was_away_looks_for_the_handlers_first(
     world: World, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    monkeypatch.setattr(runner, "MOST_CLAIMS", 3)
+    """Else it claims messages that no handler can run, and uses up their claims."""
+    stop = asyncio.Event()
+    link = Database().link("queue", stop)
     runs: list[str] = []
 
     async def work(connection: Any) -> None:
         runs.append("run")
-        world.proxy.cut()
-        await connection.fetchval("SELECT 1")
 
     await world.enqueue(_register(world, "job", work))
-    async with world.working():
-        await _until(world.is_done)
 
-    assert len(runs) == 3
-    assert len(await _dead_letters(world)) == 1
+    async def claims() -> int:
+        read: int = await world.admin.fetchval(f"SELECT read_ct FROM queue.q_{world.queue}")  # noqa: S608
+        return read
+
+    async with outage.open_pool(DSN, max_size=1) as queue, _no_handlers() as handlers:
+        link.lost(OSError("refused"))
+        with acting_as(Component.WORKER):
+            for consume in (
+                runner.consume_queue(
+                    queue,
+                    handlers.pool,
+                    queue=world.queue,
+                    handlers=world.handlers,
+                    jobs=world.jobs,
+                    stop_event=stop,
+                    link=link,
+                ),
+                runner.consume_in_places(
+                    queue,
+                    handlers.pool,
+                    queue=world.queue,
+                    jobs=world.jobs,
+                    number=1,
+                    stop_event=stop,
+                    link=link,
+                ),
+            ):
+                asked = handlers.asked
+                consuming = asyncio.create_task(consume)
+                await _until(lambda asked=asked: handlers.asked > asked + 2)  # type: ignore[misc]
+                assert await claims() == 0
+                stop.set()
+                await asyncio.wait_for(consuming, PATIENCE)
+                stop.clear()
+    assert runs == []
+
+
+@contextlib.asynccontextmanager
+async def _no_handlers() -> AsyncIterator[Any]:
+    """A pool whose server has no room, and the count of those who asked."""
+
+    class Refused:
+        def __init__(self, proxy: DatabaseProxy, pool: asyncpg.Pool) -> None:
+            self.pool = pool
+            self._proxy = proxy
+
+        @property
+        def asked(self) -> int:
+            return self._proxy.asked
+
+    async with database_proxy(DSN) as proxy, outage.open_pool(proxy.dsn, max_size=1) as pool:
+        proxy.fill()
+        yield Refused(proxy, pool)
+
+
+async def test_a_standby_is_left_for_the_server_that_took_over(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A connection to it lasts, although the address leads to the new one by now."""
+    async with outage.open_pool(DSN, max_size=1) as pool:
+        first = await pool.fetchval("SELECT pg_backend_pid()")
+        with monkeypatch.context() as patched:
+            patched.setattr(
+                CheckedConnection, "get_settings", lambda self: SimpleNamespace(in_hot_standby="on")
+            )
+            with pytest.raises(asyncpg.ReadOnlySQLTransactionError) as refused:
+                await pool.fetchval("SELECT 1")
+        assert is_away(refused.value)
+        assert await pool.fetchval("SELECT pg_backend_pid()") != first
 
 
 async def test_a_worker_that_starts_during_the_outage_works_after_it(world: World) -> None:
@@ -566,7 +697,10 @@ async def test_the_pause_grows_until_the_database_is_reached(
         (asyncpg.ConnectionDoesNotExistError("x"), True),
         (asyncpg.InterfaceError("connection is closed"), True),
         (asyncpg.InterfaceError("another operation is in progress"), False),
-        (asyncpg.InvalidPasswordError("x"), False),
+        (asyncpg.InvalidPasswordError("x"), True),
+        (asyncpg.InvalidAuthorizationSpecificationError("x"), True),
+        (asyncpg.ReadOnlySQLTransactionError("x"), True),
+        (asyncpg.InsufficientPrivilegeError("x"), False),
         (asyncpg.QueryCanceledError("x"), False),
         (asyncpg.UniqueViolationError("x"), False),
         (ConnectionRefusedError("x"), None),  # only of a step that asks nobody else

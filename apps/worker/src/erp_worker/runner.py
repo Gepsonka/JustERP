@@ -8,9 +8,13 @@ Message bodies come in two shapes. Outbox events keep the dispatcher's
 flat shape (``event_type`` present); direct job enqueues carry ``handler``::
 
     event: {"event_id", "tenant_id", "event_type", "entity_key",
-            "document_id", "payload", "attempts"?: {handler: int}}
+            "document_id", "payload", "attempts"?: {handler: int},
+            "claims"?: int}
     job:   {"handler", "tenant_id", "payload": {"args", "kwargs"},
-            "event_id"?, "attempts"?: int}
+            "event_id"?, "attempts"?: int, "claims"?: int}
+
+``claims`` counts the claims that ended without an outcome, such as with a lost
+connection, before the message was sent again.
 
 Delivery is at least once. A claimed message is leased: the claim is checked
 before each message starts and the lease is renewed while its handlers run, so
@@ -136,8 +140,9 @@ ACQUIRE_SECONDS: Final = 30.0
 #: How long each step around a handler may take, such as its commit. A
 #: connection that hangs there would keep the message claimed for ever.
 STEP_SECONDS: Final = 60.0
-#: A message claimed this often counts a lost connection as a failed attempt:
-#: perhaps the handler is what takes the database down.
+#: Work claimed this often counts a lost connection as a failed attempt:
+#: perhaps the handler is what takes the database down. The next attempts then
+#: count at once.
 MOST_CLAIMS: Final = 10
 
 #: Advisory lock key for scheduler leadership (``pg_try_advisory_lock``).
@@ -1039,10 +1044,11 @@ async def _insist(
 class _EventResults:
     """How the handlers of one event message ended so far."""
 
-    def __init__(self, event: WorkerEvent, body: Mapping[str, Any]) -> None:
+    def __init__(self, event: WorkerEvent, body: Mapping[str, Any], claims: int) -> None:
         self.dead_letters: list[_DeadLetter] = []
         self._event = event
         self._body = body
+        self._claims = claims
         self._attempts: dict[str, int] = dict(body.get("attempts", {}))
         self._failed: list[str] = []
         self._delays: list[float] = []
@@ -1085,7 +1091,7 @@ class _EventResults:
         if self._delays or unfinished:
             # Handlers that finished will claim-skip on redelivery.
             counted = {name: self.attempts_of(name) + 1 for name in self._failed}
-            retry_body = {**self._body, "attempts": {**self._attempts, **counted}}
+            retry_body = _sent_again(self._body, self._claims, {**self._attempts, **counted})
         await _settle(
             connection,
             queue=queue,
@@ -1098,9 +1104,18 @@ class _EventResults:
         )
 
 
-def _may_lose(lease: Lease | None) -> bool:
-    """Whether a lost connection is still no failed attempt of this message."""
-    return lease is None or lease.message.read_ct < MOST_CLAIMS
+def _claims(body: Mapping[str, Any], lease: Lease | None) -> int:
+    """How many claims of this work had no outcome so far, with the present one."""
+    return int(body.get("claims", 0)) + (lease.message.read_ct if lease is not None else 1)
+
+
+def _sent_again(body: Mapping[str, Any], claims: int, attempts: Any) -> dict[str, Any]:
+    """The message for the next attempt, now that the present claim has its outcome.
+
+    The new message starts at no claims, so it takes the old ones with it.
+    """
+    earlier = {"claims": claims - 1} if claims > 1 else {}
+    return {**body, "attempts": attempts, **earlier}
 
 
 async def _process_event_message(
@@ -1119,7 +1134,8 @@ async def _process_event_message(
         logger.info("no handlers for %s; archiving", event.event_type)
         await _archive(worker_connection, queue, queue_msg_id)
         return
-    results = _EventResults(event, body)
+    claims = _claims(body, lease)
+    results = _EventResults(event, body, claims)
     unfinished = False
 
     def in_hand(handler_name: str, policy: RetryPolicy, attempts: int) -> InHand:
@@ -1157,7 +1173,7 @@ async def _process_event_message(
                         event=replace(event, attempts=event_attempts),
                         policy=policy,
                         timeout_seconds=spec.timeout_seconds,
-                        count_losses=not _may_lose(lease),
+                        count_losses=claims >= MOST_CLAIMS,
                     )
             except (NoFreeConnectionError, DatabaseAwayError) as exc:
                 if results.is_empty():
@@ -1198,6 +1214,7 @@ async def _process_job_message(
         await _archive(worker_connection, queue, queue_msg_id)
         return
     attempts_made = int(body.get("attempts", 0))
+    claims = _claims(body, lease)
     tenant_id = UUID(str(body["tenant_id"]))
     raw_event_id = body.get("event_id")
     event_id = UUID(str(raw_event_id)) if raw_event_id is not None else None
@@ -1208,9 +1225,9 @@ async def _process_job_message(
         new_body: dict[str, Any] | None = None
         dead_letters: list[_DeadLetter] = []
         if outcome.disposition == "retry":
-            new_body = {**body, "attempts": attempts_made + 1}
+            new_body = _sent_again(body, claims, attempts_made + 1)
         elif outcome.disposition == "later":
-            new_body = dict(body)
+            new_body = _sent_again(body, claims, attempts_made)
         elif outcome.disposition == "dead":
             dead_letters.append(
                 _DeadLetter(
@@ -1250,7 +1267,7 @@ async def _process_job_message(
                 policy=spec.retry_policy,
                 timeout_seconds=spec.timeout_seconds,
                 transaction=spec.transaction,
-                count_losses=not _may_lose(lease),
+                count_losses=claims >= MOST_CLAIMS,
             )
     await settle(worker_connection, outcome, lease)
     _raise_if_cancelled()  # a commit that outlasted the shutdown's cancellation

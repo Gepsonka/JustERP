@@ -138,15 +138,17 @@ seconds even if a handler ignores the cancellation.
 Every loop waits by itself (`erp_worker.database`): it logs once that the
 database is away and once that it is back, and tries again after 1, 2, 4, 8, 16
 and then every 30 seconds. `GET /ready` on `WORKER_HEALTH_PORT` answers 503
-meanwhile, `GET /health` 200. Nothing needs a restart. "Too many clients" and a
-server that is starting count as away too.
+meanwhile, `GET /health` 200. Nothing needs a restart. "Too many clients", a
+server that is starting, one that only reads (after a failover) and a refused
+password count as away too, so look at the reason in the log.
 
 - A job whose connection broke has not failed. Its message cannot be handed back
   without a database, so it waits for the end of its lease, at most
   `WORKER_VISIBILITY_TIMEOUT_SECONDS`.
-- From its tenth claim on (`read_ct`) a lost connection counts as a failed
+- From the tenth claim without an outcome on, a lost connection counts as a failed
   attempt. Otherwise a job that breaks its connection itself, for example because
-  Postgres crashes on its query, would run for ever.
+  Postgres crashes on its query, would run for ever. The message of the next
+  attempt keeps the number (`claims`), so that one counts at once.
 - When the network breaks silently, nobody learns of it: the worker cuts a
   connection that has not answered within the time limit of its step. A job may
   reach its own timeout before that, and this counts as a failed attempt.
@@ -159,8 +161,9 @@ five minutes. The lines after it name the job and where it was. The attempt is
 counted, the process exits 1, and the container starts again; the job runs again
 until its attempts are used up. Fix the job: move the work to a child process or
 to `asyncio.to_thread`. If the job holds Python's interpreter lock, for example
-in a C library, only a traceback on stderr after seven and a half minutes tells,
-and the attempt is not counted.
+in a C library, only a traceback on stderr after seven and a half minutes of
+computing tells, the signal `SIGVTALRM` ends the process, and the attempt is not
+counted. A worker that was paused, with its container or its machine, goes on.
 
 ### Jobs that run twice, hang or fail to stop
 

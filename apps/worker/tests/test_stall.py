@@ -7,9 +7,9 @@ the process.
 from __future__ import annotations
 
 import asyncio
-import faulthandler
 import json
 import os
+import signal
 import sys
 import time
 import uuid
@@ -249,15 +249,31 @@ async def test_code_that_lets_no_thread_run_ends_the_worker_as_well(stage: Stage
 
     code, log = await stage.end_of(await stage.start())
 
-    assert code == 1, log
-    assert "Timeout" in log  # faulthandler says so, and where
-    assert "in block" in log
+    assert code == -signal.SIGVTALRM, log
+    assert "in block" in log  # where it hangs
+
+
+async def test_a_worker_that_was_paused_goes_on(stage: Stage) -> None:
+    """A laptop that slept, or a frozen container: no job is to blame."""
+    worker = await stage.start()
+    await stage.send_job("not at all")
+    await _until(stage.is_empty)
+
+    worker.send_signal(signal.SIGSTOP)
+    await asyncio.sleep(5)  # more than twice the limit
+    worker.send_signal(signal.SIGCONT)
+    await asyncio.sleep(1)
+    await stage.send_job("not at all")
+    await _until(stage.is_empty)
+    worker.terminate()
+
+    code, log = await stage.end_of(worker)
+    assert code == 0, log
 
 
 async def test_a_busy_loop_is_not_taken_for_a_blocked_one(monkeypatch: pytest.MonkeyPatch) -> None:
     ended: list[str] = []
     monkeypatch.setattr(Watchdog, "_end", lambda self: ended.append("ended"))
-    monkeypatch.setattr(faulthandler, "dump_traceback_later", lambda *a, **k: None)
     with Watchdog(DSN, seconds=2).watching():
         for _ in range(4):
             time.sleep(0.8)  # noqa: ASYNC251 -- a loop that is only busy
