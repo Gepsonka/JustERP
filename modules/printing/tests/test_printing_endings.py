@@ -423,6 +423,11 @@ async def test_a_print_being_made_does_not_wait_long_for_an_anonymization(
             during.setattr(jobs, "store_file", lambda *_a, **_k: pytest.fail("stored"))
             async with asyncio.timeout(60):
                 assert await attempt(shop.tenant_id, print_id, batch=batch) == "later"
+            # The run goes on: until its end, nobody makes the PDF for nothing.
+            again: list[object] = []
+            during.setattr(jobs, "render_pdfs", lambda *_a, **_k: again.append("made"))
+            assert await attempt(shop.tenant_id, print_id, batch=batch) == "later"
+            assert again == []
     asked = shop.batch if batch else shop.job
     assert (await asked(shop.admin, print_id))["status"] == "queued"
     assert await attempt(shop.tenant_id, print_id, batch=batch) == "ok"
