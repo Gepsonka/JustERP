@@ -262,7 +262,8 @@ async def test_the_shipped_run_report_lists_statuses_newest_first(
         await admin.execute(
             "INSERT INTO reporting.report_run"
             " (tenant_id, name, entity_key, status, total_rows, created_at, expires_at)"
-            " VALUES ($1, $2, 't99.Widget', $3, $4, make_date(2026, 1, $5), now() + interval '1 day')",
+            " VALUES ($1, $2, 't99.Widget', $3, $4, make_date(2026, 1, $5),"
+            " now() + interval '1 day')",
             tenant_id,
             f"run {day}",
             status,
@@ -286,9 +287,9 @@ async def test_the_shipped_run_report_lists_statuses_newest_first(
         ("SELECT a FROM t ORDER BY a LIMIT 3", "SELECT a FROM t ORDER BY a , 1, 2 LIMIT 3"),
         ("SELECT a FROM t OFFSET 3", "SELECT a FROM t  ORDER BY 1, 2 OFFSET 3"),
         (
-            "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset, 1 AS fetch FROM t",
-            "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset, 1 AS fetch"
-            " FROM t ORDER BY 1, 2 ",
+            "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset AS fetch FROM t",
+            "SELECT count(*) OVER (ORDER BY a), 'order by' AS \"limit\", t.offset AS fetch FROM t"
+            " ORDER BY 1, 2 ",
         ),
     ],
 )

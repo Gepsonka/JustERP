@@ -488,14 +488,14 @@ findings = 1
 [[allow]]
 path = "modules/reporting/src/erp_reporting/query_reports.py"
 scope = "_run_rows_scope"
-reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant); the wrapper's own table is anchored to $1 and the runtime guard checks the final statement."
-findings = 1
+reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant), once for the page and once for the count; the wrapper's own table is anchored to $1 and the runtime guard checks the final statements."
+findings = 2
 
 [[allow]]
 path = "modules/reporting/src/erp_reporting/query_reports.py"
 scope = "_run_aggregate_scope"
-reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant); the runtime guard checks the final statement."
-findings = 1
+reason = "Wraps registered report SQL that validate_query_report proved tenant-scoped with analyze() (every anchor is :tenant_id = $1, bound to the request tenant), once for the page and once for the count; the runtime guard checks the final statements."
+findings = 2
 
 [[allow]]
 path = "modules/reporting/src/erp_reporting/query_reports.py"
