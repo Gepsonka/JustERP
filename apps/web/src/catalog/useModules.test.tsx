@@ -42,7 +42,6 @@ function setUp() {
     () => {
       const answers = KEYS.map(
         (queryKey) =>
-          // eslint-disable-next-line react-hooks/rules-of-hooks -- a fixed list of keys
           useQuery({
             queryKey,
             queryFn: async () => {

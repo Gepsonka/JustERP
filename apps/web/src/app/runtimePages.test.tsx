@@ -10,7 +10,7 @@ import {
   sha384Sri,
   type FrontendModule,
 } from "@justerp/engine";
-import { QueryClient } from "@tanstack/react-query";
+import type { QueryClient } from "@tanstack/react-query";
 import { act, screen, waitFor } from "@testing-library/react";
 import { http, HttpResponse } from "msw";
 import { useState, type JSX } from "react";
@@ -74,7 +74,7 @@ function Where(): JSX.Element {
 }
 
 /** The bundle is held back until the returned function is called. */
-function useRuntimeBackend({
+function runtimeBackend({
   pages = ["/xrt"],
   integrity,
   list = 200,
@@ -141,7 +141,7 @@ afterEach(() => {
 
 describe("a page of a run-time module", () => {
   it("is loading, not missing, until the module's code is in", async () => {
-    const release = useRuntimeBackend();
+    const release = runtimeBackend();
     open("/xrt");
 
     expect(await screen.findByText("Loading page…")).toBeVisible();
@@ -153,7 +153,7 @@ describe("a page of a run-time module", () => {
   it("is waited for under /app too, where lists and records live", async () => {
     bundles.set("xrt", xrt(XrtPage, ["/app/xrt/board", "/app/xrtsheet"]));
     for (const path of ["/app/xrt/board", "/app/xrtsheet"]) {
-      const release = useRuntimeBackend({ pages: ["/app/xrt"] });
+      const release = runtimeBackend({ pages: ["/app/xrt"] });
       open(path);
       expect(await screen.findByText("Loading page…")).toBeVisible();
       release();
@@ -164,7 +164,7 @@ describe("a page of a run-time module", () => {
   });
 
   it("says that the module could not be loaded, on its pages only", async () => {
-    useRuntimeBackend({ integrity: await sha384Sri(new Uint8Array([1])) })();
+    runtimeBackend({ integrity: await sha384Sri(new Uint8Array([1])) })();
     open("/xrt/42");
 
     expect(await screen.findByText("This module failed to load.")).toBeVisible();
@@ -173,7 +173,7 @@ describe("a page of a run-time module", () => {
   });
 
   it("is not claimed by a failed module for another path", async () => {
-    useRuntimeBackend({ integrity: await sha384Sri(new Uint8Array([1])) })();
+    runtimeBackend({ integrity: await sha384Sri(new Uint8Array([1])) })();
     open("/xrtra");
 
     expect(await screen.findByText("Page not found.")).toBeVisible();
@@ -181,7 +181,7 @@ describe("a page of a run-time module", () => {
   });
 
   it("says that it could not be loaded when the list of modules cannot be had", async () => {
-    useRuntimeBackend({ list: 500 });
+    runtimeBackend({ list: 500 });
     open("/xrt");
 
     expect(await screen.findByText("This page could not be loaded.")).toBeVisible();
@@ -191,7 +191,7 @@ describe("a page of a run-time module", () => {
   it("says that the module failed after its page crashed, and leaves it off", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     bundles.set("xrt", xrt(Exploding));
-    useRuntimeBackend({ pages: [] })();
+    runtimeBackend({ pages: [] })();
     const client = open("/xrt");
 
     expect(await screen.findByText("This module failed to load.")).toBeVisible();
@@ -203,7 +203,7 @@ describe("a page of a run-time module", () => {
   });
 
   it("keeps what is loaded when the list is fetched again", async () => {
-    useRuntimeBackend()();
+    runtimeBackend()();
     const client = open("/xrt");
     const note = await screen.findByLabelText("Note");
     const { default: userEvent } = await import("@testing-library/user-event");
@@ -220,7 +220,7 @@ describe("a page of a run-time module", () => {
     importing = new Promise((resolve) => {
       release = resolve;
     });
-    useRuntimeBackend()();
+    runtimeBackend()();
     const client = open("/xrt");
     // The bundle is past the fetch, which a cancelled round would have stopped.
     await waitFor(() => expect(imported).toEqual(["xrt"]));
