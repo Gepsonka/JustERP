@@ -14,9 +14,12 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
+import textwrap
 import tomllib
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from importlib import metadata as importlib_metadata
 from pathlib import Path
@@ -35,7 +38,12 @@ from erp_core.modules.features import (
     format_degradation,
     resolve_feature_providers,
 )
-from erp_core.modules.manifest import ModuleManifest, load_manifest, validate_against_schema
+from erp_core.modules.manifest import (
+    DeploymentSetting,
+    ModuleManifest,
+    load_manifest,
+    validate_against_schema,
+)
 from erp_core.modules.resolver import resolve, resolve_auto_install
 from erp_core.schema import (
     SchemaError,
@@ -1766,6 +1774,34 @@ EXPOSE 80
 """
 
 
+def _settings_of_modules(
+    order: list[str], fetched: dict[str, FetchedModule]
+) -> dict[str, DeploymentSetting]:
+    """What the selected modules' manifests name under ``settings``, by variable."""
+    manifests = _load_fetched_manifests({name: fetched[name] for name in order})
+    return {setting.name: setting for name in order for setting in manifests[name].settings}
+
+
+def _when_set(names: Iterable[str]) -> str:
+    """Environment entries without a value, which Compose passes on when they are set."""
+    entries = [f"      {name}:\n" for name in sorted(names)]
+    if not entries:
+        return ""
+    return "".join(["      # Settings of modules, passed on when they are set.\n", *entries])
+
+
+def _settings_comment(settings: Mapping[str, DeploymentSetting]) -> str:
+    """The described settings as comment lines for the top of the Compose file."""
+    return "".join(
+        f"# {line}\n"
+        for name, setting in sorted(settings.items())
+        if setting.description
+        for line in textwrap.wrap(
+            f"{name}: {setting.description}", 78, break_long_words=False, break_on_hyphens=False
+        )
+    )
+
+
 def render_compose(
     dist: Distribution,
     order: list[str],
@@ -1784,9 +1820,9 @@ def render_compose(
     upgrade --database-url``; issue #362), the api also the ``JWT_*`` JWKS
     settings (``erp_core.auth.JwtSettings``) and the worker ``WORKER_*``
     (``erp_worker.dispatcher.DispatcherSettings``). Every name is covered by
-    ``test_generated_compose_uses_known_variables``.
+    ``test_generated_compose_uses_known_variables``. The settings of modules
+    come from the manifests of the selected ones.
     """
-    _ = fetched
     admin_default = "postgresql://postgres:postgres@db:5432/justerp"
     # The sign-in service's own database (issue #362): `migrate` creates it
     # next to the main one (`<main>_identity`), the sidecar alone uses it.
@@ -1818,6 +1854,9 @@ def render_compose(
         else ""
     )
     modules_comment = ", ".join(order)
+    declared = _settings_of_modules(order, fetched)
+    module_settings = _when_set(declared)
+    settings_comment = _settings_comment(declared)
     store_default = "/data/module-store"
     # A lookup whose packet gets lost is repeated after 1 s, not 5 (the
     # repository's docker-compose.yml says why).
@@ -1825,7 +1864,7 @@ def render_compose(
     # The web image is Alpine, whose resolver takes `timeout` for the whole
     # lookup and spreads the attempts over it.
     web_resolver = '    dns_opt: ["timeout:5", "attempts:5"]\n'
-    return f"""# {_header(dist)}
+    text = f"""# {_header(dist)}
 # Modules: {modules_comment}.
 # Starts a working stack on its own Postgres 17 (`db`, data in the `pgdata`
 # volume): `migrate` applies the platform and module migrations, then
@@ -1837,9 +1876,7 @@ def render_compose(
 # issues the tokens: JWT_ISS must be the same on `auth` and `api`, and
 # JWT_JWKS_URL only needs to be reachable from inside the container.
 # AUTH_SECRET and AUTH_INTERNAL_SECRET have no defaults on purpose: set
-# them (long random values) before `docker compose up`. Webhooks also need
-# JUSTERP_WEBHOOK_SECRET_KEY (`openssl rand -base64 32 | tr '+/' '-_'`); the rest
-# works without it. Passwords below are the
+# them (long random values) before `docker compose up`. Passwords below are the
 # `.env.example` local-dev defaults; deployments override every variable
 # from their secrets manager. Re-run the upgrade after a new release with
 # `docker compose run --rm migrate` (never against a shared database).
@@ -1848,7 +1885,7 @@ def render_compose(
 # `worker` mount. The path is FIXED at /data/module-store (the image creates
 # and owns it): do not override `JUSTERP_MODULE_STORE` here, or the two
 # containers would write to different, non-persistent directories.
-name: {dist.name}
+{settings_comment}name: {dist.name}
 services:
   api:
     image: {backend_tag(dist)}
@@ -1866,9 +1903,8 @@ services:
       ENGINE_INTERNAL_PORT: "8003"
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
-      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
       JUSTERP_MODULE_STORE: {store_default}
-    ports:
+{module_settings}    ports:
       - "8000:8000"
     depends_on:
       migrate:
@@ -1890,10 +1926,8 @@ services:
       WORKER_SHUTDOWN_GRACE_SECONDS: ${{WORKER_SHUTDOWN_GRACE_SECONDS:-5}}
       LOG_LEVEL: ${{LOG_LEVEL:-INFO}}
       CHILD_PROCESSES: ${{CHILD_PROCESSES:-2}}
-      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
-      PRINTING_PDF_MEMORY_MB: ${{PRINTING_PDF_MEMORY_MB:-2048}}
       WORKER_HEALTH_PORT: "8004"
-    # Restarts it also when it ends itself: a job blocked it for five minutes.
+{module_settings}    # Restarts it also when it ends itself: a job blocked it for five minutes.
     restart: on-failure
     # Unhealthy while the database is away; nothing restarts it for that.
     healthcheck:
@@ -1947,9 +1981,7 @@ services:
       ERP_ROLE: migrate
       DATABASE_URL: ${{DATABASE_URL:-{admin_default}}}
       IDENTITY_DATABASE_URL: ${{IDENTITY_DATABASE_URL:-}}
-      # For `erp config apply`, which stores the signing secrets of webhooks.
-      JUSTERP_WEBHOOK_SECRET_KEY: ${{JUSTERP_WEBHOOK_SECRET_KEY:-}}
-    restart: "no"
+{module_settings}    restart: "no"
     depends_on:
       db:
         condition: service_healthy
@@ -1982,6 +2014,14 @@ volumes:
   rustfs-data:
   module-store:
 """
+    for name in declared:
+        # With a value: the generator wrote it, for the platform itself.
+        if re.search(rf"^      {name}: ", text, flags=re.MULTILINE):
+            raise BuildError(
+                f"distribution build failed: a module lists {name} under 'settings' in its "
+                "module.yaml, but it is a setting of the platform. Remove it there."
+            )
+    return text
 
 
 def render_helm_values(

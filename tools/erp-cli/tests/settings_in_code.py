@@ -18,8 +18,10 @@ from functools import cache
 from pathlib import Path
 from types import ModuleType
 
+from erp_cli.build import FetchedModule
 from erp_cli.common import repo_root
 from erp_core.modules.discovery import discover_modules
+from erp_core.modules.manifest import load_manifest
 from pydantic import SecretStr
 from pydantic_settings import BaseSettings
 
@@ -46,6 +48,26 @@ def module_packages() -> dict[str, ModuleType]:
         for name, module in discover_modules().items()
     }
     return {name: found for name, found in packages.items() if found.__name__ != "erp_core"}
+
+
+def fetched_modules() -> dict[str, FetchedModule]:
+    """Every module but the kernel, as ``erp build`` has it."""
+    manifests = {
+        name: load_manifest(repo_root() / "modules" / name / "module.yaml")
+        for name in module_packages()
+    }
+    return {
+        name: FetchedModule(
+            name=name,
+            version=manifest.version,
+            kind="builtin",
+            source_dir=repo_root() / "modules" / name,
+            pin={},
+            frontend_package=manifest.frontend_package,
+            has_backend=True,
+        )
+        for name, manifest in manifests.items()
+    }
 
 
 def settings_classes(module: ModuleType) -> Iterator[type[BaseSettings]]:

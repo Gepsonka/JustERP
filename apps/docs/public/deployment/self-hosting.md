@@ -94,8 +94,8 @@ the lock. The build generates, under the out directory:
   (`db`, data in the `pgdata` volume): `migrate` applies the platform
   migrations (`erp db migrate`) and the module migrations before `api`,
   `worker` and `auth` start; `web` and `rustfs` complete it. It refuses to
-  start until `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set, and
-  webhooks also need `JUSTERP_WEBHOOK_SECRET_KEY` (see
+  start until `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. With the
+  `webhooks` module, set `JUSTERP_WEBHOOK_SECRET_KEY` as well (see
   [Configuration](#configuration)). The
   sidecar's ports are not published: `web` reaches the public listener
   (8001) and `api` and `worker` the internal one (8002) on the compose
@@ -180,7 +180,9 @@ The names match the settings classes exactly:
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                | `api`, `worker`                 | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `JUSTERP_MODULE_STORE`                                                                       | `api`, `worker`                 | Shared persistent volume for runtime-installed module Python libs (default `/data/module-store` in the image; empty means the per-process temp dir, dev only). API and worker must mount the same volume or the worker never sees what the API installed.                                                                                                                                                                                                                                                                     |
 
-The generated Compose file passes `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` on; in
+The generated Compose file passes `CHILD_PROCESSES` on, and
+the settings of the modules in the distribution, such as `PRINTING_PDF_MEMORY_MB` with
+`printing`; [`settings` in `module.yaml`](../authoring/definition.md) names them. In
 the Helm chart they are `childProcesses` and `printingPdfMemoryMb`. A value that is not a whole number above zero
 counts as not set, with a warning in the log.
 
