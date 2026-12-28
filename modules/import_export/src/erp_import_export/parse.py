@@ -9,8 +9,8 @@ Security notes (each has a test):
   values only) and nothing here executes a formula.
 * **Zip bombs / XML attacks in XLSX.** The archive is inspected with
   :mod:`zipfile` before ``openpyxl`` touches it: total uncompressed size
-  and member count are capped. ``openpyxl`` never resolves external
-  entities.
+  and member count are capped. ``defusedxml`` refuses entities, which
+  would grow after that check; without it no workbook is read.
 * **Content sniffing.** The extension picks the parser, but the content is
   verified too: CSV must decode as text, XLSX must start with the ZIP
   magic and open as a workbook. A renamed file fails with a 400, not a
@@ -21,11 +21,15 @@ from __future__ import annotations
 
 import csv
 import io
+import logging
 import re
+import warnings
 import zipfile
+from collections import Counter
+from collections.abc import Iterable
 from dataclasses import dataclass
 from itertools import islice
-from typing import TYPE_CHECKING, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from erp_core import errors
 from erp_core.sdk.files import plain_cell, safe_cell
@@ -36,6 +40,8 @@ from erp_import_export.cells import Cell, as_text, workbook_cell
 
 if TYPE_CHECKING:
     from erp_import_export.workbook import SheetCell
+
+logger = logging.getLogger(__name__)
 
 TransferFormat = Literal["csv", "xlsx"]
 
@@ -53,6 +59,18 @@ class ParsedFile:
     delimiter: str | None = None
 
 
+def refused(
+    problem: str, code: str, said: str, *, fields: Iterable[str] = ("file",), **params: Any
+) -> errors.ValidationError:
+    """A 400 about a whole file. People read the text of ``code``, programs the rest."""
+    return errors.ValidationError(
+        f"Invalid file: {problem}",
+        code=f"import_export.error.{code}",
+        params=params,
+        field_errors=[{"field": field, "message": said} for field in fields],
+    )
+
+
 def detect_format(file_name: str, data: bytes) -> TransferFormat:
     """Pick the parser from the extension, then verify the content magic."""
     lowered = (file_name or "").lower()
@@ -60,40 +78,38 @@ def detect_format(file_name: str, data: bytes) -> TransferFormat:
         try:
             data.decode("utf-8-sig")
         except UnicodeDecodeError as exc:
-            raise errors.ValidationError(
-                f"Invalid {file_name!r}: CSV must be UTF-8 encoded",
-                field_errors=[{"field": "file", "message": "CSV must be UTF-8 encoded"}],
-            ) from exc
+            said = "CSV must be UTF-8 encoded"
+            raise refused(f"{file_name!r}: {said}", "not_utf8", said) from exc
         return "csv"
     if lowered.endswith((".xlsx", ".xlsm")):
         if not data.startswith(b"PK\x03\x04"):
-            raise errors.ValidationError(
-                f"Invalid {file_name!r}: not an XLSX file (ZIP magic missing)",
-                field_errors=[{"field": "file", "message": "not an XLSX file"}],
+            raise refused(
+                f"{file_name!r} is not an XLSX file (ZIP magic missing)",
+                "no_workbook",
+                "not an XLSX file",
             )
         return "xlsx"
-    raise errors.ValidationError(
-        f"Invalid {file_name!r}: expected a .csv or .xlsx file",
-        field_errors=[{"field": "file", "message": "expected a .csv or .xlsx file"}],
-    )
+    said = "expected a .csv or .xlsx file"
+    raise refused(f"{file_name!r}: {said}", "file_type", said)
 
 
 def _check_dimensions(columns: list[str], row_count: int) -> None:
-    if len(columns) > limits.MAX_IMPORT_COLUMNS:
-        raise errors.ValidationError(
-            f"Invalid file: {len(columns)} columns, at most {limits.MAX_IMPORT_COLUMNS}",
-            field_errors=[
-                {
-                    "field": "file",
-                    "message": f"at most {limits.MAX_IMPORT_COLUMNS} columns",
-                }
-            ],
+    limit = limits.MAX_IMPORT_COLUMNS
+    if len(columns) > limit:
+        raise refused(
+            f"{len(columns)} columns, at most {limit}",
+            "too_many_columns",
+            f"at most {limit} columns",
+            count=len(columns),
+            limit=limit,
         )
     if row_count > limits.MAX_IMPORT_ROWS:
-        raise errors.ValidationError(
-            f"Invalid file: more than {limits.MAX_IMPORT_ROWS} rows",
-            field_errors=[{"field": "file", "message": f"at most {limits.MAX_IMPORT_ROWS} rows"}],
-        )
+        raise _too_many_rows()
+
+
+def _too_many_rows() -> errors.ValidationError:
+    limit = limits.MAX_IMPORT_ROWS
+    return refused(f"more than {limit} rows", "too_many_rows", f"at most {limit} rows", limit=limit)
 
 
 def _can_be_stored(text: str) -> bool:
@@ -105,37 +121,32 @@ def _check_headers(columns: list[str]) -> None:
     for position, name in enumerate(columns, start=1):
         if not _can_be_stored(name):
             readable = "".join(filter(_can_be_stored, name)).strip()
-            raise errors.ValidationError(
-                f"Invalid file: the header of column {position} ({readable!r}) has a character"
+            raise refused(
+                f"the header of column {position} ({readable!r}) has a character"
                 " that cannot be stored",
-                code="import_export.error.heading",
-                params={"position": str(position), "column": readable},
-                field_errors=[
-                    {
-                        "field": f"column_{position}",
-                        "message": "column header has a character that cannot be stored",
-                    }
-                ],
+                "heading",
+                "column header has a character that cannot be stored",
+                fields=[f"column_{position}"],
+                position=str(position),
+                column=readable,
             )
     blanks = [str(index + 1) for index, name in enumerate(columns) if not name.strip()]
     if blanks:
-        raise errors.ValidationError(
-            f"Invalid file: blank column header(s) at position(s) {', '.join(blanks)}",
-            field_errors=[
-                {"field": f"column_{position}", "message": "column header must not be blank"}
-                for position in blanks
-            ],
+        raise refused(
+            f"blank column header(s) at position(s) {', '.join(blanks)}",
+            "blank_heading",
+            "column header must not be blank",
+            fields=[f"column_{position}" for position in blanks],
+            positions=", ".join(blanks),
         )
-    seen: dict[str, int] = {}
-    for name in columns:
-        seen[name] = seen.get(name, 0) + 1
-    duplicates = sorted(name for name, count in seen.items() if count > 1)
+    duplicates = sorted(name for name, count in Counter(columns).items() if count > 1)
     if duplicates:
-        raise errors.ValidationError(
-            f"Invalid file: duplicate column header(s): {', '.join(duplicates)}",
-            field_errors=[
-                {"field": name, "message": "duplicate column header"} for name in duplicates
-            ],
+        raise refused(
+            f"duplicate column header(s): {', '.join(duplicates)}",
+            "same_heading",
+            "duplicate column header",
+            fields=duplicates,
+            columns=", ".join(duplicates),
         )
 
 
@@ -149,9 +160,7 @@ def parse_csv(data: bytes) -> ParsedFile:
         # The heading, and one row more than an import takes: enough to refuse it.
         grid = list(islice(filled, limits.MAX_IMPORT_ROWS + 2))
     except csv.Error as exc:
-        raise errors.ValidationError(
-            f"Invalid file: {exc}", field_errors=[{"field": "file", "message": str(exc)}]
-        ) from exc
+        raise refused(str(exc), "no_csv", str(exc)) from exc
     parsed = _table(
         "csv", [(number, [plain_cell(cell) or None for cell in row]) for number, row in grid]
     )
@@ -162,10 +171,7 @@ def parse_csv(data: bytes) -> ParsedFile:
 def _table(kind: TransferFormat, grid: list[tuple[int, list[Cell | None]]]) -> ParsedFile:
     """The headings in the first row of ``grid`` and the rows below them."""
     if not grid:
-        raise errors.ValidationError(
-            "Invalid file: no header row found",
-            field_errors=[{"field": "file", "message": "no header row found"}],
-        )
+        raise refused("no header row found", "empty", "no header row found")
     (_, header), *rows = grid
     columns = ["" if cell is None else as_text(cell).strip() for cell in header]
     _check_dimensions(columns, len(rows))
@@ -181,61 +187,57 @@ def _guard_xlsx_archive(data: bytes) -> None:
     """Reject zip bombs before the workbook parser sees the file."""
     try:
         archive = zipfile.ZipFile(io.BytesIO(data))
-    except zipfile.BadZipFile as exc:
-        raise errors.ValidationError(
-            "Invalid file: not a readable XLSX archive",
-            field_errors=[{"field": "file", "message": "not a readable XLSX archive"}],
-        ) from exc
+    except (zipfile.BadZipFile, NotImplementedError, UnicodeDecodeError) as exc:
+        said = "not a readable XLSX archive"
+        raise refused(said, "no_workbook", said) from exc
     with archive:
         members = archive.infolist()
         if len(members) > limits.MAX_XLSX_ARCHIVE_FILES:
-            raise errors.ValidationError(
-                f"Invalid file: {len(members)} archive members,"
-                f" at most {limits.MAX_XLSX_ARCHIVE_FILES}",
-                field_errors=[{"field": "file", "message": "archive has too many members"}],
+            raise refused(
+                f"{len(members)} archive members, at most {limits.MAX_XLSX_ARCHIVE_FILES}",
+                "unpacked_too_large",
+                "archive has too many members",
             )
         uncompressed = sum(member.file_size for member in members)
         if uncompressed > limits.MAX_XLSX_UNCOMPRESSED_BYTES:
-            raise errors.ValidationError(
-                "Invalid file: XLSX uncompressed size exceeds"
-                f" {limits.MAX_XLSX_UNCOMPRESSED_BYTES} bytes",
-                field_errors=[{"field": "file", "message": "XLSX uncompressed size too large"}],
+            raise refused(
+                f"XLSX uncompressed size exceeds {limits.MAX_XLSX_UNCOMPRESSED_BYTES} bytes",
+                "unpacked_too_large",
+                "XLSX uncompressed size too large",
             )
 
 
 def parse_xlsx(data: bytes) -> ParsedFile:
     """Parse the open worksheet (cached formula values only)."""
+    # openpyxl takes long to load, and few processes read a workbook. Outside of the
+    # `try`: without it, or without what makes it safe, no file is at fault.
+    from erp_import_export.workbook import filled_rows
+
     _guard_xlsx_archive(data)
     try:
-        grid = _xlsx_grid(data)
+        with warnings.catch_warnings():
+            # One for every impossible date, which its row reports anyway.
+            warnings.filterwarnings("ignore", module="openpyxl")
+            grid = _xlsx_grid(filled_rows(data))
     except errors.ValidationError:
         raise
     except Exception as exc:
-        raise errors.ValidationError(
-            "Invalid file: not a readable XLSX workbook",
-            field_errors=[{"field": "file", "message": "not a readable XLSX workbook"}],
-        ) from exc
+        # Not the text of the error, which can quote the file.
+        logger.warning("import: a workbook can't be read: %s", type(exc).__name__)
+        said = "not a readable XLSX workbook"
+        raise refused(said, "no_workbook", said) from exc
     return _table("xlsx", grid)
 
 
-def _xlsx_grid(data: bytes) -> list[tuple[int, list[Cell | None]]]:
-    # openpyxl takes long to load, and few processes read a workbook.
-    from erp_import_export.workbook import filled_rows
-
+def _xlsx_grid(rows: Iterable[tuple[int, list[SheetCell]]]) -> list[tuple[int, list[Cell | None]]]:
     grid: list[tuple[int, list[Cell | None]]] = []
-    for number, record in filled_rows(data):
+    for number, record in rows:
         # A row that is wider than any import fails, and need not be wider still.
         cells = _xlsx_row(record, limits.MAX_IMPORT_COLUMNS + 1 if grid else None)
-        if not cells:
-            continue
-        grid.append((number, cells))
-        if len(grid) - 1 > limits.MAX_IMPORT_ROWS:
-            raise errors.ValidationError(
-                f"Invalid file: more than {limits.MAX_IMPORT_ROWS} rows",
-                field_errors=[
-                    {"field": "file", "message": f"at most {limits.MAX_IMPORT_ROWS} rows"}
-                ],
-            )
+        if cells:
+            grid.append((number, cells))
+        if len(grid) > limits.MAX_IMPORT_ROWS + 1:
+            break
     return grid
 
 

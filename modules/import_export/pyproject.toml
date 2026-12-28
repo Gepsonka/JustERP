@@ -5,7 +5,9 @@ description = "JustERP import/export module: CSV/XLSX bulk transfers through the
 requires-python = ">=3.12"
 # XLSX parsing needs openpyxl; the kernel (and a build without this module)
 # must not install it (issue #223: strict absence of the dependency).
-dependencies = ["openpyxl>=3.1.5"]
+# openpyxl refuses XML entities only with defusedxml. Its reader is used by parts that are
+# not public, so a new version of it has to be tried first.
+dependencies = ["defusedxml~=0.7.1", "openpyxl~=3.1.5"]
 
 [project.entry-points."erp.modules"]
 import_export = "erp_import_export:module"

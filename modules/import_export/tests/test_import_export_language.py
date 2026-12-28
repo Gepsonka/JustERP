@@ -10,7 +10,7 @@ from typing import Any
 import httpx
 import pytest
 import pytest_asyncio
-from erp_import_export import limits
+from erp_import_export import limits, parse
 from erp_import_export.mapping import Reader, coerce_value
 from test_import_export_access import _cells
 from test_import_export_access import catalog as catalog  # noqa: PLC0414 a fixture
@@ -190,3 +190,74 @@ async def test_a_report_that_grew_too_large_says_so_in_the_language(
     assert (await _import(shop, preview)).status_code == 200
     [row] = await _report(shop, preview)
     assert row["Megnevezés"] == "(kimaradt, a jelentés túl nagy)"
+
+
+def _workbook_of(rows: list[list[str]]) -> bytes:
+    return parse.render_xlsx(rows[0], rows[1:])
+
+
+WIDE = ",".join(f"c{number}" for number in range(101))
+LONG = "Name\n" + "x\n" * 3
+
+
+@pytest.mark.db
+@pytest.mark.parametrize(
+    ("name", "data", "said"),
+    [
+        (
+            "w.csv",
+            WIDE.encode(),
+            ("has 101 columns, and 100 is", "101 oszlop van, és legfeljebb 100"),
+        ),
+        ("w.csv", b"", ("The file is empty", "A fájl üres")),
+        ("w.csv", LONG.encode(), ("more than 2 rows", "több mint 2 sorból")),
+        ("w.xlsx", _workbook_of([["Name"], *[["x"]] * 3]), ("more than 2 rows", "több mint 2 sor")),
+        ("w.csv", b"Name,,B, \nx\n", ("have none: 2, 4.", "nincs: 2, 4.")),
+        ("w.csv", b"B,A,B,A\nx\n", ("more than once: A, B.", "a fájlban: A, B.")),
+        ("w.csv", "Név\n".encode("latin-1"), ("saved as UTF-8", "nem UTF-8")),
+        ("w.csv", b'"' + b"x" * 200_000, ("read as a CSV file", "nem olvasható CSV-fájlként")),
+        ("w.xlsx", b"Name\nx\n", ("as an Excel workbook", "Excel-munkafüzetként")),
+        ("w.xlsx", b"PK\x03\x04 and more", ("as an Excel workbook", "Excel-munkafüzetként")),
+        ("w.ods", b"PK\x03\x04", ("ends in .csv or .xlsx", ".csv vagy .xlsx végződésű")),
+    ],
+)
+async def test_a_file_that_cannot_be_imported_is_told_in_the_language(
+    seed: dict[str, Any],
+    monkeypatch: pytest.MonkeyPatch,
+    name: str,
+    data: bytes,
+    said: tuple[str, str],
+) -> None:
+    monkeypatch.setattr(limits, "MAX_IMPORT_ROWS", 2)
+    app = _app_for(seed["tenant_a"])
+    for language, text in zip(("en", "hu"), said, strict=True):
+        refused = await _request(
+            app,
+            "POST",
+            IMPORT,
+            files={"file": (name, data, "application/octet-stream")},
+            headers={"accept-language": language},
+        )
+        assert refused.status_code == 400, refused.text
+        assert text in refused.json()["detail"]
+
+
+@pytest.mark.db
+async def test_a_workbook_that_is_too_large_unpacked_is_told_in_the_language(
+    seed: dict[str, Any], monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(limits, "MAX_XLSX_UNCOMPRESSED_BYTES", 100)
+    app = _app_for(seed["tenant_a"])
+    for language, text in (
+        ("en", "too large when it is unpacked"),
+        ("hu", "kicsomagolva túl nagy"),
+    ):
+        refused = await _request(
+            app,
+            "POST",
+            IMPORT,
+            files={"file": ("w.xlsx", _workbook_of([["Name"]]), "application/octet-stream")},
+            headers={"accept-language": language},
+        )
+        assert refused.status_code == 400, refused.text
+        assert text in refused.json()["detail"]

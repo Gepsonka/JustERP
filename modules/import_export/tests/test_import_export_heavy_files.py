@@ -4,14 +4,21 @@ from __future__ import annotations
 
 import io
 import signal
+import sys
+import tomllib
+import warnings
 import zipfile
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from decimal import Decimal
+from pathlib import Path
+from types import MappingProxyType
+from typing import Any
 
 import pytest
 from erp_core import errors
 from erp_import_export import limits, parse
+from erp_import_export import workbook as workbook_module
 from erp_import_export.cells import Percentage
 from openpyxl import Workbook  # type: ignore[import-untyped]
 
@@ -48,6 +55,7 @@ def workbook(
     strings: str = "",
     targets: tuple[str, ...] = ("worksheets/sheet1.xml",),
     names: str = "",
+    doctype: Mapping[str, str] = MappingProxyType({}),
 ) -> bytes:
     """A workbook with these pieces of XML, which openpyxl would not write."""
     sheets = "".join(
@@ -68,9 +76,9 @@ def workbook(
         "xl/_rels/workbook.xml.rels": f'<Relationships xmlns="{PACKAGE}/relationships">'
         f"{links}</Relationships>",
         "xl/styles.xml": f"<styleSheet {NS}>{styles}</styleSheet>",
-        "xl/sharedStrings.xml": f"<sst {NS}>{strings}</sst>",
-        "xl/worksheets/sheet1.xml": f"<worksheet {NS}>{before}<sheetData>{heading}{rows}"
-        f"</sheetData>{after}</worksheet>",
+        "xl/sharedStrings.xml": f"{doctype.get('texts', '')}<sst {NS}>{strings}</sst>",
+        "xl/worksheets/sheet1.xml": f"{doctype.get('sheet', '')}<worksheet {NS}>{before}"
+        f"<sheetData>{heading}{rows}</sheetData>{after}</worksheet>",
     }
     out = io.BytesIO()
     with zipfile.ZipFile(out, "w", zipfile.ZIP_DEFLATED) as archive:
@@ -188,6 +196,119 @@ def test_the_sheet_that_was_open_is_read() -> None:
     out = io.BytesIO()
     two.save(out)
     assert read(out.getvalue()).columns == ["here"]
+
+
+ENTITIES = "".join(
+    f'<!ENTITY {name} "{f"&{inner};" * 100 if inner else "x" * 100}">'
+    for name, inner in (("a", ""), ("b", "a"), ("c", "b"), ("d", "c"))
+)
+
+
+@pytest.mark.parametrize("part", ["sheet", "texts"])
+def test_entities_that_grow_are_refused(part: str) -> None:
+    """They would be ten billion characters."""
+    data = workbook(
+        '<row r="2"><c t="s"><v>0</v></c></row>',
+        strings="<si><t>&d;</t></si>",
+        doctype={part: f"<!DOCTYPE x [{ENTITIES}]>"},
+    )
+    with pytest.raises(errors.ValidationError, match="not a readable XLSX workbook"):
+        read(data)
+
+
+def test_the_module_brings_what_refuses_entities() -> None:
+    """The tools for development bring it as well, so here it is always installed."""
+    [module] = Path(parse.__file__).parents[2].glob("pyproject.toml")
+    wanted = tomllib.loads(module.read_text())["project"]["dependencies"]
+    assert any(name.startswith("defusedxml") for name in wanted)
+
+
+def test_no_workbook_is_read_without_it(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr("openpyxl.DEFUSEDXML", False)
+    monkeypatch.delitem(sys.modules, "erp_import_export.workbook", raising=False)
+    with pytest.raises(ImportError, match="defusedxml"):
+        parse.parse_file("w.xlsx", workbook(numbers(1)))
+
+
+@pytest.mark.parametrize(
+    "pieces",
+    [
+        {"rows": f"<row>{'<c/>' * 300_000}</row>"},
+        {"rows": "", "before": f"<cols>{'<col/>' * 300_000}</cols>"},
+        {"rows": "", "strings": f"<si>{'<r/>' * 300_000}</si>"},
+        {"rows": f"<row>{'<c/>' * 1_000}</row>" * 5_000},
+        {"rows": "", "strings": "<si/>" * 5_000_000},
+        {"rows": "", "styles": f"<cellXfs>{'<xf/>' * 2_000_000}</cellXfs>"},
+    ],
+    ids=["one row", "before the rows", "one text", "empty cells", "empty texts", "styles"],
+)
+def test_too_many_elements_are_refused(
+    monkeypatch: pytest.MonkeyPatch, pieces: dict[str, Any]
+) -> None:
+    monkeypatch.setattr(workbook_module, "_ELEMENTS", 400_000)
+    with pytest.raises(errors.ValidationError) as refusal:
+        read(workbook(**pieces))
+    assert refusal.value.code == "import_export.error.unpacked_too_large"
+
+
+def test_the_largest_import_has_room() -> None:
+    row, cell = limits.MAX_IMPORT_ROWS, limits.MAX_IMPORT_COLUMNS
+    each_with_its_own_text = row * (1 + 2 * cell) + 2 * row * cell
+    assert each_with_its_own_text < workbook_module._ELEMENTS
+
+
+def test_formatted_texts_are_read_whole() -> None:
+    strings = (
+        "<si><r><rPr><b/></rPr><t>Kovács </t></r><r><t>Anna</t></r></si>"
+        "<si><t>plain</t><rPh><t>how it sounds</t></rPh></si><si/>"
+    )
+    cells = "".join(f'<c t="s"><v>{n}</v></c>' for n in range(3))
+    rows = f'<row r="2">{cells}</row>'
+    assert read(workbook(rows, strings=strings)).rows == [(2, ["Kovács Anna", "plain"])]
+
+
+def test_impossible_dates_do_not_fill_the_log() -> None:
+    cell = '<row r="2"><c s="1"><v>-9999999</v></c></row>'
+    with warnings.catch_warnings(record=True) as told:
+        warnings.simplefilter("always")
+        read(workbook(cell, styles=style_one("yyyy-mm-dd")))
+    assert not told
+
+
+@pytest.mark.parametrize(
+    ("old", "new"), [(b"PK\x01\x02\x14\x03\x14", b"PK\x01\x02\x14\x03\xff")], ids=["version"]
+)
+def test_an_archive_of_an_unknown_version_is_refused(old: bytes, new: bytes) -> None:
+    data = workbook("")
+    assert old in data
+    with pytest.raises(errors.ValidationError, match="not a readable XLSX archive"):
+        read(data.replace(old, new))
+
+
+def test_an_archive_with_a_broken_name_is_refused() -> None:
+    out = io.BytesIO()
+    with zipfile.ZipFile(out, "w") as archive:
+        archive.writestr("é", "")
+    data = out.getvalue().replace("é".encode(), b"\xff\xff")
+    with pytest.raises(errors.ValidationError, match="not a readable XLSX archive"):
+        read(data)
+
+
+def test_a_sheet_with_a_chart_only_is_no_sheet_to_import() -> None:
+    book = Workbook()
+    book.active.append(["name"])
+    book.create_chartsheet("Chart")
+    book.active = 1
+    out = io.BytesIO()
+    book.save(out)
+    with pytest.raises(errors.ValidationError, match="no worksheets"):
+        read(out.getvalue())
+
+
+def test_the_log_says_what_kind_of_error_it_was(caplog: pytest.LogCaptureFixture) -> None:
+    with pytest.raises(errors.ValidationError):
+        read(workbook("<row"))
+    assert "a workbook can't be read: ParseError" in caplog.text
 
 
 @pytest.mark.parametrize("text", ["x", " ", "'="], ids=["text", "blank", "quoted"])
