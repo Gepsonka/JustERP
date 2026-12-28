@@ -15,6 +15,10 @@ from datetime import UTC, date, datetime
 from typing import Any, Final, Protocol
 from uuid import UUID
 
+from erp_core.sdk import documents_of
+
+from erp_compliance import rows
+
 __all__ = [
     "Kept",
     "PersonalCopies",
@@ -25,6 +29,7 @@ __all__ = [
     "modules_off",
     "named",
     "today",
+    "with_rows",
 ]
 
 COPIES_PREFIX: Final = "personal_copies."
@@ -120,15 +125,48 @@ async def identifying_fields(engine: Any, entity_key: str) -> set[str]:
 async def issued_records(
     engine: Any, resolved: Mapping[str, Collection[UUID]]
 ) -> dict[str, dict[UUID, Kept]]:
-    """The issued records among ``resolved``, also those whose time is over."""
+    """The issued records among ``resolved``, also those whose time is over.
+
+    A row without its document counts as issued with the document. Those of the
+    documents among ``resolved`` belong to them, see :func:`with_rows`.
+    """
+    found = await _issued(engine, resolved)
+    documents = await documents_of(
+        engine.tx.connection, tenant_id=engine.tenant_id, records=resolved
+    )
+    others = {entity: ids - set(resolved.get(entity, ())) for entity, ids in documents.items()}
+    for entity, records in (await _issued(engine, others)).items():
+        for child, row_ids in (await rows.rows_of(engine, entity, records)).items():
+            for row_id in row_ids.keys() & set(resolved.get(child, ())):
+                found.setdefault(child, {})[row_id] = records[row_ids[row_id]]
+    return found
+
+
+async def with_rows(
+    engine: Any, records: Mapping[str, Mapping[UUID, Kept]]
+) -> dict[str, dict[UUID, Kept]]:
+    """``records`` and the rows of the documents among them, which stay with them."""
+    found = {entity: dict(kept) for entity, kept in records.items()}
+    for entity, kept in records.items():
+        for child, row_ids in (await rows.rows_of(engine, entity, kept)).items():
+            found.setdefault(child, {}).update(
+                {row_id: kept[document_id] for row_id, document_id in row_ids.items()}
+            )
+    return found
+
+
+async def _issued(
+    engine: Any, resolved: Mapping[str, Collection[UUID]]
+) -> dict[str, dict[UUID, Kept]]:
+    """What the modules say is issued among ``resolved``."""
     providers = await _providers(engine)
     found: dict[str, dict[UUID, Kept]] = {}
     for entity, ids in resolved.items():
         for provider in providers:
-            rows = await provider.issued(
+            issued = await provider.issued(
                 engine.tx.connection, tenant_id=engine.tenant_id, entity=entity, ids=ids
             )
-            for record_id, (name, until) in rows.items():
+            for record_id, (name, until) in issued.items():
                 found.setdefault(entity, {})[record_id] = Kept(name, until, provider.reason)
     return found
 

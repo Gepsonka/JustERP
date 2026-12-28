@@ -243,7 +243,7 @@ export function AppShell(): JSX.Element {
   // Runtime frontend modules for this tenant (ARCHITECTURE.md §17.5
   // Phase 2): verified bundles register into the shared registry; a
   // failing bundle disables itself with a visible, logged reason.
-  useRuntimeModules();
+  const runtimeModules = useRuntimeModules();
   const storeToasts = useUiStore((state) => state.toasts);
   const dismissToast = useUiStore((state) => state.dismissToast);
   const setPaletteOpen = useUiStore((state) => state.setCommandPaletteOpen);
@@ -585,7 +585,7 @@ export function AppShell(): JSX.Element {
           {rail(false)}
         </nav>
         <main className="mx-auto w-full max-w-7xl min-w-0 flex-1 p-4 md:p-8">
-          <Outlet />
+          <Outlet context={runtimeModules} />
         </main>
       </div>
 

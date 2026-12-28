@@ -52,6 +52,13 @@ history page to keep in-app only; tick it again to resume email. The
 choice is per user and takes effect for notifications created
 afterwards — already-queued emails still send.
 
+## When a record is anonymized
+
+A notification can quote the record it is about. When that record is
+[anonymized](../administration/compliance.md#anonymization), the text goes from the
+notification and its email, and the row says so. An email that was still waiting is
+not sent.
+
 Tenant admins manage templates and the SMTP relay in
 [Notifications administration](../administration/notifications.md).
 
@@ -79,6 +86,11 @@ result = await ctx.features.call(
 
 A notice leads to the record of `link_entity` and `link_id`, or to the page of
 `link_page`, a path inside the app such as `/app/files`.
+
+The text goes when the linked record is anonymized. If it quotes other records, name
+them: `records=[record_name("crm.Lead", lead_id)]` (`erp_core.sdk`, since SDK 1.27.0).
+A notice without a linked record loses its text with every anonymization, because
+nobody can tell whom it quotes; pass `records=()` if it quotes nobody.
 
 In-app rows are created atomically with the caller's transaction and
 email is queued for the worker — never sent inline. Recipients must
