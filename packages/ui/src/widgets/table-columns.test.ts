@@ -1,6 +1,13 @@
 import type { FieldDef } from "@justerp/engine";
 import { describe, expect, it } from "vitest";
-import { cardColumns, copyRow, gridColumns, visibleDetails } from "./table-columns.js";
+import {
+  cardColumns,
+  copyRow,
+  gridColumns,
+  isUntouched,
+  newRow,
+  visibleDetails,
+} from "./table-columns.js";
 
 function column(name: string, type: string, required = false): FieldDef {
   return { name, type, required };
@@ -90,5 +97,32 @@ describe("copyRow", () => {
     expect(copyRow(columns, { id: "l1", idx: 3, item: "Desk", amount: "20" })).toEqual({
       item: "Desk",
     });
+  });
+});
+
+describe("a new row", () => {
+  const columns: FieldDef[] = [
+    { name: "kind", type: "select", default: "Sale" },
+    { name: "active", type: "check", default: true },
+    { name: "rate", type: "currency", default: 0 },
+    { name: "price", type: "currency", default: 9, server_default: true },
+    { name: "amount", type: "currency", default: 0, read_only: true },
+    { name: "note", type: "text" },
+  ];
+
+  it("starts with the defaults of the columns a person fills in", () => {
+    expect(newRow(columns)).toEqual({ kind: "Sale", active: true, rate: 0 });
+  });
+
+  it.each([
+    [undefined, {}, true],
+    [{ note: "", active: false }, {}, true],
+    [{ kind: "Sale", active: true, rate: "0.00", note: null }, newRow(columns), true],
+    [{ ...newRow(columns), active: false }, newRow(columns), false],
+    [{ ...newRow(columns), kind: null }, newRow(columns), false],
+    [{ ...newRow(columns), note: "x" }, newRow(columns), false],
+    [{ tags: ["a"] }, { tags: ["a"] }, true],
+  ])("knows whether something was typed into %o", (row, started, untouched) => {
+    expect(isUntouched(row, started)).toBe(untouched);
   });
 });

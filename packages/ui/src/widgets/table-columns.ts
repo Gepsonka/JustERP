@@ -1,4 +1,4 @@
-import type { FieldDef, LayoutNode } from "@justerp/engine";
+import { type FieldDef, type LayoutNode, initialValue, isEditable } from "@justerp/engine";
 
 const TEXT_TYPES = new Set(["data", "text", "select", "dynamic_link"]);
 const MAX_DETAILS = 4;
@@ -46,11 +46,29 @@ export function visibleDetails(details: FieldDef[], row: Record<string, unknown>
     .slice(0, MAX_DETAILS);
 }
 
-/** A row nobody typed anything into yet. */
-export function isEmptyRow(row: Record<string, unknown> | undefined): boolean {
-  return Object.values(row ?? {}).every(
-    (value) => value === null || value === undefined || value === "" || value === false,
+/** What a new row starts with: the defaults the server would fill in. */
+export function newRow(columns: FieldDef[]): Record<string, unknown> {
+  const filled = columns.map((column) => [column.name, initialValue(column)] as const);
+  return Object.fromEntries(filled.filter(([, value]) => value !== null));
+}
+
+/** Whether nobody typed anything into the row yet: it is as it `started`. */
+export function isUntouched(
+  row: Record<string, unknown> | undefined,
+  started: Record<string, unknown>,
+): boolean {
+  const names = new Set([...Object.keys(row ?? {}), ...Object.keys(started)]);
+  return [...names].every((name) => isSameCell(row?.[name], started[name]));
+}
+
+/** Compares by meaning: no value, an empty text and "off" are the same, and so are 1 and "1.0". */
+function isSameCell(left: unknown, right: unknown): boolean {
+  const [one, other] = [left, right].map((value) =>
+    value === undefined || value === "" || value === false ? null : value,
   );
+  if (one === null || other === null) return one === other;
+  if (typeof one === "number" || typeof other === "number") return Number(one) === Number(other);
+  return JSON.stringify(one) === JSON.stringify(other);
 }
 
 /** Copy of a list with one element more. */
@@ -105,8 +123,6 @@ export function copyRow(
   columns: FieldDef[],
   row: Record<string, unknown>,
 ): Record<string, unknown> {
-  const entered = columns.filter(
-    (column) => column.read_only !== true && row[column.name] !== undefined,
-  );
+  const entered = columns.filter((column) => isEditable(column) && row[column.name] !== undefined);
   return Object.fromEntries(entered.map((column) => [column.name, row[column.name]]));
 }

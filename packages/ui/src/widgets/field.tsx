@@ -115,12 +115,24 @@ export interface ShellControlProps {
   invalid: boolean;
 }
 
-/** True when the widget must not accept edits (doc-level or field-level). */
+/** Tells a control that only shows its value from one to type into. */
+export const READ_ONLY_CLASSES = "bg-muted shadow-none";
+
+/** The same for a checkbox. */
+export const READ_ONLY_BOX_CLASSES =
+  "cursor-default border-muted-foreground shadow-none data-[state=checked]:bg-muted-foreground data-[state=checked]:text-background";
+
+/** The value may be read, but not changed: by the state of the document or by the field. */
+export function isReadOnly(def: WidgetProps["def"], props: Pick<WidgetProps, "readOnly">): boolean {
+  return props.readOnly === true || def.read_only === true;
+}
+
+/** True when the widget must not accept edits, also only for the time of a save. */
 export function isLocked(
   def: WidgetProps["def"],
   props: Pick<WidgetProps, "readOnly" | "disabled">,
 ): boolean {
-  return props.readOnly === true || props.disabled === true || def.read_only === true;
+  return isReadOnly(def, props) || props.disabled === true;
 }
 
 /** Read a string option without ever touching `any`. */

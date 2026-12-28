@@ -3,40 +3,23 @@
  * the Back button, a reload and a turned phone, and a failed save must be
  * seen from wherever the user pressed Save.
  */
-import type { Locator, Page } from "@playwright/test";
+import type { Page } from "@playwright/test";
 import { ITEM, ORDER, orderFormView } from "../src/test/orderFixtures.js";
 import { KERNEL_FEATURES_ON, stubFeatureVerdicts } from "./fixtures.js";
 import { expect, test } from "./hermetic.js";
-import { expectAccessible, expectNoSideScroll, installOrders, signInTo } from "./order-backend.js";
+import {
+  boxOf,
+  expectAccessible,
+  expectNoSideScroll,
+  installOrders,
+  signInTo,
+  speak,
+} from "./order-backend.js";
 
 const RECORD = `/app/${ORDER}/order-1`;
 const PHONE = { width: 375, height: 667 };
 
 test.use({ viewport: PHONE, hasTouch: true, isMobile: true });
-
-async function boxOf(target: Locator) {
-  const box = await target.boundingBox();
-  if (box === null) throw new Error("not on the page");
-  return box;
-}
-
-/** The shell in `language`; the records' own labels stay English. */
-async function speak(page: Page, language: string): Promise<void> {
-  const languages = [
-    { code: "en", name: "English", english_name: "English", direction: "ltr" },
-    { code: "hu", name: "Magyar", english_name: "Hungarian", direction: "ltr" },
-  ];
-  await page.route("**/api/v1/meta/languages", (route) =>
-    route.fulfill({
-      json: {
-        languages,
-        default_language: language,
-        allowed_languages: ["en", "hu"],
-        current: language,
-      },
-    }),
-  );
-}
 
 async function openFirstRow(page: Page) {
   await page.getByRole("button", { name: /Edit row 1/ }).tap();

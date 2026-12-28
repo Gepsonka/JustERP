@@ -1,7 +1,8 @@
-import type { WidgetProps } from "@justerp/engine";
+import { type WidgetProps, fieldLabel } from "@justerp/engine";
 import type { JSX, ReactNode } from "react";
+import { cn } from "../cn.js";
 import { Textarea } from "../components/ui/textarea.js";
-import { FieldShell, errorClass, isLocked } from "./field.js";
+import { FieldShell, READ_ONLY_CLASSES, errorClass, isReadOnly } from "./field.js";
 
 const ALLOWED_TAGS = new Set(["p", "br", "b", "i", "u", "strong", "em", "ul", "ol", "li"]);
 
@@ -95,16 +96,23 @@ export function renderRichText(html: string): ReactNode[] {
  */
 export function RichTextWidget(props: WidgetProps): JSX.Element {
   const { def, value, onChange, error } = props;
-  const locked = isLocked(def, props);
   const text = typeof value === "string" ? value : "";
   return (
     <FieldShell def={def} error={error}>
       {(controlId, describedBy) =>
-        locked ? (
+        isReadOnly(def, props) ? (
           <div
             id={controlId}
+            role="textbox"
+            aria-label={fieldLabel(def)}
+            aria-readonly="true"
+            aria-multiline="true"
             aria-describedby={describedBy}
-            className="min-h-16 w-full rounded-md border border-input bg-card px-2 py-1 text-sm text-foreground"
+            tabIndex={0}
+            className={cn(
+              "min-h-16 w-full rounded-md border border-input px-3 py-2 text-sm text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+              READ_ONLY_CLASSES,
+            )}
           >
             {renderRichText(text)}
           </div>

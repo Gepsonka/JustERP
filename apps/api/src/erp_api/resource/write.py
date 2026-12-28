@@ -24,7 +24,6 @@ from erp_core.permissions import (
     fillable_fields,
     forbidden,
     share_allows,
-    writable_fields,
 )
 from erp_core.services import ServiceRegistry
 from erp_core.settings import (
@@ -64,8 +63,8 @@ from erp_api.resource.compiled import (
     _reject_unwritable_fields,
     entity_table,
     reject_ledger_write,
-    share_field_union,
     user_permission_link_defaults,
+    writable_names,
 )
 from erp_api.resource.emptying import (
     emptied_fields,
@@ -763,17 +762,7 @@ async def patch_document(
     # Before the values are checked: who may not write a field may not empty it
     # either, and hears nothing else about it.
     levels = _field_levels(compiled)
-    writable = set(
-        writable_fields(grants, roles=engine.roles, entity_key=entity_key, fields=levels)
-    )
-    # A write share on this document opens its level-0 fields (slice 1).
-    writable |= await share_field_union(
-        engine,
-        entity_key=entity_key,
-        compiled=compiled,
-        right="write",
-        document_id=document_id,
-    )
+    writable = await writable_names(engine, grants, compiled, document_id)
     _reject_unwritable_fields(
         entity_key,
         {key: value for key, value in body.items() if key != "version"},

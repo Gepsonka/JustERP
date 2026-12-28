@@ -184,8 +184,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
     return row === undefined || column === undefined ? null : { row, column };
   }
 
-  const valueAt = ({ row, column }: CellPlace): unknown =>
-    rows[table.keys.indexOf(row)]?.[column] ?? null;
+  const valueAt = ({ row, column }: CellPlace): unknown => actions.readCell(row, column) ?? null;
 
   function onFocus(event: FocusEvent<HTMLTableElement>): void {
     // Back from the cell's own search or list is still the same visit.
@@ -340,7 +339,7 @@ export function TableGrid(props: TableGridProps): JSX.Element {
                 key={key}
                 view={view}
                 rowKey={key}
-                row={rows[index] ?? EMPTY_ROW}
+                row={rows[index] ?? table.blank}
                 index={index}
                 last={index === rows.length - 1}
                 started={key === startedKey}
@@ -377,5 +376,3 @@ export function TableGrid(props: TableGridProps): JSX.Element {
     </fieldset>
   );
 }
-
-const EMPTY_ROW: ChildRow = {};

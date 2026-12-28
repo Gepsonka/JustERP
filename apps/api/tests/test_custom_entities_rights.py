@@ -233,3 +233,34 @@ async def test_a_full_export_names_what_it_leaves_out(company: Company) -> None:
     assert KEY in {entry["table"] for entry in manifest["excluded"]}
     with zipfile.ZipFile(io.BytesIO(files[manifest["file"]])) as archive:
         assert KEY in archive.read("README.txt").decode()
+
+
+async def test_forms_learn_which_fields_and_columns_a_person_may_fill_in(company: Company) -> None:
+    """What the metadata and a record's rights say of a shipped entity (#538) holds here too."""
+    bonus = {"name": "bonus", "type": "int", "label": "Bonus", "permlevel": 1}
+    await apply(company, {**TRIP, "fields": [*TRIP["fields"], bonus]})
+    await apply(company, VEHICLE, READ)
+    vehicle = await company.ok("POST", VEHICLES, json={"title": "Van", "kind": "Van"})
+    clerk = _clerk(company)
+
+    async def told() -> tuple[set[str], list[str], list[str]]:
+        """The fields and columns there are, and what is read-only on a new and on this one."""
+        meta = await clerk.ok("GET", f"/api/v1/meta/{KEY}")
+        rights = await clerk.ok("GET", f"{VEHICLES}/{vehicle['id']}/rights")
+        assert rights["write"] is True
+        shown = {field["name"] for field in meta["fields"]}
+        for field in meta["fields"]:
+            if field["type"] == "table":
+                shown |= {f"{field['name']}.{one['name']}" for one in field["options"]["fields"]}
+        return shown, meta["caller_read_only_fields"], rights["read_only_fields"]
+
+    shown, on_new, on_this = await told()
+    assert "trips.km" in shown
+    assert not {"secret", "trips.bonus"} & shown
+    assert (on_new, on_this) == ([], [])
+
+    # The rows have no rights of their own: the level counts for both.
+    await apply(company, VEHICLE, [*READ, {"role": "Director", "rights": ["read"], "permlevel": 1}])
+    shown, on_new, on_this = await told()
+    assert {"secret", "trips.bonus"} <= shown
+    assert on_new == on_this == ["secret", "trips.bonus"]

@@ -201,5 +201,7 @@
   "accounting.error.amount_negative": "Az összegek nem lehetnek negatívak.",
   "accounting.error.one_sided_line": "A tartozik és követel közül pontosan az egyik lehet nullától eltérő.",
   "accounting.error.currency_mismatch": "A tranzakciós pénznemnek meg kell egyeznie a számla pénznemével.",
-  "accounting.error.no_fiscal_year": "A könyvelési dátum ({date}) nem esik pénzügyi évbe."
+  "accounting.error.no_fiscal_year": "A könyvelési dátum ({date}) nem esik pénzügyi évbe.",
+  "accounting.roles.Accounts Manager": "Könyvelési vezető",
+  "accounting.roles.Accounts User": "Könyvelő"
 }

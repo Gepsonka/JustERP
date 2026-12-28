@@ -142,6 +142,7 @@ ISOLATION_SCENARIOS: dict[str, tuple[str, ...]] = {
     "DELETE /api/v1/resource/{entity}/{document_id}": (
         "test_resource_delete_cross_tenant_is_404_and_unchanged",
     ),
+    "GET /api/v1/resource/{entity}/{document_id}/rights": ("test_rights_cross_tenant_are_404",),
     "GET /api/v1/resource/{entity}/{document_id}/timeline": (
         "test_timeline_cross_tenant_is_404_and_unchanged",
     ),
@@ -722,6 +723,25 @@ async def test_resource_get_and_patch_cross_tenant_are_404_and_unchanged(
         assert await _tenant_row_count(admin, entity, seed["tenant_b"]["tenant_id"]) == 0
     finally:
         await admin.close()
+
+
+@pytest.mark.parametrize("entity", ENTITIES)
+async def test_rights_cross_tenant_are_404(seed: dict[str, Any], entity: str) -> None:
+    """Tenant B learns nothing about tenant A's document, not even that it exists."""
+    app_a = _app_for(seed["tenant_a"])
+    app_b = _app_for(seed["tenant_b"])
+
+    created = await _request(app_a, "POST", f"/api/v1/resource/{entity}", json=_fresh_body(entity))
+    assert created.status_code == 201, created.text
+    rights = f"/api/v1/resource/{entity}/{created.json()['id']}/rights"
+
+    own = await _request(app_a, "GET", rights)
+    assert own.json() == {"write": True, "read_only_fields": []}
+
+    foreign = await _request(app_b, "GET", rights)
+    missing = await _request(app_b, "GET", f"/api/v1/resource/{entity}/{uuid.uuid4()}/rights")
+    assert foreign.status_code == missing.status_code == 404
+    assert foreign.json()["title"] == missing.json()["title"]
 
 
 @pytest.mark.parametrize("entity", ENTITIES)

@@ -17,7 +17,7 @@ export function choiceList(field: FieldDef | undefined): Choice[] {
 /**
  * What a stored select value is called in the user's language. Filters, moves
  * and saves always use the value itself; only the text on screen is translated.
- * Values without a label (stale data, workflow states) read as they are stored.
+ * Values without a label (stale data) read as they are stored.
  */
 export function choiceLabel(field: FieldDef | undefined, value: string): string {
   return choiceList(field).find((choice) => choice.value === value)?.label ?? value;

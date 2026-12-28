@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import logging
 from collections.abc import AsyncIterator, Iterator, Mapping, Sequence
+from dataclasses import dataclass
 from datetime import date, datetime, time
 from decimal import Decimal
 from typing import Any, cast
@@ -20,7 +21,7 @@ from erp_core.filters import (
     compile_to_sql,
     tree_member_select,
 )
-from erp_core.permissions import PermissionBundle
+from erp_core.permissions import PermissionBundle, share_allows
 
 from erp_api.models import READABLE_STANDARD_FIELDS, WriteSpec
 from erp_api.resource.attachments import attach_attachment_fields
@@ -45,8 +46,11 @@ from erp_api.resource.compiled import (
     _record_clause,
     _shared_by,
     _strip_unreadable,
+    action_allowed,
     level0_field_names,
+    read_only_names,
     shared_document_ids,
+    writable_names,
 )
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
 
@@ -632,6 +636,59 @@ async def _require_visible_document(
             code="not_found",
             params={"entity": entity_key},
         )
+
+
+@dataclass(frozen=True, slots=True)
+class DocumentAccess:
+    """What the caller may do with one document they can read (issue #538)."""
+
+    write: bool
+    read_only_fields: list[str]
+
+
+async def document_rights(
+    engine: EngineHandle, entity_key: str, document_id: UUID
+) -> DocumentAccess:
+    """The caller's rights on one document, as its PATCH goes by them.
+
+    The rights in the entity metadata are those of the caller's roles. A share
+    can add to them on one document, and a record rule can take from them.
+    """
+    bundle, _ = await _read_spec(engine.tx, engine.tenant_id, entity_key)
+    grants = await _bundle_for(engine, entity_key)
+    await _ensure_any_grant(
+        grants, engine=engine, entity_key=entity_key, right="read", document_id=document_id
+    )
+    await _require_visible_document(engine, bundle, grants, entity_key, document_id)
+    readable = _readable_names(
+        grants, engine=engine, entity_key=entity_key, spec=bundle.spec, compiled=bundle.entity
+    )
+    shared_for_reading, shared_for_writing = [
+        await share_allows(
+            engine.permissions,
+            engine.tx.connection,
+            tenant_id=engine.tenant_id,
+            user_id=engine.user_id,
+            entity_key=entity_key,
+            right=right,
+            document_id=document_id,
+        )
+        for right in ("read", "write")
+    ]
+    if shared_for_reading:
+        readable |= level0_field_names(bundle.entity)
+    return DocumentAccess(
+        write=await action_allowed(engine, grants, bundle, document_id, "write"),
+        read_only_fields=await read_only_names(
+            engine.tx,
+            engine.permissions,
+            roles=engine.roles,
+            compiled=bundle.entity,
+            readable=readable,
+            writable=await writable_names(engine, grants, bundle.entity, document_id),
+            shared=shared_for_writing,
+        ),
+    )
 
 
 async def list_child_documents(
