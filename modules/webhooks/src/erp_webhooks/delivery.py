@@ -41,6 +41,7 @@ from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
 from erp_webhooks.config import get_webhook_settings
+from erp_webhooks.secrets import UnreadableSecretError, WebhookKeyError
 from erp_webhooks.service import (
     EXPIRED,
     STATUS_DEAD,
@@ -262,23 +263,14 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         return
     if row["status"] in ("succeeded", "dead"):
         return
-    if not row["subscription_active"]:
+    unwanted = _why_not_wanted(row)
+    if unwanted is not None:
         await mark_terminal(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
             status=STATUS_DEAD,
-            error="subscription is disabled or deleted",
-        )
-        return
-
-    if row["expired"]:
-        await mark_terminal(
-            connection,
-            tenant_id=ctx.tenant_id,
-            delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
-            error=EXPIRED,
+            error=unwanted,
         )
         return
 
@@ -298,12 +290,19 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         )
         return
 
-    secret = await get_secret(
-        connection,
-        tenant_id=tenant_id,
-        subscription_id=UUID(str(row["subscription_id"])),
-        settings=settings,
-    )
+    try:
+        secret = await get_secret(
+            connection,
+            tenant_id=tenant_id,
+            subscription_id=UUID(str(row["subscription_id"])),
+            settings=settings,
+        )
+    except (WebhookKeyError, UnreadableSecretError) as exc:
+        # Tried again: the key may be set, or the secret rotated, within the day.
+        await _record_failure(
+            connection, ctx, row, status_code=None, error=f"not sent: {exc}", response=b""
+        )
+        return
     if secret is None:
         await mark_terminal(
             connection,
@@ -373,6 +372,12 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         error=f"unexpected HTTP {status_code}",
         response=response,
     )
+
+
+def _why_not_wanted(row: dict[str, Any]) -> str | None:
+    if not row["subscription_active"]:
+        return "subscription is disabled or deleted"
+    return EXPIRED if row["expired"] else None
 
 
 async def _record_failure(

@@ -3,23 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
 
-import yaml
+from erp_core.definitions.loader import load_definitions, module_folders
 from erp_core.modules.manifest import ModuleManifest
 from erp_core.modules.registration import ModuleEntry, register_modules
 from erp_exchange_rates import module
 from erp_exchange_rates.providers import PROVIDERS, default_provider
 from erp_masterdata import module as masterdata
 
-ENTITIES = Path(__file__).parents[1] / "metadata" / "entities"
+MODULE_DIR = Path(__file__).parents[1]
 
 
 def _choices(entity: str, field: str) -> list[str]:
-    fields: list[dict[str, Any]] = yaml.safe_load((ENTITIES / f"{entity}.yaml").read_text())[
-        "fields"
-    ]
-    choices: list[str] = next(item for item in fields if item["name"] == field)["options"][
+    shipped = load_definitions(module_folders("exchange_rates", MODULE_DIR)).entities
+    [data] = [item.definition.to_json() for item in shipped if item.definition.key == entity]
+    choices: list[str] = next(item for item in data["fields"] if item["name"] == field)["options"][
         "choices"
     ]
     return choices
@@ -66,7 +64,8 @@ async def test_without_the_module_nothing_of_it_is_there() -> None:
 
 
 def test_every_provider_and_rate_type_is_a_choice() -> None:
-    for entity in ("rate_settings", "rate_fetch", "fetched_rate"):
+    for name in ("RateSettings", "RateFetch", "FetchedRate"):
+        entity = f"exchange_rates.{name}"
         assert _choices(entity, "provider") == list(PROVIDERS)
         types = _choices(entity, "rate_type")
         assert all(provider.rate_types <= set(types) for provider in PROVIDERS.values())

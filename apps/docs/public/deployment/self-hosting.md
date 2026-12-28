@@ -33,12 +33,13 @@ apiVersion: justerp/v1
 kind: Distribution
 name: acme
 version: 0.1.0
-platform: "0.1"
+platform: ">=0.1,<0.2"
 modules:
-  - name: core
-    source: builtin
   - name: crm
     source: builtin
+image:
+  registry: ghcr.io/acme
+  name: justerp
 ```
 
 Every module except the kernel is optional; anything not selected is absent from
@@ -93,7 +94,9 @@ the lock. The build generates, under the out directory:
   (`db`, data in the `pgdata` volume): `migrate` applies the platform
   migrations (`erp db migrate`) and the module migrations before `api`,
   `worker` and `auth` start; `web` and `rustfs` complete it. It refuses to
-  start until `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. The
+  start until `AUTH_SECRET` and `AUTH_INTERNAL_SECRET` are set. With the
+  `webhooks` module, set `JUSTERP_WEBHOOK_SECRET_KEY` as well (see
+  [Configuration](#configuration)). The
   sidecar's ports are not published: `web` reaches the public listener
   (8001) and `api` and `worker` the internal one (8002) on the compose
   network; the sidecar reaches the API's internal listener at
@@ -166,6 +169,7 @@ The names match the settings classes exactly:
 | `JWT_AUD`                                                                                    | `api`                           | Expected audience (`authenticated` by default).                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `VITE_API_URL`, `VITE_AUTH_URL`                                                              | `web` (dev only)                | Vite dev proxy targets for `/api/` and `/auth/` (defaults `http://127.0.0.1:8000` and `http://127.0.0.1:8001`); not needed for built images.                                                                                                                                                                                                                                                                                                                                                                                  |
 | `WORKER_BATCH_SIZE`, `WORKER_POLL_INTERVAL_SECONDS`, `WORKER_POOL_MAX_SIZE`, `WORKER_QUEUES` | `worker`                        | Outbox dispatcher and queue tuning. A worker runs one job of a queue at a time, up to `CHILD_PROCESSES` of the queue `long` and three webhook deliveries. To run more, run more workers. `WORKER_QUEUES` is a JSON list; without it a worker takes all four queues: `default`, `long`, `events` and `webhooks`. If you share them out between workers, put each queue in one of the lists: the work of a queue in none of them never runs. A worker logs `no worker takes the work of these queues` a minute after it starts. |
+| `JUSTERP_WEBHOOK_SECRET_KEY`                                                                 | `api`, `worker`, CLI            | Encrypts the signing secrets of outgoing [webhooks](../administration/webhooks.md#the-servers-key); the same value everywhere. Make one with `openssl rand -base64 32 \| tr '+/' '-_'` and keep it with your backups. Without it only webhooks do not work.                                                                                                                                                                                                                                                                   |
 | `LOG_LEVEL`                                                                                  | `api`, `worker`                 | Log level on stderr (default `INFO`). See [Logs](#logs).                                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | `WORKER_SHUTDOWN_GRACE_SECONDS`                                                              | `worker`                        | How long a stopping worker lets the job in hand finish before cancelling it (default 5). See [Stopping the worker](#stopping-the-worker).                                                                                                                                                                                                                                                                                                                                                                                     |
 | `WORKER_STOP_GRACE_PERIOD`                                                                   | compose                         | How long Compose waits before it kills a stopping worker (default `30s`). Keep it at least 5 seconds above `WORKER_SHUTDOWN_GRACE_SECONDS`.                                                                                                                                                                                                                                                                                                                                                                                   |
@@ -176,7 +180,9 @@ The names match the settings classes exactly:
 | `S3_ACCESS_KEY`, `S3_SECRET_KEY`, `S3_REGION`                                                | `api`, `worker`                 | Storage credentials and region. Override every secret from your secrets manager and never commit them.                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | `JUSTERP_MODULE_STORE`                                                                       | `api`, `worker`                 | Shared persistent volume for runtime-installed module Python libs (default `/data/module-store` in the image; empty means the per-process temp dir, dev only). API and worker must mount the same volume or the worker never sees what the API installed.                                                                                                                                                                                                                                                                     |
 
-The generated Compose file passes `CHILD_PROCESSES` and `PRINTING_PDF_MEMORY_MB` on; in
+The generated Compose file passes `CHILD_PROCESSES` on, and
+the settings of the modules in the distribution, such as `PRINTING_PDF_MEMORY_MB` with
+`printing`; [`settings` in `module.yaml`](../authoring/definition.md) names them. In
 the Helm chart they are `childProcesses` and `printingPdfMemoryMb`. A value that is not a whole number above zero
 counts as not set, with a warning in the log.
 
@@ -208,9 +214,12 @@ matter when pointing at a real stack:
   `0005_privileges.sql` revokes `PUBLIC`'s `CONNECT` on the main
   database and grants it to the application role. Which part of the backend may reach which tables is enforced
   in the backend, not by Postgres grants.
-- The passwords in `.env.example` (the application role's and `erp_auth`'s)
-  are local-dev defaults — set strong passwords from your secrets manager,
-  for example `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`.
+- The secrets in `.env.example` are local-dev defaults that everybody can read: the
+  passwords of the application role and `erp_auth`, `AUTH_SECRET`,
+  `AUTH_INTERNAL_SECRET`, `S3_SECRET_KEY` and `JUSTERP_WEBHOOK_SECRET_KEY`. Set your own
+  from your secrets manager, for example
+  `ALTER ROLE erp_auth WITH PASSWORD '<secret from vault>';`. The API, the worker and
+  the sign-in service each name those still in use in one warning when they start.
 
 ## When the database is away
 
@@ -322,7 +331,7 @@ stops, `compose run` included, for two reasons:
   that for the engine, but other requests can fail in that time. Run them
   again, or use a newer Podman. Fixed addresses for `db`, `api` and `auth`
   would avoid the lookups. The Compose files don't set them: every address
-  has to be changed along with `JUSTERP_SUBNET`, and a service with a fixed
+  has to be changed along with `JUSTERP_COMPOSE_SUBNET`, and a service with a fixed
   address can't run twice.
 
 The bundled nginx looks `api` and `auth` up again every 5 seconds. If you
