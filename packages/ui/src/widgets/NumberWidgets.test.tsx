@@ -152,7 +152,7 @@ describe("CurrencyWidget", () => {
     expect(screen.getByLabelText("Amount")).toHaveValue("$1,234.00");
   });
 
-  it("disables when the field is read_only", () => {
+  it("cannot be changed when the field is read_only", () => {
     const onChange = vi.fn();
     render(
       <CurrencyWidget
@@ -161,7 +161,7 @@ describe("CurrencyWidget", () => {
         onChange={onChange}
       />,
     );
-    expect(screen.getByLabelText("Amount")).toBeDisabled();
+    expect(screen.getByLabelText("Amount")).toHaveAttribute("readonly");
   });
 });
 

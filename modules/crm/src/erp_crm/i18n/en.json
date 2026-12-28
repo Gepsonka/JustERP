@@ -90,5 +90,7 @@
   "crm.Opportunity.views.form.tab_details.label": "Details",
   "crm.Opportunity.views.form.sec_notes.label": "Notes",
   "crm.error.address_owner": "Choose a customer or a contact.",
-  "crm.nav.section.crm": "CRM"
+  "crm.nav.section.crm": "CRM",
+  "crm.roles.Sales Manager": "Sales Manager",
+  "crm.roles.Sales User": "Sales User"
 }

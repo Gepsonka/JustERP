@@ -82,9 +82,8 @@ describe("DateWidget", () => {
   it("shows a locale date when locked", () => {
     const onChange = vi.fn();
     render(<DateWidget def={dateDef()} value="2025-02-14" onChange={onChange} readOnly />);
-    // Locked dates render as text: no input, so nothing to disable.
-    expect(screen.getByLabelText("Day")).toHaveTextContent(/2025/);
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Day")).toHaveDisplayValue(/2025/);
+    expect(screen.getByLabelText("Day")).toHaveAttribute("readonly");
   });
 
   it("disables the picker and announces errors", () => {
@@ -164,7 +163,7 @@ describe("DateTimeWidget", () => {
   it("shows the same time where it cannot be changed", () => {
     const value = "2025-07-01T07:30:00+00:00";
     render(<DateTimeWidget def={at} value={value} onChange={vi.fn()} readOnly locale="en" />);
-    expect(screen.getByLabelText("At")).toHaveTextContent("07/01/2025, 09:30 AM");
+    expect(screen.getByLabelText("At")).toHaveValue("07/01/2025, 09:30 AM");
     expect(formatFieldValue(at, value, { locale: "en", yes: "", no: "" })).toBe(
       "07/01/2025, 09:30 AM",
     );

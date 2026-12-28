@@ -7,6 +7,7 @@ import {
   useSessionStore,
   type CompiledView,
   type Document,
+  type DocumentRights,
   type EntityMeta,
   type ListResponse,
 } from "@justerp/engine";
@@ -142,6 +143,26 @@ export function useDocument(entity: string, id: string | null) {
       if (id === null) throw new Error("useDocument requires an id");
       return getApi().getDocument(entity, id, { signal });
     },
+  });
+}
+
+/** How often an open form asks again for the rights that it did not get. */
+const RIGHTS_AGAIN_MS = 10_000;
+
+/**
+ * What the caller may do with this record. Only the server knows: a share or a
+ * record rule can change what the roles in the metadata allow. So without an
+ * answer nothing is assumed, and it is asked again until there is one.
+ */
+export function useDocumentRights(entity: string, id: string | null) {
+  const tenantId = useSessionStore((state) => state.tenantId);
+  return useQuery<DocumentRights>({
+    queryKey: resourceKeys.rights(entity, id ?? ""),
+    enabled: tenantId !== null && entity !== "" && id !== null,
+    refetchOnMount: REFETCH_ON_REVISIT,
+    refetchInterval: ({ state }) =>
+      state.status === "error" && state.data === undefined ? RIGHTS_AGAIN_MS : false,
+    queryFn: ({ signal }) => getApi().getDocumentRights(entity, id ?? "", { signal }),
   });
 }
 

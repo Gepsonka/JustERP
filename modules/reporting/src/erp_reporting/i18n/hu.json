@@ -134,5 +134,7 @@
   "reporting.files.missing": "Ez a jelentés vagy valami, amit megjelenít, már nem érhető el az Ön számára.",
   "reporting.files.too_long": "A jelentés elkészítése túl sokáig tartott. Szűkítse szűrővel, például rövidebb időszakra.",
   "reporting.files.failed": "A jelentés nem készült el. Próbálja újra, vagy ha ismét előfordul, forduljon egy adminisztrátorhoz.",
-  "reporting.error.no_fields": "Ebben a jelentésben nincsenek mezők. Nyissa meg, és válasszon legalább egyet."
+  "reporting.error.no_fields": "Ebben a jelentésben nincsenek mezők. Nyissa meg, és válasszon legalább egyet.",
+  "reporting.roles.Sales Manager": "Értékesítési vezető",
+  "reporting.roles.Sales User": "Értékesítő"
 }

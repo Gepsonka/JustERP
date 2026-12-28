@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildZodSchema } from "../src/schema.js";
+import { buildZodSchema, isEditable, withReadOnlyFields } from "../src/schema.js";
 import type { EntityMeta } from "../src/types.js";
 
 function metaWith(fields: EntityMeta["fields"]): EntityMeta {
@@ -212,5 +212,51 @@ describe("buildZodSchema", () => {
     // Wrong column types fail, and cleared optional columns read as null.
     expect(schema.safeParse({ items: [{ item_code: "WIDGET", qty: "two" }] }).success).toBe(false);
     expect(schema.safeParse({ items: [{ item_code: "WIDGET", qty: null }] }).success).toBe(true);
+  });
+});
+
+describe("withReadOnlyFields", () => {
+  const meta: EntityMeta = {
+    key: "test.Order",
+    module: "test",
+    table: "test.order",
+    label: "Order",
+    metadata_version: 1,
+    fields: [
+      { name: "rate", type: "decimal" },
+      {
+        name: "lines",
+        type: "table",
+        options: {
+          fields: [
+            { name: "item", type: "data" },
+            { name: "rate", type: "decimal" },
+          ],
+        },
+      },
+    ],
+    views: {},
+  };
+  const openFields = (changed: EntityMeta): string[] =>
+    changed.fields.flatMap((field) => [
+      ...(isEditable(field) ? [field.name] : []),
+      ...(field.options?.fields ?? [])
+        .filter(isEditable)
+        .map((column) => `${field.name}.${column.name}`),
+    ]);
+
+  it("closes a field, and a column without the field of the same name", () => {
+    expect(withReadOnlyFields(meta, [])).toBe(meta);
+    expect(openFields(withReadOnlyFields(meta, ["rate"]))).toEqual([
+      "lines",
+      "lines.item",
+      "lines.rate",
+    ]);
+    expect(openFields(withReadOnlyFields(meta, ["lines.rate"]))).toEqual([
+      "rate",
+      "lines",
+      "lines.item",
+    ]);
+    expect(openFields(meta)).toHaveLength(4);
   });
 });

@@ -31,6 +31,18 @@ const LINES: FieldDef = {
   options: { fields: COLUMNS },
 };
 
+const WITH_DEFAULTS: FieldDef = {
+  ...LINES,
+  options: {
+    fields: COLUMNS.map((column) => ({
+      ...column,
+      ...(column.name === "qty" && { default: 1 }),
+      ...(column.name === "rate" && { default: 9, server_default: true }),
+      ...(column.name === "amount" && { default: 0 }),
+    })),
+  },
+};
+
 const VIEW: LayoutNode[] = ["item", "qty", "rate", "amount"].map((field) => ({
   column: { id: `c_${field}`, field },
 }));
@@ -127,6 +139,26 @@ describe("entering rows with the keyboard", () => {
     await user.clear(cell("Quantity", 1));
     expect(rows()).toEqual([]);
     expect(cell("Quantity", 1)).toHaveFocus();
+  });
+
+  it("shows in a new row what the server would fill in, and saves it with what is typed", async () => {
+    const { user, onRows, rows } = setup([], { def: WITH_DEFAULTS, viewColumns: [] });
+    expect(cell("Quantity", 1)).toHaveValue("1");
+    // The server knows better: it is not a suggestion.
+    expect(cell("Rate", 1)).toHaveValue("");
+    await user.type(cell("Remark", 1), "x");
+    expect(rows()).toEqual([{ qty: 1, remark: "x" }]);
+    await user.clear(cell("Remark", 1));
+    expect(rows()).toEqual([]);
+
+    // Typing the same again changes nothing; another value or none makes a row.
+    onRows.mockClear();
+    await user.clear(cell("Quantity", 1));
+    expect(rows()).toEqual([{ qty: null }]);
+    await user.type(cell("Quantity", 1), "1");
+    expect(rows()).toEqual([]);
+    await user.type(cell("Quantity", 1), "2");
+    expect(rows()).toEqual([{ qty: "12" }]);
   });
 
   it("goes down a row with Enter, up with Shift+Enter, and starts one row only", async () => {

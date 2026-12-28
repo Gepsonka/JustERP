@@ -215,6 +215,27 @@ describe("<ListView> on a phone", () => {
     );
   });
 
+  it("names the workflow state in the user's language", async () => {
+    const workflow = {
+      workflow: "W",
+      state_field: "workflow_state",
+      initial_state: "Rejected",
+      states: [{ name: "Rejected", label: "Elutasítva", docstatus: 0 }],
+      transitions: [],
+    } as unknown as WorkflowDefinition;
+    server.use(
+      ...fakeBackend(ORDER, {
+        meta: { ...orderMeta, workflow },
+        records: [{ ...orderRecords[0], workflow_state: "Rejected" }],
+      }),
+    );
+    renderWithProviders(<ListView entity={ORDER} />, { language: "hu" });
+
+    await screen.findByRole("link", { name: /ORD-0001/ });
+    expect(within(card(/ORD-0001/)).getByText("Elutasítva")).toBeInTheDocument();
+    expect(screen.queryByText("Rejected")).not.toBeInTheDocument();
+  });
+
   it("folds and counts the subtree filter of a tree", async () => {
     server.use(
       ...fakeBackend(ORDER, {

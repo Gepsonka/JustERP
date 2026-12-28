@@ -733,6 +733,20 @@
         "additionalProperties": false,
         "description": "The compiled document served by ``GET /api/v1/meta/{entity}`` (§7.5).",
         "properties": {
+          "caller_read_only_fields": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Caller Read Only Fields"
+          },
           "caller_rights": {
             "anyOf": [
               {
@@ -1745,6 +1759,28 @@
           "target"
         ],
         "title": "DisableResultOut",
+        "type": "object"
+      },
+      "DocumentRights": {
+        "description": "What the caller may do with one document.",
+        "properties": {
+          "read_only_fields": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Read Only Fields",
+            "type": "array"
+          },
+          "write": {
+            "title": "Write",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "write",
+          "read_only_fields"
+        ],
+        "title": "DocumentRights",
         "type": "object"
       },
       "DraftHintsResponse": {
@@ -14664,7 +14700,7 @@
     },
     "/api/v1/meta/strings": {
       "get": {
-        "description": "Merged ``string_override`` values keyed by catalog key or metadata path for the requested language (requested, then base language). The web app layers these over the static catalogs so a tenant admin can override any string for their tenant only.",
+        "description": "Merged ``string_override`` values keyed by catalog key or metadata path for the requested language (requested, then base language). The web app layers these over the static catalogs so a tenant admin can override any string for their tenant only. ``roles.<name>`` names the roles that the tenant's modules bring.",
         "operationId": "read_strings_api_v1_meta_strings_get",
         "parameters": [
           {
@@ -14714,7 +14750,7 @@
             "HTTPBearer": []
           }
         ],
-        "summary": "Show the tenant's string overrides for one language",
+        "summary": "Show the tenant's own texts for one language",
         "tags": [
           "meta"
         ]
@@ -20889,6 +20925,66 @@
           }
         ],
         "summary": "List Resource Mentionable",
+        "tags": [
+          "resource"
+        ]
+      }
+    },
+    "/api/v1/resource/{entity}/{document_id}/rights": {
+      "get": {
+        "description": "Whether the caller may change this document, and which fields not (issue #538).\n\nThe API answers as the document's PATCH would: by roles, shares and record\nrules. The state of a document can forbid a change all the same.",
+        "operationId": "get_resource_rights_api_v1_resource__entity___document_id__rights_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "entity",
+            "required": true,
+            "schema": {
+              "title": "Entity",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "document_id",
+            "required": true,
+            "schema": {
+              "title": "Document Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentRights"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "404": {
+            "description": "Unknown entity or document"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Resource Rights",
         "tags": [
           "resource"
         ]

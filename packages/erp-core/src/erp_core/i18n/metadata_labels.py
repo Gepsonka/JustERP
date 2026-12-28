@@ -11,7 +11,7 @@ responses carry a per-language ETag suffix instead.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from typing import Any, override
 
@@ -31,9 +31,11 @@ __all__ = [
     "label_path_for_help",
     "label_path_for_option",
     "label_path_for_view_node",
+    "label_path_for_workflow",
     "localize_compiled_entity",
     "merge_overrides",
     "resolve_label",
+    "role_labels",
     "select_choices",
 ]
 
@@ -67,6 +69,11 @@ def label_path_for_help(entity_key: str, field_name: str) -> str:
     return f"{entity_key}.fields.{field_name}.help"
 
 
+def label_path_for_workflow(entity_key: str, part: str, name: str) -> str:
+    """Catalog key of a state or a step of the workflow (``part``: ``states``, ``actions``)."""
+    return f"{entity_key}.workflow.{part}.{name}"
+
+
 def label_catalogs(entity_key: str, language: str) -> list[dict[str, str]]:
     """Catalog dicts for metadata paths, in lookup order.
 
@@ -82,6 +89,24 @@ def label_catalogs(entity_key: str, language: str) -> list[dict[str, str]]:
             catalogs.append(load_module_catalog(module, tag) or {})
         catalogs.append(load_kernel_catalog(tag))
     return catalogs
+
+
+def role_labels(modules: Collection[str], language: str) -> dict[str, str]:
+    """The names of the roles that ``modules`` bring, as ``roles.<name>`` texts.
+
+    A role is known by its name alone and several modules may use the same
+    one, so each brings its text as ``<module>.roles.<name>``. One in a more
+    specific language wins. The kernel's own roles are in its catalog; a name
+    without a text stays as typed.
+    """
+    labels: dict[str, str] = {}
+    for tag in fallback_chain(language):
+        for module in sorted(modules):
+            prefix = f"{module}.roles."
+            for key, text in (load_module_catalog(module, tag) or {}).items():
+                if key.startswith(prefix):
+                    labels.setdefault(f"roles.{key.removeprefix(prefix)}", text)
+    return labels
 
 
 def merge_overrides(rows: list[dict[str, Any]], *, language: str) -> dict[str, str]:
@@ -190,7 +215,8 @@ def localize_compiled_entity(
     select option labels and view layout node labels resolve through
     :func:`resolve_label`; everything else passes through untouched. A select
     choice keeps its value and gains a label
-    (``{"value": ..., "label": ...}``) where the two differ. The input document
+    (``{"value": ..., "label": ...}``) where the two differ, and so do the
+    states and steps of the workflow, whose names are stored. The input document
     is never mutated, so the shared compiled cache stays language-neutral.
     """
     resolved_catalogs = catalogs if catalogs is not None else label_catalogs(entity_key, language)
@@ -231,13 +257,28 @@ def localize_compiled_entity(
             }
         fields.append(_localize_columns(item, language=language, overrides=overrides))
     localized["fields"] = fields
-    views = localized.get("views", {}) or {}
-    if isinstance(views, dict):
-        localized["views"] = {
-            view_type: _localize_view(view, entity_key, view_type, label)
-            for view_type, view in views.items()
-        }
+    localized["views"] = {
+        view_type: _localize_view(view, entity_key, view_type, label)
+        for view_type, view in (localized.get("views") or {}).items()
+    }
+    if isinstance(localized.get("workflow"), dict):
+        localized["workflow"] = _localize_workflow(localized["workflow"], entity_key, label)
     return localized
+
+
+def _localize_workflow(workflow: dict[str, Any], entity_key: str, label: Any) -> dict[str, Any]:
+    def labelled(part: str, items: Any) -> list[dict[str, Any]]:
+        named = []
+        for item in items or ():
+            text = label(label_path_for_workflow(entity_key, part, item["name"]), item["name"])
+            named.append(item if text == item["name"] else {**item, "label": text})
+        return named
+
+    return {
+        **workflow,
+        "states": labelled("states", workflow.get("states")),
+        "transitions": labelled("actions", workflow.get("transitions")),
+    }
 
 
 def _localize_columns(

@@ -27,8 +27,8 @@ from erp_core.metadata.compiler import (
     CompiledEntity,
     CompiledView,
     MetadataCompileError,
-    _child_column_defs,
-    _override_child_rows,
+    _in_file_order,
+    _row_columns,
     compile_entity_document,
     compute_etag,
     customization_fingerprint,
@@ -1107,28 +1107,46 @@ def test_child_columns_follow_the_entity_file() -> None:
     """Rows arrive by name; a person fills them in as the file lists them (#414)."""
     file_order = ("item", "qty", "rate", "amount")
     rows = [_field_row(name) for name in ("added_later", "amount", "item", "qty", "rate")]
+    entity = _entity_row(definition={"fields": [{"name": name} for name in file_order]})
 
-    columns = _child_column_defs(rows, {name: {"name": name} for name in file_order})
-
-    assert [column["name"] for column in columns] == [*file_order, "added_later"]
-
-
-def test_child_columns_carry_the_tenant_changes() -> None:
-    rows = [_field_row("qty", fieldtype="int"), _field_row("kind", default_val='"Sale"')]
-    changes = [
-        {"kind": "property_override", "payload": {"field": name, "property": prop, "value": value}}
-        for name, prop, value in (
-            ("qty", "required", True),
-            ("qty", "label", "Pieces"),
-            ("kind", "default", "Return"),
-        )
+    assert [row["fieldname"] for row in _in_file_order(entity, rows)] == [
+        *file_order,
+        "added_later",
     ]
 
-    qty, kind = _child_column_defs(_override_child_rows(rows, changes, entity_key="t.Line"), {})
 
-    assert (qty["required"], qty["label"]) == (True, "Pieces")
+def test_row_columns_carry_module_patches_and_tenant_changes() -> None:
+    """The write path checks a row against the same compiled entity (#538)."""
+    patch = {
+        "id": "1",
+        "module": "extra",
+        "payload": {
+            "add_fields": [{"name": "lot", "type": "data", "label": "Lot", "default": "A"}],
+            "modify_fields": [{"name": "qty", "label": "Pieces", "required": True}],
+        },
+    }
+    changes = [
+        {"kind": "property_override", "payload": {"field": name, "property": prop, "value": value}}
+        for name, prop, value in (("kind", "default", "Return"), ("lot", "required", True))
+    ]
+    document = _compile(
+        entity=_entity_row(is_child=True),
+        fields=[_field_row("qty", fieldtype="int"), _field_row("kind", default_val='"Sale"')],
+        entity_patches=[patch],
+        customizations=changes,
+    )
+
+    qty, kind, lot = _row_columns(document)
+
+    assert qty == {
+        "name": "qty",
+        "type": "int",
+        "label": "Pieces",
+        "required": True,
+        "read_only": False,
+    }
     assert (kind["required"], kind["default"]) == (False, "Return")
-    assert _override_child_rows(rows, [], entity_key="t.Line") == rows
+    assert (lot["required"], lot["default"]) == (True, "A")
 
 
 def test_a_module_patch_cannot_put_files_in_rows() -> None:
