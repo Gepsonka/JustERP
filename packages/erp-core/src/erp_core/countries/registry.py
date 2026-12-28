@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import re
+from collections.abc import Mapping
 from typing import Any, Final
 from uuid import UUID
 
@@ -31,6 +32,7 @@ __all__ = [
     "country_pack_feature",
     "country_pack_for_tenant",
     "country_pack_service_name",
+    "document_language",
     "first_company_locale",
     "registered_country_packs",
     "resolve_country_pack",
@@ -106,6 +108,20 @@ async def first_company_locale(
     country = normalize_country_code(str(row["country"])) if row["country"] else None
     language = str(row["language"]) if row["language"] else None
     return country or None, language
+
+
+async def document_language(
+    connection: Any, *, tenant_id: UUID, document: Mapping[str, Any]
+) -> str:
+    """The language a document is written in: its own, else the company's, else the tenant's."""
+    own = document.get("language")
+    if isinstance(own, str) and own.strip():
+        return own.strip()
+    _country, company = await first_company_locale(connection, tenant_id=tenant_id)
+    tenant = await connection.fetchval(
+        "SELECT default_language FROM core.tenant WHERE id = $1", tenant_id
+    )
+    return str(company or tenant or "en")
 
 
 async def country_pack_for_tenant(

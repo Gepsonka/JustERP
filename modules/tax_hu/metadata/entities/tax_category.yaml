@@ -31,7 +31,10 @@ fields:
   - name: exemption_reason
     type: data
     label: Exemption reason
-    description: Stored on the tax line (for example Tárgyi adómentes / AAM)
+    options:
+      {
+        help: "Printed on the invoice as written here. Leave empty on a seeded category for the standard text in the language of the invoice",
+      }
 
   - name: active
     type: check
