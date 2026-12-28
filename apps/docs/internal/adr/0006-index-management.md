@@ -487,37 +487,38 @@ the same in each of them. `erp_api.resource.parts` decides on the parts:
   rule stays whole, and only the filter can divide the list.
 
 A company with few records gets no rule of its own. Whether a table is small is
-only known after asking Postgres, and that question is half of what parts cost there.
+only known after asking Postgres, and that question is a good part of what parts cost there.
 Without a rule, tests and small installations also run the same query as large ones.
 
 First page of 20, pages of 8 kB and time in Postgres to plan and run it, in the
 bench's data (1,000,000 customers, 400,000 of them in this tenant; the owner and
 the status Inactive are those of the 1% unchanged for longest):
 
-| List                                        | Before           | After        |
-| ------------------------------------------- | ---------------- | ------------ |
-| Own, 1% and old, or 30 shared               | 216,334 / 165 ms | 10 / 0.3 ms  |
-| the page after it                           | 188,008 / 193 ms | 20 / 0.4 ms  |
-| Own, 1% and old, or 450 shared              | 21,968 / 17 ms   | 239 / 2.1 ms |
-| Own, 5%, or 30 shared                       | 404 / 0.5 ms     | 30 / 0.3 ms  |
-| Own, none, or 30 shared                     | 8 / 0.3 ms       | 9 / 0.3 ms   |
-| Status Inactive or Blocked (Blocked: none)  | 399,601 / 371 ms | 27 / 0.2 ms  |
-| Status Active (98%) or Inactive             | 25 / 0.2 ms      | 28 / 0.2 ms  |
-| Status neither Active nor Lead              | 399,601 / 345 ms | 39 / 0.3 ms  |
-| Status not Active                           | 1,919 / 1.7 ms   | 63 / 0.9 ms  |
-| Status not Lead                             | 25 / 0.1 ms      | 63 / 0.3 ms  |
-| 20 owners with 5% each                      | 26 / 0.1 ms      | 100 / 1.7 ms |
-| 20 owners, 19 of them without a customer    | 399,601 / 311 ms | 81 / 1.6 ms  |
-| 50 owners, if it were divided               | 24 / 0.2 ms      | 191 / 6.4 ms |
-| 200 owners, if it were divided              | 24 / 0.2 ms      | 641 / 37 ms  |
-| Tenant with 300 customers: own or 30 shared | 127 / 0.2 ms     | 25 / 0.3 ms  |
-| Tenant with 300 customers: 20 owners        | 23 / 0.1 ms      | 962 / 1.8 ms |
+| List                                         | Before           | After          |
+| -------------------------------------------- | ---------------- | -------------- |
+| Own, 1% and old, or 30 shared                | 216,334 / 165 ms | 10 / 0.3 ms    |
+| the page after it                            | 188,008 / 193 ms | 20 / 0.4 ms    |
+| Own, 1% and old, or 450 shared               | 21,968 / 17 ms   | 239 / 2.1 ms   |
+| Own, 1% and old, or 450 shared; two statuses | 3,558 / 8.8 ms   | 4,238 / 5.5 ms |
+| Own, 5%, or 30 shared                        | 404 / 0.5 ms     | 30 / 0.3 ms    |
+| Own, none, or 30 shared                      | 8 / 0.3 ms       | 9 / 0.3 ms     |
+| Status Inactive or Blocked (Blocked: none)   | 399,601 / 371 ms | 27 / 0.2 ms    |
+| Status Active (98%) or Inactive              | 25 / 0.2 ms      | 28 / 0.2 ms    |
+| Status neither Active nor Lead               | 399,601 / 345 ms | 39 / 0.3 ms    |
+| Status not Active                            | 1,919 / 1.7 ms   | 63 / 0.9 ms    |
+| Status not Lead                              | 25 / 0.1 ms      | 63 / 0.3 ms    |
+| 20 owners with 5% each                       | 26 / 0.1 ms      | 100 / 1.7 ms   |
+| 20 owners, 19 of them without a customer     | 399,601 / 311 ms | 81 / 1.6 ms    |
+| 50 owners, if it were divided                | 24 / 0.2 ms      | 191 / 6.4 ms   |
+| 200 owners, if it were divided               | 24 / 0.2 ms      | 641 / 37 ms    |
+| Tenant with 300 customers: own or 30 shared  | 127 / 0.2 ms     | 25 / 0.3 ms    |
+| Tenant with 300 customers: 20 owners         | 23 / 0.1 ms      | 962 / 1.8 ms   |
 
-The question for the indexes adds about 0.7 ms to a list that divides, and to no
-other. So a list that was fast before takes one to four milliseconds longer, and one
-that read the whole tenant takes a few instead of hundreds. The limit of 20 is
-where planning alone reaches a millisecond or two; it grows faster than the number of
-parts.
+The question for the indexes adds about 0.7 ms to a list with several values, "is
+not" or shares, and to no other. So such a list that was fast before takes about two
+milliseconds longer, with 20 parts about five, and one that read the whole tenant
+takes a few instead of hundreds. The limit of 20 is where planning alone reaches a
+millisecond or two; it grows faster than the number of parts.
 
 Two things that Postgres does and the query avoids:
 
@@ -529,7 +530,8 @@ Two things that Postgres does and the query avoids:
   transaction of such a list.
 
 Two conditions on different columns still share one index: own documents with a
-rare status read all documents of the owner or of the status, whichever is fewer.
+rare status read all documents of the owner or of the status, whichever is fewer
+(4,238 pages in the table above).
 
 `apps/api/tests/test_list_parts.py` compares the divided list with the undivided one, page
 by page, for people with every kind of access and random documents;
