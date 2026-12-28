@@ -433,6 +433,7 @@ async def anna(world: World) -> UUID:
         ("Over 1250", NEW, False),
         ("Kovács", NEW, True),
         ("Annual contracts", NEW, True),
+        ("Blue ones", NEW, True),
         ("Planned", NEW, True),
         ("Top 5 people of 1990", NEW, True),
         ("Example customers", NEW, True),

@@ -106,6 +106,11 @@ def test_migrations_and_modules_run_db() -> None:
     assert "mcp" in run("modules/crm/backend/src/erp_crm/definitions/customer.py")
 
 
+def test_the_recorded_answers_of_the_api_run_db() -> None:
+    assert {"db", "web"} <= run("apps/web/src/test/serverAnswers.json")
+    assert "db" not in run("apps/web/src/test/writeBackend.ts")
+
+
 def test_the_mcp_server_runs_db() -> None:
     # Its document tools are tested against the real API and database.
     assert {"mcp", "db"} <= run("apps/mcp/src/erp_mcp/api.py")

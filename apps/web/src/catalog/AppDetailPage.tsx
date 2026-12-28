@@ -33,7 +33,7 @@ import { useModuleDetail } from "./useModules.js";
  * on a direct call (403).
  */
 export function AppDetailPage(): JSX.Element {
-  const { t } = useI18n();
+  const { t, roleLabel } = useI18n();
   const { name = "" } = useParams();
   const detail = useModuleDetail(name);
   const isAdmin = useIsTenantAdmin();
@@ -228,7 +228,7 @@ export function AppDetailPage(): JSX.Element {
                   <h3 className="text-sm font-medium">{t("catalog.detail.roles")}</h3>
                   <ul className="mt-1 list-disc space-y-1 pl-5 text-sm">
                     {module.provides_roles.map((role) => (
-                      <li key={role}>{role}</li>
+                      <li key={role}>{roleLabel(role)}</li>
                     ))}
                   </ul>
                 </div>

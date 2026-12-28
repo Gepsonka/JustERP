@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import json
-from collections.abc import Mapping, Sequence
+from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Final
 from uuid import UUID
@@ -11,6 +11,7 @@ from uuid import UUID
 from erp_core import errors
 from erp_core.controllers import Controller
 from erp_core.data import Table, insert, insert_many
+from erp_core.db import EngineTransaction
 from erp_core.deps import CurrentContext, TransactionContext
 from erp_core.engine import EngineHandle
 from erp_core.filters import compile_filter, compile_to_sql
@@ -19,6 +20,7 @@ from erp_core.metadata.compiler import CompiledEntity, get_compiled_entity
 from erp_core.outbox import publish_outbox
 from erp_core.permissions import (
     PermissionBundle,
+    PermissionStore,
     UserPermissionRow,
     can,
     forbidden,
@@ -31,6 +33,7 @@ from erp_core.permissions import (
     share_grants,
     user_permission_defaults,
     user_permission_filter,
+    writable_fields,
 )
 from erp_core.registries import EngineRegistries
 from erp_core.store import entity_write_table
@@ -569,6 +572,116 @@ async def share_field_union(
     ):
         return level0_field_names(compiled)
     return set()
+
+
+async def writable_names(
+    engine: EngineHandle,
+    grants: PermissionBundle,
+    compiled: CompiledEntity,
+    document_id: UUID,
+) -> set[str]:
+    """Fields the caller may write on one document, by their level.
+
+    A write share on the document opens its level-0 fields (slice 1).
+    """
+    by_role = writable_fields(
+        grants, roles=engine.roles, entity_key=compiled.key, fields=_field_levels(compiled)
+    )
+    return set(by_role) | await share_field_union(
+        engine,
+        entity_key=compiled.key,
+        compiled=compiled,
+        right="write",
+        document_id=document_id,
+    )
+
+
+def row_writable_names(
+    child: CompiledEntity, grants: PermissionBundle, *, roles: Sequence[str], shared: bool
+) -> set[str]:
+    """Columns the caller may write in the rows of a document they may write.
+
+    Row columns keep the levels of the child type. ``shared`` says that a share
+    lets the caller write the document: its rows' base fields come with it.
+    """
+    names = set(
+        writable_fields(grants, roles=roles, entity_key=child.key, fields=_field_levels(child))
+    )
+    return names | level0_field_names(child) if shared else names
+
+
+def row_readable_names(
+    child: CompiledEntity, grants: PermissionBundle, *, roles: Sequence[str]
+) -> set[str]:
+    """Columns the caller may see in the rows of a document they may read.
+
+    The base columns come with the document: a share can open them, too.
+    """
+    names = readable_fields(grants, roles=roles, entity_key=child.key, fields=_field_levels(child))
+    return set(names) | level0_field_names(child)
+
+
+async def hidden_columns(
+    tx: EngineTransaction,
+    permissions: PermissionStore,
+    *,
+    roles: Sequence[str],
+    compiled: CompiledEntity,
+) -> dict[str, set[str]]:
+    """The columns above the caller's level, for each table field that has some."""
+    hidden: dict[str, set[str]] = {}
+    for item in compiled.fields:
+        if item.type != "table" or item.target is None:
+            continue
+        child, _ = await get_compiled_entity(tx, tenant_id=tx.tenant_id, entity_key=item.target)
+        grants = await permissions.for_entity(
+            tx.connection, tenant_id=tx.tenant_id, entity_key=item.target
+        )
+        shown = row_readable_names(child, grants, roles=roles)
+        if names := {column.name for column in child.fields} - shown:
+            hidden[item.name] = names
+    return hidden
+
+
+async def read_only_names(
+    tx: EngineTransaction,
+    permissions: PermissionStore,
+    *,
+    roles: Sequence[str],
+    compiled: CompiledEntity,
+    readable: Collection[str],
+    writable: Collection[str],
+    shared: bool = False,
+) -> list[str]:
+    """Fields the caller reads but may not write; a column of a table as ``lines.rate``.
+
+    A form needs these to agree with the write path. What the metadata itself
+    calls read-only is left out.
+    """
+    names: list[str] = []
+    for item in compiled.fields:
+        if item.name not in readable or item.read_only or item.type == "computed":
+            continue
+        if item.name not in writable:
+            names.append(item.name)
+            continue
+        if item.type != "table" or item.target is None:
+            continue
+        child, _ = await get_compiled_entity(tx, tenant_id=tx.tenant_id, entity_key=item.target)
+        grants = await permissions.for_entity(
+            tx.connection, tenant_id=tx.tenant_id, entity_key=item.target
+        )
+        columns = row_writable_names(child, grants, roles=roles, shared=shared)
+        if columns:
+            shown = row_readable_names(child, grants, roles=roles) - columns
+            names += [
+                f"{item.name}.{column.name}"
+                for column in child.fields
+                if column.name in shown and not column.read_only
+            ]
+        else:
+            names.append(item.name)
+    return names
 
 
 def _shared_by(spec: WriteSpec) -> str:

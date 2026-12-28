@@ -32,7 +32,7 @@ from erp_core.db import CheckedConnection, EngineConnection
 from erp_core.sdk import EngineHandle
 from erp_core.storage import attachment_key
 
-from erp_compliance import limits
+from erp_compliance import copies, limits
 from erp_compliance import tables as compliance_tables
 
 __all__ = [
@@ -440,17 +440,17 @@ async def child_row_ids(
     table: str,
     parent_ids: list[UUID],
     parent_field: str,
-) -> list[UUID]:
-    """The rows of one table of several documents."""
+) -> dict[UUID, UUID]:
+    """The rows of one table of several documents, each with its document; deleted ones too."""
     rows = await connection.fetch(
-        "SELECT id FROM " + qi(schema) + "." + qi(table) + " WHERE tenant_id = $1"
-        " AND parent_id = ANY($2::uuid[]) AND parent_field = $3 AND deleted_at IS NULL"
+        "SELECT id, parent_id FROM " + qi(schema) + "." + qi(table) + " WHERE tenant_id = $1"
+        " AND parent_id = ANY($2::uuid[]) AND parent_field = $3"
         " ORDER BY parent_id, idx, id",
         tenant_id,
         parent_ids,
         parent_field,
     )
-    return [row["id"] for row in rows]
+    return {row["id"]: row["parent_id"] for row in rows}
 
 
 async def link_targets(engine: EngineHandle, entity_key: str) -> list[LinkTarget]:
@@ -485,6 +485,11 @@ async def link_targets(engine: EngineHandle, entity_key: str) -> list[LinkTarget
             if field.type == "link" and field.target == entity_key:
                 targets.append(LinkTarget(entity=key, field=field.name))
             # dynamic_link is excluded (see docstring).
+    # Copies of the record that a module keeps without a link.
+    targets += [
+        LinkTarget(entity=entity, field=field)
+        for entity, field in await copies.copy_links(engine, entity_key)
+    ]
     targets.sort(key=lambda item: (item.entity, item.field))
     return targets
 

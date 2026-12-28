@@ -146,8 +146,9 @@ paths = [
 [scopes.bench]
 kind = "python"
 # Scratch-database benchmarks (issue #14); the benchmark run itself is
-# never CI, only these unit tests. The one database test (the index
-# experiment still runs on a few rows) is in the kernel shard below.
+# never CI, only these unit tests. The database tests (the index
+# experiment still runs on a few rows, the lists of old documents read few
+# pages) are in the kernel shard below.
 paths = ["tools/bench/**"]
 deps = ["erp-core", "api"]
 src = "tools/bench"
@@ -278,7 +279,9 @@ paths = ["apps/docs/**", "ARCHITECTURE.md", "README.md", "skills/**", "pnpm-lock
 [scopes.db]
 kind = "db"
 # Platform migrations and pgTAP tests; module migrations are added by discovery.
-paths = ["db/**"]
+# The recorded answers of the API that the form's tests use are compared with the
+# real ones here (apps/api/tests/test_form_answers.py).
+paths = ["db/**", "apps/web/src/test/serverAnswers.json"]
 # The scope also runs the Python database tests (`[db_tests]` below), so engine
 # and API changes retest it; erp-cli owns `erp modules install` used there,
 # and the MCP server's document tools are tested against the real API.

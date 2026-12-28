@@ -82,16 +82,26 @@ def _in_path(records: str | Mapping[str, str], path: Mapping[str, Any]) -> str |
     return {name: entity.format_map(path) for name, entity in records.items()}
 
 
+def _holds_a_record(value: Any) -> bool:
+    if isinstance(value, list):
+        return any(_holds_a_record(item) for item in value)
+    return isinstance(value, dict) and "id" in value
+
+
 def _check_names(records: str | Mapping[str, str], body: Any) -> None:
-    """Refuse an answer with a record that ``records`` does not name: nobody would check it."""
+    """Refuse an answer with a record that ``records`` does not name: nobody would check it.
+
+    A name stands for one record, so records in a list are refused as well.
+    """
     if isinstance(records, str):
         return
-    unnamed = [
+    unchecked = [
         name
         for name, value in body.items()
-        if name not in records and (name == "id" or (isinstance(value, dict) and "id" in value))
+        if (name == "id" or _holds_a_record(value))
+        and (name not in records or isinstance(value, list))
     ]
-    if unnamed or records.keys() - body.keys():
+    if unchecked or records.keys() - body.keys():
         raise TypeError(f"repeat_safe names {sorted(records)}, the answer holds {sorted(body)}")
 
 
@@ -108,7 +118,8 @@ def repeat_safe[**P, T](
 
     ``records`` says which records the answer holds: the entity for each name
     in it, or one entity if the answer is itself a record. ``"{kind}"`` stands
-    for the entity in the path parameter ``kind``. A repeated request gets them
+    for the entity in the path parameter ``kind``. An answer with another record,
+    or with records in a list, is a ``TypeError``. A repeated request gets them
     as a read would show them now, and a 403 or 404 where a read is refused.
 
     With an ``Idempotency-Key`` header the route takes effect once, by the

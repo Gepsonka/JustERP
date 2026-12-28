@@ -138,7 +138,7 @@ export function UserDetailPage(): JSX.Element {
 }
 
 function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => void }): JSX.Element {
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const errorMessage = useErrorMessage();
   const assignablesQuery = useQuery({
     queryKey: ["assignables"],
@@ -214,16 +214,18 @@ function EditMemberCard({ user, onSaved }: { user: TenantUser; onSaved: () => vo
                         : current.filter((item) => item !== role.id),
                     )
                   }
-                  aria-label={role.name}
+                  aria-label={roleLabel(role.name)}
                 />
-                {role.name}
+                {roleLabel(role.name)}
               </label>
             ))}
           </fieldset>
           <p className="text-sm text-muted-foreground">
             {t("users.detail.effective", {
               roles:
-                user.roles.length > 0 ? formatList(user.roles, language) : t("users.detail.none"),
+                user.roles.length > 0
+                  ? formatList(user.roles.map(roleLabel), language)
+                  : t("users.detail.none"),
               profiles:
                 [...user.role_profiles, ...user.module_profiles].length > 0
                   ? formatList([...user.role_profiles, ...user.module_profiles], language)

@@ -250,7 +250,7 @@ function InvitationItem({
   invitation: PendingInvitation;
   onAccepted: () => void;
 }): JSX.Element {
-  const { t, language } = useI18n();
+  const { t, language, roleLabel } = useI18n();
   const errorMessage = useErrorMessage();
   const accept = useMutation({
     mutationFn: () => getApi().acceptInvitation(invitation.invitation_id),
@@ -268,7 +268,7 @@ function InvitationItem({
           <CardDescription>
             {t("users.accept.roles", {
               roles: invitation.roles.length
-                ? formatList(invitation.roles, language)
+                ? formatList(invitation.roles.map(roleLabel), language)
                 : t("users.accept.roles_none"),
             })}
             {invitation.role_profile_name !== null

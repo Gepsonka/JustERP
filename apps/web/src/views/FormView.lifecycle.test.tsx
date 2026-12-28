@@ -561,9 +561,9 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await screen.findByTitle("Document state: Submitted");
-    expect(screen.getByRole("textbox", { name: "Customer name" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Phone" })).toBeEnabled();
-    expect(screen.getByRole("textbox", { name: "Notes" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Customer name" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "Phone" })).not.toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "Notes" })).toHaveAttribute("readonly");
     expect(screen.getAllByText(/only fields the metadata allows to change/).length).toBeGreaterThan(
       0,
     );
@@ -590,8 +590,8 @@ describe("<FormView> document lifecycle", () => {
     renderForm("rec-1");
 
     await screen.findByTitle("Document state: Cancelled");
-    expect(screen.getByRole("textbox", { name: "Customer name" })).toBeDisabled();
-    expect(screen.getByRole("textbox", { name: "Phone" })).toBeDisabled();
+    expect(screen.getByRole("textbox", { name: "Customer name" })).toHaveAttribute("readonly");
+    expect(screen.getByRole("textbox", { name: "Phone" })).toHaveAttribute("readonly");
     expect(screen.getByRole("button", { name: "Save" })).toBeDisabled();
     expect(screen.getAllByText(/this document is read-only/).length).toBeGreaterThan(0);
   });

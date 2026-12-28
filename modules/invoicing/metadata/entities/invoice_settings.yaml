@@ -54,3 +54,15 @@ fields:
     target: accounting.Account
     label: Tax receivable account
     description: Debited by purchase invoice taxes; falls back to the first asset tax leaf
+
+  - name: retention_years
+    type: int
+    label: Years to keep issued invoices
+    default: 10
+    description: >-
+      How long the law makes you keep them, counted from the end of the year of the posting
+      date. Anonymizing a customer or supplier leaves issued invoices as they are until then
+
+checks:
+  - name: ck_invoice_settings_retention_years
+    expression: retention_years BETWEEN 1 AND 100

@@ -17,6 +17,7 @@
  * Playwright object.
  */
 import { expect, test as base, type Page } from "@playwright/test";
+import { stubRecordRights } from "./fixtures.js";
 
 async function guardUnmockedApi(page: Page, unmocked: string[]): Promise<void> {
   await page.route("**/api/v1/**", async (route) => {
@@ -112,6 +113,7 @@ export const test = base.extend<{ unmockedApi: string[] }>({
       const unmocked: string[] = [];
       await guardUnmockedApi(page, unmocked);
       await noPrintFormats(page);
+      await stubRecordRights(page);
       await noDocumentHints(page);
       await noReportingCard(page);
       await guardRealtime(page);

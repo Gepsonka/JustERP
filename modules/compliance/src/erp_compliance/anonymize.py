@@ -28,6 +28,13 @@ And so do the other copies of the records: events, the errors of their handlers,
 webhook deliveries, notifications and emails
 (:mod:`erp_core.kernel.record_copies`), prints that wait, and saved list filters
 that lead to the person (:mod:`erp_compliance.saved_filters`; issue #568).
+This includes the copies of records that are kept, see below.
+
+Records that the company must keep as they were issued, such as invoices, stay
+until their time is over (:mod:`erp_compliance.copies`, issue #527). So do their
+files, and in their history the values that they still show; any other personal
+value goes from it. The preview and the result name them. :mod:`erp_compliance.kept`
+erases them later.
 
 Immutability (section 19): submitted documents and ledger entries are
 protected by the kernel's lifecycle write hooks; the anonymization path
@@ -82,21 +89,23 @@ from erp_core.sdk import (
 )
 from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
-from erp_compliance import common, limits
+from erp_compliance import common, copies, limits, linked, rows
 from erp_compliance import tables as compliance_tables
 from erp_compliance.saved_filters import delete_filters, filters_about
 
 __all__ = [
+    "FORGET_FILES",
     "REDACTED_TEXT",
     "AnonymizationCancelled",
     "build_preview",
+    "erase",
     "execute_run",
     "files_left",
     "placeholder_for",
 ]
 
 #: Modules that keep files of records, with the feature that deletes them.
-_FORGET_FILES: Final = {
+FORGET_FILES: Final = {
     "import_export": "import_export.forget_files",
     "reporting": "reporting.forget_files",
 }
@@ -341,49 +350,16 @@ async def _resolve_ids(
     ``entity``: every record of one entity, optionally narrowed by a filter
     DSL string (enumerated through the list endpoint, so record rules
     apply). ``subject``: the document plus the records that link to it (one
-    hop through the compiled metadata link graph). Each document brings the
-    rows of all its tables (issue #599). Soft-deleted records are out of
-    scope and documented as such.
+    hop through the compiled metadata link graph), deleted ones too: they, or
+    at least their history, still hold the values. Otherwise deleted records
+    are out of scope and documented as such. Each document brings the rows of
+    all its tables (issue #599).
 
     Returns ``(resolved, skipped_entities)``: per-entity id lists plus
     the linked entities the caller may not read (left out, never failed).
     """
     documents, skipped = await _resolve_documents(engine, scope)
-    resolved = {entity_key: list(ids) for entity_key, ids in documents.items()}
-    for entity_key, ids in documents.items():
-        for child_key, rows in (await _rows_of(engine, entity_key, ids)).items():
-            known = set(resolved.setdefault(child_key, []))
-            resolved[child_key].extend(row for row in rows if row not in known)
-    return resolved, skipped
-
-
-async def _rows_of(
-    engine: common.EngineHandle, entity_key: str, ids: list[UUID]
-) -> dict[str, list[UUID]]:
-    """The rows in the tables of the documents ``ids``, by the entity of the rows."""
-    found: dict[str, list[UUID]] = {}
-    for field_name, child_key in await _tables_of(engine, entity_key):
-        schema, _, table = (await _compiled(engine, child_key)).table.partition(".")
-        for start in range(0, len(ids), limits.SCOPE_PAGE_ROWS):
-            rows = await common.child_row_ids(
-                engine.tx.connection,
-                engine.tenant_id,
-                schema=schema,
-                table=table,
-                parent_ids=ids[start : start + limits.SCOPE_PAGE_ROWS],
-                parent_field=field_name,
-            )
-            if rows:
-                found.setdefault(child_key, []).extend(rows)
-    return found
-
-
-async def _tables_of(engine: common.EngineHandle, entity_key: str) -> list[tuple[str, str]]:
-    """The table fields of an entity, each with the entity of its rows."""
-    from erp_core.metadata.compiler import sql_column_map
-
-    children = sql_column_map(await _compiled(engine, entity_key))["children"]
-    return [(str(field), str(child)) for field, child in children.items()]
+    return await rows.with_rows(engine, documents), skipped
 
 
 async def _resolve_documents(
@@ -448,8 +424,12 @@ async def _resolve_documents(
             except (errors.NotFound, errors.PermissionDenied):
                 skipped.append(target.entity)
                 continue
+            linked_ids += await linked.deleted_rows(engine, target, document_id)
             if linked_ids:
-                resolved.setdefault(target.entity, []).extend(linked_ids)
+                # A record can name the document in more than one field.
+                resolved[target.entity] = list(
+                    dict.fromkeys(resolved.get(target.entity, []) + linked_ids)
+                )
         return resolved, skipped
     raise errors.ValidationError(
         "Invalid anonymization scope kind " + repr(kind),
@@ -601,8 +581,11 @@ async def _count_preview(
     fingerprints: dict[str, Any] = {}
     max_created: dict[str, str] = {}
     total = 0
+    kept_by_entity = await copies.kept_records(engine, resolved)
+    stays_by_entity = await copies.with_rows(engine, kept_by_entity)
     for entity_key in sorted(resolved):
         ids = resolved[entity_key]
+        kept, stays = kept_by_entity.get(entity_key, {}), stays_by_entity.get(entity_key, {})
         ids_by_entity[entity_key] = sorted(str(item) for item in ids)
         personals = await _personals(engine, entity_key)
         table_max = await connection.fetchval(
@@ -644,17 +627,19 @@ async def _count_preview(
                         str(row["modified_at"]),
                     ]
                     for name in column_names:
-                        if row[name] is not None:
+                        if row[name] is not None and row["id"] not in stays:
                             field_counts[name] = field_counts.get(name, 0) + 1
                     custom_doc = common.parse_custom(row["custom"])
                     for custom in personals.custom:
-                        if custom_doc.get(custom.name) is not None:
+                        if row["id"] not in stays and custom_doc.get(custom.name) is not None:
                             field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
                     for name in common.deleted_field_values(custom_doc, personals.live_custom):
                         deleted_counts[name] = deleted_counts.get(name, 0) + 1
         fingerprints[entity_key] = dict(sorted(entity_fingerprints.items()))
         entities[entity_key] = {
-            "rows": len(ids),
+            "rows": len(ids) - len(stays),
+            "kept": copies.named(kept),
+            "kept_rows": len(kept),
             "fields": dict(sorted(field_counts.items())),
             "deleted_fields": dict(sorted(deleted_counts.items())),
             "personal_fields": sorted(
@@ -664,7 +649,7 @@ async def _count_preview(
             ),
             "skipped": sorted(personals.skipped),
         }
-        total += len(ids)
+        total += len(ids) - len(stays)
     counts = {"entities": entities, "total_rows": total}
     return counts, ids_by_entity, fingerprints, max_created
 
@@ -692,7 +677,7 @@ async def files_left(engine: common.EngineHandle) -> list[str]:
     """Modules whose files this run can not delete: switched off after having been in use."""
     off = [
         module
-        for module, feature in _FORGET_FILES.items()
+        for module, feature in FORGET_FILES.items()
         if not await engine.features.available(feature)
     ]
     rows = await engine.tx.connection.fetch(
@@ -798,11 +783,11 @@ async def execute_run(
     try:
         # Copies of the old values. First, before this run locks any record: they
         # wait for transfers under way, which may need the same records.
-        for feature in _FORGET_FILES.values():
+        for feature in FORGET_FILES.values():
             await engine.features.call(feature, connection, tenant_id=tenant_id)
         await lock_records(connection, tenant_id=tenant_id, records=resolved)
         await _require_unchanged(engine, run, resolved, scope)
-        result = await _erase(engine, run_id, resolved, scope, s3=s3, s3_settings=s3_settings)
+        result = await erase(engine, run_id, resolved, scope, s3=s3, s3_settings=s3_settings)
     except AnonymizationCancelled:
         raise
     except errors.DomainError as exc:
@@ -847,7 +832,7 @@ def _cause(exc: Exception) -> str:
     return getattr(exc, "code", None) or type(exc).__name__
 
 
-async def _erase(
+async def erase(
     engine: common.EngineHandle,
     run_id: UUID,
     resolved: dict[str, list[UUID]],
@@ -866,9 +851,13 @@ async def _erase(
             *(column.name for column in personals.columns),
             *(custom.name for custom in personals.custom),
         ]
+    kept = await copies.kept_records(engine, resolved)
+    stays = await copies.with_rows(engine, kept)
     # Before the values go: afterwards nobody can tell which filters look for them.
     filters = await filters_about(engine, resolved, erased)
-    total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected)
+    total_rows = await _execute_resolved(
+        engine, run_id, resolved, scope, entities, affected, kept, stays
+    )
     removed_scrubbed = await _scrub_removed_rows(engine, resolved)
     await _touch_documents_of_rows(engine, affected)
     filters_deleted = await delete_filters(
@@ -890,17 +879,24 @@ async def _erase(
         # Last: a file cannot be brought back when a later step fails.
         # Driven by the scope's id set, not by rewritten rows: a repeat
         # execute whose values are already NULL still owns the documents.
+        # A kept record keeps its files: one may be the document as issued.
+        without_kept = {
+            entity: [item for item in ids if item not in stays.get(entity, {})]
+            for entity, ids in resolved.items()
+        }
         deleted, failed = await _delete_scope_attachments(
-            engine, resolved, s3=s3, s3_settings=s3_settings
+            engine, without_kept, s3=s3, s3_settings=s3_settings
         )
     return {
         "entities": entities,
         "total_rows": total_rows,
         "removed_rows_scrubbed": removed_scrubbed,
         "saved_filters_deleted": filters_deleted,
+        "kept_rows": sum(len(records) for records in kept.values()),
         "attachments_deleted": deleted,
         "attachments_failed": failed,
         "files_left": await files_left(engine),
+        "modules_off": await copies.modules_off(engine),
     }
 
 
@@ -931,10 +927,14 @@ async def _execute_resolved(
     scope: dict[str, Any],
     result_entities: dict[str, Any],
     affected: dict[str, dict[UUID, dict[str, Any]]],
+    kept_by_entity: Mapping[str, Mapping[UUID, copies.Kept]],
+    stays_by_entity: Mapping[str, Mapping[UUID, copies.Kept]],
 ) -> int:
     """Replace every personal value in the resolved id sets (one savepoint each).
 
-    ``affected`` gets the new values by document.
+    ``affected`` gets the new values by document. Records in ``stays_by_entity``
+    only lose the values of deleted custom fields, which are no part of the
+    document, and the history that they don't show.
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
@@ -946,6 +946,8 @@ async def _execute_resolved(
             raise AnonymizationCancelled(str(run_id))
         personals = await _personals(engine, entity_key)
         ids = resolved[entity_key]
+        kept, stays = kept_by_entity.get(entity_key, {}), stays_by_entity.get(entity_key, {})
+        shown: dict[UUID, dict[str, Any]] = {}
         rows_done = 0
         deleted_counts: dict[str, int] = {}
         # The only exception to the lifecycle write hooks: this
@@ -972,6 +974,10 @@ async def _execute_resolved(
                     for old in old_rows:
                         column_sets, custom_sets, custom_doc, used = _replacements(old, personals)
                         deleted = common.deleted_field_values(custom_doc, personals.live_custom)
+                        if old["id"] in stays:
+                            column_sets, custom_sets = [], []
+                            live = {k: v for k, v in custom_doc.items() if k not in deleted}
+                            shown[old["id"]] = live | old["_old_values"]
                         if not column_sets and not custom_sets and not deleted:
                             continue
                         for name in deleted:
@@ -1001,6 +1007,7 @@ async def _execute_resolved(
                         tenant_id,
                         {doc_id: used_by_doc.get(doc_id, {}) for doc_id in ids},
                         personals,
+                        shown,
                     )
         finally:
             if not connection.is_closed():
@@ -1026,6 +1033,8 @@ async def _execute_resolved(
         )
         result_entities[entity_key] = {
             "rows": rows_done,
+            "kept": copies.named(kept),
+            "kept_rows": len(kept),
             "fields": sorted(
                 [col.name for col in personals.columns]
                 + [custom.name for custom in personals.custom]
@@ -1199,6 +1208,7 @@ async def _scrub_audit_diffs(
     tenant_id: UUID,
     docs: dict[UUID, dict[str, Any]],
     personals: EntityPersonals,
+    shown: Mapping[UUID, Mapping[str, Any]],
 ) -> int:
     """Replace personal old values inside ``audit.change_log`` diffs.
 
@@ -1209,7 +1219,8 @@ async def _scrub_audit_diffs(
     are scrubbed too. Values of deleted custom fields go as well, also those
     older than a new field of the same name. Precise per-field scrubbing -- never a blind
     find-and-replace, so unrelated values that happen to match stay
-    untouched. Returns the number of audit rows rewritten.
+    untouched. ``shown`` has the values of the kept records: the history of such
+    a record keeps those and no others. Returns the number of audit rows rewritten.
     """
     if not docs:
         return 0
@@ -1238,7 +1249,9 @@ async def _scrub_audit_diffs(
             for name in _custom_names(str(row["action"]), diff):
                 if not personals.owns(name, row["created_at"]):
                     custom_ph.setdefault(name, None)
-            new_diff, changed = _scrub_one(str(row["action"]), diff, column_ph, custom_ph)
+            new_diff, changed = _scrub_one(
+                str(row["action"]), diff, column_ph, custom_ph, shown.get(row["document_id"], {})
+            )
             if changed:
                 await update(
                     connection,
@@ -1262,9 +1275,9 @@ async def _scrub_removed_rows(
     connection, tenant_id = engine.tx.connection, engine.tenant_id
     rewritten = 0
     for entity_key, ids in sorted(resolved.items()):
-        for child_key in sorted({child for _, child in await _tables_of(engine, entity_key)}):
+        for child_key in sorted({child for _, child in await rows.tables_of(engine, entity_key)}):
             personals = await _personals(engine, child_key)
-            rows = await connection.fetch(
+            found = await connection.fetch(
                 "SELECT DISTINCT document_id FROM audit.change_log"
                 " WHERE tenant_id = $1 AND entity = $2 AND diff->>'parent_id' = ANY($3::text[])"
                 " AND document_id <> ALL($4::uuid[])",
@@ -1273,9 +1286,9 @@ async def _scrub_removed_rows(
                 [str(item) for item in ids],
                 resolved.get(child_key, []),
             )
-            removed: dict[UUID, dict[str, Any]] = {row["document_id"]: {} for row in rows}
+            removed: dict[UUID, dict[str, Any]] = {row["document_id"]: {} for row in found}
             with audit_scrub():
-                rewritten += await _scrub_audit_diffs(connection, tenant_id, removed, personals)
+                rewritten += await _scrub_audit_diffs(connection, tenant_id, removed, personals, {})
     return rewritten
 
 
@@ -1289,40 +1302,46 @@ def _custom_names(action: str, diff: dict[str, Any]) -> set[str]:
 
 
 def _scrub_one(
-    action: str, diff: dict[str, Any], column_ph: dict[str, Any], custom_ph: dict[str, Any]
+    action: str,
+    diff: dict[str, Any],
+    column_ph: dict[str, Any],
+    custom_ph: dict[str, Any],
+    shown: Mapping[str, Any],
 ) -> tuple[dict[str, Any], bool]:
-    """Scrub one audit diff; return ``(diff, changed)``."""
+    """Scrub one audit diff, except the values in ``shown``; return ``(diff, changed)``."""
+
+    def scrubbed(name: str, value: Any, placeholder: Any) -> Any:
+        stays = value is not None and shown.get(name) is not None and str(shown[name]) == str(value)
+        return value if stays else placeholder
+
     changed = False
     if action == "update":
         for fld, placeholder in column_ph.items():
             node = diff.get(fld)
-            if (
-                isinstance(node, dict)
-                and ("old" in node or "new" in node)
-                and (node.get("old") != placeholder or node.get("new") != placeholder)
-            ):
-                diff[fld] = {"old": placeholder, "new": placeholder}
-                changed = True
+            if isinstance(node, dict) and ("old" in node or "new" in node):
+                clean = {
+                    side: scrubbed(fld, node.get(side), placeholder) for side in ("old", "new")
+                }
+                if any(node.get(side) != clean[side] for side in clean):
+                    diff[fld] = clean
+                    changed = True
         node = diff.get("custom")
-        if isinstance(node, dict):
-            for part in ("old", "new"):
-                payload = node.get(part)
-                if isinstance(payload, dict):
-                    for key, placeholder in custom_ph.items():
-                        if key in payload and payload[key] != placeholder:
-                            payload[key] = placeholder
-                            changed = True
+        payloads = [node.get("old"), node.get("new")] if isinstance(node, dict) else []
     else:
         for fld, placeholder in column_ph.items():
-            if fld in diff and diff[fld] != placeholder:
-                diff[fld] = placeholder
+            if fld in diff and diff[fld] != (value := scrubbed(fld, diff[fld], placeholder)):
+                diff[fld] = value
                 changed = True
-        payload = diff.get("custom")
-        if isinstance(payload, dict):
-            for key, placeholder in custom_ph.items():
-                if key in payload and payload[key] != placeholder:
-                    payload[key] = placeholder
-                    changed = True
+        payloads = [diff.get("custom")]
+    for payload in payloads:
+        if not isinstance(payload, dict):
+            continue
+        for key, placeholder in custom_ph.items():
+            if key in payload and payload[key] != (
+                value := scrubbed(key, payload[key], placeholder)
+            ):
+                payload[key] = value
+                changed = True
     return diff, changed
 
 
