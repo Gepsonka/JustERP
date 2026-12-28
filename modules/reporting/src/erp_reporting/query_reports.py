@@ -252,6 +252,14 @@ _ENTITY_RE = re.compile(r"^[a-z][a-z0-9_]*\.[A-Z][A-Za-z0-9_]*$")
 #: ``:name`` placeholders in code segments (never inside literals or
 #: comments — the rewrite walks the token stream, not the raw text).
 #: A leading ``::`` is a cast, not a placeholder.
+#: Column types PostgreSQL can't sort by.
+_UNSORTABLE_TYPES = frozenset({"json", "_json", "xml", "_xml", "point", "_point"})
+#: Parentheses, the reserved words that start a statement's order and what follows it, and
+#: the literals and quoted names that may hold the same text.
+_ORDER_CLAUSE_RE = re.compile(
+    r"""'[^']*'|"[^"]*"|[()]|(?<![\w.$])(?<!\bas\s)(?:order\s+by|limit|offset|fetch)(?![\w$])""",
+    re.IGNORECASE,
+)
 _PLACEHOLDER_RE = re.compile(r"(?<!:):([a-zA-Z][a-zA-Z0-9_]*)")
 _DOLLAR_QUOTE_RE = re.compile(r"\$[A-Za-z_\x80-\U0010ffff][A-Za-z0-9_\x80-\U0010ffff]*\$|\$\$")
 _ESTRING_RE = re.compile(r"\b[Ee]'")
@@ -653,6 +661,9 @@ def _validate_sql(
         branches = [root]
     else:
         raise _fail(f"{source}: sql must be a SELECT statement")
+    distinct = root.args.get("distinct")
+    if distinct and distinct.args.get("on") and not root.args.get("order"):
+        raise _fail(f"{source}: DISTINCT ON needs an ORDER BY")
     ctes = {cte.alias.lower() for cte in root.find_all(_exp.CTE) if cte.alias}
     declared = {(schema, name) for schema, name in tables.values()}
     placeholders: set[str] = set()
@@ -876,6 +887,36 @@ def _positional_sql(sql: str, *, source: str, types: dict[str, str]) -> tuple[st
     return "".join(parts), order
 
 
+def _with_tie_breakers(sql: str, ordinals: list[int]) -> str:
+    """``sql`` with the result columns at ``ordinals`` added to the end of its own order.
+
+    Rows the report's ``ORDER BY`` leaves tied (all of them, without one) are
+    then sorted by what they show, so they come out the same each time. ``sql``
+    is the executed text: no comments, and only the literals :func:`_lex_sql`
+    lets through.
+    """
+    if not ordinals:
+        return sql
+    depth = 0
+    ordered = False
+    end = len(sql)
+    for match in _ORDER_CLAUSE_RE.finditer(sql):
+        word = match[0].lower()
+        if word == "(":
+            depth += 1
+        elif word == ")":
+            depth -= 1
+        elif depth or word[0] in "'\"":
+            continue
+        elif word.startswith("order"):
+            ordered = True
+        else:
+            end = match.start()
+            break
+    keys = ", ".join(str(ordinal) for ordinal in ordinals)
+    return f"{sql[:end]}{',' if ordered else ' ORDER BY'} {keys} {sql[end:]}"
+
+
 def _check_tenant_scope(sql: str, *, source: str, types: dict[str, str]) -> None:
     """Reject report SQL whose tenant scope the engine cannot prove.
 
@@ -978,6 +1019,23 @@ async def run_query_report(
         return await _run_rows_scope(engine, report, sql, bound, entity_bundle=entity_bundle)
 
 
+async def _numbered(engine: EngineHandle, report: QueryReport, sql: str) -> str:
+    """The report's rows, numbered in the report's order in a first column.
+
+    PostgreSQL keeps the order of a subquery only by accident of the plan, so
+    the rows are numbered where they are sorted and ordered by the number
+    outside (:func:`_first_rows`, which drops it again).
+    """
+    statement = await engine.tx.connection.prepare(sql)
+    ordinals = [
+        ordinal
+        for ordinal, attribute in enumerate(statement.get_attributes(), start=1)
+        if attribute.type.name not in _UNSORTABLE_TYPES
+    ]
+    ordered = _with_tie_breakers(sql, ordinals)
+    return f'SELECT row_number() OVER () AS "report position", r.* FROM ({ordered}) r'
+
+
 async def _run_rows_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any], *, entity_bundle: Any
 ) -> dict[str, Any]:
@@ -1003,8 +1061,9 @@ async def _run_rows_scope(
     # NOTE: the wrapper references only quoted identifiers from validated
     # metadata; report values stay bound parameters. Rows whose document
     # id the caller's record rules hide never leave the database.
+    numbered = await _numbered(engine, report, sql)
     visible = (
-        f"SELECT r.* FROM ({sql}) r"
+        f"SELECT r.* FROM ({numbered}) r"
         f' WHERE r."{column}" IN ('
         f"SELECT e.id FROM {qualified(entity_bundle)} e"
         f" WHERE e.tenant_id = $1 AND {inner_where})"
@@ -1016,7 +1075,7 @@ async def _run_aggregate_scope(
     engine: EngineHandle, report: QueryReport, sql: str, bound: list[Any]
 ) -> dict[str, Any]:
     """Run a pure-aggregate report (:func:`require_runnable` saw to the hidden documents)."""
-    return await _first_rows(engine, report, f"SELECT r.* FROM ({sql}) r", bound)
+    return await _first_rows(engine, report, await _numbered(engine, report, sql), bound)
 
 
 async def _first_rows(
@@ -1024,11 +1083,16 @@ async def _first_rows(
 ) -> dict[str, Any]:
     """The rows of ``query`` up to the cap, and how many there are in all.
 
+    The first column of ``query`` is the row's position (:func:`_numbered`): it
+    orders the rows and is left out of them.
+
     Callers pass the whole statement: `tools/ci/check_tenant_sql.py` can't read
     one that is put together from parts.
     """
     rows = await engine.tx.connection.fetch(
-        f"SELECT * FROM ({query}) shown LIMIT ${len(bound) + 1}", *bound, QUERY_MAX_ROWS + 1
+        f"SELECT * FROM ({query}) shown ORDER BY 1 LIMIT ${len(bound) + 1}",
+        *bound,
+        QUERY_MAX_ROWS + 1,
     )
     overflow = len(rows) > QUERY_MAX_ROWS
     page = rows[:QUERY_MAX_ROWS]
@@ -1040,7 +1104,10 @@ async def _first_rows(
     return {
         "report": report.key,
         "columns": [{"name": name, "label": name} for name in report.columns],
-        "rows": [{key: cell_value(value) for key, value in dict(row).items()} for row in page],
+        # By position: a report may have a column of the same name as the number.
+        "rows": [
+            {key: cell_value(value) for key, value in list(row.items())[1:]} for row in page
+        ],
         "truncated": overflow,
         "total": len(page),
         "total_rows": total_rows,

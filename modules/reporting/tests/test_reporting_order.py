@@ -1,79 +1,255 @@
-"""Builder reports come in the engine's order, read from its index (issue #481)."""
+"""The order of a query report's rows (issue #639).
+
+A report's own ``ORDER BY`` decides what is shown, exported and kept at the row
+cap; rows it leaves tied come out the same each time. The plans PostgreSQL may
+choose are forced by switching join methods off.
+"""
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from typing import Any
+from uuid import UUID
 
 import asyncpg
-import httpx
 import pytest
-from erp_core.controllers import ControllerRegistry
-from erp_core.db import engine_transaction_for_job
-from erp_core.hooks import HookRegistry
-from erp_core.sdk import EngineHandle, EngineRegistries
-from erp_core.testing import index_plan, logged_queries
-from erp_reporting import builder as reporting_builder
-from reporting_helpers import ADMIN_DSN, WIDGET, app_for, make_widget
+from erp_reporting import query_reports as reports
+from reporting_helpers import ADMIN_DSN, make_widget, valid_query_doc, write_query_repo
+from test_reporting_query import run_report_direct
 
 pytestmark = pytest.mark.db
 
-DEFINITION = {"fields": ["widget_name", "status"], "limit": 50}
+#: Methods switched off, so that PostgreSQL must plan the report and the record-rule ``IN``
+#: another way.
+PLANS = {
+    "default": (),
+    "merge": ("hashjoin", "nestloop"),
+    "hash": ("mergejoin", "nestloop"),
+    "loop": ("hashjoin", "mergejoin"),
+    "none": ("hashjoin", "mergejoin", "nestloop"),
+    "scan": ("indexscan", "indexonlyscan", "bitmapscan"),
+    "index": ("seqscan",),
+}
+
+_SELECT = "SELECT id, widget_name, status FROM t99.widget WHERE tenant_id = :tenant_id"
 
 
-async def _run(seed: dict[str, Any], definition: dict[str, Any]) -> list[dict[str, Any]]:
-    transport = httpx.ASGITransport(app=app_for(seed["tenant_a"]))
-    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
-        response = await client.post(
-            "/api/v1/reporting/run/builder", json={"entity": WIDGET, "definition": definition}
+@pytest.fixture
+async def admin() -> AsyncIterator[asyncpg.Connection]:
+    connection = await asyncpg.connect(ADMIN_DSN)
+    yield connection
+    await connection.close()
+
+
+@pytest.fixture
+def report_of(tmp_path: Any, monkeypatch: Any) -> Any:
+    """A report over the widgets with the given SQL."""
+
+    def _make(sql: str, **overrides: Any) -> Any:
+        write_query_repo(tmp_path, sql, parameters=[], **overrides)
+        monkeypatch.setattr(reports, "_repo_root", lambda: tmp_path)
+        return reports.load_query_report("t99.widgets_by_status")
+
+    return _make
+
+
+async def _rows(
+    admin: asyncpg.Connection, tenant: dict[str, Any], report: Any, plan: str = "default"
+) -> list[dict[str, Any]]:
+    async with admin.transaction():
+        for method in PLANS[plan]:
+            await admin.execute(f"SET LOCAL enable_{method} = off")
+        payload = await run_report_direct(
+            admin, report, {}, tenant_id=tenant["tenant_id"], user_id=tenant["user_id"]
         )
-    assert response.status_code == 200, response.text
-    return list(response.json()["rows"])
+    rows: list[dict[str, Any]] = payload["rows"]
+    return rows
 
 
-async def test_builder_rows_come_in_the_order_of_the_list(seed: dict[str, Any]) -> None:
-    """The order is the engine's: NULLs last, and by default from the index (issue #481)."""
-    admin = await asyncpg.connect(ADMIN_DSN)
-    tenant_id = seed["tenant_a"]["tenant_id"]
-    try:
-        for name, email in (("Ann", None), ("Bea", "b@test.example"), ("Cid", "c@test.example")):
-            widget = await make_widget(admin, tenant_id, name)
-            await admin.execute("UPDATE t99.widget SET email = $2 WHERE id = $1", widget, email)
-    finally:
-        await admin.close()
-    for sort, names in (("email", ["Bea", "Cid", "Ann"]), ("-email", ["Cid", "Bea", "Ann"])):
-        rows = await _run(seed, {**DEFINITION, "sort": sort})
-        assert [row["widget_name"] for row in rows] == names, sort
-
-    async with engine_transaction_for_job(tenant_id=tenant_id) as tx:
-        engine = EngineHandle(
-            tx=tx,
-            registries=EngineRegistries(controllers=ControllerRegistry(), hooks=HookRegistry()),
-            tenant_id=tenant_id,
-            user_id=seed["tenant_a"]["user_id"],
-            roles=("Tenant Admin",),
-        )
-        async with logged_queries(tx.connection) as queries:
-            await reporting_builder.run_builder(engine, WIDGET, DEFINITION)
-        [query] = [query for query in queries if 'AS "_base"' in query.sql]
-        plan = await index_plan(tx.connection.unscoped, query)
-    assert [step["Node Type"] for step in plan] == ["Limit", "Index Scan"]
+async def _widgets(admin: asyncpg.Connection, tenant_id: UUID, count: int = 30) -> list[str]:
+    """Widgets whose names run against the order of their ids."""
+    names = [f"W-{number:03}" for number in range(count)]
+    for name in reversed(names):
+        await make_widget(admin, tenant_id, name)
+    return names
 
 
-@pytest.mark.parametrize("sort", ["phone", "-phone"])
-async def test_builder_rows_with_the_same_value_come_in_the_order_of_their_ids(
-    seed: dict[str, Any], sort: str
+@pytest.mark.parametrize("plan", PLANS)
+@pytest.mark.parametrize("scope", ["rows", "aggregate"])
+async def test_a_report_keeps_its_own_order(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any, plan: str, scope: str
 ) -> None:
-    admin = await asyncpg.connect(ADMIN_DSN)
+    names = await _widgets(admin, seed["tenant_a"]["tenant_id"])
+    report = report_of(
+        f"{_SELECT} ORDER BY widget_name",
+        scope=scope,
+        record_id_column="id" if scope == "rows" else None,
+    )
+    rows = await _rows(admin, seed["tenant_a"], report, plan)
+    assert [row["widget_name"] for row in rows] == names
+    assert list(rows[0]) == ["id", "widget_name", "status"]
+
+
+@pytest.mark.parametrize("plan", PLANS)
+async def test_the_row_cap_keeps_the_first_rows(
+    seed: dict[str, Any],
+    admin: asyncpg.Connection,
+    report_of: Any,
+    monkeypatch: Any,
+    plan: str,
+) -> None:
+    names = await _widgets(admin, seed["tenant_a"]["tenant_id"])
+    monkeypatch.setattr(reports, "QUERY_MAX_ROWS", 5)
+    report = report_of(f"{_SELECT} ORDER BY widget_name")
+    rows = await _rows(admin, seed["tenant_a"], report, plan)
+    assert [row["widget_name"] for row in rows] == names[:5]
+
+
+@pytest.mark.parametrize("order", ["", " ORDER BY status", " ORDER BY status LIMIT 20"])
+async def test_tied_rows_come_out_the_same_each_time(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any, order: str
+) -> None:
     tenant_id = seed["tenant_a"]["tenant_id"]
-    try:
-        names = {
-            await make_widget(admin, tenant_id, name, phone="+36-1"): name
-            for name in ("Ann", "Bea")
-        }
-        # Stored against the order of the ids, so that reading the table does not give it.
-        for widget in sorted(names, reverse=True):
-            await admin.execute("UPDATE t99.widget SET notes = 'moved' WHERE id = $1", widget)
-    finally:
-        await admin.close()
-    rows = await _run(seed, {**DEFINITION, "sort": sort})
-    assert [row["widget_name"] for row in rows] == [names[widget] for widget in sorted(names)]
+    await _widgets(admin, tenant_id)
+    report = report_of(f"{_SELECT}{order}")
+    first = await _rows(admin, seed["tenant_a"], report)
+    # Another place in the table for half of them, so a scan meets them in another order.
+    await admin.execute(
+        "UPDATE t99.widget SET notes = 'moved' WHERE tenant_id = $1 AND widget_name < 'W-015'",
+        tenant_id,
+    )
+    for plan in PLANS:
+        assert await _rows(admin, seed["tenant_a"], report, plan) == first, plan
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        f"{_SELECT} order\n by widget_name desc nulls last",
+        f"{_SELECT} ORDER BY widget_name DESC LIMIT 100 OFFSET 0",
+        f"{_SELECT} ORDER BY widget_name DESC OFFSET 0 FETCH FIRST 100 ROWS ONLY",
+        (
+            "WITH w AS (SELECT id, widget_name, status, tenant_id FROM t99.widget"
+            " WHERE tenant_id = :tenant_id ORDER BY status LIMIT 100)"
+            " SELECT id, widget_name, status FROM w ORDER BY widget_name DESC"
+        ),
+        (
+            f"{_SELECT} AND widget_name < 'W-015' UNION ALL {_SELECT}"
+            " AND widget_name >= 'W-015' ORDER BY widget_name DESC"
+        ),
+        (
+            "SELECT DISTINCT ON (widget_name) id, widget_name, 'order by limit' AS status"
+            " FROM t99.widget WHERE tenant_id = :tenant_id ORDER BY widget_name DESC"
+        ),
+    ],
+)
+async def test_reports_of_other_shapes_keep_their_order(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any, sql: str
+) -> None:
+    names = await _widgets(admin, seed["tenant_a"]["tenant_id"])
+    rows = await _rows(admin, seed["tenant_a"], report_of(sql), "merge")
+    assert [row["widget_name"] for row in rows] == list(reversed(names))
+
+
+async def test_a_report_may_name_a_column_like_the_internal_one(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any
+) -> None:
+    names = await _widgets(admin, seed["tenant_a"]["tenant_id"], 3)
+    report = report_of(
+        'SELECT id, widget_name AS "report position" FROM t99.widget'
+        " WHERE tenant_id = :tenant_id ORDER BY widget_name",
+        columns=["id", "report position"],
+    )
+    rows = await _rows(admin, seed["tenant_a"], report)
+    assert [row["report position"] for row in rows] == names
+
+
+async def test_json_columns_do_not_stop_a_report(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any
+) -> None:
+    """PostgreSQL can't sort ``json``; such a column breaks no tie."""
+    await _widgets(admin, seed["tenant_a"]["tenant_id"], 3)
+    report = report_of(
+        "SELECT id, json_build_object('name', widget_name) AS facts FROM t99.widget"
+        " WHERE tenant_id = :tenant_id",
+        columns=["id", "facts"],
+    )
+    assert len(await _rows(admin, seed["tenant_a"], report)) == 3
+
+
+async def test_the_export_has_the_order_and_the_columns_of_the_report(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any, monkeypatch: Any
+) -> None:
+    from erp_reporting import service
+    from erp_reporting.sources import ReportSource
+
+    names = await _widgets(admin, seed["tenant_a"]["tenant_id"])
+    report = report_of(f"{_SELECT} ORDER BY widget_name")
+
+    async def _run(engine: Any, source: Any, params: Any, **_: Any) -> Any:
+        async with admin.transaction():
+            for method in PLANS["merge"]:
+                await admin.execute(f"SET LOCAL enable_{method} = off")
+            return await run_report_direct(
+                admin,
+                source.query,
+                params,
+                tenant_id=seed["tenant_a"]["tenant_id"],
+                user_id=seed["tenant_a"]["user_id"],
+            )
+
+    monkeypatch.setattr(service, "_payload_for", _run)
+    claimed = type("Claimed", (), {"params": {}, "language": "en"})()
+    columns, rows, found = await service.execute_run_payload(
+        None, claimed, ReportSource(entity_key=report.entity, definition={}, query=report)
+    )
+    assert columns == ["id", "widget_name", "status"]
+    assert [row["widget_name"] for row in rows] == names
+    assert found == len(names)
+
+
+async def test_another_company_leaves_the_order_alone(
+    seed: dict[str, Any], admin: asyncpg.Connection, report_of: Any
+) -> None:
+    """Records and statistics of another company change the plan, never ids or their order."""
+    await _widgets(admin, seed["tenant_a"]["tenant_id"])
+    report = report_of(_SELECT)
+    before = [row["id"] for row in await _rows(admin, seed["tenant_a"], report)]
+    await _widgets(admin, seed["tenant_b"]["tenant_id"], 500)
+    await admin.execute("ANALYZE t99.widget")
+    after = [row["id"] for row in await _rows(admin, seed["tenant_a"], report)]
+    assert after == before
+    assert len(after) == 30
+
+
+async def test_distinct_on_needs_an_order(report_of: Any) -> None:
+    with pytest.raises(Exception, match="DISTINCT ON needs an ORDER BY"):
+        report_of(
+            "SELECT DISTINCT ON (status) id, widget_name, status FROM t99.widget"
+            " WHERE tenant_id = :tenant_id"
+        )
+
+
+async def test_the_shipped_run_report_lists_statuses_newest_first(
+    seed: dict[str, Any], admin: asyncpg.Connection
+) -> None:
+    tenant_id = seed["tenant_a"]["tenant_id"]
+    for status, day in [("done", 1), ("failed", 2), ("done", 3), ("failed", 4)]:
+        await admin.execute(
+            "INSERT INTO reporting.report_run"
+            " (tenant_id, name, entity_key, status, total_rows, created_at, expires_at)"
+            " VALUES ($1, $2, 't99.Widget', $3, $4, make_date(2026, 1, $5), now() + interval '1 day')",
+            tenant_id,
+            f"run {day}",
+            status,
+            day,
+            day,
+        )
+    report = reports.load_query_report("reporting.runs_by_status")
+    rows = await _rows(admin, seed["tenant_a"], report)
+    assert [(row["status"], row["total_rows"]) for row in rows] == [
+        ("done", 3),
+        ("done", 1),
+        ("failed", 4),
+        ("failed", 2),
+    ]
