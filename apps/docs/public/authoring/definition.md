@@ -543,7 +543,7 @@ module quality: migrations ('-') and metadata ('+') disagree:
 
 | You see                                        | It means                                                                                                 |
 | ---------------------------------------------- | -------------------------------------------------------------------------------------------------------- |
-| `migrations ('-') and metadata ('+') disagree` | The YAML changed without a migration, or a migration did more than the YAML says                         |
+| `migrations ('-') and metadata ('+') disagree` | A definition changed without a migration, or a migration did more than the definition says               |
 | `its migrations change what belongs to others` | A migration touched another module, the kernel or `public`, or a patch column is not what the patch says |
 | `- object ...`                                 | A function, trigger, view or type: take it out of the migration, it is never generated                   |
 | `do what its REVIEW comment says`              | A generated step needs a decision; make it, then delete the comment                                      |
