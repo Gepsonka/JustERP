@@ -73,6 +73,14 @@ describe("ReportsPage", () => {
 });
 
 describe("ReportBuilderPage", () => {
+  it("names the title field and the page, each by its own text", async () => {
+    stubFetch(() => ({ items: [] }));
+    renderAt("/reporting/builder", <ReportBuilderPage />);
+    expect(await screen.findByRole("textbox", { name: "Report title" })).toBeInTheDocument();
+    const heading = await screen.findByRole("heading", { level: 1 });
+    expect(heading.id).toBe(heading.parentElement?.getAttribute("aria-labelledby"));
+  });
+
   it("builds a filter row and previews through the run endpoint", async () => {
     const user = userEvent.setup();
     const posts: { url: string; body: unknown }[] = [];

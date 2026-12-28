@@ -68,7 +68,9 @@ not a rule for you: Hungary, for example, asks for 8 years. Too few
 years break the accounting law, and too many break the data protection law, so
 ask your accountant. Add a year if your period starts later than the
 end of the calendar year, for example with a business year that ends in June. A
-change applies to all invoices, also to those kept by earlier runs.
+change applies to all invoices, also to those kept by earlier runs. **With fewer years,
+the next night erases the personal data on the invoices whose time is then over.**
+Raising the years again does not bring it back.
 
 ## Choosing the base currency
 

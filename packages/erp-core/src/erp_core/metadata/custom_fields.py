@@ -18,7 +18,9 @@ the configuration apply call :func:`field_deleted` and :func:`check_new_field`,
 and store the field in :func:`one_field_per_name`.
 
 Clearing runs in portions of :data:`PORTION` records, each in a transaction of
-its own, so nobody waits for the whole table. The first one runs in the
+its own, so nobody waits for the whole table. The last one also empties the copies
+that hold a value: stored answers, events and what else is listed in
+:mod:`erp_core.kernel.record_copies`. The first one runs in the
 administrator's request, the others in the worker job
 :data:`CLEAR_VALUES_JOB`. Every record's change is in the audit trail. A field
 of that name can be created again when all are done. If the job is lost (it
@@ -49,6 +51,7 @@ from erp_core.data.writes import (
     upsert,
 )
 from erp_core.db import EngineConnection
+from erp_core.kernel.record_copies import forget_field_copies
 from erp_core.store import _qualified, _split_table
 from erp_core.tables import DELETED_CUSTOM_FIELD
 
@@ -179,6 +182,22 @@ class _Name:
                 self.name,
             )
         )
+
+    async def finish_clearing(self, row: Any) -> None:
+        """No record has a value any more: empty the copies too, and free the name."""
+        documents = await self.connection.fetch(
+            "SELECT key FROM meta.entity WHERE NOT is_child AND (key = $1 OR EXISTS ("
+            " SELECT 1 FROM jsonb_array_elements(coalesce(definition->'fields', '[]')) AS field"
+            " WHERE field->>'type' = 'table' AND field->>'target' = $1))",
+            self.entity_key,
+        )
+        await forget_field_copies(
+            self.connection,
+            tenant_id=self.tenant_id,
+            entities=[str(document["key"]) for document in documents],
+            field=self.name,
+        )
+        await self.forget(row)
 
     async def forget(self, row: Any) -> None:
         if row is not None:
@@ -373,8 +392,8 @@ async def start_clearing(
             params={"name": name, "records": old.records},
         )
     if not records:
-        # Nothing to do, and a field that somebody creates now may get values.
-        await field.forget(row)
+        # A field that somebody creates now may get values.
+        await field.finish_clearing(row)
         return OldValues(0)
     if not old.clearing:
         await field.mark_clearing(records)
@@ -499,7 +518,7 @@ async def clear_portion(
         return UUID(str(found[-1]["id"]))
     if await field.records():
         return _START
-    await field.forget(row)
+    await field.finish_clearing(row)
     return None
 
 

@@ -8,13 +8,19 @@ Message bodies come in two shapes. Outbox events keep the dispatcher's
 flat shape (``event_type`` present); direct job enqueues carry ``handler``::
 
     event: {"event_id", "tenant_id", "event_type", "entity_key",
-            "document_id", "payload", "attempts"?: {handler: int},
+            "document_id", "attempts"?: {handler: int},
             "claims"?: int}
     job:   {"handler", "tenant_id", "payload": {"args", "kwargs"},
             "event_id"?, "attempts"?: int, "claims"?: int}
 
 ``claims`` counts the claims that ended without an outcome, such as with a lost
 connection, before the message was sent again.
+
+An event's payload is not in the message: a handler's transaction reads it from
+the outbox (:func:`_with_payload`), so no copy of a record outlives an
+anonymization in a queue. A handler that ran while there was one may have stored
+old values; its work is undone and done again (issue #568). A job message must
+carry ids only, for the same reason.
 
 Delivery is at least once. A claimed message is leased: the claim is checked
 before each message starts and the lease is renewed while its handlers run, so
@@ -98,9 +104,12 @@ from erp_core.jobs import (
     retry_delay_seconds,
 )
 from erp_core.kernel.catalog_hooks import ensure_catalog_hooks
+from erp_core.kernel.erasures import ANY_RECORD, erasures_so_far, no_erasure_since
+from erp_core.kernel.record_copies import ERROR_REMOVED
 from erp_core.kernel.schema.queue import KERNEL_QUEUES
 from erp_core.kernel.schema.writes import kernel_table
 from erp_core.kernel.tenant_status import is_suspended
+from erp_core.tables import DEAD_LETTERS
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -138,6 +147,8 @@ CANCEL_SECONDS: Final = 10.0
 CLOSE_SECONDS: Final = 5.0
 #: How long a handler transaction waits for a connection of the engine pool.
 ACQUIRE_SECONDS: Final = 30.0
+#: Pause before a handler runs again because records were anonymized meanwhile.
+ERASURE_PAUSE_SECONDS: Final = 5.0
 #: How long each step around a handler may take, such as its commit. A
 #: connection that hangs there would keep the message claimed for ever.
 STEP_SECONDS: Final = 60.0
@@ -150,7 +161,6 @@ MOST_CLAIMS: Final = 10
 SCHEDULER_LOCK_KEY: Final[int] = 939472
 
 HANDLER_DELIVERIES: Final = kernel_table("events.handler_deliveries")
-DEAD_LETTERS: Final = kernel_table("events.dead_letters")
 
 
 class RunnerSettings(BaseSettings):
@@ -332,6 +342,8 @@ class HandlerOutcome:
     disposition: Literal["ok", "skipped_done", "skipped_inflight", "retry", "later", "dead"]
     delay_seconds: float = 0.0
     last_error: str = ""
+    #: The tenant's anonymizations when a failed handler started; ``None`` if it never did.
+    erasures_before: int | None = None
 
 
 async def _claim_delivery(
@@ -379,8 +391,17 @@ async def _file_dead_letter(
     message: Mapping[str, Any],
     attempts: int,
     last_error: str,
+    erasures_before: int | None,
 ) -> None:
-    """Record an exhausted message for ops triage (``events.dead_letters``)."""
+    """Record an exhausted message for ops triage (``events.dead_letters``).
+
+    The error may quote any record the handler read, so the next anonymization
+    empties it, and after one that came since the handler started it is not stored.
+    """
+    if erasures_before is not None and not await no_erasure_since(
+        connection, tenant_id=tenant_id, before=erasures_before
+    ):
+        last_error = ERROR_REMOVED
     await insert(
         connection,
         DEAD_LETTERS,
@@ -391,9 +412,36 @@ async def _file_dead_letter(
             "message": json.dumps(dict(message)),
             "attempts": attempts,
             "last_error": last_error[:5000],
+            "records": [ANY_RECORD],
         },
         tenant_id=tenant_id,
     )
+
+
+async def _with_payload(
+    connection: asyncpg.Connection, event: WorkerEvent
+) -> tuple[WorkerEvent, int]:
+    """``event`` with its payload, and how many anonymizations the tenant has had by then.
+
+    Read together: whatever came first, the handler gets no old values under a new count.
+    """
+    row = await connection.fetchrow(
+        "SELECT coalesce(e.erasures, 0) AS erasures, o.id, o.payload, o.records, o.emptied_at"
+        " FROM core.tenant AS t"
+        " LEFT JOIN core.tenant_erasures AS e ON e.tenant_id = t.id"
+        " LEFT JOIN events.outbox AS o ON o.tenant_id = t.id AND o.id = $2"
+        " WHERE t.id = $1",
+        event.tenant_id,
+        event.event_id,
+    )
+    if row is None or row["id"] is None:
+        return replace(event, emptied=True), 0 if row is None else row["erasures"]
+    return replace(
+        event,
+        payload=json.loads(row["payload"]),
+        records=tuple(row["records"]),
+        emptied=row["emptied_at"] is not None,
+    ), row["erasures"]
 
 
 def _raise_if_cancelled() -> None:
@@ -488,7 +536,12 @@ def _retry_or_dead(
 
 
 def _failed_attempt(
-    name: str, exc: BaseException, policy: RetryPolicy, failed_attempt: int
+    name: str,
+    exc: BaseException,
+    policy: RetryPolicy,
+    failed_attempt: int,
+    *,
+    erasures_before: int | None,
 ) -> HandlerOutcome:
     """Log a failed attempt and decide what follows, both without row values.
 
@@ -504,7 +557,18 @@ def _failed_attempt(
     else:
         text = error_text(exc)
         logger.warning("%s failed: %s\n%s", name, text, error_traceback(exc))
-    return _retry_or_dead(policy, failed_attempt, text)
+    outcome = _retry_or_dead(policy, failed_attempt, text)
+    return replace(outcome, erasures_before=erasures_before)
+
+
+async def _undo_after_erasure(
+    connection: asyncpg.Connection, event: WorkerEvent, *, before: int
+) -> None:
+    """Have the handler run again if it may have stored values that were anonymized meanwhile."""
+    if not event.records or event.emptied:
+        return  # it had none
+    if not await no_erasure_since(connection, tenant_id=event.tenant_id, before=before):
+        raise TryLaterError(ERASURE_PAUSE_SECONDS)
 
 
 async def run_event_handler(
@@ -515,6 +579,7 @@ async def run_event_handler(
     event: WorkerEvent,
     policy: RetryPolicy,
     timeout_seconds: float,
+    from_outbox: bool = False,
     count_losses: bool = False,
 ) -> HandlerOutcome:
     """Run one ``@on_event`` handler in the event's tenant context.
@@ -524,10 +589,14 @@ async def run_event_handler(
     row and skips (the in-flight attempt owns the outcome). When the database
     goes away this raises :class:`DatabaseAwayError`, unless ``count_losses``
     makes that a failed attempt.
+
+    ``from_outbox`` reads the payload, which no message has. If the payload holds
+    values of records and there was an anonymization before the handler is done,
+    the attempt is undone and made again later, and does not count.
     """
     name = f"handler {handler_name} for event {event.event_id}"
 
-    async def _invoke(tx: EngineTransaction) -> None:
+    async def _invoke(tx: EngineTransaction, event: WorkerEvent) -> None:
         ctx = HandlerContext(
             tenant_id=event.tenant_id,
             event_id=event.event_id,
@@ -541,6 +610,7 @@ async def run_event_handler(
             on_abandon=lambda: _close([tx.connection]),
         )
 
+    erasures: int | None = None
     loss = _Loss(counts=count_losses)
     try:
         async with engine_transaction_for_job(
@@ -563,15 +633,21 @@ async def run_event_handler(
                     return HandlerOutcome(disposition="skipped_done")
                 if claim == "inflight":
                     return HandlerOutcome(disposition="skipped_inflight")
-                await _invoke(tx)
+                if from_outbox:
+                    event, erasures = await _with_payload(tx.connection, event)
+                else:
+                    erasures = await erasures_so_far(tx.connection, tenant_id=event.tenant_id)
+                await _invoke(tx, event)
                 await _finish_delivery(tx, handler_name, event.event_id)
+                if from_outbox:
+                    await _undo_after_erasure(tx.connection, event, before=erasures)
     except NoFreeConnectionError:
         raise  # the handler never started: the caller gives the message back
     except (Exception, asyncio.CancelledError) as exc:
         if isinstance(exc, asyncio.CancelledError) and cancel_requested():
             raise
         loss.pass_on(exc, name)
-        return _failed_attempt(name, exc, policy, event.attempts + 1)
+        return _failed_attempt(name, exc, policy, event.attempts + 1, erasures_before=erasures)
     return HandlerOutcome(disposition="ok")
 
 
@@ -614,10 +690,10 @@ async def _run_detached(
     return HandlerOutcome(disposition="ok")
 
 
-async def _is_delivered(ctx: DetachedContext, handler_name: str) -> bool:
-    if ctx.event_id is None:
-        return False
+async def _before_detached(ctx: DetachedContext, handler_name: str) -> tuple[bool, int]:
+    """Whether the job is done already, and how many anonymizations there were so far."""
     async with ctx.transaction() as tx:
+        erasures = await erasures_so_far(tx.connection, tenant_id=ctx.tenant_id)
         finished = await tx.connection.fetchval(
             "SELECT finished_at FROM events.handler_deliveries"
             " WHERE tenant_id = $1 AND handler = $2 AND event_id = $3",
@@ -625,7 +701,7 @@ async def _is_delivered(ctx: DetachedContext, handler_name: str) -> bool:
             handler_name,
             ctx.event_id,
         )
-    return finished is not None
+    return finished is not None, erasures
 
 
 def _is_no_attempt(exc: BaseException, *, started: bool) -> bool:
@@ -663,7 +739,11 @@ async def run_job_handler(
 
     name = f"job {handler_name} for tenant {tenant_id}"
 
+    erasures: int | None = None
+
     async def _in_transaction(tx: EngineTransaction) -> HandlerOutcome:
+        nonlocal erasures
+        erasures = await erasures_so_far(tx.connection, tenant_id=tenant_id)
         if event_id is not None:
             with cut_after(tx.connection.unscoped, timeout_seconds + STEP_SECONDS):
                 claim = await _claim_delivery(
@@ -701,7 +781,8 @@ async def run_job_handler(
             detached = DetachedContext(
                 tenant_id=tenant_id, event_id=event_id, engine_pool=engine_pool
             )
-            if await _is_delivered(detached, handler_name):
+            delivered, erasures = await _before_detached(detached, handler_name)
+            if delivered:
                 return HandlerOutcome(disposition="skipped_done")
             started = True
             return await _run_detached(
@@ -729,12 +810,12 @@ async def run_job_handler(
                 return HandlerOutcome(disposition="ok")
             raise
         loss.pass_on(exc, name)
-        return _failed_attempt(name, exc, policy, attempts_made + 1)
+        return _failed_attempt(name, exc, policy, attempts_made + 1, erasures_before=erasures)
     return outcome
 
 
 def _parse_event(body: Mapping[str, Any]) -> WorkerEvent:
-    """Normalize a dispatcher outbox body to a :class:`WorkerEvent`."""
+    """The event a dispatcher's message names, without its payload."""
     document_id = body.get("document_id")
     return WorkerEvent(
         event_id=UUID(str(body["event_id"])),
@@ -742,7 +823,7 @@ def _parse_event(body: Mapping[str, Any]) -> WorkerEvent:
         event_type=str(body["event_type"]),
         entity_key=body.get("entity_key"),
         document_id=UUID(str(document_id)) if document_id is not None else None,
-        payload=body.get("payload", {}),
+        payload={},
         attempts=0,
     )
 
@@ -936,6 +1017,7 @@ class _DeadLetter:
     event_id: UUID | None
     attempts: int
     last_error: str
+    erasures_before: int | None
 
 
 async def _archive(connection: QueueConnection, queue: str, queue_msg_id: int) -> None:
@@ -988,6 +1070,7 @@ async def _settle(
                     message=body,
                     attempts=letter.attempts,
                     last_error=letter.last_error,
+                    erasures_before=letter.erasures_before,
                 )
             if retry_body is not None:
                 await job_queue.send_again(
@@ -1045,6 +1128,7 @@ class _EventResults:
                     event_id=self._event.event_id,
                     attempts=self.attempts_of(handler_name) + 1,
                     last_error=outcome.last_error,
+                    erasures_before=outcome.erasures_before,
                 )
             )
 
@@ -1148,6 +1232,7 @@ async def _process_event_message(
                         event=replace(event, attempts=event_attempts),
                         policy=policy,
                         timeout_seconds=spec.timeout_seconds,
+                        from_outbox=True,
                         count_losses=claims >= MOST_CLAIMS,
                     )
             except (NoFreeConnectionError, DatabaseAwayError) as exc:
@@ -1211,6 +1296,7 @@ async def _process_job_message(
                     event_id=event_id,
                     attempts=attempts_made + 1,
                     last_error=outcome.last_error,
+                    erasures_before=outcome.erasures_before,
                 )
             )
         await _settle(

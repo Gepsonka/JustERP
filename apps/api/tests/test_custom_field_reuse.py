@@ -188,10 +188,26 @@ async def test_values_nobody_knows_the_type_of_are_refused_too(app: FastAPI) -> 
     assert (await _create(app, "data")).status_code == 201
 
 
+async def _events_with(seed: dict[str, Any], text: str) -> int:
+    admin = await _admin()
+    try:
+        found = await admin.fetchval(
+            "SELECT count(*) FROM events.outbox"
+            " WHERE tenant_id = $1 AND strpos(payload::text, $2) > 0",
+            seed["tenant_a"]["tenant_id"],
+            text,
+        )
+    finally:
+        await admin.close()
+    return int(found)
+
+
 async def test_clearing_frees_the_name(app: FastAPI, seed: dict[str, Any]) -> None:
     await _field(app, "data")
     await _field(app, "data", "shade")
+    await _widget(app, "not to be cleared", shade="red")
     draft = await _widget(app, "Draft", grade="tall", shade="red")
+    assert await _events_with(seed, "tall") == 1
     submitted = await _act(app, await _widget(app, "Submitted", grade="low"), "submit")
     cancelled = await _act(
         app, await _act(app, await _widget(app, "Cancelled", grade="low"), "submit"), "cancel"
@@ -206,6 +222,10 @@ async def test_clearing_frees_the_name(app: FastAPI, seed: dict[str, Any]) -> No
         "personal_data": False,
     }
     assert await _stored(draft) == {"shade": "red"}
+    # Nor do the events of the records keep a value; the others stay.
+    assert await _events_with(seed, "tall") == 0
+    assert await _events_with(seed, "low") == 0
+    assert await _events_with(seed, "not to be cleared") == 1
     assert "grade" not in await _stored(submitted)
     assert "grade" not in await _stored(cancelled)
     after = (await _request(app, "GET", f"{RESOURCE}/{draft['id']}")).json()

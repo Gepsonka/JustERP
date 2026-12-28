@@ -6,13 +6,17 @@ one message is sent per row, ``dispatched_at`` is set, and the transaction
 commits. At-least-once semantics: a crash between the queue send and the
 commit rolls both back, so the redelivered message carries the same
 ``event_id`` (the outbox row id) and nothing is ever lost.
+
+The message names the event and says nothing of its payload, which the runner
+reads from the outbox when a handler starts. So no value of a record gets into
+the queue, its archive or a dead letter, and an anonymization finds the payload
+in one place (issue #568).
 """
 
 from __future__ import annotations
 
 import asyncio
 import contextlib
-import json
 import logging
 from collections.abc import AsyncIterator, Collection
 from dataclasses import dataclass
@@ -152,7 +156,6 @@ async def dispatch_batch(
                 "event_type": row["event_type"],
                 "entity_key": row["entity_key"],
                 "document_id": str(row["document_id"]) if row["document_id"] is not None else None,
-                "payload": json.loads(row["payload"]),
             }
             queue_msg_id = await job_queue.send(connection, queue, body)
             dispatched.append(

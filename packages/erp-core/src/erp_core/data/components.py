@@ -175,6 +175,8 @@ COMPONENT_ACCESS: Final[dict[Component, ComponentAccess]] = {
                 "meta.deleted_custom_field",
                 # Expired answers of repeatable requests, which it deletes.
                 "core.idempotency_key",
+                # Whether a handler ran beside an anonymization.
+                "core.tenant_erasures",
             }
         ),
     ),

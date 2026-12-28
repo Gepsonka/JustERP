@@ -11,11 +11,11 @@ insert into it.
 from __future__ import annotations
 
 import json
-from datetime import datetime
+from datetime import datetime, timedelta
 from typing import Any
 from uuid import UUID
 
-from erp_core.data import NOW, Column, In, Increment, Lt, Ne, Table, update, update_where
+from erp_core.data import NOW, Column, In, Increment, Lt, Ne, NowMinus, Table, update, update_where
 from erp_core.filters import FilterField
 from erp_core.store import TableStore
 
@@ -391,6 +391,21 @@ async def expire_stale_previews(connection: Any, *, tenant_id: UUID) -> int:
     return len(rows)
 
 
+async def fail_lost_runs(connection: Any, *, tenant_id: UUID) -> int:
+    """Mark runs as failed whose process ended in the middle; nothing of them was kept.
+
+    A run takes minutes, and all it changes is one transaction.
+    """
+    rows = await update_where(
+        connection,
+        ANONYMIZATION_RUN,
+        {"status": "failed", "error": "interrupted", "updated_at": NOW, "finished_at": NOW},
+        {"status": "running", "updated_at": Lt(NowMinus(timedelta(days=1)))},
+        tenant_id=tenant_id,
+    )
+    return len(rows)
+
+
 async def cancel_export(connection: Any, *, tenant_id: UUID, job_id: UUID) -> None:
     """Mark an export cancelled (the runner checks the flag between chunks)."""
     await update(
@@ -580,6 +595,8 @@ async def finish_run(
         run_id,
         {
             "status": "done",
+            # The nightly job can have taken a very long run for lost.
+            "error": None,
             # A request that came too late: nothing is left to cancel.
             "cancel_requested": False,
             "result": json.dumps(result),
@@ -588,6 +605,19 @@ async def finish_run(
         },
         tenant_id=tenant_id,
     )
+
+
+async def lock_result(connection: Any, *, tenant_id: UUID, run_id: UUID) -> dict[str, Any]:
+    """The result of a finished run, which nobody else changes until the transaction ends."""
+    row = await connection.fetchrow(
+        "SELECT result FROM compliance.anonymization_run"
+        " WHERE tenant_id = $1 AND id = $2 AND status = 'done' FOR UPDATE",
+        tenant_id,
+        run_id,
+    )
+    if row is None:
+        raise RunNotFound(str(run_id))
+    return _json_object(row["result"])
 
 
 async def update_result(
@@ -604,14 +634,15 @@ async def update_result(
     )
 
 
-async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[dict[str, Any]]:
-    """Finished runs that had to keep records, oldest first."""
+async def runs_with_kept_records(connection: Any, *, tenant_id: UUID) -> list[UUID]:
+    """Finished runs that still have to come back to records or drafts, oldest first."""
     rows = await connection.fetch(
-        "SELECT * FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
-        " AND (result ->> 'kept_rows')::int > 0 ORDER BY finished_at, id",
+        "SELECT id FROM compliance.anonymization_run WHERE tenant_id = $1 AND status = 'done'"
+        " AND ((result ->> 'kept_rows')::int > 0 OR (result ->> 'open_drafts')::int > 0)"
+        " ORDER BY finished_at, id",
         tenant_id,
     )
-    return [_render(row) for row in rows]
+    return [row["id"] for row in rows]
 
 
 async def fail_run(connection: Any, *, tenant_id: UUID, run_id: UUID, error: str) -> None:

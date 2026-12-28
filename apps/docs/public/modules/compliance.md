@@ -71,6 +71,8 @@ they are personal — never business keys, amounts, or ledger dimensions.
   class InvoiceCopies:
       #: Record type of the person: your record types, and the field with the person's id.
       links = {"crm.Customer": (("invoicing.SalesInvoice", "customer_id"),)}
+      #: Fields that tell whose copy it is. Not the city: many people share it.
+      identifying = {"invoicing.SalesInvoice": ("customer", "tax_number", "party_address_line1")}
       #: Message key in your catalog that says why records are kept.
       reason = "invoicing.retention.reason"
 
@@ -81,11 +83,15 @@ they are personal — never business keys, amounts, or ledger dimensions.
   ctx.services.provide("personal_copies.invoicing", InvoiceCopies())
   ```
 
-  Mark the copied fields `personal_data: true` as well.
+  Mark the copied fields `personal_data: true` as well. When the time of a kept record is
+  over, a draft goes with it if it has the same value in one of the `identifying` fields.
 
 - Anonymization only rewrites `personal_data` fields and removes the values of
   deleted custom fields, through the
   single exception in the kernel's lifecycle write hooks; ledger
   amounts and non-personal columns stay immutable by construction. If your entity stores personal data
-  in free-text bodies or snapshots (comments, rendered PDFs, payloads),
-  document the gap: the job does not scrub those.
+  in free-text bodies (comments), document the gap: the job does not scrub those.
+- If a table of yours that is no entity keeps copies of records (texts, payloads,
+  snapshots), declare it with `keeps_copies`
+  ([SDK](../authoring/sdk.md#copies-of-records-since-sdk-1270)); the job then empties
+  the copies of anonymized records.

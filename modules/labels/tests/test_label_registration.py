@@ -12,7 +12,9 @@ from erp_labels import module
 
 async def test_the_worker_starts_with_the_module() -> None:
     """Composed as the worker does it, onto the registries that hold its own jobs."""
-    manifest = ModuleManifest(name="labels", version="0.1.0", provides_features=("labels.print",))
+    manifest = ModuleManifest(
+        name="labels", version="0.1.0", provides_features=("labels.print", "labels.end_waiting")
+    )
     result = await register_modules(
         {"labels": ModuleEntry(manifest, module)},
         job_registry=deepcopy(get_jobs()),

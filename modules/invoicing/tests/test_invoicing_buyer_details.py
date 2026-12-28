@@ -185,6 +185,20 @@ async def test_without_a_billing_address_the_oldest_one_counts(world: dict[str, 
     assert (await _invoice(app, customer))["party_city"] == "First"
 
 
+async def test_a_part_of_the_address_gets_a_hint(world: dict[str, Any]) -> None:
+    """Saved before the rest had arrived: nothing is mixed in later, so the hint says so."""
+    app, partial = world["app"], "invoicing.hint.partial_address"
+
+    invoice = await _invoice(app, world["alfa"], party_city="Typed")
+    assert partial in await _hints(app, invoice)
+    whole = {"party_address_line1": "Typed 5", "party_postal_code": "2222"}
+    assert partial not in await _hints(app, await _patched(app, invoice, whole))
+    # The whole address of the record, and none at all, which has a hint of its own.
+    assert partial not in await _hints(app, await _invoice(app, world["alfa"]))
+    other = await _invoice(app, world["alfa"], customer="Somebody else", party_city="Typed")
+    assert partial not in await _hints(app, other)
+
+
 async def test_what_is_typed_in_is_not_mixed_with_the_record(world: dict[str, Any]) -> None:
     invoice = await _invoice(world["app"], world["alfa"], party_address_line1="Typed 5")
 
@@ -195,11 +209,20 @@ async def test_what_is_typed_in_is_not_mixed_with_the_record(world: dict[str, An
     }
 
 
-async def test_empty_fields_of_a_new_draft_are_filled(world: dict[str, Any]) -> None:
-    """An import sends the empty cells of its columns too."""
-    invoice = await _invoice(world["app"], world["alfa"], party_city=None, tax_number="")
+@pytest.mark.parametrize("empty", [None, ""])
+async def test_what_somebody_emptied_on_a_new_draft_stays_empty(
+    world: dict[str, Any], empty: str | None
+) -> None:
+    app = world["app"]
+    bare = await create_doc(app, CUSTOMER, {"customer_name": "Bare", "tax_id": "TAX-Bare"})
 
-    assert _party(invoice) == _on_invoice(world["alfa"])
+    without_number = await _invoice(app, bare, tax_number=empty)
+    without_city = await _invoice(app, world["alfa"], party_city=empty)
+
+    assert not without_number["tax_number"]
+    assert without_city["party_city"] in (None, "")
+    kept = _on_invoice(world["alfa"]) | {"party_city": without_city["party_city"]}
+    assert _party(without_city) == kept
 
 
 async def test_a_record_of_another_name_gives_nothing(world: dict[str, Any]) -> None:
@@ -253,20 +276,26 @@ async def test_a_new_customer_with_a_typed_part_keeps_nothing_of_the_old(
 
 
 @pytest.mark.parametrize("empty", [None, ""])
-async def test_saving_before_the_new_details_arrive_fills_them_in(
+async def test_what_somebody_emptied_for_a_new_customer_stays_empty(
     world: dict[str, Any], empty: str | None
 ) -> None:
-    """The form empties the fields when another customer is picked, then asks for the new ones."""
+    """A form that does not have the new details yet leaves the fields out."""
     app = world["app"]
     invoice = await _invoice(app, world["alfa"])
-
     beta = {"customer": "Beta", "customer_id": world["beta"]["id"]}
-    emptied = dict.fromkeys(EMPTY.keys() - beta.keys(), empty)
-    changed = await _patched(app, invoice, emptied | beta)
-    assert _party(changed) == _on_invoice(world["beta"])
 
-    # Once the customer is saved, emptying a field means it.
-    without = await _patched(app, changed, emptied)
+    early = await _patched(app, invoice, beta)
+    assert _party(early) == _on_invoice(world["beta"])
+
+    # Also where the draft had no number before, so that the empty one is no change.
+    bare = await _patched(app, early, {"tax_number": None})
+    alfa = {"customer": "Alfa", "customer_id": world["alfa"]["id"], "tax_number": empty}
+    changed = await _patched(app, bare, alfa)
+    assert _party(changed) == _on_invoice(world["alfa"]) | {"tax_number": changed["tax_number"]}
+    assert not changed["tax_number"]
+
+    emptied = dict.fromkeys(EMPTY.keys() - beta.keys(), empty)
+    without = await _patched(app, changed, emptied | beta)
     assert {name: value or None for name, value in _party(without).items()} == EMPTY | beta
 
 

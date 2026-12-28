@@ -73,16 +73,18 @@ def test_sdk_version_announces_the_write_api() -> None:
     # ``erp_core.sdk.language``, 1.18.0 ``http.repeat_safe``, 1.19.0
     # ``sent_fields`` on the hook context, 1.20.0
     # ``query.amount_currency`` and ``query.places_sql``,
-    # 1.21.0 ``read_documents``, 1.22.0 ``forget_erased_answers`` and
-    # ``documents_of``, 1.24.0 ``erp_core.sdk.written`` and ``files.plain_cell``,
-    # 1.25.0 ``erp_core.definitions``, 1.30.0 ``enqueue_job``.
+    # 1.21.0 ``read_documents``, 1.22.0 ``documents_of``, 1.24.0
+    # ``erp_core.sdk.written`` and ``files.plain_cell``, 1.25.0
+    # ``erp_core.definitions``, 1.27.0 ``forget_copies``, ``keeps_copies``,
+    # ``record_name`` and ``ANY_RECORD``, 1.30.0 ``enqueue_job``.
     assert sdk.SDK_VERSION == "1.30.0"
     assert callable(sdk.query.amount_currency)
     assert callable(sdk.query.places_sql)
     assert list(inspect.signature(sdk.query.row_to_document).parameters) == ["row", "spec"]
     assert callable(sdk.live_custom_fields)
     assert callable(sdk.lock_records)
-    assert callable(sdk.forget_erased_answers)
+    assert callable(sdk.forget_copies)
+    assert callable(sdk.keeps_copies)
     assert isinstance(sdk.SortPlan.order_sql, property)
     for member in (
         "provided_fields",

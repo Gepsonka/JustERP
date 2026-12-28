@@ -43,6 +43,7 @@ from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.secrets import UnreadableSecretError, WebhookKeyError
 from erp_webhooks.service import (
+    CONTENT_GONE,
     EXPIRED,
     STATUS_DEAD,
     STATUS_SUCCEEDED,
@@ -51,6 +52,7 @@ from erp_webhooks.service import (
     lock_delivery,
     mark_attempt,
     mark_terminal,
+    mark_unsent,
     matching_subscriptions,
     prune_deliveries,
 )
@@ -207,8 +209,9 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
     Handler registration order (``priority=200``) runs fan-out after
     domain handlers, so a domain handler that crashes and retries does
     not duplicate deliveries: rows are idempotent and jobs carry the
-    stable delivery id. Disabled or secret-less subscriptions match
-    nothing here; the API test endpoint explains that case directly.
+    stable delivery id. An event whose content is gone already is only
+    logged: an empty message would tell the receiver nothing. Disabled or
+    secret-less subscriptions match nothing here; the API test endpoint explains that case directly.
     """
     connection = ctx.connection
     subscriptions = await matching_subscriptions(
@@ -227,8 +230,10 @@ async def fanout(event: WorkerEvent, ctx: Any) -> None:
                 "document_id": str(event.document_id) if event.document_id is not None else None,
                 "payload": event.payload,
             },
+            records=event.records,
+            emptied=event.emptied,
         )
-        if not created:
+        if not created or event.emptied:
             continue
         await queue_delivery(
             connection, tenant_id=event.tenant_id, delivery_id=delivery_id, event_id=delivery_id
@@ -265,11 +270,10 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         return
     unwanted = _why_not_wanted(row)
     if unwanted is not None:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error=unwanted,
         )
         return
@@ -281,11 +285,10 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
             allowed_hosts=allowed,
         )
     except ValueError as exc:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error=f"target_url refused at delivery: {exc}",
         )
         return
@@ -304,16 +307,15 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         )
         return
     if secret is None:
-        await mark_terminal(
+        await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            status=STATUS_DEAD,
             error="no secret provisioned for this subscription",
         )
         return
 
-    stored = row["payload"] if isinstance(row["payload"], dict) else {}
+    stored = json.loads(row["payload"])
     inner = stored.get("payload")
     document_raw = stored.get("document_id")
     try:
@@ -375,6 +377,8 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
 
 
 def _why_not_wanted(row: dict[str, Any]) -> str | None:
+    if row["emptied_at"] is not None:
+        return CONTENT_GONE
     if not row["subscription_active"]:
         return "subscription is disabled or deleted"
     return EXPIRED if row["expired"] else None

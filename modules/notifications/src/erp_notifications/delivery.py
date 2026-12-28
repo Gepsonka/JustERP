@@ -147,7 +147,7 @@ async def _lock_email(connection: Any, *, tenant_id: UUID, email_id: UUID) -> An
     """Lock one outbox row for this attempt (serializes concurrent runs)."""
     return await connection.fetchrow(
         "SELECT id, tenant_id, notification_id, to_user_id, subject,"
-        " body_text, body_html, status, attempts"
+        " body_text, body_html, status, attempts, emptied_at"
         " FROM notifications.notification_email WHERE id = $1 AND tenant_id = $2 FOR UPDATE",
         email_id,
         tenant_id,
@@ -229,6 +229,17 @@ async def _record_failure(
     )
 
 
+async def _why_not_sent(connection: Any, row: Any) -> str | None:
+    """The reason to give the email up before anyone asks for its address."""
+    if row["emptied_at"] is not None:
+        return "its content was removed before it was sent"
+    if await notify_service.email_opted_out(
+        connection, tenant_id=row["tenant_id"], user_id=row["to_user_id"]
+    ):
+        return "recipient opted out of email notifications"
+    return None
+
+
 @job(
     name=SEND_JOB,
     queue="default",
@@ -255,15 +266,9 @@ async def send_email(ctx: Any, email_id: str) -> None:
         return
     if row["status"] in ("sent", "dead"):
         return
-    if await notify_service.email_opted_out(
-        connection, tenant_id=tenant_id, user_id=row["to_user_id"]
-    ):
+    if refused := await _why_not_sent(connection, row):
         await _mark_terminal(
-            connection,
-            tenant_id=tenant_id,
-            email_id=eid,
-            status="dead",
-            error="recipient opted out of email notifications",
+            connection, tenant_id=tenant_id, email_id=eid, status="dead", error=refused
         )
         return
 

@@ -520,6 +520,7 @@ async def _notify_batch_done(ctx: Any, claimed: _Claimed, *, error: str | None) 
                     "batch_id": str(claimed.id),
                 },
                 recipients=[str(claimed.row["requested_by"])],
+                records=(),
                 channels=["in_app"],
                 link_page=MY_FILES_PAGE,
                 fallback="skip",

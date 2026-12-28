@@ -6,10 +6,10 @@ type-aware, non-reversible placeholder, then scrubs the same values from
 trail: no separate store exists). Search indexes need no scrubbing: the
 platform keeps none for these fields (no FTS columns, no stored title or
 activity caches -- versions and the timeline derive from the audit
-trail). Out of scope and listed in the operator docs: notification
-deliveries, print-job snapshots and rendered PDFs, outbox event payloads,
-comment and free-text bodies, earlier compliance exports until retention,
-webhook delivery logs, and attachments unless explicitly requested.
+trail). Out of scope and listed in the operator docs: rendered PDFs and
+labels, comment and free-text bodies, the customer's data on invoices,
+earlier compliance exports until retention, the server's log, and
+attachments unless explicitly requested.
 
 Values of deleted custom fields go from every row in scope, and from its
 history, whether they were personal or not: nobody can tell any more, and a new
@@ -24,7 +24,11 @@ deletes its files itself when it is switched on again.
 So do the answers that the API keeps for repeated requests
 (``core.idempotency_key``), if they hold a record in scope: a request that is
 repeated later is not carried out again, but its answer is gone (issue #550).
-This includes the answers about records that are kept, see below.
+And so do the other copies of the records: events, the errors of their handlers,
+webhook deliveries, notifications and emails
+(:mod:`erp_core.kernel.record_copies`), prints that wait, and saved list filters
+that lead to the person (:mod:`erp_compliance.saved_filters`; issue #568).
+This includes the copies of records that are kept, see below.
 
 Records that the company must keep as they were issued, such as invoices, stay
 until their time is over (:mod:`erp_compliance.copies`, issue #527). So do their
@@ -77,7 +81,7 @@ from erp_core.sdk import (
     Table,
     audit_scrub,
     documents_of,
-    forget_erased_answers,
+    forget_copies,
     live_custom_fields,
     lock_records,
     update,
@@ -85,8 +89,9 @@ from erp_core.sdk import (
 )
 from erp_core.tables import ATTACHMENT, CHANGE_LOG
 
-from erp_compliance import common, copies, limits, linked
+from erp_compliance import common, copies, limits, linked, rows
 from erp_compliance import tables as compliance_tables
+from erp_compliance.saved_filters import delete_filters, filters_about
 
 __all__ = [
     "FORGET_FILES",
@@ -105,8 +110,7 @@ FORGET_FILES: Final = {
     "reporting": "reporting.forget_files",
 }
 
-#: Fixed marker for text-like personal values (never a hash of the original).
-REDACTED_TEXT: Final = "[redacted]"
+REDACTED_TEXT: Final = common.REDACTED_TEXT
 
 
 class AnonymizationCancelled(RuntimeError):
@@ -339,23 +343,30 @@ async def _unique_columns(connection: EngineConnection, schema: str, table: str)
 async def _resolve_ids(
     engine: common.EngineHandle, scope: dict[str, Any]
 ) -> tuple[dict[str, list[UUID]], list[str]]:
-    """Resolve a scope to per-entity document ids (permission-checked).
+    """Resolve a scope to record ids by entity (permission-checked).
 
     ``document``: the one document (404 when missing, hidden or foreign).
-    ``entity``: every row of one entity, optionally narrowed by a filter
+    ``entity``: every record of one entity, optionally narrowed by a filter
     DSL string (enumerated through the list endpoint, so record rules
-    apply). ``subject``: the document plus its child rows plus the rows
-    that link to it (one hop through the compiled metadata link graph),
-    deleted ones too: they, or at least their history, still hold the values.
-    Otherwise deleted rows are out of scope and documented as such.
+    apply). ``subject``: the document plus the records that link to it (one
+    hop through the compiled metadata link graph), deleted ones too: they, or
+    at least their history, still hold the values. Otherwise deleted records
+    are out of scope and documented as such. Each document brings the rows of
+    all its tables (issue #599).
 
     Returns ``(resolved, skipped_entities)``: per-entity id lists plus
     the linked entities the caller may not read (left out, never failed).
     """
+    documents, skipped = await _resolve_documents(engine, scope)
+    return await rows.with_rows(engine, documents), skipped
+
+
+async def _resolve_documents(
+    engine: common.EngineHandle, scope: dict[str, Any]
+) -> tuple[dict[str, list[UUID]], list[str]]:
+    """What :func:`_resolve_ids` describes, without the rows of the documents."""
     from erp_core.sdk import read_document
 
-    connection = engine.tx.connection
-    tenant_id = engine.tenant_id
     kind = scope.get("kind")
     if kind == "document":
         entity_key = str(scope.get("entity", ""))
@@ -396,22 +407,6 @@ async def _resolve_ids(
             ) from exc
         await read_document(engine, entity_key, document_id)
         resolved: dict[str, list[UUID]] = {entity_key: [document_id]}
-        compiled = await _compiled(engine, entity_key)
-        from erp_core.metadata.compiler import sql_column_map
-
-        for field_name, child_key in sql_column_map(compiled)["children"].items():
-            child_compiled = await _compiled(engine, str(child_key))
-            schema, _, table = child_compiled.table.partition(".")
-            rows = await common.fetch_child_rows(
-                connection,
-                tenant_id,
-                schema=schema,
-                table=table,
-                parent_id=document_id,
-                parent_field=field_name,
-            )
-            if rows:
-                resolved.setdefault(str(child_key), []).extend(row["id"] for row in rows)
         for target in await common.link_targets(engine, entity_key):
             try:
                 linked_ids: list[UUID] = []
@@ -552,7 +547,8 @@ async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> d
     closed instead of anonymizing something the admin never reviewed.
     """
     resolved, skipped = await _resolve_ids(engine, scope)
-    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved)
+    kept = await copies.kept_records(engine, resolved)
+    counts, ids_by_entity, fingerprints, max_created = await _count_preview(engine, resolved, kept)
     counts["skipped_entities"] = skipped
     # The hash binds the SANITIZED scope plus the identity set: execute
     # replays the stored shape and recomputes the same identity, so
@@ -562,6 +558,7 @@ async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> d
     return {
         "counts": counts,
         "ids": ids_by_entity,
+        "kept_ids": {entity: sorted(map(str, records)) for entity, records in kept.items()},
         "identity": identity,
         "confirmation": _confirmation_phrase(counts["total_rows"]),
         "hash": _preview_hash(clean, counts, identity),
@@ -569,7 +566,9 @@ async def build_preview(engine: common.EngineHandle, scope: dict[str, Any]) -> d
 
 
 async def _count_preview(
-    engine: common.EngineHandle, resolved: dict[str, list[UUID]]
+    engine: common.EngineHandle,
+    resolved: dict[str, list[UUID]],
+    kept_by_entity: Mapping[str, Mapping[UUID, copies.Kept]],
 ) -> tuple[dict[str, Any], dict[str, list[str]], dict[str, Any], dict[str, str]]:
     """Count preview rows plus the identity set execute re-verifies.
 
@@ -585,10 +584,10 @@ async def _count_preview(
     fingerprints: dict[str, Any] = {}
     max_created: dict[str, str] = {}
     total = 0
-    kept_by_entity = await copies.kept_records(engine, resolved)
+    stays_by_entity = await copies.with_rows(engine, kept_by_entity)
     for entity_key in sorted(resolved):
         ids = resolved[entity_key]
-        kept = kept_by_entity.get(entity_key, {})
+        kept, stays = kept_by_entity.get(entity_key, {}), stays_by_entity.get(entity_key, {})
         ids_by_entity[entity_key] = sorted(str(item) for item in ids)
         personals = await _personals(engine, entity_key)
         table_max = await connection.fetchval(
@@ -630,17 +629,17 @@ async def _count_preview(
                         str(row["modified_at"]),
                     ]
                     for name in column_names:
-                        if row[name] is not None and row["id"] not in kept:
+                        if row[name] is not None and row["id"] not in stays:
                             field_counts[name] = field_counts.get(name, 0) + 1
                     custom_doc = common.parse_custom(row["custom"])
                     for custom in personals.custom:
-                        if row["id"] not in kept and custom_doc.get(custom.name) is not None:
+                        if row["id"] not in stays and custom_doc.get(custom.name) is not None:
                             field_counts[custom.name] = field_counts.get(custom.name, 0) + 1
                     for name in common.deleted_field_values(custom_doc, personals.live_custom):
                         deleted_counts[name] = deleted_counts.get(name, 0) + 1
         fingerprints[entity_key] = dict(sorted(entity_fingerprints.items()))
         entities[entity_key] = {
-            "rows": len(ids) - len(kept),
+            "rows": len(ids) - len(stays),
             "kept": copies.named(kept),
             "kept_rows": len(kept),
             "fields": dict(sorted(field_counts.items())),
@@ -652,7 +651,7 @@ async def _count_preview(
             ),
             "skipped": sorted(personals.skipped),
         }
-        total += len(ids) - len(kept)
+        total += len(ids) - len(stays)
     counts = {"entities": entities, "total_rows": total}
     return counts, ids_by_entity, fingerprints, max_created
 
@@ -797,13 +796,13 @@ async def execute_run(
         # Terminal failure state, no half-claim: the main transaction
         # rolls back, so the log never claims erasures that did not
         # happen; the side-channel status lets operators see it.
-        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=cause(exc))
         raise
     except Exception as exc:
         # Terminal failure state only (no audit rows): the main
         # transaction rolls back, so the log never claims erasures that
         # did not happen; the side-channel status lets operators see it.
-        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=str(exc))
+        await common.write_job(tenant_id, "fail_run", run_id=run_id, error=cause(exc))
         raise
     await compliance_tables.finish_run(
         connection, tenant_id=tenant_id, run_id=run_id, result=result
@@ -818,13 +817,22 @@ async def _require_unchanged(
     scope: dict[str, Any],
 ) -> None:
     """Refuse unless the records, locked by now, are still those of the preview (409)."""
-    counts, ids, fingerprints, max_created = await _count_preview(engine, resolved)
+    kept = await copies.kept_records(engine, resolved)
+    counts, ids, fingerprints, max_created = await _count_preview(engine, resolved, kept)
     counts["skipped_entities"] = run["preview"].get("skipped_entities", [])
     identity = {"ids": ids, "fingerprints": fingerprints, "max_created": max_created}
     if _preview_hash(scope, counts, identity) != run["preview_hash"]:
         raise errors.ConflictError(
             "Dataset changed since the preview: review and confirm a new preview"
         )
+
+
+def cause(exc: Exception) -> str:
+    """What the run says about its failure for good: never the message, which can quote a record.
+
+    Whoever started the run has the message in the answer.
+    """
+    return getattr(exc, "code", None) or type(exc).__name__
 
 
 async def erase(
@@ -839,16 +847,35 @@ async def erase(
     """Everything a run erases (main transaction); returns the run's result."""
     entities: dict[str, Any] = {}
     affected: dict[str, dict[UUID, dict[str, Any]]] = {}
+    erased: dict[str, list[str]] = {}
+    for entity_key in resolved:
+        personals = await _personals(engine, entity_key)
+        erased[entity_key] = [
+            *(column.name for column in personals.columns),
+            *(custom.name for custom in personals.custom),
+        ]
     kept = await copies.kept_records(engine, resolved)
-    total_rows = await _execute_resolved(engine, run_id, resolved, scope, entities, affected, kept)
+    stays = await copies.with_rows(engine, kept)
+    # Before the values go: afterwards nobody can tell which filters look for them.
+    filters = await filters_about(engine, resolved, erased)
+    total_rows = await _execute_resolved(
+        engine, run_id, resolved, scope, entities, affected, kept, stays
+    )
+    removed_scrubbed = await _scrub_removed_rows(engine, resolved)
     await _touch_documents_of_rows(engine, affected)
+    filters_deleted = await delete_filters(
+        engine.tx.connection, tenant_id=engine.tenant_id, found=filters
+    )
     # Prints that wait would still show the old values.
     await engine.features.call(
         "printing.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
     )
-    # Answers kept for repeated requests. After the last change to a record, so
-    # that a request that still reads old values cannot store them any more.
-    await forget_erased_answers(engine.tx.connection, tenant_id=engine.tenant_id, records=resolved)
+    await engine.features.call(
+        "labels.end_waiting", engine.tx.connection, tenant_id=engine.tenant_id
+    )
+    # Stored answers, events, deliveries, notifications. After the last change to a
+    # record, so that whoever still reads old values cannot store them any more.
+    await forget_copies(engine.tx.connection, tenant_id=engine.tenant_id, records=resolved)
     deleted: list[str] = []
     failed: list[dict[str, str]] = []
     if scope.get("include_attachments"):
@@ -856,16 +883,18 @@ async def erase(
         # Driven by the scope's id set, not by rewritten rows: a repeat
         # execute whose values are already NULL still owns the documents.
         # A kept record keeps its files: one may be the document as issued.
-        erased = {
-            entity: [item for item in ids if item not in kept.get(entity, {})]
+        without_kept = {
+            entity: [item for item in ids if item not in stays.get(entity, {})]
             for entity, ids in resolved.items()
         }
         deleted, failed = await _delete_scope_attachments(
-            engine, erased, s3=s3, s3_settings=s3_settings
+            engine, without_kept, s3=s3, s3_settings=s3_settings
         )
     return {
         "entities": entities,
         "total_rows": total_rows,
+        "removed_rows_scrubbed": removed_scrubbed,
+        "saved_filters_deleted": filters_deleted,
         "kept_rows": sum(len(records) for records in kept.values()),
         "attachments_deleted": deleted,
         "attachments_failed": failed,
@@ -902,11 +931,13 @@ async def _execute_resolved(
     result_entities: dict[str, Any],
     affected: dict[str, dict[UUID, dict[str, Any]]],
     kept_by_entity: Mapping[str, Mapping[UUID, copies.Kept]],
+    stays_by_entity: Mapping[str, Mapping[UUID, copies.Kept]],
 ) -> int:
     """Replace every personal value in the resolved id sets (one savepoint each).
 
-    Kept records only lose the values of deleted custom fields, which are no
-    part of the document, and the history that they don't show.
+    ``affected`` gets the new values by document. Records in ``stays_by_entity``
+    only lose the values of deleted custom fields, which are no part of the
+    document, and the history that they don't show.
     """
     connection = engine.tx.connection
     tenant_id = engine.tenant_id
@@ -918,7 +949,7 @@ async def _execute_resolved(
             raise AnonymizationCancelled(str(run_id))
         personals = await _personals(engine, entity_key)
         ids = resolved[entity_key]
-        kept = kept_by_entity.get(entity_key, {})
+        kept, stays = kept_by_entity.get(entity_key, {}), stays_by_entity.get(entity_key, {})
         shown: dict[UUID, dict[str, Any]] = {}
         rows_done = 0
         deleted_counts: dict[str, int] = {}
@@ -946,7 +977,7 @@ async def _execute_resolved(
                     for old in old_rows:
                         column_sets, custom_sets, custom_doc, used = _replacements(old, personals)
                         deleted = common.deleted_field_values(custom_doc, personals.live_custom)
-                        if old["id"] in kept:
+                        if old["id"] in stays:
                             column_sets, custom_sets = [], []
                             live = {k: v for k, v in custom_doc.items() if k not in deleted}
                             shown[old["id"]] = live | old["_old_values"]
@@ -1233,6 +1264,34 @@ async def _scrub_audit_diffs(
                     tenant_id=tenant_id,
                 )
                 rewritten += 1
+    return rewritten
+
+
+async def _scrub_removed_rows(
+    engine: common.EngineHandle, resolved: Mapping[str, list[UUID]]
+) -> int:
+    """Scrub the history of rows that were taken out of the documents before the run.
+
+    The row is gone, but the history of its document still shows what was in it.
+    Returns the number of audit rows rewritten.
+    """
+    connection, tenant_id = engine.tx.connection, engine.tenant_id
+    rewritten = 0
+    for entity_key, ids in sorted(resolved.items()):
+        for child_key in sorted({child for _, child in await rows.tables_of(engine, entity_key)}):
+            personals = await _personals(engine, child_key)
+            found = await connection.fetch(
+                "SELECT DISTINCT document_id FROM audit.change_log"
+                " WHERE tenant_id = $1 AND entity = $2 AND diff->>'parent_id' = ANY($3::text[])"
+                " AND document_id <> ALL($4::uuid[])",
+                tenant_id,
+                f"{personals.schema}.{personals.table}",
+                [str(item) for item in ids],
+                resolved.get(child_key, []),
+            )
+            removed: dict[UUID, dict[str, Any]] = {row["document_id"]: {} for row in found}
+            with audit_scrub():
+                rewritten += await _scrub_audit_diffs(connection, tenant_id, removed, personals, {})
     return rewritten
 
 

@@ -87,6 +87,7 @@ from erp_core.tables import (
     ROLE_PROFILE_ROLE,
     SERVICE_ACCOUNT,
     TENANT,
+    TENANT_ERASURES,
     TENANT_MEMBER,
     TENANT_MODULE,
     USER,
@@ -244,6 +245,22 @@ async def seed_standard_roles(event: WriteEvent) -> None:
             conflict=None,
             tenant_id=tenant_id,
         )
+
+
+async def start_counting_erasures(event: WriteEvent) -> None:
+    """Give every new tenant its count of anonymizations (:mod:`erp_core.kernel.erasures`)."""
+    connection = event.connection
+    if isinstance(connection, TenantConnection):
+        connection = connection.unscoped
+    for change in event.changes:
+        if change.old is None and change.new:
+            await upsert_many(
+                connection,
+                TENANT_ERASURES,
+                [{"erasures": 0}],
+                conflict=None,
+                tenant_id=UUID(str(change.new["id"])),
+            )
 
 
 # ---------------------------------------------------------------------------
@@ -766,6 +783,7 @@ async def refuse_kernel_module_row(event: WriteEvent) -> None:
 #: Every kernel guard: table, moment and hook, in firing order per table.
 KERNEL_GUARDS: Final[tuple[tuple[Table, WriteWhen, WriteHook], ...]] = (
     (TENANT, "after", seed_standard_roles),
+    (TENANT, "after", start_counting_erasures),
     (ROLE, "after", protect_administrator_role),
     (USER_ROLE, "after", check_user_role_tenant),
     (USER_ROLE, "before", protect_last_admin_grant),
