@@ -21,6 +21,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+from collections.abc import Callable
 from typing import Any, Final
 from uuid import UUID
 
@@ -36,6 +37,7 @@ from erp_core.metadata.indexes import (
     propose_custom_field_indexes,
 )
 
+from erp_worker.database import CONNECT_SECONDS, Database, Link, is_away
 from erp_worker.runner import HandlerContext, RunnerSettings
 from erp_worker.shutdown import first_of
 
@@ -60,7 +62,9 @@ async def _worker_connection() -> asyncpg.Connection:
     """One short-lived worker-role connection for the privileged calls."""
     settings = RunnerSettings()
     return await asyncpg.connect(
-        settings.database_url.get_secret_value(), connection_class=CheckedConnection
+        settings.database_url.get_secret_value(),
+        timeout=CONNECT_SECONDS,
+        connection_class=CheckedConnection,
     )
 
 
@@ -103,35 +107,52 @@ async def custom_field_index_maintenance(ctx: HandlerContext) -> dict[str, Any]:
     return {"proposed": proposed, "dropped": dropped, "threshold": threshold}
 
 
-async def build_due_indexes() -> list[str]:
+async def build_due_indexes(on_connected: Callable[[], None]) -> list[str]:
     """Build the indexes of large tables whose night has come; the caller acts as the worker."""
     connection = await _worker_connection()
     try:
+        on_connected()
         return await build_waiting_indexes(connection)
     finally:
-        await connection.close()
+        await connection.close(timeout=CONNECT_SECONDS)
 
 
 async def run_forever_index_builder(
-    *, stop_event: asyncio.Event, poll_seconds: float = BUILD_POLL_SECONDS
+    *,
+    stop_event: asyncio.Event,
+    poll_seconds: float = BUILD_POLL_SECONDS,
+    database: Database | None = None,
 ) -> None:
     """Look for indexes to build until ``stop_event`` is set.
 
     A loop of its own and not a job: a build can wait an hour for an open
     transaction, which no queue should, and it belongs to no tenant.
     """
+    link = (database or Database()).link("index builder", stop_event)
     while not stop_event.is_set():
-        build = asyncio.create_task(build_due_indexes())
-        try:
-            await first_of(asyncio.wait([build]), stop_event.wait())
-        finally:
-            # Only a build in hand is left here. It goes back to the next worker.
-            build.cancel()
-            await asyncio.wait([build])
-        if not build.cancelled():
-            error = build.exception()
-            if error is not None:
-                logger.error("could not look for indexes to build", exc_info=error)
-            elif build.result():
-                logger.info("built index(es): %s", ", ".join(build.result()))
+        async with link.trying():
+            await _build_until_stopped(link, stop_event)
+        if link.is_lost:
+            continue  # it has waited
         await first_of(stop_event.wait(), seconds=poll_seconds)
+
+
+async def _build_until_stopped(link: Link, stop_event: asyncio.Event) -> None:
+    # The database is reached before the build, which can take hours.
+    build = asyncio.create_task(build_due_indexes(link.reached))
+    try:
+        await first_of(asyncio.wait([build]), stop_event.wait())
+    finally:
+        # Only a build in hand is left here. It goes back to the next worker.
+        build.cancel()
+        await asyncio.wait([build])
+    if build.cancelled():
+        return
+    error = build.exception()
+    if error is None:
+        if build.result():
+            logger.info("built index(es): %s", ", ".join(build.result()))
+    elif is_away(error):
+        raise error
+    else:
+        logger.error("could not look for indexes to build", exc_info=error)

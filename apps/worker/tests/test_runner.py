@@ -14,9 +14,11 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import itertools
 import json
 import logging
 import os
+import time
 import uuid
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
@@ -1823,24 +1825,24 @@ async def test_a_finished_detached_job_does_not_run_again_for_a_full_pool(
     assert await seed.table_msgs("default") == []
 
 
-@pytest.mark.parametrize("back", [True, False], ids=["back in time", "away too long"])
-async def test_an_outcome_is_written_again_until_the_lease_runs_out(
+async def test_an_outcome_is_written_again_until_the_database_is_back(
     admin: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
     private_queue: str,
     seed: RunnerSeed,
     monkeypatch: pytest.MonkeyPatch,
     caplog: pytest.LogCaptureFixture,
-    back: bool,
 ) -> None:
-    monkeypatch.setattr(runner, "SETTLE_PAUSE_SECONDS", 0.05)
+    """Also after the lease: the work is saved and must not be done again."""
+    monkeypatch.setattr(runner, "pauses", lambda: itertools.repeat(0.05))
     jobs = JobRegistry()
-    archive, tries = job_queue.archive, 0
+    archive, back_at, tries = job_queue.archive, 0.0, 0
+    runs: list[str] = []
 
     async def archive_in_an_outage(connection: Any, *args: Any) -> bool:
         nonlocal tries
         tries += 1
-        if back and tries > 5:  # more than one step tries by itself
+        if time.monotonic() > back_at:
             return await archive(connection, *args)
         connection.terminate()
         raise ConnectionError("the database is away")
@@ -1849,24 +1851,25 @@ async def test_an_outcome_is_written_again_until_the_lease_runs_out(
 
     @job(name="t403.done", registry=jobs)
     async def done(ctx: HandlerContext) -> None:
-        pass
+        nonlocal back_at
+        runs.append("run")
+        back_at = time.monotonic() + 2 * lease_seconds
 
     await enqueue_job(admin, queue=private_queue, handler="t403.done", tenant_id=seed.new_tenant())
 
     async def settled() -> bool:
         return await _queued(admin, private_queue) == []
 
-    async def gave_up() -> bool:
-        return "runner bug" in caplog.text
-
-    lease_seconds = 60 if back else 1
+    lease_seconds = 1
     async with _consuming(
         private_queue, engine_pool, jobs=jobs, lease_seconds=lease_seconds
     ) as consumer:
-        await _until(consumer, settled if back else gave_up)
+        await _until(consumer, settled)
 
-    assert "trying again" in caplog.text
-    assert ("runner bug" in caplog.text) is not back
+    assert tries > 4  # one step tries twice by itself
+    assert runs == ["run"]
+    assert caplog.text.count("trying again") == 1
+    assert "runner bug" not in caplog.text
 
 
 async def test_an_abandoned_job_waits_for_each_refusal(

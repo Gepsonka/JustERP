@@ -20,21 +20,26 @@ import contextlib
 import logging
 from dataclasses import dataclass
 from datetime import datetime
+from typing import Final
 from uuid import UUID
 
 import asyncpg
 from erp_core.data import upsert
-from erp_core.db import DEFAULT_DATABASE_URL, CheckedConnection
+from erp_core.db import DEFAULT_DATABASE_URL, cut_after
 from erp_core.jobs import ScheduleRegistry, cron_next_after
 from erp_core.kernel.schema.writes import kernel_table
 from pydantic import Field, SecretStr
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
+from erp_worker.database import CONNECT_SECONDS, Database, is_away, open_pool
 from erp_worker.runner import SCHEDULER_LOCK_KEY, enqueue_job, scheduled_tick_id, utcnow
 
 SCHEDULE_STATE = kernel_table("events.schedule_state")
 
 logger = logging.getLogger(__name__)
+
+#: So long one tick may take, for all tenants together.
+TICK_SECONDS: Final = 600.0
 
 
 class SchedulerSettings(BaseSettings):
@@ -159,38 +164,37 @@ async def run_forever_scheduler(
     *,
     schedules: ScheduleRegistry | None = None,
     stop_event: asyncio.Event,
+    database: Database | None = None,
 ) -> None:
-    """Tick schedules until ``stop_event`` is set."""
+    """Tick schedules until ``stop_event`` is set; while the ``database`` is away, wait."""
     from erp_core.jobs import get_schedules
 
     resolved = settings or SchedulerSettings()
     resolved_schedules = schedules if schedules is not None else get_schedules()
-    pool = await asyncpg.create_pool(
-        resolved.database_url.get_secret_value(),
-        min_size=1,
-        max_size=resolved.pool_max_size,
-        statement_cache_size=0,
-        connection_class=CheckedConnection,
-    )
-    try:
+    link = (database or Database()).link("scheduler", stop_event)
+    dsn = resolved.database_url.get_secret_value()
+    async with open_pool(dsn, max_size=resolved.pool_max_size) as pool:
         logger.info(
             "scheduler started",
             extra={"interval": resolved.schedule_interval_seconds},
         )
         while not stop_event.is_set():
-            async with pool.acquire() as connection:
+            async with link.trying(), pool.acquire(timeout=CONNECT_SECONDS) as connection:
                 try:
-                    await run_tick(
-                        connection,
-                        resolved_schedules,
-                        interval_seconds=resolved.schedule_interval_seconds,
-                    )
-                except Exception:
+                    with cut_after(connection, TICK_SECONDS):
+                        await run_tick(
+                            connection,
+                            resolved_schedules,
+                            interval_seconds=resolved.schedule_interval_seconds,
+                        )
+                except Exception as exc:
+                    if is_away(exc):
+                        raise
                     logger.exception("scheduler tick failed")
+            if link.is_lost:
+                continue  # it has waited
             with contextlib.suppress(TimeoutError):
                 await asyncio.wait_for(
                     stop_event.wait(), timeout=resolved.schedule_interval_seconds
                 )
-    finally:
-        await pool.close()
-        logger.info("scheduler stopped")
+    logger.info("scheduler stopped")

@@ -279,13 +279,22 @@ async def _delivery(admin: asyncpg.Connection, tenant_id: UUID) -> asyncpg.Recor
     return row
 
 
-async def test_success_marks_delivery_and_signs(
+async def test_success_marks_delivery_and_signs(  # noqa: PLR0917
     admin: asyncpg.Connection,
     worker: asyncpg.Connection,
     engine_pool: asyncpg.Pool,
     seed: dict[str, Any],
     receiver: str,
+    monkeypatch: pytest.MonkeyPatch,
 ) -> None:
+    threads: list[str] = []
+    send = webhooks.deliver_checked
+
+    def noted(*args: Any, **kwargs: Any) -> tuple[int, bytes]:
+        threads.append(threading.current_thread().name)
+        return send(*args, **kwargs)
+
+    monkeypatch.setattr(webhooks, "deliver_checked", noted)
     tenant_id, _ = await _make_subscription(admin, seed, receiver)
     event = await _customer_event(admin, tenant_id, {"title": "Acme"})
     await _fan_out(worker, engine_pool, event)
@@ -313,6 +322,8 @@ async def test_success_marks_delivery_and_signs(
     )
     row = await _delivery(admin, tenant_id)
     assert (row["status"], row["attempts"], row["last_status_code"]) == ("succeeded", 1, 200)
+    # Not in those that mail, prints and storage share.
+    assert [name.split("_")[0] for name in threads] == ["webhook"]
 
 
 async def test_receiver_sample_verifies_worker_delivery(
@@ -414,6 +425,141 @@ async def test_dead_after_max_attempts(
     assert row["attempts"] == MAX_ATTEMPTS
     assert await _queue_messages(admin, tenant_id) == []
     assert len(RECEIVED) == MAX_ATTEMPTS
+
+
+@pytest.mark.parametrize(
+    ("created", "due", "sent"),
+    [
+        ("3 days", "25 hours", False),
+        ("25 hours", None, False),
+        ("3 days", "23 hours", True),  # a late attempt
+        ("3 days", "0 hours", True),  # sent again by a person
+        ("23 hours", None, True),
+    ],
+)
+async def test_a_delivery_that_waited_for_a_day_is_not_sent(  # noqa: PLR0917
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+    created: str,
+    due: str | None,
+    sent: bool,
+) -> None:
+    """It ends with that reason, and a person can send it again (issue #597)."""
+    tenant_id, subscription_id = await _make_subscription(admin, seed, receiver)
+    delivery_id = uuid.uuid4()
+    await admin.execute(
+        "INSERT INTO webhooks.delivery_log"
+        " (id, tenant_id, subscription_id, event_id, delivery_id, event_type, payload,"
+        "  created_at, updated_at, next_attempt_at)"
+        " VALUES ($1, $2, $3, $4, $5, 'crm.Customer.created', '{}',"
+        "  now() - $6::text::interval, now(), now() - $7::text::interval)",
+        uuid.uuid4(),
+        tenant_id,
+        subscription_id,
+        uuid.uuid4(),
+        delivery_id,
+        created,
+        due,
+    )
+
+    async def deliver() -> None:
+        await webhooks.send_job(
+            worker,
+            queue="webhooks",
+            handler=webhooks.DELIVER_JOB,
+            tenant_id=tenant_id,
+            payload={"args": [str(delivery_id)]},
+            event_id=uuid.uuid4(),
+        )
+        ((msg_id, body),) = await _queue_messages(admin, tenant_id)
+        await process_message(
+            worker,
+            engine_pool,
+            queue="webhooks",
+            queue_msg_id=msg_id,
+            body=body,
+            handlers=webhooks.handlers,
+            jobs=webhooks.jobs,
+        )
+
+    await deliver()
+    row = await _delivery(admin, tenant_id)
+    if sent:
+        assert (row["status"], len(RECEIVED)) == ("succeeded", 1)
+        return
+    assert (row["status"], RECEIVED) == ("dead", [])
+    assert row["last_error"].startswith("expired: ")
+
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        await service.redeliver(tx.connection, tenant_id=tenant_id, delivery_id=delivery_id)
+    await deliver()
+    assert ((await _delivery(admin, tenant_id))["status"], len(RECEIVED)) == ("succeeded", 1)
+
+
+async def test_a_changed_key_is_a_failed_attempt_and_a_new_secret_sends(  # noqa: PLR0917
+    admin: asyncpg.Connection,
+    worker: asyncpg.Connection,
+    engine_pool: asyncpg.Pool,
+    seed: dict[str, Any],
+    receiver: str,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Without the key that stored the secret nothing is sent, but it is tried again (#605)."""
+    tenant_id, subscription_id = await _make_subscription(admin, seed, receiver)
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        delivery_id, _ = await service.create_delivery(
+            tx.connection,
+            tenant_id=tenant_id,
+            subscription_id=subscription_id,
+            event_id=uuid.uuid4(),
+            event_type="crm.Customer.created",
+            payload={},
+        )
+    await webhooks.send_job(
+        worker,
+        queue="webhooks",
+        handler=webhooks.DELIVER_JOB,
+        tenant_id=tenant_id,
+        payload={"args": [str(delivery_id)]},
+    )
+
+    async def attempt() -> asyncpg.Record:
+        ((msg_id, body),) = await _queue_messages(admin, tenant_id)
+        await process_message(
+            worker,
+            engine_pool,
+            queue="webhooks",
+            queue_msg_id=msg_id,
+            body=body,
+            handlers=webhooks.handlers,
+            jobs=webhooks.jobs,
+        )
+        return await _delivery(admin, tenant_id)
+
+    monkeypatch.delenv("JUSTERP_WEBHOOK_SECRET_KEY")
+    get_webhook_settings.cache_clear()
+    row = await attempt()
+    assert (row["status"], row["attempts"], RECEIVED) == ("failed", 1, [])
+    assert "JUSTERP_WEBHOOK_SECRET_KEY is not set" in row["last_error"]
+
+    monkeypatch.setenv("JUSTERP_WEBHOOK_SECRET_KEY", Fernet.generate_key().decode())
+    get_webhook_settings.cache_clear()
+    row = await attempt()
+    assert (row["status"], row["attempts"], RECEIVED) == ("failed", 2, [])
+    assert "Rotate the secret" in row["last_error"]
+
+    async with engine_transaction_for_job(tenant_id=tenant_id, pool=engine_pool) as tx:
+        await service.provision_secret(
+            tx.connection,
+            tenant_id=tenant_id,
+            subscription_id=subscription_id,
+            settings=get_webhook_settings(),
+        )
+    row = await attempt()
+    assert (row["status"], len(RECEIVED)) == ("succeeded", 1)
 
 
 async def test_unmatched_event_creates_nothing(

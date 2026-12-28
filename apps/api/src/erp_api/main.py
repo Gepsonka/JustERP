@@ -11,6 +11,7 @@ from contextlib import asynccontextmanager, suppress
 import asyncpg
 from erp_core import db, errors
 from erp_core.deps import CurrentContext, allow_service_accounts
+from erp_core.example_secrets import warn_about_example_secrets
 from erp_core.identity import close_sidecar_client
 from erp_core.kernel.access_guards import register_kernel_guards
 from erp_core.kernel.audit import register_kernel_audit
@@ -85,6 +86,7 @@ async def lifespan(app: FastAPI) -> AsyncIterator[None]:
     """Bind the internal listener, warm up the engine pool, listen for invalidation."""
     # Here and not at import: only a process that serves the app owns its log.
     configure_api_logging()
+    warn_about_example_secrets()
     # Before the rest, so a taken port fails the startup before anything else runs.
     internal = await _start_internal_listener(app.state.engine_internal)
     app.state.internal_listener = internal

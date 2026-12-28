@@ -13,6 +13,7 @@ from uuid import UUID
 
 from erp_core import errors
 from erp_core.cursors import cursor_error, cursor_value, decode_cursor, encode_cursor
+from erp_core.data.pages import page_sql
 from erp_core.engine import EngineHandle
 from erp_core.filters import (
     FieldType,
@@ -34,6 +35,7 @@ from erp_api.resource.common import (
     CHILD_LINK_COLUMNS,
     _check_identifier,
     _offset_placeholders,
+    _parse_json_object,
     _row_to_document,
 )
 from erp_api.resource.compiled import (
@@ -53,6 +55,7 @@ from erp_api.resource.compiled import (
     writable_names,
 )
 from erp_api.resource.filters import _compile_list_filter, _resolve_sort
+from erp_api.resource.parts import list_parts
 
 logger = logging.getLogger(__name__)
 
@@ -462,15 +465,18 @@ async def list_documents(
     filter_sql, filter_params = await _compile_list_filter(
         engine, bundle=bundle, grants=grants, filters=filters
     )
-    if filter_sql is not None:
+    reached = await list_parts(
+        engine,
+        bundle=bundle,
+        grants=grants,
+        sort=sort,
+        filter_node=None if filters is None else _parse_json_object(filters, what="filters"),
+        limit=limit,
+        params=params,
+    )
+    if filter_sql is not None and not reached.filtered:
         clauses.append(f"({_offset_placeholders(filter_sql, len(params))})")
         params.extend(filter_params)
-    record_clause, record_params = await _record_clause(
-        engine, grants, spec, entity_key, "read", offset=len(params)
-    )
-    if record_clause is not None:
-        params.extend(record_params)
-        clauses.append(record_clause)
     if sort.is_dot:
         select_list += f', ({_offset_placeholders(sort.expr_sql, len(params))}) AS "__sort"'
         params.extend(sort.expr_params)
@@ -531,15 +537,24 @@ async def list_documents(
                     f"({quoted} < {value_sql} OR {quoted} IS NULL"
                     f' OR ({quoted} = {value_sql} AND "id" > ${id_pos}))'
                 )
+    if any(part.each is not None for part in reached.parts):
+        # Postgres expects a hundred values and would compile the statement for them,
+        # which takes longer than all the rest.
+        await engine.tx.connection.execute("SET LOCAL jit = off")
     params.append(limit + 1)
     limit_pos = len(params)
     order_clause = _offset_placeholders(sort.order_sql, len(params))
     params.extend(sort.expr_params)
     rows = await engine.tx.connection.fetch(
-        f"SELECT {select_list} FROM {_qualified(bundle)}"
-        f" WHERE {' AND '.join(clauses)}"
-        f" ORDER BY {order_clause}"
-        f" LIMIT ${limit_pos}",
+        page_sql(
+            columns=select_list,
+            source=_qualified(bundle),
+            name=bundle.table_name,
+            where=clauses,
+            reached=reached,
+            order_sql=order_clause,
+            limit=f"${limit_pos}",
+        ),
         *params,
     )
     overflow = len(rows) > limit

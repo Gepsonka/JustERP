@@ -28,7 +28,6 @@ and refused it — retrying would just repeat the refusal).
 
 from __future__ import annotations
 
-import asyncio
 import json
 import logging
 import random
@@ -42,8 +41,10 @@ from erp_core.events import EventHandlerRegistry, WorkerEvent, on_event
 from erp_core.jobs import JobRegistry, ScheduleRegistry, job, scheduled
 
 from erp_webhooks.config import get_webhook_settings
+from erp_webhooks.secrets import UnreadableSecretError, WebhookKeyError
 from erp_webhooks.service import (
     CONTENT_GONE,
+    EXPIRED,
     STATUS_DEAD,
     STATUS_SUCCEEDED,
     create_delivery,
@@ -63,6 +64,7 @@ from erp_webhooks.signing import (
 )
 from erp_webhooks.ssrf import (
     deliver_checked,
+    in_webhook_thread,
     normalize_allowed_hosts,
     validate_target_url,
 )
@@ -279,20 +281,13 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         return
     if row["status"] in ("succeeded", "dead"):
         return
-    if row["emptied_at"] is not None:
+    unwanted = _why_not_wanted(row)
+    if unwanted is not None:
         await mark_unsent(
             connection,
             tenant_id=ctx.tenant_id,
             delivery_row_id=UUID(str(row["id"])),
-            error=CONTENT_GONE,
-        )
-        return
-    if not row["subscription_active"]:
-        await mark_unsent(
-            connection,
-            tenant_id=ctx.tenant_id,
-            delivery_row_id=UUID(str(row["id"])),
-            error="subscription is disabled or deleted",
+            error=unwanted,
         )
         return
 
@@ -311,12 +306,19 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         )
         return
 
-    secret = await get_secret(
-        connection,
-        tenant_id=tenant_id,
-        subscription_id=UUID(str(row["subscription_id"])),
-        settings=settings,
-    )
+    try:
+        secret = await get_secret(
+            connection,
+            tenant_id=tenant_id,
+            subscription_id=UUID(str(row["subscription_id"])),
+            settings=settings,
+        )
+    except (WebhookKeyError, UnreadableSecretError) as exc:
+        # Tried again: the key may be set, or the secret rotated, within the day.
+        await _record_failure(
+            connection, ctx, row, status_code=None, error=f"not sent: {exc}", response=b""
+        )
+        return
     if secret is None:
         await mark_unsent(
             connection,
@@ -350,7 +352,7 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         "User-Agent": "JustERP-webhooks/1.0",
     }
     try:
-        status_code, response = await asyncio.to_thread(
+        status_code, response = await in_webhook_thread(
             deliver_checked,
             target,
             body,
@@ -385,6 +387,14 @@ async def deliver(ctx: Any, delivery_id: str) -> None:
         error=f"unexpected HTTP {status_code}",
         response=response,
     )
+
+
+def _why_not_wanted(row: dict[str, Any]) -> str | None:
+    if row["emptied_at"] is not None:
+        return CONTENT_GONE
+    if not row["subscription_active"]:
+        return "subscription is disabled or deleted"
+    return EXPIRED if row["expired"] else None
 
 
 async def _record_failure(

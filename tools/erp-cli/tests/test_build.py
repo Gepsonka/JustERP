@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import re
+import shlex
 import shutil
 import stat
 import sys
@@ -490,6 +491,22 @@ def test_build_is_deterministic(tmp_path: Path, tmp_path_factory: pytest.TempPat
         )
 
 
+def test_the_web_app_finds_every_name_it_imports_from_the_module_list(tmp_path: Path) -> None:
+    """The generated list replaces the committed one, or `tsc` ends the web image's build."""
+    exported = re.compile(r"^export const (\w+: .+?) = ", re.MULTILINE)
+    committed = Path(__file__).parents[3] / "apps/web/src/modules/index.ts"
+    index = run_demo_build(tmp_path)["frontend_index"].read_text(encoding="utf-8")
+    assert exported.findall(index) == exported.findall(committed.read_text(encoding="utf-8"))
+    versions = dict(re.findall(r'^  "(\w+)": "([^"]*)",$', index, re.MULTILINE))
+    manifests = [*tmp_path.rglob("modules/*/module.yaml"), *tmp_path.rglob("custom/*/module.yaml")]
+    declared = {
+        manifest["name"]: str(manifest["version"])
+        for manifest in (yaml.safe_load(path.read_text(encoding="utf-8")) for path in manifests)
+    }
+    assert versions["gamma"] == declared["gamma"]
+    assert versions.items() <= declared.items()
+
+
 def test_build_outputs_content(tmp_path: Path) -> None:
     run_demo_build(tmp_path)
     out = tmp_path / "build"
@@ -644,6 +661,7 @@ def _known_env_vars() -> set[str]:
         root / "packages/erp-core/src/erp_core/auth.py",
         root / "apps/api/src/erp_api/settings.py",
         root / "apps/worker/src/erp_worker/dispatcher.py",
+        root / "apps/worker/src/erp_worker/health.py",
         root / "apps/worker/src/erp_worker/shutdown.py",
     ]
     for settings_file in settings_files:
@@ -772,13 +790,39 @@ def test_compose_lets_the_worker_drain_before_the_kill() -> None:
     assert dev["services"]["worker"]["stop_grace_period"] == "${WORKER_STOP_GRACE_PERIOD:-30s}"
 
 
+def test_compose_checks_and_restarts_the_worker() -> None:
+    """Issue #487: a worker that ends itself comes back; one without a database shows."""
+    services = yaml.safe_load(
+        build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    )["services"]
+    dev = yaml.safe_load((repo_root() / "docker-compose.yml").read_text(encoding="utf-8"))
+    for worker in (services["worker"], dev["services"]["worker"]):
+        port = worker["environment"]["WORKER_HEALTH_PORT"]
+        kind, command = worker["healthcheck"]["test"]
+        assert kind == "CMD-SHELL"
+        python, option, program = shlex.split(command)
+        assert (python, option) == ("python", "-c")
+        assert f"http://127.0.0.1:{port}/ready" in program
+        compile(program, "healthcheck", "exec")
+        assert worker["restart"] == "on-failure"
+        assert "ports" not in worker
+
+
+def test_no_generated_health_check_is_a_list_that_podman_would_split() -> None:
+    """Podman 4 splits the arguments of a list at their spaces."""
+    text = build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
+    for name, service in yaml.safe_load(text)["services"].items():
+        kind, *arguments = service.get("healthcheck", {}).get("test", ["NONE"])
+        assert kind != "CMD" or not any(" " in argument for argument in arguments), name
+
+
 def test_compose_passes_the_limits_of_heavy_work_on() -> None:
     """Issue #522: what an operator sets in ``.env`` reaches the containers."""
     services = yaml.safe_load(
         build_module.render_compose(_demo_distribution(), [], {}, "build", "..")
     )["services"]
     for name in ("api", "worker"):
-        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-3}"
+        assert services[name]["environment"]["CHILD_PROCESSES"] == "${CHILD_PROCESSES:-2}"
     memory = services["worker"]["environment"]["PRINTING_PDF_MEMORY_MB"]
     assert memory == "${PRINTING_PDF_MEMORY_MB:-2048}"
 

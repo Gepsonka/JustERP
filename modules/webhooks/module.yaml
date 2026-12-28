@@ -27,3 +27,5 @@ navigation:
     icon: Webhook
     entity: webhooks.WebhookSubscription
     section: Core
+i18n:
+  languages: [hu]

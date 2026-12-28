@@ -88,15 +88,31 @@ Secrets Operator installed):
 kubectl create secret generic justerp-backend \
   --from-literal=databaseUrl='postgresql://justerp:…@…/justerp' \
   --from-literal=s3AccessKey='…' \
-  --from-literal=s3SecretKey='…'
+  --from-literal=s3SecretKey='…' \
+  --from-literal=webhookSecretKey="$(openssl rand -base64 32 | tr '+/' '-_')"
 kubectl create secret generic justerp-auth \
   --from-literal=databaseUrl='postgresql://erp_auth:…@…/justerp_identity' \
   --from-literal=AUTH_SECRET="$(openssl rand -hex 32)" \
   --from-literal=AUTH_INTERNAL_SECRET="$(openssl rand -hex 32)"
 ```
 
+`webhookSecretKey` encrypts the signing secrets of outgoing
+[webhooks](../administration/webhooks.md#the-servers-key). The pods start without
+it, but webhooks can then not be created or sent. To use a Secret of your own, set
+`webhooks.secretKey.existingSecret`. With `externalSecrets.enabled: true` your store
+must hold the key as well; without webhooks set
+`externalSecrets.backend.webhookSecretKey: null`.
+
 For object storage, point `s3` at any S3 endpoint or enable the bundled
 RustFS subchart (`rustfs.enabled: true`).
+
+## Worker health
+
+Each worker pod answers `/health` and `/ready` on port 8004, for the kubelet
+only. While the database is away the pods aren't ready; they wait and go on by
+themselves. A pod that a faulty job blocks for five minutes ends itself, and
+Kubernetes restarts its container. More in
+[When the database is away](self-hosting.md#when-the-database-is-away).
 
 ## Stopping workers
 

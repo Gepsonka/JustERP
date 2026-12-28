@@ -29,6 +29,7 @@ from erp_webhooks import catalog, service
 from erp_webhooks.catalog import validate_event_types
 from erp_webhooks.config import get_webhook_settings
 from erp_webhooks.delivery import TEST_EVENT_TYPE, send_job
+from erp_webhooks.secrets import key_state
 from erp_webhooks.service import SUBSCRIPTION_ENTITY
 
 #: Module router with paths relative to the mount point (``ARCHITECTURE.md``
@@ -110,7 +111,12 @@ async def list_event_types(ctx: ReadGrant, tx: TransactionContext) -> JSONRespon
     del ctx
     rows = await tx.connection.fetch("SELECT key FROM meta.entity WHERE is_active ORDER BY key")
     entity_keys = [str(row["key"]) for row in rows]
-    return JSONResponse(content={"event_types": catalog.standard_event_types(entity_keys)})
+    return JSONResponse(
+        content={
+            "event_types": catalog.standard_event_types(entity_keys),
+            "server_key": key_state(get_webhook_settings()),
+        }
+    )
 
 
 @router.post("/subscriptions", status_code=201)
@@ -218,12 +224,20 @@ async def list_subscription_deliveries(
     rows = await service.list_deliveries(
         tx.connection, tenant_id=tenant_id, subscription_id=subscription_id, limit=limit
     )
+    settings = get_webhook_settings()
     has_secret = await service.has_secret(
         tx.connection, tenant_id=tenant_id, subscription_id=subscription_id
     )
     return JSONResponse(
         content={
+            "server_key": key_state(settings),
             "secret_configured": has_secret,
+            "secret_readable": await service.can_read_secret(
+                tx.connection,
+                tenant_id=tenant_id,
+                subscription_id=subscription_id,
+                settings=settings,
+            ),
             "deliveries": [
                 {
                     "delivery_id": str(row["delivery_id"]),

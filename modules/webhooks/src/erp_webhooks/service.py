@@ -31,7 +31,13 @@ from erp_core.sdk import (
 )
 
 from erp_webhooks.config import WebhookSettings
-from erp_webhooks.secrets import decrypt_secret, encrypt_secret, generate_secret
+from erp_webhooks.secrets import (
+    UnreadableSecretError,
+    WebhookKeyError,
+    decrypt_secret,
+    encrypt_secret,
+    generate_secret,
+)
 from erp_webhooks.tables import DELIVERY_LOG, store_secret
 
 __all__ = [
@@ -64,6 +70,9 @@ TERMINAL_STATUSES: Final[tuple[str, ...]] = (STATUS_SUCCEEDED, STATUS_DEAD)
 
 #: Why a delivery that was still due is not sent any more.
 CONTENT_GONE: Final[str] = "its content was removed before it was sent"
+#: Why a delivery that nobody made in time is not sent any more. A person can
+#: still send it again.
+EXPIRED: Final[str] = "expired: it waited for more than 24 hours, so it was not sent"
 
 
 def delivery_id_for(subscription_id: UUID, event_id: UUID) -> UUID:
@@ -165,6 +174,23 @@ async def get_secret(
     return decrypt_secret(str(cipher), settings)
 
 
+async def can_read_secret(
+    connection: EngineConnection,
+    *,
+    tenant_id: UUID,
+    subscription_id: UUID,
+    settings: WebhookSettings,
+) -> bool:
+    """Whether there is a signing secret that the server's key opens."""
+    try:
+        secret = await get_secret(
+            connection, tenant_id=tenant_id, subscription_id=subscription_id, settings=settings
+        )
+    except (WebhookKeyError, UnreadableSecretError):
+        return False
+    return secret is not None
+
+
 async def create_delivery(
     connection: EngineConnection,
     *,
@@ -231,6 +257,7 @@ async def lock_delivery(
     row = await connection.fetchrow(
         "SELECT d.id, d.tenant_id, d.emptied_at, d.subscription_id, d.event_id, d.delivery_id,"
         " d.event_type, d.status, d.attempts, d.payload, d.created_at,"
+        " coalesce(d.next_attempt_at, d.created_at) < now() - interval '24 hours' AS expired,"
         " s.name AS subscription_name, s.target_url, s.active AS subscription_active"
         " FROM webhooks.delivery_log AS d"
         " JOIN webhooks.webhook_subscription AS s"

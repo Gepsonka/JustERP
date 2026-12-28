@@ -22,22 +22,32 @@ before any of the below exists. Tenant-facing behaviour lives in the
 ## Secrets and settings
 
 The signing secret is Fernet-encrypted with the engine-held key
-`JUSTERP_WEBHOOK_SECRET_KEY` (base64 urlsafe 32 bytes, required in every
-process that signs or provisions: API and worker). Ciphertext lives in
+`JUSTERP_WEBHOOK_SECRET_KEY` (base64 urlsafe 32 bytes, needed by every
+process that signs or provisions: API, worker and `erp config apply`). Ciphertext lives in
 `webhooks.webhook_secret`, which has no metadata entity, so the generic
 resource API can never return it. Rotation is online; there is no
 re-encryption path for a key change, so changing the key orphans stored
 secrets — rotate each subscription afterwards.
 
-Delivery-time behaviour is tuned with:
+Without a usable key `erp_webhooks.secrets` raises `WebhookKeyError` (503), and for a
+secret stored with another key `UnreadableSecretError` (400). `deliver` counts both as a
+failed attempt, so the usual retries go on. `GET /event-types` and
+`GET /subscriptions/{id}/deliveries` answer with `server_key` (`set`, `missing` or
+`invalid`), and the second also with `secret_readable`; the form shows its notice from
+these. The worker logs at `INFO` when it starts without a usable key; the API, whose
+modules register before its logging is set up, answers with the `server_key` above.
 
-| Variable                          | Default  | Meaning                                                         |
-| --------------------------------- | -------- | --------------------------------------------------------------- |
-| `JUSTERP_WEBHOOK_ALLOW_HTTP`      | `false`  | allow plain HTTP targets (development only)                     |
-| `JUSTERP_WEBHOOK_ALLOW_HOSTS`     | —        | comma list of hosts/CIDRs exempt from SSRF blocks (development) |
-| `JUSTERP_WEBHOOK_TIMEOUT_SECONDS` | `10`     | per-attempt request timeout                                     |
-| `JUSTERP_WEBHOOK_MAX_BODY_BYTES`  | `262144` | signed body cap before the truncation stub                      |
-| `JUSTERP_WEBHOOK_RETENTION_DAYS`  | `90`     | prune terminal rows older than this (`webhooks.prune`, daily)   |
+These variables tune the module:
+
+| Variable                                      | Default | Meaning                                                         |
+| --------------------------------------------- | ------- | --------------------------------------------------------------- |
+| `JUSTERP_WEBHOOK_ALLOW_HTTP`                  | `false` | allow plain HTTP targets (development only)                     |
+| `JUSTERP_WEBHOOK_ALLOW_HOSTS`                 | —       | comma list of hosts/CIDRs exempt from SSRF blocks (development) |
+| `JUSTERP_WEBHOOK_DELIVERY_LOG_RETENTION_DAYS` | `90`    | prune terminal rows older than this (`webhooks.prune`, daily)   |
+
+The time limit of one attempt (10 seconds) and the size limit of the signed body
+(256 KiB) are constants: `DEFAULT_TIMEOUT_SECONDS` in `ssrf.py`, `MAX_BODY_BYTES` in
+`delivery.py`.
 
 ## SSRF posture
 
@@ -67,6 +77,18 @@ arguments under `payload.args`: the runner invokes jobs as
 `fn(ctx, *payload["args"], **payload["kwargs"])`, so a top-level
 `delivery_id` never reaches the handler — the job silently does nothing
 (the row stays `pending` with zero attempts).
+
+## Places and old deliveries
+
+The worker makes up to three deliveries at once (`WEBHOOK_PLACES` in
+`erp_worker.runner`), one for each company, so a slow receiver holds up only the
+deliveries of its own company. They are shared out like the jobs of the queue
+`long` (`erp_worker.places`).
+
+`webhooks.deliver` does not send a delivery that was due more than 24 hours ago,
+for example because no worker served the queue. It ends as `dead` with a
+`last_error` that begins with `expired:`. The time counts from
+`next_attempt_at`, so later attempts and **Redeliver** are not affected.
 
 ## Retention and dead letters
 
